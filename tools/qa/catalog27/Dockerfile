@@ -1,0 +1,19 @@
+FROM debian:13 AS base
+RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources \
+ && printf '%s\n' 'Types: deb' 'URIs: http://deb.debian.org/debian' 'Suites: trixie trixie-updates' 'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' > /etc/apt/sources.list.d/qa.sources \
+ && printf '%s\n' '' 'Types: deb' 'URIs: http://security.debian.org/debian-security' 'Suites: trixie-security' 'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' >> /etc/apt/sources.list.d/qa.sources \
+ && printf '%s\n' 'Acquire::AllowInsecureRepositories "false";' 'APT::Get::AllowUnauthenticated "false";' 'Acquire::Retries "2";' 'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/99-qa-signature \
+ && apt-get update -q \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+    ca-certificates dbus-x11 xvfb xauth openbox wmctrl xdotool x11-utils \
+    procps python3 python3-pil ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
+ && useradd --create-home --uid 10001 --shell /bin/sh catalogfixture
+COPY guest.sh session.py /opt/catalog/
+RUN chmod 755 /opt/catalog/guest.sh
+
+FROM base AS app
+ARG PACKAGE
+RUN case "$PACKAGE" in deepin-movie|deepin-calculator|deepin-album|deepin-screen-recorder) ;; *) exit 2;; esac \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "$PACKAGE"
+ENV PACKAGE=$PACKAGE
+ENTRYPOINT ["/opt/catalog/guest.sh"]

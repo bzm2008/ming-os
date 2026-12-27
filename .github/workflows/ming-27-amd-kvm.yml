@@ -1,0 +1,161 @@
+name: Ming 27 AMD-host original model KVM experiment
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/amd-kvm27/request']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: ming-27-rc2-amd-kvm
+  cancel-in-progress: false
+jobs:
+  original-models:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the frozen request and the existing hosted AMD KVM device
+        id: host
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/amd-kvm27-evidence"
+          mkdir "$evidence"
+          sudo env CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" RUNNER_OS="$RUNNER_OS" \
+            RUNNER_ARCH="$RUNNER_ARCH" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            /usr/bin/python3 -B tools/qa/amd-kvm27/probe.py host "$evidence/host.json"
+          printf 'status=%s\n' "$(jq -r .status "$evidence/host.json")" >> "$GITHUB_OUTPUT"
+      - name: Check exact named models with CPUs paused and no disk or network
+        id: preflight
+        if: steps.host.outputs.status == 'eligible'
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86
+          evidence="$RUNNER_TEMP/amd-kvm27-evidence"
+          sudo env CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" RUNNER_OS="$RUNNER_OS" \
+            RUNNER_ARCH="$RUNNER_ARCH" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            /usr/bin/python3 -B tools/qa/amd-kvm27/probe.py preflight "$evidence/preflight.json"
+          printf 'status=%s\n' "$(jq -r .status "$evidence/preflight.json")" >> "$GITHUB_OUTPUT"
+      - name: Fetch and authenticate the frozen RC2 ISO
+        if: steps.preflight.outputs.status == 'eligible'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/amd-kvm27-evidence"
+          read -r run sha digest bytes extra < tools/qa/amd-kvm27/request
+          [[ -z "$extra" && $(wc -l < tools/qa/amd-kvm27/request) == 1 ]]
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          read -r candidate_run candidate_sha candidate_hash candidate_size mode extra < tools/vm27/compat-candidate
+          [[ -z "$extra" && "$run" == "$candidate_run" && "$sha" == "$candidate_sha" && "$digest" == "$candidate_hash" && "$bytes" == "$candidate_size" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            select(.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+              .head_branch=="codex/ming-os-27-rc2" and .path==".github/workflows/ming-27-iso.yml")
+              | {id, head_sha, head_branch, path, repository: .head_repository.full_name}' \
+            > "$evidence/media-proof.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/amd-kvm27-media"
+          media="$RUNNER_TEMP/amd-kvm27-media"
+          for name in build.json audit.json ming-os-27.0.0-rc.2-amd64.iso; do
+            test -f "$media/$name" && test ! -L "$media/$name"
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$size and
+            .version=="27.0.0-rc.2" and .architecture=="amd64" and .profile=="vm-test" and
+            .release_eligible==false and (.build_id|test("^2700-rc2-"+($sha|.[0:12])+"-[0-9]{8}T[0-9]{6}Z$"))' "$media/build.json"
+          jq -e '.ok==true and .rootfs.errors==[]' "$media/audit.json"
+          iso="$media/ming-os-27.0.0-rc.2-amd64.iso"
+          test "$(stat -c %s "$iso")" = "$bytes"
+          test "$(sha256sum "$iso" | cut -d ' ' -f1)" = "$digest"
+          cp "$media/build.json" "$evidence/media-build.json"
+          printf 'CANDIDATE_SHA=%s\nCANDIDATE_DIGEST=%s\nCANDIDATE_BYTES=%s\n' "$sha" "$digest" "$bytes" >> "$GITHUB_ENV"
+      - name: Run independent fresh installations serially on this AMD runner
+        if: steps.preflight.outputs.status == 'eligible'
+        timeout-minutes: 51
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
+            qemu-system-modules-spice qemu-utils ovmf fdisk e2fsprogs python3-pil \
+            tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          evidence="$RUNNER_TEMP/amd-kvm27-evidence"
+          media="$RUNNER_TEMP/amd-kvm27-media"
+          failed=0
+          for profile in amd-fx amd-piledriver; do
+            if [[ "$(jq -r --arg p "$profile" '.model_preflight[$p]' "$evidence/preflight.json")" != eligible ]]; then
+              status=unavailable
+            elif sudo timeout --signal=INT --kill-after=30s 23m env \
+                CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+                GITHUB_REF="$GITHUB_REF" GITHUB_EVENT_NAME="$GITHUB_EVENT_NAME" RUNNER_OS="$RUNNER_OS" \
+                RUNNER_ARCH="$RUNNER_ARCH" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+                CANDIDATE_SHA="$CANDIDATE_SHA" CANDIDATE_DIGEST="$CANDIDATE_DIGEST" CANDIDATE_BYTES="$CANDIDATE_BYTES" \
+                LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B tools/qa/amd-kvm27/probe.py run \
+                "$media" "$evidence/$profile" "$profile" "$evidence/preflight.json" >/dev/null 2>&1; then
+              if test -f "$evidence/$profile/passed.txt"; then
+                status=passed
+              else
+                status=failed
+                failed=1
+              fi
+            else
+              status=failed
+              failed=1
+            fi
+            jq -n --arg profile "$profile" --arg status "$status" '{profile:$profile,status:$status}' \
+              > "$evidence/$profile-status.json"
+            printf '%s: %s\n' "$profile" "$status"
+          done
+          exit "$failed"
+      - name: Record acceptance independently of the workflow conclusion
+        if: always()
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/amd-kvm27-evidence"
+          test -d "$evidence" || mkdir "$evidence"
+          host_status=blocked
+          if test -f "$evidence/host.json"; then host_status=$(jq -r .status "$evidence/host.json"); fi
+          if test -f "$evidence/preflight.json"; then host_status=$(jq -r .status "$evidence/preflight.json"); fi
+          for profile in amd-fx amd-piledriver; do
+            if ! test -f "$evidence/$profile-status.json"; then
+              status=blocked
+              if [[ "$host_status" == unavailable ]]; then status=unavailable; fi
+              if test -f "$evidence/preflight.json" && [[ "$(jq -r --arg p "$profile" '.model_preflight[$p]' "$evidence/preflight.json")" == unavailable ]]; then status=unavailable; fi
+              jq -n --arg profile "$profile" --arg status "$status" '{profile:$profile,status:$status}' > "$evidence/$profile-status.json"
+            fi
+          done
+          jq -s '{profiles:.,accepted:all(.[];.status=="passed"),physical_machine_tested:false}' \
+            "$evidence/amd-fx-status.json" "$evidence/amd-piledriver-status.json" > "$evidence/summary.json"
+          {
+            echo '### Original Opteron models on AMD KVM'
+            jq -r '.profiles[] | "- \(.profile): \(.status)"' "$evidence/summary.json"
+            jq -r '"- Joint acceptance: \(.accepted)"' "$evidence/summary.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-amd-kvm-original-models
+          path: |
+            ${{ runner.temp }}/amd-kvm27-evidence/*.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/build.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/compat.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/checkpoint.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-machine.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-media.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/input-proof.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-timing.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-events.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/passed.txt
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/compat*.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/input*.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/desktop*.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/live.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/installed.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/finished.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/summary.png
+          retention-days: 7
