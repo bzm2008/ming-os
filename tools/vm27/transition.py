@@ -374,8 +374,9 @@ def run(vm,media):
     image=verified_iso(media)
     receipt=json.loads((media/'build.json').read_text())
     shutil.copyfile(media/'build.json',vm.out/'build.json')
-    assert re.fullmatch(r'27\.0\.0-(?:beta\.3|rc\.1)',receipt['version'])
-    assert re.fullmatch(r'2700-[a-z]+[0-9]+-[a-f0-9]{12}-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
+    assert receipt['version']=='27.0.0-rc.2' and receipt['profile']=='vm-test'
+    assert receipt['architecture']=='amd64' and receipt['release_eligible'] is False
+    assert re.fullmatch(r'2700-rc2-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
     shutdown_old(vm)
     password=secrets.token_hex(12)
     print('Preparing disposable slot fixture',flush=True)
