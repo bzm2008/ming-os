@@ -781,8 +781,9 @@ details[open] > summary.activity-summary::after { transform: rotate(90deg); }
 }
 
 @media (max-width: 480px) {
-  .workflow-dialog { padding:.8rem; width:calc(100% - 1rem); }
+  .workflow-dialog { padding:clamp(.7rem, 3vw, .8rem); width:calc(100% - 1rem); }
   .workflow-card { padding:.7rem; }
-  .workflow-dialog h2 { font-size:1rem; }
+  .workflow-dialog h2 { font-size:.875rem; }
+  .workflow-dialog:has(.workflow-card) > .workflow-note:first-of-type { display:none; }
   .workflow-dialog header .icon-button { min-height:2rem; min-width:2rem; }
 }

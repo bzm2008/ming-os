@@ -255,11 +255,7 @@ def signin(vm, secret, first):
     vm.key('ret')
     if first:
         vm.wait('welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',75)
-        if getattr(vm, "workspace_check", False):
-        from workspace_probe import exercise_workspace
-        exercise_workspace(vm, secret)
-        return
-    if getattr(vm, "layout_check", False):
+        if getattr(vm, "layout_check", False):
             from layout_probe import onboarding
             from owner_probe import login as private_login
             onboarding(vm, lambda: private_login(vm, secret))
@@ -483,6 +479,10 @@ def cold_boot(vm,secret,cycles):
     if getattr(vm, "owner_check", False):
         from owner_probe import exercise_owner
         exercise_owner(vm, secret)
+        return
+    if getattr(vm, "workspace_check", False):
+        from workspace_probe import exercise_workspace
+        exercise_workspace(vm, secret)
         return
     if getattr(vm, "layout_check", False):
         from layout_probe import exercise as check_layout

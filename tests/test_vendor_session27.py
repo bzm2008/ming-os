@@ -128,7 +128,7 @@ class VendorSession(unittest.TestCase):
 
     def test_workflow_upload_and_activation_boundaries(self):
         flow = (ROOT / ".github/workflows/ming-27-vendor-session.yml").read_text()
-        self.assertIn("paths: ['tools/vm27/vendor-candidate']", flow)
+        self.assertIn("paths: ['tools/vm27/vendor-candidate', 'tools/vm27/vendor-checkpoint']", flow)
         self.assertNotIn("workflow_dispatch:", flow)
         upload = flow.split("actions/upload-artifact@v4")[-1]
         self.assertIn("vendor-report/report.json", upload)

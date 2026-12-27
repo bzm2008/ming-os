@@ -18,6 +18,7 @@
 | `papyrus-workbench get` | `id` |
 | `papyrus-workbench create` | `kind`（docx/pptx/xlsx/pdf）、`title`、结构化 `data` |
 | `papyrus-workbench propose` | `id`、当前 `revision`、`title`、`data`；只保存待审核建议 |
+| `papyrus-workbench render-docx` | 仅接受 `kind=docx`、`title` 和结构化 `data.blocks`，内存生成后重开核对正文，返回 Base64、字节数及 SHA-256。不接受文件路径，不写入草稿库。 |
 | `papyrus-workbench export` | `id`，建议同时给出已确认的 `revision`，仅导出到工作台私有目录 |
 
 Excel 仅允许程序按指定列生成 SUM；模型给出的公式文本按文本保存。历史库和导出的文件不会自动上传或云同步。铭荼的结构化接口只操作草稿。文件管理器和本地用户可用 `papyrus-workbench ui --open /绝对路径` 打开原格式副本。桌面入口同时接受单个本地文件参数。文件路径不传入助手接口。

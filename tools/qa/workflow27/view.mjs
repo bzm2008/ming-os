@@ -47,13 +47,14 @@ try {
   for(const [width,height,scale] of [[1280,800,100],[390,844,100],[720,640,200],[360,500,200]]) {
     await page.setViewportSize({width,height});
     await page.evaluate(size=>{document.documentElement.style.fontSize=size+'%';},scale);
+    await page.waitForTimeout(320);
     const metrics=await page.locator('#workflow-dialog').evaluate(el=>({
       width:el.clientWidth,scrollWidth:el.scrollWidth,height:el.clientHeight,scrollHeight:el.scrollHeight,
       orphan:[...el.querySelectorAll('button,input,select')].filter(x=>!x.closest('[hidden]') &&
         (x.getBoundingClientRect().right>el.getBoundingClientRect().right+1 || !x.getBoundingClientRect().width)).length
     }));
     report.displays.push({width,height,scale,...metrics});
-    await page.screenshot({path:join(output,'view-'+width+'-'+scale+'.png')});
+    await page.screenshot({animations:'disabled',path:join(output,'view-'+width+'-'+scale+'.png')});
   }
   await page.setViewportSize({width:1120,height:820});
   await page.evaluate(()=>{document.documentElement.style.fontSize='100%';});
@@ -69,7 +70,7 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#workflow-trigger').click();
   await page.waitForSelector('#workflow-dialog[open]');
-  await page.screenshot({path:join(output,'playlist.png')});
+  await page.screenshot({animations:'disabled',path:join(output,'playlist.png')});
   await page.getByText('取消任务').click();
   await page.getByText('Papyrus · 网页整理').waitFor({state:'detached'});
   assert.equal(desk.snapshot().length,1);
