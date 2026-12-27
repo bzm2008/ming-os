@@ -41,6 +41,12 @@ admin=${users[0]}
 [[ "$admin" =~ ^[a-z_][a-z0-9_-]*$ ]]
 chroot "$target" id -nG "$admin" | tr ' ' '\n' | grep -Fx sudo
 chroot "$target" passwd -S "$admin" | awk '$2=="P"{ok=1}END{exit !ok}'
+if chroot "$target" id -nG "$admin" | tr ' ' '\n' | grep -Ex '(autologin|nopasswdlogin)' ||
+   grep -Eq '^[[:blank:]]*autologin-user[[:blank:]]*=[[:blank:]]*[^[:space:]#;]' \
+      "$target"/etc/lightdm/lightdm.conf.d/*.conf "$target"/etc/lightdm/lightdm.conf; then
+    echo "Automatic login must not survive a fresh installation" >&2
+    exit 24
+fi
 chroot "$target" runuser -u "$admin" -- /bin/sh -ec '
     umask 077
     cd "$HOME"

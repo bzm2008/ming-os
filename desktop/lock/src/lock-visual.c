@@ -126,6 +126,13 @@ void ming_lock_paint(cairo_t *cr, cairo_surface_t *background, int width, int he
                      const PangoFontDescription *font, const struct tm *local,
                      size_t masked_count, bool failed)
 {
+    ming_lock_paint_state(cr, background, width, height, font, local, masked_count, failed, false);
+}
+
+void ming_lock_paint_state(cairo_t *cr, cairo_surface_t *background, int width, int height,
+                           const PangoFontDescription *font, const struct tm *local,
+                           size_t masked_count, bool failed, bool shade)
+{
     static const char *const weekdays[] = {"日", "一", "二", "三", "四", "五", "六"};
     char date[96], clock[16];
     snprintf(date, sizeof(date), "%d 月 %d 日　星期%s", local->tm_mon + 1, local->tm_mday,
@@ -157,7 +164,8 @@ void ming_lock_paint(cairo_t *cr, cairo_surface_t *background, int width, int he
               PANGO_WEIGHT_MEDIUM, true);
     PangoRectangle ink;
     pango_layout_get_pixel_extents(layout, &ink, NULL);
-    draw_lock(cr, cx - ink.width/2.0 - 16*s, date_y - 11*s, 21*s);
+    if (!shade)
+        draw_lock(cr, cx - ink.width/2.0 - 16*s, date_y - 11*s, 21*s);
     PangoFontDescription *digits = pango_font_description_copy(font);
     pango_font_description_set_family(digits, "Noto Sans,DejaVu Sans,sans-serif");
     double clock_size = MIN(145*s, height*.17);
@@ -168,7 +176,12 @@ void ming_lock_paint(cairo_t *cr, cairo_surface_t *background, int width, int he
     const double body = MAX(16.0, 17*s);
     const double hint_y = height - MAX(26.0, height*.072);
     cairo_set_source_rgb(cr, 1, 1, 1);
-    if (masked_count == 0 && !failed) {
+    if (shade) {
+        draw_line(cr, layout, font, "当前仅遮屏，未启用密码保护", cx, hint_y - 37*s,
+                  body, width*.90, PANGO_WEIGHT_BOLD, true);
+        draw_line(cr, layout, font, "任何人按空格键或点击即可继续", cx, hint_y,
+                  body, width*.90, PANGO_WEIGHT_MEDIUM, true);
+    } else if (masked_count == 0 && !failed) {
         cairo_set_line_width(cr, 2.3*s);
         cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
         cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);

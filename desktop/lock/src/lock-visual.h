@@ -14,5 +14,8 @@ cairo_surface_t *ming_lock_background(int width, int height, const char *wallpap
 void ming_lock_paint(cairo_t *cr, cairo_surface_t *background, int width, int height,
                      const PangoFontDescription *font, const struct tm *local,
                      size_t masked_count, bool failed);
+void ming_lock_paint_state(cairo_t *cr, cairo_surface_t *background, int width, int height,
+                           const PangoFontDescription *font, const struct tm *local,
+                           size_t masked_count, bool failed, bool shade);
 
 #endif

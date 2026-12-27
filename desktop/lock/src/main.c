@@ -30,10 +30,13 @@
 
 #include <X11/Xlib.h>
 #include <X11/keysym.h>
+#include <X11/XKBlib.h>
+#include <xkbcommon/xkbcommon.h>
 #include <X11/Xutil.h>
 
 #include <cairo/cairo-xlib.h>
 #include <pango/pangocairo.h>
+#include <glib.h>
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -43,13 +46,14 @@
 #include <pwd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "auth.h"
 #include "lock-visual.h"
 
-#define MAX_PW 64
+#define MAX_PW 1025
 
 /* 退出码（会话侧靠它区分"用户解锁"和"锁失败"）：
  * 0 = 认证通过、正常解锁；2 = 未能真正锁住（grab 失败），会话必须把这次
@@ -82,7 +86,32 @@ static const char *current_username(void)
 }
 
 static char g_input[MAX_PW];
+static bool g_privacy_shade;
+
+/* A local, non-setuid status reader and the system PAM stack must agree.
+ * First-run preferences, process environment and login hints are not proof.
+ * Never turn a secure lock into a shade because account state changed. */
+static bool privacy_shade_allowed(void)
+{
+    if (getuid() < 1000 || geteuid() != getuid() || getuid() >= 60000)
+        return false;
+    char *argv[] = { "/usr/libexec/ming-login-state", NULL };
+    char *env[] = { "LC_ALL=C", "PATH=/usr/bin:/bin", NULL };
+    struct stat st;
+    if (lstat(argv[0], &st) != 0 || !S_ISREG(st.st_mode) ||
+        st.st_uid != 0 || (st.st_mode & (S_ISUID | S_ISGID | S_IWGRP | S_IWOTH)))
+        return false;
+    int result = -1;
+    char *out = NULL;
+    gboolean started = g_spawn_sync("/", argv, env, G_SPAWN_STDERR_TO_DEV_NULL,
+                                    NULL, NULL, &out, NULL, &result, NULL);
+    bool empty = started && result == 0 && out && strcmp(out, "empty\n") == 0;
+    g_free(out);
+    return empty && lock_pam_allows_shade(current_username()) == 1;
+}
 static size_t g_input_len;
+static size_t g_input_chars;
+static bool g_too_long;
 static struct tm g_display_time;
 static cairo_surface_t *g_background;
 
@@ -137,6 +166,8 @@ static void clear_input(const char *why)
 {
     secure_zero(g_input, sizeof g_input);
     g_input_len = 0;
+    g_input_chars = 0;
+    g_too_long = false;
     /* 自检：确认清零真的落到内存。只报布尔结果，绝不回显内容。 */
     unsigned char acc = 0;
     for (size_t i = 0; i < sizeof g_input; i++)
@@ -266,7 +297,8 @@ static void redraw(Display *dpy, Window win, int w, int h, const char *status,
     size_t count = 0;
     for (const char *p = status; (p = strstr(p, LOCK_MASK_CHAR)) != NULL; p += LOCK_MASK_CHAR_LEN)
         ++count;
-    ming_lock_paint(cr, g_background, w, h, g_font, &g_display_time, count, failed_shown);
+    ming_lock_paint_state(cr, g_background, w, h, g_font, &g_display_time, count,
+                          failed_shown, g_privacy_shade);
     cairo_destroy(cr);
     cairo_surface_flush(surface);
     cairo_surface_destroy(surface);
@@ -326,26 +358,53 @@ int main(void)
     XEvent ev;
 
     XSetInputFocus(dpy, win, RevertToParent, CurrentTime);
+    XSync(dpy, False);
+    g_privacy_shade = privacy_shade_allowed();
 
     while (running) {
         while (XPending(dpy) > 0) {
             XNextEvent(dpy, &ev);
+            if ((ev.type == KeyPress || ev.type == ButtonPress) && ev.xany.send_event)
+                continue;
+            if (g_privacy_shade && (ev.type == KeyPress || ev.type == ButtonPress)) {
+                bool resume = ev.type == ButtonPress ? ev.xbutton.button == Button1 :
+                              XLookupKeysym(&ev.xkey, 0) == XK_space;
+                if (!resume)
+                    continue;
+                if (privacy_shade_allowed()) {
+                    running = false;
+                    break;
+                }
+                /* Account acquired a password, was locked, or could not
+                 * be checked. Do not replay the wake key into the prompt. */
+                g_privacy_shade = false;
+                clear_input("recheck");
+                update_clock();
+                redraw(dpy, win, w, h, "", false);
+                continue;
+            }
             if (ev.type == Expose && ev.xexpose.window == win) {
                 /* 重绘壁纸、时钟和操作提示。
                  * 输入行只画掩码，绝不画 g_input 的内容。 */
                 update_clock();
-                build_mask_text(status, sizeof(status), "密码: ", g_input_len);
+                build_mask_text(status, sizeof(status), "密码: ", g_input_chars);
                 redraw(dpy, win, w, h, status, failed_shown);
             } else if (ev.type == KeyPress) {
-                KeySym ks;
-                char buf[8];
-                int n = XLookupString(&ev.xkey, buf, sizeof(buf), &ks, NULL);
+                /* Map physical keys directly, without an external input method or clipboard.
+                 * XLookupString can lose all but one byte on non-ASCII layouts. */
+                KeySym ks = NoSymbol;
+                unsigned int consumed = 0;
+                if (!XkbLookupKeySym(dpy, ev.xkey.keycode, ev.xkey.state, &consumed, &ks))
+                    continue;
+                char buf[8] = {0};
+                int n = xkb_keysym_to_utf8((xkb_keysym_t)ks, buf, sizeof(buf));
+                n = n > 1 ? n-1 : 0;
                 int backoff = 0;
                 if (ks == XK_Return || ks == XK_KP_Enter) {
                     g_input[g_input_len] = '\0';
                     /* 1=通过；0=认证失败；-1=PAM 不可用 —— 后两者一律拒绝
                      * （fail-closed，PAM 坏了绝不能变成"免密解锁"）。 */
-                    int verdict = password_ok(current_username(), g_input);
+                    int verdict = g_too_long ? 0 : password_ok(current_username(), g_input);
                     /* 口令已交给 PAM：立刻清零缓冲区，不等分支结束。
                      * 这样成功/失败两条路径上明文都不会继续驻留内存。 */
                     clear_input("auth-returned");
@@ -364,22 +423,32 @@ int main(void)
                     if (g_input_len > 0) {
                         /* 退格同样要抹掉被删掉的那个字符，不能只减长度：
                          * 否则字节仍留在缓冲区里等着被 dump。 */
-                        g_input[--g_input_len] = '\0';
+                        do { --g_input_len; }
+                        while (g_input_len && ((unsigned char)g_input[g_input_len] & 0xc0) == 0x80);
+                        if (g_input_chars) --g_input_chars;
                         secure_zero(g_input + g_input_len,
                                     sizeof g_input - g_input_len);
                     }
-                } else if (n > 0 && g_input_len + 1 < MAX_PW) {
-                    g_input[g_input_len++] = buf[0];
-                    g_input[g_input_len] = '\0';
-                    failed_shown = false;
+                } else if (n > 0 && !(ev.xkey.state & (ControlMask | Mod4Mask))
+                           && g_unichar_isprint(g_utf8_get_char(buf))) {
+                    if (g_input_len + (size_t)n < MAX_PW && !g_too_long) {
+                        memcpy(g_input + g_input_len, buf, (size_t)n);
+                        g_input_len += (size_t)n;
+                        ++g_input_chars;
+                        g_input[g_input_len] = '\0';
+                        failed_shown = false;
+                    } else {
+                        g_too_long = true;
+                        failed_shown = true;
+                    }
                 }
                 /* 无论走哪个分支（回车/Esc/退格/普通键/忽略的键），
-                 * 都清掉 XLookupString 写在栈上的按键副本 —— 那是口令明文
+                 * 都清掉按键转换写在栈上的副本 —— 那是口令明文
                  * 的第二个驻留点，不能只在"有字符输入"的分支里清。 */
                 secure_zero(buf, sizeof buf);
                 /* 重绘：输入行只用掩码。 */
                 update_clock();
-                build_mask_text(status, sizeof(status), "密码: ", g_input_len);
+                build_mask_text(status, sizeof(status), "密码: ", g_input_chars);
                 redraw(dpy, win, w, h, status, failed_shown);
                 /* 失败退避：先把提示画出来再睡；期间键盘仍被本进程抓住。 */
                 if (backoff > 0) {
@@ -394,7 +463,7 @@ int main(void)
         if (now / 60 != last_clock / 60) {
             last_clock = now;
             update_clock();
-            build_mask_text(status, sizeof(status), "密码: ", g_input_len);
+            build_mask_text(status, sizeof(status), "密码: ", g_input_chars);
             redraw(dpy, win, w, h, status, failed_shown);
         }
         usleep(50 * 1000);
@@ -410,6 +479,9 @@ int main(void)
         pango_font_description_free(g_font);
     /* 退出前最后一道：任何残留的口令字节都不许跟着进程映像留在内存里。 */
     clear_input("exit");
-    fprintf(stderr, "ming-lock: unlocked, exiting\n");
+    if (g_privacy_shade)
+        fprintf(stderr, "ming-lock: privacy shade dismissed\n");
+    else
+        fprintf(stderr, "ming-lock: unlocked, exiting\n");
     return LOCK_EXIT_OK;
 }

@@ -2624,6 +2624,20 @@ class MingSettings(Adw.ApplicationWindow):
         role = local_account_label()
         pw_grp = Adw.PreferencesGroup(title="%s · %s" % (role, USER),
                                       description="此密码用于登录和确认本机操作。连接或退出 Scallion 不会改变本机密码。")
+        if self.native_shell:
+            def refresh_protection():
+                def explain(rc, output, _error):
+                    message = {
+                        "password": "登录和解锁沿用本机密码。更改后请使用新密码。云账户不会跟着更改。",
+                        "empty": "还没有本机密码。目前只能遮屏，任何人都能唤醒。建议设置至少 8 个字符的本机密码。",
+                        "locked": "此账户已停用密码登录。请使用登录与恢复中的受支持方式。",
+                        "expired": "请联系本机管理员检查账户或密码的有效期。",
+                    }
+                    pw_grp.set_description(message.get(output.strip() if rc == 0 else "",
+                        "无法确认当前保护状态。系统仍会验证本机身份。"))
+                run_capture_async(["/usr/libexec/ming-login-state"], timeout=4, on_done=explain)
+            self.refresh_login_protection = refresh_protection
+            refresh_protection()
         self.pw1 = Adw.PasswordEntryRow(title="新密码")
         self.pw2 = Adw.PasswordEntryRow(title="确认新密码")
         pw_grp.add(self.pw1)
@@ -2885,10 +2899,18 @@ class MingSettings(Adw.ApplicationWindow):
             self.toast(error)
             return
 
+        if self.native_shell and (len(p1) < 8 or len(p1.encode("utf-8")) > 511
+                                  or not p1.isprintable()):
+            self.toast("请使用至少 8 个可输入的字符，最多 511 字节。", "warning")
+            return
+        self.pw1.set_text("")
+        self.pw2.set_text("")
         run_capture_stdin_async(
             account_password_command(USER), p1, timeout=30, on_done=self.on_password_saved)
 
     def on_password_saved(self, rc, output, error):
+        if getattr(self, "refresh_login_protection", None):
+            self.refresh_login_protection()
         try:
             result = json.loads(output or "{}")
         except (TypeError, ValueError):

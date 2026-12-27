@@ -75,6 +75,7 @@ entry files 'Ming 文件' 'ming-files %u' Utility
 printf 'MimeType=inode/directory;\n' >> "$apps/ming-files.desktop"
 entry store 应用商店 ming-store System
 entry terminal 终端 ming-term System
+install -Dm755 assets/ming-login-state27.py "$root/usr/libexec/ming-login-state"
 printf 'StartupWMClass=ming-terminal\n' >> "$apps/ming-terminal.desktop"
 desktop-file-validate "$apps"/*.desktop "$root/usr/share/xsessions/ming-session.desktop"
 for program in ming-wm ming-session ming-shell ming-term ming-lock ming-updated ming-powerd ming-oobe; do

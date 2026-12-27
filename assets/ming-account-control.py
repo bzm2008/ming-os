@@ -344,6 +344,16 @@ def build_parser():
     return parser
 
 
+def legacy_release(path="/etc/ming-release"):
+    """Only an identified pre-27 desktop can use the legacy migration entry."""
+    try:
+        records = pathlib.Path(path).read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return False
+    versions = [s.split("=", 1)[1].strip('"') for s in records if s.startswith("VERSION_ID=")]
+    return len(versions) == 1 and bool(re.fullmatch(r"26(?:[.][0-9]+){1,2}(?:-[a-z0-9.]+)?", versions[0]))
+
+
 def main(argv=None, stdin=None, stdout=None):
     args = build_parser().parse_args(argv)
     stdout = stdout or sys.stdout
@@ -355,13 +365,23 @@ def main(argv=None, stdin=None, stdout=None):
                 result = {"ok": False, "error": "authorization required"}
             elif not caller_may_change(args.user):
                 result = {"ok": False, "error": "account does not match the active caller"}
+            elif args.action in ("clear-password", "migrate-skipped") and not legacy_release():
+                result = {"ok": False, "error": "当前系统不支持取消本机密码保护。"}
             elif args.action == "clear-password":
                 result = clear_password(args.user)
             elif args.action == "migrate-skipped":
                 result = migrate_skipped(args.user)
             else:
                 source = stdin or sys.stdin
-                result = set_password(args.user, source.readline(1026))
+                secret = source.readline(1026)
+                if secret.endswith("\n"):
+                    secret = secret[:-1]
+                if not legacy_release() and (len(secret) < 8 or len(secret.encode("utf-8")) > 511
+                                              or ":" in secret or not secret.isprintable()):
+                    result = {"ok": False, "error": "不符合本机密码要求。"}
+                else:
+                    result = set_password(args.user, secret)
+                secret = ""
     except ValueError as exc:
         result = {"ok": False, "error": str(exc)}
     print(json.dumps(result, ensure_ascii=False, sort_keys=True), file=stdout)

@@ -107,17 +107,28 @@ def receiver():
     received = []
     loop = GLib.MainLoop()
 
+    def chunk(stream, result):
+        data = stream.read_bytes_finish(result).get_data()
+        if data:
+            assert sum(map(len, received)) + len(data) <= 1024
+            received.append(data)
+            stream.read_bytes_async(1024, GLib.PRIORITY_DEFAULT, None, chunk)
+            return
+        stream.close_async(GLib.PRIORITY_DEFAULT, None, None)
+        received.append(b"")
+        loop.quit()
+
     def read(source, result):
         stream, mime = source.read_finish(result)
         assert mime == sys.argv[2]
-        received.append(stream.read_bytes(1024, None).get_data())
-        loop.quit()
+        # X11 transfers can require further GLib events on this very context.
+        stream.read_bytes_async(1024, GLib.PRIORITY_DEFAULT, None, chunk)
 
     GLib.timeout_add(3000, loop.quit)
     clipboard.read_async([sys.argv[2]], 0, None, read)
     loop.run()
     import base64
-    assert received == [base64.b64decode(sys.argv[3])]
+    assert received and received[-1] == b"" and b"".join(received) == base64.b64decode(sys.argv[3])
 
 
 def exercise():
@@ -151,7 +162,7 @@ def exercise():
                 pump()
                 if child.poll() is not None:
                     break
-            assert child.poll() == 0
+            assert child.poll() == 0, (mime, child.returncode)
         finally:
             if child.poll() is None:
                 child.terminate()

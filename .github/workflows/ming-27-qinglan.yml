@@ -1,7 +1,7 @@
 name: Qinglan native appearance and onboarding
 on:
   push:
-    branches: [codex/qinglan-rc-stage, codex/ming-os-27-dev]
+    branches: [codex/qinglan-rc-stage, codex/ming-os-27-dev, codex/ming-os-27-rc2]
     paths: ['tools/qa/qinglan-checkpoint']
   workflow_dispatch:
 permissions:

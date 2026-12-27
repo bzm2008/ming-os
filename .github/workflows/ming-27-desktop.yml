@@ -19,7 +19,7 @@ jobs:
             ca-certificates git build-essential meson ninja-build pkg-config libcmocka-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
             libxcb-damage0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
-            libx11-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
+            libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
             python3-gi python3-gi-cairo python3-pytest python3-dbus python3-xlib gir1.2-vte-3.91 \
             qrencode openssl zbar-tools iproute2 gir1.2-poppler-0.18 python3-reportlab python3-pil ffmpeg poppler-data \
             xauth xvfb x11-utils dbus-x11 clamav python3-aiohttp imagemagick fonts-noto-cjk adwaita-icon-theme \
@@ -36,7 +36,7 @@ jobs:
               tests/test_ota_ab_contract.py tests/test_ming_boot_state27.py tests/test_ota_backup.py \
               tests/test_ota_target_guard.py tests/test_stability_recovery.py \
               tests/test_ming_metrics27.py tests/test_vm27_evidence.py tests/test_lightweight27.py tests/test_clock_beta2.py \
-              tests/test_first_run27.py tests/test_slot_users27.py tests/test_ming_state_compat.py
+              tests/test_login_protection27.py tests/test_first_run27.py tests/test_slot_users27.py tests/test_ming_state_compat.py
       - name: Confirm independent app processes observe account changes and revocation on loopback
         run: |
           runuser -u mingci -- env HOME=/home/mingci TMPDIR=/home/mingci/tmp PYTHONDONTWRITEBYTECODE=1 \
@@ -55,6 +55,13 @@ jobs:
             GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8 PYTHONDONTWRITEBYTECODE=1 \
             xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- \
             python3 tools/qa/desktop27-smoke.py /home/mingci/evidence
+      - name: Check the installed privacy shade and real PAM lock in a private X server
+        if: always() && github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+        run: |
+          test -f /.dockerenv
+          test ! -e /etc/pam.d/ming-lock
+          install -m644 /tmp/ming-stage/root/etc/pam.d/ming-lock /etc/pam.d/ming-lock
+          timeout 135s python3 -IB tools/qa/account27/session.py
       - name: Check keyboard focus with no active windows or a hidden workspace
         if: always()
         run: |

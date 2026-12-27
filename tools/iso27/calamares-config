@@ -130,13 +130,13 @@ defaultGroups: [ users, sudo, audio, video, render, plugdev, netdev, lp ]
 sudoersGroup: sudo
 autologinGroup: autologin
 setRootPassword: false
-displayAutologin: true
+displayAutologin: false
 doAutologin: false
 doReusePassword: false
 passwordRequirements:
     nonempty: true
     minLength: 8
-    maxLength: -1
+    maxLength: 127
 user:
     shell: /bin/bash
     forbidden_names: [ root, nobody, minglive ]

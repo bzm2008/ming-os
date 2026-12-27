@@ -15,7 +15,7 @@ pangocairo_dep = dependency('pangocairo')
 ming_lock = executable(
   'ming-lock',
   files('src/main.c', 'src/auth.c', 'src/lock-visual.c'),
-  dependencies: [x11_dep, pam_dep, cairo_dep, pango_dep, pangocairo_dep],
+  dependencies: [x11_dep, pam_dep, cairo_dep, pango_dep, pangocairo_dep, dependency('xkbcommon')],
   install: true,
   install_dir: get_option('bindir'),
 )

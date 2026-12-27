@@ -186,6 +186,17 @@ def complete_setup(path, version, action):
     return saved
 
 
+def login_protection():
+    """Informational only. The screen locker performs separate checks at both ends."""
+    try:
+        result = subprocess.run(["/usr/libexec/ming-login-state"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                check=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return "unavailable"
+    return {b"password\n": "password", b"empty\n": "empty"}.get(result.stdout, "unavailable")
+
+
 def open_settings(page):
     """用户主动操作才打开系统设置；登录、取消及错误处理都留在已有的账户页。"""
     if page not in ("network", "account"):
@@ -524,7 +535,26 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
 
         def _welcome(self):
             self._content.append(label("你好，欢迎使用 Ming OS", "title"))
-            self._content.append(label("只需几步，就能按你的习惯设置这台电脑。", "oobe-body"))
+            # A skipped setup is never a request to change login protection.
+            protection = login_protection()
+            if protection == "empty":
+                self._content.append(label(
+                    "建议设置本机密码。当前只能遮屏，任何人都能唤醒并查看文件。", "oobe-body"))
+                options = Gtk.Box(spacing=8)
+                protect = Gtk.Button(label="设置本机密码")
+                protect.connect("clicked", self._open_settings, "account")
+                options.append(protect)
+                later = Gtk.Button(label="暂不设置，继续")
+                later.connect("clicked", self._on_next)
+                options.append(later)
+                self._content.append(options)
+                self._next_title.set_text("继续")
+            elif protection == "password":
+                self._content.append(label(
+                    "登录和解锁使用安装时设置的本机密码，和云账户相互独立。", "oobe-body"))
+            else:
+                self._content.append(label(
+                    "可在「设置 · Ming 账户」确认本机登录和锁屏保护。", "oobe-body"))
             for i, (name, title, note, step) in enumerate((
                     ("wifi", "连接网络", "选择无线网络，也可以离线继续。", None),
                     ("palette", "选择桌面外观", "选择主题，也可以开启关怀模式。", model.STEP_THEME),
