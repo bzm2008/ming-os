@@ -54,7 +54,10 @@ else
         reason=GROUP
     fi
     echo PREVIOUS_STAGE_FAILURE_$reason >/dev/ttyS0
-    [[ $(cat /etc/ming-version) == 27.0.0-beta.3 && '@NEW_VERSION@' == 27.0.0-rc.1 ]]
+    case "$(cat /etc/ming-version):@NEW_VERSION@" in
+        27.0.0-beta.3:27.0.0-rc.1|27.0.0-beta.3:27.0.0-rc.2|27.0.0-rc.1:27.0.0-rc.2) ;;
+        *) exit 4 ;;
+    esac
     [[ -f expect-refusal && $rc == 2 && $reason == STATE ]]
     grep -Fxq 'ming-ota-ab-stage: 无法确认账户和个人资料可安全升级及回滚，原系统未更改' stage-error
     [[ ! -e /home/.ming-ota/ab-transaction.json ]]

@@ -1,7 +1,7 @@
 name: Ming 27 offline upgrade and same-disk continuity
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-rc2]
     paths: ['tools/vm27/previous-candidate']
   workflow_dispatch:
     inputs:
@@ -14,7 +14,7 @@ permissions:
   actions: read
 jobs:
   targets:
-    if: github.ref == 'refs/heads/codex/ming-os-27-dev'
+    if: github.ref == 'refs/heads/codex/ming-os-27-rc2'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -30,11 +30,14 @@ jobs:
           from pathlib import Path
           from continuity_checks import baselines
           version = Path("tools/iso27/version").read_text().strip()
-          print("baselines=" + json.dumps(baselines(version)))
+          all_sources = baselines(version)
+          mode = Path("tools/vm27/previous-candidate").read_text().splitlines()[1:]
+          assert mode in ([], ["diagnostic"])
+          print("baselines=" + json.dumps(["rc1"] if mode else all_sources))
           PY
   previous:
     needs: targets
-    if: github.ref == 'refs/heads/codex/ming-os-27-dev'
+    if: github.ref == 'refs/heads/codex/ming-os-27-rc2'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -55,11 +58,16 @@ jobs:
         run: |
           set -euo pipefail
           fetch_iso() {
-            local run sha digest
+            local run sha digest branch
+            case "$1" in
+              baseline) branch=codex/ming-os-27-dev ;;
+              candidate) branch=codex/ming-os-27-rc2 ;;
+              *) exit 2 ;;
+            esac
             read -r run sha digest <<< "$2"
             [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
-              '.head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg branch "$branch" \
+              '.head_sha==$sha and .head_branch==$branch and .head_repository.full_name=="bzm2008/ming-os" and .path==".github/workflows/ming-27-iso.yml"'
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
               'any(.jobs[]; .name=="image" and .conclusion=="success")'
             gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/$1"

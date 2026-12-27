@@ -1,14 +1,14 @@
 name: Ming 27 local owner and developer authorization
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-rc2]
     paths: ['tools/vm27/owner-candidate', 'tools/vm27/owner-checkpoint']
 permissions:
   actions: read
   contents: read
 jobs:
   owner:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-dev'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -28,14 +28,14 @@ jobs:
           [[ $(cat "$pin") =~ ^[1-9][0-9]{5,15}\ [0-9a-f]{40}\ [0-9a-f]{64}$ ]]
           read -r run sha digest <<< "$(cat "$pin")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
-            .head_sha==$sha and .head_branch=="codex/ming-os-27-dev" and .head_repository.full_name==$repo
+            .head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .head_repository.full_name==$repo
             and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
             any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
           jq -e --arg hash "$digest" --arg sha "$sha" '
             .iso_sha256==$hash and .source_commit==$sha and .profile=="vm-test"
-            and .architecture=="amd64" and .version=="27.0.0-rc.1" and .release_eligible==false' \
+            and .architecture=="amd64" and .version=="27.0.0-rc.2" and .release_eligible==false' \
             "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Prepare the isolated guest runner

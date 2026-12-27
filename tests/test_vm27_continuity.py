@@ -149,7 +149,7 @@ def test_original_media_and_guest_commands(qa):
                ("force-rollback", "observe-boot", "grub-set-default", "ming-ota-ab begin"))
 
 
-@pytest.mark.parametrize("version,channel", [("27.0.0-beta.3", "beta3"), ("27.0.0-rc.1", "rc1")])
+@pytest.mark.parametrize("version,channel", [("27.0.0-beta.3", "beta3"), ("27.0.0-rc.1", "rc1"), ("27.0.0-rc.2", "rc2")])
 def test_identity_is_pinned_to_the_actual_channel(qa, tmp_path, monkeypatch, version, channel):
     pytest.importorskip("PIL")
     import previous_transition as transition
@@ -227,6 +227,8 @@ def test_beta3_is_an_immutable_source_only_for_rc(qa):
     _, checks = qa
     assert checks.baselines("27.0.0-beta.3") == ["beta1", "beta2"]
     assert checks.baselines("27.0.0-rc.1") == ["beta1", "beta2", "beta3"]
+    assert checks.baselines("27.0.0-rc.2") == ["beta1","beta2","beta3","rc1"]
+    assert checks.BASELINES["rc1"][1].endswith("96ae6b7820f3ed0ccf5aca77d4b7d180c7e48235c47f196a246de22cb6fc2376")
     assert checks.BASELINES["beta3"] == (
         "27.0.0-beta.3", "52089195496 986965b22738498f8c5b7f82781796ea990840be "
         "283bbfb1f314f405cc94dc038ebec25e3191d61cecde095e1ad1806a2368b03e")

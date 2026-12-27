@@ -9,6 +9,8 @@ import continuity_guest as fixture
 
 
 BASELINES = {
+    "rc1": ("27.0.0-rc.1", "52104996060 00a0b2e126e20121c8964e774e8eacc4f98d55c3 "
+            "96ae6b7820f3ed0ccf5aca77d4b7d180c7e48235c47f196a246de22cb6fc2376"),
     "beta1": ("27.0.0-beta.1", "51907614425 9c14c1adf7b6818c1db467151c36a6cadce91e33 "
               "48e140e77444ecc43c2b6cdeab9bff9cb017c3cd7aed6c51d2e30be557cdc913"),
     "beta2": ("27.0.0-beta.2", "52026451619 12e35b9c888fc156fdadee61848f85d665b7aa7b "
@@ -24,6 +26,8 @@ def baselines(version):
         return ["beta1", "beta2"]
     if version == "27.0.0-rc.1":
         return ["beta1", "beta2", "beta3"]
+    if version == "27.0.0-rc.2":
+        return ["beta1", "beta2", "beta3", "rc1"]
     raise ValueError("unsupported destination for previous-image rehearsal")
 
 

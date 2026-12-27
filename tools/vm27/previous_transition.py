@@ -31,6 +31,11 @@ BETA3_ENGINE = {
     "ming-slot-users": "60546d7fe1e72f11050ac066ce00ac4306625c6eaddf6c1e7d8c6d0ba88764e8",
     "ming-state-compat": "3e3fa70eec0dc842dd345f734a815910b6f8132a10cb604aa1ffa16ff9c6db36",
 }
+RC1_ENGINE = {
+    **BETA3_ENGINE,
+    "ming-slot-users": "9410cc92c0adcc66dbe8a45f9e9c7700cc695c9512f2c3a930fcb612a608e43d",
+}
+PROTECTED = {BASELINES[key][0] for key in ("beta3", "rc1")}
 SENTINEL = "/.ming-qa-inactive"
 SLOTS = "/etc/ming-update/slots.json"
 IDENTITY = "/etc/ming-os-build.json"
@@ -40,7 +45,7 @@ ENTRY = "Ming OS 高级启动>Ming OS slot "
 
 def target_version():
     version = (Path(__file__).resolve().parents[1] / "iso27/version").read_text().strip()
-    assert version in ("27.0.0-beta.3", "27.0.0-rc.1")
+    assert version in ("27.0.0-beta.3", "27.0.0-rc.1", "27.0.0-rc.2")
     return version
 
 
@@ -125,7 +130,7 @@ def appliance(vm, old, *, readonly=True):
             if g.is_file("/etc/ming-ota-slot") and g.read_file("/etc/ming-ota-slot").strip() == b"A":
                 assert layout is None
                 verify_root(g, old, "A")
-                engine = BETA3_ENGINE if old["version"] == BASELINES["beta3"][0] else ENGINE
+                engine = {BASELINES["rc1"][0]:RC1_ENGINE, BASELINES["beta3"][0]:BETA3_ENGINE}.get(old["version"],ENGINE)
                 for name, digest in engine.items():
                     assert g.checksum("sha256", "/usr/local/sbin/" + name) == digest
                 layout = json.loads(g.read_file(SLOTS))
@@ -264,7 +269,8 @@ def refusal_state(g, parts, kind):
 
 def refuse_before_write(vm, old, new, kind, before, record):
     """Inject only into a dedicated overlay on a stopped, private QA disk."""
-    assert (old["version"], new["version"]) == ("27.0.0-beta.3", "27.0.0-rc.1")
+    assert (old["version"], new["version"]) in {
+        ("27.0.0-beta.3","27.0.0-rc.1"), ("27.0.0-beta.3","27.0.0-rc.2"), ("27.0.0-rc.1","27.0.0-rc.2")}
     assert kind in FAULT_FILES and vm.disk == vm.work / "disposable.qcow2"
     check_disk(vm)
     phase = "preflight-" + kind
@@ -330,7 +336,7 @@ def stage(vm, old, image, new, before, record):
         g.upload(str(image), dest)
         g.chmod(0o600, dest)
         assert g.checksum("sha256", dest) == new["iso_sha256"]
-    if old["version"] == BASELINES["beta3"][0]:
+    if old["version"] in PROTECTED:
         for kind in FAULT_FILES:
             refuse_before_write(vm, old, new, kind, before, record)
         with appliance(vm, old) as (g, actual, parts):
@@ -434,7 +440,7 @@ def rehearse(vm, old, image, new, record):
         g.mount_ro(parts["home"], "/")
         assert not g.exists(TRANSACTION)
         before = verify_home(g, False)
-        if old["version"] == BASELINES["beta3"][0]:
+        if old["version"] in PROTECTED:
             vm.enrollment = first_run_proof(g, old)
         record("installed", dict(slot="A", oobe_observed=True, home=before,
                                  shared_volume_sha256=hashlib.sha256(layout["home"]["uuid"].encode()).hexdigest()))
@@ -531,7 +537,7 @@ def rehearse(vm, old, image, new, record):
             edited = result["home"]
         else:
             assert result["home"] == edited
-    if old["version"] == BASELINES["beta3"][0]:
+    if old["version"] in PROTECTED:
         record("first_run", dict(installation_and_answer_preserved=True, pending=False))
     record("continuity", dict(sequence="A-B-A-B", confirmed_return="test-requested grub-reboot A",
                               reentry="saved B", automatic_failure_rollback=["health", "incompatible-format"]))
