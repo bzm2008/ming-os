@@ -32,6 +32,8 @@ window.welcome27 {
     background: #087358; color: white; padding: 4px 28px; font-weight: 600;
 }
 .welcome27 button.primary:hover { background: #065e49; }
+.welcome27 button.connect-account { background: #e1f4ec; }
+.welcome27 button.connect-account:hover { background: #c6ebdb; }
 .welcome27 button.preview { color: #1c3533; border-radius: 12px; padding: 14px 0; font-size: 15px; }
 .welcome27 .preview-title { font-weight: 650; }
 .welcome27 button.divided { border-top: 1px solid #e5eeeb; }

@@ -29,6 +29,22 @@ def capture(name):
                        check=True, timeout=12)
 
 
+def focus_welcome():
+    window = xdo("search", "--sync", "--onlyvisible", "--name", "^欢迎使用 Ming OS$").splitlines()[-1]
+    xdo("windowfocus", "--sync", window)
+    time.sleep(.55)
+
+
+def wait_for_page(progress, expected):
+    stop = time.monotonic() + 4
+    while time.monotonic() < stop:
+        if progress.is_file() and json.loads(progress.read_text()).get("page") == expected:
+            time.sleep(.12)
+            return
+        time.sleep(.05)
+    raise AssertionError("Welcome did not reach " + expected)
+
+
 def check(method):
     with tempfile.TemporaryDirectory(prefix="ming-welcome-") as directory:
         home = Path(directory)
@@ -37,14 +53,14 @@ def check(method):
         original = {"appearance": {"theme": "dark", "user_wallpaper": "unchanged"},
                     "dock": {"visible": True}, "care": {"enabled": True}}
         config.write_text(json.dumps(original), encoding="utf-8")
+        progress = home / "state/ming/oobe-progress.json"
         env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
                    XDG_STATE_HOME=str(home / "state"), XDG_CACHE_HOME=str(home / "cache"),
+                   XDG_DATA_HOME=str(home / "data"),
                    GTK_A11Y="none", GDK_BACKEND="x11", PYTHONDONTWRITEBYTECODE="1")
         proc = subprocess.Popen([OOBE], env=env)
         try:
-            window = xdo("search", "--sync", "--onlyvisible", "--name", "^欢迎使用 Ming OS$").splitlines()[-1]
-            xdo("windowfocus", "--sync", window)
-            time.sleep(.55)
+            focus_welcome()
             width, height = map(int, xdo("getdisplaygeometry").split())
             compact = width < 1200 or height < 800
             w = min(996, width - (64 if compact else 80))
@@ -56,12 +72,35 @@ def check(method):
                 capture("welcome")
                 xdo("mousemove", x, y, "click", 1)
             elif method == "full":
-                # Start -> time zone -> appearance -> care -> storage -> done -> desktop.
-                for i in range(6):
+                # No network, browser or account access. "account" is the legacy storage page ID.
+                for page in ("language", "timezone", "theme", "care", "account", "scallion", "quickstart"):
                     xdo("key", "Return")
-                    time.sleep(.40)
-                    if i == 1:
+                    wait_for_page(progress, page)
+                    if page == "timezone":
+                        xdo("key", "alt+Left")
+                        wait_for_page(progress, "language")
+                        xdo("key", "Return")
+                        wait_for_page(progress, "timezone")
+                    elif page == "theme":
                         capture("welcome-theme")
+                    elif page == "scallion":
+                        capture("welcome-scallion")
+                        xdo("key", "alt+Left")
+                        wait_for_page(progress, "account")
+                        proc.terminate()
+                        proc.wait(timeout=5)
+                        assert not json.loads(config.read_text())["oobe"].get("completed")
+                        proc = subprocess.Popen([OOBE], env=env)
+                        focus_welcome()
+                        wait_for_page(progress, "account")
+                        xdo("key", "Return")
+                        wait_for_page(progress, "scallion")
+                    elif page == "quickstart":
+                        capture("welcome-quickstart")
+                xdo("key", "Return")
+                wait_for_page(progress, "done")
+                assert json.loads(config.read_text())["oobe"]["completed"] is True
+                xdo("key", "Return")
             else:
                 xdo("key", method)
             assert proc.wait(timeout=5) == 0

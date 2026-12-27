@@ -10,7 +10,7 @@
 # 本文件只做四件事：
 #   1. 读/写 `~/.config/ming/settings.json`（原子写 + flock，与 ming-settings-backend 同一套）
 #   2. 读/写 OOBE 自己的进度文件 `~/.local/state/ming/oobe-progress.json`
-#   3. 按 `oobe_model.next_step()` 决定显示哪一屏
+#   3. 按 `oobe_model.resume_page()` 还原当前页面或首个未答步骤
 #   4. 通过“稍后设置”或完整引导写入完成标记。
 #
 # GTK4 踩坑记录（都在这份文件里避开）：
@@ -27,7 +27,6 @@ import json
 import os
 import pathlib
 import sys
-import shutil
 import subprocess
 import tempfile
 
@@ -41,6 +40,7 @@ PROGRESS_RELPATH = ".local/state/ming/oobe-progress.json"
 
 #: 版本号来源（`modules/01_base.sh` 的 `configure_os_identity()` 只写这个文件）。
 OS_RELEASE_PATH = "/etc/os-release"
+FIRST_RUN_HELPER = "/usr/libexec/ming-first-run"
 
 #: 窗口尺寸。OOBE 是"第一次开机就要看懂"的界面，给足空间。
 WINDOW_WIDTH = 996
@@ -107,15 +107,21 @@ def load_settings(settings_path=None):
     return data if isinstance(data, dict) else {}
 
 
-def _replace_settings(path, settings):
-    fd, temporary = tempfile.mkstemp(prefix="settings-", dir=str(path.parent))
+def _replace_json(path, data):
+    fd, temporary = tempfile.mkstemp(prefix=path.stem + "-", dir=str(path.parent))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(settings, handle, ensure_ascii=False, indent=2, sort_keys=True)
+            json.dump(data, handle, ensure_ascii=False, indent=2, sort_keys=True)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
+        # 在持久化跨槽位完成确认前，确保目录项也已提交。
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary)
@@ -126,7 +132,7 @@ def save_settings(settings, settings_path=None):
     path = pathlib.Path(settings_path) if settings_path else _settings_path()
     try:
         with _lock(path, fcntl.LOCK_EX):
-            _replace_settings(path, settings)
+            _replace_json(path, settings)
         return True
     except OSError:
         return False
@@ -149,8 +155,45 @@ def record_choice(path, step=None, value=None, version=None):
             language = current["oobe"].get("language")
             if not isinstance(language, str) or not language.strip():
                 current["oobe"]["language"] = LANGUAGE_ENFORCED
-        _replace_settings(path, current)
+        _replace_json(path, current)
         return current
+
+
+def notify_completion(action, helper=FIRST_RUN_HELPER):
+    """仅传送本机完成事件。缺失或失败时，settings.json 仍是有效完成凭据。"""
+    if action not in ("finish", "skip"):
+        raise ValueError("未知的完成操作")
+    if not os.path.isfile(helper) or not os.access(helper, os.X_OK):
+        return
+    try:
+        subprocess.run([helper, action], timeout=2, check=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        sys.stderr.write("ming-oobe: 未能写入额外的本机完成记录。\n")
+
+
+def complete_setup(path, version, action):
+    """写入失败不得发出完成事件。外部程序在释放设置锁后运行。"""
+    saved = record_choice(path, version=version)
+    notify_completion(action)
+    return saved
+
+
+def open_settings(page):
+    """用户主动操作才打开系统设置；登录、取消及错误处理都留在已有的账户页。"""
+    if page not in ("network", "account"):
+        return False
+    for program in ("/usr/local/bin/ming-settings", "/usr/bin/ming-settings"):
+        if os.access(program, os.X_OK):
+            try:
+                subprocess.Popen([program, "--page", page], close_fds=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+                return True
+            except OSError:
+                continue
+    return False
 
 
 def load_progress(progress_path=None):
@@ -167,21 +210,7 @@ def save_progress(progress, progress_path=None):
     path = pathlib.Path(progress_path) if progress_path else _progress_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary = tempfile.mkstemp(prefix="oobe-", dir=str(path.parent))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(progress, handle, ensure_ascii=False, sort_keys=True)
-                handle.write("\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-            temporary = None
-        finally:
-            if temporary is not None:
-                try:
-                    os.unlink(temporary)
-                except OSError:
-                    pass
+        _replace_json(path, progress)
         return True
     except OSError:
         return False
@@ -245,9 +274,7 @@ THEME_CHOICES = (
 #:   用户会以为是自己不会用，而不是软件没做。
 #:   护栏测试：`tests/test_oobe_model.py::test_no_i18n_promise_without_gettext`
 STEP_COPY = {
-    model.STEP_LANGUAGE: ("选择语言",
-                          "界面语言将在后续版本支持。本版本界面固定为简体中文，"
-                          "你在这里选择的语言会被记录下来。"),
+    model.STEP_LANGUAGE: ("选择语言", "本版本的界面使用简体中文。其他语言暂不可用。"),
     # ⚠ 第二个"撒谎"（同一轮复核发现）：原文写「系统时间会按这个时区显示。」
     #   但全仓**没有任何地方调 `timedatectl set-timezone`** —— OOBE 只是把值写进
     #   `settings.json` 的 `oobe.timezone`，而 `ming-session` 也不读它。
@@ -257,12 +284,22 @@ STEP_COPY = {
     model.STEP_TIMEZONE: ("设置时区",
                           "时区会被记录下来。系统时间目前由安装器设定，"
                           "暂时还不能在这里切换。"),
-    model.STEP_THEME: ("选择外观", "随时可以在「设置 → 外观」里改。"),
+    model.STEP_THEME: ("选择桌面外观", "以后可以在「设置 → 外观与指针」里调整。"),
     model.STEP_CARE: ("关怀模式",
                       "字更大、对比度更高、动画更少。\n给长辈用，或屏幕看着累时打开。"),
-    model.STEP_ACCOUNT: ("认识「我的存储」",
+    model.STEP_STORAGE: ("认识「我的存储」",
                          "在文件管理器里查看本机文件，插入的 U 盘会单独显示。"),
+    model.STEP_SCALLION: ("连接 Scallion 账户",
+                          "登录后，支持的应用可以共享订阅和额度。离线也能使用本机，"
+                          "系统更新无需登录。"),
+    model.STEP_QUICKSTART: ("快速上手", "从桌面底部的任务栏开始。"),
 }
+
+QUICK_TIPS = (
+    ("开始菜单与智能搜索", "在开始菜单输入关键词找应用，选择「智能搜索」继续查找。"),
+    ("控制中心", "点击任务栏上的时间，打开控制中心。"),
+    ("应用商店与系统更新", "在应用商店找软件，在「设置 → 系统更新」检查系统版本。"),
+)
 
 
 # --- 界面 --------------------------------------------------------------------
@@ -364,7 +401,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             brand = Gtk.Box(spacing=13, halign=Gtk.Align.START)
             brand.add_css_class("brand")
             brand.append(picture("app-mark", 41))
-            brand.append(label("Ming OS　27"))
+            brand.append(label("Ming OS　27 · 青岚流光"))
             landscape.append(brand)
             card.append(landscape)
             right = column()
@@ -433,6 +470,10 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             return True
 
         def _key_pressed(self, _controller, key, _code, modifiers):
+            if (modifiers & Gdk.ModifierType.ALT_MASK and key == Gdk.KEY_Left
+                    and self.step in model.STEPS):
+                self._on_back(None)
+                return True
             if (key == Gdk.KEY_Escape or
                     (modifiers & Gdk.ModifierType.ALT_MASK and key in (Gdk.KEY_s, Gdk.KEY_S))):
                 self._skip()
@@ -447,15 +488,11 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             self.shortcut = True
             self.refresh(step)
 
-        def _network(self, _button):
-            program = shutil.which("ming-settings")
-            if program:
-                try:
-                    subprocess.Popen([program, "--page", "network"], close_fds=True)
-                    return
-                except OSError as exc:
-                    warn(str(exc))
-            self._flash_hint("网络设置暂时不可用。可离线继续，稍后在设置中心连接。")
+        def _open_settings(self, _button, page):
+            if not open_settings(page):
+                self._flash_hint("设置暂时打不开。可以离线继续，稍后再到设置中心连接。")
+            elif page == "account":
+                self._next_title.set_text("继续")
 
         def _welcome(self):
             self._content.append(label("你好，欢迎使用 Ming OS", "title"))
@@ -463,7 +500,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             for i, (name, title, note, step) in enumerate((
                     ("wifi", "连接网络", "选择无线网络，也可以离线继续。", None),
                     ("palette", "选择桌面外观", "选择主题，也可以开启关怀模式。", model.STEP_THEME),
-                    ("folders", "认识「我的存储」", "了解本机文件和外接设备的位置。", model.STEP_ACCOUNT))):
+                    ("folders", "认识「我的存储」", "了解本机文件和外接设备的位置。", model.STEP_STORAGE))):
                 row = Gtk.Box(spacing=16)
                 art = picture(name, 21)
                 art.add_css_class("tile")
@@ -479,20 +516,20 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 if step:
                     btn.connect("clicked", self._jump, step)
                 else:
-                    btn.connect("clicked", self._network)
+                    btn.connect("clicked", self._open_settings, "network")
                 self._content.append(btn)
 
         def refresh(self, step=None):
+            entering_done = step == model.STEP_DONE
             if step is None:
-                step = model.next_step(state["settings"], state["progress"])
-                if step == model.STEP_LANGUAGE:
-                    step = "welcome"
+                step, self.shortcut = model.resume_page(state["settings"], state["progress"])
             self.step = step
             self.save_failed = False
+            self.choice_unsaved = False
             self._skip_button.set_label("稍后设置")
             self._clear_content()
             self._hint.set_visible(False)
-            welcome = step == "welcome"
+            welcome = step == model.STEP_WELCOME
             done = step == model.STEP_DONE
             index = 0 if welcome else min(model.step_index(step), len(self._dots) - 1)
             for i, dot in enumerate(self._dots):
@@ -503,13 +540,18 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             self._links.set_visible(welcome)
             self._next_title.set_text("开始设置" if welcome else "开始使用" if done
                                       else "返回欢迎页" if self.shortcut else
-                                      "完成" if step == model.STEP_ACCOUNT else "下一步")
+                                      "跳过登录" if step == model.STEP_SCALLION else
+                                      "完成" if step == model.STEP_QUICKSTART else "下一步")
             if welcome:
                 self._welcome()
             elif done:
                 self._render_done()
             else:
                 self._render_step(step)
+            if not done or entering_done:
+                state["progress"] = model.progress_page(state["progress"], step, self.shortcut)
+                if not save_progress(state["progress"], progress_path_obj) and not done:
+                    self._flash_hint("无法记录当前步骤。可以继续，下次可能需要重新确认。")
             self._scroll.get_vadjustment().set_value(0)
             self._next_button.grab_focus()
 
@@ -540,8 +582,9 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             group = []
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             disabled_values = tuple(disabled_values)
-            for value, label in options:
-                button = Gtk.CheckButton(label=label)
+            for value, title in options:
+                button = Gtk.CheckButton()
+                button.set_child(label(title))
                 if group:
                     button.set_group(group[0])
                 group.append(button)
@@ -551,7 +594,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 # 而我们要保证 `current` 那一项仍然写进 state["choice"]。
                 if value in disabled_values:
                     button.set_sensitive(False)
-                    button.set_tooltip_text("本版本暂不支持，将在后续版本提供")
+                    button.set_tooltip_text("本版本暂不支持")
                 # 用闭包把 value 绑进回调（lambda 默认参数避免晚绑定）
                 button.connect("toggled", self._on_choice_toggled, value)
                 box.append(button)
@@ -559,7 +602,20 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
 
         def _on_choice_toggled(self, button, value):
             if button.get_active():
-                state["choice"] = value
+                self._choose(value)
+
+        def _choose(self, value):
+            # 用户主动改变选项就保存，但不推进游标。返回或突然断电后仍见原选择。
+            state["choice"] = value
+            self.choice_unsaved = not self._persist(self.step, value)
+
+        def _render_appearance(self, oobe):
+            # 欢迎页快捷入口和正常流程共用此页。后续 Dock 布局选择器也只在这里挂载。
+            self._add_heading(model.STEP_THEME)
+            appearance = state["settings"].get("appearance")
+            existing = appearance.get("theme") if isinstance(appearance, dict) else None
+            current = oobe.get("theme_choice") or existing or "auto"
+            self._add_choices(model.STEP_THEME, THEME_CHOICES, model.normalize_theme(current))
 
         def _render_step(self, step):
             self._clear_content()
@@ -581,11 +637,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 self._add_heading(step)
                 self._add_choices(step, TIMEZONE_CHOICES, oobe.get("timezone") or "Asia/Shanghai")
             elif step == model.STEP_THEME:
-                self._add_heading(step)
-                appearance = state["settings"].get("appearance")
-                existing = appearance.get("theme") if isinstance(appearance, dict) else None
-                current = oobe.get("theme_choice") or existing or "auto"
-                self._add_choices(step, THEME_CHOICES, model.normalize_theme(current))
+                self._render_appearance(oobe)
             elif step == model.STEP_CARE:
                 self._add_heading(step)
                 switch = Gtk.Switch()
@@ -593,39 +645,54 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 existing = isinstance(care, dict) and care.get("enabled") is True
                 switch.set_active(bool(oobe.get("care_choice", existing)))
                 switch.connect("notify::active",
-                               lambda widget, _p: state.__setitem__(
-                                   "choice", bool(widget.get_active())))
+                               lambda widget, _p: self._choose(bool(widget.get_active())))
                 state["choice"] = switch.get_active()
                 row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
                 row.append(Gtk.Label(label="开启关怀模式"))
                 row.append(switch)
                 self._content.append(row)
-            elif step == model.STEP_ACCOUNT:
+            elif step == model.STEP_STORAGE:
                 self._add_heading(step)
-                self._content.append(label("从任务栏打开文件，选择「我的存储」。", "oobe-body"))
+                self._content.append(label("从任务栏打开「我的存储」，查找文档、图片和下载。", "oobe-body"))
                 self._content.append(label("你可以离线使用本机，无需登录云账户。", "oobe-body"))
+            elif step == model.STEP_SCALLION:
+                self._add_heading(step)
+                self._content.append(label("在「设置 → Ming 账户」选择「浏览器登录」。"
+                                           "如果网络不可用或登录失败，可以跳过，稍后再试。", "oobe-body"))
+                account = Gtk.Button(label="打开账户设置", halign=Gtk.Align.START)
+                account.add_css_class("connect-account")
+                account.connect("clicked", self._open_settings, "account")
+                self._content.append(account)
+            elif step == model.STEP_QUICKSTART:
+                self._add_heading(step)
+                for title, note in QUICK_TIPS:
+                    self._content.append(label(title, "preview-title"))
+                    self._content.append(label(note, "oobe-body"))
 
         def _render_done(self):
             self._content.append(label("准备就绪", "title"))
             self._content.append(label("Ming OS 已设置完成。", "oobe-body"))
             self._content.append(label("以后可以在设置中心调整主题、字号和指针。"))
 
-        def _persist(self, step=None, value=None, finish=False):
+        def _persist(self, step=None, value=None, completion=None):
             try:
-                state["settings"] = record_choice(settings_path_obj, step, value,
-                                                  state["version"] if finish else None)
-            except (ValueError, OSError) as exc:
-                warn("无法保存设置：%s" % exc)
+                if completion:
+                    state["settings"] = complete_setup(settings_path_obj, state["version"], completion)
+                else:
+                    state["settings"] = record_choice(settings_path_obj, step, value)
+            except (ValueError, OSError):
+                warn("无法保存设置。")
                 self._flash_hint("无法保存设置，请检查配置文件、可用空间和写入权限。")
                 return False
-            if step:
-                state["progress"] = model.progress_mark(state["progress"], step)
-                if not save_progress(state["progress"], progress_path_obj):
-                    warn("无法记录续做位置，本次可以继续。")
+            self.choice_unsaved = False
             return True
 
+        def _flush_choice(self):
+            return not self.choice_unsaved or self._persist(self.step, state["choice"])
+
         def _skip(self, _button=None):
-            if self.save_failed or model.is_completed(state["settings"]) or self._persist(finish=True):
+            if (self.save_failed or model.is_completed(state["settings"])
+                    or (self._flush_choice() and self._persist(completion="skip"))):
                 self.get_application().quit()
                 return
             # 只读介质、磁盘已满或损坏的 JSON 都不应把用户困在全屏引导中。
@@ -634,9 +701,9 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             self._flash_hint("设置未保存。可先进入桌面，下次登录时会再次提示。")
 
         def _on_back(self, _button):
-            # 返回只更改当前页面，保留已经落盘的用户选择。
-            i = model.step_index(self.step)
-            previous = "welcome" if self.shortcut or i <= 1 else model.STEPS[i - 1]
+            if not self._flush_choice():
+                return
+            previous = model.previous_page(self.step, self.shortcut)
             self.shortcut = False
             self.refresh(previous)
 
@@ -645,25 +712,18 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             if step == model.STEP_DONE:
                 self._skip()
                 return
-            if step == model.STEP_ACCOUNT:
-                if self.shortcut:
-                    self.shortcut = False
-                    self.refresh("welcome")
-                elif self._persist(finish=True):
+            if step == model.STEP_QUICKSTART:
+                if self._persist(completion="finish"):
+                    state["progress"] = model.progress_mark(state["progress"], step)
                     self.refresh(model.STEP_DONE)
                 return
-            if step == "welcome":
-                if model.next_step(state["settings"], state["progress"]) == model.STEP_LANGUAGE:
-                    if not self._persist(model.STEP_LANGUAGE, LANGUAGE_ENFORCED):
-                        return
-                self.refresh()
+            if step in model.CHOICE_STEPS and not self._persist(step, state["choice"]):
                 return
-            if self._persist(step, state["choice"]):
-                if self.shortcut:
-                    self.shortcut = False
-                    self.refresh("welcome")
-                else:
-                    self.refresh(model.STEPS[model.step_index(step) + 1])
+            if step in model.STEPS:
+                state["progress"] = model.progress_mark(state["progress"], step)
+            following = model.following_page(step, self.shortcut)
+            self.shortcut = False
+            self.refresh(following)
 
     class OobeApplication(Gtk.Application):
         # GTK4/GLib：DEFAULT_FLAGS 是 2.74+ 的名字，FLAGS_NONE 同值且更早就有。
@@ -723,7 +783,9 @@ def main(argv=None):
     if "--print-next-step" in args:
         settings = load_settings()
         progress = load_progress()
-        print(model.next_step(settings, progress))
+        page, _shortcut = model.resume_page(settings, progress)
+        # 保持旧 CLI 在空配置时返回 language 的约定。
+        print(model.STEP_LANGUAGE if page == model.STEP_WELCOME else page)
         return 0
     if "--version" in args:
         print(read_system_version())
