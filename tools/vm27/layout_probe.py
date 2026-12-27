@@ -176,7 +176,12 @@ def footer_bounds(image):
     # The primary button is the only filled green action at the card's bottom right.
     compact = w < 1200 or h < 800
     right = (w + min(996, w - (64 if compact else 80)))//2 - (34 if compact else 50)
-    area = (right-220, h//2+185, right+12, min(h-5, h//2+300))
+    # The in-page picker now shows a Save label above the global footer.
+    # The final few antialiased label pixels have the same green as Next.
+    # Limit the search to the card's anchor band, still checking shape,
+    # both side edges, fill density, hover and ambiguity inside that band.
+    bottom = (h + min(596, h-54))//2 - (24 if compact else 30)
+    area = (right-220, bottom-68, right+12, min(h-5, bottom+6))
     candidates = []
     for rgb in ((8, 115, 88), (6, 94, 73)):
         bounds, count = color(image, area, rgb, 5)

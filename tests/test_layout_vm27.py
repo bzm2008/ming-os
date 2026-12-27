@@ -66,6 +66,10 @@ def test_save_cancel_geometry_and_context(probe):
         probe.footer(image)
     ImageDraw.Draw(image).rounded_rectangle((956, 619, 1088, 666), 10, "#087358")
     assert probe.footer(image) == (1022, 643)
+    # RC 1 old crop included six matching pixels from the confirmation
+    # label at y=585, above the footer. Do not merge the two controls.
+    ImageDraw.Draw(image).rectangle((1055, 585, 1060, 585), "#087358")
+    assert probe.footer(image) == (1022, 643)
 
 
 def test_continuous_layout_rejects_missing_anchors_and_wrong_positions(probe):
