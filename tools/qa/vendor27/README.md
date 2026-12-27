@@ -36,20 +36,57 @@ python3 -IB tools/qa/vendor27/run_disposable.py --allow-disposable-install --app
 
 若容器无法创建可见 QQ 窗口，保留其失败结果。不要修改沙箱、给容器增权或替换原包。源码验证工作流改用专用的 4 GiB、双核、无网卡、无共享目录 KVM。仅构造临时内存文件系统时联网下载官方包。客户机重新校验 SHA256、架构、版本和包名，调用商店安装核心与卸载流程。两次可见窗口均记录应用所属渲染进程的 NoNewPrivs 与 Seccomp 过滤状态。测试通过只覆盖 Debian 13 客户机内的商店安装核心、图形启动及退出，不能替代 Ming OS 真实授权和系统镜像验收。
 
-## 临时 Ming OS 虚拟机
+## Ming OS 精确镜像的商店图形验收
 
-用同一虚拟机测试用户在已安装的 X11 桌面上操作。保留安装和卸载的真实授权界面证据。应用界面若涉及二维码、设备信息或账号，先脱敏。进入此目录后按顺序记录结果，每步检查退出码并保留独立文件。
+下述流程另行执行。前面的 Debian 容器、独立 KVM 和本地安装包结果不能代替本节。每款使用全新安装并完成首次设置的可销毁 QEMU/KVM 客户机或同一干净快照，记录 ISO SHA256、源码提交、内存档和测试日期。普通测试账户使用 X11 登录，桌面已运行 Ming Shell、Polkit 授权代理及网络。绝不在 Live 会话、宿主机或私人账户上执行。将本目录的 `check_session.py`、`fixture_user.py`、`launch_vm.py` 随测试工具送入临时客户机，保留原镜像内置的商店、受信目录、系统策略和安装器。
 
-```sh
+| 商店搜索命令 | 记录用 app 参数 | 核对的包与可见桌面入口 |
+| --- | --- | --- |
+| `ming-store --search=微信` | `wechat` | `wechat`、`wechat.desktop` |
+| `ming-store --search=QQ` | `qq` | `linuxqq`、`qq.desktop` |
+| `ming-store --search=腾讯会议` | `tencent-meeting` | `wemeet`、`wemeetapp.desktop` |
+
+在客户机桌面终端进入测试工具目录，选择上表一项。以下示例使用 QQ。每次测试使用新目录，任一步失败立即停止该组并保留失败证据。
+
+```bash
 app=qq
-python3 -IB check_session.py --app "$app" --stage before > before.json
-# 现在通过真实 Ming Store 选取厂商官方来源，确认安装，完成系统授权并等待读回。
-python3 -IB check_session.py --app "$app" --stage installed --previous before.json > installed.json
-python3 -IB launch_vm.py --app "$app" --allow-disposable-launch --previous installed.json > exited.json
-# 现在通过真实 Ming Store 卸载并等待读回。
-python3 -IB check_session.py --app "$app" --stage removed --previous exited.json > removed.json
+case "$app" in
+  wechat) query=微信 ;;
+  qq) query=QQ ;;
+  tencent-meeting) query=腾讯会议 ;;
+esac
+umask 077
+evidence=$(mktemp -d "$HOME/vendor27-$app.XXXXXXXX")
+vendor27_check() {
+    local phase="$1"
+    local previous="${2:-}"
+    local args=()
+    if [[ -n "$previous" ]]; then
+        args=(--previous "$evidence/$previous.json")
+    fi
+    python3 -IB check_session.py --app "$app" --stage "$phase" "${args[@]}" > "$evidence/$phase.json"
+}
+if vendor27_check before; then
+    ming-store --search="$query" &
+fi
 ```
 
-也可以用商店的“打开”和厂商应用的“退出”逐步操作，在 installed 与 removed 之间使用 `check_session.py` 依次采集 first、closed、reopened、exited。每次 `--previous` 都指向上一步成功结果。通过托盘退出时需要记录实际操作。只关闭窗口且程序仍在后台不算退出。虚拟机驱动不会强制杀进程。
+1. 在搜索结果进入对应产品详情，选择“厂商官方”的 Linux 原生 amd64 版本。核对表中包名、版本与大小。不要选 Wine、第三方重打包、“访问官网”或“使用本地 DEB”。点击“安装”，保留显示厂商主机与 SHA256 说明的确认界面。先点“取消”并确认没有新安装任务，随后再次点击“安装”和“继续授权”。系统出现认证时仅在测试机内直接完成，严禁将口令放入命令、日志、录屏或截图。等待下载、校验、依赖安装、版本与架构读回。详情页应显示已安装版本及“打开”“卸载”。切回同一终端执行 `vendor27_check installed before`。
+2. 点击商店“打开”，待真实应用窗口稳定后执行 `vendor27_check first installed`。记录窗口属于许可提示、登录页还是其他明确页面。不得代替用户确认第三方协议、扫描二维码、发送消息或加入会议。用应用正常退出命令，若关闭仅隐藏到托盘则从托盘退出。确认后执行 `vendor27_check closed first`。
+3. 再从商店点击“打开”，稳定后执行 `vendor27_check reopened closed`。再次正常退出并执行 `vendor27_check exited reopened`。任何强制终止均不得记作正常退出。
+4. 在商店详情点击“卸载”，按系统提示授权，等候应用恢复为可安装状态。执行 `vendor27_check removed exited`，然后执行 `dpkg --audit` 核对无残留未配置包。保留各步 JSON、经脱敏的原生操作截图和应用实际状态说明。脚本要求商店新增成功事务、真实 dpkg 状态和 .desktop 归属吻合，仅统计受测应用的可见窗口，不收集标题或窗口内容。关闭虚拟机前将已核准的测试证据转存到验收目录。
 
-独立记录安装取消、无网络、授权过期、存储不足、错架构及包内容变化。确认不会启动下载以外的程序或安装未通过校验的软件。恢复网络、释放临时空间或取得已审核版本后重试。另行核对普通设备上的 DPI、音视频、厂商许可及真实账户业务。没有合法账户或设备授权时保留未测状态。
+如需补验 GIO 桌面入口和 QQ 渲染进程隔离，另用干净快照重复第 1 步，再执行下列命令。它只替代第 2–3 步的应用启动检查，不能证明用户点击过商店“打开”。窗口只隐藏或无法正常退出时，记录失败并按图形流程复核。
+
+```bash
+python3 -IB launch_vm.py --app "$app" --allow-disposable-launch \
+    --previous "$evidence/installed.json" > "$evidence/exited.json"
+# 通过商店卸载并等待读回，然后执行
+vendor27_check removed exited
+```
+
+独立使用测试夹具确认网络中断、授权过期、空间不足、架构错误和内容变化均不会导致未校验的软件被安装。恢复网络、释放临时空间或取得已审核版本后重试。对无法继续的协议页只记录到达该页的证据。账户、通讯、会议和实体硬件需单独授权验收。
+
+## Windows 兼容层的独立证据
+
+[Wine 测试工作流](https://github.com/bzm2008/ming-os/actions/runs/52122518116)使用 Debian 13 的 Wine 10.0、4 GiB 隔离容器、无网卡和普通测试用户。由本目录的 C 与 WiX 源文件生成 x64 便携 EXE 和 MSI。分别核对同一文件身份、独立前缀、启动入口、真实可见窗口、正常关闭、重开和卸载，读回保留的测试资料。此次便携程序首开与重开分别为 3218 和 296 毫秒，MSI 安装后分别为 292 和 296 毫秒。该数据限于这次测试，不代表第三方 Windows 软件兼容性、图形授权、驱动或反作弊能力。
