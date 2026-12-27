@@ -1,0 +1,68 @@
+"""Host-side validation, without opening a desktop or any device."""
+import json
+from pathlib import Path
+import sys
+import unittest
+
+VM = Path(__file__).resolve().parents[1] / 'tools/vm27'
+sys.path.insert(0, str(VM))
+try:
+    import typing_guest as guest
+    import typing_probe as probe
+finally:
+    sys.path.pop(0)
+
+SHA = 'a' * 40
+HASH = 'b' * 64
+PIN = '52120384906 ' + SHA + ' ' + HASH + ' 1852088320\n'
+BUILD = dict(source_commit=SHA,iso_sha256=HASH,iso_size=1852088320,
+             architecture='amd64',version='27.0.0-rc.2',profile='vm-test',release_eligible=False,
+             build_id='2700-rc2-'+SHA[:12]+'-20261227T120000Z')
+
+
+def result():
+    return dict(schema=1,passed=True,source_commit=SHA,product=guest.DMI,phase='passed',
+                memory_kib=1960000,minimum_available_kib=190000,
+                **{flag:True for flag in probe.FLAGS},
+                **{field:HASH for field,_marker in probe.PROOFS.values()})
+
+
+class IdentityTests(unittest.TestCase):
+    def test_candidate(self):
+        for memory in (2048,4096):
+            with self.subTest(memory=memory):
+                report = probe.candidate(PIN,BUILD,SHA,memory)
+                self.assertEqual(report['memory_mib'],memory)
+                self.assertEqual(report['network'],'none')
+                self.assertFalse(report['passed'])
+                self.assertFalse(report['production_component_overlay'])
+                for field,bad in (('profile','release'),('release_eligible',True),('iso_size',100),
+                                  ('source_commit','c'*40),('version','27.0.0-rc.1'),('architecture','arm64')):
+                    with self.assertRaises(RuntimeError):
+                        probe.candidate(PIN,dict(BUILD,**{field:bad}),SHA,memory)
+
+    def test_serial_only_fixed_outcomes(self):
+        self.assertFalse(probe.ci_only())
+        for status in guest.STATUS:
+            events = ('session','typing-start','typing-'+status,'done')
+            self.assertTrue(all(probe.valid_event(i,value) for i,value in enumerate(events)))
+        for index,value in ((2,'done'),(1,'typing-pass'),(-1,'done'),(4,'done')):
+            self.assertFalse(probe.valid_event(index,value))
+
+    def test_readback_rejects_private_data_and_incomplete_success(self):
+        data = result()
+        self.assertEqual(probe.validated(data,SHA,2048),data)
+        for flag in probe.FLAGS:
+            with self.assertRaises(RuntimeError):
+                probe.validated(dict(data,**{flag:False}),SHA,2048)
+        for field,value in (('password','private'),('text','private'),('electron_sandbox',1),
+                            ('minimum_available_kib',0),('memory_kib',4096000),('gtk_sha256','bad'),
+                            ('phase','clipboard_capture'),('source_commit','c'*40)):
+            with self.assertRaises(RuntimeError):
+                probe.validated(dict(data,**{field:value}),SHA,2048)
+        fail = dict(data,passed=False,phase='clipboard_capture',exception_type='private message')
+        self.assertNotIn('private message',json.dumps(probe.validated(fail,SHA,2048)))
+
+
+if __name__ == '__main__':
+    unittest.main()

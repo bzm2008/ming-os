@@ -1,0 +1,533 @@
+#!/usr/bin/python3
+"""Real XTEST input to isolated fixtures using installed desktop, engine and clipboard."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import subprocess
+import sys
+import time
+from urllib.parse import unquote
+
+HOME = Path('/home/mingtester')
+ROOT = Path('/usr/local/lib/ming-qa-typing')
+OUT = HOME / '.cache/ming-typing-vm'
+ELECTRON = Path('/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron')
+CLIP_TITLE = 'Ming 剪贴板历史'
+SHELLS = (Path('/usr/local/bin/ming-shell'),Path('/usr/bin/ming-shell'))
+QUIET = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+REPORT = dict(schema=1, passed=False)
+PROCESS = []
+
+
+def check(ok):
+    if not ok:
+        raise RuntimeError('typing check stopped')
+
+
+def phase(name):
+    REPORT['phase'] = name
+    temp = OUT / 'report.tmp'
+    temp.write_text(json.dumps(REPORT, ensure_ascii=True) + '\n')
+    temp.replace(OUT / 'report.json')
+
+
+def wait(fn, seconds=12):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            value = fn()
+            if value:
+                return value
+        except (FileNotFoundError, subprocess.CalledProcessError, json.JSONDecodeError):
+            pass
+        time.sleep(.2)
+    raise TimeoutError()
+
+
+def output(*args):
+    return subprocess.check_output(args, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   universal_newlines=True, timeout=5).strip()
+
+
+def xdo(*args):
+    subprocess.run(['xdotool', *args], check=True, timeout=8, **QUIET)
+
+
+def memory():
+    values = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines() if ':' in line)
+    total, available = (int(values[name].split()[0]) for name in ('MemTotal', 'MemAvailable'))
+    REPORT['memory_kib'] = total
+    REPORT['minimum_available_kib'] = min(available, REPORT.get('minimum_available_kib', available))
+
+
+def launch(*args):
+    child = subprocess.Popen(args, start_new_session=True, **QUIET)
+    PROCESS.append(child)
+    return child
+
+
+def stop(child):
+    if child.poll() is None:
+        check(os.getpgid(child.pid) == child.pid)
+        os.killpg(child.pid, signal.SIGTERM)
+        try:
+            child.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=5)
+
+
+def owned(pid):
+    return pid > 1 and Path('/proc', str(pid)).stat().st_uid == os.getuid()
+
+
+def focused(xid):
+    from Xlib import error
+    try:
+        raw = X.get_input_focus().focus
+        while hasattr(raw, 'id') and raw.id != X.screen().root.id:
+            if raw.id == int(xid):
+                return True
+            raw = raw.query_tree().parent
+    except error.BadWindow:
+        pass
+    return False
+
+
+def keys(target, *args):
+    target.assert_focus()
+    xdo('key', '--clearmodifiers', *args)
+    time.sleep(.18)
+
+
+def type_text(target, ascii_value):
+    check(all(ord(c) < 128 for c in ascii_value))
+    target.assert_focus()
+    xdo('type', '--clearmodifiers', '--delay', '70', ascii_value)
+    time.sleep(.2)
+
+
+def ensure_ime(name):
+    if name == 'english':
+        subprocess.run(['fcitx5-remote', '-c'], check=True, timeout=5, **QUIET)
+        wait(lambda: output('fcitx5-remote') == '1')
+    else:
+        subprocess.run(['fcitx5-remote', '-o'], check=True, timeout=5, **QUIET)
+        subprocess.run(['fcitx5-remote', '-s', name], check=True, timeout=5, **QUIET)
+        wait(lambda: output('fcitx5-remote', '-n') == name and output('fcitx5-remote') == '2')
+
+
+def visible_ids(pattern):
+    try:
+        return output('xdotool', 'search', '--onlyvisible', '--name', pattern).splitlines()
+    except subprocess.CalledProcessError:
+        return []
+
+
+class Editor:
+    def __init__(self, kind, sha):
+        self.kind = kind
+        self.root = OUT / kind
+        self.root.mkdir(mode=0o700)
+        if kind == 'gtk':
+            args = ['/usr/bin/python3', '-IB', str(ROOT / 'gtk.py'), sha, str(self.root)]
+        elif kind == 'electron':
+            args = [str(ELECTRON), '--ozone-platform=x11', str(ROOT / 'electron.cjs'), sha]
+        else:
+            profile = self.root / 'profile'
+            profile.mkdir(mode=0o700)
+            (profile / 'user.js').write_text(
+                'user_pref("browser.shell.checkDefaultBrowser", false);\n'
+                'user_pref("browser.aboutwelcome.enabled", false);\n'
+                'user_pref("browser.startup.homepage_override.mstone", "ignore");\n'
+                'user_pref("datareporting.policy.dataSubmissionPolicyBypassNotification", true);\n'
+                'user_pref("browser.newtabpage.enabled", false);\n')
+            args = ['/usr/bin/firefox-esr', '--no-remote', '--new-instance', '--profile',
+                    str(profile), (ROOT / 'browser.html').as_uri()]
+        self.proc = launch(*args)
+        pattern = '^MingTyping-' + {'gtk':'GTK$', 'electron':'Electron$', 'browser':'Firefox-'}[kind]
+        self.wid = wait(lambda: self.window(pattern), 45)
+        self.activate()
+
+    def window(self, pattern):
+        check(self.proc.poll() is None)
+        windows = visible_ids(pattern)
+        if len(windows) == 1:
+            return windows[0]
+
+    def check_owner(self):
+        check(self.proc.poll() is None and owned(self.proc.pid)
+              and output('xdotool', 'getwindowpid', self.wid) == str(self.proc.pid))
+        if self.kind == 'electron':
+            check(Path('/proc', str(self.proc.pid), 'exe').resolve() == ELECTRON)
+
+    def assert_focus(self):
+        check(guard['session_ready']())
+        self.check_owner()
+        check(focused(self.wid) and output('xdotool', 'getactivewindow') == self.wid)
+
+    def activate(self):
+        self.check_owner()
+        xdo('windowactivate', '--sync', self.wid)
+        wait(lambda: focused(self.wid))
+        self.assert_focus()
+        if self.kind == 'browser':
+            # Only the synthetic document's autofocus textarea, below its header.
+            xdo('mousemove', '--window', self.wid, '150', '170', 'click', '1')
+        wait(lambda: self.state().get('focused') and self.state().get('text') is not None, 20)
+
+    def state(self):
+        self.check_owner()
+        if self.kind == 'browser':
+            title = output('xdotool', 'getwindowname', self.wid)
+            match = re.search(r'^MingTyping-Firefox-active-(.*?)-end(?:\s|$)', title)
+            return {'text':unquote(match.group(1)), 'focused':True} if match else {}
+        path = self.root / 'state.json'
+        check(not path.is_symlink())
+        return json.loads(path.read_text())
+
+    def expect(self, text):
+        self.assert_focus()
+        wait(lambda: self.state().get('focused') and self.state().get('text') == text and not self.state().get('composing'))
+
+    def clear(self):
+        ensure_ime('english')
+        keys(self, 'ctrl+a', 'Delete')
+        self.expect('')
+
+    def set_text(self, text):
+        self.clear()
+        type_text(self, text)
+        self.expect(text)
+
+    def copy(self, text):
+        self.set_text(text)
+        keys(self, 'ctrl+a', 'ctrl+c')
+        time.sleep(1.6)
+
+
+def electron_sandbox(editor):
+    import psutil
+    def renderer():
+        checked = []
+        for child in psutil.Process(editor.proc.pid).children(recursive=True):
+            try:
+                cmd = child.cmdline()
+                if not any('--type=renderer' in part.split() for part in cmd):
+                    continue
+                forbidden = ('--no-sandbox','--disable-setuid-sandbox','--disable-seccomp-filter-sandbox')
+                if any(flag in part.split() for flag in forbidden for part in cmd):
+                    return False
+                state = Path('/proc',str(child.pid),'status').read_text()
+                if re.search(r'^NoNewPrivs:\s*1$', state, re.M) and re.search(r'^Seccomp:\s*2$', state, re.M):
+                    checked.append(True)
+                else:
+                    return False
+            except (OSError, psutil.Error):
+                continue
+        return bool(checked)
+    return bool(wait(renderer, 15))
+
+
+def image(target):
+    import gi
+    gi.require_version('Gdk', '3.0')
+    gi.require_version('GdkX11', '3.0')
+    from gi.repository import Gdk, GdkX11
+    from PIL import Image
+    target.assert_focus()
+    display = Gdk.Display.get_default() or Gdk.Display.open(os.environ['DISPLAY'])
+    handle = GdkX11.X11Window.foreign_new_for_display(display, int(target.wid))
+    check(handle and 340 <= handle.get_width() <= 1280 and 180 <= handle.get_height() <= 800)
+    data = Gdk.pixbuf_get_from_window(handle, 0, 0, handle.get_width(), handle.get_height())
+    check(data)
+    path = OUT / 'frame.png'
+    try:
+        check(data.savev(str(path),'png',[],[]))
+        target.assert_focus()
+        with Image.open(path) as im:
+            return im.convert('RGB')
+    finally:
+        if path.exists():
+            path.unlink()
+
+
+def proof(target, name):
+    im = image(target)
+    if isinstance(target, Overlay):
+        w, h = im.size
+        im = im.crop((w//2-270, 0, w//2+270, h))
+    file = OUT / (name + '.png')
+    im.save(file, format='PNG')
+    REPORT[name + '_sha256'] = hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def ime(editor):
+    phase(editor.kind + '_pinyin')
+    editor.expect('')
+    ensure_ime('pinyin')
+    type_text(editor, 'wangluo')
+    keys(editor, 'space')
+    editor.expect('网络')
+    REPORT[editor.kind + '_pinyin'] = True
+    phase(editor.kind + '_english')
+    keys(editor, 'ctrl+space')
+    wait(lambda: output('fcitx5-remote') == '1')
+    type_text(editor, 'ming')
+    editor.expect('网络ming')
+    REPORT[editor.kind + '_english'] = True
+    phase(editor.kind + '_wubi')
+    editor.clear()
+    ensure_ime('wbx')
+    type_text(editor, 'wqvb')
+    # The Wubi table may auto-commit a unique full code.
+    if editor.state().get('text') != '你好' or editor.state().get('composing'):
+        keys(editor, 'space')
+    editor.expect('你好')
+    REPORT[editor.kind + '_wubi'] = True
+    ensure_ime('english')
+    type_text(editor, ' ALPINE')
+    editor.expect('你好 ALPINE')
+    proof(editor, editor.kind)
+    memory()
+
+
+def normalized(text):
+    return ''.join(text.split())
+
+
+def ascii_norm(text):
+    return re.sub('[^A-Z]', '', text.upper())
+
+
+class Overlay:
+    def __init__(self, editor):
+        self.editor = editor
+        editor.assert_focus()
+        ensure_ime('english')
+        check(not visible_ids('^' + CLIP_TITLE + '$'))
+        keys(editor, 'Super_L+v')
+        self.wid = wait(self.window)
+
+    def window(self):
+        ids = visible_ids('^' + CLIP_TITLE + '$')
+        if len(ids) == 1 and focused(ids[0]):
+            return ids[0]
+
+    def assert_focus(self):
+        check(guard['session_ready']() and focused(self.wid))
+        pid = int(output('xdotool', 'getwindowpid', self.wid))
+        check(owned(pid))
+        argv = Path('/proc', str(pid), 'cmdline').read_bytes().split(b'\0')
+        shells = {path.resolve() for path in SHELLS if path.is_file() and path.stat().st_uid == 0}
+        check(any(Path(os.fsdecode(arg)).resolve() in shells for arg in argv if arg.startswith(b'/')))
+
+    def rows(self, language='chi_sim+eng'):
+        im = image(self)
+        w, h = im.size
+        left = w//2-270
+        path = OUT / 'ocr.png'
+        im.crop((left, 0, left+540, h)).save(path, format='PNG')
+        raw = subprocess.check_output(['tesseract',str(path),'stdout','-l',language,'--psm','11','tsv'],
+                                      stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                                      universal_newlines=True,timeout=15)
+        path.unlink()
+        groups = {}
+        for line in raw.splitlines()[1:]:
+            cells = line.split('\t',11)
+            if len(cells) != 12 or not cells[-1].strip():
+                continue
+            x,y,width,height = (int(cells[i]) for i in range(6,10))
+            key = tuple(cells[1:5])
+            groups.setdefault(key,[]).append((cells[-1],x+left,y,x+left+width,y+height))
+        return [(' '.join(word[0] for word in words),
+                 min(word[1] for word in words), min(word[2] for word in words),
+                 max(word[3] for word in words), max(word[4] for word in words))
+                for words in groups.values()]
+
+    def read(self):
+        return normalized(' '.join(row[0] for row in self.rows()))
+
+    def contains(self, value):
+        return value in self.read()
+
+    def marker_row(self, marker):
+        found = [row for row in self.rows('eng') if ascii_norm(marker) in ascii_norm(row[0])]
+        return found[0] if len(found) == 1 else None
+
+    def button(self, label):
+        def find():
+            found = [row for row in self.rows() if label in normalized(row[0])]
+            return found[0] if len(found) == 1 else None
+        text,x,y,right,bottom = wait(find, 10)
+        self.assert_focus()
+        check(420 < (x+right)//2 < 860 and 0 < (y+bottom)//2 < 800)
+        xdo('mousemove', str((x+right)//2), str((y+bottom)//2), 'click','1')
+        time.sleep(.7)
+
+    def close(self):
+        keys(self, 'Escape')
+        wait(lambda: not visible_ids('^' + CLIP_TITLE + '$'))
+        self.editor.assert_focus()
+
+    def search(self, query):
+        # Reopening the installed overlay puts keyboard focus on its search entry.
+        ensure_ime('english')
+        keys(self, 'ctrl+a', 'Delete')
+        type_text(self, query)
+
+    def require_closed(self):
+        wait(lambda: not visible_ids('^' + CLIP_TITLE + '$'))
+        self.editor.assert_focus()
+
+
+def clip(gtk, electron):
+    phase('clipboard_consent')
+    gtk.activate()
+    gtk.copy('BEFORE ALPHA')
+    panel = Overlay(gtk)
+    check(wait(lambda: panel.contains('开启历史')) and panel.marker_row('BEFORE ALPHA') is None)
+    REPORT['clipboard_default_off'] = True
+    panel.button('开启历史')
+    check(wait(lambda: panel.contains('清空历史')) and panel.marker_row('BEFORE ALPHA') is None)
+    REPORT['clipboard_consent'] = True
+    panel.close()
+    phase('clipboard_capture')
+    gtk.copy('CEDAR PATH')
+    gtk.copy('FROST LAKE')
+    panel = Overlay(gtk)
+    wait(lambda: panel.marker_row('CEDAR PATH') and panel.marker_row('FROST LAKE'))
+    REPORT['clipboard_text_captured'] = True
+    panel.search('CEDAR')
+    wait(lambda: panel.marker_row('CEDAR PATH') and not panel.marker_row('FROST LAKE'))
+    REPORT['clipboard_search'] = True
+    # First Tab selects the matching row, second Tab its pin icon.
+    keys(panel, 'Tab', 'Tab', 'space')
+    panel.assert_focus()
+    panel.close()
+    gtk.copy('MAPLE HILL')
+    panel = Overlay(gtk)
+    def pinned():
+        cedar, maple = panel.marker_row('CEDAR PATH'), panel.marker_row('MAPLE HILL')
+        return cedar and maple and cedar[2] < maple[2]
+    wait(pinned)
+    REPORT['clipboard_pin'] = True
+    proof(panel, 'clipboard')
+    panel.close()
+    phase('clipboard_privacy')
+    gtk.copy('password synthetic alpha')
+    # Confirm the synthetic password-shaped text really entered the clipboard,
+    # using a second controlled fixture, before claiming history rejected it.
+    electron.activate()
+    electron.clear()
+    keys(electron,'ctrl+v')
+    electron.expect('password synthetic alpha')
+    electron.clear()
+    gtk.activate()
+    panel = Overlay(gtk)
+    wait(lambda: panel.marker_row('CEDAR PATH') and not panel.marker_row('PASSWORD'))
+    REPORT['clipboard_password_filtered'] = True
+    panel.close()
+    # Act on the dedicated GTK fixture button, not the clipboard service.
+    gtk.clear()
+    keys(gtk, 'Tab', 'space')
+    wait(lambda: gtk.state().get('mime_published') is True)
+    time.sleep(2)
+    keys(gtk, 'shift+Tab')
+    gtk.expect('')
+    panel = Overlay(gtk)
+    wait(lambda: panel.marker_row('CEDAR PATH') and not panel.marker_row('VIOLET'))
+    REPORT['clipboard_sensitive_mime_filtered'] = True
+    panel.close()
+    phase('clipboard_paste')
+    electron.activate()
+    electron.clear()
+    panel = Overlay(electron)
+    panel.search('CEDAR')
+    wait(lambda: panel.marker_row('CEDAR PATH'))
+    keys(panel, 'Return')
+    panel.require_closed()
+    keys(electron, 'ctrl+v')
+    electron.expect('CEDAR PATH')
+    REPORT['clipboard_cross_app_paste'] = True
+    proof(electron, 'paste')
+    phase('clipboard_clear')
+    panel = Overlay(electron)
+    panel.button('清空历史')
+    wait(lambda: panel.contains('暂无记录') and not panel.marker_row('CEDAR PATH'))
+    REPORT['clipboard_clear'] = True
+    panel.button('停用并清空')
+    wait(lambda: panel.contains('开启历史'))
+    panel.close()
+    gtk.activate()
+    gtk.copy('AFTER BIRCH')
+    panel = Overlay(gtk)
+    wait(lambda: panel.contains('开启历史'))
+    panel.button('开启历史')
+    wait(lambda: panel.contains('暂无记录') and not panel.marker_row('AFTER BIRCH'))
+    panel.button('停用并清空')
+    wait(lambda: panel.contains('开启历史'))
+    panel.close()
+    REPORT['clipboard_disabled_no_capture'] = True
+    memory()
+
+
+def main():
+    global guard, X
+    guard = runpy.run_path(str(ROOT / 'typing_guest.py'))
+    sha = sys.argv[1]
+    guard['identity'](sha)
+    check(guard['session_ready']())
+    os.umask(0o077)
+    OUT.mkdir(mode=0o700)
+    REPORT.update(source_commit=sha, product=guard['DMI'], offline=True, ordinary_before=True)
+    from Xlib import display
+    X = display.Display()
+    check(output('xdotool', 'getdisplaygeometry') == '1280 800')
+    phase('services')
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(TimeoutError()))
+    try:
+        memory()
+        check(wait(lambda: output('fcitx5-remote') in ('1','2'), 20))
+        REPORT['installed_engine'] = True
+        gtk = Editor('gtk',sha)
+        ime(gtk)
+        electron = Editor('electron',sha)
+        REPORT['electron_sandbox'] = electron_sandbox(electron)
+        ime(electron)
+        clip(gtk,electron)
+        stop(electron.proc)
+        stop(gtk.proc)
+        browser = Editor('browser',sha)
+        ime(browser)
+        stop(browser.proc)
+        REPORT['ordinary_after'] = bool(guard['session_ready']())
+        check(REPORT['ordinary_after'])
+        REPORT['passed'] = True
+        phase('passed')
+    except Exception as error:
+        REPORT['exception_type'] = type(error).__name__
+        phase(REPORT['phase'])
+    finally:
+        # A failed test may leave the shell overlay open. Only dismiss the
+        # positively identified, focused shell window; never type into a different app.
+        try:
+            ids = visible_ids('^' + CLIP_TITLE + '$')
+            if len(ids) == 1 and focused(ids[0]):
+                overlay = object.__new__(Overlay)
+                overlay.wid = ids[0]
+                keys(overlay,'Escape')
+        except Exception:
+            pass
+        for child in reversed(PROCESS):
+            stop(child)
+        X.close()
+    return 0 if REPORT['passed'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
