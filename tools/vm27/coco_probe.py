@@ -48,7 +48,7 @@ def candidate(media, memory, mode):
             and build["version"] in ("27.0.0-beta.2", "27.0.0-beta.3", "27.0.0-rc.1")
             and build["release_eligible"] is False and build["profile"] == "vm-test",
             "candidate identity mismatch")
-    report = dict(schema=3, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
+    report = dict(schema=4, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
                   memory_mib=memory, mode=mode, network="none", version=build["version"],
                   package="cocomusic", upstream="0.1.8", deb_size=guest.SIZE, deb_sha256=guest.DIGEST,
                   close_behavior="quit", test_seconds=guest.MODES[mode][1], component_overlay=bool(options),
@@ -112,9 +112,9 @@ def check_guest(data):
     return data
 
 
-def passed(data, mode):
-    count, duration = guest.MODES[mode]
-    return (data.get("status") == "passed" and data.get("store_state") == "installed"
+def normal_cycles_passed(data, mode):
+    count = guest.MODES[mode][0]
+    return (data.get("store_state") == "installed"
             and data.get("store_installed") is True and data.get("store_named_coco") is True
             and all(data.get(key) is True for key in
             ("offline", "user", "package_verified", "store_started", "installed", "desktop",
@@ -123,12 +123,28 @@ def passed(data, mode):
             and data.get("opens") == data.get("exits") == count
             and data.get("observations", 0) >= count and data.get("first_window_ms", 0) > 0
             and data.get("first_pss_kib", 0) > 0 and data.get("cpu_peak_pct", -1) >= 0
-            and "x11_diagnostic_window" not in data
-            and (not duration or (data.get("tone_verified") is True
+            and "x11_diagnostic_window" not in data)
+
+
+def passed(data, mode):
+    duration = guest.MODES[mode][1]
+    return (data.get("status") == "passed" and normal_cycles_passed(data, mode)
+            and (not duration or (audio_session_passed(data)
                  and data.get("elapsed_s", 0) >= duration
                  and data.get("signal_hits", 0) >= (300 if duration == 3600 else 3)
                  and data.get("signal_samples") == data["signal_hits"]
                  and min(data.get("left_peak", 0), data.get("right_peak", 0)) > 30)))
+
+
+def audio_session_passed(data):
+    return (all(data.get(key) is True for key in (
+                "audio_main_opened", "audio_delete_supported", "audio_forwarded", "audio_window_viewable",
+                "audio_main_pid_unchanged", "audio_renderer_restricted", "audio_hda", "audio_closed",
+                "tone_verified"))
+            and data.get("audio_forward_rc") == 0 and data.get("audio_initial_width", 0) >= 500
+            and data.get("audio_initial_height", 0) >= 320 and data.get("audio_renderer_count", 0) > 0
+            and data.get("audio_role") in ("main", "mini", "docked")
+            and data["audio_role"] == guest.window_role(data.get("audio_width", 0), data.get("audio_height", 0)))
 
 
 def package_records(g):
@@ -270,7 +286,7 @@ def observe_feedback(vm):
 
 
 def wait_done(vm):
-    deadline = time.monotonic() + guest.MODES[vm.coco_check][1] + 1350
+    deadline = time.monotonic() + guest.MODES[vm.coco_check][1] + 1750
     last = time.monotonic()
     while time.monotonic() < deadline:
         vm.alive()
@@ -294,7 +310,7 @@ def inspect(vm):
         records = package_records(g)
         vm.report["installed_on_disk"] = len(records) == 1 and {
             b"Architecture: amd64", b"Status: install ok installed", b"Version: 0.1.8"
-        } <= set(records[0]) and g.is_file(str(guest.BINARY))
+        } <= set(records[0]) and bool(g.is_file(str(guest.BINARY)))
         vm.report["dpkg_record"] = bool(records)
         vm.report["dpkg_incomplete"] = any(
             line.startswith(b"Status:") and any(word in line for word in
@@ -367,7 +383,10 @@ def install_and_measure(vm, secret):
                                  and vm.report["guest"].get("store_state") == "installed"
                                  and vm.report["guest"].get("store_installed") is True
                                  and vm.report.get("submitted_once") is True)
-    ok = vm.report["store_passed"] and passed(vm.report["guest"], vm.coco_check)
+    data = vm.report["guest"]
+    vm.report["normal_cycles_passed"] = normal_cycles_passed(data, vm.coco_check)
+    vm.report["audio_session_passed"] = audio_session_passed(data) if vm.report["test_seconds"] else None
+    ok = vm.report["store_passed"] and passed(data, vm.coco_check)
     record_outcome(vm.report, ok)
     stage(vm, "component_verified" if vm.report["component_test_passed"] else
           "verified" if vm.report["passed"] else "guest_failed")
