@@ -27,7 +27,7 @@ PROBE_HASHES = {
     'probe.cjs': '2b32fc2171e20dea11363d84b2e08a865b7b539dcb003eca01d9959feb7d2f09',
     'signal.cjs': '7d81b403c3796557929eed41271ef25b8b119fe9789e8425f4446eab9a421d79',
 }
-PINNED_TEST_COMMIT = '83ccc01a55d3ad96d3f980bd2f3b7168ef9f5d07'
+PINNED_TEST_COMMIT = '595d4fceeb0bd7ff2bb8dac923a84b2b2385d197'
 PICTURES = ('library', 'dark', 'large-text', 'narrow')
 EVENTS = ('done',)
 TOP_FLAGS = ('offline', 'native_installed', 'original_absent_before', 'original_profile_unchanged_by_tinglan',
