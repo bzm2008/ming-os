@@ -64,6 +64,23 @@ def dock_icons(image, first, gear, size):
             and glyph(image, "gear", gear, size))
 
 
+def pinned_browser(image, plan):
+    """One running browser on the supplied ten-item default Dock.
+
+    Verify four unshifted icons and the only running indicator. This
+    distinguishes a running pinned sail from a detached Firefox icon,
+    even on the classic left-anchored Dock where other icons do not move.
+    """
+    if not dock_icons(image, plan.center(0), plan.center(8), plan.icon):
+        return False
+    left, top, width, height = plan.middle
+    x, y = plan.center(1)
+    mark, pixels = color(image, (left+2, y+19, left+width-2, top+height-1), (0, 125, 101), 8)
+    return (8 <= mark[2]-mark[0] <= 18 and 3 <= mark[3]-mark[1] <= 6
+            and abs(center(mark)[0]-x) <= 2 and abs(center(mark)[1]-(y+23)) <= 2
+            and 25 <= pixels <= 72)
+
+
 def dock_tab(image):
     """Find a normal-density Dock even while an extra running app shifts it."""
     if image.size != (1280, 800):

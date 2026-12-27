@@ -87,3 +87,28 @@ def test_uniform_tiles_and_swapped_ink_cannot_stand_in_for_icons(vision):
     draw.rectangle((392, 740, 424, 742), "#196ec9")
     draw.rectangle((392, 743, 393, 750), "#196ec9")
     assert ql.dock_tab(image) == 0
+
+
+@pytest.mark.parametrize("mode", ["split", "classic", "unified"])
+def test_browser_marker_is_under_the_sail_without_an_extra_task(vision, mode, monkeypatch):
+    _, ql = vision
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "desktop/shell"))
+    from ming_shell.layout27 import layout
+    plan = layout((0, 0, 1280, 800), 10, {"layout": mode})
+    im = Image.new("RGB", (1280, 800), "#dbf5ed")
+    for index, name in ((0, "files"), (1, "browser"), (2, "store"), (8, "gear")):
+        x, y = plan.center(index)
+        for u, v, rgb, _ in ql.FEATURES[name]:
+            im.putpixel((x+round((u-50)*.38), y+round((v-50)*.38)), tuple(bytes.fromhex(rgb)))
+    assert ql.dock_icons(im, plan.center(0), plan.center(8), 38)
+    assert not ql.pinned_browser(im, plan)
+    def mark(image, slot):
+        x, y = plan.center(slot)
+        ImageDraw.Draw(image).rounded_rectangle((x-7, y+21, x+6, y+24), 2, "#007d65")
+    wrong = im.copy()
+    mark(wrong, 9)
+    assert not ql.pinned_browser(wrong, plan)
+    mark(im, 1)
+    assert ql.pinned_browser(im, plan)
+    mark(im, 9)
+    assert not ql.pinned_browser(im, plan)

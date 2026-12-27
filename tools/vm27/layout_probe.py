@@ -11,6 +11,7 @@ import time
 from PIL import Image, ImageChops, ImageStat
 
 from coordinates import layout
+import qinglan_pixels as ql
 from interaction_gui import blue, difference, green, move
 from run import normal_power, signin
 from update_fixture import appliance, identity, require
@@ -274,6 +275,12 @@ def report_visible(image):
     return {"scope", "cpu", "devices", "state"} <= report_markers(image)
 
 
+def report_centered(image):
+    (x, y, right, bottom), count = color(image, (0, 0, *image.size), (255, 255, 255), 2)
+    return (abs(x+right-image.width) <= 2 and abs(y+bottom-image.height) <= 2
+            and abs(right-x-660) <= 2 and abs(bottom-y-640) <= 2 and count > 170000)
+
+
 def open_report(vm, storage):
     target = report_button(storage)
     vm.click(*target)
@@ -285,6 +292,8 @@ def open_report(vm, storage):
         tags = report_markers(image)
         if {"scope", "cpu", "devices", "state"} <= tags:
             keep(vm, "compatibility", image)
+            require(report_centered(image), "compatibility report not centered above onboarding")
+            stage(vm, "report-geometry", report_centered=True)
             return
         if sorted(tags) != vm.layout_report.get("report_markers"):
             stage(vm, "inspecting-compatibility", report_markers=sorted(tags))
@@ -506,14 +515,20 @@ def fullscreen(vm, plan):
         return color(im, (420, 170, 1240, 674), (17, 106, 82), 6)[1] > 1100
 
     def visible(im):
-        return home(im) and dock_visible(im, plan)
+        return home(im) and dock_visible(im, plan) and ql.pinned_browser(im, plan)
 
     def hidden(im):
         return (home(im) and color(im, around(plan.start), (130, 214, 212), 9)[1] < 8
                 and all(min(ImageStat.Stat(im.crop(box)).mean) > 205 for box in
                         ((5, 744, 29, 795), (1241, 744, 1265, 795), (380, 739, 900, 799))))
 
-    wait(vm, "windowed", visible)
+    try:
+        wait(vm, "windowed", visible)
+    except RuntimeError:
+        current = frame(vm)
+        if home(current) and re.search("搜索网页|常用网站|输入关键词", ocr(current, (128, 109, 1152, 672), mode=11)):
+            keep(vm, "browser-unmatched", current)
+        raise
     vm.key("f11")
     time.sleep(1.5)
     full = wait(vm, "fullscreen", hidden)
@@ -531,6 +546,13 @@ def fullscreen(vm, plan):
     wait(vm, "window-restored", visible)
     vm.key("meta_l+comma")
     wait(vm, "desktop-restored", lambda im: desktop(im, plan))
+    # Activate the original pinned task, without opening a new URL or tab.
+    vm.click(*plan.center(1))
+    move(vm, 211, 686)
+    wait(vm, "pinned-browser-restored", visible)
+    vm.key("meta_l+comma")
+    wait(vm, "final-desktop", lambda im: desktop(im, plan))
+    stage(vm, "pinned-browser", pinned_browser_indicator=True)
     return variations
 
 
@@ -569,6 +591,7 @@ def exercise(vm, secret):
             "missing first-login observations")
     bars = plans(vm)
     wait(vm, "first-desktop", lambda im: desktop(im, bars["classic"]))
+    check_entries(vm, bars["classic"])
     image = settings(vm, bars, "classic")
     image = choose(vm, bars, image, "classic", "unified", cancel=True)
     image = choose(vm, bars, image, "classic", "split")

@@ -224,7 +224,9 @@ def fullscreen(vm):
         # on both the packaged file: URL and the local extension page.
         return color(im, (420, 170, 1240, 674), (17, 106, 82), 4)[1] > 1200
 
-    browser = observe(vm, 'windowed', lambda im: visible(im) and start_page(im))
+    plan = layout(vm)
+    browser = observe(vm, 'windowed', lambda im:
+                      visible(im) and start_page(im) and ql.pinned_browser(im, plan))
     vm.key('f11')
     time.sleep(1.5)
 
@@ -252,14 +254,14 @@ def fullscreen(vm):
         raise
     vm.key('meta_l+h')
     time.sleep(1.1)
-    overlay = observe(vm, 'overlay', visible)
+    overlay = observe(vm, 'overlay', lambda im: visible(im) and ql.pinned_browser(im, plan))
     vm.key('esc')
     hidden = observe(vm, 'dismissed', filled)
     # Independently exercise bottom-edge dwell and leave without pressing
     # another key. The pointer never passes over a browser link or Dock icon.
     edge_start = time.monotonic()
     move(vm, 211, 799)
-    edge = observe(vm, 'edge', visible, timeout=4)
+    edge = observe(vm, 'edge', lambda im: visible(im) and ql.pinned_browser(im, plan), timeout=4)
     edge_seen_ms = round((time.monotonic() - edge_start) * 1000)
     leave_start = time.monotonic()
     move(vm, 211, 686)
@@ -273,7 +275,7 @@ def fullscreen(vm):
         and difference(browser, im, (380, 784, 900, 799)) < 3))
     vm.key('meta_l+comma')
     observe(vm, 'minimized', grouped)
-    return dict(dock_pixels={name: dock(image) for name, image in (
+    return dict(pinned_browser_indicator=True, dock_pixels={name: dock(image) for name, image in (
         ('windowed', browser), ('fullscreen', full), ('overlay', overlay),
         ('dismissed', hidden), ('edge', edge), ('auto-hidden', away), ('restored', restored))},
         page_deltas=deltas, edge_seen_ms=edge_seen_ms, auto_hidden_ms=auto_hidden_ms)

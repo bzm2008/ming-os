@@ -251,3 +251,17 @@ def test_skip_login_requires_real_four_glyph_caption(probe, monkeypatch):
         monkeypatch.setattr(probe, "ocr", lambda *_a, **_kw: other)
         with pytest.raises(RuntimeError, match="missing offline"):
             probe.skip_login_target(image)
+
+
+@pytest.mark.parametrize("size", [(1024, 768), (1280, 800)])
+def test_report_requires_centered_card_with_visible_content(probe, size):
+    x, y = size[0]//2-330, size[1]//2-320
+    for offset, expected in ((0, True), (-60, False)):
+        im = Image.new("RGB", size, "#335447")
+        draw = ImageDraw.Draw(im)
+        box = (x+offset, y, x+659+offset, y+639)
+        draw.rounded_rectangle(box, 22, "white")
+        assert probe.report_centered(im) is expected
+        draw.rectangle(box, "#335447")
+        draw.rounded_rectangle(box, 22, outline="white", width=3)
+        assert not probe.report_centered(im)
