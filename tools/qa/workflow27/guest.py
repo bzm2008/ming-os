@@ -4,6 +4,8 @@ The two citation envelopes are synthetic. This does not simulate an HTTPS select
 """
 import hashlib
 import json
+import contextlib
+import errno
 import os
 from pathlib import Path
 import pwd
@@ -208,8 +210,32 @@ def electron():
         REPORT['no_automatic_files'] = not (Path.home()/'.local/share/ming-papyrus/library.sqlite3').exists()
         check(REPORT['no_automatic_files'])
     finally:
+        if REPORT.get('same_window') and REPORT.get('no_automatic_files'):
+            phase('close_test_processes')
         for proc in reversed(processes):
             stop(proc)
+
+
+@contextlib.contextmanager
+def private_profile():
+    """Let the dedicated Electron helper drain its profile before removal."""
+    profile=tempfile.TemporaryDirectory(dir=OUT,prefix="test-")
+    folder=Path(profile.name)
+    check(folder.parent==OUT and folder.resolve()==folder and folder.stat().st_uid==os.getuid())
+    try:
+        yield str(folder)
+    finally:
+        # Only ENOTEMPTY is retryable. A late helper may finish an atomic
+        # preference file shortly after its own parent exits.
+        for attempt in range(5):
+            time.sleep(.5)
+            try:
+                profile.cleanup()
+                break
+            except OSError as exc:
+                if exc.errno!=errno.ENOTEMPTY or attempt==4:
+                    raise
+        check(not folder.exists())
 
 
 def main():
@@ -222,7 +248,7 @@ def main():
     try:
         for file in (XPI,HOST,ELECTRON,Path('/usr/bin/ming-tea'),Path('/usr/bin/ming-browserctl')):
             check(file.is_file() and file.resolve() == file and file.stat().st_uid == 0 and not file.stat().st_mode & 0o022)
-        with tempfile.TemporaryDirectory(dir=OUT,prefix='test-') as tmp:
+        with private_profile() as tmp:
             root = Path(tmp)
             env = {k:os.environ[k] for k in ('DISPLAY','XAUTHORITY','DBUS_SESSION_BUS_ADDRESS',
                     'XDG_RUNTIME_DIR','LANG','XDG_CURRENT_DESKTOP') if k in os.environ}
@@ -233,6 +259,7 @@ def main():
                               OMP_THREAD_LIMIT='1')
             firefox(root)
             electron()
+            phase("profile_cleanup")
         REPORT.update(ordinary_offline_after=offline(),passed=True)
         phase('passed')
         return 0
