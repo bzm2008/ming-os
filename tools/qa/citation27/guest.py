@@ -446,10 +446,12 @@ class TeaLaunch:
             while time.monotonic() < end and not self.cancel.is_set():
                 # New PID names only. Never inspect other processes' command
                 # lines, environments, file contents, or desktop state.
-                for name in set(os.listdir('/proc')).difference(self.old):
-                    if not name.isdecimal():
-                        continue
-                    pid = int(name)
+                # The short-lived original vector can be reordered by the
+                # runtime before the first window appears. Test newest birth
+                # candidates first and do no reporting in the sampling window.
+                for pid in sorted((int(n) for n in os.listdir('/proc')
+                                   if n.isdecimal() and n not in self.old), reverse=True):
+                    name = str(pid)
                     proc = Path('/proc', name)
                     try:
                         if (os.getsid(pid) != pid or os.getpgid(pid) != pid
@@ -459,17 +461,23 @@ class TeaLaunch:
                         if born < self.minimum:
                             continue
                         fd = os.pidfd_open(pid)
+                        try:
+                            original = citation_command((proc/'cmdline').read_bytes())
+                            home = session_home((proc/'environ').read_bytes()) if original == 'tea_argv' else None
+                        except BaseException:
+                            os.close(fd)
+                            raise
                     except (FileNotFoundError, PermissionError, ProcessLookupError):
                         continue
                     self.events.append('watch_candidate')
                     self.handle = fd
                     self.pid, self.tick = pid, born
                     self.events.append('watch_pidfd')
-                    if citation_command((proc/'cmdline').read_bytes()) != 'tea_argv':
+                    if original != 'tea_argv':
                         self.events.append('watch_missed_argv')
                         return
                     self.events.extend(('watch_exact','tea_argv'))
-                    if session_home((proc/'environ').read_bytes()) != 'verified':
+                    if home != 'verified':
                         self.events.append('watch_wrong_home')
                         return
                     self.events.append('watch_home')
@@ -480,7 +488,7 @@ class TeaLaunch:
                     except FileNotFoundError:
                         pass
                     return
-                self.cancel.wait(.002)
+                self.cancel.wait(.0005)
             self.events.append('watch_timeout')
         except Exception:
             self.events.append('watch_error')
