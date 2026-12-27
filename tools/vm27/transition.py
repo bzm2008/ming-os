@@ -26,6 +26,7 @@ DOC = b'Ming QA: keep this personal document through rollback and confirmation.\
 UNIT = """[Unit]
 Description=Disposable old-system application of preverified, local test media
 After=local-fs.target
+After=ming-autologin-setup.service
 Before=display-manager.service
 ConditionPathExists=/var/lib/ming-acceptance/pending
 [Service]
@@ -69,6 +70,13 @@ mapfile -t owners < <(awk -F: '$3>=1000 && $3<60000 && $6=="/home/"$1 {print $1}
 owner=${owners[0]}
 [[ $(id -u "$owner") == 1000 && -d /home/$owner ]]
 python3 -I -c 'import secrets,sys; print(sys.argv[1]+":"+secrets.token_hex(24))' "$owner" | chpasswd
+# The 26.4.5 service re-enables passwordless groups at every boot, even
+# after a password is set. Provision the password-protected legacy
+# scenario persistently on the synthetic guest, including after rollback.
+[[ -f /etc/systemd/system/ming-autologin-setup.service ]]
+install -d -m755 /etc/systemd/system/ming-autologin-setup.service.d
+printf '%s\n' '[Unit]' 'ConditionKernelCommandLine=boot=live' \
+    >/etc/systemd/system/ming-autologin-setup.service.d/90-ming-protect-login.conf
 for group in autologin nopasswdlogin; do
     if id -nG "$owner" | tr ' ' '\n' | grep -Fx "$group" >/dev/null; then
         gpasswd -d "$owner" "$group" >/dev/null
@@ -211,6 +219,18 @@ def inspect(vm, name, layout, receipt):
         assert transaction['previous_slot']=='A' and transaction['target_slot']=='B'
         assert transaction['build_id']==receipt['build_id']
         g.umount_all()
+        if name == 'rollback-complete':
+            g.mount_ro(parts['A'],'/')
+            users = {b'aaccept', b'user'}
+            for line in g.read_file('/etc/group').splitlines():
+                key, _, _, members = line.split(b':')
+                if key in (b'autologin', b'nopasswdlogin'):
+                    assert not users.intersection(members.split(b','))
+            assert not g.exists('/etc/lightdm/lightdm.conf.d/99-legacy-fixture.conf')
+            for path in g.glob_expand('/etc/lightdm/lightdm.conf.d/*.conf'):
+                assert not re.search(rb'(?m)^[ \t]*autologin-user[ \t]*=[ \t]*\S',
+                                     g.read_file(path))
+            g.umount_all()
         g.mount_ro(parts['boot'],'/')
         saved=g.read_file('/grub/grubenv').decode(errors='replace')
         default=re.search(r'^saved_entry=.*Ming OS slot ([AB])$',saved,re.M)
@@ -379,7 +399,8 @@ def run(vm,media):
     rejected=inspect(vm,'rollback-requested',parts,receipt)
     assert rejected['state']=='rollback_required' and rejected['default']=='A' and rejected['next']=='A'
     vm.boot('recovered')
-    vm.wait('returned-to-preview',r'欢迎|账户|密码|用户名|安装完成|首次使用|下一步将|显示名称|aaccept|MingOSUser|登录|Password|MingOS',115)
+    screen=vm.wait('returned-to-preview',r'账户|密码|用户名|aaccept|MingOSUser|登录|Password|LogIn|Other[.]*|ming-os',130)
+    assert not re.search(r'所有应用程序|主文件夹|文件系统|MING-ROOT-B',screen,re.I)
     time.sleep(5)
     vm.capture('recovered-preview')
     shutdown_old(vm)
