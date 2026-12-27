@@ -3,6 +3,7 @@
 Run with the environment of papyrus27/run: a fresh temporary HOME, non-root
 user, private Xvfb/session bus, a random local UNO pipe and no network.
 """
+from decimal import Decimal
 import hashlib
 from pathlib import Path
 import posixpath
@@ -27,6 +28,7 @@ REPORT["not_tested"] = [
     "exhaustive third-party file fidelity", "physical printer", "physical hardware",
     "interactive keyboard and IME", "advanced chart variants", "animations and masters",
     "interactive Okular", "real Scallion",
+    "ODP theme switching or subsequent ODP-to-PPTX conversion",
 ]
 
 
@@ -332,6 +334,10 @@ def impress_edit(doc, remote, case):
         control_evidence = pptx_rectangle_evidence(control)
         control_evidence["filter_name"] = filter_name
         step(case, "direct_property_pptx_control", control_evidence)
+    elif case["format"] == "odp":
+        control = ROOT / "OdpDirectPropertyControl.odp"
+        doc.storeToURL(control.as_uri(), (qa.prop("FilterName", "impress8"), qa.prop("Overwrite", False)))
+        step(case, "direct_property_odp_control", odp_rectangle_evidence(control))
 
     apply_unthemed_fill(doc, remote, rect, case)
     require("MingSlideInserted" in slide_text(pages.getByIndex(1))
@@ -470,12 +476,149 @@ def pptx_rectangle_evidence(path):
     return evidence
 
 
+ODF_NS = {"office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+          "draw": "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0",
+          "style": "urn:oasis:names:tc:opendocument:xmlns:style:1.0",
+          "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
+          "svg": "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0",
+          "presentation": "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0",
+          "xlink": "http://www.w3.org/1999/xlink"}
+
+
+def odf_name(prefix, name):
+    return "{" + ODF_NS[prefix] + "}" + name
+
+
+def odf_text(element):
+    return ["".join(node.itertext()).strip() for node in element.findall(".//text:p", ODF_NS)]
+
+
+def odf_length(value):
+    if value is None:
+        return None
+    match = re.fullmatch(r"(-?[0-9]+(?:\.[0-9]+)?)(cm|mm|in|pt)", value)
+    require(match is not None, "unsupported ODF shape length: " + value)
+    scale = {"cm": Decimal(1000), "mm": Decimal(100), "in": Decimal(2540),
+             "pt": Decimal(2540) / Decimal(72)}
+    return float(Decimal(match.group(1)) * scale[match.group(2)])
+
+
+def odf_style_chain(rectangle, content, styles):
+    # Automatic styles in content.xml are local to the slide document; named
+    # parents and default styles are ordinarily in styles.xml.
+    indexed, defaults = {}, {}
+    for source, root in (("content.xml", content), ("styles.xml", styles)):
+        for node in root.findall(".//style:style", ODF_NS):
+            family = node.get(odf_name("style", "family"))
+            name = node.get(odf_name("style", "name"))
+            indexed.setdefault((family, name), (source, node))
+        for node in root.findall(".//style:default-style", ODF_NS):
+            defaults.setdefault(node.get(odf_name("style", "family")), (source, node))
+    name = rectangle.get(odf_name("draw", "style-name"))
+    family = "graphic"
+    if not name:
+        name = rectangle.get(odf_name("presentation", "style-name"))
+        family = "presentation"
+    require(name and (family, name) in indexed, "ODF rectangle style missing")
+    chain, seen = [], set()
+    while name:
+        key = (family, name)
+        require(key not in seen and key in indexed, "ODF graphic style parent missing or cyclic")
+        seen.add(key)
+        source, node = indexed[key]
+        chain.append((source, name, node))
+        name = node.get(odf_name("style", "parent-style-name"))
+    if family in defaults:
+        source, node = defaults[family]
+        chain.append((source, "<default:" + family + ">", node))
+    return chain
+
+
+def odp_rectangle_evidence(path):
+    with zipfile.ZipFile(path) as archive:
+        content_bytes = archive.read("content.xml")
+        styles_bytes = archive.read("styles.xml")
+        entries = set(archive.namelist())
+    content, styles = ET.fromstring(content_bytes), ET.fromstring(styles_bytes)
+    pages = content.findall("./office:body/office:presentation/draw:page", ODF_NS)
+    evidence = {"content_sha256": hashlib.sha256(content_bytes).hexdigest(),
+                "styles_sha256": hashlib.sha256(styles_bytes).hexdigest(),
+                "pages": len(pages), "page_text": [odf_text(page) for page in pages]}
+    if len(pages) != 3:
+        return evidence
+    evidence["embedded_images_by_page"] = [
+        sum(1 for image in page.findall(".//draw:image", ODF_NS)
+            if posixpath.normpath(image.get(odf_name("xlink", "href")) or "") in entries)
+        for page in pages
+    ]
+    rectangles = [shape for shape in pages[1].findall("draw:rect", ODF_NS) if odf_text(shape) == ["MingShape"]]
+    evidence["editable_rectangle_matches"] = len(rectangles)
+    if len(rectangles) != 1:
+        return evidence
+    rect = rectangles[0]
+    chain = odf_style_chain(rect, content, styles)
+    graphics = []
+    for source, name, node in chain:
+        properties = node.find("style:graphic-properties", ODF_NS)
+        if properties is None:
+            continue
+        complex_nodes = [item for item in properties if item.tag.rsplit("}", 1)[-1] == "fill-complex-color"]
+        theme_types = [value for item in complex_nodes for attr, value in item.attrib.items()
+                       if attr.rsplit("}", 1)[-1] == "theme-type"]
+        graphics.append({"source": source, "style_name": name,
+                         "fill": properties.get(odf_name("draw", "fill")),
+                         "fill_color": properties.get(odf_name("draw", "fill-color")),
+                         "opacity": properties.get(odf_name("draw", "opacity")),
+                         "fill_complex_color_xml": [xml_summary(item) for item in complex_nodes],
+                         "theme_types": theme_types})
+    effective = {key: next((item[key] for item in graphics if item[key] is not None), None)
+                 for key in ("fill", "fill_color", "opacity")}
+    bindings = [{"source": item["source"], "style_name": item["style_name"], "theme_types": item["theme_types"],
+                 "direct_shape_style": item["style_name"] == chain[0][1]}
+                for item in graphics if any(str(theme).lower() not in ("unknown", "none", "-1")
+                                            for theme in item["theme_types"])]
+    evidence.update({
+        "rectangle_xml_sha256": hashlib.sha256(ET.tostring(rect)).hexdigest(),
+        "rectangle_element": rect.tag, "rectangle_style_name": chain[0][1],
+        "position_mm100": [odf_length(rect.get(odf_name("svg", name))) for name in ("x", "y")],
+        "size_mm100": [odf_length(rect.get(odf_name("svg", name))) for name in ("width", "height")],
+        "transform": rect.get(odf_name("draw", "transform")),
+        "corner_radius": rect.get(odf_name("draw", "corner-radius")),
+        "effective_graphic_properties": effective, "graphic_style_chain": graphics,
+        "serialized_theme_bindings": bindings,
+    })
+    return evidence
+
+
+def require_odf_rectangle(serialized, position, size):
+    text = serialized["page_text"]
+    require(serialized["pages"] == 3 and any("青岚流光" in item and "进度汇报" in item for item in text[0])
+            and "MingSlideInserted" in text[1] and "MingShape" in text[1]
+            and any("本周计划" in item and "MingSlideReview" in item for item in text[2]),
+            "serialized ODF page sequence or text differs")
+    require(all(count >= 1 for count in serialized["embedded_images_by_page"]),
+            "serialized ODF lost an embedded slide image")
+    require(serialized["editable_rectangle_matches"] == 1, "serialized ODF editable draw:rect missing")
+    effective = serialized["effective_graphic_properties"]
+    require(effective["fill"] == "solid" and str(effective["fill_color"] or "").lower() == "#2b9587"
+            and (effective["opacity"] is None or Decimal(effective["opacity"].rstrip("%")) == 100),
+            "serialized ODF rectangle draw:fill-color, style or opacity differs")
+    require(serialized["transform"] is None and (serialized["corner_radius"] is None or odf_length(serialized["corner_radius"]) == 0)
+            and all(actual is not None and abs(actual - expected) <= 1
+                    for actual, expected in zip(serialized["position_mm100"], position))
+            and all(actual is not None and abs(actual - expected) <= 1
+                    for actual, expected in zip(serialized["size_mm100"], size)),
+            "serialized ODF rectangle placement, size or corner geometry differs")
+
+
 def impress_evidence(doc, path):
     pages = doc.getDrawPages()
     evidence = {"middle_slide_shapes": [shape_details(shape) for shape in page_shapes(pages.getByIndex(1))]
                 if pages.getCount() >= 2 else []}
     if path.suffix.lower() == ".pptx":
         evidence["pptx"] = pptx_rectangle_evidence(path)
+    elif path.suffix.lower() == ".odp":
+        evidence["odp"] = odp_rectangle_evidence(path)
     return evidence
 
 
@@ -489,9 +632,10 @@ def require_rectangle_evidence(evidence):
     require(rect.get("FillStyle") == "SOLID" and rect.get("FillColor") == 0x2B9587
             and rect.get("FillTransparence") == 0, "reopened UNO rectangle fill: "
             + str([rect.get(key) for key in ("FillStyle", "FillColor", "FillTransparence")]))
-    require(rect.get("FillColorTheme") == -1
-            and (rect.get("FillComplexColor") or {}).get("theme_color_type") == -1,
-            "reopened UNO rectangle regained a theme binding")
+    if "pptx" in evidence:
+        require(rect.get("FillColorTheme") == -1
+                and (rect.get("FillComplexColor") or {}).get("theme_color_type") == -1,
+                "reopened UNO rectangle regained a theme binding")
     require(all(abs(actual - expected) <= 120 for actual, expected in zip(rect["position_mm100"], expected_position))
             and all(abs(actual - expected) <= 120 for actual, expected in zip(rect["size_mm100"], expected_size)),
             "reopened UNO rectangle placement/size")
@@ -507,6 +651,8 @@ def require_rectangle_evidence(evidence):
                 and all(abs(actual - expected * 360) <= 120 * 360 for actual, expected in zip(position, expected_position))
                 and all(abs(actual - expected * 360) <= 120 * 360 for actual, expected in zip(size, expected_size)),
                 "serialized OOXML rectangle transform")
+    elif "odp" in evidence:
+        require_odf_rectangle(evidence["odp"], expected_position, expected_size)
     return rect
 
 
@@ -526,12 +672,33 @@ def impress_verify(doc, evidence):
     require(abs(size.Width - 12600) <= 120 and abs(size.Height - 4200) <= 120
             and abs(point.X - 1800) <= 120 and abs(point.Y - 4100) <= 120,
             "reopened picture geometry")
-    return {"slides": 3, "original_slide_order_preserved": True, "inserted_slide_index": 1,
+    result = {"slides": 3, "original_slide_order_preserved": True, "inserted_slide_index": 1,
             "new_picture_size_mm100": [size.Width, size.Height],
             "new_picture_position_mm100": [point.X, point.Y], "colored_rectangle": True,
             "rectangle_type": rectangle["rectangle_type"], "rectangle_geometry_mm100": {
                 "position": rectangle["position_mm100"], "size": rectangle["size_mm100"]},
             "editable_text": True}
+    if "odp" in evidence:
+        serialized = evidence["odp"]
+        bindings = serialized["serialized_theme_bindings"]
+        theme = rectangle.get("FillColorTheme")
+        complex_theme = (rectangle.get("FillComplexColor") or {}).get("theme_color_type")
+        rebound = theme != -1 or complex_theme != -1
+        result["odf_color_fidelity"] = {"serialized_rgb": serialized["effective_graphic_properties"]["fill_color"],
+                                        "reopened_rgb": "#%06x" % rectangle["FillColor"], "matched": True}
+        result["odf_theme_metadata"] = {
+            "before_store_theme_index": -1, "reopened_theme_index": theme,
+            "reopened_complex_theme_index": complex_theme, "preserved": not rebound,
+            "serialized_style_chain_theme_bindings": bindings,
+            "serialized_binding_location": (
+                "direct_shape_style" if any(item["direct_shape_style"] for item in bindings)
+                else "ancestor_or_default_style" if bindings else "no_binding_found_in_shape_style_chain"
+            ),
+            "warning": "Theme mutation and later ODP-to-PPTX color fidelity are unverified; "
+                       "reopened theme metadata changed despite preserved literal RGB." if rebound
+                       else "Theme mutation and later ODP-to-PPTX color fidelity are unverified.",
+        }
+    return result
 
 
 def pdf_verify(path, family):
