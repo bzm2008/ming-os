@@ -307,7 +307,7 @@ def impress_edit(doc, remote, case):
     rect.FillColor = 0x2B9587
     rect.FillTransparence = 0
     rect.String = "MingShape"
-    step(case, "rectangle_before_store", shape_details(rect))
+    step(case, "rectangle_direct_property", shape_details(rect))
     require(rectangle_type(rect) and rect.FillColor == 0x2B9587
             and rect.FillStyle.value == "SOLID" and rect.FillTransparence == 0,
             "original editable rectangle did not acquire the requested solid RGB fill")
@@ -322,6 +322,18 @@ def impress_edit(doc, remote, case):
     require(title is not None, "original slide after insertion could not be found")
     title.String = "本周计划 MingSlideReview"
     doc.CurrentController.setCurrentPage(inserted)
+    if case["format"] == "pptx":
+        # Preserve a same-run control of the direct-property-only edit observed
+        # in the prior CI. Use the real export filter; never rewrite the package.
+        filter_name = next((prop.Value for prop in doc.getArgs() if prop.Name == "FilterName"), None)
+        require(filter_name, "current PPTX import/export filter is unknown")
+        control = ROOT / "PptxDirectPropertyControl.pptx"
+        doc.storeToURL(control.as_uri(), (qa.prop("FilterName", filter_name), qa.prop("Overwrite", False)))
+        control_evidence = pptx_rectangle_evidence(control)
+        control_evidence["filter_name"] = filter_name
+        step(case, "direct_property_pptx_control", control_evidence)
+
+    apply_unthemed_fill(doc, remote, rect, case)
     require("MingSlideInserted" in slide_text(pages.getByIndex(1))
             and "本周计划 MingSlideReview" in slide_text(pages.getByIndex(2)),
             "new middle slide and edited original title")
@@ -350,15 +362,53 @@ def shape_details(shape):
     props = shape.getPropertySetInfo()
     details = {"shape_type": shape.ShapeType, "text": getattr(shape, "String", ""),
                "position_mm100": [position.X, position.Y], "size_mm100": [size.Width, size.Height]}
-    for name in ("FillColor", "FillStyle", "FillTransparence", "CornerRadius"):
+    for name in ("FillColor", "FillStyle", "FillTransparence", "CornerRadius",
+                 "FillColorTheme", "FillColorLumMod", "FillColorLumOff"):
         if props.hasPropertyByName(name):
             value = shape.getPropertyValue(name)
             details[name] = getattr(value, "value", value)
+    if props.hasPropertyByName("FillComplexColor"):
+        complex_color = shape.getPropertyValue("FillComplexColor")
+        details["FillComplexColor"] = {"type": complex_color.getType(),
+                                       "theme_color_type": complex_color.getThemeColorType()} if complex_color else None
     if props.hasPropertyByName("CustomShapeGeometry"):
         geometry = {prop.Name: prop.Value for prop in shape.CustomShapeGeometry}
         details["custom_geometry_type"] = str(geometry.get("Type"))
     details["rectangle_type"] = rectangle_type(shape)
     return details
+
+
+def apply_unthemed_fill(doc, remote, rect, case):
+    # The 25.2 drawing command accepts an RGB argument for the actual selection.
+    # Assigning FillColor alone changes the RGB cache but can leave the theme
+    # index bound to accent1; the PPTX exporter then serializes a schemeClr.
+    controller = doc.CurrentController
+    require(controller.select(rect), "Impress rectangle selection for fill command failed")
+    dispatcher = remote.ServiceManager.createInstanceWithContext("com.sun.star.frame.DispatchHelper", remote)
+    for color in (0xD2A650, 0x2B9587):
+        dispatcher.executeDispatch(controller.Frame, ".uno:FillColor", "", 0,
+                                   (qa.prop("FillColor.Color", uno.Any("long", color)),))
+        require(rect.FillColor == color and rect.FillStyle.value == "SOLID",
+                "Impress fill command failed to apply RGB " + hex(color))
+    step(case, "rectangle_after_fill_dispatch", shape_details(rect))
+
+    # The shape property map has a distinct short FillColorTheme, whose value
+    # -1 is Unknown in the 25.2 theme enum. Setting it is the supported way
+    # to specify no theme binding if the UI command retained a theme index.
+    # Also reset luminance transforms if present to express literal RGB.
+    if rect.FillColorTheme != -1:
+        rect.setPropertyValue("FillColorTheme", uno.Any("short", -1))
+        rect.setPropertyValue("FillColorLumMod", uno.Any("short", 10000))
+        rect.setPropertyValue("FillColorLumOff", uno.Any("short", 0))
+        rect.FillColor = 0x2B9587
+        step(case, "rectangle_theme_unbound_explicitly", True)
+    details = shape_details(rect)
+    step(case, "rectangle_before_store", details)
+    require(details.get("FillColorTheme") == -1
+            and (details.get("FillComplexColor") or {}).get("theme_color_type") == -1
+            and details["FillColor"] == 0x2B9587 and details["FillStyle"] == "SOLID"
+            and details["FillTransparence"] == 0,
+            "selected rectangle still has a theme binding or an incorrect direct color")
 
 
 OOXML_NS = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main",
@@ -439,6 +489,9 @@ def require_rectangle_evidence(evidence):
     require(rect.get("FillStyle") == "SOLID" and rect.get("FillColor") == 0x2B9587
             and rect.get("FillTransparence") == 0, "reopened UNO rectangle fill: "
             + str([rect.get(key) for key in ("FillStyle", "FillColor", "FillTransparence")]))
+    require(rect.get("FillColorTheme") == -1
+            and (rect.get("FillComplexColor") or {}).get("theme_color_type") == -1,
+            "reopened UNO rectangle regained a theme binding")
     require(all(abs(actual - expected) <= 120 for actual, expected in zip(rect["position_mm100"], expected_position))
             and all(abs(actual - expected) <= 120 for actual, expected in zip(rect["size_mm100"], expected_size)),
             "reopened UNO rectangle placement/size")
@@ -637,7 +690,7 @@ def run_cases():
         baseline = ROOT / (stem + "." + original)
         for kind in (original, native):
             print("Extended office case", family, kind, flush=True)
-            case = REPORT["cases"][kind] = {"family": family, "passed": False, "checks": {}}
+            case = REPORT["cases"][kind] = {"family": family, "format": kind, "passed": False, "checks": {}}
             start = time.monotonic()
             qa.checkpoint()
             # The first CI run exposed a disposed URP bridge after a failed
