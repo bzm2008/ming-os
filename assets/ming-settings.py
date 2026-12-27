@@ -1113,6 +1113,7 @@ class MingSettings(Adw.ApplicationWindow):
         self._scale_factor_ui = 1.0
         self._sidebar_label_width = 0
         self._restore_focus = None
+        self._search_on_resize = None
         self._width_listener = None
         self._active_title = None
         self._breakpoints = []
@@ -2042,6 +2043,12 @@ class MingSettings(Adw.ApplicationWindow):
         # The actual GDK surface follows interactive resizing. Budget extra
         # navigation space for large labels only when both panes fit.
         width = max(1, surface.get_width())
+        focus = self.get_focus()
+        if focus is not None and (focus == self.search or focus.is_ancestor(self.search)):
+            self._search_on_resize = (self.search.get_text(), self.search.get_position(),
+                                      self.search.get_selection_bounds())
+        else:
+            self._search_on_resize = None
         narrow, _, sidebar, _ = settings_measures(width, self._scale_factor_ui, self._sidebar_label_width)
         if not narrow:
             fraction = max(.25, min(.45, sidebar / width))
@@ -2066,8 +2073,16 @@ class MingSettings(Adw.ApplicationWindow):
             return
         focus = self.get_focus()
         search = focus is not None and (focus == self.search or focus.is_ancestor(self.search))
-        caret = self.search.get_position() if search else None
-        selection = self.search.get_selection_bounds() if search else ()
+        saved = self._search_on_resize
+        self._search_on_resize = None
+        if saved and saved[0] == self.search.get_text() and (focus is None or search):
+            text, caret, selection = saved
+            search = True
+            focus = self.search
+        else:
+            text = self.search.get_text()
+            caret = self.search.get_position() if search else None
+            selection = self.search.get_selection_bounds() if search else ()
         if applying:
             self.split.set_show_content(True)
         # Run synchronously during the allocation. Waiting for an idle callback
@@ -2081,17 +2096,31 @@ class MingSettings(Adw.ApplicationWindow):
             return
         title = self._active_title
 
+        frames = 0
+
         def restore(_window, _clock):
+            nonlocal frames
+            frames += 1
+            # The header is unparented while transitioning between panes.
+            # Wait until it is mapped again, and let GTK finish its own
+            # focus/selection change before restoring the user's insertion.
+            if (title == self._active_title and frames < 6
+                    and (frames < 2 or not focus.get_mapped())):
+                return True
             self._restore_focus = None
             if title == self._active_title and focus.get_mapped() and focus.get_root() == self:
-                if self.get_focus() != focus:
-                    focus.grab_focus()
-                if search:
-                    if selection:
+                if search and self.search.get_text() == text:
+                    child = self.search.get_delegate()
+                    if self.get_focus() not in (self.search, child):
+                        self.search.grab_focus()
+                    if selection and selection[0] != selection[-1]:
                         start, end = selection
                         self.search.select_region(end if start == caret else start, caret)
                     else:
+                        self.search.select_region(caret, caret)
                         self.search.set_position(caret)
+                elif not search and self.get_focus() != focus:
+                    focus.grab_focus()
             return False
 
         self._restore_focus = self.add_tick_callback(restore)

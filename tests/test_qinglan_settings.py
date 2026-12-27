@@ -82,6 +82,7 @@ def test_native_settings_pilot(tmp_path, monkeypatch):
     try:
         pump()
         assert not win.split.get_collapsed()
+        assert "常用操作" in win.page_built, "home page failed to load"
         _capture(win, "qinglan-wide")
         win.navigate_to_page("外观与指针")
         pump()
@@ -131,6 +132,7 @@ def test_native_settings_pilot(tmp_path, monkeypatch):
         win.search.set_text("铭卫")
         win.search.set_position(1)
         pump()
+        assert win.search.get_position() == 1, "cursor moved before resizing"
         win.set_default_size(1150, 650)
         pump()
         assert not win.split.get_collapsed()
