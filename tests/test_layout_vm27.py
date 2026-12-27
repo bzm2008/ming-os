@@ -184,3 +184,19 @@ def test_primary_next_button_is_detected_even_when_hovered(probe, size, area, rg
     pen.rectangle((area[0]-65, area[1], area[0]-45, area[3]), rgb)
     with pytest.raises(RuntimeError):
         probe.footer(image)
+
+
+def test_optional_report_requires_a_readable_button_and_conclusive_device_labels(probe, monkeypatch):
+    im = Image.new("RGB", probe.SIZE, "white")
+    draw = ImageDraw.Draw(im)
+    draw.rounded_rectangle((700, 365, 852, 410), 12, "#e1f4ec")
+    monkeypatch.setattr(probe, "ocr", lambda _, box, **kw: "存储" if kw["mode"] == 6 else "查看本机兼容性")
+    assert probe.report_button(im) == (776, 388)
+    monkeypatch.setattr(probe, "ocr", lambda *_a, **kw: "存储")
+    with pytest.raises(RuntimeError):
+        probe.report_button(im)
+    for text in ("检查本机", "虚拟环境 1 项受限", "进入云端应用", "处理器 内存"):
+        monkeypatch.setattr(probe, "ocr", lambda *_a, **kw: text)
+        assert not probe.report_visible(im)
+    monkeypatch.setattr(probe, "ocr", lambda *_a, **kw: "虚拟环境 处理器 已识别 磁盘")
+    assert probe.report_visible(im)

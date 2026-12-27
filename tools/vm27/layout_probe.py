@@ -203,6 +203,27 @@ def oobe_page(image, pattern):
             and re.search(pattern, ocr(image, text, mode=6, scale=3), re.I))
 
 
+def report_button(image):
+    """Locate the optional on-device report only on the verified storage page."""
+    require(image.size == SIZE and oobe_page(image, "存储|文件管理器|本机文件"), "wrong onboarding page")
+    for shade in ((225, 244, 236), (198, 235, 219)):
+        bounds, n = color(image, (643, 265, 1100, 548), shade, 2)
+        w, h = bounds[2]-bounds[0], bounds[3]-bounds[1]
+        if 104 <= w <= 208 and 30 <= h <= 62 and n > w*h*.48:
+            label = ocr(image, bounds, mode=7, scale=4)
+            if re.search("本机兼容|查看本机|兼容性", label):
+                return center(bounds)
+    raise RuntimeError("missing the local compatibility report entry")
+
+
+def report_visible(image):
+    text = ocr(image, (285, 56, 995, 628), mode=11, scale=2)
+    return (re.search("虚拟环境|本机检测|受限|逐项查看结果", text) and
+            re.search("处理器|指令集|计算与存储", text) and
+            re.search("内存|磁盘|图形与声音", text) and
+            re.search("已识别|驱动已加载|尚未检测|未测试|不适用|检查通过|受限", text))
+
+
 def onboarding(vm):
     proof = check_vm(vm, "installed")
     vm.layout_report = dict(**proof, passed=False, memory_mib=2048, network="none", frames={})
@@ -219,6 +240,14 @@ def onboarding(vm):
                        ("offline-account", "Scallion|账户设置|订阅"), ("quickstart", "快速上手|智能搜索|控制中心"),
                        ("complete", "准备就绪|设置完成|以后可以在设置中心")):
         current = wait(vm, name, lambda im: oobe_page(im, text))
+        if name == "storage":
+            vm.click(*report_button(current))
+            wait(vm, "compatibility", report_visible, timeout=34)
+            vm.key("esc")
+            resumed = wait(vm, "storage-return", lambda im: oobe_page(im, text))
+            vm.click(*footer(resumed))
+            stage(vm, "optional-report-returned", offline_compatibility=True)
+            continue
         if name == "offline-account":
             bounds = footer_bounds(current)
             require(re.search("跳过|登录", ocr(current, bounds, mode=7, scale=4)),
