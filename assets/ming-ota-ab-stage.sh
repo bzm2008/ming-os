@@ -9,12 +9,19 @@ VERSION=""
 BUILD_ID=""
 CHECKSUM=""
 ISO_MOUNT=""
+CHECK_ROOT=""
 TRUSTED_STAGING_ROOT="${MING_OTA_AB_TRUSTED_STAGING_ROOT:-/var/lib/ming-update/ab-staging}"
 
 fail() { printf 'ming-ota-ab-stage: %s\n' "$*" >&2; exit 2; }
 cleanup() {
     if mountpoint -q "${MOUNT_ROOT}" 2>/dev/null; then
         umount "${MOUNT_ROOT}" || true
+    fi
+    if [[ -n "${CHECK_ROOT}" ]]; then
+        if mountpoint -q "${CHECK_ROOT}" 2>/dev/null; then
+            umount "${CHECK_ROOT}" || true
+        fi
+        rmdir "${CHECK_ROOT}" 2>/dev/null || true
     fi
     if [[ -n "${ISO_MOUNT}" ]] && mountpoint -q "${ISO_MOUNT}" 2>/dev/null; then
         umount "${ISO_MOUNT}" || true
@@ -96,6 +103,17 @@ headroom=$((expanded_bytes / 10))
 [[ "${headroom}" -ge 1073741824 ]] || headroom=1073741824
 required=$((expanded_bytes + headroom))
 [[ "${capacity}" -gt "${required}" ]] || fail "inactive slot is too small for expanded filesystem"
+
+# Check the authenticated payload as data only, before touching the previous
+# fallback slot. Recheck on first boot after the active session has stopped.
+CHECK_ROOT="$(mktemp -d /run/ming-ota-check.XXXXXX)"
+mount -t squashfs -o loop,ro,nosuid,nodev,noexec "${squash}" "${CHECK_ROOT}"
+/usr/local/sbin/ming-slot-users --preflight-root "${CHECK_ROOT}" \
+    --version "${VERSION}" --build-id "${BUILD_ID}" \
+    || fail "无法确认账户和个人资料可安全升级及回滚，原系统未更改"
+umount "${CHECK_ROOT}"
+rmdir "${CHECK_ROOT}"
+CHECK_ROOT=""
 
 mkdir -p "${MOUNT_ROOT}"
 mount -o rw,nosuid,nodev "${target_device}" "${MOUNT_ROOT}"

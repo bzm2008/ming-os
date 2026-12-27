@@ -5,11 +5,14 @@ Run just once, before the display manager. Never export databases, recreate
 passwords, import root, alter old filesystems, run old programs or modify /home.
 """
 from pathlib import Path
+import argparse
+import hashlib
 import json
 import os
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -81,6 +84,7 @@ def check_group_ownership(home, changed):
 def subids(previous, target, users):
     """Preserve user namespace mappings without reassigning overlapping ranges."""
     result = {}
+    owners = set(users) | {str(uid) for uid in users.values()}
     for filename in ('subuid', 'subgid'):
         ranges, lines = [], []
         for etc in (target, previous):
@@ -94,7 +98,7 @@ def subids(previous, target, users):
                 if not line:
                     continue
                 name, start, count = line.split(':')
-                personal = name in users or name in {str(uid) for uid in users.values()}
+                personal = name in owners
                 if etc == previous and not personal:
                     continue
                 require(etc != target or not personal)
@@ -145,14 +149,15 @@ def prepare(previous, target, home, approved):
     require(users)
     transferable = {'sudo', 'audio', 'video', 'render', 'netdev', 'plugdev', 'lp', 'scanner',
                     'bluetooth', 'lpadmin', 'cdrom', 'dialout', 'users', 'adm', 'dip', 'input'}
+    names = set(users)
     for database in (old, new):
         require(len({int(row[2]) for row in database['group'].values()}) == len(database['group']), GROUP)
         for name, secret in database['gshadow'].items():
-            require(name in database['group'] or not set(users).intersection(
+            require(name in database['group'] or not names.intersection(
                 secret[2].split(',') + secret[3].split(',')), GROUP)
     for name, group in new['group'].items():
         secret = new['gshadow'].get(name, ['', '', '', ''])
-        require(not set(users).intersection(group[3].split(',') + secret[2].split(',')
+        require(not names.intersection(group[3].split(',') + secret[2].split(',')
                                               + secret[3].split(',')), GROUP)
     admin = False
     seen, changed = set(), set()
@@ -163,7 +168,7 @@ def prepare(previous, target, home, approved):
         managers = set(secret[2].split(',')) - {''} if secret else set()
         personal = members & users.keys()
         if secret:
-            require(personal == set(users).intersection(secret[3].split(',')), GROUP)
+            require(personal == names.intersection(secret[3].split(',')), GROUP)
         if (personal or managers & users.keys() or gid in primary) and group in ('nopasswdlogin', 'autologin'):
             raise Refused(LOGIN)
         if 1000 <= gid < 60000:
@@ -213,11 +218,158 @@ def private_file(dest,text,mode,gid=0):
             temp.unlink(missing_ok=True)
 
 
+def unique_object(pairs):
+    values = dict(pairs)
+    require(len(values) == len(pairs))
+    return values
+
+
 def trusted(path):
     s=path.lstat()
     require(stat.S_ISREG(s.st_mode) and s.st_uid==0 and s.st_nlink==1 and
             not (s.st_mode & 0o022) and s.st_size<=65536)
-    return json.loads(path.read_text())
+    value = json.loads(path.read_text(), object_pairs_hook=unique_object)
+    require(isinstance(value, dict))
+    return value
+
+
+STATE = '应用数据格式或读写版本不兼容，已停止升级并保留原有资料。'
+FORMATS = {
+    'schema': 1,
+    'formats': {'settings': 'settings-v1', 'dock': 'pinned-v1', 'desktop': 'grid-v1',
+                'session': 'restore-v1', 'notes': 'journal-entries-v1'},
+}
+# These pre-contract source trees were reviewed individually. 26.4.5 uses
+# XFCE and does not read or write 27's private desktop or journal paths.
+LEGACY = {
+    '26.4.5-preview.1': 'f2da76cb7785cb3399fea7404f0da50c59f7a5cd',
+    '27.0.0-beta.1': '9c14c1adf7b6818c1db467151c36a6cadce91e33',
+    '27.0.0-beta.2': '12e35b9c888fc156fdadee61848f85d665b7aa7b',
+}
+# Format declarations alone cannot detect an undocumented schema change.
+# Require explicit review when any of the concrete shared writers changes.
+WRITERS = {
+    'usr/local/lib/ming-os/ming-tools/journal.py': {
+        '0f1ceaa20e90c2864bd6be4fc77c0b40612f2cf9c074abdd85a6fa0f49f9eeef'},
+    'usr/lib/ming-os/ming_shell/desktop_grid.py': {
+        'eaa1d95166ed6d5961dca8fc138cf41cf8da6a44c6f3fe126df66278627f442a',
+        'bb1d84a926dfb5dd9ff3539045a0372cb443b5fd9f303272053a7946a1403fef'},
+    'usr/lib/ming-os/ming_shell/dock_settings27.py': {
+        'c7699c13d61c8e31855dda29e26da56a9de6537facaea1e071dedab888e74ccd',
+        '9a4ecf94ec25836a50ddc1ee2e856176cefa05df32b0c469183aeaf638a87f2b'},
+}
+
+
+def contract(etc, *, source):
+    require(etc.resolve(strict=True) == etc and not (etc/'ming-update').is_symlink(), STATE)
+    receipt = trusted(etc/'ming-os-build.json')
+    path = etc/'ming-update/state-compat.json'
+    if source and not path.exists() and not path.is_symlink():
+        version = receipt['version']
+        require(version in LEGACY and receipt['source_commit'] == LEGACY[version], STATE)
+        if version == '26.4.5-preview.1':
+            return receipt
+    else:
+        declaration = trusted(path)
+        require(declaration == FORMATS and type(declaration['schema']) is int, STATE)
+    for relative, approved in WRITERS.items():
+        writer = etc.parent/relative
+        info = writer.lstat()
+        require(writer.resolve(strict=True) == writer and stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.geteuid() and not info.st_mode & 0o022
+                and info.st_size <= 1024 * 1024
+                and hashlib.sha256(writer.read_bytes()).hexdigest() in approved, STATE)
+    return receipt
+
+
+def verify_pair(previous, target, request):
+    try:
+        before = contract(previous, source=True)
+        after = contract(target, source=False)
+        require(after['build_id'] == request['build_id'] and after['version'] == request['version']
+                and after['architecture'] == before.get('architecture', 'amd64'), STATE)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        raise Refused(STATE) from None
+
+
+def inspect_users(passwd, home):
+    found = False
+    for line in passwd.splitlines():
+        row = line.split(':')
+        uid, gid = int(row[2]), int(row[3])
+        if not 1000 <= uid < 60000:
+            continue
+        found = True
+        require(re.fullmatch('[a-z_][a-z0-9_-]{0,31}', row[0]) and 1000 <= gid < 60000)
+        directory = home/row[0]
+        require(directory.resolve(strict=True) == directory and directory.is_dir()
+                and directory.stat().st_uid == uid and directory.stat().st_dev == home.stat().st_dev)
+        try:
+            result = subprocess.run(['/usr/bin/python3', '-I', '-B',
+                                     '/usr/local/sbin/ming-state-compat', str(directory)],
+                                    user=uid, group=gid, extra_groups=(), cwd='/', env={},
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=6)
+        except (OSError, subprocess.SubprocessError):
+            raise Refused(STATE) from None
+        require(result.returncode == 0, STATE)
+    require(found)
+
+
+def preflight(previous, target, request):
+    verify_pair(previous, target, request)
+    home = Path('/home')
+
+    def approved(path, uid):
+        return (path.resolve(strict=True) == path and path.is_dir()
+                and path.stat().st_uid == uid and path.stat().st_dev == home.stat().st_dev)
+
+    files = prepare(previous, target, home, approved)
+    inspect_users(files['passwd'], home)
+    return files
+
+
+def install_accounts(target, files, marker, build_id):
+    # Write passwd last. A partial install is never marked healthy. Do not
+    # record password digests or account names in the receipt.
+    for name in ('subuid', 'subgid', 'gshadow', 'group', 'shadow', 'passwd'):
+        if name not in files:
+            continue
+        path = target/name
+        info = path.lstat() if path.exists() else None
+        mode = stat.S_IMODE(info.st_mode) if info else 0o644
+        gid = info.st_gid if info else 0
+        private_file(path, files[name], mode, gid)
+        installed = path.lstat()
+        require(stat.S_ISREG(installed.st_mode) and installed.st_uid == 0 and installed.st_gid == gid
+                and stat.S_IMODE(installed.st_mode) == mode and path.read_text() == files[name])
+    # Persist the account renames before creating the success receipt.
+    fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    private_file(marker, json.dumps({'build_id': build_id}), 0o600)
+    os.sync()
+
+
+def before_stage():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--preflight-root', required=True, type=Path)
+    parser.add_argument('--version', required=True)
+    parser.add_argument('--build-id', required=True)
+    args = parser.parse_args()
+    root = args.preflight_root
+    require(os.geteuid() == 0 and not Path('/run/live/medium').exists())
+    require(root.parent == Path('/run') and root.name.startswith('ming-ota-check.')
+            and root.resolve(strict=True) == root and root.is_mount()
+            and os.statvfs(root).f_flag & os.ST_RDONLY)
+    for name in ('ming-slot-users', 'ming-state-compat'):
+        helper = root/'usr/local/sbin'/name
+        info = helper.lstat()
+        require(helper.resolve(strict=True) == helper and stat.S_ISREG(info.st_mode)
+                and info.st_uid == 0 and stat.S_IMODE(info.st_mode) == 0o755, STATE)
+    preflight(Path('/etc'), root/'etc', vars(args))
 
 
 def migrate():
@@ -235,17 +387,11 @@ def migrate():
     require(status['inactive_slot']==request['previous_slot'] and
             receipt['build_id']==request['build_id'] and receipt['version']==request['version'])
     marker=Path('/etc/ming-update/account-migration.json')
-    if marker.exists():
-        require(trusted(marker).get('build_id')==receipt['build_id'])
-        return
     volume=status['inactive']
     device=Path('/dev/disk/by-uuid')/volume['uuid']
     require(str(device)==volume['device'] and stat.S_ISBLK(device.stat().st_mode))
     require(subprocess.run(['findmnt','-n','-S','UUID='+volume['uuid']],
                            stdout=subprocess.DEVNULL,timeout=5).returncode==1)
-    def approved(path,uid):
-        return (path.resolve(strict=True)==path and path.is_dir()
-                and path.stat().st_uid==uid and path.stat().st_dev==Path('/home').stat().st_dev)
     with tempfile.TemporaryDirectory(prefix='ming-slot-',dir='/run') as scratch:
         subprocess.run(['mount','-t','ext4','-o','ro,noload,nosuid,nodev,noexec',str(device),scratch],
                        check=True,timeout=15)
@@ -254,22 +400,32 @@ def migrate():
             require(old.resolve(strict=True)==old and
                     trusted(old/'ming-update/slots.json')==trusted(Path('/etc/ming-update/slots.json')))
             target=Path('/etc')
-            files=prepare(old,target,Path('/home'),approved)
-            for name in ('subuid', 'subgid', 'gshadow', 'group', 'shadow', 'passwd'):
-                if name not in files:
-                    continue
-                info = (target/name).lstat() if (target/name).exists() else None
-                private_file(target/name, files[name], stat.S_IMODE(info.st_mode) if info else 0o644,
-                             info.st_gid if info else 0)
-            private_file(marker,json.dumps({'build_id':receipt['build_id']}),0o600)
-            os.sync()
+            if marker.exists():
+                # A power cut after migration but before health confirmation.
+                require(trusted(marker).get('build_id') == receipt['build_id'])
+                verify_pair(old, target, request)
+                inspect_users((target/'passwd').read_text(), Path('/home'))
+                return
+            files = preflight(old, target, request)
+            install_accounts(target, files, marker, receipt['build_id'])
         finally:
             subprocess.run(['umount',scratch],check=True,timeout=12)
 
 
 if __name__=='__main__':
     try:
-        migrate()
+        if len(sys.argv) > 1:
+            before_stage()
+        else:
+            migrate()
+    except Refused as exc:
+        reason = {LOGIN: 'login', GROUP: 'group', STATE: 'state'}.get(str(exc))
+        if reason and len(sys.argv) == 1 and os.geteuid() == 0:
+            try:
+                private_file(Path('/run/ming-slot-compat-reason'), reason+'\n', 0o600)
+            except OSError:
+                pass
+        raise SystemExit(str(exc))
     except (ValueError,KeyError,OSError,RuntimeError,subprocess.SubprocessError,TypeError):
         # No account names, command output or private input in the journal.
         raise SystemExit('Ming account migration could not be verified.')
