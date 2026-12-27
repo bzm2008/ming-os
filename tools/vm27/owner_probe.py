@@ -163,10 +163,22 @@ def event(vm, expected, timeout=60):
     while time.monotonic() < deadline:
         vm.alive()
         raw = (vm.work/f"{vm.phase}.serial").read_bytes()
-        records = re.findall(rb"MING_OWNER:([a-z-]{1,32});", raw)
-        if vm.cursor < len(records):
-            value = records[vm.cursor].decode("ascii")
+        records = re.findall(rb"MING_OWNER(_DIAG)?:([^;\r\n]{1,200});", raw)
+        while vm.cursor < len(records):
+            diagnostic, payload = records[vm.cursor]
             vm.cursor += 1
+            if diagnostic:
+                # Persist observations immediately, including on subsequent
+                # failure. This channel can never advance ORDER or trigger input.
+                state = guest.decode_focus(payload)
+                if state is None or state["prompt"] != expected or len(vm.report.get("focus", [])) >= 18:
+                    vm.report["stopped_at"] = "invalid"
+                    save(vm, "stopped-" + expected)
+                    raise RuntimeError("invalid focus diagnostic")
+                vm.report.setdefault("focus", []).append(state)
+                save(vm, "waiting-" + expected)
+                continue
+            value = payload.decode("ascii", errors="replace")
             if value not in guest.EVENTS or not accepts(expected, value):
                 # No raw serial data, errors or unknown values in the report.
                 vm.report["stopped_at"] = value if value in guest.EVENTS else "invalid"
@@ -176,6 +188,8 @@ def event(vm, expected, timeout=60):
             save(vm, "observed-" + expected)
             return value
         time.sleep(.15)
+    vm.report["stopped_at"] = "timeout"
+    save(vm, "stopped-" + expected)
     raise TimeoutError()
 
 

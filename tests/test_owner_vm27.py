@@ -267,3 +267,96 @@ def test_logout_needs_its_own_confirmation_not_the_help_text(probe, monkeypatch)
     pen.rectangle((525, 409, 546, 465), "#087358")
     with pytest.raises(RuntimeError):
         probe.logout_confirmation(image)
+
+
+def focus_vm(probe, tmp_path, *messages):
+    vm = SimpleNamespace(report=probe.candidate(PIN, BUILD, COMMIT),
+                         report_path=tmp_path/"report.json", alive=lambda: None,
+                         work=tmp_path, phase="owner-check", cursor=0)
+    vm.report["events"] = ["session", "initial-denied"]
+    (tmp_path/"owner-check.serial").write_bytes(b"".join(messages))
+    return vm
+
+
+BEFORE = b"MING_OWNER_DIAG:focus:cancel:before:verified:missing:unknown:unknown:unknown:none:root:idle;"
+STALLED = b"MING_OWNER_DIAG:focus:cancel:stopped:verified:managed:verified:dialog:yes:agent:root:no-focus;"
+
+
+def test_diagnostics_persist_on_failure_but_cannot_submit(probe, tmp_path):
+    vm = focus_vm(probe, tmp_path, BEFORE, STALLED, b"MING_OWNER:no-focus;")
+    keys = []
+    vm.key = keys.append
+    with pytest.raises(RuntimeError):
+        probe.authorize(vm, None, "cancel")
+    receipt = json.loads(vm.report_path.read_bytes())
+    assert not keys and not receipt["passed"]
+    assert receipt["events"] == ["session", "initial-denied"]
+    assert receipt["stopped_at"] == "no-focus"
+    assert receipt["focus"][0]["keyboard"] == "root"
+    assert receipt["focus"][1]["peer"] == "verified"
+    assert receipt["focus"][1]["active"] == "agent"
+
+
+def test_observation_stream_never_changes_order(probe, tmp_path):
+    vm = focus_vm(probe, tmp_path, BEFORE, b"MING_OWNER:cancel;MING_OWNER:cancelled;")
+    assert probe.event(vm, "cancel") == "cancel"
+    assert probe.event(vm, "cancelled") == "cancelled"
+    assert vm.report["events"] == list(probe.ORDER[:4])
+    assert len(vm.report["focus"]) == 1
+
+
+@pytest.mark.parametrize("replacement", [
+    BEFORE.replace(b":idle;", b":cancel;"),
+    BEFORE.replace(b":cancel:", b":open:"),
+    BEFORE.replace(b":root:", b":private-window-name:"),
+    BEFORE.replace(b":root:", b":123456:"),
+    BEFORE.replace(b":root:", b":\xff:"),
+    b"MING_OWNER_DIAG:cancel;",
+])
+def test_unknown_diagnostic_is_rejected_without_export(probe, tmp_path, replacement):
+    vm = focus_vm(probe, tmp_path, replacement, b"MING_OWNER:cancel;")
+    with pytest.raises(RuntimeError):
+        probe.event(vm, "cancel")
+    receipt = vm.report_path.read_text()
+    assert "private-window-name" not in receipt and '"123456"' not in receipt
+    assert not vm.report.get("focus") and vm.report["stopped_at"] == "invalid"
+    assert vm.report["events"] == ["session", "initial-denied"]
+
+
+@pytest.mark.parametrize("xid,role", [
+    (0, "none"), (1, "pointer-root"), (222, "root"), (333, "agent"),
+    (334, "agent-child"), (444, "managed"), (555, "desktop"), (666, "override"),
+])
+def test_only_numeric_metadata_for_keyboard_classification(probe, monkeypatch, xid, role):
+    guest = probe.guest
+    requested = set()
+    class Window:
+        def __init__(self, value):
+            self.id = value
+
+        def get_attributes(self):
+            return SimpleNamespace(map_state=2, override_redirect=self.id in (555, 666))
+
+        def query_tree(self):
+            return SimpleNamespace(parent=Window(333 if self.id == 334 else 222),
+                                   children=[Window(v) for v in (333, 444, 555, 666)])
+
+        def get_property(self, name, kind, _, limit):
+            requested.add(name)
+            data = {
+                (222, "_NET_CLIENT_LIST"): [333, 444], (222, "_NET_ACTIVE_WINDOW"): [333],
+                (333, "_NET_WM_PID"): [777], (333, "WM_PROTOCOLS"): ["WM_TAKE_FOCUS"],
+                (333, "_NET_WM_WINDOW_TYPE"): ["_NET_WM_WINDOW_TYPE_DIALOG"],
+                (555, "_NET_WM_WINDOW_TYPE"): ["_NET_WM_WINDOW_TYPE_DESKTOP"],
+            }
+            return SimpleNamespace(value=data.get((self.id, name), [])[:limit], format=32, property_type=kind)
+    display = SimpleNamespace(screen=lambda: SimpleNamespace(root=Window(222)), intern_atom=lambda name: name,
+                              create_resource_object=lambda _, v: Window(v),
+                              get_input_focus=lambda: SimpleNamespace(focus=xid))
+    monkeypatch.setattr(guest, "peer_status", lambda w, p: "verified" if (w, p) == (333, 777) else "mismatch")
+    fields = {}
+    guest.window_state(display, SimpleNamespace(IsViewable=2), 777, fields)
+    assert fields == dict(window="managed", active="agent", keyboard=role,
+                          kind="dialog", take_focus="yes", peer="verified")
+    assert requested <= {"_NET_ACTIVE_WINDOW", "_NET_CLIENT_LIST", "_NET_WM_PID",
+                         "WM_PROTOCOLS", "_NET_WM_WINDOW_TYPE"}

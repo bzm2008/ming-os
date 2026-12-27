@@ -36,6 +36,36 @@ EVENTS = ("session", "initial-denied", "cancelled", "open-approved", "separate-d
           "no-entry", "no-focus", "unexpected-decision") + PROMPTS
 
 
+# Separate, fixed vocabulary. These observations never authorize input and
+# cannot be mistaken for one of the twenty ordered acceptance events.
+FOCUS_FIELDS = {
+    "prompt": PROMPTS,
+    "when": ("before", "waiting", "stopped"),
+    "agent": ("missing", "multiple", "unverified", "verified", "unknown"),
+    "window": ("missing", "hidden", "multiple", "unmanaged", "managed", "unknown"),
+    "peer": ("verified", "mismatch", "unavailable", "unknown"),
+    "kind": ("dialog", "normal", "other", "unknown"),
+    "take_focus": ("yes", "no", "unknown"),
+    "active": ("none", "agent", "managed", "other", "unknown"),
+    "keyboard": ("none", "pointer-root", "root", "agent", "agent-child", "managed",
+                 "managed-child", "desktop", "dock", "override", "other", "unknown"),
+    "observer": ("idle", "no-focus", "no-dialog", "no-user", "no-message", "no-entry",
+                 "unexpected-decision", "error"),
+}
+
+
+def decode_focus(raw):
+    if not raw.startswith(b"focus:") or len(raw) > 200:
+        return None
+    values = raw[6:].split(b":")
+    if len(values) != len(FOCUS_FIELDS):
+        return None
+    if not all(value in tuple(item.encode("ascii") for item in choices)
+               for value, choices in zip(values, FOCUS_FIELDS.values())):
+        return None
+    return dict(zip(FOCUS_FIELDS, (v.decode("ascii") for v in values)))
+
+
 def require(condition):
     if not condition:
         raise RuntimeError("owner test stopped")
@@ -65,8 +95,8 @@ def relay():
         channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         channel.bind(WIRE)
         channel.settimeout(600)
-        for _ in range(40):
-            event, metadata, flags, _ = channel.recvmsg(64, socket.CMSG_SPACE(12))
+        for _ in range(64):
+            event, metadata, flags, _ = channel.recvmsg(201, socket.CMSG_SPACE(12))
             require(not flags and len(metadata) == 1)
             level, kind, data = metadata[0]
             require(level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS)
@@ -78,6 +108,8 @@ def relay():
                 require(args == [b"/usr/bin/python3", b"-IB", PROBE.encode(), sys.argv[1].encode(), b""])
             if event in (name.encode() for name in EVENTS):
                 print("MING_OWNER:" + event.decode() + ";", flush=True)
+            elif decode_focus(event) is not None:
+                print("MING_OWNER_DIAG:" + event.decode("ascii") + ";", flush=True)
 
 
 def mark(name):
@@ -161,6 +193,177 @@ def focused_agent():
     return None
 
 
+def agent_process():
+    # Process IDs are local only, never included in the record.
+    import stat
+    result = subprocess.run(["/usr/bin/pgrep", "-u", str(os.getuid()), "-x", "lxpolkit"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
+    if result.returncode == 1:
+        return "missing", None
+    pids = result.stdout.split()
+    if result.returncode or not pids or not all(v.isdigit() for v in pids):
+        return "unknown", None
+    if len(pids) != 1:
+        return "multiple", None
+    pid = int(pids[0])
+    proc = Path("/proc") / str(pid)
+    binary = Path("/usr/bin/lxpolkit")
+    info = binary.stat()
+    if (pid <= 1 or proc.stat().st_uid != os.getuid() or not (proc/"exe").samefile(binary)
+            or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            or info.st_mode & (stat.S_ISUID | stat.S_ISGID | stat.S_IWGRP | stat.S_IWOTH)
+            or not os.access(binary, os.X_OK)):
+        return "unverified", None
+    return "verified", pid
+
+
+def peer_status(window, pid):
+    """Read XRes 1.2 LocalClientPID for one claimed agent XID, never a PID list."""
+    import ctypes as c
+    if not window or not pid:
+        return "unknown"
+    xcb = c.CDLL("libxcb.so.1")
+    res = c.CDLL("libxcb-res.so.0")
+    libc = c.CDLL(None)
+    libc.free.argtypes = [c.c_void_p]
+    libc.free.restype = None
+    xcb.xcb_connect.restype = c.c_void_p
+    conn = c.c_void_p(xcb.xcb_connect(None, None))
+    if not conn:
+        return "unavailable"
+
+    class Cookie(c.Structure):
+        _fields_ = [("sequence", c.c_uint)]
+
+    def reply(name, *args):
+        request = getattr(res, "xcb_res_" + name)
+        request.restype = Cookie
+        receive = getattr(res, "xcb_res_" + name + "_reply")
+        receive.argtypes = [c.c_void_p, Cookie, c.c_void_p]
+        receive.restype = c.c_void_p
+        ptr = receive(conn, request(conn, *args), None)
+        if not ptr:
+            return b""
+        try:
+            length = struct.unpack("=I", c.string_at(ptr + 4, 4))[0]
+            if length > 4:
+                return b""
+            return c.string_at(ptr, 32 + 4*length)
+        finally:
+            libc.free(ptr)
+
+    try:
+        if xcb.xcb_connection_has_error(conn):
+            return "unavailable"
+        version = reply("query_version", c.c_uint8(1), c.c_uint8(2))
+        if len(version) != 32 or struct.unpack_from("=HH", version, 8) < (1, 2):
+            return "unavailable"
+        spec = (c.c_uint32 * 2)(window, 2)
+        ids = reply("query_client_ids", c.c_uint32(1), spec)
+        if len(ids) != 48 or struct.unpack_from("=I", ids, 8)[0] != 1:
+            return "unavailable"
+        mask, length, actual = struct.unpack_from("=III", ids, 36)
+        if (mask, length) != (2, 4):
+            return "unavailable"
+        return "verified" if actual == pid else "mismatch"
+    finally:
+        xcb.xcb_disconnect(conn)
+
+
+def window_state(display, X, pid, fields):
+    root = display.screen().root
+    atom = display.intern_atom
+
+    def prop(win, name, kind, limit=1):
+        # Bounded numeric properties only. Never request names, titles, labels,
+        # text, selections or any keyboard state or grab.
+        data = win.get_property(atom(name), atom(kind), 0, limit)
+        if data and data.format == 32 and data.property_type == atom(kind):
+            return list(data.value)
+        return []
+
+    def xid(value):
+        return getattr(value, "id", value)
+
+    def wid(value):
+        return display.create_resource_object("window", value)
+
+    clients = set(prop(root, "_NET_CLIENT_LIST", "WINDOW", 256))
+    active = (prop(root, "_NET_ACTIVE_WINDOW", "WINDOW") or [0])[0]
+    focus = xid(display.get_input_focus().focus)
+    fields["active"] = "none" if not active else "managed" if active in clients else "other"
+    if focus in (0, 1, root.id):
+        fields["keyboard"] = {0: "none", 1: "pointer-root", root.id: "root"}[focus]
+    candidates = []
+    if pid:
+        children = root.query_tree().children
+        if len(children) > 256:
+            return
+        claimed = False
+        for value in clients.union(w.id for w in children):
+            win = wid(value)
+            if prop(win, "_NET_WM_PID", "CARDINAL") == [pid]:
+                claimed = True
+                if win.get_attributes().map_state == X.IsViewable:
+                    candidates.append(win)
+        fields["window"] = "hidden" if claimed else "missing"
+    agent = None
+    if len(candidates) == 1:
+        win, = candidates
+        agent = win.id
+        fields["window"] = "managed" if agent in clients else "unmanaged"
+        if agent == active:
+            fields["active"] = "agent"
+        kind = prop(win, "_NET_WM_WINDOW_TYPE", "ATOM")
+        fields["kind"] = ("dialog" if kind == [atom("_NET_WM_WINDOW_TYPE_DIALOG")] else
+                          "normal" if kind == [atom("_NET_WM_WINDOW_TYPE_NORMAL")] else "other")
+        fields["take_focus"] = "yes" if atom("WM_TAKE_FOCUS") in prop(win, "WM_PROTOCOLS", "ATOM", 32) else "no"
+        try:
+            fields["peer"] = peer_status(agent, pid)
+        except (OSError, AttributeError, ValueError, struct.error):
+            fields["peer"] = "unavailable"
+    elif candidates:
+        fields["window"] = "multiple"
+    if focus in (0, 1, root.id):
+        return
+    cursor = focus
+    for depth in range(12):
+        if cursor == agent or cursor in clients:
+            role = "agent" if cursor == agent else "managed"
+            fields["keyboard"] = role + ("-child" if depth else "")
+            return
+        win = wid(cursor)
+        parent = xid(win.query_tree().parent)
+        if parent == root.id:
+            kind = prop(win, "_NET_WM_WINDOW_TYPE", "ATOM")
+            fields["keyboard"] = ("desktop" if kind == [atom("_NET_WM_WINDOW_TYPE_DESKTOP")] else
+                                  "dock" if kind == [atom("_NET_WM_WINDOW_TYPE_DOCK")] else
+                                  "override" if win.get_attributes().override_redirect else "other")
+            return
+        cursor = parent
+
+
+def observe_focus(stage, when, reason):
+    fields = dict.fromkeys(FOCUS_FIELDS, "unknown")
+    fields.update(prompt=stage, when=when, observer=reason)
+    try:
+        from Xlib import display, X
+        fields["agent"], pid = agent_process()
+        connection = display.Display()
+        try:
+            window_state(connection, X, pid, fields)
+        finally:
+            connection.close()
+    except Exception:
+        # A disappearing window or unavailable extension is not permission.
+        # Emit only the fields whose observations actually completed.
+        pass
+    payload = ("focus:" + ":".join(fields[key] for key in FOCUS_FIELDS)).encode("ascii")
+    require(decode_focus(payload) is not None)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+        channel.sendto(payload, WIRE)
+
+
 def prompt_state(app, expected, roles, states):
     """Inspect only the focused agent. No text access on password entries."""
     pending = [app]
@@ -222,16 +425,22 @@ def authorize(bus, stage):
     config = ElementTree.parse("/usr/share/polkit-1/actions/org.mingos.developer.policy")
     message = config.findtext(f"./action[@id='{key}']/message")
     require(bool(message) and session(bus)[1] is False and focused_agent() is None)
+    observe_focus(stage, "before", "idle")
     with ThreadPoolExecutor(max_workers=1) as pool:
         future = pool.submit(request, bus, action, True)
         deadline = time.monotonic() + 35
         reason = "no-dialog"
+        sampled = False
         while time.monotonic() < deadline:
             iteration()
             if future.done():
                 reason = "unexpected-decision"
                 break
             reason = inspect_prompt(message)
+            if not sampled and reason != "ready" and time.monotonic() > deadline - 33:
+                observe_focus(stage, "waiting", reason)
+                sampled = True
+                continue
             if reason == "ready" and not future.done():
                 # End all field inspection before QMP may send any input.
                 require(focused_agent() and not future.done())
@@ -246,6 +455,7 @@ def authorize(bus, stage):
                 else:
                     require(answer == (900,))
                 return
+        observe_focus(stage, "stopped", reason)
         mark(reason)
         raise RuntimeError("unverified prompt")
 
