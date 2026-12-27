@@ -1,0 +1,524 @@
+"""Supplemental disposable office tests. The normal six-format probe is independent.
+
+Run with the environment of papyrus27/run: a fresh temporary HOME, non-root
+user, private Xvfb/session bus, a random local UNO pipe and no network.
+"""
+from pathlib import Path
+import re
+import subprocess
+import time
+import traceback
+import uuid
+
+import probe as qa
+import uno
+
+from fixtures import office
+from workbench import documents as files
+
+ROOT, OUT = qa.ROOT, qa.OUT
+REPORT = qa.REPORT
+REPORT["suite"] = "papyrus-extended-27"
+REPORT["not_tested"] = [
+    "exhaustive third-party file fidelity", "physical printer", "physical hardware",
+    "interactive keyboard and IME", "advanced chart variants", "animations and masters",
+    "interactive Okular", "real Scallion",
+]
+
+
+def require(condition, detail):
+    if not condition:
+        raise AssertionError(detail)
+
+
+def step(case, name, result):
+    case["checks"][name] = result
+    qa.checkpoint()
+
+
+def page_style(doc):
+    cursor = doc.CurrentController.getViewCursor()
+    cursor.gotoStart(False)
+    return doc.StyleFamilies.getByName("PageStyles").getByName(cursor.PageStyleName)
+
+
+def append_paragraph(doc, style, text="", new_page=False):
+    cursor = doc.Text.createTextCursor()
+    cursor.gotoEnd(False)
+    doc.Text.insertControlCharacter(
+        cursor, uno.getConstantByName("com.sun.star.text.ControlCharacter.PARAGRAPH_BREAK"), False
+    )
+    cursor.gotoEnd(False)
+    cursor.ParaStyleName = style
+    if new_page:
+        cursor.BreakType = uno.Enum("com.sun.star.style.BreakType", "PAGE_BEFORE")
+    if text:
+        doc.Text.insertString(cursor, text, False)
+    cursor.gotoEnd(False)
+    return cursor
+
+
+def index_text(index):
+    return index.getAnchor().getString()
+
+
+def writer_edit(doc, case):
+    # Group one actual Writer insertion, then invoke its own undo and redo manager.
+    manager = doc.getUndoManager()
+    manager.enterUndoContext("Ming QA insertion")
+    try:
+        cursor = doc.Text.createTextCursor()
+        cursor.gotoStart(False)
+        cursor.String = "MingUndoToken "
+    finally:
+        manager.leaveUndoContext()
+    require("MingUndoToken" in doc.Text.String and manager.isUndoPossible(), "insertion/undo unavailable")
+    manager.undo()
+    require("MingUndoToken" not in doc.Text.String and manager.isRedoPossible(), "undo did not restore text")
+    manager.redo()
+    require("MingUndoToken" in doc.Text.String, "redo did not reapply insertion")
+    manager.undo()
+    require("MingUndoToken" not in doc.Text.String, "second undo left temporary text")
+    step(case, "undo_redo", ["insert", "undo", "redo", "undo"])
+
+    append_paragraph(doc, "Heading 1", "MingAtlasDraft")
+    append_paragraph(doc, "Standard", "Ming body one")
+    append_paragraph(doc, "Heading 2", "MingAtlasDetail", new_page=True)
+    append_paragraph(doc, "Standard", "Ming body two")
+
+    style = page_style(doc)
+    style.HeaderIsOn = True
+    style.FooterIsOn = True
+    for name in ("HeaderIsShared", "FooterIsShared", "FirstIsShared"):
+        if style.getPropertySetInfo().hasPropertyByName(name):
+            style.setPropertyValue(name, True)
+    style.HeaderText.String = "MingQAHeader"
+    footer = style.FooterText
+    footer.String = "Ming Page "
+    cursor = footer.createTextCursor()
+    cursor.gotoEnd(False)
+    number = doc.createInstance("com.sun.star.text.TextField.PageNumber")
+    number.NumberingType = uno.getConstantByName("com.sun.star.style.NumberingType.ARABIC")
+    footer.insertTextContent(cursor, number, False)
+
+    cursor = append_paragraph(doc, "Standard", new_page=True)
+    index = doc.createInstance("com.sun.star.text.ContentIndex")
+    index.CreateFromOutline = True
+    index.Level = 2
+    index.Title = "Ming QA Contents"
+    doc.Text.insertTextContent(cursor, index, False)
+    index.update()
+    before = index_text(index)
+    require("MingAtlasDraft" in before and "MingAtlasDetail" in before, "initial automatic index entries absent")
+    descriptor = doc.createSearchDescriptor()
+    descriptor.SearchString = "MingAtlasDraft"
+    heading = doc.findFirst(descriptor)
+    require(heading is not None, "cannot locate original heading")
+    heading.String = "MingAtlasFinal"
+    index.update()
+    after = index_text(index)
+    require("MingAtlasFinal" in after and "MingAtlasDraft" not in after and "MingAtlasDetail" in after,
+            "automatic table of contents did not reflect heading change")
+    step(case, "index_updated", ["MingAtlasDraft", "MingAtlasFinal", "MingAtlasDetail"])
+
+
+def writer_verify(doc):
+    paragraphs = doc.Text.createEnumeration()
+    styles = {}
+    while paragraphs.hasMoreElements():
+        paragraph = paragraphs.nextElement()
+        if paragraph.supportsService("com.sun.star.text.Paragraph"):
+            text = paragraph.String.strip()
+            if text in ("MingAtlasFinal", "MingAtlasDetail"):
+                styles[text] = paragraph.ParaStyleName
+    require(styles == {"MingAtlasFinal": "Heading 1", "MingAtlasDetail": "Heading 2"}, "heading styles after reopen")
+    indexes = doc.getDocumentIndexes()
+    require(indexes.getCount() == 1, "reopened automatic index count")
+    index = indexes.getByIndex(0)
+    require(index.supportsService("com.sun.star.text.ContentIndex"), "reopened index is not automatic content index")
+    require(all(token in index_text(index) for token in ("MingAtlasFinal", "MingAtlasDetail")), "reopened index entries")
+    require("MingAtlasDraft" not in index_text(index), "stale heading in reopened index")
+    style = page_style(doc)
+    require(style.HeaderIsOn and style.FooterIsOn and "MingQAHeader" in style.HeaderText.String,
+            "reopened page header/footer")
+    require("Ming Page" in style.FooterText.String, "reopened footer text")
+    fields = doc.getTextFields().createEnumeration()
+    page_numbers = 0
+    while fields.hasMoreElements():
+        field = fields.nextElement()
+        if field.supportsService("com.sun.star.text.TextField.PageNumber"):
+            page_numbers += 1
+    require(page_numbers >= 1, "reopened footer lacks real page-number field")
+    require("MingUndoToken" not in doc.Text.String and "青岚" in doc.Text.String
+            and doc.TextTables.getCount() == 1 and doc.GraphicObjects.getCount() == 1,
+            "existing Writer content or undo result lost")
+    return {"heading_styles": styles, "automatic_indices": 1, "page_number_fields": page_numbers,
+            "original_table": 1, "original_image": 1, "undo_result_preserved": True}
+
+
+RECORDS = (("Record", "Units", "Status"), ("Alpha", 4.0, "Ready"),
+           ("Delta", 1.0, "Hold"), ("Beta", 8.0, "Ready"), ("Gamma", 3.0, "Hold"))
+SORTED = (("Beta", 8, "Ready"), ("Alpha", 4, "Ready"), ("Gamma", 3, "Hold"), ("Delta", 1, "Hold"))
+
+
+def rows(data):
+    return tuple((row[0], int(row[1]), row[2]) for row in data.getCellRangeByName("A2:C5").getDataArray())
+
+
+def row_visibility(data):
+    return [bool(data.getRows().getByIndex(i).IsVisible) for i in range(1, 5)]
+
+
+def calc_edit(doc, case):
+    sheets = doc.getSheets()
+    sheets.insertNewByName("QAData", sheets.getCount())
+    data = sheets.getByName("QAData")
+    data.getCellRangeByName("A1:C5").setDataArray(RECORDS)
+    records = data.getCellRangeByName("A2:C5")
+    key = uno.createUnoStruct("com.sun.star.table.TableSortField")
+    key.Field = 1
+    key.IsAscending = False
+    key.FieldType = uno.Enum("com.sun.star.table.TableSortFieldType", "NUMERIC")
+    fields = uno.Any("[]com.sun.star.table.TableSortField", (key,))
+    records.sort((qa.prop("SortFields", fields), qa.prop("ContainsHeader", False), qa.prop("IsSortColumns", False)))
+    require(rows(data) == SORTED, "sort did not move complete rows by descending numeric units")
+    step(case, "numeric_sort", [list(row) for row in rows(data)])
+
+    filter_range = data.getCellRangeByName("A1:C5")
+    databases = doc.DatabaseRanges
+    databases.addNewByName("MingQAFilter", filter_range.getRangeAddress())
+    database = databases.getByName("MingQAFilter")
+    database.AutoFilter = True
+    descriptor = database.getFilterDescriptor()
+    descriptor.ContainsHeader = True
+    descriptor.UseRegularExpressions = False
+    criterion = uno.createUnoStruct("com.sun.star.sheet.TableFilterField")
+    criterion.Field = 2
+    criterion.IsNumeric = False
+    criterion.StringValue = "Ready"
+    criterion.Operator = uno.Enum("com.sun.star.sheet.FilterOperator", "EQUAL")
+    descriptor.setFilterFields((criterion,))
+    filter_range.filter(descriptor)
+    require(row_visibility(data) == [True, True, False, False], "real filter did not hide Hold records")
+    step(case, "filter_applied", {"criterion": "Status = Ready", "data_row_visibility": row_visibility(data)})
+
+    formulas = sheets.getByIndex(1)
+    formulas.getCellRangeByName("B3").Formula = "=SUM(QAData.B2:B5)"
+    formulas.getCellRangeByName("B4").Formula = "=SUBTOTAL(109;QAData.B2:B5)"
+    doc.calculateAll()
+    require(formulas.getCellRangeByName("B3").Value == 16 and formulas.getCellRangeByName("B4").Value == 12,
+            "cross-sheet SUM or filter-sensitive SUBTOTAL incorrect")
+    step(case, "cross_sheet_values", {"SUM": 16, "SUBTOTAL_VISIBLE": 12})
+
+    data.getCellRangeByName("E7:F9").setDataArray((("Category", "Units"), ("QAChartA", 4.0), ("QAChartB", 8.0)))
+    rect = uno.createUnoStruct("com.sun.star.awt.Rectangle")
+    rect.X, rect.Y, rect.Width, rect.Height = 100, 3800, 13000, 7500
+    address = data.getCellRangeByName("E7:F9").getRangeAddress()
+    data.getCharts().addNewByName("MingQAChart", rect, (address,), True, True)
+    require(data.getCharts().getCount() == 1, "new Calc chart not created")
+    doc.CurrentController.setActiveSheet(data)
+
+
+def calc_verify(doc):
+    sheets = doc.getSheets()
+    require(sheets.getCount() == 3, "reopened sheet count")
+    data = sheets.getByName("QAData")
+    require(rows(data) == SORTED, "reopened sorted row values/order")
+    require(row_visibility(data) == [True, True, False, False], "reopened filter row visibility")
+    ranges = doc.DatabaseRanges
+    matching = []
+    for name in ranges.getElementNames():
+        candidate = ranges.getByName(name)
+        area = candidate.getDataArea()
+        if (area.Sheet, area.StartColumn, area.StartRow, area.EndColumn, area.EndRow) == (2, 0, 0, 2, 4):
+            matching.append(candidate)
+    require(any(item.AutoFilter for item in matching), "reopened filter range and controls absent")
+    conditions = [field for item in matching for field in item.getFilterDescriptor().getFilterFields()]
+    require(any(field.Field == 2 and field.StringValue == "Ready" and str(field.Operator.value) == "EQUAL"
+                for field in conditions), "reopened filter criterion absent")
+    doc.calculateAll()
+    formulas = sheets.getByIndex(1)
+    for cell_name, keyword, value in (("B3", "SUM", 16), ("B4", "SUBTOTAL", 12)):
+        cell = formulas.getCellRangeByName(cell_name)
+        require(keyword in cell.Formula.upper() and "QADATA" in cell.Formula.upper() and cell.Value == value,
+                "reopened cross-sheet " + keyword)
+    first = sheets.getByIndex(0)
+    require(first.getCharts().getCount() == 1 and first.getCellRangeByName("B5").Value == 18,
+            "original formula/chart lost")
+    charts = data.getCharts()
+    require(charts.getCount() == 1, "new chart missing after reopen")
+    chart = charts.getByIndex(0).getEmbeddedObject()
+    # Read the chart model's numeric series. Sheet data alone cannot prove a chart was preserved.
+    series = chart.getData().getData()
+    numeric = [float(cell) for series_row in series for cell in series_row]
+    require(numeric == [4.0, 8.0], "reopened chart numeric series")
+    return {"sheets": 3, "sorted_units": [row[1] for row in rows(data)],
+            "filter_row_visibility": row_visibility(data), "filter_criterion": "Status = Ready",
+            "cross_sheet_SUM": 16, "cross_sheet_SUBTOTAL": 12, "new_chart_series": numeric,
+            "original_chart": 1, "original_formula_value": 18}
+
+
+def add_shape(doc, page, kind, x, y, width, height):
+    shape = doc.createInstance("com.sun.star.drawing." + kind)
+    page.add(shape)
+    point = uno.createUnoStruct("com.sun.star.awt.Point")
+    point.X, point.Y = x, y
+    size = uno.createUnoStruct("com.sun.star.awt.Size")
+    size.Width, size.Height = width, height
+    shape.setPosition(point)
+    shape.setSize(size)
+    return shape
+
+
+def page_shapes(page):
+    return [page.getByIndex(i) for i in range(page.getCount())]
+
+
+def slide_text(page):
+    return [getattr(shape, "String", "") for shape in page_shapes(page)]
+
+
+def impress_edit(doc, remote, case):
+    pages = doc.getDrawPages()
+    inserted = pages.insertNewByIndex(1)
+    # Remove automatic layout placeholders only from the newly inserted synthetic slide.
+    for shape in page_shapes(inserted):
+        inserted.remove(shape)
+    text = add_shape(doc, inserted, "TextShape", 1800, 1300, 20000, 1500)
+    text.String = "MingSlideInserted"
+    text.CharHeight = 28.0
+    rect = add_shape(doc, inserted, "RectangleShape", 16200, 4200, 5500, 5400)
+    rect.FillColor = 0x2B9587
+    rect.String = "MingShape"
+    provider = remote.ServiceManager.createInstanceWithContext("com.sun.star.graphic.GraphicProvider", remote)
+    graphic = provider.queryGraphic((qa.prop("URL", (ROOT / "mountains.png").as_uri()),))
+    require(graphic is not None, "local generated image failed to load")
+    image = add_shape(doc, inserted, "GraphicObjectShape", 1800, 4100, 12600, 4200)
+    image.Graphic = graphic
+
+    title = next((shape for shape in page_shapes(pages.getByIndex(2))
+                  if "本周计划" in getattr(shape, "String", "")), None)
+    require(title is not None, "original slide after insertion could not be found")
+    title.String = "本周计划 MingSlideReview"
+    doc.CurrentController.setCurrentPage(inserted)
+    require(pages.getCount() == 3 and "MingSlideInserted" in slide_text(inserted),
+            "new middle slide and editable title")
+    step(case, "slide_inserted", {"page_index": 1, "objects": ["text", "rectangle", "generated image"]})
+
+
+def picture(page):
+    return next((shape for shape in page_shapes(page) if "GraphicObjectShape" in shape.ShapeType), None)
+
+
+def impress_verify(doc):
+    pages = doc.getDrawPages()
+    require(pages.getCount() == 3, "reopened slide count")
+    first, inserted, last = (pages.getByIndex(i) for i in range(3))
+    require(any("青岚" in text for text in slide_text(first)) and picture(first) is not None,
+            "original first slide lost")
+    require("MingSlideInserted" in slide_text(inserted), "reopened inserted slide text")
+    require(any("MingSlideReview" in text for text in slide_text(last)) and picture(last) is not None,
+            "last slide edit/original image lost")
+    rectangle = next((shape for shape in page_shapes(inserted) if "RectangleShape" in shape.ShapeType), None)
+    require(rectangle is not None and rectangle.FillColor == 0x2B9587 and rectangle.String == "MingShape",
+            "reopened colored editable rectangle")
+    image = picture(inserted)
+    require(image is not None and image.Graphic is not None, "reopened inserted embedded image")
+    size, point = image.getSize(), image.getPosition()
+    require(abs(size.Width - 12600) <= 120 and abs(size.Height - 4200) <= 120
+            and abs(point.X - 1800) <= 120 and abs(point.Y - 4100) <= 120,
+            "reopened picture geometry")
+    return {"slides": 3, "original_slide_order_preserved": True, "inserted_slide_index": 1,
+            "new_picture_size_mm100": [size.Width, size.Height],
+            "new_picture_position_mm100": [point.X, point.Y], "colored_rectangle": True,
+            "editable_text": True}
+
+
+def pdf_verify(path, family):
+    result = subprocess.run(["pdftotext", "-layout", str(path), "-"], check=True,
+                            universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+    count = files.inspect(path)["pages"]
+    pages = result.stdout.rstrip("\f\n").split("\f")
+    require(len(pages) == count, "PDF page count differs from extracted text")
+    whole = "\n".join(pages)
+    if family == "writer":
+        require(count >= 2 and all(token in whole for token in
+                                   ("MingQAHeader", "Ming body one", "Ming body two", "MingAtlasFinal",
+                                    "MingAtlasDetail", "Ming QA Contents")), "Writer PDF body/TOC/header")
+        require(whole.count("MingAtlasFinal") >= 2 and whole.count("MingAtlasDetail") >= 2,
+                "Writer PDF does not contain both headings and generated index entries")
+        require(all(re.search(rf"\bMing\s+Page\s+{i}\b", page) for i, page in enumerate(pages, 1)),
+                "Writer PDF does not render sequential footer page numbers")
+    elif family == "calc":
+        require(all(token in whole for token in ("Beta", "Alpha", "QAChartA", "QAChartB")),
+                "Calc PDF lacks visible records/chart source")
+        require("Gamma" not in whole and "Delta" not in whole, "Calc PDF exposes filtered-out records")
+    else:
+        require(count == 3 and "MingSlideInserted" in pages[1] and "MingShape" in pages[1]
+                and "MingSlideReview" in pages[2], "Impress PDF changed slide order or content")
+    return {"pages": count, "content_assertions_passed": True, "sha256": qa.sha(path)}
+
+
+CONFIG = (
+    ("writer", "Paper27", "docx", "odt", "writer8", "writer_pdf_Export"),
+    ("calc", "Sheet27", "xlsx", "ods", "calc8", "calc_pdf_Export"),
+    ("impress", "Slides27", "pptx", "odp", "impress8", "impress_pdf_Export"),
+)
+
+
+def edit_and_verify(desktop, remote, family, source, kind, pdf_filter, case):
+    digest = qa.sha(source)
+    copy = files.acquire(qa.LIB, source, title="Extended-" + kind)
+    require(qa.sha(copy.original) == qa.sha(copy.file) == digest, "protected duplicate is not byte-exact")
+    require(copy.original.stat().st_ino != copy.file.stat().st_ino and copy.original.stat().st_mode & 0o777 == 0o400,
+            "backup is not an independent read-only inode")
+    step(case, "acquired", {"source_and_backup_sha256": digest})
+    doc = None
+    try:
+        doc = qa.load(desktop, copy.file)
+        doc.CurrentController.Frame.ContainerWindow.setVisible(True)
+        if family == "writer":
+            writer_edit(doc, case)
+            verify = writer_verify
+        elif family == "calc":
+            calc_edit(doc, case)
+            verify = calc_verify
+        else:
+            impress_edit(doc, remote, case)
+            verify = impress_verify
+        qa.shot("Extended-" + kind, kind + "-edited")
+        doc.store()
+        doc.close(True)
+        doc = None
+        require(qa.sha(copy.file) != digest, "editing did not change the working file")
+        doc = qa.load(desktop, copy.file)
+        step(case, "working_copy_reopened", verify(doc))
+        doc.close(True)
+        doc = None
+
+        saved = files.save_as(copy.file, OUT / ("extended." + kind))
+        require(qa.sha(saved) == qa.sha(copy.file), "same-format save-as differs from saved working file")
+        doc = qa.load(desktop, saved)
+        step(case, "save_as_reopened", verify(doc))
+        if family == "calc":
+            doc.CurrentController.setActiveSheet(doc.getSheets().getByName("QAData"))
+        elif family == "impress":
+            doc.CurrentController.setCurrentPage(doc.getDrawPages().getByIndex(1))
+        doc.CurrentController.Frame.ContainerWindow.setVisible(True)
+        qa.shot("extended", kind + "-reopened")
+        export = OUT / ("extended-" + kind + ".pdf")
+        doc.storeToURL(export.as_uri(), (qa.prop("FilterName", pdf_filter), qa.prop("Overwrite", False)))
+        step(case, "pdf", pdf_verify(export, family))
+        require(qa.sha(source) == qa.sha(copy.original) == digest, "source/backup modified")
+        step(case, "protection", {"source_preserved": True, "backup_preserved": True,
+                                  "saved_sha256": qa.sha(saved)})
+    finally:
+        if doc is not None:
+            # Only our disposable working duplicate: discard unfinished edits
+            # so a failed assertion cannot leave a modal save prompt.
+            doc.setModified(False)
+            doc.close(True)
+        case["source_and_backup_unchanged_at_exit"] = qa.sha(source) == qa.sha(copy.original) == digest
+        qa.checkpoint()
+
+
+def native_source(desktop, source, kind, conversion):
+    # Convert an unedited working duplicate to a pristine native test source.
+    digest = qa.sha(source)
+    copy = files.acquire(qa.LIB, source)
+    doc = qa.load(desktop, copy.file, hidden=True)
+    native = ROOT / ("Baseline-" + kind + "." + kind)
+    try:
+        doc.storeToURL(native.as_uri(), (qa.prop("FilterName", conversion), qa.prop("Overwrite", False)))
+    finally:
+        doc.close(True)
+    require(qa.sha(source) == qa.sha(copy.original) == qa.sha(copy.file) == digest, "baseline conversion modified source")
+    return native
+
+
+def run_cases(engine):
+    office(ROOT)
+    seed = files.acquire(qa.LIB, ROOT / "Paper27.docx")
+    pipe = "papyrusextended" + uuid.uuid4().hex
+    profile_arg = "-env:UserInstallation=" + files.profile(qa.LIB).as_uri()
+
+    def controlled(command):
+        require(command[1] == profile_arg and command[-1] == str(seed.file), "unexpected production launch command")
+        return engine.start(command[:-1] + ["--norestore", "--accept=pipe,name=" + pipe +
+                                             ";urp;StarOffice.ComponentContext", command[-1]])
+
+    files.launch(qa.LIB, seed.file, start=controlled)
+    ctx = uno.getComponentContext()
+    resolver = ctx.ServiceManager.createInstanceWithContext("com.sun.star.bridge.UnoUrlResolver", ctx)
+
+    def connect():
+        try:
+            return resolver.resolve("uno:pipe,name=" + pipe + ";urp;StarOffice.ComponentContext")
+        except Exception:
+            return None
+
+    remote = qa.wait_for(connect, 50)
+    desktop = remote.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", remote)
+
+    def initial():
+        loaded = desktop.getCurrentComponent()
+        return loaded if loaded and getattr(loaded, "URL", "") else None
+
+    first = qa.wait_for(initial)
+    require(Path(uno.fileUrlToSystemPath(first.URL)) == seed.file, "initial GUI document mismatch")
+    qa.wait_for(lambda: qa.window("Paper27"))
+    engine.ready()
+    blank = desktop.loadComponentFromURL("private:factory/swriter", "_blank", 0, (qa.prop("Hidden", True),))
+    first.close(True)
+    try:
+        for family, stem, original, native, conversion, pdf_filter in CONFIG:
+            baseline = ROOT / (stem + "." + original)
+            for kind in (original, native):
+                print("Extended office case", family, kind, flush=True)
+                case = REPORT["cases"][kind] = {"family": family, "passed": False, "checks": {}}
+                start = time.monotonic()
+                qa.checkpoint()
+                try:
+                    source = baseline if kind == original else native_source(desktop, baseline, kind, conversion)
+                    edit_and_verify(desktop, remote, family, source, kind, pdf_filter, case)
+                    case["passed"] = True
+                except Exception as error:
+                    # Only synthetic data exist in this session. Keep error categories and local diagnostics.
+                    case["error"] = {"type": type(error).__name__, "message": str(error)[:500]}
+                    traceback.print_exc()
+                finally:
+                    case["elapsed_ms"] = round((time.monotonic() - start) * 1000)
+                    qa.checkpoint()
+    finally:
+        blank.close(True)
+
+
+def main():
+    require(Path("/.dockerenv").exists(), "extended tests require disposable Docker container")
+    require({entry.name for entry in Path("/sys/class/net").iterdir()} == {"lo"},
+            "extended tests require isolated loopback-only network namespace")
+    qa.checkpoint()
+    wm = subprocess.Popen(["openbox"], **qa.QUIET)
+    engine = qa.Engine("extended_office")
+    try:
+        time.sleep(.7)
+        run_cases(engine)
+    except Exception as error:
+        REPORT["fatal"] = {"type": type(error).__name__, "message": str(error)[:500]}
+        traceback.print_exc()
+    finally:
+        engine.close()
+        wm.terminate()
+        wm.wait(timeout=4)
+        peak = Path("/sys/fs/cgroup/memory.peak")
+        if peak.is_file():
+            REPORT["container_peak_bytes"] = peak.read_text().strip()
+        expected = {item for _, _, original, native, _, _ in CONFIG for item in (original, native)}
+        REPORT["failed"] = sorted(kind for kind in expected if not REPORT["cases"].get(kind, {}).get("passed"))
+        REPORT["passed"] = not REPORT["failed"] and "fatal" not in REPORT
+        qa.checkpoint()
+    return 0 if REPORT["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
