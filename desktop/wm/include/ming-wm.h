@@ -41,6 +41,7 @@ extern "C" {
 #define MING_FRAME_LEFT     1
 #define MING_FRAME_RIGHT    1
 #define MING_FRAME_TOP     28
+extern int ming_frame_height; /* Fixed per session before the first window. */
 #define MING_FRAME_BOTTOM   1
 
 /* DE-MING-2650 P2-5：自适应 CSD 判定的抖动观察窗口与阈值。
@@ -61,15 +62,7 @@ extern "C" {
 /* 省略号 U+2026（超长标题截断时追加）。 */
 #define MING_TEXT_ELLIPSIS  0x2026u
 
-/* 标题栏文字颜色（近似取 ming-ui-tokens：text=#1B2320 / muted=#5B6B64）。
- * 标题栏底色是深色 #2E3440，token 的深色文字在深底上不可读，因此取
- * 同一套 Ming Mint 色系里对比度足够的浅色变体并在此注明来源：
- *   焦点窗口   #F2F7F5 ≈ tokens["surface_elevated"] #FBFDFB 向 surface_subtle 靠
- *   非焦点窗口 #A9B7B1 ≈ tokens["muted"] #5B6B64 提亮到深底可读
- * 硬编码是刻意的：合成器不链接 libming-ui（那是 GTK 侧共享库），
- * M3 接入 tokens 生成的头文件后这两行会被替换。 */
-#define MING_TB_TEXT_FOCUSED  0xF2F7F5u
-#define MING_TB_TEXT_UNFOCUSED 0xA9B7B1u
+
 
 /* 契约 §2.5/§2.6：工作区默认数量。 */
 #define MING_DEFAULT_DESKTOPS 4
@@ -815,7 +808,7 @@ typedef struct ming_text_renderer ming_text_renderer_t;
 /* 初始化：fontconfig 选字体（Noto Sans CJK SC 优先）→ FreeType 建 face →
  * 建 A8 glyphset。返回 NULL 表示文字渲染不可用（标题栏退化为无文字，
  * 不影响 WM 其它功能；日志会写明原因）。 */
-ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth);
+ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth, unsigned font_px);
 /* 释放 glyphset / picture / FreeType / fontconfig 资源。 */
 void ming_text_shutdown(ming_text_renderer_t *tr);
 /* 在窗口 win 上绘制 UTF-8 文本（基线坐标），返回绘制的像素宽度。

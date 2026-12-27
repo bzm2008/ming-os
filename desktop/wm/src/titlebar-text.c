@@ -255,7 +255,7 @@ static bool text_fc_match(const char *family, const char *lang,
 }
 
 /* 按优先级建字体链：中文主字体 → 通用 sans（zh-cn）→ 通用 sans。 */
-static void text_load_faces(ming_text_renderer_t *tr)
+static void text_load_faces(ming_text_renderer_t *tr, unsigned font_px)
 {
     static const struct {
         const char *family;
@@ -294,7 +294,7 @@ static void text_load_faces(ming_text_renderer_t *tr)
             continue;
         }
         /* 13px：标题栏高 28px，13px 中文在 28px 里垂直居中留白合适。 */
-        if (FT_Set_Pixel_Sizes(face, 0u, MING_TB_FONT_PX) != 0) {
+        if (FT_Set_Pixel_Sizes(face, 0u, font_px) != 0) {
             FT_Done_Face(face);
             continue;
         }
@@ -364,7 +364,7 @@ static bool text_find_win_format(xcb_connection_t *c, uint8_t depth,
     return ok;
 }
 
-ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth)
+ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth, unsigned font_px)
 {
     ming_text_renderer_t *tr;
 
@@ -387,7 +387,7 @@ ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth)
         free(tr);
         return NULL;
     }
-    text_load_faces(tr);
+    text_load_faces(tr, font_px);
     if (tr->nfaces == 0u) {
         printf("[ming-wm] titlebar text disabled: no usable font (fontconfig)\n");
         fflush(stdout);
@@ -426,8 +426,8 @@ ming_text_renderer_t *ming_text_init(xcb_connection_t *c, uint8_t win_depth)
         }
     }
     tr->next_gid = 1u;
-    printf("[ming-wm] titlebar text: %zu face(s) font=%s size=%dpx glyphset=0x%08x\n",
-           tr->nfaces, tr->face_paths[0], MING_TB_FONT_PX, tr->glyphset);
+    printf("[ming-wm] titlebar text: %zu face(s) font=%s size=%upx glyphset=0x%08x\n",
+           tr->nfaces, tr->face_paths[0], font_px, tr->glyphset);
     fflush(stdout);
     return tr;
 }

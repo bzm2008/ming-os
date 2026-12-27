@@ -17,6 +17,8 @@
 
 #include "ming-wm.h"
 
+int ming_frame_height = MING_FRAME_TOP;
+
 /* 拖动时窗口最少要留多少像素在屏内（否则用户把窗口拖出屏幕就再也抓不回来）。
  * 取 48 的理由：MING_TB_CLOSE_SIZE=20 + 左右内边距，48 保证标题栏上
  * "关闭按钮左侧的拖动区"仍然完全可见可点。 */
@@ -98,7 +100,7 @@ void ming_drag_target(int32_t frame_w, int32_t frame_h, int32_t dx, int32_t dy,
         x = clamp_range(x, screen->x - frame_w + MING_DRAG_MIN_VISIBLE,
                         screen->x + screen->w - MING_DRAG_MIN_VISIBLE);
         y = clamp_range(y, screen->y,
-                        screen->y + screen->h - (int32_t)MING_FRAME_TOP);
+                        screen->y + screen->h - (int32_t)ming_frame_height);
     }
     out->x = x;
     out->y = y;
@@ -127,7 +129,7 @@ ming_hit_t ming_hit_test(int32_t frame_w, int32_t frame_h,
         && y >= close_rect->y && y < close_rect->y + close_rect->h) {
         return MING_HIT_CLOSE;
     }
-    if (y < (int32_t)MING_FRAME_TOP) {
+    if (y < (int32_t)ming_frame_height) {
         return MING_HIT_TITLEBAR;
     }
     return MING_HIT_CLIENT;
@@ -173,7 +175,7 @@ void ming_press_plan(ming_hit_t hit, bool can_drag, ming_press_plan_t *out)
  *
  * 为什么不能直接复用 ming_hit_test：它的坐标是 **frame 内**坐标，而客户区
  * 事件带的是 **客户端窗口内**坐标。两者只在 SSD 窗口上相差一个
- * (MING_FRAME_LEFT, MING_FRAME_TOP) 的偏移；**CSD 窗口根本没有 frame**，
+ * (MING_FRAME_LEFT, ming_frame_height) 的偏移；**CSD 窗口根本没有 frame**，
  * 它的 (0,0) 就是自己的左上角 —— 若照搬 SSD 的偏移逻辑，CSD 应用自绘的
  * 标题栏（前 28px）会被判成我们的标题栏 → 不转发点击 → 应用顶部一片死区。
  * 所以：没有 frame 的窗口，客户区事件**一律**算客户区。 */
@@ -187,7 +189,7 @@ ming_hit_t ming_hit_test_client_event(bool has_frame, const ming_rect_t *close_r
     }
     return ming_hit_test(frame_w, frame_h, close_rect,
                          client_x + (int32_t)MING_FRAME_LEFT,
-                         client_y + (int32_t)MING_FRAME_TOP);
+                         client_y + (int32_t)ming_frame_height);
 }
 
 /* --------------------------------------------------------------- 焦点转移 */

@@ -206,7 +206,7 @@ def exercise(binary):
         d.flush()
         wait("overlay above SSD", lambda: pixel(x + 80, y) == 0x4b1337)
         request(main, "_NET_ACTIVE_WINDOW", 2)
-        wait("focus leaves SSD", lambda: active(main) and pixel(x + 220, y) == 0x2e3440)
+        wait("focus leaves SSD", lambda: active(main) and pixel(x + 220, y) == 0xf0f4f3)
         assert pixel(x + 80, y) == 0x4b1337
         cover.destroy()
         d.flush()

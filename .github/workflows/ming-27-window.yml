@@ -1,8 +1,8 @@
 name: Ming 27 browser window integration
 on:
   push:
-    branches: [codex/ming-os-27-dev]
-    paths: ['desktop/wm/tests/session-fullscreen27.py', 'tools/iso27/package-check', 'desktop/wm/src/**', 'desktop/wm/tests/fullscreen27.py', '.github/workflows/ming-27-window.yml']
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/window-checkpoint']
 permissions:
   contents: read
 jobs:
@@ -18,12 +18,12 @@ jobs:
             ca-certificates git build-essential meson ninja-build pkg-config libcmocka-dev \
             libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
             libxcb-damage0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
-            libx11-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev \
+            libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev \
             libpango1.0-dev libgtk-4-dev libadwaita-1-dev python3-gi python3-gi-cairo \
             python3-pil python3-xlib xauth xvfb x11-utils dbus-x11 xdotool firefox-esr \
             fonts-noto-cjk desktop-file-utils firefox-esr-l10n-zh-cn libxcomposite1 \
             python3-dbus python3-pytest gir1.2-vte-3.91 procps imagemagick adwaita-icon-theme \
-            librsvg2-common fcitx5 pipewire-bin rsync
+            librsvg2-common fcitx5 pipewire-bin rsync python3-pyqt6 gir1.2-gtk-3.0 x11-xserver-utils libxcursor1 libxfixes3
           useradd -m -s /bin/bash mingci
           install -d -m700 -o mingci -g mingci /home/mingci/evidence
       - uses: actions/checkout@v4
@@ -35,6 +35,13 @@ jobs:
           ninja -C /tmp/wm-trial wm/ming-wm
           runuser -u mingci -- env HOME=/home/mingci MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             python3 -B desktop/wm/tests/fullscreen27.py --wm /tmp/wm-trial/wm/ming-wm --firefox
+      - name: Exercise the real window controls, focus and pointer themes on an isolated display
+        if: always()
+        run: |
+          runuser -u mingci -- env HOME=/home/mingci bash tools/qa/windows27/run.sh /tmp/wm-trial/wm/ming-wm /home/mingci/evidence/windows27
+      - name: Test WM geometry and keyboard controls
+        if: always()
+        run: meson test -C /tmp/wm-trial --suite wm --print-errorlogs
       - name: Verify initial placement, restacking and compositor resource lifecycle
         if: always()
         run: |
