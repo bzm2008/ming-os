@@ -57,7 +57,8 @@ class IdentityTests(unittest.TestCase):
                 probe.validated(dict(data,**{flag:False}),SHA,2048)
         for field,value in (('password','private'),('text','private'),('electron_sandbox',1),
                             ('minimum_available_kib',0),('memory_kib',4096000),('gtk_sha256','bad'),
-                            ('phase','clipboard_capture'),('source_commit','c'*40)):
+                            ('phase','clipboard_capture'),('source_commit','c'*40),
+                            ('engine_state','private'),('engine_status_exit',1)):
             with self.assertRaises(RuntimeError):
                 probe.validated(dict(data,**{field:value}),SHA,2048)
         fail = dict(data,passed=False,phase='clipboard_capture',exception_type='private message')

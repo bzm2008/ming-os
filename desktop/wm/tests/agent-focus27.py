@@ -101,6 +101,15 @@ def exercise(binary, fixture):
 
         target = create(True, os.getpid())
         wait('verified initial focus', lambda: held(target))
+        # Dismissing an active prompt must release focus even if GTK keeps
+        # the top-level object for a later authentication request.
+        target.unmap()
+        d.sync()
+        wait('active dialog returned focus on dismissal', lambda: held(app))
+        target.map()
+        d.sync()
+        wait('visible again after dismissal', lambda: held(target))
+        time.sleep(.55)  # outside the WM's adaptive reparent observation window
         activate(app)
         # An already visible synthetic notification cannot trigger a new focus request.
         fake = protocol.event.MapNotify(event=root, window=target, override=False)

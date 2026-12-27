@@ -22,6 +22,11 @@ QUIET = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subproc
 REPORT = dict(schema=1, passed=False)
 PROCESS = []
 
+# Remote state 0 can mean a running service without a focused input context.
+# No daemon address, process id, command output or actual text is exported.
+IME_STATE = {'0':'no_context','1':'closed','2':'active'}
+IME_METHOD = {'pinyin':'pinyin','wbx':'wbx','keyboard-us':'keyboard_us','':'none'}
+
 
 def check(ok):
     if not ok:
@@ -111,14 +116,47 @@ def type_text(target, ascii_value):
     time.sleep(.2)
 
 
+def remote_observation(*args):
+    try:
+        result = subprocess.run(['fcitx5-remote', *args], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                universal_newlines=True, timeout=5)
+        return result.returncode, result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None, ''
+
+
+def remote_value(*args):
+    # The established writing regression reads the status output independently
+    # of the CLI return code. Only known exact tokens are accepted by callers.
+    return remote_observation(*args)[1]
+
+
+def service_observation():
+    try:
+        import dbus
+        running = dbus.SessionBus().name_has_owner('org.fcitx.Fcitx5')
+    except Exception:
+        running = False
+    check_status, _ = remote_observation('--check', '-n')
+    REPORT['engine_bus_owner'] = bool(running)
+    REPORT['engine_remote_check'] = check_status == 0
+    mode_status, mode = remote_observation()
+    REPORT['engine_state'] = IME_STATE.get(mode, 'other') if mode_status is not None else 'unavailable'
+    REPORT['engine_status_exit'] = ('unavailable' if mode_status is None else 'zero' if mode_status == 0 else 'nonzero')
+    method_status, method = remote_observation('-n')
+    REPORT['engine_method'] = IME_METHOD.get(method, 'other') if method_status is not None else 'unavailable'
+    return REPORT['engine_bus_owner'] and REPORT['engine_remote_check']
+
+
 def ensure_ime(name):
     if name == 'english':
         subprocess.run(['fcitx5-remote', '-c'], check=True, timeout=5, **QUIET)
-        wait(lambda: output('fcitx5-remote') == '1')
+        wait(lambda: remote_value() == '1')
     else:
         subprocess.run(['fcitx5-remote', '-o'], check=True, timeout=5, **QUIET)
         subprocess.run(['fcitx5-remote', '-s', name], check=True, timeout=5, **QUIET)
-        wait(lambda: output('fcitx5-remote', '-n') == name and output('fcitx5-remote') == '2')
+        wait(lambda: remote_value('-n') == name and remote_value() == '2')
 
 
 def visible_ids(pattern):
@@ -149,12 +187,18 @@ class Editor:
             args = ['/usr/bin/firefox-esr', '--no-remote', '--new-instance', '--profile',
                     str(profile), (ROOT / 'browser.html').as_uri()]
         self.proc = launch(*args)
+        REPORT[self.kind+'_child_state'] = 'running'
         pattern = '^MingTyping-' + {'gtk':'GTK$', 'electron':'Electron$', 'browser':'Firefox-'}[kind]
+        phase(self.kind+'_window')
         self.wid = wait(lambda: self.window(pattern), 45)
+        phase(self.kind+'_focus')
         self.activate()
 
     def window(self, pattern):
-        check(self.proc.poll() is None)
+        code = self.proc.poll()
+        if code is not None:
+            REPORT[self.kind+'_child_state'] = 'signalled' if code < 0 else 'exit_zero' if code == 0 else 'exit_nonzero'
+            raise ChildProcessError()
         windows = visible_ids(pattern)
         if len(windows) == 1:
             return windows[0]
@@ -176,8 +220,13 @@ class Editor:
         wait(lambda: focused(self.wid))
         self.assert_focus()
         if self.kind == 'browser':
-            # Only the synthetic document's autofocus textarea, below its header.
-            xdo('mousemove', '--window', self.wid, '150', '170', 'click', '1')
+            # The offline document requests autofocus. A click is needed only
+            # if Firefox transferred focus to the browser chrome.
+            try:
+                wait(lambda: self.state().get('focused'), 6)
+            except TimeoutError:
+                self.assert_focus()
+                xdo('mousemove', '--window', self.wid, '150', '235', 'click', '1')
         wait(lambda: self.state().get('focused') and self.state().get('text') is not None, 20)
 
     def state(self):
@@ -267,28 +316,34 @@ def proof(target, name):
 
 
 def ime(editor):
-    phase(editor.kind + '_pinyin')
+    phase(editor.kind + '_pinyin_activate')
     editor.expect('')
     ensure_ime('pinyin')
+    phase(editor.kind + '_pinyin')
     type_text(editor, 'wangluo')
     keys(editor, 'space')
+    phase(editor.kind + '_pinyin_commit')
     editor.expect('网络')
     REPORT[editor.kind + '_pinyin'] = True
-    phase(editor.kind + '_english')
+    phase(editor.kind + '_english_activate')
     keys(editor, 'ctrl+space')
-    wait(lambda: output('fcitx5-remote') == '1')
+    wait(lambda: remote_value() == '1')
+    phase(editor.kind + '_english')
     type_text(editor, 'ming')
     editor.expect('网络ming')
     REPORT[editor.kind + '_english'] = True
-    phase(editor.kind + '_wubi')
+    phase(editor.kind + '_wubi_activate')
     editor.clear()
     ensure_ime('wbx')
+    phase(editor.kind + '_wubi')
     type_text(editor, 'wqvb')
     # The Wubi table may auto-commit a unique full code.
     if editor.state().get('text') != '你好' or editor.state().get('composing'):
         keys(editor, 'space')
+    phase(editor.kind + '_wubi_commit')
     editor.expect('你好')
     REPORT[editor.kind + '_wubi'] = True
+    phase(editor.kind + '_proof')
     ensure_ime('english')
     type_text(editor, ' ALPINE')
     editor.expect('你好 ALPINE')
@@ -376,7 +431,8 @@ class Overlay:
 
     def search(self, query):
         # Reopening the installed overlay puts keyboard focus on its search entry.
-        ensure_ime('english')
+        # The originating editor had already deactivated its input method.
+        # A private search field need not create a new Fcitx input context.
         keys(self, 'ctrl+a', 'Delete')
         type_text(self, query)
 
@@ -392,6 +448,7 @@ def clip(gtk, electron):
     panel = Overlay(gtk)
     check(wait(lambda: panel.contains('开启历史')) and panel.marker_row('BEFORE ALPHA') is None)
     REPORT['clipboard_default_off'] = True
+    phase('clipboard_enable')
     panel.button('开启历史')
     check(wait(lambda: panel.contains('清空历史')) and panel.marker_row('BEFORE ALPHA') is None)
     REPORT['clipboard_consent'] = True
@@ -402,9 +459,11 @@ def clip(gtk, electron):
     panel = Overlay(gtk)
     wait(lambda: panel.marker_row('CEDAR PATH') and panel.marker_row('FROST LAKE'))
     REPORT['clipboard_text_captured'] = True
+    phase('clipboard_search')
     panel.search('CEDAR')
     wait(lambda: panel.marker_row('CEDAR PATH') and not panel.marker_row('FROST LAKE'))
     REPORT['clipboard_search'] = True
+    phase('clipboard_pin')
     # First Tab selects the matching row, second Tab its pin icon.
     keys(panel, 'Tab', 'Tab', 'space')
     panel.assert_focus()
@@ -418,7 +477,7 @@ def clip(gtk, electron):
     REPORT['clipboard_pin'] = True
     proof(panel, 'clipboard')
     panel.close()
-    phase('clipboard_privacy')
+    phase('clipboard_password_transfer')
     gtk.copy('password synthetic alpha')
     # Confirm the synthetic password-shaped text really entered the clipboard,
     # using a second controlled fixture, before claiming history rejected it.
@@ -428,10 +487,12 @@ def clip(gtk, electron):
     electron.expect('password synthetic alpha')
     electron.clear()
     gtk.activate()
+    phase('clipboard_password_filter')
     panel = Overlay(gtk)
     wait(lambda: panel.marker_row('CEDAR PATH') and not panel.marker_row('PASSWORD'))
     REPORT['clipboard_password_filtered'] = True
     panel.close()
+    phase('clipboard_mime_transfer')
     # Act on the dedicated GTK fixture button, not the clipboard service.
     gtk.clear()
     keys(gtk, 'Tab', 'space')
@@ -439,6 +500,7 @@ def clip(gtk, electron):
     time.sleep(2)
     keys(gtk, 'shift+Tab')
     gtk.expect('')
+    phase('clipboard_mime_filter')
     panel = Overlay(gtk)
     wait(lambda: panel.marker_row('CEDAR PATH') and not panel.marker_row('VIOLET'))
     REPORT['clipboard_sensitive_mime_filtered'] = True
@@ -460,6 +522,7 @@ def clip(gtk, electron):
     panel.button('清空历史')
     wait(lambda: panel.contains('暂无记录') and not panel.marker_row('CEDAR PATH'))
     REPORT['clipboard_clear'] = True
+    phase('clipboard_disable')
     panel.button('停用并清空')
     wait(lambda: panel.contains('开启历史'))
     panel.close()
@@ -492,16 +555,33 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(TimeoutError()))
     try:
         memory()
-        check(wait(lambda: output('fcitx5-remote') in ('1','2'), 20))
-        REPORT['installed_engine'] = True
+        REPORT['gtk_im_environment'] = os.environ.get('GTK_IM_MODULE') == 'fcitx'
+        REPORT['x11_im_environment'] = os.environ.get('XMODIFIERS') == '@im=fcitx'
+        phase('engine_service')
+        # Retain a diagnostic before opening a client. The installed daemon
+        # may have no context yet, or become available when GTK takes focus.
+        service_observation()
+        REPORT['engine_before_context'] = REPORT['engine_state']
+        REPORT['engine_before_context_exit'] = REPORT['engine_status_exit']
+        REPORT['engine_before_context_bus'] = REPORT['engine_bus_owner']
+        REPORT['engine_before_context_check'] = REPORT['engine_remote_check']
+        phase('gtk_start')
         gtk = Editor('gtk',sha)
+        phase('gtk_context')
+        # Only require the real system service after the text widget is
+        # focused. No direct daemon launch or environment repair is allowed.
+        wait(service_observation, 30)
+        REPORT['installed_engine'] = True
         ime(gtk)
+        phase('electron_start')
         electron = Editor('electron',sha)
+        phase('electron_sandbox')
         REPORT['electron_sandbox'] = electron_sandbox(electron)
         ime(electron)
         clip(gtk,electron)
         stop(electron.proc)
         stop(gtk.proc)
+        phase('browser_start')
         browser = Editor('browser',sha)
         ime(browser)
         stop(browser.proc)
@@ -511,6 +591,7 @@ def main():
         phase('passed')
     except Exception as error:
         REPORT['exception_type'] = type(error).__name__
+        service_observation()
         phase(REPORT['phase'])
     finally:
         # A failed test may leave the shell overlay open. Only dismiss the

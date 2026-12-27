@@ -1413,6 +1413,9 @@ static void agent_mapped(ming_wm_t *wm, ming_client_t *cl)
 {
     if (!cl->agent_map_pending) { return; }
     cl->agent_map_pending = false;
+    /* Any reparent-caused UnmapNotify precedes this MapNotify. Do not
+     * consume the first genuine dismissal as a WM-generated unmap. */
+    cl->ignore_unmap_self = false;
     if (wm->keyboard_interaction_active || wm->showing_desktop ||
         !client_visible_here(wm, cl) || cl->fullscreen ||
         wm->active != cl->agent_previous ||

@@ -31,13 +31,27 @@ PROOFS = {'gtk.png':('gtk_sha256','MINGTYPINGGTK'),
           'clipboard.png':('clipboard_sha256','CEDARPATH'),
           'paste.png':('paste_sha256','CEDARPATH')}
 FLAGS = ('offline','ordinary_before','ordinary_after','installed_engine','electron_sandbox',
+         'engine_bus_owner','engine_remote_check','gtk_im_environment','x11_im_environment',
          *(app+'_'+method for app in ('gtk','electron','browser') for method in ('pinyin','wubi','english')),
          'clipboard_default_off','clipboard_consent','clipboard_text_captured','clipboard_search',
          'clipboard_pin','clipboard_password_filtered','clipboard_sensitive_mime_filtered',
          'clipboard_cross_app_paste','clipboard_clear','clipboard_disabled_no_capture')
-PHASES = ('services', *(app+'_'+method for app in ('gtk','electron','browser')
-                        for method in ('pinyin','wubi','english')),
-          'clipboard_consent','clipboard_capture','clipboard_privacy','clipboard_paste','clipboard_clear','passed')
+PHASES = ('services','engine_service','gtk_context','electron_sandbox',
+          *(app+'_'+method for app in ('gtk','electron','browser')
+            for method in ('start','window','focus','pinyin_activate','pinyin','pinyin_commit',
+                           'wubi_activate','wubi','wubi_commit','english_activate','english','proof')),
+          'clipboard_consent','clipboard_enable','clipboard_capture','clipboard_search','clipboard_pin',
+          'clipboard_privacy','clipboard_password_transfer','clipboard_password_filter','clipboard_mime_transfer',
+          'clipboard_mime_filter','clipboard_paste','clipboard_clear','clipboard_disable','passed')
+ENUMS = {
+    'engine_state': ('no_context','closed','active','other','unavailable'),
+    'engine_status_exit': ('zero','nonzero','unavailable'),
+    'engine_before_context': ('no_context','closed','active','other','unavailable'),
+    'engine_before_context_exit': ('zero','nonzero','unavailable'),
+    'engine_method': ('pinyin','wbx','keyboard_us','none','other','unavailable'),
+    **{app+'_child_state': ('running','exit_zero','exit_nonzero','signalled')
+       for app in ('gtk','electron','browser')},
+}
 ERRORS = ('RuntimeError','TimeoutError','ValueError','FileNotFoundError','PermissionError',
           'CalledProcessError','TimeoutExpired','AssertionError','KeyError','OSError',
           'AttributeError','ImportError','ModuleNotFoundError','TypeError','ChildProcessError')
@@ -143,14 +157,17 @@ def observe(vm):
 
 
 def validated(raw, sha, memory):
+    diagnostics = ('engine_before_context_bus','engine_before_context_check')
     common = ('schema','passed','source_commit','product','phase','exception_type','memory_kib','minimum_available_kib')
     hashes = tuple(field for field,_marker in PROOFS.values())
-    require(type(raw) is dict and set(raw) <= set(common + hashes + FLAGS)
+    require(type(raw) is dict and set(raw) <= set(common + hashes + FLAGS + diagnostics) | set(ENUMS)
             and type(raw.get('schema')) is int and raw['schema'] == 1 and type(raw.get('passed')) is bool
             and raw.get('source_commit') == sha and raw.get('product') == guest.DMI
             and raw.get('phase') in PHASES, 'invalid guest report')
-    for flag in FLAGS:
+    for flag in FLAGS + diagnostics:
         require(flag not in raw or type(raw[flag]) is bool,'invalid result flag')
+    for field,values in ENUMS.items():
+        require(field not in raw or type(raw[field]) is str and raw[field] in values,'invalid diagnostic enum')
     for field in hashes:
         require(field not in raw or (type(raw[field]) is str and re.fullmatch('[a-f0-9]{64}',raw[field])),
                 'invalid evidence hash')
