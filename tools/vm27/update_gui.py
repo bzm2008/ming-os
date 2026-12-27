@@ -175,7 +175,7 @@ def confirmation(vm, origin):
     raise RuntimeError('could not locate authorization response')
 
 
-def auth_bar(im, *, focused=False):
+def auth_bar(im, *, focused=False, narrow=False):
     # Keep command, user and empty entry checks independent of WM chrome.
     # The old 27px bar had one color. The jade 28px bar additionally
     # distinguishes focused and backdrop. Confirm both edges and the area,
@@ -183,19 +183,27 @@ def auth_bar(im, *, focused=False):
     if im.size!=(1280,800):
         return None
     old=(46,52,64)
-    tones=(old,(232,246,241)) if focused else (old,(232,246,241),(240,244,243))
+    jade=(232,246,241)
+    # The active frame has a separate two-row highlight above the title.
+    # A backdrop or a simple rectangle of a similar colour is not an input target.
+    tones=(jade,) if focused else (old,jade,(240,244,243))
     found=[]
     for tone in tones:
-        scan=232 if tone==old else 227
+        scan=232 if tone==old else 228
         edge,n=color(im,(120,scan,1160,scan+1),tone,0)
         left,_,right,_=edge
         bounds=(left,232,right,233)
-        if n<=400 or abs(center(bounds)[0]-640)>4:
+        if abs(center(bounds)[0]-640)>4:
+            continue
+        if (narrow and not 232<=right-left<=262) or (not narrow and n<=400):
             continue
         if tone!=old:
+            stripe=(136,192,208) if tone==jade else tone
+            if any(color(im,(left,y,right,y+1),stripe,0)[1] < .97*(right-left) for y in (226,227)):
+                continue
             if n < .94*(right-left):
                 continue
-            if any(color(im,(left,y,right,y+1),tone,0)[1] < .9*(right-left) for y in (227,252)):
+            if any(color(im,(left,y,right,y+1),tone,0)[1] < .9*(right-left) for y in (228,252)):
                 continue
             if color(im,(left+80,232,right-104,233),tone,0)[1] != right-left-184:
                 continue
@@ -219,6 +227,7 @@ def authenticate(vm, secret):
         bar = auth_bar(im)
         require(im.size == (1280, 800) and bar, 'missing lxpolkit title bar')
         left, _, right, _ = bar
+        im_challenge=im.crop((left+4,274,right-4,345)).convert('RGB')
         user = ocr(im, (left+65, 310, left+235, 343), 'eng', 7, 4)
         command = ocr(im, (left+10, 277, right-10, 307), 'eng', 7, 3)
         if 'mingtester' not in user.lower() or 'ming-app-update' not in command.lower():
@@ -232,6 +241,14 @@ def authenticate(vm, secret):
         _, content = color(im, (left+88, 362, left+248, 383), (255, 255, 255))
         require(white > 1480 and content > 3320, 'password field not empty')
     vm.click(644, 365)
+    from performance_beta2 import frame
+    time.sleep(.4)
+    # Recheck active window and the same, still empty challenge after the click.
+    active=frame(vm)
+    require(auth_bar(active,focused=True)==bar
+            and not ImageChops.difference(im_challenge,active.crop((left+4,274,right-4,345)).convert('RGB')).getbbox()
+            and color(active,(left+88,362,left+248,383),(255,255,255))[1]>3320,
+            'unconfirmed active update authorization')
     for char in secret:
         vm.key(char)
     vm.click(right-51, 441)
