@@ -18,8 +18,9 @@ def trees(tmp_path):
         (root/'shadow').write_text('root:!:123:0:1:7:::\n')
         (root/'gshadow').write_text('root:!::\nsudo:!::\nvideo:!::\n')
     (old/'passwd').write_text('root:x:0:0:old:/root:/bin/sh\nalice:x:1100:1100:Test:/home/alice:/bin/bash\n')
-    (old/'shadow').write_text('root:!old:123:0:1:7:::\nalice:fixture:123:0:1:7:::\n')
-    (old/'group').write_text('root:x:0:alice\nsudo:x:27:alice\nvideo:x:44:alice\nalice:x:1100:\n')
+    (old/'shadow').write_text('root:!old:123:0:1:7:::\nalice:fixture:123:0:99999:7:::\n')
+    (old/'group').write_text('root:x:0:\nsudo:x:27:alice\nvideo:x:44:alice\nalice:x:1100:\n')
+    (old/'gshadow').write_text('root:!::\nsudo:!::alice\nvideo:!::alice\nalice:!::\n')
     return old,fresh,tmp_path/'home'
 
 
@@ -52,3 +53,80 @@ def test_unsupported_migrations_stop_before_writes(trees,case):
     with pytest.raises(Refused):
         prepare(*trees,lambda *_:case!='wrong-owner')
     assert all(p.read_bytes()==data for p,data in before.items())
+
+
+def append(path, text):
+    with path.open('a') as stream:
+        stream.write(text + '\n')
+
+
+def test_shared_primary_and_private_custom_groups_and_namespace_mappings(trees):
+    old, target, _ = trees
+    append(old/'passwd', 'bob:x:1101:1100:Test:/home/bob:/bin/sh')
+    append(old/'shadow', 'bob:!:123:0:99999:7:::')
+    append(old/'group', 'colleagues:x:1102:alice,bob\narchive:x:1103:')
+    append(old/'gshadow', 'colleagues:!:alice:alice,bob\narchive:!::')
+    append(target/'subuid', 'system:100000:65536')
+    append(old/'subuid', 'alice:165536:65536')
+    append(old/'subgid', 'bob:100000:65536')
+    plan = prepare(*trees, lambda *_: True)
+    assert 'bob:x:1101:1100:' in plan['passwd']
+    assert 'bob:!:' in plan['shadow']
+    assert 'colleagues:!:alice:alice,bob\narchive:!::\n' in plan['gshadow']
+    assert 'sudo:x:27:alice\n' in plan['group']
+    assert plan['subuid'] == 'system:100000:65536\nalice:165536:65536\n'
+    assert plan['subgid'] == 'bob:100000:65536\n'
+
+
+@pytest.mark.parametrize('case', ['unexpected-group', 'group-admin', 'group-drift', 'extra-access',
+                                  'duplicate-uid', 'duplicate-gid', 'outside-range', 'expired',
+                                  'autologin', 'lightdm', 'subuid-overlap', 'missing-gshadow'])
+def test_cannot_drop_credentials_or_inherit_unexpected_access(trees, case):
+    old, target, home = trees
+    if case == 'unexpected-group':
+        append(old/'group', 'docker:x:981:alice')
+        append(old/'gshadow', 'docker:!::alice')
+    if case == 'group-admin':
+        append(old/'group', 'adm:x:4:')
+        append(old/'gshadow', 'adm:!:alice:')
+    if case == 'group-drift':
+        (old/'gshadow').write_text((old/'gshadow').read_text().replace('sudo:!::alice', 'sudo:!::'))
+    if case == 'extra-access':
+        append(target/'group', 'stale:x:982:alice')
+    if case == 'duplicate-uid':
+        append(old/'passwd', 'bob:x:1100:1100:Test:/home/bob:/bin/sh')
+        append(old/'shadow', 'bob:!:123:0:99999:7:::')
+    if case == 'duplicate-gid':
+        append(old/'group', 'extra:x:44:')
+    if case == 'outside-range':
+        append(old/'passwd', 'bob:x:61000:61000:Test:/home/bob:/bin/sh')
+    if case == 'expired':
+        (old/'shadow').write_text((old/'shadow').read_text().replace('99999', '1'))
+    if case == 'autologin':
+        append(old/'group', 'nopasswdlogin:x:987:alice')
+        append(old/'gshadow', 'nopasswdlogin:!::alice')
+    if case == 'lightdm':
+        folder = old/'lightdm/lightdm.conf.d'
+        folder.mkdir(parents=True)
+        (folder/'60-ming-autologin.conf').write_text('[Seat:*]\nautologin-user=alice\n')
+    if case == 'subuid-overlap':
+        append(target/'subuid', 'daemon:100000:65536')
+        append(old/'subuid', 'alice:110000:65536')
+    if case == 'missing-gshadow':
+        (old/'gshadow').write_text((old/'gshadow').read_text().replace('alice:!::\n', ''))
+    before = {p: p.read_bytes() for p in target.iterdir()}
+    with pytest.raises(Refused) as err:
+        prepare(*trees, lambda *_: True)
+    assert 'alice' not in str(err.value)
+    assert before == {p: p.read_bytes() for p in target.iterdir()}
+
+
+def test_equivalent_system_group_moves_only_when_permissions_are_unaffected(trees, monkeypatch):
+    old, target, home = trees
+    home.mkdir()
+    (target/'group').write_text((target/'group').read_text().replace('video:x:44:', 'video:x:47:'))
+    calls = []
+    monkeypatch.setitem(prepare.__globals__, 'check_group_ownership',
+                        lambda path, gids: calls.append((path, gids)))
+    assert 'video:x:47:alice' in prepare(*trees, lambda *_: True)['group']
+    assert calls == [(home, {44, 47})]
