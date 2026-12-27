@@ -61,10 +61,43 @@ class ProbeTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 proof.document(content.getvalue(), edited=True)
 
+    def test_atspi_text_interface(self):
+        # Some GI bindings resolve Accessible.get_text to the no-argument
+        # interface accessor instead of the Text.get_text(start, end) method.
+        class Accessible:
+            def get_name(self):
+                return 'safe name'
+            def get_text(self):
+                raise AssertionError('wrong method')
+            def get_text_iface(self):
+                return self
+            def get_character_count(self):
+                return len(QUOTE)
+        class API:
+            class Text:
+                @staticmethod
+                def get_text(node, start, end):
+                    assert (start, end) == (0, len(QUOTE))
+                    return QUOTE
+        events = []
+        self.assertIn(QUOTE, proof.accessible_text(Accessible(), API, events.append))
+        self.assertEqual(events, ['text_interface'])
+        class Bad:
+            class Text:
+                @staticmethod
+                def get_text(*args):
+                    raise TypeError('raw exception text')
+        self.assertEqual(proof.accessible_text(Accessible(), Bad, events.append), 'safe name')
+        self.assertEqual(events[-2:], ['text_type_error', 'text_name_only'])
+        class Large(Accessible):
+            def get_character_count(self):
+                return 513
+        self.assertEqual(proof.accessible_text(Large(), API, events.append), 'safe name')
+
     def test_reject_partial(self):
         sha = 'f'*40
         report = dict(schema=1, passed=True, product='MingQAWorkspace', phase='passed', source_commit=sha,
-                      interaction='atspi')
+                      interaction='atspi', events=list(proof.EVENTS))
         report.update({k:True for k in proof.FLAGS})
         report.update({k:proof.digest(k.encode()) for k in proof.HASHES})
         proof.validate(report, sha)
@@ -72,7 +105,9 @@ class ProbeTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 proof.validate({k:v for k,v in report.items() if k != field}, sha)
         for wrong in ({'write_once':False},{'create_once':1},{'edited':report['document']},
-                      {'log':'private'},{'interaction':'injected'},{'source_commit':'0'*40}):
+                      {'log':'private'},{'interaction':'injected'},{'source_commit':'0'*40},
+                      {'events':['raw exception text']},{'events':['preview_pressed']*2},
+                      {'events':list(set(proof.EVENTS)-{'write_verified'})}):
             with self.assertRaises(RuntimeError):
                 proof.validate({**report, **wrong}, sha)
 

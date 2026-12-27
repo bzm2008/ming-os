@@ -17,6 +17,42 @@ FLAGS = ('ordinary_offline_before', 'ordinary_offline_after', 'extension_active'
 PICTURES = ('selection', 'review', 'tea', 'create', 'write', 'writer')
 HASHES = ('extension', 'sentinel', 'document', 'edited', *PICTURES)
 EDIT = 'cedarverified'
+FAILURES = ('TimeoutError', 'RuntimeError', 'CalledProcessError', 'Error', 'TimeoutExpired',
+            'FileNotFoundError', 'AssertionError', 'AttributeError', 'DBusException', 'TypeError',
+            'UnicodeDecodeError', 'OverflowError', 'ValueError', 'IndexError', 'PermissionError', 'other')
+# Untrusted labels, extracted text, exceptions, paths, process IDs, and UI trees
+# must never be serialized. Both ends enforce the same finite vocabulary.
+EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found', 'review_title',
+          'review_source', 'review_quote', 'review_canary', 'review_verified', 'transfer_pressed',
+          'sidebar_heading', 'sidebar_selection_empty', 'sidebar_sensitive', 'sidebar_unavailable',
+          'sidebar_unreadable', 'sidebar_changed', 'sidebar_ready', 'sidebar_delivered',
+          'sidebar_native_error', 'sidebar_rejected', 'sidebar_diagnostic_unavailable',
+          'text_type_error', 'text_unavailable', 'text_interface', 'text_name_only',
+          'tea_window', 'save_found', 'save_pressed', 'chooser_found', 'chooser_submitted',
+          'create_window', 'create_verified', 'create_pressed', 'write_window', 'write_verified',
+          'write_pressed', 'editor_pressed', 'writer_window', 'writer_saved')
+
+
+def accessible_text(node, api, mark):
+    # Accessible and the Text interface both expose get_text in PyGObject.
+    # Dispatch through the interface and use the exact bounded character count.
+    # Only used on static, non-editable labels inside the synthetic review.
+    name = node.get_name() or ''
+    try:
+        interface = node.get_text_iface()
+        count = interface.get_character_count() if interface else 0
+        if 0 < count <= 512:
+            value = api.Text.get_text(interface, 0, count)
+            if isinstance(value, str) and value:
+                mark('text_interface')
+                return value if not name or name == value else name+' '+value
+    except TypeError:
+        mark('text_type_error')
+    except (AttributeError, UnicodeError, ValueError, OverflowError):
+        mark('text_unavailable')
+    if name:
+        mark('text_name_only')
+    return name
 
 
 def digest(data):
@@ -47,18 +83,23 @@ def document(data, edited=False):
 
 def validate(data, sha):
     check(type(data) == dict and set(data) <= {'schema', 'passed', 'source_commit', 'product', 'phase',
-          'failure', 'line', 'interaction', *FLAGS, *HASHES}
+          'failure', 'line', 'interaction', 'events', *FLAGS, *HASHES}
           and data.get('schema') == 1 and data.get('source_commit') == sha
           and data.get('product') == 'MingQAWorkspace' and data.get('phase') in STAGES
           and type(data.get('passed')) == bool)
     check(all(key not in data or type(data[key]) == bool for key in FLAGS))
     check(all(key not in data or (type(data[key]) == str and re.fullmatch('[a-f0-9]{64}', data[key]))
               for key in HASHES))
-    check(data.get('failure') in (None, 'TimeoutError', 'RuntimeError', 'CalledProcessError', 'Error',
-          'TimeoutExpired', 'FileNotFoundError', 'AssertionError', 'AttributeError', 'DBusException', 'other'))
+    check(data.get('failure') in (None, *FAILURES))
+    events = data.get('events', [])
+    check(type(events) == list and len(events) <= len(EVENTS)
+          and all(type(event) == str and event in EVENTS for event in events)
+          and len(events) == len(set(events)))
     check(type(data.get('line', 0)) == int and 0 <= data.get('line', 0) < 2000)
     check(data.get('interaction') in (None, 'atspi', 'keyboard'))
     if data['passed']:
         check(data['phase'] == 'passed' and 'failure' not in data and 'line' not in data
+              and all(key in events for key in ('preview_found', 'preview_pressed', 'transfer_found',
+                  'review_verified', 'transfer_pressed', 'create_verified', 'write_verified', 'writer_saved'))
               and data.get('interaction') and all(data.get(key) is True for key in FLAGS)
               and all(key in data for key in HASHES) and data['document'] != data['edited'])

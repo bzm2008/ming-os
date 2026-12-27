@@ -22,12 +22,19 @@ import workspace_guest
 import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
-from proof import EDIT, check, digest, document
+from proof import EDIT, EVENTS, FAILURES, accessible_text, check, digest, document
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
 AUDIT = HOME/'.config/ming/sentinel.db'
 DEST = OUT/'Cedar.docx'
 ROLE = 'os.ming.Sentinel1'
+
+
+def mark(event):
+    check(event in EVENTS)
+    events = REPORT.setdefault('events', [])
+    if event not in events:
+        events.append(event)
 
 
 def x(*args):
@@ -124,12 +131,8 @@ def items(pid):
             role = item.get_role()
             if role == Atspi.Role.PASSWORD_TEXT:
                 continue
-            name = item.get_name() or ''
-            if not name and role in (Atspi.Role.PARAGRAPH, Atspi.Role.LABEL, Atspi.Role.TEXT):
-                text = item.get_text_iface()
-                if text and 0 < text.get_character_count() <= 256:
-                    name = text.get_text(0, -1)
-            yield item, name, role
+            # Name-based discovery never requests the contents of an input field.
+            yield item, item.get_name() or '', role
             queue.extend(item.get_child_at_index(i) for i in range(min(100,item.get_child_count())))
         except GLib.Error:
             continue
@@ -181,6 +184,34 @@ def start_browser(root, port):
                             start_new_session=True, **QUIET)
 
 
+def diagnose_sidebar(pair):
+    # Only our fixed input page can be visible. Recover known status labels,
+    # never a raw tree, address, status string or exception message.
+    statuses = {
+        '跨应用网页摘录': 'sidebar_heading',
+        '请先在网页中框选一段文字。': 'sidebar_selection_empty',
+        '请离开输入框或编辑区，再框选公开的网页文字。': 'sidebar_sensitive',
+        '只支持生成普通 HTTPS 网页的引用。': 'sidebar_unavailable',
+        '请在浏览器工具栏点击「若蘅」，授权当前网页。': 'sidebar_unreadable',
+        '网页已切换，请重新预览。': 'sidebar_changed',
+        '选区或来源已变化，请重新预览。': 'sidebar_changed',
+        '核对后可交给本机铭荼、复制或导出。不会自动联网或写入文档。': 'sidebar_ready',
+        '已请求铭荼在本机预览。请在铭荼中核对后另存。': 'sidebar_delivered',
+        '未能交给铭荼，请检查安装或改用导出引用。': 'sidebar_native_error',
+        '交接失败。可重新预览或导出引用。': 'sidebar_rejected',
+    }
+    try:
+        active(pair)
+        check(TITLE in x('getwindowname', pair[0]))
+        if 'review' not in REPORT:
+            snapshot(pair, 'review')
+        for _, name, _ in items(pair[1]):
+            if name in statuses:
+                mark(statuses[name])
+    except Exception:
+        mark('sidebar_diagnostic_unavailable')
+
+
 def selection(browser, root, server):
     phase('https')
     def ready():
@@ -221,11 +252,24 @@ def selection(browser, root, server):
         press(pair, extensions, True)
         opener = wait(lambda: button(browser.pid, labels), 6)
     press(pair, opener, True)
+    mark('toolbar_pressed')
     phase('sidebar')
+    try:
+        sidebar(browser, pair)
+        return pair
+    except Exception:
+        diagnose_sidebar(pair)
+        raise
+
+
+def sidebar(browser, pair):
     preview = wait(lambda: button(browser.pid, ('预览选中文字和出处',)), 16)
+    mark('preview_found')
     press(pair, preview)
+    mark('preview_pressed')
     phase('review')
     transfer = wait(lambda: button(browser.pid, ('仅将以上选区和出处交给铭荼整理',)), 12)
+    mark('transfer_found')
     time.sleep(.45)
     # The source and quotation must appear together in the sidebar, not
     # just once on the initial web page or in the URL bar.
@@ -245,23 +289,30 @@ def selection(browser, root, server):
                 child = queue.popleft()
                 if not child or child.get_role() == Atspi.Role.PASSWORD_TEXT:
                     continue
-                value = child.get_name() or ''
-                text = child.get_text_iface()
-                if text and 0 < text.get_character_count() <= 512:
-                    value += text.get_text(0,-1)
-                names.append(value)
+                if child.get_state_set().contains(Atspi.StateType.EDITABLE):
+                    continue
+                try:
+                    names.append(accessible_text(child, Atspi, mark))
+                except GLib.Error:
+                    mark('text_unavailable')
                 queue.extend(child.get_child_at_index(j) for j in range(min(48,child.get_child_count())))
             review = ''.join(names)
+            for key, token in [('review_source', SOURCE), ('review_quote', QUOTE),
+                               ('review_title', TITLE), ('review_canary','QUERYCANARY')]:
+                if token in review:
+                    mark(key)
             if QUOTE in review and SOURCE in review and TITLE in review and 'QUERYCANARY' not in review:
                 return True
             if node.get_role() == Atspi.Role.DOCUMENT_WEB:
                 break
     snapshot(pair, 'review')
     wait(reviewed, 7)
+    mark('review_verified')
     check(not windows('Ming Tea') and not audit() and not DEST.exists())
     REPORT.update(no_early_handoff=True, review_before_transfer=True)
     phase('handoff')
     press(pair, transfer)
+    mark('transfer_pressed')
 
 
 def ming_tea(root):
@@ -273,6 +324,7 @@ def ming_tea(root):
                 check(b'HOME='+os.fsencode(root) in (proc/'environ').read_bytes().split(b'\0'))
                 return foreground(wid, pid)
     pair = wait(owned_window, 55)
+    mark('tea_window')
     phase('tea')
     wait(lambda: ocr(pair, 'CEDAR') or ocr(pair, 'ALPINE'), 12)
     check(not audit() and not DEST.exists())
@@ -288,8 +340,10 @@ def ming_tea(root):
         REPORT['interaction'] = 'keyboard'
         key(pair, 'Return')
     else:
+        mark('save_found')
         REPORT['interaction'] = 'atspi'
         press(pair, save)
+    mark('save_pressed')
     return pair
 
 
@@ -301,6 +355,7 @@ def choose(tea):
             if pid == tea[1] or exe == Path('/usr/libexec/xdg-desktop-portal-gtk'):
                 return foreground(wid, pid)
     chooser = wait(dialog, 13)
+    mark('chooser_found')
     check(not DEST.exists() and not DEST.is_symlink())
     time.sleep(.45)
     key(chooser, 'ctrl+a')
@@ -308,6 +363,7 @@ def choose(tea):
     x('type','--clearmodifiers','--delay',25,str(DEST))
     time.sleep(.8)
     key(chooser,'Return')
+    mark('chooser_submitted')
 
 
 def approval(expected):
@@ -321,6 +377,7 @@ def approval(expected):
                             .GetConnectionUnixProcessID(ROLE,dbus_interface='org.freedesktop.DBus',timeout=4)) == pid):
                 return foreground(wid,pid)
     pair = wait(visible, 24)
+    mark(expected+'_window')
     time.sleep(.5)
     snapshot(pair, expected)
     def prompt():
@@ -336,9 +393,11 @@ def approval(expected):
             return prefixes[0], sizes[0]
         return True
     details = wait(prompt, 7)
+    mark(expected+'_verified')
     allow = wait(lambda: button(pair[1], ('允许',)), 5)
     check(not DEST.exists() and not DEST.is_symlink())
     press(pair, allow, True)
+    mark(expected+'_pressed')
     return details
 
 
@@ -375,6 +434,7 @@ def edit(tea, root):
         key(tea, *(['Tab']*4), 'Return')
     else:
         press(tea, opener)
+    mark('editor_pressed')
     phase('writer')
     folder = root/'.local/share/ming-papyrus/documents'
     def writer():
@@ -384,6 +444,7 @@ def edit(tea, root):
             if (proc/'exe').resolve().name == 'soffice.bin' and b'HOME='+os.fsencode(root) in (proc/'environ').read_bytes().split(b'\0'):
                 return foreground(wid,pid)
     pair = wait(writer, 42)
+    mark('writer_window')
     time.sleep(1.7)
     work, = folder.glob('*/Cedar · 副本.docx')
     original = work.parent/'original.docx'
@@ -415,6 +476,7 @@ def edit(tea, root):
     check(digest(DEST.read_bytes()) == digest(original.read_bytes()) == REPORT['document'])
     (OUT/'Edited.docx').write_bytes(raw)
     REPORT.update(protected_copy_changed=True, original_unchanged=True, edited=digest(raw))
+    mark('writer_saved')
     snapshot(pair, 'writer')
     key(pair,'ctrl+w')
 
@@ -432,8 +494,13 @@ def exercise(root):
     with fixture() as server:
         browser = start_browser(root, server.server_address[1])
         try:
-            selection(browser, root, server)
-            tea = ming_tea(root)
+            pair = selection(browser, root, server)
+            try:
+                tea = ming_tea(root)
+            except Exception:
+                if REPORT.get('phase') == 'handoff':
+                    diagnose_sidebar(pair)
+                raise
             choose(tea)
             save_document()
             edit(tea, root)
@@ -472,9 +539,7 @@ def main():
     except Exception as exc:
         frames = [frame.lineno for frame in traceback.extract_tb(exc.__traceback__) if frame.filename == __file__]
         name = type(exc).__name__
-        REPORT.update(line=frames[-1] if frames else 0, failure=name if name in {
-            'TimeoutError','RuntimeError','CalledProcessError','Error','TimeoutExpired','FileNotFoundError',
-            'AssertionError','AttributeError','DBusException'} else 'other', passed=False)
+        REPORT.update(line=frames[-1] if frames else 0, failure=name if name in FAILURES else 'other', passed=False)
         phase(REPORT['phase'])
         return 1
     return 0

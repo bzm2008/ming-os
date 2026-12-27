@@ -9,3 +9,7 @@
 - 核对铭荼窗口进程、临时 HOME 和预览文字。实际选择全新 DOCX 路径。仅匹配会话总线登记的 Sentinel 进程及对应操作、目标、单次范围才点击允许，核对两条审计、文件长度、摘要和 0600 模式。使用「用 Papyrus 编辑」打开保护副本，在 Writer 键入测试标记并保存，确认原文档与原始快照不变。关机后独立检查 DOCX 和编辑副本中本机要点、原文、标题、来源及未选中正文、查询串、锚点均未混入的断言。
 - 只导出白名单 JSON 与最多六张由宿主重编码的合成窗口图。原图、证书、密钥、完整文档、数据库、日志及测试盘均不作为产物。通过结果要求 `stage=verified`、`guest_shutdown=true`、`results.citation.passed=true`、`passed=true` 同时成立。部分截图或中间成功不构成闭环。此项只验证自动化 UI 操作，不证明人工使用、外部互联网、联网模型、2 GiB 或实机。
 - 本地可用 `python3 -B tools/qa/citation27/test_probe.py -v` 复核文档断言、报告约束和其他 CONNECT 目标拒绝。需要 Node 和 python-docx，不启动服务或浏览器。只有 CI 在专用来宾里运行实际 HTTPS 和 GUI 验收。
+
+### 诊断边界
+
+`results.citation.events` 仅允许固定枚举。找到按钮、发出操作、核对界面与实际产生结果分别记录。比如 `preview_found` 只表示找到了预览按钮，`preview_pressed` 只表示已请求激活，后续须同时验证选区和来源。发生侧栏失败时，允许 `review.png` 保留最后一次已核对进程、标题和焦点的合成窗口，须结合 `review_verified` 判读。禁止导出原始辅助功能树、控件值、异常文本或其他窗口。终态仍以原有闭环和宿主读回为准。
