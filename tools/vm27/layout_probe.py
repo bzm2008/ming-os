@@ -94,71 +94,113 @@ def near(actual, expected, tolerance=10):
 
 
 def picker(image, mode):
-    """Find the actual 312×48 preview using all six painted app tiles and the M anchor."""
+    """Measure the six-tile pitch independently of thumbnail width and placement.
+
+    The 312x48 artwork may be scaled again by GTK. In the first-run window
+    it fills a wider column, while in Settings it keeps its natural size.
+    """
     offset, mark = {"split": (94, 10), "classic": (48, 5), "unified": (91, 48)}[mode]
-    area = image.crop((310, 85, 1200, 600))
+    left = image.width // 5
+    area = image.crop((left, 45, image.width, image.height - 45))
     diff = ImageChops.difference(area, Image.new("RGB", area.size, TILES[0]))
     r, g, b = diff.split()
-    mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda n: 255 if n <= 6 else 0)
-    pixels = mask.tobytes()
-    # Look for the 14-pixel-wide core. Rounded corners are not part of the template.
-    for match in re.finditer(b"\xff{13,15}", pixels):
-        y, x = divmod(match.start(), area.width)
-        x, y = x + 310 - offset, y + 85
-        if not 300 < x < 905:
+    mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda n: 255 if n <= 8 else 0)
+    seen, hits = set(), set()
+    for match in re.finditer(b"\xff{9,31}", mask.tobytes()):
+        row, col = divmod(match.start(), area.width)
+        px, py = left + col + 6, row + 45
+        start, count = color(image, (px-22, py-30, px+26, py+30), TILES[0], 8)
+        if count < 78 or start in seen:
             continue
-        if not all(near(image.getpixel((x + offset + 18*i + 7, y)), rgb)
+        seen.add(start)
+        x0, cy = center(start)
+        end, count = color(image, (x0+60, cy-16, min(image.width, x0+188), cy+17), TILES[-1], 8)
+        if count < 78 or abs(center(end)[1]-cy) > 2:
+            continue
+        scale = (center(end)[0] - x0) / 90
+        if not .78 <= scale <= 1.85:
+            continue
+        if not all(near(image.getpixel((round(x0+18*i*scale), cy)), rgb)
                    for i, rgb in enumerate(TILES)):
             continue
-        bounds, count = color(image, (x+offset-3, y-15, x+offset+17, y+16), TILES[0], 6)
-        if not 125 <= count <= 212:
+        # Both ends of the painted plate disambiguate classic and unified:
+        # those two modes have identical M-to-first-tile spacing.
+        x, y = round(x0 - (offset+7)*scale), round(cy - 24*scale)
+        w, h = round(312*scale), round(48*scale)
+        if not (0 < x <= image.width-w and 10 < y < image.height-h-38):
             continue
-        x, y = bounds[0] - offset, center(bounds)[1] - 24
-        if (color(image, (x+mark, y+16, x+mark+16, y+32), (6, 117, 99), 9)[1] >= 85
-                and all(near(image.getpixel((x+dx, y+4)), (170, 211, 195), 8)
-                        for dx in (16, 295))):
-            return x, y
-    return None
+        if not all(near(image.getpixel((x+round(dx*scale), y+round(4*scale))),
+                        (170, 211, 195), 12) for dx in (16, 295)):
+            continue
+        badge = (x+round(mark*scale), y+round(16*scale),
+                 x+round((mark+16)*scale), y+round(32*scale))
+        if color(image, badge, (6, 117, 99), 10)[1] >= 70*scale*scale:
+            hits.add((x, y, w, h))
+    return hits.pop() if len(hits) == 1 else None
 
 
 def radio_points(image, origin, welcome=False):
-    """Find three actual label runs immediately under the preview, allowing variable GTK widths."""
-    x, y = origin
-    cx = x + 156
-    # The last label sits in the first half of the third equal-width column.
-    # Stop before the right window edge to exclude any dark wallpaper beyond it.
-    left, right = (cx-210, cx+210) if welcome else (max(300, cx-456), cx+305)
-    top = y + 58
-    area = image.crop((left, top, right, top+37))
-    # Count dark label ink. The selected green label and blue radio are both retained.
+    """Locate three distinct, equally spaced label runs under the measured artwork."""
+    x, y, width, height = origin
+    cx = x+width//2
+    if welcome:
+        half = max(210, width//2+3)
+        left, right = cx-half, cx+half
+    else:
+        left, right = max(image.width//5, cx-460), min(image.width, cx+305)
+    top = y+height+7
+    area = image.crop((left, top, right, top+42))
     mask = area.convert("L").point(lambda n: 255 if n < 157 else 0)
     columns = [i for i, hit in enumerate(mask.getprojection()[0]) if hit]
     runs = []
     for i in columns:
-        if not runs or i - runs[-1][1] > 25:
+        if not runs or i - runs[-1][1] > 24:
             runs.append([i, i])
         runs[-1][1] = i
     points = []
     for start, end in runs:
-        if 27 <= end - start <= 112:
+        if 27 <= end-start <= 120:
             bounds = mask.crop((start, 0, end+1, area.height)).getbbox()
-            points.append((left + (start+end)//2, top + center(bounds)[1]))
-    require(len(points) == 3 and points[0][0] < cx-80 and points[2][0] > cx+20,
-            "did not locate all three radio buttons")
+            if 9 <= bounds[3]-bounds[1] <= 38:
+                points.append((left + (start+end)//2, top + center(bounds)[1]))
+    require(len(points) == 3, "did not locate all three radio buttons")
+    (ax, ay), (bx, by), (dx, dy) = points
+    require(95 <= bx-ax <= 355 and abs((dx-bx)-(bx-ax)) < 30
+            and ax < cx-80 and dx > cx+20 and max(ay, by, dy)-min(ay, by, dy) < 9,
+            "ambiguous layout radio row")
     return dict(zip(MODES, points))
 
 
+def footer_bounds(image):
+    w, h = image.size
+    # The primary button is the only filled green action at the card's bottom right.
+    compact = w < 1200 or h < 800
+    right = (w + min(996, w - (64 if compact else 80)))//2 - (34 if compact else 50)
+    area = (right-220, h//2+185, right+12, min(h-5, h//2+300))
+    candidates = []
+    for rgb in ((8, 115, 88), (6, 94, 73)):
+        bounds, count = color(image, area, rgb, 5)
+        width, height = bounds[2]-bounds[0], bounds[3]-bounds[1]
+        if (count > 2600 and 90 < width < 198 and 34 < height < 65
+                and abs(bounds[2]-right) <= 8 and count > width*height*.55):
+            # Adjacent label pixels must not expand a button into a false target.
+            strip = (bounds[0]+10, bounds[1]+8, bounds[2]-10, bounds[1]+10)
+            if color(image, strip, rgb, 8)[1] >= (width-20)*1.8:
+                candidates.append(bounds)
+    require(len(candidates) == 1, "unexpected first-run footer")
+    return candidates[0]
+
+
 def footer(image):
-    bounds, count = color(image, (895, 603, 1120, 685), (8, 115, 88), 5)
-    require(count > 2600 and 90 < bounds[2]-bounds[0] < 198 and 34 < bounds[3]-bounds[1] < 65,
-            "unexpected first-run footer")
-    return center(bounds)
+    return center(footer_bounds(image))
 
 
 def oobe_page(image, pattern):
-    # Test both the heading and notes, not a label elsewhere on the desktop.
-    return (color(image, (640, 110, 1110, 591), (255, 255, 255), 5)[1] > 110000
-            and re.search(pattern, ocr(image, (655, 158, 1115, 395), mode=6, scale=3), re.I))
+    w, h = image.size
+    card = (w//2, h//2-255, min(w-40, w//2+470), h//2+190)
+    text = (w//2+12, h//2-245, min(w-35, w//2+475), h//2+32)
+    return (color(image, card, (255, 255, 255), 5)[1] > 100000
+            and re.search(pattern, ocr(image, text, mode=6, scale=3), re.I))
 
 
 def onboarding(vm):
@@ -178,7 +220,8 @@ def onboarding(vm):
                        ("complete", "准备就绪|设置完成|以后可以在设置中心")):
         current = wait(vm, name, lambda im: oobe_page(im, text))
         if name == "offline-account":
-            require(re.search("跳过|登录", ocr(current, (880, 609, 1118, 684), mode=7, scale=4)),
+            bounds = footer_bounds(current)
+            require(re.search("跳过|登录", ocr(current, bounds, mode=7, scale=4)),
                     "missing offline skip button")
         vm.key("ret")
     stage(vm, "first-login-completed", offline_skip=True)
@@ -245,19 +288,31 @@ def appearance_point(image):
 
 def actions(image, origin):
     """The only suggested action just below the three checkbuttons is Save."""
-    x, y = origin
-    box = (x+161, y+90, min(x+615, 1250), y+176)
+    x, y, width, height = origin
+    cx, base = x+width//2, y+height
+    box = (cx+5, base+42, min(cx+460, image.width), base+135)
     for rgb in ((47, 138, 125), (8, 115, 88), (0, 125, 101)):
         bounds, count = color(image, box, rgb, 10)
         w, h = bounds[2]-bounds[0], bounds[3]-bounds[1]
         if 750 < count and 45 <= w <= 115 and 26 <= h <= 66:
             save = center(bounds)
-            return (save[0]-w-8, save[1]), save
+            # Locate the adjacent Cancel label itself. It can have a different
+            # width from Save. Never infer a click from Save's width alone.
+            left = bounds[0]-w-16
+            top = bounds[1]+4
+            crop = image.crop((left, top, bounds[0]-7, bounds[3]-4)).convert("L")
+            ink = crop.point(lambda n: 255 if n < 152 else 0).getbbox()
+            if not ink or not (13 <= ink[2]-ink[0] <= w and 8 <= ink[3]-ink[1] <= h-9):
+                continue
+            px, py = center(ink)
+            if abs(top+py-save[1]) <= 6:
+                return (left+px, top+py), save
     return None
 
 
 def settings(vm, all_plans, initial):
     plan = all_plans[initial]
+    require(desktop(frame(vm), plan), "Settings icon not located on the expected desktop")
     vm.click(*plan.center(8))
     vm.wait("layout-private-settings", "常用操作|网络与蓝牙|外观与指针|打开外观", 35, 1)
     time.sleep(.6)
@@ -271,7 +326,11 @@ def settings(vm, all_plans, initial):
 def choose(vm, all_plans, image, previous, mode, cancel=False):
     before = picker(image, previous)
     require(before and not actions(image, before), "picker not in saved state")
-    vm.click(*radio_points(image, before)[mode])
+    point = radio_points(image, before)[mode]
+    fresh = frame(vm)
+    require(picker(fresh, previous) == before and radio_points(fresh, before)[mode] == point,
+            "layout choices moved before selection")
+    vm.click(*point)
     move(vm, 645, 25)
 
     def dirty(im):
@@ -280,7 +339,11 @@ def choose(vm, all_plans, image, previous, mode, cancel=False):
 
     prefix = previous + "-to-" + mode + ("-cancel-test" if cancel else "")
     preview = wait(vm, prefix + "-preview", dirty)
-    vm.click(*actions(preview, picker(preview, mode))[0 if cancel else 1])
+    controls = actions(preview, picker(preview, mode))
+    fresh = frame(vm)
+    require(dirty(fresh) and actions(fresh, picker(fresh, mode)) == controls,
+            "save or cancel moved before selection")
+    vm.click(*controls[0 if cancel else 1])
     move(vm, 645, 25)
     target = previous if cancel else mode
 
@@ -311,6 +374,9 @@ def check_entries(vm, plan):
 
 def fullscreen(vm, plan):
     """Exercise the real browser F11 path without any guest-side control utility."""
+    original = frame(vm)
+    require(desktop(original, plan) and blue(original, (43, 137, 102, 204)) > 900,
+            "browser shortcut absent")
     vm.click(74, 170)
     move(vm, 211, 754)
     vm.wait("layout-private-browser", "搜索网页|常用网站|输入关键词|Scallion|起始页|个人收藏", 65, 2)
@@ -364,6 +430,14 @@ def readback(vm):
                 and oobe.get("language") == "zh-CN" and bool(oobe.get("timezone"))
                 and oobe.get("care_choice") is False and not oobe.get("account_created"),
                 "unexpected first-run or layout readback")
+        # Compare only these preferences across boots. Keep raw application IDs
+        # inside the verifier, never include them or their hashes in artifacts.
+        keys = ("icon_size", "size_mode", "opacity", "pinned", "fullscreen_edge")
+        saved = {key: dock[key] for key in keys if key in dock}
+        if hasattr(vm, "_layout_snapshot"):
+            require(vm._layout_snapshot == saved, "Dock sliders or pin order changed at restart")
+        else:
+            vm._layout_snapshot = saved
         return dict(layout="unified", oobe_completed=True, durable_completion=True)
 
 
@@ -400,5 +474,5 @@ def exercise(vm, secret):
     variations = fullscreen(vm, bars["unified"])
     stage(vm, "shutdown", fullscreen_deltas=variations)
     normal_power(vm, "shutdown", plan=bars["unified"])
-    stage(vm, "complete", second_readback=readback(vm), passed=True)
+    stage(vm, "complete", second_readback=readback(vm), dock_preferences_preserved=True, passed=True)
     (vm.out/"passed.txt").write_text("Offline 2 GiB first login, Dock previews, persistence and fullscreen passed.\n")

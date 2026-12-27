@@ -33,7 +33,7 @@ def sketch(mode, first_run=False):
     for left in xs:
         pen.ellipse((left, y+70, left+16, y+86), outline="#287c63")
         pen.rectangle((left+26, y+69, left+70, y+86), fill="#252525")
-    return image, (x, y), xs
+    return image, (x, y, 312, 48), xs
 
 
 @pytest.mark.parametrize("mode", ("split", "classic", "unified"))
@@ -47,7 +47,7 @@ def test_picker_requires_correct_thumbnail_and_rows(probe, mode, first_run):
         px, py = points[label]
         assert x < px < x+70 and origin[1]+65 < py < origin[1]+90
     assert not probe.actions(image, origin)
-    x, y = origin
+    x, y = origin[:2]
     ImageDraw.Draw(image).rectangle((x, y, x+311, y+47), "white")
     assert not probe.picker(image, mode)
     ImageDraw.Draw(image).rectangle((xs[1], y+68, xs[1]+80, y+88), "white")
@@ -58,6 +58,8 @@ def test_picker_requires_correct_thumbnail_and_rows(probe, mode, first_run):
 def test_save_cancel_geometry_and_context(probe):
     image, origin, _ = sketch("classic")
     ImageDraw.Draw(image).rounded_rectangle((1072, 282, 1141, 329), 10, "#2f8a7d")
+    assert probe.actions(image, origin) is None
+    ImageDraw.Draw(image).rectangle((1015, 299, 1042, 312), "#1b2320")
     cancel, save = probe.actions(image, origin)
     assert cancel == (1029, 306) and save == (1107, 306)
     with pytest.raises(RuntimeError):
@@ -107,16 +109,24 @@ def test_reboot_readback_is_readonly_minimal_and_fails_closed(probe, monkeypatch
                               read_file=lambda p: json.dumps(value).encode() if p == file else b""), {}
 
     monkeypatch.setattr(probe, "appliance", appliance)
-    assert probe.readback(None) == {"layout": "unified", "oobe_completed": True, "durable_completion": True}
+    assert probe.readback(SimpleNamespace()) == {"layout": "unified", "oobe_completed": True, "durable_completion": True}
     for group, key, bad in (("dock", "layout", "classic"), ("oobe", "completed", False),
                             ("oobe", "account_created", True)):
         with monkeypatch.context() as context:
             context.setitem(value[group], key, bad)
             with pytest.raises(RuntimeError):
-                probe.readback(None)
+                probe.readback(SimpleNamespace())
+    vm = SimpleNamespace()
+    probe.readback(vm)
+    assert probe.readback(vm)["layout"] == "unified"
+    for key, new in (("icon_size", 42), ("opacity", 80), ("pinned", []), ("size_mode", "large")):
+        with monkeypatch.context() as context:
+            context.setitem(value["dock"], key, new)
+            with pytest.raises(RuntimeError, match="sliders or pin order"):
+                probe.readback(vm)
     for completion in (b"S", b"P"):
         with pytest.raises(RuntimeError):
-            probe.readback(None)
+            probe.readback(SimpleNamespace())
 
 
 def test_workflow_exports_only_audited_artifacts():
@@ -129,3 +139,48 @@ def test_workflow_exports_only_audited_artifacts():
     assert "layout-verified-*.png" in artifacts
     assert not any(term in artifacts for term in ("frames/*.png", "serial", "greeter", "account",
                                                 "settings.json", "private", "qcow2"))
+
+
+@pytest.mark.parametrize("size,origin,width", [
+    ((1024, 768), (527, 399), 431),
+    ((1280, 800), (670, 430), 418),
+])
+@pytest.mark.parametrize("font", (15, 22, 30))
+@pytest.mark.parametrize("mode", ("split", "classic", "unified"))
+def test_first_run_scaled_artwork_and_font_sizes(probe, size, origin, width, font, mode):
+    thumb = sketch(mode)[0].crop((590, 178, 902, 226))
+    height = round(width*48/312)
+    image = Image.new("RGB", size, "white")
+    image.paste(thumb.resize((width, height), Image.Resampling.BILINEAR), origin)
+    pen = ImageDraw.Draw(image)
+    x, y = origin
+    row = y + height + 29
+    labels = []
+    for i in range(3):
+        left = x + round(i*width/3) + 7
+        pen.ellipse((left, row-8, left+16, row+8), outline="#1c3533")
+        box = (left+22, row-font//2, left+22+font*3, row+font//2)
+        pen.rectangle(box, "#1c3533")
+        labels.append(box)
+    result = probe.picker(image, mode)
+    assert result and max(abs(a-b) for a, b in zip(result, (x, y, width, height))) < 6
+    assert not any(probe.picker(image, other) for other in set(probe.MODES)-{mode})
+    points = probe.radio_points(image, result, True)
+    for name, (x0, y0, x1, y1) in zip(probe.MODES, labels):
+        px, py = points[name]
+        assert x0 < px < x1 and y0 < py < y1
+
+
+@pytest.mark.parametrize("rgb", ("#087358", "#065e49"))
+@pytest.mark.parametrize("size,area", [
+    ((1024, 768), (825, 612, 957, 657)),
+    ((1280, 800), (956, 619, 1087, 665)),
+])
+def test_primary_next_button_is_detected_even_when_hovered(probe, size, area, rgb):
+    image = Image.new("RGB", size, "white")
+    pen = ImageDraw.Draw(image)
+    pen.rounded_rectangle(area, 12, rgb)
+    assert probe.footer(image) == probe.center(tuple(n+(i>1) for i, n in enumerate(area)))
+    pen.rectangle((area[0]-65, area[1], area[0]-45, area[3]), rgb)
+    with pytest.raises(RuntimeError):
+        probe.footer(image)
