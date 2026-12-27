@@ -111,6 +111,7 @@ class NativeUpdatePage(unittest.TestCase):
         self.assertEqual("立即更新", window.update_action_button.get_label())
         self.assertTrue(window.update_action_button.get_mapped())
         self.assertIn("Ming OS 27.0.1", labels())
+        self.assertIn("青岚流光", labels())
         self.assertIn("无线网络", labels())
         self.assertIn("应用商店", labels())
         self.assertIn("GitHub", " ".join(labels()))
