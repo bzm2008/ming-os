@@ -79,14 +79,12 @@ def install(vm, secret):
         if len(points) < 500:
             raise RuntimeError('missing install confirmation')
         vm.click(sum(p[0] for p in points)//len(points), sum(p[1] for p in points)//len(points))
-    vm.wait('usb-auth',r'身份验证|需要认证|认证身份|认证以|认证您|认证密码|密码[：:]|[Aa]uthentication|[Pp]assword',25,1)
+    from update_gui import wait_for_prompt
+    _,bar=wait_for_prompt(vm,25)
     # Only the random guest account. Do not export any input frames.
     if vm.size != (1280,800):
         raise RuntimeError('unexpected guest dimensions')
     from download_gui import confirm_local_prompt
-    from performance_beta2 import frame
-    from update_gui import auth_bar
-    bar = auth_bar(frame(vm))
     if not bar or not 695 < bar[2]-bar[0] < 860:
         raise RuntimeError('unexpected local authorization geometry')
     vm.click(644,365)
@@ -104,7 +102,7 @@ def install(vm, secret):
             strip.save(vm.out/'usb-footer.png')
             strip.resize((1150,354)).save(vm.work/'footer.png')
         text = subprocess.check_output(['tesseract', str(vm.work/'footer.png'), 'stdout',
-                                        '-l', 'chi_sim+eng', '--psm','11'],text=True,timeout=15)
+                                        '-l', 'chi_sim+eng', '--psm','11'],universal_newlines=True,timeout=15)
         if re.search('软件已安装|安装成功|完成|重试安装', re.sub(r'\s+', '',text)):
             break
     vm.call('system_powerdown')

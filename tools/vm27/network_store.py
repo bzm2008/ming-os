@@ -13,36 +13,46 @@ from pathlib import Path
 from PIL import Image
 
 
-def authenticate(vm, secret):
-    from performance_beta2 import frame
+def verified_request(image, bar, origin):
+    # Pixel references from the blank RC2 FileZilla challenge. These identify
+    # the policy, disposable user, entry label and selected package, separately.
+    from download_gui import matches
     from update_gui import auth_bar, color
-    from PIL import ImageChops
-    # Verify the prompt belongs to the expected disposable user and helper.
-    text = vm.wait('online-auth',r'需要授权|认证以|需要认证|认证身份|认证您|密码[：:]|[Aa]uthentication|[Pp]assword',50,1)
-    assert vm.size==(1280,800) and 'mingtester' in text.lower()
-    with Image.open(vm.out/'online-auth.png') as im:
-        bar=auth_bar(im,narrow=True)
-        assert bar and 233 <= bar[2]-bar[0] <= 261
-        challenge=im.crop((512,275,768,349)).convert("RGB")
-        fragment=vm.work/'prompt.png'
-        im.crop((512,275,768,349)).resize((768,222)).save(fragment)
-        caption=subprocess.check_output(['tesseract',str(fragment),'stdout','-l','chi_sim+eng','--psm','6'],
-                                        universal_newlines=True,stderr=subprocess.DEVNULL,timeout=12)
-        assert re.search('管理员授权|更改系统软件',re.sub(r'\s+','',caption+text))
-        assert 'filezilla' in text.lower() and 'mingtester' in text.lower()
-        confirm=(bar[0]+bar[2]-1)//2+75
-    vm.click(644,365)
+    if not bar or not 233 <= bar[2]-bar[0] <= 261 or auth_bar(image,focused=True,narrow=True)!=bar:
+        return False
+    x=origin[0]
+    y=origin[1]
+    left,_,right,_=bar
+    regions=(
+        ((left+17,289,left+228,311),'494f913cd8859a8870e8aad146ebac6e39d2530ab7b9b9055909554d4026ffd0'),
+        ((left+75,320,left+150,345),'fb61a120134af485c3d5b1babdfdd62b8d6deed59174faba60a8b27d725c2db7'),
+        ((left+19,358,left+59,386),'a5e3aad6ea38fffceb9eedac97edcee2bbc11dabf98a888f79eb91a882e6c5d6'),
+        ((x+221,y+87,x+302,y+112),'a9cfb87ad1699a0edcbf9e82261187bd801b0de493ceeed93ee427cf0c1a8d87'))
+    return (all(matches(image,box,ref) for box,ref in regions)
+            and color(image,(left+80,357,right-31,386),(255,255,255))[1] >= (right-left-111)*29-50)
+
+
+def authenticate(vm, secret, origin):
+    from performance_beta2 import frame
+    from update_gui import wait_for_prompt
+    # A full-screen OCR of the translucent panel is sensitive to the store
+    # text behind it. Verify the four immutable labels and the active frame.
+    image,bar=wait_for_prompt(vm,50,narrow=True)
     vm.call('input-send-event',events=[
         {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
-    time.sleep(.5)
-    active=frame(vm)
-    if (auth_bar(active,focused=True,narrow=True)!=bar
-            or ImageChops.difference(challenge,active.crop((512,275,768,349))).getbbox()
-            or color(active,(bar[0]+80,357,bar[2]-31,386),(255,255,255))[1] < (bar[2]-bar[0]-111)*29-50):
-        raise RuntimeError('Store authorization was not active, unchanged and empty')
+    deadline=time.monotonic()+6
+    while not verified_request(image,bar,origin):
+        if time.monotonic()>deadline:
+            raise RuntimeError('FileZilla request, focused user or empty field did not match')
+        time.sleep(.35)
+        image=frame(vm)
+    vm.click(644,365)
+    time.sleep(.4)
+    if not verified_request(frame(vm),bar,origin):
+        raise RuntimeError('Store authorization changed before input')
     for ch in secret:
         vm.key(ch)
-    vm.click(confirm,441)
+    vm.click((bar[0]+bar[2]-1)//2+75,441)
     time.sleep(4)
 
 
@@ -141,7 +151,7 @@ def exercise(vm,secret):
     time.sleep(4)
     vm.capture('online-plan')
     vm.click(left+927,top+151)
-    authenticate(vm,secret)
+    authenticate(vm,secret,(left,top))
     has_open_button = '-beta.' in version or version.startswith('27.0.0-rc.')
     completed(vm,has_open_button,left,top)
     if has_open_button:

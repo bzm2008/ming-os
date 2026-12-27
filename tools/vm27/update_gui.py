@@ -213,10 +213,23 @@ def auth_bar(im, *, focused=False, narrow=False):
     return found[0] if len(found)==1 else None
 
 
+def wait_for_prompt(vm, seconds, *, narrow=False):
+    """Only identify candidate geometry. Each caller must verify the action before any keys."""
+    from performance_beta2 import frame
+    end=time.monotonic()+seconds
+    while time.monotonic()<end:
+        image=frame(vm)
+        bar=auth_bar(image,narrow=narrow)
+        if bar:
+            return image,bar
+        time.sleep(.4)
+    raise RuntimeError('expected authorization frame did not appear')
+
+
 def authenticate(vm, secret):
     # Do not type until the empty, centered lxpolkit dialog has the expected
     # guest identity and pkexec command. This helper uses the generic policy.
-    vm.wait('update-auth', '需要授权|认证以|超级用户|身份[：:]|密码[：:]|Authentication|Password', 40, 1)
+    wait_for_prompt(vm,40)
     # The cursor may land on the entry after the confirmation dialog goes
     # away. Park it on the desktop without clicking or changing focus, then
     # require both the expected action and a genuinely empty input field.
