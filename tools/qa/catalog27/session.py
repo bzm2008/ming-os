@@ -237,6 +237,13 @@ def colored_fixture_visible(image):
 try:
     assert os.getuid() == 10001
     report["stage"] = "desktop-start"
+    report["desktop_environment"] = {
+        "private_session_bus": bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")),
+        "locale": os.environ.get("LANG") == "zh_CN.UTF-8",
+        "qt_platform": "automatic-x11",
+    }
+    result = run("xdg-user-dirs-update")
+    report["desktop_environment"]["user_dirs_initialized"] = result.returncode == 0
     wm = subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if not wait_until(lambda: run("wmctrl", "-m").returncode == 0, 8):
         raise RuntimeError("window manager unavailable")
@@ -246,7 +253,13 @@ try:
     report["stage"] = "launch"
     process = subprocess.Popen(command_for_entry(fixture),
                                stdout=app_log, stderr=app_log)
-    visible = wait_until(app_windows, 35)
+    def launched_window():
+        visible_windows = app_windows()
+        if not visible_windows and process.poll() not in (None, 0):
+            raise RuntimeError("application-exited-before-window")
+        return visible_windows
+
+    visible = wait_until(launched_window, 35)
     if not visible:
         raise RuntimeError("no visible package-owned application window")
     report["visible_window"] = True
@@ -286,10 +299,20 @@ try:
         report["review_capture"] = False
         report["review_capture_error_type"] = type(exc).__name__
     report["stage"] = "close"
+    report["close_paths"] = []
+    if package == "deepin-album":
+        # The application's quit shortcut is distinct from hiding its main window.
+        active = [wid for wid, managed in app_windows() if managed]
+        if active and run("wmctrl", "-ia", hex(active[0])).returncode == 0:
+            report["close_paths"].append("album-ctrl-q")
+            run("xdotool", "key", "ctrl+q")
+            wait_until(lambda: process.poll() is not None and not app_windows(), 5)
     for window, managed in app_windows():
         if managed:
+            report["close_paths"].append("wm-close")
             run("wmctrl", "-ic", hex(window))
         elif package == "deepin-screen-recorder":
+            report["close_paths"].append("recorder-escape")
             run("xdotool", "key", "Escape")
     report["normal_close"] = bool(wait_until(
         lambda: process.poll() == 0 and not app_windows(), 15))
@@ -301,6 +324,7 @@ except Exception as exc:
     if isinstance(exc, RuntimeError) and str(exc) in {
         "window manager unavailable",
         "no visible package-owned application window",
+        "application-exited-before-window",
         "screenshot-unavailable",
         "window-geometry-unavailable",
         "window-off-screen",
