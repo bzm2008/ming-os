@@ -1,4 +1,5 @@
 """Shared inbox for the Dock, independent applications and the system updater."""
+import importlib.util
 import subprocess
 import threading
 import time
@@ -107,6 +108,14 @@ class Center(Adw.ApplicationWindow):
         top = Adw.ToolbarView()
         self.set_content(top)
         header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header)
+        except (ImportError, OSError, AttributeError):
+            pass
         header.pack_start(button('更新记录', self.show_history))
         self.ai = button('AI 解释', self.explain)
         header.pack_end(self.ai)

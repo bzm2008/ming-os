@@ -2208,6 +2208,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     header = Adw.HeaderBar()
     header.add_css_class("store-header")
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+        csd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(csd)
+        csd.attach(window, header, light_header=True)
+    except (ImportError, OSError, AttributeError):
+        pass
     fold = Gtk.Button(icon_name="open-menu-symbolic", tooltip_text="侧栏", visible=False)
     fold.connect("clicked", lambda *_: split.set_show_sidebar(True))
     header.pack_start(fold)

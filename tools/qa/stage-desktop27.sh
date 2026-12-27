@@ -77,7 +77,7 @@ entry store 应用商店 ming-store System
 entry terminal 终端 ming-term System
 install -m755 assets/ming_cursor27.py "$lib/ming_cursor27.py"
 install -Dm755 assets/ming-cursors27/apply-session "$lib/ming-cursors27/apply-session"
-install -m644 assets/ming-cursors27/window-controls.css "$lib/ming-cursors27/"
+install -m644 assets/ming-cursors27/window-controls.css assets/ming-cursors27/window_controls.py "$lib/ming-cursors27/"
 python3 -IB assets/ming-cursors27/build.py "$root/usr/share/icons"
 install -d "$root/etc/xdg/autostart"
 cat > "$root/etc/xdg/autostart/ming-cursor.desktop" <<'CURSOR'

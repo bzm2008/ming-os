@@ -223,6 +223,14 @@ if GTK_AVAILABLE:
             content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             content.add_css_class("ming-content")
             header = Adw.HeaderBar()
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+                csd = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(csd)
+                csd.attach(self, sidebar_header, header)
+            except (ImportError, OSError, AttributeError):
+                pass
             content.append(header)
 
             self.back_button = self._icon_button("go-previous-symbolic", "后退")

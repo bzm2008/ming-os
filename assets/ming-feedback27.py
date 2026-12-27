@@ -3,6 +3,7 @@
 import argparse
 import datetime as dt
 import http.client
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -299,6 +300,14 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     toolbar.set_top_bar_style(Adw.ToolbarStyle.FLAT)
     toolbar.set_bottom_bar_style(Adw.ToolbarStyle.FLAT)
     header = Adw.HeaderBar()
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+        csd = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(csd)
+        csd.attach(window, header, light_header=True)
+    except (ImportError, OSError, AttributeError):
+        pass
     header.set_title_widget(Gtk.Box())
     symbol = image("dialog-information-symbolic", 21)
     symbol.add_css_class("brand-icon")

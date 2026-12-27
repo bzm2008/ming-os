@@ -17,6 +17,9 @@ done
 cmp assets/ming-first-run.py "$root/usr/libexec/ming-first-run"
 cmp assets/ming_cursor27.py "$root/usr/local/lib/ming-os/ming_cursor27.py"
 cmp assets/ming-cursors27/apply-session "$root/usr/local/lib/ming-os/ming-cursors27/apply-session"
+for component in window-controls.css window_controls.py; do
+    cmp "assets/ming-cursors27/$component" "$root/usr/local/lib/ming-os/ming-cursors27/$component"
+done
 test -s "$root/usr/share/icons/MingJade/cursors/left_ptr"
 test -s "$root/usr/share/icons/Adwaita/cursors/left_ptr"
 cmp assets/ming-login-state27.py "$root/usr/libexec/ming-login-state"
