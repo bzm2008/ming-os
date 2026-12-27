@@ -38,3 +38,18 @@ class AuthorizationFrame(unittest.TestCase):
             frame, _ = window()
             frame.paste((19, 42, 45), pixel)
             self.assertIsNone(auth_bar(frame, focused=True))
+
+    def test_entry_separates_outline_and_caret_from_input(self):
+        from update_gui import active_empty_entry
+        im, bar = window(width=695)
+        l, r = bar[0]+65, bar[2]-20
+        im.paste((53, 132, 228), (l, 355, r, 389))
+        im.paste((255, 255, 255), (l+2, 357, r-2, 387))
+        self.assertTrue(active_empty_entry(im, bar))
+        im.paste((46, 52, 54), (l+15, 361, l+16, 381))
+        self.assertTrue(active_empty_entry(im, bar))
+        for rect in ((l+17, 371, l+21, 375), (l+15, 369, l+16, 373),
+                     (l+50, 355, l+100, 357)):
+            changed = im.copy()
+            changed.paste((26, 80, 42), rect)
+            self.assertFalse(active_empty_entry(changed, bar))
