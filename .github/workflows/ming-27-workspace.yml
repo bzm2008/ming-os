@@ -2,7 +2,7 @@ name: Ming 27 offline installed Papyrus and workflow
 on:
   push:
     branches: [codex/ming-os-27-rc2]
-    paths: ['tools/vm27/workspace-candidate']
+    paths: ['tools/vm27/workspace-candidate', 'tools/vm27/workspace-checkpoint']
 permissions:
   contents: read
   actions: read

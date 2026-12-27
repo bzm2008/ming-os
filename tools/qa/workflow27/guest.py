@@ -136,8 +136,14 @@ def capture(window, proc, marker, name):
     gi.require_version('Gdk','3.0')
     gi.require_version('GdkX11','3.0')
     from gi.repository import Gdk, GdkX11
-    owned(window,proc)
-    subprocess.run(['xdotool','windowactivate','--sync',window],check=True,timeout=8,**QUIET)
+    def activated():
+        owned(window,proc)
+        # A secondary Electron process may still be relinquishing focus.
+        # Never select a new window, or use the foreground as proof of ownership.
+        if output('xdotool','getactivewindow') != window:
+            subprocess.run(['xdotool','windowactivate','--sync',window],check=True,timeout=6,**QUIET)
+        return output('xdotool','getactivewindow') == window
+    wait(activated,18)
     time.sleep(.8)
     display = Gdk.Display.get_default() or Gdk.Display.open(os.environ['DISPLAY'])
     check(display is not None)
@@ -146,7 +152,7 @@ def capture(window, proc, marker, name):
     file = OUT/(name+'.png')
     for _ in range(4):
         owned(window,proc)
-        check(output('xdotool','getactivewindow') == window)
+        wait(lambda: output('xdotool','getactivewindow')==window,6)
         image = Gdk.pixbuf_get_from_window(handle,0,0,handle.get_width(),handle.get_height())
         check(image and image.savev(str(file),'png',[],[]))
         owned(window,proc)
@@ -193,7 +199,10 @@ def electron():
         send('FOREST')
         phase('single_instance')
         check(processes[-1].wait(timeout=40) == 0)
-        check(candidate() == window)
+        phase('second_identity')
+        wait(lambda:candidate()==window,20)
+        owned(window,first)
+        phase('second_preview')
         capture(window,first,'FOREST','second')
         REPORT['same_window'] = True
         REPORT['no_automatic_files'] = not (Path.home()/'.local/share/ming-papyrus/library.sqlite3').exists()

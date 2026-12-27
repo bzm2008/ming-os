@@ -35,7 +35,7 @@ EXTENSION = '/usr/share/mozilla/extensions/{ec8030f7-c20a-464f-9b0e-13a3a9e97384
 WORKFLOW_LIMITS = ['HTTPS selection click', 'Scallion', 'manual approval or saving', 'physical hardware']
 PHASES = {'papyrus': ('check_installed', 'prepare_odt', 'papyrus_launch', 'writer', 'edit', 'readback',
                       'screenshot', 'pdf', 'ocr', 'passed'),
-          'workflow': ('installed', 'system_extension', 'native_handoff', 'first_preview', 'single_instance', 'passed')}
+          'workflow': ('installed', 'system_extension', 'native_handoff', 'first_preview', 'single_instance', 'second_identity', 'second_preview', 'passed')}
 PROOFS = {'papyrus': {'writer.png': ('writer_png_sha256', 'PAPYRUSVERIFIED')},
           'workflow': {'first.png': ('first_sha256', 'ALPINE'), 'second.png': ('second_sha256', 'FOREST')}}
 HEX = re.compile('[0-9a-f]{64}')
