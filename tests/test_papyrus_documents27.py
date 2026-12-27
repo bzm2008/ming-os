@@ -55,13 +55,23 @@ def test_protected_open_as_recover_and_publish(tmp_path, library, kind, monkeypa
         assert command[0] == "/usr/bin/libreoffice"
         assert "-env:UserInstallation=" + files.profile(library).as_uri() in command
         assert files.FORMATS[kind][1] in command and "--accept" not in " ".join(command)
-    doc.file.write_bytes(b"edited")
+    original_version = files.version(doc.file)
+    if kind == "pdf":
+        with doc.file.open("ab") as output:
+            output.write(b"\n% saved comment\n")
+    else:
+        with zipfile.ZipFile(doc.file, "a") as archive:
+            archive.comment = b"saved comment"
+    edited = doc.file.read_bytes()
+    assert edited != payload
+    with pytest.raises(WorkbenchError, match="改变"):
+        files.save_as(doc.file, tmp_path / ("stale." + kind), expected=original_version)
     with pytest.raises(WorkbenchError):
         files.save_as(doc.file, source)
     output = files.save_as(doc.file, tmp_path / ("copy." + kind))
-    assert output.read_bytes() == b"edited" and source.read_bytes() == payload
+    assert output.read_bytes() == edited and source.read_bytes() == payload
     restored = doc.restore(library)
-    assert doc.file.read_bytes() == b"edited" and restored.file.read_bytes() == payload
+    assert doc.file.read_bytes() == edited and restored.file.read_bytes() == payload
     assert restored.file != doc.file and library.get(before["id"]) == before
     doc.file.unlink()
     assert doc in files.recent(library)
@@ -214,3 +224,52 @@ def test_agent_export_rejects_stale_or_linked_results(tmp_path, library):
     path.symlink_to(tmp_path / "original.docx")
     with pytest.raises(WorkbenchError):
         dispatch("export", params, library)
+
+
+def test_external_resources_and_corrupt_results_are_not_published(tmp_path, library):
+    source = sample(tmp_path / "source.docx")
+    clean = files.acquire(library, source)
+    output = tmp_path / "saved.docx"
+    with zipfile.ZipFile(clean.file, "a") as package:
+        package.writestr("extra/_rels/external.xml.rels", """<Relationships>
+            <Relationship TargetMode="External" Target="https://example.invalid/picture" Type="picture"/>
+        </Relationships>""")
+    with pytest.raises(WorkbenchError, match="外部资源"):
+        files.save_as(clean.file, output)
+    assert not output.exists()
+    clean.file.write_bytes(b"truncated")
+    with pytest.raises(WorkbenchError):
+        files.save_as(clean.file, output)
+    assert not output.exists()
+
+
+def test_selection_transport_uses_only_approved_text_and_rechecks_account():
+    broker = Mock()
+    broker.desktop_ai_target.return_value = "Scallion"
+    reply = {"choices": [{"message": {"content": "校对建议"}}]}
+    broker.request.return_value = reply
+    args = dict(target="Scallion", revision="r1", approved=True, broker=broker)
+    broker.account_state.return_value = ("r1", "synthetic user")
+    assert files.request_selection("摘要", "仅限此段", **args) == "校对建议"
+    broker.request.assert_called_once_with("POST", "/v1/chat/completions",
+                                           files.selection_payload("摘要", "仅限此段"), revision="r1")
+    broker.desktop_ai_request.assert_not_called()
+    broker.request.reset_mock()
+    for changed in ({"approved": False}, {"target": "本机模型"}, {"revision": "r2"}):
+        with pytest.raises(WorkbenchError):
+            files.request_selection("摘要", "仅限此段", **{**args, **changed})
+    broker.request.assert_not_called()
+    broker.account_state.side_effect = [("r1", "first"), ("r2", "second")]
+    with pytest.raises(WorkbenchError, match="账户"):
+        files.request_selection("摘要", "仅限此段", **args)
+    assert broker.request.call_count == 1
+
+
+def test_local_selection_failure_does_not_change_provider():
+    broker = Mock()
+    broker.desktop_ai_target.return_value = "本机模型"
+    broker.desktop_ai_request.side_effect = WorkbenchError("离线")
+    with pytest.raises(WorkbenchError, match="离线"):
+        files.request_selection("解释公式", "=A1+A2", approved=True, target="本机模型", revision=None, broker=broker)
+    broker.request.assert_not_called()
+    broker.account_state.assert_not_called()

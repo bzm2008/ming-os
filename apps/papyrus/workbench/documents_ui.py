@@ -202,9 +202,14 @@ class FileDesk(Gtk.Window):
 
     def save(self, *_):
         src = self.doc.file
+        try:
+            expected = files.version(src)
+        except OSError:
+            self.status.set_text("当前副本不可用，请先从备份恢复。")
+            return
         dest = choose(self, "另存已保存的工作副本", src.name)
         if dest:
-            self.run(lambda: files.save_as(src, dest), self.saved, "正在另存…")
+            self.run(lambda: files.save_as(src, dest, expected=expected), self.saved, "正在另存…")
 
     def saved(self, path):
         self.status.set_text("已另存为 " + str(path))
@@ -216,6 +221,11 @@ class FileDesk(Gtk.Window):
 
     def pdf_action(self, mode):
         src = self.doc.file
+        try:
+            expected = files.version(src)
+        except OSError:
+            self.status.set_text("当前 PDF 副本不可用，请先从备份恢复。")
+            return
         pages = self.range.get_text().strip()
         append = None
         if mode == "merge":
@@ -234,7 +244,8 @@ class FileDesk(Gtk.Window):
         suffix = {"merge": "合并.pdf", "pages": "选页.pdf", "ocr": "识别.txt"}[mode]
         dest = choose(self, "另存处理结果", src.stem + " · " + suffix)
         if dest:
-            self.run(lambda: files.pdf_task(src, dest, pages=pages, append=append, ocr=mode == "ocr"),
+            self.run(lambda: files.pdf_task(src, dest, pages=pages, append=append, ocr=mode == "ocr",
+                                            expected=expected),
                      self.saved, "正在本机处理 PDF…")
 
     def note(self, *_, suggestion="", expected=None):
@@ -270,7 +281,7 @@ class FileDesk(Gtk.Window):
         if selection is None:
             return
         try:
-            payload = files.selection_payload(task, selection)
+            files.selection_payload(task, selection)
         except WorkbenchError as error:
             self.status.set_text(str(error))
             return
@@ -287,14 +298,12 @@ class FileDesk(Gtk.Window):
         if preview(self, "确认发送？", description, selection, button="确认发送") is None:
             return
 
+        if cloud and (not owner.account_ready or owner.account_revision != revision):
+            self.status.set_text("账户已改变，请重新核对后发送。")
+            return
+
         def query():
-            if cloud:
-                result = sca.request("POST", "/v1/chat/completions", payload, revision=revision)
-                if sca.account_state()[0] != revision:
-                    raise WorkbenchError("账户已改变，未保存结果。")
-            else:
-                result = sca.desktop_ai_request("POST", "/v1/chat/completions", payload)
-            return files.selection_reply(result)
+            return files.request_selection(task, selection, approved=True, target=target, revision=revision)
 
         def review(answer):
             self.status.set_text("已收到建议，原文件未改动。")

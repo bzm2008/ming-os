@@ -98,6 +98,7 @@ def transport(method, route, params):
                     ]]}}
     return {"choices":[{"message":{"content":json.dumps(decision,ensure_ascii=False)}}]}
 
+ui.desktop_ai_target = lambda: "模拟服务"
 ui.decide = lambda text, context, history: decide_sc(text, context, history, transport=transport)
 # The audit never launches an installed Office suite, including desktopeditors.
 original_which = ui.shutil.which

@@ -40,6 +40,15 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(model.choose_target([model.URI, model.GNOME_FILES, "text/plain"], True),
                          model.GNOME_FILES)
 
+    def test_raw_target_check_rejects_markers_filtered_out_by_gdk(self):
+        targets = ["TARGETS", "TIMESTAMP", "text/plain", "UTF8_STRING"]
+        self.assertTrue(model.matches_raw_targets(targets, "text/plain;charset=utf-8"))
+        for raw in ([], ["UTF8_STRING"], targets + ["x-kde-passwordManagerHint"],
+                    targets + ["SECRET"], targets + ["untrusted/format"],
+                    [model.PNG], [model.URI, "text/plain"], targets * 33):
+            self.assertFalse(model.matches_raw_targets(raw, "text/plain"))
+        self.assertFalse(model.matches_raw_targets([model.URI, model.GNOME_FILES], model.URI))
+
     def test_attachment_opt_in_and_metadata_and_size_guards(self):
         h = self.history
         self.assertFalse(h.accept(h.changed(), self.png(), model.PNG))
@@ -227,6 +236,23 @@ class IntegrationTests(unittest.TestCase):
         cancel.cancel.assert_called_once()
         panel._received(generation, b"stale")
         self.assertFalse(panel.history.items)
+
+    def test_raw_probe_results_are_bound_to_their_original_owner_generation(self):
+        panel = self.panel()
+        panel._enable()
+        panel._unlocked, panel._start = Mock(), Mock()
+        request = (panel.history.changed(), "text/plain")
+        panel.pending["read"] = request
+        panel._checked(True, request, False)
+        panel._start.assert_not_called()
+        newer = (panel.history.changed(), "text/plain")
+        panel.pending["read"] = newer
+        panel._checked(True, request, True)
+        panel._start.assert_not_called()
+        panel._unlocked.assert_called_once_with("read", newer)
+        panel.pending["read"] = newer
+        panel._checked(True, newer, True)
+        panel._start.assert_called_once_with(*newer)
 
     def test_no_duplicate_rows_for_recopied_pins_and_disable_revokes_copy(self):
         panel = self.panel()

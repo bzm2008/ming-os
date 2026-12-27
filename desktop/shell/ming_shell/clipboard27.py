@@ -61,6 +61,19 @@ def byte_limit(target):
     return {PNG: MAX_PNG, URI: MAX_FILE_BYTES, GNOME_FILES: MAX_FILE_BYTES}.get(target.lower(), MAX_BYTES)
 
 
+def matches_raw_targets(raw, requested):
+    # GDK X11 removes unknown non-MIME targets, including the KDE password
+    # hint. Never infer safety from the GDK list alone. Only text aliases may
+    # be rewritten by GDK; a copy/cut indicator must never be downgraded.
+    if not raw or len(raw) > 128:
+        return False
+    selected = choose_target(raw, media=True)
+    if not selected:
+        return False
+    selected, requested = selected.lower(), requested.lower()
+    return selected == requested or selected in _TEXT and requested in _TEXT
+
+
 def filtered(data):
     """整条拒收，禁止截断后误收、不可见控制符和常见凭证。无法识别所有密码。"""
     if not data or len(data) > MAX_BYTES:

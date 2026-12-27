@@ -26,6 +26,7 @@ def office(out):
     for r, cells in enumerate((("区域", "份数"), ("杭州", "18"))):
         for c, value in enumerate(cells):
             table.cell(r, c).text = value
+    doc.add_paragraph("交付审核")
     doc.save(out / "Paper27.docx")
 
     book = xlsxwriter.Workbook(str(out / "Sheet27.xlsx"))
@@ -55,6 +56,7 @@ def pdf(out):
     form = out / "Review27.pdf"
     for file in (pdf, form):
         canvas = Canvas(str(file), pagesize=(600, 800))
+        canvas.setTitle(file.stem)
         for page in (1, 2):
             canvas.setFont("Helvetica-Bold", 36)
             canvas.drawString(52, 680, "MING OFFICE 27")

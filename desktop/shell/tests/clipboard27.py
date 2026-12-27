@@ -54,6 +54,52 @@ def producer():
     GLib.MainLoop().run()
 
 
+def kde_owner():
+    """Advertise a non-MIME privacy hint which GTK 4.18 strips from formats."""
+    from Xlib import X, Xatom, display, protocol
+    connection = display.Display()
+    window = connection.screen().root.create_window(
+        0, 0, 1, 1, 0, X.CopyFromParent, X.InputOnly, X.CopyFromParent)
+    clipboard = connection.intern_atom("CLIPBOARD")
+    targets = connection.intern_atom("TARGETS")
+    offered = [targets, connection.intern_atom("text/plain;charset=utf-8"),
+               connection.intern_atom("x-kde-passwordManagerHint")]
+    window.set_selection_owner(clipboard, X.CurrentTime)
+    connection.sync()
+    print("ready", flush=True)
+    while True:
+        event = connection.next_event()
+        if event.type == X.SelectionClear:
+            return
+        if event.type != X.SelectionRequest:
+            continue
+        prop = event.property
+        if event.target == targets:
+            event.requestor.change_property(prop, Xatom.ATOM, 32, offered)
+        else:
+            prop = X.NONE
+        event.requestor.send_event(protocol.event.SelectionNotify(
+            time=event.time, requestor=event.requestor, selection=clipboard,
+            target=event.target, property=prop))
+        connection.flush()
+
+
+def paste_target():
+    """A distinct process must receive Ctrl+V after the overlay returns focus."""
+    from native27 import GLib, Gtk
+    Gtk.init()
+    loop = GLib.MainLoop()
+    window = Gtk.Window(title="MingClipboard27-Paste", default_width=380)
+    entry = Gtk.Entry()
+    window.set_child(entry)
+    window.present()
+    entry.grab_focus()
+    entry.connect("changed", lambda *_: loop.quit() if entry.get_text() == "周末去看山间的薄雾" else None)
+    GLib.timeout_add(12000, loop.quit)
+    loop.run()
+    assert entry.get_text() == "周末去看山间的薄雾"
+
+
 def receiver():
     from native27 import Gdk, GLib, Gtk
     Gtk.init()
@@ -82,8 +128,9 @@ def exercise():
     providers = []
 
     def publish(value, *flags):
+        method = "kde_owner" if flags == ("kde",) else "producer"
         child = subprocess.Popen([sys.executable, "-c",
-                                  "import runpy,sys; runpy.run_path(sys.argv[1])['producer']()",
+                                  f"import runpy,sys; runpy.run_path(sys.argv[1])['{method}']()",
                                   str(Path(__file__).resolve()), value, *flags], stdout=subprocess.PIPE, universal_newlines=True,
                                  cwd=Path(__file__).resolve().parent)
         providers.append(child)
@@ -138,12 +185,23 @@ def exercise():
             assert not panel.window.get_visible()
             publish("忽略保密标记", "application/x-kde-passwordManagerHint")
             read.assert_not_called()
+            publish("忽略不带斜杠的提示", "kde")
+            assert "text/plain;charset=utf-8" in panel.clipboard.get_formats().get_mime_types()
+            pump()
+            read.assert_not_called()
             publish("验证码 123456")
             assert not panel.history.items
             publish("周末去看山间的薄雾")
             assert panel.history.items == ["周末去看山间的薄雾"], (
                 panel.clipboard.get_formats().get_mime_types(), read.call_count)
             publish("明天上午讨论设计方案")
+            dest = subprocess.Popen([sys.executable, "-c",
+                                     "import runpy,sys; runpy.run_path(sys.argv[1])['paste_target']()",
+                                     str(Path(__file__).resolve())], cwd=Path(__file__).resolve().parent)
+            providers.append(dest)
+            subprocess.run(["xdotool", "search", "--sync", "--onlyvisible", "--name",
+                            "^MingClipboard27-Paste$", "windowfocus", "--sync"], check=True, timeout=5)
+            pump()
             key("Super_L+v")
             assert panel.window.get_mapped() and len(panel.history.items) == 2
             capture("clipboard-on")
@@ -151,9 +209,15 @@ def exercise():
             panel._pin(panel.history.items[1])
             assert len(panel.history.pins) == 1
             capture("clipboard-search")
-            panel._copy(1)
-            pump()
+            panel.search.grab_focus()
+            key("Return")
             assert panel.clipboard.is_local() and not panel.window.get_visible()
+            key("ctrl+v")
+            for _ in range(5):
+                if dest.poll() is not None:
+                    break
+                pump()
+            assert dest.poll() == 0
             verify_transfer("text/plain;charset=utf-8", "周末去看山间的薄雾".encode())
             sample = "file:///tmp/ming-synthetic.txt\r\n"
             publish(sample, "file")

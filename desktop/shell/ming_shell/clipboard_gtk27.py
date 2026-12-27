@@ -1,12 +1,67 @@
 """Ming 27 · 可选的会话剪贴板。只有明确开启以后才连接系统剪贴板。"""
+import select
 import threading
+import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from .clipboard27 import (Attachment, History, LIMIT, MAX_PINNED, PNG, URI,
-                          byte_limit, choose_target, preview)
+                          byte_limit, choose_target, matches_raw_targets, preview)
 from .desktop import button, icon
 from .menus27 import bind_dismiss, column, focus_window, present_overlay, text
+
+
+def _raw_targets_safe(target):
+    """Ask only for TARGETS, never PRIMARY or payloads. Run off the GTK thread."""
+    connection = None
+    try:
+        from Xlib import X, Xatom, display
+        connection = display.Display()
+        clipboard = connection.intern_atom("CLIPBOARD")
+        targets = connection.intern_atom("TARGETS")
+        prop = connection.intern_atom("_MING_CLIPBOARD_FORMATS")
+        owner = connection.get_selection_owner(clipboard)
+        if not owner:
+            return False
+        window = connection.screen().root.create_window(
+            0, 0, 1, 1, 0, X.CopyFromParent, X.InputOnly, X.CopyFromParent)
+        window.convert_selection(clipboard, targets, prop, X.CurrentTime)
+        connection.flush()
+        deadline = time.monotonic() + .35
+        while time.monotonic() < deadline:
+            if not connection.pending_events():
+                limit = max(0, deadline - time.monotonic())
+                if not select.select([connection.fileno()], [], [], limit)[0]:
+                    return False
+                continue
+            event = connection.next_event()
+            if event.type != X.SelectionNotify:
+                continue
+            if (event.requestor != window or event.selection != clipboard
+                    or event.target != targets or event.property != prop):
+                return False
+            value = window.get_property(prop, Xatom.ATOM, 0, 128, delete=True)
+            if (not value or value.property_type != Xatom.ATOM or value.format != 32
+                    or value.bytes_after or not 0 < len(value.value) <= 128):
+                return False
+            names = []
+            for atom in value.value:
+                name = connection.get_atom_name(atom)
+                if not name or len(name) > 256 or time.monotonic() >= deadline:
+                    return False
+                names.append(name)
+            return (connection.get_selection_owner(clipboard) == owner
+                    and matches_raw_targets(names, target))
+    except Exception:
+        # Missing transport, owner gone or malformed reply. Do not log names.
+        return False
+    finally:
+        if connection:
+            try:
+                connection.close()  # also destroys the private requestor window
+            except Exception:
+                pass
+    return False
 
 
 def _read(clipboard, target, cancel, done):
@@ -81,17 +136,19 @@ class ClipboardPanel:
         if self.checking:
             return
         self.checking = True
+        requested = self.pending.get("read")
 
         def probe():
             try:
                 ok = self.status.collector.session.probe().get("reachable") is True
             except Exception:
                 ok = False
-            GLib.idle_add(self._checked, ok)
+            verified = bool(ok and requested and _raw_targets_safe(requested[1]))
+            GLib.idle_add(self._checked, ok, requested, verified)
 
         threading.Thread(target=probe, daemon=True).start()
 
-    def _checked(self, ok):
+    def _checked(self, ok, requested=None, verified=False):
         self.checking = False
         pending, self.pending = self.pending, {}
         if self.status.stopped:
@@ -103,8 +160,16 @@ class ClipboardPanel:
             else:
                 self.reset()
         else:
+            reading = pending.pop("read", None)
             for callback in pending.values():
                 callback()
+            if reading and self.history.enabled and reading[0] == self.history.generation:
+                if reading != requested:
+                    # A new owner arrived during a probe. Its formats must be
+                    # checked independently, without spawning parallel reads.
+                    self._unlocked("read", reading)
+                elif verified:
+                    self._start(*reading)
         return False
 
     def toggle(self):
@@ -279,7 +344,7 @@ class ClipboardPanel:
             return
         target = choose_target(clipboard.get_formats().get_mime_types(), self.history.media)
         if target:
-            self._unlocked("read", lambda: self._start(generation, target))
+            self._unlocked("read", (generation, target))
 
     def _start(self, generation, target):
         if generation != self.history.generation or not self.history.enabled:

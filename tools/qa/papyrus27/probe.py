@@ -19,7 +19,10 @@ OUT = Path(sys.argv[1])
 ROOT = Path.home()
 if os.getuid() == 0 or os.environ.get("MING_PAPYRUS_DISPOSABLE") != "1" or not str(ROOT).startswith("/tmp/papyrus-qa."):
     raise SystemExit("Use the disposable run script.")
+limit_file = Path("/sys/fs/cgroup/memory.max")
 REPORT = {"passed": False, "arch": platform.machine(), "ram": Path("/proc/meminfo").read_text().splitlines()[0],
+          "docker": Path("/.dockerenv").exists(),
+          "cgroup_limit_bytes": limit_file.read_text().strip() if limit_file.is_file() else None,
           "engine": "LibreOffice GUI + local UNO test pipe", "cases": {},
           "not_tested": ["physical printer", "Wubi IME", "real Scallion", "all third-party documents",
                          "interactive Okular editing", "physical hardware"]}
@@ -44,6 +47,9 @@ def wait_for(fn, seconds=35):
         if value:
             return value
         time.sleep(.12)
+    diagnostic = subprocess.run(["xwininfo", "-root", "-tree"], stdout=subprocess.PIPE,
+                                timeout=4, text=True, errors="replace")
+    print("Visible test windows on the private X server:", diagnostic.stdout[:3500], flush=True)
     raise RuntimeError("timeout: " + fn.__name__)
 
 
@@ -132,7 +138,11 @@ def load(desktop, path, hidden=False):
 
 def edit(doc, kind, marker):
     if kind in ("docx", "odt"):
-        doc.Text.insertString(doc.Text.End, " " + marker, False)
+        # A table may terminate the imported document. Address the initial
+        # editable paragraph explicitly instead of mutating a table boundary.
+        cursor = doc.Text.createTextCursor()
+        cursor.gotoStart(False)
+        cursor.String = marker + " "
     elif kind in ("xlsx", "ods"):
         doc.Sheets.getByIndex(1).getCellRangeByName("B1").String = marker
         doc.calculateAll()
@@ -316,6 +326,9 @@ if __name__ == "__main__":
                 traceback.print_exc()
                 failed.append(operation.__name__)
                 checkpoint()
+        peak = Path("/sys/fs/cgroup/memory.peak")
+        if peak.is_file() and REPORT["docker"]:
+            REPORT["container_peak_bytes"] = peak.read_text().strip()
         REPORT["failed"] = failed
         REPORT["passed"] = not failed
         checkpoint()

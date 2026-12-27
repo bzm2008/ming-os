@@ -100,7 +100,7 @@ class Workbench(Gtk.ApplicationWindow):
         self.library = library
         self.record = None
         self.history = []
-        self.shared_cloud = shared_settings() and desktop_ai_target() == "Scallion"
+        self.shared_cloud = desktop_ai_target() == "Scallion"
         self.account_revision = None
         self.account_ready = False
         self.checking_account = False
@@ -218,7 +218,8 @@ class Workbench(Gtk.ApplicationWindow):
         intro.pack_start(style(label("选择格式开始写作，草稿保存在这台电脑上。"), "pap-hero-copy"), False, False, 0)
         hero.pack_start(intro, True, True, 0)
         hero.pack_end(illustration("desk", 112), False, False, 16)
-        style(compact_button(hero, "打开文件…", lambda _: self.file_desk(prompt=True)), "pap-primary")
+        open_button = compact_button(hero, "打开文件…", lambda _: self.file_desk(prompt=True))
+        style(open_button, "pap-primary").set_valign(Gtk.Align.CENTER)
         body.pack_start(hero, False, False, 0)
 
         self.new_buttons = {}
