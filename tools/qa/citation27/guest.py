@@ -25,7 +25,7 @@ import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
 from proof import (EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
-                   approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home, word_format_button, reopen_work)
+                   approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home, word_format_button, writer_save_icon, reopen_work)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
 AUDIT = HOME/'.config/ming/sentinel.db'
@@ -646,7 +646,9 @@ def focused_frame(pair, expected, pointer=None):
         geometry = win.get_geometry()
         left, top = origin.x, origin.y
         width, height = geometry.width, geometry.height
-        if not (300 <= width <= 960 and 200 <= height <= 800 and 0 <= left <= 1280-width
+        ceiling = 1280 if expected in ('writer','writerformat') else 960
+        minimum = 180 if expected == 'writerformat' else 200
+        if not (300 <= width <= ceiling and minimum <= height <= 800 and 0 <= left <= 1280-width
                 and 0 <= top <= 800-height):
             mark(expected+'_geometry_retry')
             return None
@@ -910,37 +912,155 @@ def writer_input(pair):
     key(pair,'ctrl+Home')
     time.sleep(.45)
     writer_focused(pair)
-    key(pair,'ctrl+s')
+
+
+def native_save(pair, work, original):
+    def target(pointer=None):
+        writer_focused(pair)
+        title = x('getwindowname',pair[0])
+        check(('Cedar' in title and '副本' in title) or TITLE in title)
+        check(work.resolve() == work and work.parent.parent == PAPYRUS/'documents'
+              and work.name == 'Cedar · 副本.docx' and work.stat().st_nlink == 1
+              and work.stat().st_mode & 0o777 == 0o600 and original.stat().st_mode & 0o777 == 0o400
+              and len({p.stat().st_ino for p in (work,original,DEST)}) == 3
+              and all(digest(p.read_bytes()) == REPORT['document'] for p in (work,original,DEST)))
+        frame = focused_frame(pair, 'writer', pointer)
+        if not frame:
+            return
+        point = writer_save_icon(frame[1])
+        if not point or point != writer_save_icon(snapshot(pair)):
+            mark('writer_save_overlay')
+            return
+        mark('writer_save_icon')
+        mark('writer_save_dirty')
+        return frame[0],point
+
+    # Click the disk itself, never the adjacent split-button arrow.
+    initial = wait(target, 7)
+    _,point = initial
+    x('mousemove','--window',pair[0],*point)
+    time.sleep(.20)
+    check(wait(lambda:target(point), 4) == initial)
+    mark('writer_save_hover')
+    writer_focused(pair)
+    mark('writer_save_verified')
+    x('click','1')
+    mark('writer_save_pointer')
     mark('writer_save_requested')
 
 
-def keep_docx(pair, active_window):
+def translated_buttons():
+    # Read the bundled translation of the affirmative format-preserving
+    # command. The negative/default ODF action has a distinct resource ID.
+    import gettext
+    result = set()
+    for base in ('/usr/lib/libreoffice/share/resource','/usr/share/libreoffice/share/resource',
+                 '/usr/share/locale'):
+        for locale in ('zh-CN','zh_CN','zh-Hans'):
+            path = Path(base,locale,'LC_MESSAGES','sfx.mo')
+            if not path.is_file() or path.stat().st_uid != 0 or path.stat().st_mode & 0o022 or path.stat().st_size > 4*1024**2:
+                continue
+            with path.open('rb') as src:
+                catalog = gettext.GNUTranslations(src)
+            value = catalog.pgettext('STR_QUERY_ALIENFORMAT_YES','Use %FORMATNAME Format')
+            if value.count('%FORMATNAME') != 1 or len(value) > 90:
+                continue
+            if value != 'Use %FORMATNAME Format':
+                mark('writer_format_translation')
+            for name in ('Word 2007-365','Word 2010-365','Microsoft Word 2007-365',
+                         'Microsoft Word 2010-365','Office Open XML Text'):
+                result.add(value.replace('%FORMATNAME', name))
+    return result
+
+
+def keep_docx(pair, active_window, translated):
     if 'writer_format_accepted' in REPORT['events']:
         return
-    # LibreOffice can draw its confirmation inside the same top-level
-    # window. Accept only a visible, uniquely identified Word format button.
     if pid_of(active_window) != pair[1]:
         mark('writer_foreign_focus')
         return
+    modal = (active_window,pair[1])
     if active_window != pair[0]:
         mark('writer_other_modal')
+    # Look also for embedded dialogs, where the top-level XID does not
+    # change. Never send a default key or choose a similarly titled button.
     controls = []
     for item,label,role in items(pair[1]):
-        if role != Atspi.Role.PUSH_BUTTON or not word_format_button(label):
+        if role in (Atspi.Role.ALERT,Atspi.Role.DIALOG) and item.get_state_set().contains(Atspi.StateType.SHOWING):
+            mark('writer_modal_seen')
+        if role != Atspi.Role.PUSH_BUTTON:
             continue
+        if 'ODF' in label:
+            mark('writer_format_odf')
+        if not word_format_button(label,translated):
+            if 'Word' in label and ('格式' in label or 'Format' in label):
+                mark('writer_format_unrecognized')
+            continue
+        mark('writer_format_exact')
+        mark('writer_format_zh' if '格式' in label else 'writer_format_en')
         state = item.get_state_set()
-        if state.contains(Atspi.StateType.SHOWING) and state.contains(Atspi.StateType.SENSITIVE):
+        if state.contains(Atspi.StateType.SENSITIVE) or state.contains(Atspi.StateType.ENABLED):
             controls.append(item)
     if len(controls) != 1:
+        mark('writer_format_multiple' if controls else 'writer_format_no_text')
         return
     if active_window == pair[0]:
         mark('writer_same_window')
     mark('writer_format_dialog')
     mark('writer_format_control')
-    modal = (active_window,pair[1])
+    node = controls[0]
+    def position(pointer=None):
+        active(modal)
+        if not word_format_button(node.get_name(), translated):
+            return
+        frame = focused_frame(modal,'writerformat',pointer)
+        if not frame:
+            return
+        (left,top),image = frame
+        candidates = set()
+        for system,dx,dy,tag in ((Atspi.CoordType.SCREEN,left,top,'writer_format_screen'),
+                                 (Atspi.CoordType.WINDOW,0,0,'writer_format_window')):
+            try:
+                rect = node.get_component_iface().get_extents(system)
+                x0,y0 = rect.x-dx,rect.y-dy
+                width,height = rect.width,rect.height
+                if (80 <= width <= 460 and 18 <= height <= 85 and x0 >= 0 and y0 >= 0
+                        and x0+width <= image.width and y0+height <= image.height
+                        and painted(image.crop((x0+5,y0+4,x0+width-5,y0+height-4)))):
+                    mark(tag)
+                    candidates.add((x0+width//2,y0+height//2))
+            except GLib.Error:
+                pass
+        if len(candidates) != 1:
+            mark('writer_format_no_geometry')
+            return
+        return candidates.pop()
+
+    point = position()
+    if not point:
+        return
+    x('mousemove','--window',active_window,*point)
+    time.sleep(.24)
+    check(position(point) == point)
+    mark('writer_format_checked')
     active(modal)
-    press(modal, controls[0], 'format')
+    x('click','1')
     mark('writer_format_accepted')
+
+
+def pending_writer_frame(pair):
+    # The old XID may still show the underlying editor while a format
+    # alert is composited over it. Save only our focused Writer client.
+    window = x('getactivewindow')
+    if pid_of(window) != pair[1]:
+        return
+    frame = focused_frame((window,pair[1]),'writerformat')
+    if frame:
+        target = OUT/'writer.png'
+        frame[1].save(target)
+        REPORT['writer'] = digest(target.read_bytes())
+        mark('writer_format_modal_frame')
+        phase('edit')
 
 
 def edit(tea):
@@ -990,6 +1110,8 @@ def edit(tea):
           and original.stat().st_mode & 0o777 == 0o400 and work.stat().st_nlink == 1)
     mark('writer_ready')
     writer_input(pair)
+    translated = translated_buttons()
+    native_save(pair,work,original)
     time.sleep(.8)
     checked_at = 0
     def changed():
@@ -1012,13 +1134,16 @@ def edit(tea):
         # Inspect only our Writer UI while the working copy remains unsaved.
         if time.monotonic() > checked_at+1:
             checked_at = time.monotonic()
-            keep_docx(pair,current)
+            if current == pair[0]:
+                visible = focused_frame(pair,'writer')
+                if visible:
+                    mark('writer_save_pending' if writer_save_icon(visible[1]) else 'writer_save_clean')
+            keep_docx(pair,current,translated)
         return None
     try:
         raw = wait(changed, 24)
     except TimeoutError:
-        if x('getactivewindow') == pair[0]:
-            writer_snapshot(pair,'writer_edited_frame')
+        pending_writer_frame(pair)
         raise
     mark('writer_saved_copy')
     time.sleep(.55)

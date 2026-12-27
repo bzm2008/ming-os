@@ -90,6 +90,14 @@ EVENTS += tuple(op+'_'+event for op in ('create','write') for event in (
     'focused', 'focus_wait', 'unmapped', 'black', 'frame', 'window_coords', 'screen_coords',
     'buttons_missing', 'buttons_visible', 'labels_drawn', 'hover', 'obscured', 'stable',
     'geometry_retry', 'identity_retry', 'content_changed', 'window_replaced', 'closed'))
+EVENTS += ('writer_save_icon','writer_save_hover','writer_save_pointer','writer_save_verified',
+           'writer_save_dirty','writer_save_clean','writer_save_pending','writer_save_overlay',
+           'writer_format_translation','writer_format_zh','writer_format_en','writer_format_odf',
+           'writer_format_exact','writer_format_multiple','writer_format_unrecognized',
+           'writer_format_screen','writer_format_window','writer_format_checked','writer_format_modal_frame',
+           'writer_modal_seen','writer_format_no_text','writer_format_no_geometry')
+EVENTS += tuple(kind+'_'+key for kind in ('writer','writerformat') for key in
+                ('unmapped','focused','focus_wait','geometry_retry','hover','obscured','black','frame'))
 EVENTS += tuple(f'pin_mismatch_{i:02d}' for i in range(1,len(PINNED)+1))
 CONTROLS = ('extensions', 'toolbar', 'preview', 'transfer', 'save', 'create', 'write', 'editor', 'format')
 ACTIONS = ('hidden', 'offscreen', 'no_geometry', 'scroll', 'focus', 'unstable',
@@ -274,9 +282,41 @@ def reopen_work(raw,mark):
     mark('writer_styles')
 
 
-def word_format_button(caption):
-    text = re.sub(r'[ _~&\u200e\u200f\u2066-\u2069]', '', caption)
-    text = re.sub(r'[(（][A-Za-z][)）]$', '', text).replace('–','-').replace('—','-')
+def writer_save_icon(image):
+    # Identify the real, modified-document Save control. The D04 theme's
+    # floppy is a 20-pixel purple outline with a white top recess, a solid
+    # middle band, and a red changed-state badge on its lower right.
+    if image.width < 480 or image.height < 200:
+        return None
+    source = image.convert('RGB').crop((65,24,164,80))
+    def purple(x,y):
+        r,g,b = source.getpixel((x,y))
+        return r > g+35 and b > g+45 and abs(r-b) < 23
+    def red(x,y):
+        r,g,b = source.getpixel((x,y))
+        return r > g+65 and r > b+65 and r > 180
+    found = []
+    for y in range(34):
+        for x in range(77):
+            if not purple(x,y) or purple(x-1,y) or purple(x,y-1):
+                continue
+            if (all(purple(x+i,y) and purple(x+i,y+9) for i in range(20))
+                    and all(purple(x+1,y+j) and purple(x+18,y+j) for j in range(1,8))
+                    and not any(purple(x+i,y+4) for i in range(5,15))
+                    and sum(red(x+i,y+j) for j in range(13,22) for i in range(13,22)) >= 34):
+                found.append((65+x+9,24+y+9))
+    return found[0] if len(found) == 1 else None
+
+
+def format_caption(caption):
+    return re.sub(r'[(（][A-Za-z][)）]$', '',
+                  re.sub(r'[ _~&\u200e\u200f\u2066-\u2069]', '', caption)).replace('–','-').replace('—','-')
+
+
+def word_format_button(caption, translated=()):
+    text = format_caption(caption)
+    if text in {format_caption(t) for t in translated}:
+        return True
     return bool(re.fullmatch(r'(?:使用(?:Microsoft)?Word(?:2007|2010)-365格式|'
                              r'Use(?:Microsoft)?Word(?:2007|2010)-365Format)', text))
 
@@ -304,7 +344,8 @@ def validate(data, sha):
               and all(key in events for key in ('writer_focus','writer_title','writer_typed',
                   'writer_marker','writer_save_requested','writer_new_bytes','writer_content_valid',
                   'writer_reopened','writer_styles','writer_original_verified','writer_saved_stable',
-                  'writer_post_save_frame','writer_checked_disk'))
+                  'writer_post_save_frame','writer_checked_disk','writer_save_icon',
+                  'writer_save_hover','writer_save_verified','writer_save_pointer'))
               and not any(evt.startswith('pin_mismatch_') for evt in events)
               and all(op+'_'+tag in events for op in ('create','write') for tag in
                       ('identity','focused','frame','scope','deny','allow','verified','buttons_visible',

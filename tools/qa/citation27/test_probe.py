@@ -138,6 +138,23 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(proof.locate('write', modal, (440,550,72,34),True), (476,567))
         self.assertEqual(proof.locate('write', modal, (20,200,72,34),True), 'offscreen')
 
+    def test_save_control(self):
+        from PIL import Image, ImageDraw
+        image = Image.new('RGB',(1278,695),'white')
+        def glyph(x,y,dirty):
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((x,y,x+19,y+19),fill=(146,46,155))
+            draw.rectangle((x+4,y+1,x+15,y+6),fill='white')
+            if dirty:
+                draw.ellipse((x+13,y+13,x+21,y+21),fill=(225,60,60))
+        self.assertIsNone(proof.writer_save_icon(image))
+        glyph(97,37,False)
+        self.assertIsNone(proof.writer_save_icon(image))
+        glyph(97,37,True)
+        self.assertEqual(proof.writer_save_icon(image),(106,46))
+        glyph(130,37,True)
+        self.assertIsNone(proof.writer_save_icon(image))
+
     def test_permission_geometry(self):
         from PIL import Image, ImageDraw
         deny = (18,366,64,36)
@@ -197,6 +214,7 @@ class ProbeTest(unittest.TestCase):
                  'editor_pointer writer_home writer_identity writer_copy writer_saved '
                  'writer_focus writer_title writer_typed writer_marker writer_save_requested '
                  'writer_new_bytes writer_content_valid writer_reopened writer_styles '
+                 'writer_save_icon writer_save_hover writer_save_verified writer_save_pointer '
                  'writer_original_verified writer_saved_stable writer_post_save_frame writer_checked_disk').split()
         for op in ('create','write'):
             steps.extend(op+'_'+tag for tag in ('identity','focused','frame','scope','deny','allow',
@@ -210,7 +228,7 @@ class ProbeTest(unittest.TestCase):
         proof.validate({**report, 'events': missing}, sha)
         with self.assertRaises(RuntimeError):
             proof.validate({**report, 'events':[k for k in missing if k != 'tea_lock']}, sha)
-        for event in ('writer_marker','writer_new_bytes','writer_original_verified','writer_styles',
+        for event in ('writer_save_icon','writer_save_hover','writer_save_pointer','writer_marker','writer_new_bytes','writer_original_verified','writer_styles',
                       'create_hover','write_deny','write_stable','create_frame','write_window_coords',
                       'watch_ready','watch_exact','watch_home','watch_epoch','watch_pidfd',
                       'watch_continuity','tea_argv','tea_lock','tea_action_rechecked'):
