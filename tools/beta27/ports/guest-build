@@ -151,6 +151,13 @@ mksquashfs "$root" "$vm/desktop.squashfs" -comp gzip -noappend -no-progress -all
 unsquashfs -ls "$vm/desktop.squashfs" > "$live/contents"
 grep -qx 'squashfs-root/usr/bin/ming-wm' "$live/contents"
 grep -qx 'squashfs-root/usr/local/bin/ming-files' "$live/contents"
+# The preview boots its own read-only filesystem. Verify the shipped code,
+# not just the desktop sources visible to this runner before packaging.
+for part in dock.py dock_model.py tasks_model.py layout27.py taskbar27.py art27/app-world.svg; do
+    src="desktop/shell/ming_shell/$part"
+    unsquashfs -cat "$vm/desktop.squashfs" "usr/lib/ming-os/ming_shell/$part" | cmp "$src" -
+    sha256sum "$src"
+done >"$proof/guest-shell.sha256"
 if grep -Eq '^squashfs-root/(home/.+|root/\.(ssh|gnupg|codex|config|cache)(/|$)|etc/(ssh/ssh_host_.+_key|ssl/private/.+)|usr/lib/firmware/.+)|/\.Xauthority$' "$live/contents"; then
     echo 'Unexpected credentials, profile or firmware in the guest filesystem' >&2
     exit 1
