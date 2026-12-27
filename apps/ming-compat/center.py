@@ -176,8 +176,51 @@ def show(filename):
                         row(item["name"],"AppImage · 当前账户","管理",lambda value=item:self.manage(value))
                     else:
                         self.label("部分个人应用的记录不完整。请检查原始文件。","dim-label")
+                for item in results.get("flatpaks", []):
+                    row(item["name"],"Flatpak · "+item["version"],"管理",
+                        lambda value=item:self.flatpak_item(value))
+                if results.get("flatpak_error"):
+                    self.label("暂时无法读取此账户的 Flatpak 清单。","dim-label")
                 self.button("选择软件包…",self.choose,True)
-            self.work("正在核对个人应用…",lambda:pkg.read_object([pkg.APPIMAGE,"list"]),ready)
+            def inventory():
+                result=pkg.read_object([pkg.APPIMAGE,"list"])
+                try:
+                    from flatpak27 import list_apps
+                    result["flatpaks"] = list_apps()
+                except Exception:
+                    result["flatpak_error"] = True
+                return result
+            self.work("正在核对个人应用…",inventory,ready)
+
+        def flatpak_item(self, item):
+            from flatpak27 import launch_app, remove_app, inspect_update, update_app
+            def remove():
+                self.heading("移除这个应用？",item["name"]+" 将从当前账户卸载。保留个人数据。",
+                             "user-trash-symbolic")
+                self.button("移除应用",lambda:self.work("正在卸载…",lambda:remove_app(item),
+                                                     lambda _:self.library()),danger=True)
+                self.button("取消",lambda:self.flatpak_item(item)).grab_focus()
+
+            def review_update(plan):
+                self.heading("确认更新" if plan["available"] else "已是当前版本",
+                             plan["description"],"software-update-available-symbolic")
+                if plan["available"]:
+                    self.button("更新此应用",lambda:self.work("正在校验和更新…",
+                                             lambda:update_app(plan),self.flatpak_item),True)
+                self.button("返回",lambda:self.flatpak_item(item)).grab_focus()
+
+            self.heading(item["name"],"Flatpak · "+item["version"]+" · "+item["arch"],
+                         "application-x-executable-symbolic")
+            self.label(item["ref"],"dim-label",True)
+            self.label("已安装版本  "+item["commit"],"caption",True)
+            self.button("打开",lambda:self.work("正在打开…",lambda:launch_app(item),lambda _:self.close()),True)
+            if item["can_update"]:
+                self.button("检查更新",lambda:self.work("正在核对签名与权限…",
+                                                 lambda:inspect_update(item),review_update))
+            else:
+                self.label("没有已验证的更新来源。","dim-label")
+            self.button("卸载…",remove)
+            self.button("返回",self.library)
 
         def manage(self, item):
             def confirm():
@@ -236,10 +279,8 @@ def show(filename):
                 self.button("解出并查看安装包",extract,True)
             elif plan.route=="flatpak":
                 from flatpak27 import install_ref
-                def applied(_result):
-                    self.heading("已安装到当前账户",plan.name+" 已可在启动器查找。","emblem-ok-symbolic")
-                    self.button("完成",self.close,True)
-                self.button("确认安装",lambda:self.work("正在安装…",lambda:install_ref(plan),applied),True)
+                self.button("确认安装",lambda:self.work("正在安装…",
+                                                lambda:install_ref(plan),self.flatpak_item),True)
             elif plan.route in ("archive","store"):
                 def handle():
                     try:

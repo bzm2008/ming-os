@@ -23,6 +23,7 @@ out.mkdir(mode=0o700)
 report={"environment":"offline disposable Debian 13, x86-64, Xvfb", "passed":False,"checks":[]}
 
 def mark(key):
+    print("checked", key,flush=True)
     report["checks"].append(key)
     (out/"result.json").write_text(json.dumps(report))
 

@@ -32,8 +32,8 @@ RUN chmod 755 /usr/local/lib/ming-os/ming-compat/center.py && \
 USER packtester
 ENV HOME=/home/packtester LC_ALL=C.UTF-8 GTK_A11Y=none GSK_RENDERER=cairo GDK_BACKEND=x11
 IMAGE
-id=$(docker create --network=none --memory=2g --cpus=2 ming-compat-qa xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \
+id=$(docker create --init --network=none --memory=2g --cpus=2 ming-compat-qa timeout --kill-after=5s 130s xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' \
     dbus-run-session -- python3 -IB /opt/check.py)
 trap 'docker cp "$id:/home/packtester/evidence" "$RUNNER_TEMP/center27" || true;docker rm -f "$id" >/dev/null' EXIT
-timeout 160 docker start -a "$id"
+timeout --kill-after=10s 160 docker start -a "$id"
 test "$(docker inspect "$id" --format '{{.State.ExitCode}}')" = 0
