@@ -529,6 +529,27 @@ def ascii_norm(text):
     return re.sub('[^A-Z]', '', text.upper())
 
 
+def action_caption(rows,label):
+    # Captions are short, exact strings, unlike the descriptive hint that
+    # contains the same words. The two history actions occupy the lower
+    # action strip, with clear on the left and disable on the right.
+    def center(row):
+        return (row[1]+row[3])//2,(row[2]+row[4])//2
+    candidates = [row for row in rows if normalized(row[0]) == label and 420 < center(row)[0] < 860]
+    if label in ('清空历史','停用并清空'):
+        left = label == '清空历史'
+        candidates = [row for row in candidates if center(row)[1] > 400
+                      and ((center(row)[0] < 640) if left else (center(row)[0] > 640))]
+        partner_label = '停用并清空' if left else '清空历史'
+        partners = [row for row in rows if normalized(row[0]) == partner_label and center(row)[1] > 400]
+        aligned = [row for row in candidates if any(abs(center(row)[1]-center(partner)[1]) <= 18
+                   and ((center(row)[0] < center(partner)[0]) if left else (center(row)[0] > center(partner)[0]))
+                   for partner in partners)]
+        if aligned:
+            candidates = aligned
+    return candidates[0] if len(candidates) == 1 else None
+
+
 class Overlay:
     def __init__(self, editor):
         self.editor = editor
@@ -551,13 +572,13 @@ class Overlay:
         shells = {path.resolve() for path in SHELLS if path.is_file() and path.stat().st_uid == 0}
         check(any(Path(os.fsdecode(arg)).resolve() in shells for arg in argv if arg.startswith(b'/')))
 
-    def rows(self, language='chi_sim+eng'):
+    def rows(self, language='chi_sim+eng', scale=None, separate=False):
         im = image(self)
         w, h = im.size
         left = w//2-270
         path = OUT / 'ocr.png'
         crop = im.crop((left,0,left+540,h))
-        scale = 2 if language == 'eng' else 1
+        scale = scale or (2 if language == 'eng' else 1)
         if scale == 2:
             crop = crop.resize((1080,h*2))
         crop.save(path,format='PNG')
@@ -573,16 +594,42 @@ class Overlay:
             x,y,width,height = (int(cells[i])//scale for i in range(6,10))
             key = tuple(cells[1:5])
             groups.setdefault(key,[]).append((cells[-1],x+left,y,x+left+width,y+height))
+        lines = []
+        for words in groups.values():
+            if not separate:
+                lines.append(words)
+                continue
+            segment = []
+            for word in sorted(words,key=lambda item:item[1]):
+                if segment and word[1]-segment[-1][3] > 24:
+                    lines.append(segment)
+                    segment = []
+                segment.append(word)
+            if segment:
+                lines.append(segment)
         return [(' '.join(word[0] for word in words),
-                 min(word[1] for word in words), min(word[2] for word in words),
-                 max(word[3] for word in words), max(word[4] for word in words))
-                for words in groups.values()]
+                 min(word[1] for word in words),min(word[2] for word in words),
+                 max(word[3] for word in words),max(word[4] for word in words)) for words in lines]
 
     def read(self):
         return normalized(' '.join(row[0] for row in self.rows()))
 
     def contains(self, value):
         return value in self.read()
+
+    def contains_scaled(self,value):
+        # Small muted text in the empty panel may need a larger OCR raster.
+        return self.contains(value) or value in normalized(' '.join(row[0] for row in self.rows(scale=2)))
+
+    def empty(self,*markers):
+        # The actual empty-store hint is distinct from a filtered search
+        # with no matches. Do not infer emptiness from one absent marker.
+        return self.contains_scaled('暂无记录') and not self.markers(*markers)
+
+    def disabled(self):
+        # The consent screen has both an explanatory heading and a single
+        # explicit opt-in control.
+        return self.contains_scaled('只在本次登录中开启') and self.contains_scaled('开启历史')
 
     def markers(self,*markers):
         rows = self.rows('eng')
@@ -606,15 +653,19 @@ class Overlay:
     def marker_row(self,marker):
         return self.markers(marker).get(marker)
 
-    def button(self, label):
+    def button(self,label):
         def find():
-            found = [row for row in self.rows() if label in normalized(row[0])]
-            return found[0] if len(found) == 1 else None
-        text,x,y,right,bottom = wait(find, 10)
+            for scale in (1,2):
+                row = action_caption(self.rows(scale=scale,separate=True),label)
+                if row is not None:
+                    return row,scale
+            return None
+        (text,x,y,right,bottom),scale = wait(find,12)
         self.assert_focus()
         check(420 < (x+right)//2 < 860 and 0 < (y+bottom)//2 < 800)
-        xdo('mousemove', str((x+right)//2), str((y+bottom)//2), 'click','1')
+        xdo('mousemove',str((x+right)//2),str((y+bottom)//2),'click','1')
         time.sleep(.7)
+        return 'ocr_scaled' if scale == 2 else 'ocr_exact'
 
     def close(self):
         keys(self, 'Escape')
@@ -756,23 +807,54 @@ def clip(gtk, electron):
     electron.expect('CEDAR PATH')
     REPORT['clipboard_cross_app_paste'] = True
     proof(electron, 'paste')
-    phase('clipboard_clear')
+    existing = ('CEDAR PATH','FROST LAKE','MAPLE HILL')
+    phase('clipboard_clear_overlay')
     panel = Overlay(electron)
-    panel.button('清空历史')
-    wait(lambda: panel.contains('暂无记录') and not panel.marker_row('CEDAR PATH'))
+    phase('clipboard_clear_before')
+    wait(lambda: len(panel.markers(*existing)) == len(existing),15)
+    REPORT['clipboard_clear_before_visible'] = True
+    phase('clipboard_clear_button')
+    REPORT['clipboard_clear_button_method'] = panel.button('清空历史')
+    phase('clipboard_clear_readback')
+    wait(lambda: panel.empty(*existing),15)
     REPORT['clipboard_clear'] = True
-    phase('clipboard_disable')
-    panel.button('停用并清空')
-    wait(lambda: panel.contains('开启历史'))
+    proof(panel,'clear')
     panel.close()
+    phase('clipboard_clear_current_paste')
+    # Clearing history leaves the currently restored data available to paste.
+    electron.clear()
+    keys(electron,'ctrl+v')
+    electron.expect('CEDAR PATH')
+    REPORT['clipboard_clear_current_intact'] = True
+    phase('clipboard_disable_overlay')
+    panel = Overlay(electron)
+    wait(lambda: panel.empty(*existing),15)
+    phase('clipboard_disable_button')
+    REPORT['clipboard_disable_button_method'] = panel.button('停用并清空')
+    phase('clipboard_disable_readback')
+    wait(panel.disabled,15)
+    REPORT['clipboard_disable_ui'] = True
+    panel.close()
+    phase('clipboard_disabled_copy')
     gtk.activate()
     gtk.copy('AFTER BIRCH')
+    verify_copy(gtk,electron,'AFTER BIRCH')
+    REPORT['clipboard_disabled_transfer'] = True
+    phase('clipboard_disabled_overlay')
     panel = Overlay(gtk)
-    wait(lambda: panel.contains('开启历史'))
-    panel.button('开启历史')
-    wait(lambda: panel.contains('暂无记录') and not panel.marker_row('AFTER BIRCH'))
-    panel.button('停用并清空')
-    wait(lambda: panel.contains('开启历史'))
+    wait(panel.disabled,15)
+    check(not panel.marker_row('AFTER BIRCH'))
+    phase('clipboard_reenable_button')
+    REPORT['clipboard_reenable_button_method'] = panel.button('开启历史')
+    phase('clipboard_reenable_readback')
+    wait(lambda: panel.empty('AFTER BIRCH',*existing),15)
+    REPORT['clipboard_reenable_empty'] = True
+    phase('clipboard_final_disable_button')
+    REPORT['clipboard_final_disable_button_method'] = panel.button('停用并清空')
+    phase('clipboard_final_disable_readback')
+    wait(panel.disabled,15)
+    REPORT['clipboard_final_disabled'] = True
+    proof(panel,'disabled')
     panel.close()
     REPORT['clipboard_disabled_no_capture'] = True
     memory()
@@ -804,6 +886,26 @@ def main():
         REPORT['engine_before_context_exit'] = REPORT['engine_status_exit']
         REPORT['engine_before_context_bus'] = REPORT['engine_bus_owner']
         REPORT['engine_before_context_check'] = REPORT['engine_remote_check']
+        # Run and close Firefox first. If it fails, preserve its specific
+        # phase, stop only its disposable fixture and still exercise GTK,
+        # Electron and the clipboard. A browser failure still fails the suite.
+        browser_failure = None
+        try:
+            phase('browser_start')
+            browser = Editor('browser',sha)
+            wait(service_observation,30)
+            ime(browser)
+            REPORT['browser_completion'] = 'passed'
+        except Exception as error:
+            browser_failure = (REPORT['phase'],type(error).__name__)
+            REPORT['browser_completion'] = 'failed'
+            REPORT['browser_failure_phase'],REPORT['browser_failure_type'] = browser_failure
+            phase(REPORT['phase'])
+        finally:
+            for editor in EDITORS:
+                if editor.kind == 'browser' and editor.proc is not None:
+                    stop(editor.proc)
+        check(guard['session_ready']())
         phase('gtk_start')
         gtk = Editor('gtk',sha)
         phase('gtk_context')
@@ -820,16 +922,25 @@ def main():
         clip(gtk,electron)
         stop(electron.proc)
         stop(gtk.proc)
-        phase('browser_start')
-        browser = Editor('browser',sha)
-        ime(browser)
-        stop(browser.proc)
         REPORT['ordinary_after'] = bool(guard['session_ready']())
         check(REPORT['ordinary_after'])
-        REPORT['passed'] = True
-        phase('passed')
+        if browser_failure:
+            REPORT['exception_type'] = browser_failure[1]
+            phase(browser_failure[0])
+        else:
+            REPORT['passed'] = True
+            phase('passed')
     except Exception as error:
         REPORT['exception_type'] = type(error).__name__
+        if REPORT['phase'].startswith('clipboard_') and 'clipboard_failed_sha256' not in REPORT:
+            try:
+                ids = visible_ids('^'+CLIP_TITLE+'$')
+                if len(ids) == 1 and focused(ids[0]):
+                    overlay = object.__new__(Overlay)
+                    overlay.wid = ids[0]
+                    proof(overlay,'clipboard_failed')
+            except Exception:
+                pass
         for editor in EDITORS:
             editor.electron_diagnostic()
         service_observation()

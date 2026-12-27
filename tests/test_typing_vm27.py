@@ -1,5 +1,6 @@
 """Host-side validation, without opening a desktop or any device."""
 import json
+import runpy
 from pathlib import Path
 import sys
 import unittest
@@ -26,7 +27,8 @@ def result():
     return dict(schema=1,passed=True,source_commit=SHA,product=guest.DMI,phase='passed',
                 memory_kib=1960000,minimum_available_kib=190000,
                 electron_page_stage='state_ready',electron_page_failure='none',
-                electron_runtime_check='ready',electron_script_check='ready',
+                electron_runtime_check='ready',electron_script_check='ready',browser_completion='passed',
+                **{field:'ocr_exact' for field in probe.BUTTON_METHOD_FIELDS},
                 clipboard_first_formats=plain,clipboard_second_formats=plain,
                 clipboard_password_formats=plain,clipboard_marked_formats=marked,
                 **{flag:True for flag in probe.FLAGS},
@@ -55,6 +57,16 @@ class IdentityTests(unittest.TestCase):
         for index,value in ((2,'done'),(1,'typing-pass'),(-1,'done'),(4,'done')):
             self.assertFalse(probe.valid_event(index,value))
 
+    def test_clear_caption_is_not_the_help_text(self):
+        locate = runpy.run_path(str(VM.parents[1] / 'tools/qa/typing27/typing.py'))['action_caption']
+        help_text = ('固定项保留 1 小时。清空历史不影响当前剪贴板。',450,250,820,270)
+        clear = ('清 空 历 史',510,670,560,690)
+        disable = ('停用并清空',710,671,777,692)
+        self.assertEqual(locate([help_text,clear,disable],'清空历史'),clear)
+        self.assertEqual(locate([help_text,clear,disable],'停用并清空'),disable)
+        self.assertIsNone(locate([help_text],'清空历史'))
+        self.assertIsNone(locate([help_text,('清空历史',480,260,540,280)],'清空历史'))
+
     def test_readback_rejects_private_data_and_incomplete_success(self):
         data = result()
         self.assertEqual(probe.validated(data,SHA,2048),data)
@@ -66,7 +78,8 @@ class IdentityTests(unittest.TestCase):
                             ('phase','clipboard_capture'),('source_commit','c'*40),
                             ('engine_state','private'),('engine_status_exit',1),
                             ('electron_page_stage','private'),('electron_page_failure','page_load'),
-                            ('electron_runtime_check','missing'),('electron_script_check','missing')):
+                            ('electron_runtime_check','missing'),('electron_script_check','missing'),
+                            ('browser_completion','failed'),('clipboard_clear_button_method','unknown')):
             with self.assertRaises(RuntimeError):
                 probe.validated(dict(data,**{field:value}),SHA,2048)
         bad_formats = (

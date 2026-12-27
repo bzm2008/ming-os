@@ -71,6 +71,9 @@ jobs:
             ${{ runner.temp }}/typing-report/electron.png
             ${{ runner.temp }}/typing-report/browser.png
             ${{ runner.temp }}/typing-report/clipboard.png
+            ${{ runner.temp }}/typing-report/clear.png
+            ${{ runner.temp }}/typing-report/disabled.png
+            ${{ runner.temp }}/typing-report/clipboard-failure.png
             ${{ runner.temp }}/typing-report/paste.png
           retention-days: 7
           if-no-files-found: warn

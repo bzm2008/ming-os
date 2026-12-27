@@ -30,14 +30,27 @@ PROOFS = {'gtk.png':('gtk_sha256','MINGTYPINGGTK'),
           'electron.png':('electron_sha256','MINGTYPINGELECTRON'),
           'browser.png':('browser_sha256','MINGTYPINGFIREFOX'),
           'clipboard.png':('clipboard_sha256','CEDARPATH'),
-          'paste.png':('paste_sha256','CEDARPATH')}
+          'paste.png':('paste_sha256','CEDARPATH'),
+          'clear.png':('clear_sha256','SUPERV'),
+          'disabled.png':('disabled_sha256','SUPERV')}
+PROOF_FLAGS = {
+    'gtk.png':('gtk_pinyin','gtk_english','gtk_wubi'),
+    'electron.png':('electron_pinyin','electron_english','electron_wubi','electron_sandbox'),
+    'browser.png':('browser_pinyin','browser_english','browser_wubi'),
+    'clipboard.png':('clipboard_text_captured','clipboard_search','clipboard_pin'),
+    'paste.png':('clipboard_cross_app_paste',),
+    'clear.png':('clipboard_clear',),
+    'disabled.png':('clipboard_disable_ui','clipboard_reenable_empty','clipboard_final_disabled'),
+}
 FLAGS = ('offline','ordinary_before','ordinary_after','installed_engine','electron_sandbox',
          'engine_bus_owner','engine_remote_check','gtk_im_environment','x11_im_environment',
          *(app+'_'+method for app in ('gtk','electron','browser') for method in ('pinyin','wubi','english')),
          'clipboard_default_off','clipboard_consent','clipboard_first_transfer','clipboard_second_transfer',
          'clipboard_first_visible','clipboard_second_visible','clipboard_text_captured','clipboard_search',
          'clipboard_pin','clipboard_password_filtered','clipboard_sensitive_mime_filtered',
-         'clipboard_cross_app_paste','clipboard_clear','clipboard_disabled_no_capture')
+         'clipboard_cross_app_paste','clipboard_clear_before_visible','clipboard_clear','clipboard_clear_current_intact',
+         'clipboard_disable_ui','clipboard_disabled_transfer','clipboard_reenable_empty','clipboard_final_disabled',
+         'clipboard_disabled_no_capture')
 PHASES = ('services','engine_service','gtk_context','electron_preflight','electron_sandbox',
           *(app+'_'+method for app in ('gtk','electron','browser')
             for method in ('start','launch','window','focus','pinyin_activate','pinyin','pinyin_commit',
@@ -46,8 +59,17 @@ PHASES = ('services','engine_service','gtk_context','electron_preflight','electr
           'clipboard_copy_second','clipboard_copy_second_transfer','clipboard_capture_overlay','clipboard_capture','clipboard_plain_control',
           'clipboard_search','clipboard_pin',
           'clipboard_privacy','clipboard_password_transfer','clipboard_password_filter','clipboard_mime_transfer',
-          'clipboard_mime_filter','clipboard_paste','clipboard_clear','clipboard_disable','passed')
+          'clipboard_mime_filter','clipboard_paste','clipboard_clear','clipboard_disable',
+          'clipboard_clear_overlay','clipboard_clear_before','clipboard_clear_button','clipboard_clear_readback',
+          'clipboard_clear_current_paste','clipboard_disable_overlay','clipboard_disable_button','clipboard_disable_readback',
+          'clipboard_disabled_copy','clipboard_disabled_overlay','clipboard_reenable_button','clipboard_reenable_readback',
+          'clipboard_final_disable_button','clipboard_final_disable_readback','passed')
+BUTTON_METHOD_FIELDS = ('clipboard_clear_button_method','clipboard_disable_button_method',
+                        'clipboard_reenable_button_method','clipboard_final_disable_button_method')
 ENUMS = {
+    'browser_completion': ('passed','failed'),
+    'browser_failure_phase': tuple(phase for phase in PHASES if phase.startswith('browser_')),
+    **{field:('ocr_exact','ocr_scaled') for field in BUTTON_METHOD_FIELDS},
     'engine_state': ('no_context','closed','active','other','unavailable'),
     'engine_status_exit': ('zero','nonzero','unavailable'),
     'engine_before_context': ('no_context','closed','active','other','unavailable'),
@@ -181,7 +203,7 @@ def observe(vm):
 def validated(raw, sha, memory):
     diagnostics = ('engine_before_context_bus','engine_before_context_check','clipboard_control_transfer','clipboard_control_visible','clipboard_panel_empty')
     common = ('schema','passed','source_commit','product','phase','exception_type','memory_kib','minimum_available_kib',
-              'clipboard_control_error')
+              'clipboard_control_error','browser_failure_type')
     hashes = tuple(field for field,_marker in PROOFS.values())
     optional_hashes = ('clipboard_failed_sha256',)
     require(type(raw) is dict and set(raw) <= set(common + hashes + optional_hashes + FLAGS + diagnostics + FORMAT_FIELDS) | set(ENUMS)
@@ -225,10 +247,14 @@ def validated(raw, sha, memory):
         raw = dict(raw,exception_type=raw['exception_type'] if raw['exception_type'] in ERRORS else 'other')
     if 'clipboard_control_error' in raw:
         raw = dict(raw,clipboard_control_error=raw['clipboard_control_error'] if raw['clipboard_control_error'] in ERRORS else 'other')
+    if 'browser_failure_type' in raw:
+        raw = dict(raw,browser_failure_type=raw['browser_failure_type'] if raw['browser_failure_type'] in ERRORS else 'other')
     if raw['passed']:
         require(raw['phase'] == 'passed' and 'exception_type' not in raw
                 and all(raw.get(flag) is True for flag in FLAGS)
                 and all(field in raw for field in (*hashes,'memory_kib','minimum_available_kib'))
+                and raw.get('browser_completion') == 'passed' and 'browser_failure_type' not in raw
+                and 'browser_failure_phase' not in raw and all(field in raw for field in BUTTON_METHOD_FIELDS)
                 and raw.get('electron_page_stage') == 'state_ready'
                 and raw.get('electron_page_failure') == 'none'
                 and raw.get('electron_runtime_check') == raw.get('electron_script_check') == 'ready'
@@ -253,27 +279,35 @@ def inspect(vm):
         try:
             raw = validated(json.loads(read(g,path+'/report.json',16384)),build['source_commit'],vm.memory)
             state.update(valid=True,report=raw)
-            if status != 'typing-pass' or not raw['passed']:
-                if 'clipboard_failed_sha256' in raw:
-                    # Same bounded screenshot checks, but explicitly separate
-                    # failure diagnostics from verified synthetic pass proofs.
+            complete = status == 'typing-pass' and raw['passed']
+            images = {}
+            errors = {}
+            # Independent successful portions retain their own screenshot
+            # evidence even if a later portion failed. Nothing is graded as
+            # a complete acceptance until every proof and flag has passed.
+            with tempfile.TemporaryDirectory(dir=vm.work) as temp:
+                for name,(field,marker) in PROOFS.items():
+                    if field not in raw or not all(raw.get(flag) is True for flag in PROOF_FLAGS[name]):
+                        continue
                     try:
-                        with tempfile.TemporaryDirectory(dir=vm.work) as temp:
-                            image = screenshot(g,path+'/clipboard_failed.png',
-                                               raw['clipboard_failed_sha256'],'SUPERV',Path(temp))
-                        (vm.report_path.parent / 'clipboard.png').write_bytes(image)
+                        image = screenshot(g,path+'/'+name,raw[field],marker,Path(temp))
+                        (vm.report_path.parent / name).write_bytes(image)
+                        images[name] = hashlib.sha256(image).hexdigest()
+                    except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as error:
+                        errors[name] = type(error).__name__
+                if 'clipboard_failed_sha256' in raw:
+                    try:
+                        image = screenshot(g,path+'/clipboard_failed.png',
+                                           raw['clipboard_failed_sha256'],'SUPERV',Path(temp))
+                        (vm.report_path.parent / 'clipboard-failure.png').write_bytes(image)
                         state['diagnostic_image'] = dict(sha256=hashlib.sha256(image).hexdigest(),
                                                          purpose='failed clipboard observation')
                     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
                         state['diagnostic_image_error'] = type(error).__name__
-                return
-            with tempfile.TemporaryDirectory(dir=vm.work) as temp:
-                proofs = {name:screenshot(g,path+'/'+name,raw[field],marker,Path(temp))
-                          for name,(field,marker) in PROOFS.items()}
-            for name,proof in proofs.items():
-                (vm.report_path.parent / name).write_bytes(proof)
-            state['synthetic_images'] = {name:hashlib.sha256(proof).hexdigest() for name,proof in proofs.items()}
-            state['passed'] = True
+            state['passed'] = bool(complete and not errors and set(images) == set(PROOFS))
+            state['synthetic_images' if state['passed'] else 'partial_verified_images'] = images
+            if errors:
+                state['image_errors'] = errors
         except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as error:
             state['readback_error'] = type(error).__name__
     vm.report['passed'] = state['passed']

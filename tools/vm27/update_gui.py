@@ -106,8 +106,10 @@ def open_center(vm, point):
         require(1700 <= n <= 3500 and 75 <= primary[2]-primary[0] <= 100,
                 'missing update center header action')
         x, y = center(primary)
-        # Anchor the row relative to the window, which can open off-center.
-        row, n = color(im, (x-48, y+222, x+58, y+310), (232, 236, 235), tolerance=0)
+        # The two enrollment rows precede Applications in RC2. Search the
+        # isolated application row; never choose a similar pairing/website
+        # button in the system group. Still verify both label and version.
+        row, n = color(im, (x-48, y+345, x+58, y+424), (232, 236, 235), tolerance=0)
         require(1200 <= n <= 2300 and 49 <= row[2]-row[0] <= 63
                 and 33 <= row[3]-row[1] <= 45, 'missing single update action')
         _, cy = center(row)

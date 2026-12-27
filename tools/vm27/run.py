@@ -287,6 +287,36 @@ def signin(vm, secret, first):
     vm.capture('desktop' if first else 'desktop-again')
 
 
+def ready_after_close(vm, step):
+    """In TCG the window can outlive Alt+F4 by seconds. Never click a moving Dock."""
+    if getattr(vm, "compat_check", None) not in AMD_PROFILES:
+        return
+    import qinglan_pixels as pixels
+    from paint import change
+    from performance_beta2 import frame
+    plan = layout(vm)
+    def area(image):
+        return image.crop((248, 110, 965, 620)).convert("RGB").resize((182, 129))
+    with Image.open(vm.out/"desktop.png") as image:
+        baseline = area(image)
+    stamp = time.monotonic()
+    stable = None
+    while time.monotonic()-stamp < 42:
+        im = frame(vm)
+        delta = change(area(im),baseline)
+        if (delta < 2 and pixels.desktop_icons(im)
+                and pixels.dock_icons(im,plan.center(0),plan.center(8),plan.icon)):
+            if stable is None:
+                stable = time.monotonic()
+            elif time.monotonic()-stable > 1.2:
+                print("Restored desktop and pinned Dock after",step,round(time.monotonic()-stamp,2),flush=True)
+                return
+        else:
+            stable = None
+        time.sleep(.28)
+    raise RuntimeError("desktop or pinned Dock did not settle after "+step)
+
+
 def desktop_checks(vm, prefix=""):
     w,h=vm.size
     from paint import open_window
@@ -299,10 +329,12 @@ def desktop_checks(vm, prefix=""):
     time.sleep(.6)
     vm.key('alt+f4')
     time.sleep(.9)
+    ready_after_close(vm,'files')
     vm.click(75,262)
     vm.wait(prefix+'store','下载管理|软件源|装机必备|商店设置|本地安装',25,2)
     vm.key('alt+f4')
     time.sleep(.9)
+    ready_after_close(vm,'store')
     # Pinned application coordinates on the verified 1280x800 desktop.
     if (w,h) != (1280,800):
         raise RuntimeError('unexpected dock layout')
@@ -318,10 +350,12 @@ def desktop_checks(vm, prefix=""):
             vm.wait(prefix+app,pattern,32,2)
         vm.key('alt+f4')
         time.sleep(1.6)
+        ready_after_close(vm,app)
     vm.key('meta_l+spc')
     vm.wait(prefix+'search',r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档',22,1)
     vm.key('esc')
     time.sleep(1.2)
+    ready_after_close(vm,'search')
     if getattr(vm, 'extended', False):
         from app_checks import verify_apps
         verify_apps(vm)
@@ -329,6 +363,7 @@ def desktop_checks(vm, prefix=""):
     vm.wait(prefix+'tea','与铭荼的对话|从一句话开始|定一个小目标|MingTea|新建对话|新对话|登录铭荼|了解铭荼|交给铭荼|今天.*先做点什么',55,3)
     vm.key('alt+f4')
     time.sleep(2)
+    ready_after_close(vm,'tea')
     vm.click(*layout(vm).start)
     vm.wait(prefix+'menu','常用应用|最近使用|全部应用|电源',15,1)
     vm.key('esc')
