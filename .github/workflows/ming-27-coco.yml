@@ -1,0 +1,82 @@
+name: Ming 27 offline CoCo Music candidate
+on:
+  push:
+    branches: [codex/ming-os-27-dev]
+    paths: ['tools/vm27/coco-candidate']
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [smoke, short, hour]
+        default: short
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  offline:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        memory: [2048, 4096]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bind immutable image provenance and isolated run mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/report"
+          echo '{"stage":"image_verification","passed":false}' > "$RUNNER_TEMP/report/report.json"
+          read -r run sha digest bytes mode < tools/vm27/coco-candidate
+          [[ -z "$REQUESTED_MODE" ]] || mode="$REQUESTED_MODE"
+          [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$bytes" =~ ^[1-9][0-9]{8,9}$ && "$mode" =~ ^(smoke|short|hour)$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-dev" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
+            'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
+            .iso_sha256==$hash and .iso_size==$size and .source_commit==$sha and
+            .architecture=="amd64" and .profile=="vm-test" and .release_eligible==false' \
+            "$RUNNER_TEMP/media/build.json"
+          printf 'CANDIDATE_SHA=%s\nCOCO_MODE=%s\n' "$sha" "$mode" >> "$GITHUB_ENV"
+      - name: Fetch the fixed upstream package without an account
+        run: |
+          set -euo pipefail
+          echo '{"stage":"deb_verification","passed":false}' > "$RUNNER_TEMP/report/report.json"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-filesize 106603516 --max-time 150 --retry 2 \
+            https://github.com/markcxx/CoCoMusic/releases/download/v0.1.8/CoCo-Music-0.1.8-linux-amd64.deb -o coco.deb
+          test "$(stat -c %s coco.deb)" = 106603516
+          echo '8028cc4c80a2ffd8c16dce6b57c3f0e2332b92223106906fd097e24e71a857da  coco.deb' | sha256sum -c -
+          test "$(dpkg-deb -f coco.deb Architecture)" = amd64
+          test "$(dpkg-deb -f coco.deb Version)" = 0.1.8
+          test "$(dpkg-deb -f coco.deb Package)" = cocomusic
+      - name: Install through Ming Store in a new KVM guest with no NIC
+        run: |
+          set -euo pipefail
+          echo '{"stage":"runner_prerequisites","passed":false}' > "$RUNNER_TEMP/report/report.json"
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs \
+            python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          sudo env CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -B tools/vm27/coco_probe.py "$RUNNER_TEMP" "${{ matrix.memory }}" "$COCO_MODE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-coco-offline-${{ matrix.memory }}
+          path: ${{ runner.temp }}/report/report.json
+          if-no-files-found: warn
+          retention-days: 7

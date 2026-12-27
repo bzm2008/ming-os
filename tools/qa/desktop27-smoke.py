@@ -79,21 +79,37 @@ def main():
             raise RuntimeError(prop)
         tree = subprocess.check_output(['xwininfo', '-root', '-tree'], universal_newlines=True)
         (target / 'windows.txt').write_text(tree)
-        subprocess.run(['import', '-window', 'root', str(target / 'desktop.png')], check=True)
         # An X window tree can be perfect while a broken compositor displays
         # a solid root. Reject both empty captures and flat taskbar regions.
         def pixels(region):
             return subprocess.check_output([
                 'convert', str(target / 'desktop.png'), '-crop', region, '+repage',
                 '-depth', '8', 'rgb:-'])
-        background = pixels('600x420+280+135')
-        if len(set(background)) < 48:
-            raise RuntimeError('Desktop capture is a flat image')
-        for left, width in ((22, 179), (620, 200), (1131, 287)):
-            rgb = pixels(f'{width}x60+{left}+817')
-            bright = sum(min(r, g, b) > 160 for r, g, b in zip(*[iter(rgb)] * 3))
-            if bright < width * 10:
-                raise RuntimeError(f'Floating surface at {left} not painted')
+        # Exiting the fullscreen process is earlier than the composited
+        # taskbar's first new frame. Retain the original visual thresholds
+        # and bound the wait by elapsed time, not a fixed post-exit delay.
+        start = time.monotonic()
+        visible = 0
+        samples = []
+        while time.monotonic() - start < 6:
+            subprocess.run(['import', '-window', 'root', str(target / 'desktop.png')],
+                           check=True, timeout=5)
+            background = pixels('600x420+280+135')
+            present = len(set(background)) >= 48
+            counts = []
+            for left, width in ((22, 179), (620, 200), (1131, 287)):
+                rgb = pixels(f'{width}x60+{left}+817')
+                bright = sum(min(r, g, b) > 160 for r, g, b in zip(*[iter(rgb)] * 3))
+                counts.append(bright)
+                present = present and bright >= width * 10
+            samples.append({"ms": round(1000*(time.monotonic()-start)), "bright": counts})
+            visible = visible + 1 if present else 0
+            if visible == 2:
+                break
+            time.sleep(.10)
+        (target/'dock-after-welcome.json').write_text(json.dumps(samples))
+        if visible != 2:
+            raise RuntimeError('Desktop and all three taskbar sections did not settle')
         for title in ('Ming 桌面', 'Ming 开始', 'Ming dock', 'Ming 状态'):
             if title not in tree:
                 raise RuntimeError(f'expected Ming 27 surface missing: {title}: {tree}')
