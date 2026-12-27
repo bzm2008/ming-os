@@ -260,3 +260,15 @@ ming_wm_last_active_test = executable(
 )
 
 test('last-active', ming_wm_last_active_test, suite: 'wm', timeout: 60)
+
+# Only the non-installed Xvfb fixture links this test identity predicate.
+if xcb_res_dep.found() and host_machine.system() == 'linux'
+  executable(
+    'agent-focus-fixture', ming_wm_sources + files('agent-peer-fixture.c'),
+    include_directories: ming_wm_inc,
+    dependencies: ming_wm_deps,
+    c_args: wm_flags,
+    link_args: ['-Wl,--wrap=ming_verified_agent_pid'],
+    install: false,
+  )
+endif

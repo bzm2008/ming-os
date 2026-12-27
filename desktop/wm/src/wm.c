@@ -28,6 +28,7 @@
 
 #include "ming-wm.h"
 #include "jade.h"
+#include "agent-focus.h"
 /* M7：窗口循环（Alt+Tab）与工作区切换的纯逻辑。见 cycle.h 的契约引用。 */
 #include "cm_selection.h"
 #include "cycle.h"
@@ -65,6 +66,8 @@ typedef struct ming_client {
     bool above, below, hidden;
     bool modal, sticky, shaded, skip_taskbar, skip_pager, demands_attention, focused;
     jade_button hover, pressed;
+    bool agent_map_pending; /* only a client MapRequest arms this one-shot */
+    xcb_window_t agent_previous;
     /* 契约 §5.3 / PM 要求：reparent 之后到客户端第一次稳定 configure 之前，
      * 不要主动改客户端几何，否则 GTK 会与 WM 互相改尺寸形成震荡。 */
     bool geometry_settled;
@@ -1373,6 +1376,55 @@ static void place_initial_csd(ming_wm_t *wm, ming_client_t *cl)
     }
 }
 
+/* Position a verified prompt immediately above the currently managed
+ * foreground window, not above the entire root stack. Do it before mapping
+ * so a lock surface already covering that client stays on top. */
+static void agent_stack_before_map(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl->agent_map_pending) { return; }
+    ming_client_t *previous = find_client(wm, cl->agent_previous);
+    xcb_window_t top = cl->frame ? cl->frame : cl->win;
+    if (previous && previous != cl && client_visible_here(wm, previous)) {
+        uint32_t order[] = {previous->frame ? previous->frame : previous->win, XCB_STACK_MODE_ABOVE};
+        xcb_configure_window(wm->c, top, XCB_CONFIG_WINDOW_SIBLING | XCB_CONFIG_WINDOW_STACK_MODE, order);
+    } else {
+        /* The lock can own X input even when there is no managed client. */
+        xcb_get_input_focus_reply_t *focus = xcb_get_input_focus_reply(
+            wm->c, xcb_get_input_focus(wm->c), NULL);
+        if (focus && focus->focus > XCB_INPUT_FOCUS_POINTER_ROOT && focus->focus != cl->win &&
+            focus->focus != wm->root && !find_client(wm, focus->focus)) {
+            uint32_t order[] = {focus->focus, XCB_STACK_MODE_BELOW};
+            xcb_configure_window(wm->c, top, XCB_CONFIG_WINDOW_SIBLING | XCB_CONFIG_WINDOW_STACK_MODE, order);
+        }
+        free(focus);
+    }
+}
+
+static void agent_prepare_map(ming_wm_t *wm, ming_client_t *cl)
+{
+    cl->agent_map_pending = !cl->showing_desktop_exempt &&
+        ming_verified_agent_window(wm->c, &wm->atoms, cl->win);
+    cl->agent_previous = wm->active;
+}
+
+/* Never replay a stale focus request after unlock, workspace navigation or
+ * an intervening click. Let the normal ICCCM path deliver WM_TAKE_FOCUS. */
+static void agent_mapped(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl->agent_map_pending) { return; }
+    cl->agent_map_pending = false;
+    if (wm->keyboard_interaction_active || wm->showing_desktop ||
+        !client_visible_here(wm, cl) || cl->fullscreen ||
+        wm->active != cl->agent_previous ||
+        !ming_verified_agent_window(wm->c, &wm->atoms, cl->win) ||
+        !ming_agent_focus_safe(wm->c, wm->root, wm->active, cl->win)) {
+        return;
+    }
+    focus_window(wm, cl);
+    printf("[ming-wm] verified local authentication dialog requested focus\n");
+    fflush(stdout);
+}
+
 /* 契约 §5.3 顺序硬约束：写 _NET_FRAME_EXTENTS → Reparent → Map → 首个 ConfigureNotify。 */
 static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now, bool initial)
 {
@@ -1413,6 +1465,7 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now, boo
         grab_client_buttons(wm, cl);
         if (map_now) {
             if (initial) { place_initial_csd(wm, cl); }
+            agent_stack_before_map(wm, cl);
             xcb_map_window(wm->c, cl->win);
             cl->mapped = true;
             cl->mapped_at_ms = now_ms();
@@ -1477,6 +1530,7 @@ static void decorate_and_map(ming_wm_t *wm, ming_client_t *cl, bool map_now, boo
     grab_client_buttons(wm, cl);
     /* 3) 只在需要时 map；adoption 遇到的已最小化窗口保持 unmap */
     if (map_now) {
+        agent_stack_before_map(wm, cl);
         xcb_map_window(wm->c, cl->frame);
         xcb_map_window(wm->c, cl->win);
         cl->mapped = true;
@@ -1783,6 +1837,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
     wm->client_count++;
 
     publish_icon_state(wm, cl);
+    if (initial && map_now && !iconic) { agent_prepare_map(wm, cl); }
     decorate_and_map(wm, cl, map_now, initial);
     if (map_now) { titlebar_redraw(wm, cl); }
     /* 合成器：捕获 root 上的直接子窗口（SSD=frame / CSD=客户端）。 */
@@ -1801,7 +1856,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
     /* Keep an existing visible user's focus, but never let an unmapped
      * helper capture the first application launch or its shortcuts. */
     if (client_visible_here(wm, cl) && !cl->showing_desktop_exempt
-        && !client_visible_here(wm, find_client(wm, wm->active))) {
+        && !cl->agent_map_pending && !client_visible_here(wm, find_client(wm, wm->active))) {
         focus_window(wm, cl);
     }
     printf("[ming-wm] manage 0x%08x frame=0x%08x geom=%dx%d+%d+%d ping=%s\n",
@@ -3274,10 +3329,16 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
         if (!ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky)) {
             return;
         }
+        if (!cl->mapped && cl->win == ev->window && !(ev->response_type & 0x80u)) {
+            agent_prepare_map(wm, cl);
+            agent_stack_before_map(wm, cl);
+        }
         if (cl->hidden) {
             restore_client(wm, cl);
-            raise_window(wm, cl);
-            focus_window(wm, cl);
+            if (!cl->agent_map_pending) {
+                raise_window(wm, cl);
+                focus_window(wm, cl);
+            }
         } else {
             set_client_visible(wm, cl, true);
         }
@@ -3289,7 +3350,7 @@ static void handle_map_request(ming_wm_t *wm, xcb_map_request_event_t *ev)
         workarea_recollect(wm);
         return;
     }
-    manage_window(wm, ev->window, true, false, true);
+    manage_window(wm, ev->window, true, false, !(ev->response_type & 0x80u));
     /* DE-MING-2650 P0：manage 之后重算 workarea。新窗口自己可能是 dock
      * （DOCK 类型不走 manage，但 NORMAL 窗口也可能设 strut），更重要的是
      * "root 子树变了"这件事必须有统一的收口点，而不是散落在各事件分支。 */
@@ -5914,6 +5975,10 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     composite_update_window(wm.c,
                                             cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,
                                             &cl->client_geom, true, cl->fullscreen);
+                }
+                if (cl && cl->win == mn->window && !(mn->response_type & 0x80u) &&
+                    mn->event == (cl->frame ? cl->frame : wm.root)) {
+                    agent_mapped(&wm, cl);
                 }
             }
             break;

@@ -16,7 +16,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
             ca-certificates git build-essential meson ninja-build pkg-config libcmocka-dev \
-            libxcb1-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
+            libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
             libxcb-damage0-dev libxcb-xfixes0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
             libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev \
             libpango1.0-dev libgtk-4-dev libadwaita-1-dev python3-gi python3-gi-cairo \
@@ -32,7 +32,10 @@ jobs:
       - name: Check geometry and painted edges in a fresh profile
         run: |
           meson setup /tmp/wm-trial desktop --prefix=/usr --libdir=lib -Dtests=true
-          ninja -C /tmp/wm-trial wm/ming-wm
+          pkg-config --exists xcb-res
+          ninja -C /tmp/wm-trial wm/ming-wm wm/tests/agent-focus-fixture
+          readelf -d /tmp/wm-trial/wm/ming-wm | grep -F 'libxcb-res.so.0' >/dev/null
+          runuser -u mingci -- env HOME=/home/mingci python3 -B desktop/wm/tests/agent-focus27.py /tmp/wm-trial/wm/ming-wm
           runuser -u mingci -- env HOME=/home/mingci MING_UI_EVIDENCE_DIR=/home/mingci/evidence \
             python3 -B desktop/wm/tests/fullscreen27.py --wm /tmp/wm-trial/wm/ming-wm --firefox
       - name: Exercise the real window controls, focus and pointer themes on an isolated display

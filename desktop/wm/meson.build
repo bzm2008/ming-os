@@ -17,6 +17,11 @@
 # 刻意不引入 Xft/Pango：合成器是纯 xcb，Xft 会把 Xlib 拖进来（且不支持
 # 我们要的 glyphset 精细控制）。FreeType + fontconfig 是最小可行组合。
 xcb_dep = dependency('xcb', version: '>= 1.13')
+xcb_res_dep = dependency('xcb-res', version: '>= 1.13', required: false)
+wm_flags = []
+if xcb_res_dep.found()
+  wm_flags += ['-DMING_HAVE_XCB_RES=1']
+endif
 # RandR 1.5（P1-7 多显示器）：get_monitors 需要 1.5 请求，但客户端库 1.12+
 # 就带这些绑定。required: true —— 多显示器是契约 §8.3/§9 的硬要求，
 # 缺库时宁可构建失败，也不要静默退化成"整个 screen 一块屏"。
@@ -44,6 +49,8 @@ ming_wm_sources = files(
   'src/ping.c',
   'src/titlebar-text.c',
   'src/jade.c',
+  'src/agent-focus.c',
+  'src/agent-identity.c',
   'src/monitor.c',
   # DE-MING-2650 P0：拖动 / 点击命中 / 焦点 / 叠放序的纯逻辑（无 xcb 连接，
   # 与 wm.c 一起编进 ming-wm，同时被 tests/test-interact.c 单测）。
@@ -86,7 +93,7 @@ ming_wm_sources = files(
 )
 
 ming_wm_deps = [xcb_dep, xcb_randr_dep, freetype_dep, fontconfig_dep]
-foreach d : [xcb_render_dep, xcb_composite_dep, xcb_damage_dep]
+foreach d : [xcb_render_dep, xcb_composite_dep, xcb_damage_dep, xcb_res_dep]
   if d.found()
     ming_wm_deps += d
   endif
@@ -97,6 +104,7 @@ ming_wm = executable(
   ming_wm_sources,
   include_directories: ming_wm_inc,
   dependencies: ming_wm_deps,
+  c_args: wm_flags,
   install: true,
   install_dir: get_option('bindir'),
 )
@@ -109,6 +117,7 @@ if get_option('tests')
 endif
 
 summary({
+  'XRes agent focus': xcb_res_dep.found(),
   'ming-wm version': meson.project_version(),
   'sources built': 'M1: main/wm/composite/geometry/ewmh/input/ping/titlebar-text/monitor (9 files)',
   'titlebar text': 'freetype2 + fontconfig -> XRender glyphs',
