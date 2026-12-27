@@ -144,6 +144,8 @@ class Panel:
         self.staging=False
         self.download=False
         self.watcher=GLib.timeout_add_seconds(2,self.watch)
+        if paired():
+            self.later(.35,"initial")
 
     def watch(self):
         if self.closed:
@@ -207,6 +209,17 @@ class Panel:
             return
         if action=="stage":
             self.staging=True
+        if action=="initial":
+            def automatic():
+                import updates
+                prefs=updates.preferences()
+                if not prefs["auto_check"]:
+                    return {"status":"local"}
+                connection=updates.network()
+                if connection=="offline" or (connection=="metered" and not prefs["metered_ok"]):
+                    return {"status":"local"}
+                return request("check")
+            fn=automatic
         self.pending=True
         self.message=""
         self.generation+=1
@@ -255,6 +268,9 @@ class Panel:
             self.pair=result
             self.until=time.monotonic()+result["expiresIn"]
             self.open_site(result["verificationUrl"])
+        if state=="local":
+            self.reset()
+            return
         if state=="pending" and self.pair:
             self.later(self.pair["interval"],"poll")
         elif state=="linked":

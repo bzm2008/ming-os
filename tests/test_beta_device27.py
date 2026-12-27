@@ -145,3 +145,26 @@ def test_confirmation_is_repeated_after_local_authorization():
     replies=iter((dict(status="confirmed",checksum=SHA),dict(status="blocked")))
     with pytest.raises(client["Problem"]):
         client["stage"](offer,api=lambda *_:next(replies),spawn=Process)
+
+
+def test_beta_checks_the_embedded_release_flag_before_any_writable_slot(tmp_path):
+    import shutil
+    import subprocess
+    if not shutil.which("jq"):
+        pytest.skip("requires jq")
+    helper=(FOLDER/"ming-beta-stage").read_text()
+    assert '"--require-beta-release","--iso"' in helper
+    source=(ROOT/"assets/ming-ota-ab-stage.sh").read_text()
+    gate=source.index('if [[ "$REQUIRE_BETA_RELEASE" == true ]]')
+    assert source.index('mount -t squashfs -o loop,ro,nosuid,nodev,noexec') < gate < source.index("mount -o rw,")
+    expression=source.split("jq -e --arg version",1)[1].split("'",2)[1]
+    record={"source_commit":"a"*40,"version":RELEASE,"architecture":"amd64",
+            "build_id":manifest()["build_id"],"profile":"beta","release_eligible":True}
+    def accepts(changes):
+        obj=dict(record,**changes)
+        return subprocess.run(["jq","-e","--arg","version",RELEASE,"--arg","build",record["build_id"],expression],
+            input=json.dumps(obj).encode(),stdout=subprocess.DEVNULL,check=False).returncode==0
+    assert accepts({})
+    for changes in ({"release_eligible":False},{"profile":"vm-test"},{"version":CURRENT},
+                    {"source_commit":"unknown"},{"build_id":"other"},{"architecture":"arm64"}):
+        assert not accepts(changes)

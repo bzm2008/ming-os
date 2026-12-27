@@ -1,7 +1,6 @@
 #!/usr/bin/python3 -IB
 """One locally confirmed, signed A/B transaction. No access tokens, network or reboot."""
 import fcntl
-import json
 import os
 from pathlib import Path
 import pwd
@@ -73,12 +72,12 @@ def request(uid,folder,digest):
         # Nothing is staged until a post-polkit freshness check also succeeds.
         # This handshake cannot authorize elevation or substitute for a signature.
         print("RECHECK",flush=True)
-        require(select.select([sys.stdin],[],[],90)[0])
+        require(select.select([sys.stdin],[],[],150)[0])
         require(sys.stdin.buffer.readline(66)==(digest+"\n").encode("ascii"))
         require(policy.verify(raw,local_version())==doc)
         # Reuse the exact existing inactive-slot, OTA identity, personal-data
         # preflight and rollback guards. Do not replace a running system or restart.
-        result=subprocess.run(["/usr/local/sbin/ming-ota-ab-stage","--iso",image.name,
+        result=subprocess.run(["/usr/local/sbin/ming-ota-ab-stage","--require-beta-release","--iso",image.name,
             "--version",doc["version"],"--build-id",doc["build_id"],"--checksum",digest],
             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
         require(result.returncode==0)

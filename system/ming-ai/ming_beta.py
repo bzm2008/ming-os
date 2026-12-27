@@ -65,9 +65,7 @@ class BetaChannel:
         self.version=local_version
         self.lock=asyncio.Lock()
         self.pending=None
-        self.last=None
         self.denied=False
-        self.generation=0
         self.active=set()
 
     def folder(self, create=False):
@@ -79,12 +77,13 @@ class BetaChannel:
         try:
             item=self.folder()/"paired"
             file_stamp(item.lstat(),os.getuid())
-            return item.read_bytes()==b"1\n"
+            with os.fdopen(os.open(item,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+                file_stamp(os.fstat(stream.fileno()),os.getuid())
+                return stream.read(3)==b"1\n"
         except (OSError,Error):
             return False
 
     def purge(self, marker=False):
-        self.last=None
         try:
             folder=self.folder()
         except (FileNotFoundError,Error):
@@ -96,9 +95,7 @@ class BetaChannel:
                 path.unlink()
 
     def stop(self):
-        self.generation+=1
         self.pending=None
-        self.last=None
         for task in tuple(self.active):
             if task!=asyncio.current_task():
                 task.cancel()
@@ -113,7 +110,7 @@ class BetaChannel:
         fields={"Accept":"application/json","Accept-Encoding":"identity","Cache-Control":"no-store"}
         if headers:
             fields.update(headers)
-        if device:
+        if device is not None:
             fields["Authorization"]="Bearer "+credential(device)
         return self.broker.request_upstream(self.broker.client,method,path,headers=fields,
                             json=body,allow_redirects=False,
@@ -175,8 +172,8 @@ class BetaChannel:
                 cleared=True
         except Exception:
             pass
-        if remote and isinstance(grant,dict):
-            ok=await self.revoke(grant.get("token"))
+        if remote and isinstance(grant,dict) and grant.get("token"):
+            ok=await self.revoke(grant["token"])
             return cleared and ok
         return cleared and not remote
 
@@ -260,7 +257,9 @@ class BetaChannel:
         try:
             prior=file_stamp(expected.lstat(),os.getuid())
             require(prior[2]<=MAX_JSON,"storage")
-            same=parse(expected.read_bytes())==doc
+            with os.fdopen(os.open(expected,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+                require(file_stamp(os.fstat(stream.fileno()),os.getuid())==prior,"storage")
+                same=parse(stream.read(MAX_JSON+1))==doc
         except FileNotFoundError:
             same=False
         if not same:

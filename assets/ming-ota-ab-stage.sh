@@ -10,6 +10,7 @@ BUILD_ID=""
 CHECKSUM=""
 ISO_MOUNT=""
 CHECK_ROOT=""
+REQUIRE_BETA_RELEASE=false
 TRUSTED_STAGING_ROOT="${MING_OTA_AB_TRUSTED_STAGING_ROOT:-/var/lib/ming-update/ab-staging}"
 
 fail() { printf 'ming-ota-ab-stage: %s\n' "$*" >&2; exit 2; }
@@ -32,6 +33,7 @@ trap cleanup EXIT INT TERM
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --require-beta-release) REQUIRE_BETA_RELEASE=true; shift ;;
         --iso) [[ $# -ge 2 ]] || fail "--iso requires a path"; ISO="$2"; shift 2 ;;
         --version) [[ $# -ge 2 ]] || fail "--version requires a value"; VERSION="$2"; shift 2 ;;
         --build-id) [[ $# -ge 2 ]] || fail "--build-id requires a value"; BUILD_ID="$2"; shift 2 ;;
@@ -108,6 +110,19 @@ required=$((expanded_bytes + headroom))
 # fallback slot. Recheck on first boot after the active session has stopped.
 CHECK_ROOT="$(mktemp -d /run/ming-ota-check.XXXXXX)"
 mount -t squashfs -o loop,ro,nosuid,nodev,noexec "${squash}" "${CHECK_ROOT}"
+if [[ "$REQUIRE_BETA_RELEASE" == true ]]; then
+    # Only the separately authenticated beta route requires this additional
+    # embedded release receipt. A signed index cannot upgrade a lab build
+    # into a release or make it safe to overwrite the inactive slot.
+    receipt="$CHECK_ROOT/etc/ming-os-build.json"
+    [[ -f "$receipt" && ! -L "$receipt" && $(realpath "$receipt") == "$receipt" ]] ||
+        fail "缺少可验证的内测发行记录"
+    jq -e --arg version "$VERSION" --arg build "$BUILD_ID" '
+        .release_eligible==true and .profile!="vm-test" and (.profile|type=="string" and length>0)
+        and .architecture=="amd64" and .version==$version and .build_id==$build
+        and (.source_commit|type=="string" and test("^[a-f0-9]{40}$"))' "$receipt" >/dev/null ||
+        fail "此镜像没有获准进入内测通道，未写入备用系统槽"
+fi
 /usr/local/sbin/ming-slot-users --preflight-root "${CHECK_ROOT}" \
     --version "${VERSION}" --build-id "${BUILD_ID}" \
     || fail "无法确认账户和个人资料可安全升级及回滚，原系统未更改"

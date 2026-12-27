@@ -100,8 +100,9 @@ def provision(build):
         path.touch(mode=0o600, exist_ok=False)
         os.chown(path, 0, grp.getgrnam("shadow").gr_gid)
         path.chmod(0o640)
-    for path in ("/var/mail", "/var/log", "/var/lib/xkb", "/etc/default"):
-        Path(path).mkdir(mode=0o755, parents=True, exist_ok=True)
+    for path in ("/var/mail", "/var/log", "/var/lib", "/var/lib/xkb", "/etc/default"):
+        Path(path).mkdir(mode=0o755, exist_ok=True)
+        Path(path).chmod(0o755)
     command(["/usr/sbin/useradd", "-M", "-U", "-l", "-u", str(UID), "-s", "/bin/bash", USER])
     HOME.mkdir(mode=0o700)
     os.chown(HOME, UID, grp.getgrnam(USER).gr_gid)
@@ -115,12 +116,15 @@ def provision(build):
             command(["/usr/bin/chage", "-E", "1", USER])
         elif case == "locked":
             command(["/usr/bin/passwd", "-l", USER])
+            # Remove the previous expiry only AFTER the password is locked.
+            # A stale expiration must not mask a regression in the locked case.
+            command(["/usr/bin/chage", "-E", "-1", USER])
         env = dict(PATH=str(BASE)+":/usr/bin:/bin", HOME=str(HOME), USER=USER, LOGNAME=USER,
                    LANG="C.UTF-8", GDK_BACKEND="x11", GTK_A11Y="none", GSK_RENDERER="cairo",
                    XDG_RUNTIME_DIR=str(HOME), GSETTINGS_BACKEND="memory")
         args = ["/usr/bin/python3", "-IB", str(BASE/"authlab_session.py"), case]
         if case != "set":
-            args = [str(BASE/"xvfb-run"), "-n", "93", "-s", "-screen 0 1280x800x24 -nolisten tcp",
+            args = [str(BASE/"xvfb-run"), "-n", "93", "-s", "-screen 0 1280x800x24",
                     "/usr/bin/dbus-run-session", "--"] + args
         # Debian 13's Popen drops uid, gid and supplementary groups before exec.
         # Only one-way inputs. No result from this process can choose a command,

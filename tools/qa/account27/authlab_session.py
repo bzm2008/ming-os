@@ -46,7 +46,10 @@ def welcome():
 
     def act():
         try:
-            window, = [w for w in Gtk.Window.list_toplevels() if w.get_mapped()]
+            windows = [w for w in Gtk.Window.list_toplevels() if w.get_mapped()]
+            if not windows:
+                return True
+            window, = windows
             visible = [w for w in widgets(window) if w.get_mapped()]
             labels = [w.get_text() for w in visible if isinstance(w, Gtk.Label)]
             buttons = {w.get_label(): w for w in visible if isinstance(w, Gtk.Button) and w.is_sensitive()}
@@ -162,6 +165,11 @@ def exercise(case):
     require(secret == b"" if case in ("skip", "shade") else re.fullmatch(b"[a-z]{32}", secret))
     state({"skip": b"empty", "shade": b"empty", "set": b"empty", "unlock": b"password",
            "expired": b"password", "locked": b"locked"}[case])
+    if case in ("expired", "locked"):
+        aging = run(["/usr/bin/chage", "-l", HOME.name])
+        line, = [s for s in aging.splitlines() if s.startswith(b"Account expires")]
+        expiry = line.partition(b":")[2].strip()
+        require(b"1970" in expiry if case == "expired" else expiry == b"never")
     if case == "skip":
         welcome()
     elif case == "set":

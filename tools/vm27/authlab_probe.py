@@ -125,7 +125,7 @@ def prepare(vm):
             require(src.is_file() and not src.is_symlink() and 0 < src.stat().st_size < 12*1024**2,
                     "invalid lab tool")
             dest = str(guest.BASE/src.name)
-            g.write(dest, src.read_bytes())
+            g.upload(str(src), dest)
             g.chmod(0o755 if src.parent == Path("/usr/bin") else 0o644, dest)
         g.write(UNIT, unit(build["build_id"]))
         g.chmod(0o644, UNIT)
