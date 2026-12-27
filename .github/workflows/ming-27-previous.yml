@@ -1,9 +1,14 @@
-name: Ming 27 Beta 1 to Beta 2 offline upgrade
+name: Ming 27 offline upgrade and same-disk continuity
 on:
   push:
     branches: [codex/ming-os-27-dev]
     paths: ['tools/vm27/previous-candidate']
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: "Optional test media pin (run, commit, SHA256 separated by spaces)"
+        type: string
+        required: false
 permissions:
   contents: read
   actions: read
@@ -12,9 +17,13 @@ jobs:
     if: github.ref == 'refs/heads/codex/ming-os-27-dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [beta1, beta2]
     env:
-      # Immutable Beta 1 installation media from aa069a3:tools/vm27/player-candidate.
-      BASELINE: 51907614425 9c14c1adf7b6818c1db467151c36a6cadce91e33 48e140e77444ecc43c2b6cdeab9bff9cb017c3cd7aed6c51d2e30be557cdc913
+      BASELINE: ${{ matrix.baseline }}
+      REQUESTED_CANDIDATE: ${{ inputs.candidate }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +46,12 @@ jobs:
             jq -e --arg sha "$sha" --arg hash "$digest" \
               '.source_commit==$sha and .iso_sha256==$hash' "$RUNNER_TEMP/$1/build.json"
           }
-          fetch_iso beta1 "$BASELINE"
-          fetch_iso beta2 "$(head -n1 tools/vm27/previous-candidate)"
+          baseline_pin=$(PYTHONPATH=tools/vm27 python3 -B -c 'import os, continuity_checks as t; print(t.BASELINES[os.environ["BASELINE"]][1])')
+          candidate_pin=${REQUESTED_CANDIDATE:-$(head -n1 tools/vm27/previous-candidate)}
+          [[ "$candidate_pin" =~ ^[0-9]+\ [a-f0-9]{40}\ [a-f0-9]{64}$ ]]
+          fetch_iso baseline "$baseline_pin"
+          fetch_iso candidate "$candidate_pin"
+          echo "CANDIDATE=$candidate_pin" >> "$GITHUB_ENV"
       - name: Prepare the isolated UEFI guest runner
         run: |
           sudo apt-get -qq update
@@ -47,14 +60,14 @@ jobs:
           if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
             sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends linux-image-virtual
           fi
-      - name: Install Beta 1, stage Beta 2, reject a faulty boot and verify the clean upgrade
+      - name: Verify automatic failure recovery and an authenticated A-B-A-B on one shared home
         run: |
           sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct \
-            BASELINE="$BASELINE" /usr/bin/python3 -B tools/vm27/previous_transition.py "$RUNNER_TEMP"
+            BASELINE="$BASELINE" CANDIDATE="$CANDIDATE" /usr/bin/python3 -B tools/vm27/previous_transition.py "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ming27-previous
+          name: ming27-previous-${{ matrix.baseline }}
           path: ${{ runner.temp }}/previous/report.json
           if-no-files-found: error
           retention-days: 7

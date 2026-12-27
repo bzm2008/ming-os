@@ -1,4 +1,4 @@
-"""CI-only installation and offline upgrade of a real Beta 1 VM to Beta 2."""
+"""Offline, same-disk A → B → A → B with an independent health-failure overlay."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -13,12 +13,13 @@ import time
 from types import SimpleNamespace
 
 from PIL import Image
+from continuity_checks import BASELINES, compare_edits, session_evidence, verify_home
 import previous_guest as guest
 import run
 from update_gui import color
 
 
-# From 9c14c1adf7, installed verbatim by modules/06_ota_update.sh.
+# Both pinned baseline images ship these identical A/B engines verbatim.
 ENGINE = {
     "ming-ota-ab": "837e835210f8bce4793e2ea72df4ff4bceef5bada0f7fd4069cebc085641979a",
     "ming-ota-ab-stage": "f5b37bdd2c47c1b3de7d43f020bc8d81aadfbc32d927ed01c5e48266b25a5066",
@@ -29,7 +30,13 @@ TRANSACTION = "/.ming-ota/ab-transaction.json"
 ENTRY = "Ming OS 高级启动>Ming OS slot "
 
 
-def media(folder, pin, beta):
+def target_version():
+    version = (Path(__file__).resolve().parents[1] / "iso27/version").read_text().strip()
+    assert version in ("27.0.0-beta.3", "27.0.0-rc.1")
+    return version
+
+
+def media(folder, pin, version):
     number, commit, digest = pin.split()
     assert number.isdigit() and re.fullmatch("[a-f0-9]{40}", commit)
     assert re.fullmatch("[a-f0-9]{64}", digest)
@@ -38,11 +45,12 @@ def media(folder, pin, beta):
     os.environ["CANDIDATE_SHA"] = commit
     iso = run.verified_iso(folder)
     receipt = json.loads((folder / "build.json").read_text())
-    version = f"27.0.0-beta.{beta}"
+    channel = version.split("-")[1].replace(".", "")
     assert receipt["version"] == version and receipt["architecture"] == "amd64"
     assert iso.name == f"ming-os-{version}-amd64.iso" and receipt["iso_sha256"] == digest
-    assert re.fullmatch(f"2700-beta{beta}-{commit[:12]}-" + r"[0-9]{8}T[0-9]{6}Z", receipt["build_id"])
-    return iso, {key: receipt[key] for key in ("version", "source_commit", "build_id", "iso_sha256")}
+    assert re.fullmatch(f"2700-{channel}-{commit[:12]}-" + r"[0-9]{8}T[0-9]{6}Z", receipt["build_id"])
+    identity = {key: receipt[key] for key in ("version", "source_commit", "build_id", "iso_sha256")}
+    return iso, dict(identity, run=number)
 
 
 def check_disk(vm):
@@ -52,7 +60,7 @@ def check_disk(vm):
     assert work.resolve() == work and work.stat().st_uid == 0 and work.stat().st_mode & 0o777 == 0o700
     assert vm.proc is None or vm.proc.poll() == 0
     base = work / "disposable.qcow2"
-    assert vm.disk in (base, work / "failure.qcow2")
+    assert vm.disk in (base, work / "failure.qcow2", work / "incompatible.qcow2")
     for disk in {base, vm.disk}:
         assert disk.is_file() and not disk.is_symlink() and disk.stat().st_nlink == 1
         assert disk.stat().st_uid == os.geteuid() == 0
@@ -66,8 +74,12 @@ def check_disk(vm):
 class PreviousVM(run.VM):
     def boot(self, name, iso=None):
         check_disk(self)
-        assert name in ("live", "installed", "stage", "rejected", "recovered", "upgraded", "persisted")
-        assert (name in ("rejected", "recovered")) == (self.disk.name == "failure.qcow2")
+        phases = {
+            "disposable.qcow2": ("live", "installed", "stage", "upgraded", "returned", "persisted"),
+            "failure.qcow2": ("rejected", "recovered"),
+            "incompatible.qcow2": ("incompatible-rejected", "incompatible-recovered"),
+        }
+        assert name in phases[self.disk.name]
         assert (name == "live") == (iso is not None)
         super().boot(name, iso)
         state = json.loads((self.out / f"{name}-media.json").read_text())
@@ -180,7 +192,7 @@ def shutdown_beta1(vm):
         run.layout = geometry
 
 
-def install_beta1(vm, iso):
+def install_baseline(vm, iso, old):
     # Reuse the complete installer and its private random credential. Change
     # only the post-install continuation in this single-process test runner.
     def installed(machine, secret, cycles):
@@ -196,14 +208,20 @@ def install_beta1(vm, iso):
                 vm.key("ret")
         else:
             raise RuntimeError("live shutdown timeout")
-        vm.boot("installed")
-        login(vm, secret, first=True)
-        shutdown_beta1(vm)
+        with appliance(vm, old, readonly=False) as (g, layout, parts):
+            g.mount(parts["A"], "/")
+            assert not g.exists(guest.ROOT)
+            g.mkdir_mode(guest.ROOT, 0o700)
+            guest.install(g, old, "A")
+            vm.initial_layout = layout
+        vm.flags.extend(["-smbios", "type=1,manufacturer=QEMU,product=MingQAPrevious"])
         vm.test_secret = secret
+        desktop(vm, "installed", "A", old)
 
     continuation = run.cold_boot
     try:
         run.cold_boot = installed
+        os.environ["CANDIDATE_SHA"] = old["source_commit"]
         run.exercise(vm, iso, 1)
     finally:
         run.cold_boot = continuation
@@ -211,14 +229,14 @@ def install_beta1(vm, iso):
 
 def stage(vm, old, image, new):
     with appliance(vm, old, readonly=False) as (g, layout, parts):
+        assert layout == vm.initial_layout
         g.mount_ro(parts["B"], "/")
         assert not set(g.ls("/")) - {"lost+found"}
         g.umount_all()
         g.mount(parts["A"], "/")
         g.mount(parts["home"], "/home")
-        assert not g.exists(guest.ROOT) and not g.exists("/home" + TRANSACTION)
-        g.mkdir_mode(guest.ROOT, 0o700)
-        guest.install(g, old, new)
+        assert g.is_dir(guest.ROOT) and not g.exists("/home" + TRANSACTION)
+        guest.install(g, old, "A", new)
         assert not g.exists(guest.MEDIA)
         g.mkdir_p(guest.MEDIA)
         g.chmod(0o700, "/home/.ming-ota")
@@ -227,7 +245,6 @@ def stage(vm, old, image, new):
         g.upload(str(image), dest)
         g.chmod(0o600, dest)
         assert g.checksum("sha256", dest) == new["iso_sha256"]
-    vm.flags.extend(["-smbios", "type=1,manufacturer=QEMU,product=MingQAPrevious"])
     vm.boot("stage")
     wait_exit(vm, 810, "guest-shutdown")
     serial = (vm.work / "stage.serial").read_bytes()
@@ -235,12 +252,13 @@ def stage(vm, old, image, new):
     return layout
 
 
-def read_state(g, parts, new, phase):
+def read_state(g, parts, new, phase, *, incompatible=False):
     state, default, once = {
         "pending": ("pending", None, "B"),
         "rejected": ("rollback_required", "A", "A"),
         "recovered": ("rolled_back", "A", None),
-        "upgraded": ("confirmed", "B", None),
+        "upgraded": ("confirmed", "B", "A"),
+        "returned": ("confirmed", "B", None),
         "persisted": ("confirmed", "B", None),
     }[phase]
     g.mount_ro(parts["home"], "/")
@@ -252,8 +270,12 @@ def read_state(g, parts, new, phase):
     if default:
         assert tx["boot_target"] == default
     if phase in ("rejected", "recovered"):
-        assert tx["failure_reason"] == "Ming OS A/B health check failed"
-    assert g.read_file("/mingtester/previous.txt") == guest.DOC
+        if incompatible:
+            assert tx["failure_reason"].startswith("无法确认本地用户迁移，返回原系统")
+            assert "应用资料格式" in tx["failure_reason"]
+        else:
+            assert tx["failure_reason"] == "Ming OS A/B health check failed"
+    home = verify_home(g, phase in ("upgraded", "returned", "persisted"))
     g.umount_all()
     g.mount_ro(parts["boot"], "/")
     env = g.read_file("/grub/grubenv").decode().splitlines()
@@ -269,35 +291,85 @@ def read_state(g, parts, new, phase):
     else:
         assert upcoming in ([], [""])
     return {"transaction": state, "saved": default, "next": once,
-            "document_sha256": hashlib.sha256(guest.DOC).hexdigest()}
+            "home": home}
 
 
-def desktop(vm, phase, slot):
-    vm.boot(phase)
-    login(vm, vm.test_secret)
+def desktop(vm, phase, slot, old, *, prefix=""):
+    vm.boot(prefix + phase)
+    serial = vm.work / (prefix + phase + ".serial")
+    action = "seed" if phase == "installed" else phase
+    # Arm the kernel watch before sending login input, even on the clean
+    # install. The latter is the positive control for short-lived launches.
+    for _ in range(120):
+        vm.alive()
+        if b"PREVIOUS_WATCH_READY" in serial.read_bytes():
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("OOBE observation not armed before login: " + phase)
+    login(vm, vm.test_secret, first=phase == "installed")
     for _ in range(65):
         vm.alive()
-        data = (vm.work / (phase + ".serial")).read_bytes()
-        if ("PREVIOUS_DESKTOP_" + slot).encode() in data:
-            assert ("PREVIOUS_BOOT_" + slot).encode() in data
+        data = serial.read_bytes()
+        if phase != "installed" and b"PREVIOUS_OOBE_OPEN" in data:
+            raise RuntimeError("OOBE launched again: " + phase)
+        if f"PREVIOUS_DESKTOP_{slot}_{action}".encode() in data:
             break
         time.sleep(2)
     else:
-        raise RuntimeError("missing desktop and transaction evidence")
-    if slot == "A":
+        failed = "app readback" if b"PREVIOUS_APP_CHECK_" in data else "desktop or transaction"
+        raise RuntimeError(f"missing {failed} evidence: {phase}")
+    if slot == "A" and old["version"] == "27.0.0-beta.1":
         shutdown_beta1(vm)
     else:
         run.normal_power(vm, "reboot" if phase == "upgraded" else "shutdown")
+    session_evidence(serial.read_bytes(), phase, slot)
+
+
+def account_digests(g):
+    # Compare only inside this process. Never log or export database digests.
+    return {name: g.checksum("sha256", "/etc/" + name)
+            for name in ("passwd", "group", "shadow", "gshadow", "subuid", "subgid")
+            if g.exists("/etc/" + name)}
 
 
 def rehearse(vm, old, image, new, record):
-    layout = stage(vm, old, image, new)
+    with appliance(vm, old) as (g, layout, parts):
+        assert layout == vm.initial_layout
+        g.mount_ro(parts["home"], "/")
+        assert not g.exists(TRANSACTION)
+        before = verify_home(g, False)
+        record("installed", dict(slot="A", oobe_observed=True, home=before,
+                                 shared_volume_sha256=hashlib.sha256(layout["home"]["uuid"].encode()).hexdigest()))
+    staged_layout = stage(vm, old, image, new)
+    assert staged_layout == layout
 
-    def inspect(phase):
+    def inspect(phase, *, prefix="", accounts=None):
         with appliance(vm, old) as (g, actual, parts):
             assert actual == layout
-            result = read_state(g, parts, new, phase)
-            record(phase, result)
+            result = read_state(g, parts, new, phase, incompatible=bool(prefix))
+            if phase == "rejected":
+                g.mount_ro(parts["B"], "/")
+                marker = "/etc/ming-update/account-migration.json"
+                if prefix:
+                    assert not g.exists(marker) and account_digests(g) == accounts
+                    data = (vm.work / (prefix + phase + ".serial")).read_bytes()
+                    assert b"PREVIOUS_INCOMPATIBLE_BEFORE_LOGIN" in data
+                    assert b"PREVIOUS_DESKTOP_" not in data
+                    result.update(accounts_unchanged=True, migration_receipt=False,
+                                  incompatible_before_login=True)
+                else:
+                    assert json.loads(g.read_file(marker))["build_id"] == new["build_id"]
+                    result.update(migration_receipt=True)
+                g.umount_all()
+            if phase in ("pending", "rejected", "recovered"):
+                assert result["home"] == before
+            if phase in ("upgraded", "returned", "persisted"):
+                compare_edits(before, result["home"])
+            if phase in ("recovered", "upgraded", "returned", "persisted"):
+                result.update(slot=("A" if phase in ("recovered", "returned") else "B"),
+                              authenticated=True, oobe_opened=False, journal_read=True)
+            record(prefix + phase, result)
             return result
 
     inspect("pending")
@@ -310,40 +382,60 @@ def rehearse(vm, old, image, new, record):
             if slot == "B":
                 assert not g.exists(guest.ROOT) and not g.exists("/etc/ming-update/account-migration.json")
                 g.mkdir_mode(guest.ROOT, 0o700)
-            guest.install(g, receipt)
+                guest.install(g, receipt, slot)
             g.umount_all()
 
     base = vm.disk
     backup = vm.work / "clean.nvram"
     shutil.copyfile(vm.work / "nvram.fd", backup)
-    vm.disk = vm.work / "failure.qcow2"
-    assert not vm.disk.exists()
-    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
-                    "-b", base, vm.disk], check=True)
-    with appliance(vm, old, readonly=False) as (g, actual, parts):
-        assert actual == layout and vm.disk == vm.work / "failure.qcow2"
-        g.mount(parts["B"], "/")
-        verify_root(g, new, "B")
-        # This single fault preserves the build receipt and lets normal
-        # account migration complete before the real health timer rejects B.
-        g.write("/etc/ming-version", b"rehearsal-fault\n")
-    vm.boot("rejected")
-    wait_exit(vm, 210, "guest-reset")
-    inspect("rejected")
-    desktop(vm, "recovered", "A")
-    inspect("recovered")
+    for fault in ("failure", "incompatible"):
+        prefix = "incompatible-" if fault == "incompatible" else ""
+        vm.disk = vm.work / (fault + ".qcow2")
+        assert not vm.disk.exists()
+        subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2",
+                        "-b", base, vm.disk], check=True, timeout=30)
+        with appliance(vm, old, readonly=False) as (g, actual, parts):
+            assert actual == layout and vm.disk != base
+            g.mount(parts["B"], "/")
+            verify_root(g, new, "B")
+            accounts = account_digests(g)
+            if fault == "failure":
+                # Real migration completes. The shipped timer then rejects B.
+                g.write("/etc/ming-version", b"rehearsal-fault\n")
+            else:
+                # Older stage engines cannot preflight new formats. Simulate
+                # incompatible *target* notes, never damage shared user data.
+                path = "/etc/ming-update/state-compat.json"
+                assert g.realpath(path) == path and g.is_file(path)
+                formats = json.loads(g.read_file(path))
+                assert formats["formats"]["notes"] == "journal-entries-v1"
+                formats["formats"]["notes"] = "journal-entries-v2"
+                g.write(path, json.dumps(formats).encode())
+        vm.boot(prefix + "rejected")
+        wait_exit(vm, 210, "guest-reset")
+        inspect("rejected", prefix=prefix, accounts=accounts)
+        desktop(vm, "recovered", "A", old, prefix=prefix)
+        inspect("recovered", prefix=prefix)
 
-    vm.disk = base
-    shutil.copyfile(backup, vm.work / "nvram.fd")
+        vm.disk = base
+        shutil.copyfile(backup, vm.work / "nvram.fd")
     with appliance(vm, old) as (g, actual, parts):
         assert actual == layout
-        read_state(g, parts, new, "pending")
+        assert read_state(g, parts, new, "pending")["home"] == before
         g.mount_ro(parts["B"], "/")
         verify_root(g, new, "B")
-    desktop(vm, "upgraded", "B")
-    result = inspect("upgraded")
-    desktop(vm, "persisted", "B")
-    assert inspect("persisted") == result
+    # From here on there is no overlay, restoration, guestfs write, or
+    # redelivery of fixture files. The one-shot entry is set in B by GRUB.
+    for phase, slot in (("upgraded", "B"), ("returned", "A"), ("persisted", "B")):
+        assert vm.disk == base
+        desktop(vm, phase, slot, old)
+        result = inspect(phase)
+        if phase == "upgraded":
+            edited = result["home"]
+        else:
+            assert result["home"] == edited
+    record("continuity", dict(sequence="A-B-A-B", confirmed_return="test-requested grub-reboot A",
+                              reentry="saved B", automatic_failure_rollback=["health", "incompatible-format"]))
 
 
 def main():
@@ -355,22 +447,32 @@ def main():
     out.mkdir()
     report = {}
 
+    started = time.monotonic()
+
     def record(phase, result):
         report[phase] = result
+        report.setdefault("resources", {})[phase] = {
+            "elapsed_seconds": round(time.monotonic() - started, 1),
+            "runner_free_mib": shutil.disk_usage("/tmp").free // 1024**2,
+        }
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         print("Verified", phase, flush=True)
 
-    old_iso, old = media(folder / "beta1", os.environ["BASELINE"], 1)
-    pin = Path(__file__).with_name("previous-candidate").read_text().splitlines()[0]
-    new_iso, new = media(folder / "beta2", pin, 2)
-    record("media", {"beta1": old, "beta2": new})
+    baseline = os.environ["BASELINE"]
+    old_version, old_pin = BASELINES[baseline]
+    old_iso, old = media(folder / "baseline", old_pin, old_version)
+    new_iso, new = media(folder / "candidate", os.environ["CANDIDATE"], target_version())
+    record("media", {baseline: old, "candidate": new})
+    # Lower bound: two compressed images are already on the runner. Each
+    # expanded slot and the in-guest copy of the candidate require more space.
+    if shutil.disk_usage("/tmp").free < old_iso.stat().st_size + 2 * new_iso.stat().st_size:
+        raise RuntimeError("insufficient runner space even before slot expansion")
     with tempfile.TemporaryDirectory(prefix="ming-previous-", dir="/tmp") as tmp:
         work = Path(tmp)
         os.environ["HOME"] = str(work)
         vm = PreviousVM(work, work, "uefi")
         try:
-            install_beta1(vm, old_iso)
-            record("installed", {"beta1_desktop": True})
+            install_baseline(vm, old_iso, old)
             rehearse(vm, old, new_iso, new, record)
         finally:
             vm.stop()
