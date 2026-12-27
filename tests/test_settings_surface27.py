@@ -159,6 +159,7 @@ def test_settings_search_visibility_and_dark_large_text(tmp_path, monkeypatch):
         # list before measuring it. A hidden page retains its old allocation.
         compact = window.split.get_collapsed()
         if compact:
+            saved_history = list(window.page_history)
             assert window.split.get_show_content() and window.content_stack.get_mapped()
             window.split.set_show_content(False)
             pump()
@@ -170,9 +171,11 @@ def test_settings_search_visibility_and_dark_large_text(tmp_path, monkeypatch):
         page_size = window.nav_scroll.get_vadjustment().get_page_size()
         assert y >= 4 and bottom <= page_size - 4, (title, y, bottom, page_size)
         if compact:
-            window.split.set_show_content(True)
+            window.nav_list.emit("row-activated", row)
             pump()
+            assert window.split.get_show_content() and window.page_history == saved_history
             assert window.content_stack.get_visible_child_name() == title and page.get_mapped()
+            assert window.content_stack.get_visible_child() is page
 
     window = m.MingSettings(app)
     previous = window.style_manager.get_color_scheme()

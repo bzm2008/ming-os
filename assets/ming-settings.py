@@ -119,12 +119,19 @@ PRESENTATION = {
 SPACE = dict(tight=4, item=8, line=12, section=16, block=24, page=32)
 
 
-def settings_measures(width, scale, label_width):
-    """Budget both panes from the current window and local text metrics."""
+def settings_thresholds(scale, label_width):
+    """Minimum space for navigation + detail, then for a full history header."""
     scale = min(2.0, max(1.0, scale))
     sidebar = max(221, min(320, label_width + 2 * SPACE["block"] + 32))
-    narrow = width < sidebar + 524 + round(192 * (scale - 1))
-    compact = narrow or width < sidebar + 679
+    single = sidebar + 524 + round(192 * (scale - 1))
+    return sidebar, single, max(single, sidebar + 679)
+
+
+def settings_measures(width, scale, label_width):
+    """Budget both panes from the current window and local text metrics."""
+    sidebar, single, full = settings_thresholds(scale, label_width)
+    narrow = width < single
+    compact = width < full
     # Keep the selection and content in the same NavigationSplitView.
     available = width if narrow else width - sidebar
     search = min(320, max(100, available - (196 if compact else 368)))
@@ -1087,7 +1094,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.set_icon_name("ming-settings")
         self._scale_factor_ui = 1.0
         self._sidebar_label_width = 0
-        self._responsive_width = None
+        self._restore_focus = None
+        self._width_listener = None
+        self._active_title = None
         self._breakpoints = []
         self.add_css_class("ming-settings-window")
         if os.environ.get("MING_LOW_RESOURCE") == "1":
@@ -1138,9 +1147,10 @@ class MingSettings(Adw.ApplicationWindow):
         self.split.set_max_sidebar_width(221)
         self.split.set_hexpand(True)
         self.split.set_vexpand(True)
-        self.split.set_collapsed(window_width < 760)
         self.set_content(self.split)
-        self.connect("notify::width", self.on_window_width_changed)
+        self.split.connect("notify::show-content", self._pane_changed)
+        self.connect("realize", self._track_allocation)
+        self.connect("unrealize", self._stop_tracking)
 
         # 左侧：分类列表
         sidebar_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -1162,17 +1172,19 @@ class MingSettings(Adw.ApplicationWindow):
         self.nav_list = Gtk.ListBox()
         self.nav_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.nav_list.add_css_class("navigation-sidebar")
-        self.nav_list.connect("row-selected", self.on_nav_selected)
+        # GtkListBox may move selection while GTK reparents the panes. A cursor
+        # change is not a request to build a page or modify navigation history.
+        self.nav_list.set_activate_on_single_click(True)
+        self.nav_list.connect("row-activated", self.on_nav_selected)
         self.nav_list.set_size_request(190, -1)
         self.nav_list.set_vexpand(True)
         self.nav_scroll = nav_scroll = Gtk.ScrolledWindow(vexpand=True)
         nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         nav_scroll.set_child(self.nav_list)
         self._nav_reveal = None
-        nav_scroll.connect("map", self._queue_nav_reveal)
+        nav_scroll.connect("map", self._restore_selection)
         nav_scroll.get_vadjustment().connect("changed", self._queue_nav_reveal)
         sidebar_box.append(nav_scroll)
-        self.nav_list.connect("row-activated", lambda *_: self.split.set_show_content(True))
 
         sidebar_page = Adw.NavigationPage(title="Ming 设置", child=sidebar_box)
         self.split.set_sidebar(sidebar_page)
@@ -1204,6 +1216,9 @@ class MingSettings(Adw.ApplicationWindow):
             self.history_buttons.append(action)
         self.search = Gtk.SearchEntry(placeholder_text="搜索设置", valign=Gtk.Align.CENTER)
         self.search.add_css_class("ming-settings-search")
+        self.search.set_width_chars(1)
+        self.search.set_max_width_chars(28)
+        self.search.set_size_request(320, -1)
         self.search.connect("search-changed", self.filter_categories)
         self.search.connect("activate", self.open_search_result)
         c_header.pack_start(self.search)
@@ -1262,8 +1277,6 @@ class MingSettings(Adw.ApplicationWindow):
             self.nav_list.append(row)
             self.nav_rows[title] = row
             self.page_builders[title] = builder
-            placeholder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            self.content_stack.add_named(placeholder, title)
 
         self._type_settings = self._type_listener = None
         if self.native_shell:
@@ -1281,19 +1294,20 @@ class MingSettings(Adw.ApplicationWindow):
             (index for index, (_icon, title, _builder) in enumerate(self.pages) if title == initial_title),
             0,
         )
-        self.nav_list.select_row(self.nav_list.get_row_at_index(initial_index))
-        if initial_title in self.nav_rows:
-            self.split.set_show_content(True)
-        if hasattr(Adw, "Breakpoint") and hasattr(self, "add_breakpoint"):
-            # Update only on boundary crossings. No idle animation/tick loop.
-            for _ in range(3):
-                bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1px"))
-                for signal in ("apply", "unapply"):
-                    bp.connect(signal, self._cross_breakpoint)
-                self.add_breakpoint(bp)
-                self._breakpoints.append(bp)
+        self.navigate_to_page(self.pages[initial_index][1])
+        # The last matching breakpoint wins. Both narrow tiers must release
+        # header space BEFORE Adw measures the split view for this allocation.
+        for single in (False, True):
+            bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1px"))
+            bp.add_setter(self.search, "width-request", 120 if single else 180)
+            bp.add_setter(self.nav_list, "width-request", 170)
+            for action in self.history_buttons:
+                bp.add_setter(action, "visible", False)
+            bp.connect("apply", self._cross_breakpoint, single, True)
+            bp.connect("unapply", self._cross_breakpoint, single, False)
+            self.add_breakpoint(bp)
+            self._breakpoints.append(bp)
         self._update_thresholds()
-        GLib.idle_add(self.update_responsive_layout)
 
     def install_css(self):
         self.style_manager = Adw.StyleManager.get_default()
@@ -1882,6 +1896,9 @@ class MingSettings(Adw.ApplicationWindow):
         if not row:
             return
         title = row.page_title
+        self._active_title = title
+        if not row.is_selected():
+            listbox.select_row(row)
         if title not in self.page_built:
             placeholder = self.content_stack.get_child_by_name(title)
             try:
@@ -1902,6 +1919,7 @@ class MingSettings(Adw.ApplicationWindow):
             self.page_index += 1
         self.history_buttons[0].set_sensitive(self.page_index > 0)
         self.history_buttons[1].set_sensitive(self.page_index + 1 < len(self.page_history))
+        self.split.set_show_content(True)
         self._queue_nav_reveal()
 
     def _queue_nav_reveal(self, *_args):
@@ -1983,38 +2001,82 @@ class MingSettings(Adw.ApplicationWindow):
         # Use the widest localized label and the selected type size, not monitor DPI.
         widest = max((self.create_pango_layout(t).get_pixel_size()[0] for t in self.nav_rows), default=0)
         self._sidebar_label_width = round(widest * self._scale_factor_ui)
-        _, _, sidebar, _ = settings_measures(1000, self._scale_factor_ui, self._sidebar_label_width)
-        single = sidebar + 524 + round(192 * (self._scale_factor_ui - 1))
-        for bp, width in zip(self._breakpoints, (sidebar + 679, single, 520)):
-            bp.set_condition(Adw.BreakpointCondition.parse("max-width: %dpx" % (width - 1)))
-        self.update_responsive_layout()
-
-    def _cross_breakpoint(self, *_):
-        GLib.idle_add(self.update_responsive_layout)
-
-    def on_window_width_changed(self, *_args):
-        self.update_responsive_layout()
-
-    def update_responsive_layout(self):
-        width = self.get_width() or self.get_default_size()[0]
-        narrow, compact, sidebar, search = settings_measures(
-            width, self._scale_factor_ui, self._sidebar_label_width)
-        previous = self.split.get_collapsed()
+        sidebar, single, full = settings_thresholds(self._scale_factor_ui, self._sidebar_label_width)
         self.split.set_max_sidebar_width(sidebar)
-        self.split.set_min_sidebar_width(min(196, sidebar))
-        self.split.set_collapsed(narrow)
-        if narrow and not previous and self.get_mapped():
-            self.split.set_show_content(True)
-        self.nav_list.set_size_request(170 if compact else 190, -1)
-        # A narrow header reserves the back affordance and window controls.
-        self.search.set_size_request(min(search, 120) if width < 520 else
-                                     min(search, 180) if compact else search, -1)
-        for action in self.history_buttons:
-            action.set_visible(not compact)
-        (self.add_css_class if compact else self.remove_css_class)("ming-compact")
-        if previous != narrow:
+        for bp, threshold in zip(self._breakpoints, (full, single)):
+            bp.set_condition(Adw.BreakpointCondition.parse("max-width: %dpx" % (threshold - 1)))
+        if self.get_realized():
+            self.update_responsive_layout(self.get_surface())
+
+    def _track_allocation(self, *_):
+        surface = self.get_surface()
+        handler = surface.connect("notify::width", self.update_responsive_layout)
+        self._width_listener = (surface, handler)
+        self.update_responsive_layout(surface)
+
+    def _stop_tracking(self, *_):
+        if self._width_listener is not None:
+            surface, handler = self._width_listener
+            surface.disconnect(handler)
+            self._width_listener = None
+
+    def update_responsive_layout(self, surface, *_):
+        # The actual GDK surface follows interactive resizing. Budget extra
+        # navigation space for large labels only when both panes fit.
+        width = max(1, surface.get_width())
+        narrow, _, sidebar, _ = settings_measures(width, self._scale_factor_ui, self._sidebar_label_width)
+        if not narrow:
+            fraction = max(.25, min(.45, sidebar / width))
+            if abs(self.split.get_sidebar_width_fraction() - fraction) > .001:
+                self.split.set_sidebar_width_fraction(fraction)
+
+    def _pane_changed(self, *_):
+        # Returning from a detail page must highlight that page, even if GTK
+        # gave focus to a neighbouring row when the list was hidden.
+        if not self.split.get_show_content():
+            self._restore_selection()
+
+    def _restore_selection(self, *_):
+        row = self.nav_rows.get(self._active_title)
+        if row and row.get_visible():
+            self.nav_list.select_row(row)
             self._queue_nav_reveal()
-        return False
+
+    def _cross_breakpoint(self, _bp, single, applying):
+        (self.add_css_class if applying else self.remove_css_class)("ming-compact")
+        if not single:
+            return
+        focus = self.get_focus()
+        search = focus is not None and (focus == self.search or focus.is_ancestor(self.search))
+        caret = self.search.get_position() if search else None
+        selection = self.search.get_selection_bounds() if search else ()
+        if applying:
+            self.split.set_show_content(True)
+        # Run synchronously during the allocation. Waiting for an idle callback
+        # leaves a wide two-pane minimum in effect for the first narrow frame.
+        self.split.set_collapsed(applying)
+        self._restore_selection()
+        if self._restore_focus is not None:
+            self.remove_tick_callback(self._restore_focus)
+            self._restore_focus = None
+        if focus is None or not (focus.is_ancestor(self.content_stack) or search):
+            return
+        title = self._active_title
+
+        def restore(_window, _clock):
+            self._restore_focus = None
+            if title == self._active_title and focus.get_mapped() and focus.get_root() == self:
+                if self.get_focus() != focus:
+                    focus.grab_focus()
+                if search:
+                    if selection:
+                        start, end = selection
+                        self.search.select_region(end if start == caret else start, caret)
+                    else:
+                        self.search.set_position(caret)
+            return False
+
+        self._restore_focus = self.add_tick_callback(restore)
 
     def navigate_to_page(self, title):
         """Open one existing settings page without duplicating its controls."""
@@ -2022,11 +2084,12 @@ class MingSettings(Adw.ApplicationWindow):
         if row is None:
             self.toast("该设置页面暂不可用。", "warning")
             return
-        self.nav_list.select_row(row)
-        self.split.set_show_content(True)
-        self._queue_nav_reveal()
+        self.on_nav_selected(self.nav_list, row)
 
     def on_close_request(self, _window):
+        if self._restore_focus is not None:
+            self.remove_tick_callback(self._restore_focus)
+            self._restore_focus = None
         if self._nav_reveal is not None:
             self.nav_scroll.remove_tick_callback(self._nav_reveal)
             self._nav_reveal = None
