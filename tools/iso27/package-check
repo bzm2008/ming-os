@@ -13,6 +13,13 @@ cmp apps/ming-compat/packages.py "$root/usr/local/lib/ming-os/ming-compat/packag
 cmp apps/ming-compat/ming-open-package.desktop "$root/usr/share/applications/ming-open-package.desktop"
 cmp assets/ming-appimage-installer.py "$root/usr/local/bin/ming-appimage-installer"
 cmp assets/ming-wine-installer.py "$root/usr/local/bin/ming-wine-installer"
+for module in ming_sca ming_beta ming_beta_manifest; do
+    cmp "system/ming-ai/$module.py" "$root/usr/local/lib/ming-os/$module.py"
+    cmp "system/ming-ai/$module.py" "$root/usr/lib/ming-os/$module.py"
+done
+cmp system/ming-ai/ming-beta-stage "$root/usr/local/sbin/ming-beta-stage"
+cmp system/ming-ai/org.mingos.beta-stage.policy "$root/usr/share/polkit-1/actions/org.mingos.beta-stage.policy"
+cmp apps/ming-updates/beta.py "$root/usr/local/lib/ming-os/ming-updates/beta.py"
 cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installer"
 cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
 # Check both the bytes in the package and the exact allowed app resource.

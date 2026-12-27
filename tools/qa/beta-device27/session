@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+[[ -f /.dockerenv && $HOME == /home/betatest && $EUID != 0 && $(ls /sys/class/net) == lo ]]
+install -d -m700 "$XDG_RUNTIME_DIR"
+python3 -B -m pytest -q -p no:cacheprovider tests/test_beta_device27.py
+python3 -c 'import secrets,sys;sys.stdout.write(secrets.token_urlsafe())' | gnome-keyring-daemon --unlock >/dev/null
+gnome-keyring-daemon --start --components=secrets >/dev/null
+python3 -IB /lab/qa/native.py

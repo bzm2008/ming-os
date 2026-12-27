@@ -457,6 +457,13 @@ def check(directory=CACHEDIR, manual=False, local_only=False, clock=time.time, i
             if paused and scheduled and old.get('status') == link and old['restart_required'] == restart:
                 return 0
             system = None if local_only or paused else check_system(directory, scheduled)
+            if scheduled and not paused and not restart and directory == CACHEDIR:
+                # No public inbox command, token, URL or cached entitlement.
+                try:
+                    import beta
+                    beta.scheduled(prefs["notify"] and not quiet() and old.get("snoozed_until",0) <= now)
+                except (ImportError, OSError):
+                    pass
             if restart and system:
                 pending = load(directory/'pending-boot.json')
                 if (pending.get('boot') and pending['boot'] == boot_id()

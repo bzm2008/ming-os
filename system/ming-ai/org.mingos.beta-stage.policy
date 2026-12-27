@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>Ming OS</vendor>
+  <action id="org.mingos.update.beta-stage">
+    <description>Prepare a verified Ming OS beta on the inactive system slot</description>
+    <description xml:lang="zh_CN">将已验证的 Ming OS 内测版本写入备用系统槽</description>
+    <message>Authenticate to stage a Ming OS beta. Back up your data first.</message>
+    <message xml:lang="zh_CN">请先备份重要文件。验证本机身份后，内测更新将写入备用系统槽。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/sbin/ming-beta-stage</annotate>
+  </action>
+</policyconfig>

@@ -143,6 +143,14 @@ class SecretTool:
         await self._run("clear", timeout=8)
 
 
+class BetaKeys(SecretTool):
+    """A separate Secret Service record. It never holds the SCA JWT."""
+    attributes = ("service", "os.ming.Updates", "account", "beta-device-v1")
+
+    async def store(self, entry):
+        await self._run("store", "--label=Ming OS beta device", secret=json.dumps(entry).encode(), timeout=40)
+
+
 class MacKeyring:
     """Use the user's login Keychain without exposing secrets through command arguments."""
 
@@ -473,6 +481,14 @@ class ScaBroker:
         self.service_requests = {}
         self.keyring = keyring if keyring is not None else (MacKeyring() if sys.platform == "darwin" else SecretTool())
         self.host_proof = host_proof
+        self.beta = None
+        self.beta_revocation = None
+        if sys.platform == "linux" and keyring is None and Path("/etc/ming-version").is_file():
+            # The desktop installs these files together. Keep compatibility
+            # with a standalone, non-OS installation of the application.
+            if Path(__file__).with_name("ming_beta.py").is_file():
+                from ming_beta import BetaChannel
+                self.beta = BetaChannel(self, BetaKeys())
         self.request_upstream = request_upstream if request_upstream is not None else (
             lambda client, method, path, **options: client.request(method, ORIGIN + path, **options))
         self.last_activity = time.monotonic()
@@ -540,6 +556,8 @@ class ScaBroker:
             if task and not task.done():
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+        if self.beta_revocation:
+            await asyncio.gather(self.beta_revocation, return_exceptions=True)
         if self.client is not None:
             await self.client.close()
         if self.lock_fd is not None:
@@ -554,7 +572,9 @@ class ScaBroker:
 
     def idle(self):
         now = time.monotonic()
-        return (not self.active and (not self.poll_task or self.poll_task.done())
+        return (not self.active and (not self.beta or not self.beta.outstanding())
+                and (not self.beta_revocation or self.beta_revocation.done())
+                and (not self.poll_task or self.poll_task.done())
                 and (not self.lookup_task or self.lookup_task.done())
                 and (not self.runner or not self.runner.server.connections)
                 and (not self.login or now >= self.login["deadline"])
@@ -582,6 +602,9 @@ class ScaBroker:
             ("POST", "/search"): self.search,
             ("POST", "/v1/chat/completions"): self.chat,
         }
+        if self.beta:
+            from ming_beta import ROUTES
+            routes.update({("POST", "/beta/"+action):self.beta.handle for action in ROUTES})
         handler = routes.get((request.method, request.raw_path))
         if handler is None:
             return error_response(BrokerError("not_found", 404))
@@ -747,6 +770,9 @@ class ScaBroker:
 
     def reject_session(self, token):
         self.rejected_token = token
+        if self.beta and (not self.beta_revocation or self.beta_revocation.done()):
+            self.beta_revocation = asyncio.create_task(self.beta.disconnect())
+            self.beta_revocation.add_done_callback(finish_task)
         for task, (active_token, transport) in self.account_requests.items():
             if task in self.service_requests and task != asyncio.current_task() and token == active_token:
                 self.stop_request(task, transport)
@@ -965,6 +991,8 @@ class ScaBroker:
             user = data.get("user")
             username = display_text(user.get("username"), 256) if isinstance(user, dict) else None
             await self.cancel_lookup()
+            if self.beta:
+                await self.beta.disconnect()
             await self.keyring.store({"token": token, **({"username": username} if username else {})})
             self.cancel_account_requests()
             self.rejected_token = self.metadata = None
@@ -984,6 +1012,8 @@ class ScaBroker:
                     raise BrokerError("conflict", 409)
             self.login = None
             await self.cancel_lookup()
+            if self.beta:
+                await self.beta.disconnect()
             await self.keyring.clear()
             self.cancel_account_requests()
             self.metadata = self.rejected_token = None

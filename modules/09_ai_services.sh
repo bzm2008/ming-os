@@ -15,6 +15,9 @@ install -d -m 0755 \
 
 install -m 0755 "${system_dir}/ming-ai/ming-ai" /usr/local/lib/ming-os/ming-ai
 install -m 0644 "${system_dir}/ming-ai/ming_sca.py" /usr/local/lib/ming-os/ming_sca.py
+for module in ming_beta ming_beta_manifest; do
+    install -m 0644 "${system_dir}/ming-ai/$module.py" "/usr/local/lib/ming-os/$module.py"
+done
 install -m 0644 "${system_dir}/ming-ai/ming-ai.service" /usr/lib/systemd/user/ming-ai.service
 install -m 0644 "${system_dir}/ming-ai/os.ming.AI1.service" /usr/share/dbus-1/services/os.ming.AI1.service
 

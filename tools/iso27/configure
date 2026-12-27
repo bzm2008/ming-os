@@ -149,6 +149,10 @@ printf '#!/bin/sh\nexec firefox-esr "$@"\n' > /usr/local/bin/ming-firefox
 chmod 755 /usr/local/bin/ming-firefox
 mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-browser.desktop
 bash modules/09_ai_services.sh
+# The browser's activation path has the same system-account contract.
+install -m644 system/ming-ai/{ming_beta,ming_beta_manifest}.py /usr/lib/ming-os/
+install -m755 system/ming-ai/ming-beta-stage /usr/local/sbin/ming-beta-stage
+install -Dm644 system/ming-ai/org.mingos.beta-stage.policy /usr/share/polkit-1/actions/org.mingos.beta-stage.policy
 sh apps/ming-checksum/build-deb.sh /tmp/ming-build/checksum-deb
 apt-get install -yqq --no-install-recommends /tmp/ming-build/checksum-deb/ming-checksum_0.1.0_all.deb
 repo=/usr/share/ming-os/packages

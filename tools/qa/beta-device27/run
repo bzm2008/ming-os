@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os && ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-rc2 ]]
+test -d "$RUNNER_TEMP"
+timeout -k 10s 300s docker build -t ming-beta-device - <<'IMAGE'
+FROM debian:13
+RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq --no-install-recommends install \
+  python3-gi python3-aiohttp python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1 fonts-noto-cjk adwaita-icon-theme xauth xvfb \
+  dbus-x11 gnome-keyring libsecret-tools jq minisign imagemagick && useradd -m -s /bin/bash betatest
+USER betatest
+ENV HOME=/home/betatest LC_ALL=C.UTF-8 XDG_RUNTIME_DIR=/home/betatest/run GTK_A11Y=none GSK_RENDERER=cairo GDK_BACKEND=x11
+WORKDIR /lab
+IMAGE
+id=$(docker create --init --network none --memory=2g --cpus=2 --cap-drop=ALL --security-opt=no-new-privileges \
+    -v "$PWD/system/ming-ai:/lab/system/ming-ai:ro" -v "$PWD/apps/ming-updates:/lab/apps/ming-updates:ro" \
+    -v "$PWD/tests/test_beta_device27.py:/lab/tests/test_beta_device27.py:ro" \
+    -v "$PWD/tools/qa/beta-device27:/lab/qa:ro" ming-beta-device timeout --kill-after=5s 100s xvfb-run -a \
+    -s '-screen 0 1024x768x24 -nolisten tcp' dbus-run-session -- bash /lab/qa/session)
+trap 'docker cp "$id:/home/betatest/proof" "$RUNNER_TEMP/device27" || true;docker rm -f "$id" >/dev/null' EXIT
+timeout --kill-after=10s 130s docker start -a "$id"
+test "$(docker inspect "$id" --format '{{.State.ExitCode}}')" = 0

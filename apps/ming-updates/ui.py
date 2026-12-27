@@ -121,6 +121,8 @@ class Center(Adw.ApplicationWindow):
         clamp = Adw.Clamp(maximum_size=900, tightening_threshold=740)
         clamp.set_child(self.body)
         scroll.set_child(clamp)
+        from beta import Panel
+        self.beta = Panel(self,button,row)
         self.render()
         # APT and OTA stay in the scheduler. Observe atomic file replacements
         # and coalesce their create/move/change events into one GTK update.
@@ -143,6 +145,7 @@ class Center(Adw.ApplicationWindow):
             self.remove_css_class('dark')
 
     def cleanup(self, *_):
+        self.beta.close()
         if self.monitor:
             self.monitor.cancel()
         if self.pending:
@@ -169,9 +172,12 @@ class Center(Adw.ApplicationWindow):
         return GLib.SOURCE_CONTINUE
 
     def close_request(self, *_):
-        if self.busy:
+        if self.busy or self.beta.staging:
             self.message('请等待当前操作完成。')
-        return self.busy
+            return True
+        if self.beta.pending or self.beta.download or self.beta.pair:
+            self.beta.cancel()
+        return False
 
     def message(self, text):
         if self.message_timer:
@@ -206,6 +212,9 @@ class Center(Adw.ApplicationWindow):
             self.ai.set_sensitive(True)
             self.message(message)
             self.render()
+            from beta import paired
+            if paired() and not self.beta.staging and not self.beta.pending and not self.beta.download and not self.beta.pair:
+                self.beta.run('check')
             return GLib.SOURCE_REMOVE
 
         def work():
@@ -240,6 +249,9 @@ class Center(Adw.ApplicationWindow):
         return message
 
     def check_now(self):
+        if self.beta.staging or self.beta.download or self.beta.pending or self.beta.pair:
+            self.message("请等待本次内测操作结束。")
+            return
         def check():
             result = u.check(self.directory, manual=True)
             return '已有检查正在进行，完成后会自动刷新。' if result == 2 else ''
@@ -405,6 +417,7 @@ class Center(Adw.ApplicationWindow):
                           '查看版本说明、离线更新和重启选项',
                           button('系统详情', lambda: self.open('ming-settings', '--page', 'update')),
                           'computer-symbolic'))
+        self.beta.append(system)
         group = self.section('应用' + ('   ·   '+package_size(apps) if apps else ''),
                              button('全部更新', lambda: self.confirm(apps), True) if len(apps) > 1 else None)
         for a in apps:
