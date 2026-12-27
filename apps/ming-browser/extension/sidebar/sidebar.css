@@ -89,6 +89,8 @@ textarea::placeholder { color: var(--muted); }
 #citation-review { margin-top: 8px; }
 #citation-quote { margin: 6px 0 9px; border-inline-start: 3px solid var(--accent); background: var(--tint); border-radius: 0 7px 7px 0; padding: 7px 9px; max-height: 9rem; overflow: auto; }
 .citation-card .actions button { font-size: 12px; }
+#citation-workflow { inline-size: 100%; margin-block-end: 8px; text-align: start; color: var(--accent);
+  background: var(--tint); white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 284px) {
   body { padding: 9px; }
   .quick-grid button { gap: 4px; padding-inline: 4px; }

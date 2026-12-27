@@ -71,9 +71,11 @@ jobs:
       - name: Reproduce the missing focus on the original Alpha 9 manager
         if: always()
         run: |
-          cp -a desktop /tmp/ming-old-desktop
+          # Keep the old sources, headers and Meson inputs from the same
+          # pinned tree. Current window control signatures are intentionally different.
+          mkdir /tmp/ming-old-desktop
           git -c safe.directory="$PWD" fetch -q --depth 1 origin 4d0c3e14e57fb2969e3525cc4a2254ec28b07741
-          git -c safe.directory="$PWD" show 4d0c3e14e57fb2969e3525cc4a2254ec28b07741:desktop/wm/src/wm.c >/tmp/ming-old-desktop/wm/src/wm.c
+          git -c safe.directory="$PWD" archive 4d0c3e14e57fb2969e3525cc4a2254ec28b07741 desktop | tar -C /tmp/ming-old-desktop --strip-components=1 -xf -
           echo "49ee73fc4508c60bc3c5f7b9b329a391d8c2d854d3a4270dc2e1dab98e067873  /tmp/ming-old-desktop/wm/src/wm.c" | sha256sum -c -
           meson setup /tmp/ming-old-build /tmp/ming-old-desktop --prefix=/usr --libdir=lib -Dtests=true
           ninja -C /tmp/ming-old-build wm/ming-wm

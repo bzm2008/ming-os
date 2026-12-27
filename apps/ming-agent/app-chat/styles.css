@@ -779,3 +779,10 @@ details[open] > summary.activity-summary::after { transform: rotate(90deg); }
   .workflow-trigger span:last-child {display:none}
   .workflow-trigger {padding:.25rem .45rem}
 }
+
+@media (max-width: 480px) {
+  .workflow-dialog { padding:.8rem; width:calc(100% - 1rem); }
+  .workflow-card { padding:.7rem; }
+  .workflow-dialog h2 { font-size:1rem; }
+  .workflow-dialog header .icon-button { min-height:2rem; min-width:2rem; }
+}

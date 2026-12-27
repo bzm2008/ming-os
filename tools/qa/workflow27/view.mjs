@@ -32,6 +32,10 @@ try {
     const name = url.pathname.slice(1);
     if (name==='app.js')return route.fulfill({contentType:'text/javascript',body:
       "import {mountWorkflow} from './workflow-view.mjs';mountWorkflow({localWorkflow:window.workflowTest,onLocalWorkflow(){}})"});
+    if(['assets/ming-tea-icon.png','assets/tea-hills.svg'].includes(name)) {
+      return route.fulfill({body:await readFile(new URL(name,base)),
+        contentType:name.endsWith('.png')?'image/png':'image/svg+xml'});
+    }
     if (!['workflow-view.mjs','dom.mjs','index.html','styles.css','settings.css','pet.css','reactions.css'].includes(name)) return route.abort();
     const data = await readFile(new URL(name,base));
     return route.fulfill({body:data, contentType:name.endsWith('.mjs') ? 'text/javascript' :
@@ -66,6 +70,9 @@ try {
   await page.locator('#workflow-trigger').click();
   await page.waitForSelector('#workflow-dialog[open]');
   await page.screenshot({path:join(output,'playlist.png')});
+  await page.getByText('取消任务').click();
+  await page.getByText('Papyrus · 网页整理').waitFor({state:'detached'});
+  assert.equal(desk.snapshot().length,1);
   assert.deepEqual(faults,[]);
   await writeFile(join(output,'report.json'),JSON.stringify(report,null,2));
   assert.ok(report.displays.every(item=>item.width+1>=item.scrollWidth&&!item.orphan), JSON.stringify(report.displays));

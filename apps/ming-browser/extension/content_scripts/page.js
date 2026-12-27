@@ -122,6 +122,13 @@
     citation() {
       const url = citationUrl();
       if (!url) return {error: "citation_unavailable"};
+      const field = document.activeElement;
+      if (field && (field.type === "password" || field.isContentEditable ||
+          (["INPUT", "TEXTAREA"].includes(field.tagName) &&
+           (!ordinaryTypes.has(field.type) || privateHint.test([field.name, field.id, field.autocomplete,
+             field.placeholder, field.getAttribute?.("aria-label")].join(" ")))))) {
+        return {error: "selection_sensitive"};
+      }
       const selected = this.selection(false);
       if (!selected?.text) return {error: "selection_empty"};
       citationSnapshot = {id: selected.id, href: location.href};

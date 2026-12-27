@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { readFile, writeFile, mkdir, mkdtemp, rm, symlink, rename, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdtemp, rm, symlink, rename, readdir } from 'node:fs/promises';
 import { dirname, resolve, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -68,6 +68,9 @@ test('real WebExtension functions bind selection, active top document and review
   active.incognito=true;
   assert.equal((await send(message,sender)).error,'page_changed');
   active.incognito=false;
+  page.document.activeElement={type:'password'};
+  assert.equal((await send(message,sender)).error,'page_changed');
+  page.document.activeElement=null;
   assert.equal((await send(message,sender)).ok,true);
   assert.deepEqual(JSON.parse(JSON.stringify(received)),[{type:'prepare-citation',record}]);
   assert.doesNotMatch(JSON.stringify(received),/UNSELECTED|token=|#anchor/);
@@ -198,4 +201,60 @@ test('search and music pass only bounded preview values after user action, never
   assert.deepEqual(calls[1],['/usr/bin/ming-music',['--preview-json',JSON.stringify(requests[1])]]);
   for(const input of [{action:'files',query:'/etc/test',name:''},{action:'search',query:'test',name:'',path:'/tmp/fake'},
     {action:'playlist',query:'test',name:'x'.repeat(41)}]) assert.throws(()=>localIntent(input));
+});
+
+test('restricted Scallion transport fixture uses only the reviewed text, fixed free model and revision',async t=>{
+  const {summarizeCitation}=await import('../../../apps/ming-agent/lib/sca-account.mjs');
+  const {createServer}=await import('node:http');
+  const {createConnection}=await import('node:net');
+  const {randomUUID}=await import('node:crypto');
+  const {once}=await import('node:events');
+  const base=await mkdtemp(join('/tmp','ming-fixture-'));
+  const socket=join(base,randomUUID()+'.sock');
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  let received;
+  const server=createServer(async (request,response)=>{
+    const parts=[];
+    for await (const chunk of request) parts.push(chunk);
+    received={path:request.url,headers:request.headers,body:JSON.parse(Buffer.concat(parts))};
+    const answer=JSON.stringify({topic:'模拟服务',points:['受限文字']});
+    response.end(JSON.stringify({choices:[{message:{content:answer}}]}));
+  });
+  server.listen(socket);
+  t.after(()=>server.close());
+  await once(server,'listening');
+  const revision='1'.repeat(64);
+  const reply=await summarizeCitation(record,revision,new AbortController().signal, async signal=>{
+    const client=createConnection({path:socket,signal});
+    await once(client,'connect');
+    return client;
+  });
+  assert.equal(reply.topic,'模拟服务');
+  assert.equal(received.path,'/v1/chat/completions');
+  assert.equal(received.headers['x-ming-app'],'ming-tea');
+  assert.equal(received.headers['x-ming-revision'],revision);
+  assert.equal(received.headers.authorization,undefined);
+  assert.equal(received.body.model,'free');
+  assert.equal(received.body.tools,undefined);
+  assert.equal(received.body.messages.length,2);
+  assert.deepEqual(JSON.parse(received.body.messages[1].content),
+    {title:record.source.title,url:record.source.url,selection:record.quote.text});
+});
+
+test('cancelling while a synthetic summary is returning does not resurrect a removed task',async t=>{
+  const root=await area(t);
+  const revision='c'.repeat(64);
+  let begin, finish;
+  const started=new Promise(ok=>{begin=ok;});
+  const reply=new Promise(ok=>{finish=ok;});
+  const {desk}=mock(root,{account:async()=>({loggedIn:true,revision}),confirmCloud:async()=>true,
+    summarize:async()=>{begin();return reply;}});
+  const id=desk.incoming(record);
+  const pending=desk.run(id,'cloud');
+  await started;
+  await desk.run(id,'cancel');
+  finish({topic:'过期响应',points:['不应出现']});
+  await pending;
+  assert.deepEqual(desk.snapshot(),[]);
+  assert.deepEqual(await readdir(root),[]);
 });

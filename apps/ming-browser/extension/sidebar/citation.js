@@ -14,6 +14,7 @@
   const workflow = el("citation-workflow");
   const messages = Object.freeze({
     selection_empty: "请先在网页中框选一段文字。",
+    selection_sensitive: "请离开输入框或编辑区，再框选公开的网页文字。",
     citation_unavailable: "只支持生成普通 HTTPS 网页的引用。",
     page_unreadable: "请在浏览器工具栏点击「若蘅」，授权当前网页。",
     page_changed: "网页已切换，请重新预览。"
