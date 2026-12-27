@@ -294,6 +294,10 @@ def ready_after_close(vm, step):
     import qinglan_pixels as pixels
     from paint import change
     from performance_beta2 import frame
+    from interaction_gui import move
+    # A pointer over the just-closed Settings icon masks its gear. Park it on
+    # the wallpaper without a click before confirming all four pinned icons.
+    move(vm, 1211, 681)
     plan = layout(vm)
     def area(image):
         return image.crop((248, 110, 965, 620)).convert("RGB").resize((182, 129))
@@ -314,6 +318,9 @@ def ready_after_close(vm, step):
         else:
             stable = None
         time.sleep(.28)
+    state = dict(after=step, delta=round(delta,3), icons=pixels.desktop_icons(im),
+                 dock=pixels.dock_icons(im,plan.center(0),plan.center(8),plan.icon))
+    (vm.out/"compat-restoration.json").write_text(json.dumps(state))
     raise RuntimeError("desktop or pinned Dock did not settle after "+step)
 
 

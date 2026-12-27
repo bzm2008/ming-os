@@ -37,6 +37,7 @@ def cpu_record(number, flags, family=16, vendor='AuthenticAMD'):
 def observed(profile, memory=2048, firmware='bios'):
     flags=dict(zip(probe.AMD_FLAGS, profile.features))
     return dict(flags, amd_vendor=True, cpu_family=profile.family, long_mode=True,
+                xsave=flags['avx'],xsaveopt='xsaveopt=on' in profile.cpu,
                 nx=True, pni=True, cx16=True, lahf_lm=True, fma4=False, xop=False, tbm=False,
                 cores=2, sse2=True, efi=firmware=='uefi', memory_kib=memory*1024-131072,
                 cairo=True, mesa_software=True, drm=True, radeon_module_available=True,
@@ -135,6 +136,15 @@ class AmdChecks(unittest.TestCase):
             if profile.adapter=='std':
                 with self.assertRaises(RuntimeError):
                     probe.validate_amd(dict(good,mesa_software=False),profile,2048,'bios')
+
+    def test_only_two_emulated_models_require_the_extra_state_instruction(self):
+        models = {name for name,p in probe.AMD_MODELS.items() if 'xsaveopt=on' in p.cpu}
+        self.assertEqual(models,{'amd-fx','amd-piledriver'})
+        for model in models:
+            profile=probe.AMD_MODELS[model]
+            for flag in ('xsave','xsaveopt'):
+                with self.subTest(model=model,flag=flag), self.assertRaises(RuntimeError):
+                    probe.validate_amd(dict(observed(profile),**{flag:False}),profile,2048,'bios')
 
     def test_normal_browser_close_is_scoped_to_owned_window(self):
         child=Mock(pid=91)

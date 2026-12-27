@@ -15,7 +15,7 @@ READY=HOME/'.cache/compat-video-ready'
 DMI=Path('/sys/class/dmi/id')
 CPU_FLAGS = ('sse2', 'pni', 'cx16', 'lahf_lm', 'nx', 'ssse3', 'sse4a', 'sse4_1',
              'sse4_2', 'avx', 'avx2', 'fma', 'fma4', 'f16c', 'xop', 'tbm',
-             'popcnt', 'bmi1', 'bmi2', 'aes', 'xsave')
+             'popcnt', 'bmi1', 'bmi2', 'aes', 'xsave', 'xsaveopt')
 # The title is generated only by decoded frames on a local, synthetic clip.
 PAGE='''<!doctype html><html lang="zh"><meta charset="utf-8"><title>准备 720p</title>
 <style>body{background:#182c2c;color:white;font:20px sans-serif;text-align:center}

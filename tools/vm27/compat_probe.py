@@ -33,6 +33,9 @@ AMD_FLAGS = ('ssse3', 'sse4a', 'sse4_1', 'sse4_2', 'avx', 'avx2',
 # QEMU 8.2 named models. TCG can execute the tested ISA on either an Intel or
 # AMD host. Nested virtualization is deliberately off; TCG does not implement
 # FMA4/XOP/TBM, so those extensions are explicitly excluded from the FX models.
+# QEMU issue 4750 prevents the unmodified TCG G4/G5 CPU from starting Linux.
+# Mark the extra XSAVEOPT bit and require guest readback. These two profiles
+# are instruction subsets, not evidence for the original G4/G5 model.
 AMD_MODELS = {
     'amd-k8': AmdProfile('Opteron_G2-v1,svm=off', 'std', 15,
                          (False, False, False, False, False, False, False, False, False),
@@ -43,10 +46,10 @@ AMD_MODELS = {
     'amd-bobcat': AmdProfile('phenom-v1,svm=off,ssse3=on', 'std', 16,
                              (True, True, False, False, False, False, False, False, True),
                              'Bobcat-like ISA subset on a K10 CPU model'),
-    'amd-fx': AmdProfile('Opteron_G4-v1,svm=off,fma4=off,xop=off', 'qxl', 21,
+    'amd-fx': AmdProfile('Opteron_G4-v1,svm=off,fma4=off,xop=off,xsaveopt=on', 'qxl', 21,
                          (True, True, True, True, True, False, False, False, True),
                          'Family 15h Bulldozer/FX general ISA subset'),
-    'amd-piledriver': AmdProfile('Opteron_G5-v1,svm=off,fma4=off,xop=off,tbm=off', 'std', 21,
+    'amd-piledriver': AmdProfile('Opteron_G5-v1,svm=off,fma4=off,xop=off,tbm=off,xsaveopt=on', 'std', 21,
                                  (True, True, True, True, True, False, True, True, True),
                                  'Piledriver/Trinity/Vishera general ISA subset'),
     'amd-zen': AmdProfile('EPYC-v1,svm=off', 'virtio', 23,
@@ -214,7 +217,7 @@ def exercise(vm,secret):
     with appliance(vm,True) as (g,_):
         require(g.is_file(RESULT) and not g.is_symlink(RESULT) and g.filesize(RESULT)<2048,'unexpected record')
         row=json.loads(g.read_file(RESULT))
-    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver'.split())
+    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver'.split())
             and all(type(v) in (bool,int) for k,v in row.items() if k!='phase')
             and row.get('phase') in 'session cpu network graphics synthetic_media firefox done'.split(),'unexpected probe data')
     row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
@@ -226,7 +229,8 @@ def exercise(vm,secret):
                        ['qemu-system-x86_64','--version'],universal_newlines=True,timeout=10).splitlines()[0],
                    executor='kvm-cpuid-mask' if kvm_enabled else 'tcg-isa-emulation',
                    runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
-                   amd_graphics_hardware_tested=False, desktop_apps_observed=[
+                   amd_graphics_hardware_tested=False, tcg_xsaveopt_added=bool(amd and 'xsaveopt=on' in cpu),
+                   desktop_apps_observed=[
                        'files','store','recorder','papyrus','settings','search','mingtea'],
                    desktop_input_action='pinyin committed and opened Network Settings')
     (vm.out/'compat.json').write_text(json.dumps(row,indent=2))
@@ -250,6 +254,9 @@ def validate_amd(row, profile, memory, firmware):
             and row.get('cx16') is True and row.get('lahf_lm') is True
             and all(row.get(flag) is expected for flag, expected in zip(AMD_FLAGS, profile.features)),
             'wrong observed AMD instruction capabilities')
+    if 'xsaveopt=on' in profile.cpu:
+        require(row.get('xsave') is True and row.get('xsaveopt') is True,
+                'TCG compatibility extension not observed on every CPU')
     require(all(row.get(flag) is False for flag in ('fma4', 'xop', 'tbm')),
             'unexpected unsupported AMD extension')
     require(row.get('efi') is (firmware == 'uefi') and type(row.get('memory_kib')) is int

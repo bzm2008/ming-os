@@ -10,16 +10,18 @@ Ming OS 的 Debian 13 amd64 基础架构按 x86-64 psABI v1 规划。当前最�
 
 ## RC 2 矩阵
 
-以下为**计划验收**，尚无 RC 2 整机 VM 运行结果。`short` 先跑首尾两种配置，`full` 再跑全部 12 个配置。均为双核、48 GiB 新建独立虚拟磁盘，Live 与首启用标准 VGA 无网络，第二次启动用表内虚拟显卡并启用隔离的私有 DHCP。
+以下列出验收矩阵。是否通过以同一候选的独立回执为准。`short` 先跑首尾两种配置，`full` 再跑全部 12 个配置。均为双核、48 GiB 新建独立虚拟磁盘，Live 与首启用标准 VGA 无网络，第二次启动用表内虚拟显卡并启用隔离的私有 DHCP。
 
 | 配置 | QEMU CPU 模型（排除的扩展见下） | 实验代际 | SSSE3 / SSE4a / SSE4.2 | AVX / AVX2 | FMA3 / F16C | 固件、内存 | 第二次启动显卡 |
 |---|---|---|---|---|---|---|---|
 | `amd-k8` | `Opteron_G2-v1` | 后期 AMD64 K8，Athlon 64/X2 指令子集 | 否 / 否 / 否 | 否 / 否 | 否 / 否 | BIOS 2 GiB（short）、UEFI 4 GiB | std |
 | `amd-k10` | `phenom-v1` | Phenom/K10，Llano CPU 指令子集 | 否 / 是 / 否 | 否 / 否 | 否 / 否 | BIOS 2 GiB | std |
 | `amd-bobcat` | `phenom-v1,ssse3=on` | Bobcat/Ontario/Zacate 指令近似 | 是 / 是 / 否 | 否 / 否 | 否 / 否 | UEFI 2 GiB | std |
-| `amd-fx` | `Opteron_G4-v1` | Bulldozer/FX Family 15h 指令子集 | 是 / 是 / 是 | 是 / 否 | 否 / 否 | BIOS 4 GiB | QXL |
-| `amd-piledriver` | `Opteron_G5-v1` | Piledriver/Vishera、Trinity CPU 指令子集 | 是 / 是 / 是 | 是 / 否 | 是 / 是 | UEFI 2 GiB | std |
+| `amd-fx` | `Opteron_G4-v1,xsaveopt=on` | Bulldozer/FX Family 15h 指令子集 | 是 / 是 / 是 | 是 / 否 | 否 / 否 | BIOS 4 GiB | QXL |
+| `amd-piledriver` | `Opteron_G5-v1,xsaveopt=on` | Piledriver/Vishera、Trinity CPU 指令子集 | 是 / 是 / 是 | 是 / 否 | 是 / 是 | UEFI 2 GiB | std |
 | `amd-zen` | `EPYC-v1` | 初代 Zen CPU 指令子集，覆盖早期 Ryzen 代表性指令 | 是 / 是 / 是 | 是 / 是 | 是 / 是 | UEFI 4 GiB（short） | VirtIO |
+
+**FX 和 Piledriver 模拟范围**　[首次完整运行](https://github.com/bzm2008/ming-os/actions/runs/52138969613) 的 G4 BIOS 与 G5 UEFI 停在 Live 启动。使用同一份联调 04 内核做无磁盘、无网的 TCG 早期启动对照，关闭三项未实现的扩展后，两种模型均在 52 秒观察期内未完成双核初始化。单独增加 XSAVEOPT 后，两种模型都在约 9 秒到达双核初始化。该现象与 [QEMU 上游问题 4750](https://gitlab.com/qemu-project/qemu/-/work_items/4750) 的描述相符。复测明确记录附加的 XSAVEOPT，仍验证原表的所有指令和实际来宾报告。这个调整只影响两种虚拟 CPU，不改系统内核或启动参数，不代表未经调整的两种模型、早期同名芯片或真实机器已通过。原始模拟器失败单列保留。
 
 QEMU 的 `athlon-v1` 为旧的 32 位模型，不能代表 Athlon 64。选择 `Opteron_G2-v1` 作为明确具备 AMD64 的后期 K8 代理。`amd-bobcat` 保留 Phenom 的 CPUID family 0x10，并增加 Bobcat 代表性的 SSSE3，报告明确标注近似，不伪造 Bobcat 型号。Llano 未模拟其 APU GPU。Piledriver 和 Bulldozer 的硬件支持 FMA4/XOP，Piledriver 还支持 TBM，但 Ubuntu 所用 QEMU 8.2 的 TCG 未实现这三项，相关模型显式排除这些扩展。具备 FMA4/XOP/TBM 的硬件和相关代码路径需另外测试。Jaguar/Puma、Carrizo/Bristol Ridge、每个独立 Ryzen 型号也没有逐一仿真。其具备的部分指令在矩阵中已有交集，不能据此宣告这些 SKU 通过。
 
@@ -42,7 +44,7 @@ QEMU 的 `athlon-v1` 为旧的 32 位模型，不能代表 Athlon 64。选择 `O
 gh workflow run ming-27-compat.yml --repo bzm2008/ming-os --ref codex/ming-os-27-rc2 -f mode=full
 ```
 
-旧运行来源和旧版本均被 RC 2 工作流拒绝。每个任务新建临时磁盘，KVM 任务时限 25 分钟，TCG 任务时限 45 分钟，工作流准备矩阵时限 5 分钟。TCG 容许更长安装界面和视频检测预算，但每个测试均有限额。真实兼容性专项之前，不需要在 Mac 下载 ISO、修改 Windows 日用机或任何实体机环境。
+旧运行来源和旧版本均被 RC 2 工作流拒绝。每个任务新建临时磁盘，KVM 任务时限 25 分钟，TCG 任务时限 65 分钟，工作流准备矩阵时限 5 分钟。TCG 容许更长安装界面和视频检测预算，但每个测试均有限额。真实兼容性专项之前，不需要在 Mac 下载 ISO、修改 Windows 日用机或任何实体机环境。
 
 离线单测命令（仅测试观察逻辑、矩阵、候选绑定、指令验证、QEMU 参数与正常退出边界）：
 
