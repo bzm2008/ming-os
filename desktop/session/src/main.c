@@ -1321,6 +1321,7 @@ static void sync_locked_state(const char *why)
     if (g_lock_child.running)
         return;
     g_locked = false;
+    (void)ming_logind_locked_hint(g_power.logind, false);
     /* B22：锁屏进程真的没了（用户解锁 / 锁屏崩溃）→ 复位信号层的幂等
      * 标记，否则下一次合盖会被当成"重复信号"吞掉，等于**只锁一次**。
      * 这是幂等标记唯一的复位入口（不是唤醒）：唤醒后屏幕仍然锁着
@@ -1870,6 +1871,7 @@ static bool do_lock(void)
         if (c->running) {
             log_event("lock", "lock", "ming-lock already running", 0, 0);
             g_locked = true;
+            (void)ming_logind_locked_hint(g_power.logind, true);
             return true;
         }
         /* 契约 §0.5：旧锁屏进程已死 → 从 allowed-peers 移除后再拉新的。 */
@@ -1892,6 +1894,7 @@ static bool do_lock(void)
         return false;
     }
     g_locked = true;
+    (void)ming_logind_locked_hint(g_power.logind, true);
     /* 锁屏进程也是会话拉起的组件：同样进 allowed-peers（否则 ming-lock
      * 自己调 Session1（例如"锁屏里点关机"）会被拒）。 */
     peers_add_pid(c->pid, "lock");

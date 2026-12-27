@@ -192,7 +192,11 @@ class Login:
                 if username:
                     self.users[username] = user
         self.manual_allowed = not self.users or self.greeter.get_show_manual_login_hint()
-        self.switch.set_visible(len(self.users) > 1 or self.manual_allowed)
+        # The sole local owner can sign in directly. The existing F2 path
+        # is still available for a different valid account and for recovery.
+        self.switch.set_visible(len(self.users) != 1)
+        if len(self.users) == 1:
+            self.name.set_tooltip_text("按 F2 使用其他本机账户登录")
         for lang in self.backend.get_languages() or ():
             if lang.get_code():
                 self.locales[lang.get_code()] = locale_title(lang.get_code(), lang.get_name())

@@ -27,7 +27,7 @@ for module in ming-ui-tokens ming-storage27 ming-files-model ming-store-core min
 done
 bash assets/clock27/install "$root"
 python3 -B assets/ming-ime27/install.py "$root"
-install -m644 assets/ming_levels27.py assets/ming_energy27.py assets/ming_compat_report27.py assets/ming_dock_layout27.py "$lib/"
+install -m644 assets/ming_levels27.py assets/ming_energy27.py assets/ming_compat_report27.py assets/ming_dock_layout27.py assets/ming_developer27.py "$lib/"
 # OOBE runs from /usr/lib/ming-os, Settings from /usr/local/lib/ming-os.
 for name in ming_dock_layout27.py ming_compat_report27.py; do
     ln -s "../../local/lib/ming-os/$name" "$root/usr/lib/ming-os/$name"

@@ -47,7 +47,11 @@ class SettingsBrandingContracts(unittest.TestCase):
         self.assertIn("padding: 0 16px;", self.settings)
         self.assertIn(".ming-compact .ming-settings-content { padding: 0; }", self.settings)
         self.assertIn("self.split.set_max_sidebar_width(221)", self.settings)
-        self.assertNotIn("linear-gradient", self.settings)
+        # The approved jade gradient is limited to header and navigation.
+        self.assertIn("not(.ming-solid) .ming-settings-sidebar", self.settings)
+        self.assertIn("not(.ming-solid) .ming-settings-content headerbar", self.settings)
+        self.assertEqual(self.settings.count("background-image: linear-gradient("), 2)
+        self.assertIn("background: __MING_SURFACE__;", self.settings)
 
     def test_common_actions_home_simplifies_frequent_paths(self):
         self.assertIn('"home": "常用操作"', self.settings)

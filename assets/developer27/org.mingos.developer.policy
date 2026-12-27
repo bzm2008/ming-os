@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>Ming OS</vendor>
+  <action id="org.mingos.developer.open">
+    <description>确认在这次本地会话中使用开发者工具。执行每项维护操作时会再次要求验证。</description>
+    <message>确认在这次本地会话中使用开发者工具。执行每项维护操作时会再次要求验证。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+  <action id="org.mingos.developer.restart-bluetooth">
+    <description>重启本机蓝牙服务会断开已连接的设备。</description>
+    <message>重启本机蓝牙服务会断开已连接的设备。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.mingos.developer.restart-print">
+    <description>重启本机打印服务可能中断打印任务。</description>
+    <message>重启本机打印服务可能中断打印任务。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.mingos.developer.verify-firewall">
+    <description>只读核实本机防火墙规则。</description>
+    <message>只读核实本机防火墙规则。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

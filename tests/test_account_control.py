@@ -655,13 +655,13 @@ class BuildContractTests(unittest.TestCase):
             '["/usr/local/sbin/ming-admin-bootstrap", "status", "--user", USER, "--json"]',
             self.settings)
         self.assertIn("security_admin_ready", self.settings)
-        self.assertIn("请先在账户页面设置本机管理员密码", self.settings)
+        self.assertIn("请先在账户页面设置本机密码", self.settings)
         refresh = self.settings.split("def refresh_security_status", 1)[1].split(
             "def on_security_toggle", 1)[0]
         admin_handler = refresh.split("def admin_done", 1)[1].split("def load_security_status", 1)[0]
         self.assertIn("load_security_status()", admin_handler)
         self.assertIn("self.security_admin_button", self.settings)
-        self.assertIn("设置本机管理员", self.settings)
+        self.assertIn("本机授权", self.settings)
         self.assertIn("/usr/local/bin/ming-oobe-account", self.settings)
         self.assertIn("self.security_admin_button.set_visible(not self.security_admin_ready)", self.settings)
 

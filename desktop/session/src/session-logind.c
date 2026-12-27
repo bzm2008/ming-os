@@ -269,6 +269,25 @@ int ming_logind_lock_session(ming_logind *h)
     return 0;
 }
 
+int ming_logind_locked_hint(ming_logind *h, bool locked)
+{
+    sd_bus_message *msg = NULL;
+    int r;
+    if (!ming_logind_available(h))
+        return -1;
+    r = sd_bus_message_new_method_call(h->bus, &msg, MING_LOGIND_SERVICE,
+                                      h->session_path, MING_LOGIND_SESS_IFACE,
+                                      "SetLockedHint");
+    if (r >= 0)
+        r = sd_bus_message_append(msg, "b", locked ? 1 : 0);
+    if (r >= 0)
+        r = sd_bus_message_set_expect_reply(msg, 0);
+    if (r >= 0)
+        r = sd_bus_send(h->bus, msg, NULL);
+    sd_bus_message_unref(msg);
+    return r < 0 ? -1 : 0;
+}
+
 #else /* !MING_HAVE_SDBUS —— 无 libsystemd 头时的桩 */
 
 /* 没有 libsystemd 头（或构建时显式关掉）时的实现：
@@ -318,6 +337,13 @@ int ming_logind_tick(ming_logind *h)
 int ming_logind_lock_session(ming_logind *h)
 {
     (void)h;
+    return -1;
+}
+
+int ming_logind_locked_hint(ming_logind *h, bool locked)
+{
+    (void)h;
+    (void)locked;
     return -1;
 }
 

@@ -74,6 +74,8 @@ int ming_logind_tick(ming_logind *h);
  * 返回 0 = logind 受理；-1 = 无适配层 / 调用失败 / 超时。
  * 调用方在 -1 时再退到 `loginctl lock-session` 子进程。 */
 int ming_logind_lock_session(ming_logind *h);
+/* Publish the session lock to logind without blocking the actual lock. */
+int ming_logind_locked_hint(ming_logind *h, bool locked);
 
 /* 本次订阅的会话对象路径（日志/诊断用，便于在真机上 gdbus 对照）。
  * 未连接时返回 ""。 */

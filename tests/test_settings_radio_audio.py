@@ -357,9 +357,9 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         self.assertIn('"ming-hardware-status", "status", "--json"', snapshot)
         self.assertIn('snapshot["devices"]', refresh)
         self.assertIn("硬件状态", page)
-        self.assertIn("导出原始诊断", page)
-        self.assertIn("复制原始诊断", page)
-        self.assertIn("get_clipboard().set_text(content)", export)
+        self.assertIn("导出脱敏摘要", page)
+        self.assertIn("复制脱敏摘要", page)
+        self.assertIn("get_clipboard().set(content)", export)
         self.assertNotIn("pci_driver_summary", refresh)
 
     def test_hardware_page_exposes_input_method_repair(self):

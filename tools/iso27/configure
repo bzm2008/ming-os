@@ -122,6 +122,12 @@ chmod 644 /etc/ming-os/store/spark-archive-keyring.gpg
 ln -s /usr/local/bin/ming-settings /usr/local/bin/ming-control-center
 bash modules/06_ota_update.sh
 bash iso27/upgrade-services
+# The maintenance service is D-Bus activated, never a permanent login grant.
+install -Dm755 assets/developer27/broker.py /usr/libexec/ming-developer-broker
+install -Dm644 assets/developer27/org.mingos.Developer1.conf /usr/share/dbus-1/system.d/org.mingos.Developer1.conf
+install -Dm644 assets/developer27/org.mingos.Developer1.service /usr/share/dbus-1/system-services/org.mingos.Developer1.service
+install -Dm644 assets/developer27/org.mingos.developer.policy /usr/share/polkit-1/actions/org.mingos.developer.policy
+install -Dm644 assets/developer27/ming-developer.service /usr/lib/systemd/system/ming-developer.service
 # Only a laboratory VM explicitly marked in its DMI, with the synthetic test
 # account and the non-release profile, can run this one-shot local measurement.
 install -m755 iso27/metrics27 /usr/lib/ming-os/metrics27

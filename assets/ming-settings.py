@@ -94,6 +94,22 @@ MING_LOGO_PATH = "/usr/share/pixmaps/ming-os-logo.png"
 NATIVE_WALLPAPER = "/usr/share/backgrounds/ming/terrace.png"
 
 
+def local_account_label():
+    """A personal display label only. Never use it as a permission check."""
+    try:
+        uid = os.getuid()
+        owner = Path("/home/.ming-first-run/installation.json")
+        if (not owner.is_symlink() and owner.stat().st_uid == 0
+                and owner.stat().st_size < 4096):
+            data = json.loads(owner.read_text())
+            if (data.get("uid") == uid and data.get("profile_inode") == Path.home().stat().st_ino
+                    and Path.home().stat().st_uid == uid):
+                return "这台电脑的拥有者"
+    except (OSError, AttributeError, TypeError, ValueError):
+        pass
+    return "本机账户"
+
+
 def native_config(name):
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "ming" / name
 
@@ -141,6 +157,8 @@ def settings_measures(width, scale, label_width):
 def save_preference(path, key, value):
     """Share the shell/OOBE lock across read, merge, atomic replacement and verification."""
     import fcntl
+    if key == "appearance.developer_visible" and type(value) is not bool:
+        raise ValueError("无法保存开发者工具的显示偏好。")
     if key in PRESENTATION and value not in PRESENTATION[key]:
         raise ValueError("不支持的外观选项。")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1962,18 +1980,18 @@ class MingSettings(Adw.ApplicationWindow):
         for title, row in self.nav_rows.items():
             terms = {
                 "常用操作": "铭卫 电脑管家 体检 铭察 任务管理器 进程 无响应",
-                "Ming 账户": "账号 登录 退出 密码 云服务 额度 授权 Scallion",
+                "Ming 账户": "账号 登录 退出 密码 云服务 额度 授权 Scallion 拥有者 开发者模式 开发者工具 恢复",
                 "安全": "隐私 剪贴板 剪切板 历史 近期 全局搜索 防火墙 远程 权限",
                 "网络与蓝牙": "无线 wifi wi-fi 有线 蓝牙 手机 互传 铭传",
                 "电源与电池": "电池 电量 充电 电源模式 节能 续航 电池健康 均衡 性能 energy battery",
                 "日期与时间": "时间同步 时间不准 时区 校时 时钟 NTP 自动 时间差 日期 双系统",
                 "声音与亮度": "音量 音频 耳机 静音 亮度 外接屏 显示器 背光 DDC 喇叭",
                 "存储": "空间 磁盘 容量 分区",
-                "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标 Dock 任务栏 程序坞 大小 透明度",
+                "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标 Dock 任务栏 程序坞 大小 透明度 青玉玻璃 三段式 一体式 经典式",
                 "显示与无障碍": "缩放 屏幕 分辨率",
                 "关怀模式": "读屏 对比度 动效 大字",
                 "高级设置": "桌面轻量模式 老电脑 低内存 动效 省内存 麦克风 铭言 中州韵 拼音 输入法 合盖 电源 通知 免打扰 默认应用 启动项 软件源 镜像 兼容 Wine EXE MSI",
-                "硬件与诊断": "驱动 修复 打印 扫描 反馈",
+                "硬件与诊断": "驱动 修复 打印 扫描 反馈 兼容性报告 兼容报告",
                 "系统还原": "备份 恢复 迁移 Windows 铭备",
             }.get(title, "")
             row.set_visible(query in (title + " " + terms).casefold())
@@ -2087,6 +2105,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.on_nav_selected(self.nav_list, row)
 
     def on_close_request(self, _window):
+        developer = getattr(self, "developer_panel", None)
+        if developer is not None:
+            developer.shutdown()
         if self._restore_focus is not None:
             self.remove_tick_callback(self._restore_focus)
             self._restore_focus = None
@@ -2571,7 +2592,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.build_sca_account(sca)
         box.append(sca)
 
-        pw_grp = Adw.PreferencesGroup(title="本机账户 · %s" % USER,
+        role = local_account_label()
+        pw_grp = Adw.PreferencesGroup(title="%s · %s" % (role, USER),
                                       description="此密码用于登录和确认本机操作。连接或退出 Scallion 不会改变本机密码。")
         self.pw1 = Adw.PasswordEntryRow(title="新密码")
         self.pw2 = Adw.PasswordEntryRow(title="确认新密码")
@@ -2583,6 +2605,18 @@ class MingSettings(Adw.ApplicationWindow):
         btn.connect("clicked", self.on_set_password)
         pw_grp.add(btn)
         box.append(pw_grp)
+        if self.native_shell:
+            rescue = Adw.ExpanderRow(
+                title="登录与恢复", subtitle="离线使用、忘记密码和已有的其他账户")
+            rescue.add_row(Adw.ActionRow(
+                title="本地身份与云账户相互独立",
+                subtitle="没有网络时仍使用本机密码登录。在登录界面按 F2，可切换到其他已有的本地账户。"))
+            rescue.add_row(Adw.ActionRow(
+                title="忘记本机密码",
+                subtitle="如有其他已授权的管理账户，可从该账户请求恢复。否则请使用可信恢复介质，先备份资料。加密资料仍需要原有凭据或恢复密钥。"))
+            pw_grp.add(rescue)
+            self.developer_panel = native_page_module("ming_developer27").build_panel(self)
+            box.append(self.developer_panel)
         return sc
 
     def sca_client(self):
@@ -2846,7 +2880,7 @@ class MingSettings(Adw.ApplicationWindow):
             title="安全状态", description="显示防火墙、远程终端和安全更新的实际状态。")
         self.security_summary_row = Adw.ActionRow(
             title="正在检查", subtitle="正在读取系统保护状态...")
-        self.security_admin_button = Gtk.Button(label="设置本机管理员")
+        self.security_admin_button = Gtk.Button(label="本机授权")
         self.security_admin_button.set_valign(Gtk.Align.CENTER)
         self.security_admin_button.connect("clicked", self.on_security_admin_setup)
         self.security_summary_row.add_suffix(self.security_admin_button)
@@ -3080,9 +3114,9 @@ class MingSettings(Adw.ApplicationWindow):
                         "已开启" if ssh.get("active") else "已关闭",
                         "已开启" if self.security_updates_switch.get_active() and updates.get("effective") else "未生效"))
             else:
-                self.security_summary_row.set_title("需要设置本机管理员")
+                self.security_summary_row.set_title("需要本机授权")
                 self.security_summary_row.set_subtitle(
-                    "请先在账户页面设置本机管理员密码，再更改保护设置。")
+                    "请先在账户页面设置本机密码，再更改保护设置。")
             return False
 
         def load_security_status():
@@ -3111,7 +3145,7 @@ class MingSettings(Adw.ApplicationWindow):
         if self.loading_security_state:
             return
         if not self.security_admin_ready:
-            self.toast("请先在账户页面设置本机管理员密码。")
+            self.toast("请先在账户页面设置本机密码。")
             self.refresh_security_status()
             return
         value = ("home" if control.get_active() else "public") if name == "profile" else (
@@ -6370,15 +6404,15 @@ class MingSettings(Adw.ApplicationWindow):
             diag_grp.add(self.button_row("Surface 支持", "仅 Surface 设备需要；会添加 linux-surface 第三方源。", surface))
 
         raw_grp = Adw.PreferencesGroup(
-            title="原始诊断",
+            title="脱敏摘要",
             description="可复制或导出脱敏检查摘要。此操作不会自动上传。")
         box.append(raw_grp)
-        export_raw = Gtk.Button(label="导出原始诊断")
+        export_raw = Gtk.Button(label="导出脱敏摘要")
         export_raw.connect("clicked", lambda _button: self.export_hardware_diagnostics(copy_only=False))
-        copy_raw = Gtk.Button(label="复制原始诊断")
+        copy_raw = Gtk.Button(label="复制脱敏摘要")
         copy_raw.connect("clicked", lambda _button: self.export_hardware_diagnostics(copy_only=True))
-        raw_grp.add(self.button_row("导出原始诊断", "保存结构化诊断到桌面，便于发送给支持人员。", export_raw))
-        raw_grp.add(self.button_row("复制原始诊断", "复制结构化诊断到剪贴板；页面本身不展示原文。", copy_raw))
+        raw_grp.add(self.button_row("导出脱敏摘要", "在桌面保存本机检测结果，你可以自行查看或分享。", export_raw))
+        raw_grp.add(self.button_row("复制脱敏摘要", "仅复制经过脱敏的字段。", copy_raw))
         self.hardware_page = sc
         self.refresh_hardware_status()
         return sc
@@ -6452,16 +6486,16 @@ class MingSettings(Adw.ApplicationWindow):
         def done(snapshot, error):
             snapshot = snapshot or {"ok": False, "error": error or "无法导出硬件诊断。", "content": ""}
             if not snapshot.get("ok"):
-                self.toast("导出原始诊断失败：%s" % snapshot.get("error"), "error")
+                self.toast("导出脱敏摘要失败：%s" % snapshot.get("error"), "error")
                 return False
             content = snapshot["content"]
             if copy_only:
                 display = Gdk.Display.get_default()
                 if not display:
-                    self.toast("无法访问剪贴板；请使用“导出原始诊断”。", "warning")
+                    self.toast("无法访问剪贴板；请使用“导出脱敏摘要”。", "warning")
                     return False
                 display.get_clipboard().set(content)
-                self.toast("原始诊断已复制到剪贴板。", "info")
+                self.toast("脱敏摘要已复制到剪贴板。", "info")
                 return False
             desktop = os.path.join(HOME, "Desktop")
             target_dir = desktop if os.path.isdir(desktop) else HOME
@@ -6470,9 +6504,9 @@ class MingSettings(Adw.ApplicationWindow):
                 with open(target, "w", encoding="utf-8") as handle:
                     handle.write(content)
             except OSError as exc:
-                self.toast("导出原始诊断失败：%s" % exc, "error")
+                self.toast("导出脱敏摘要失败：%s" % exc, "error")
                 return False
-            self.toast("原始诊断已导出到 %s。" % target, "info")
+            self.toast("脱敏摘要已导出到 %s。" % target, "info")
             return False
 
         run_task_async(hardware_export_snapshot, done)
