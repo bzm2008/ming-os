@@ -837,6 +837,10 @@ MINGWINERUNTIMEPOLICY
 #!/usr/bin/env bash
 set -u
 
+if (( EUID == 0 )); then
+    echo "请在自己的桌面账户中打开 AppImage。" >&2
+    exit 3
+fi
 appimage="${1:-}"
 shift || true
 if [[ -z "${appimage}" || ! -f "${appimage}" || ! -x "${appimage}" ]]; then
@@ -1020,8 +1024,14 @@ fi
 result_file="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ming-appimage-result.XXXXXX" 2>/dev/null || true)"
 [[ -n "${result_file}" ]] || exit 1
 trap 'rm -f "${result_file}"' EXIT
-if /usr/local/bin/ming-appimage-installer "${appimage_file}" >"${result_file}"; then
-    rc=0
+if /usr/local/bin/ming-appimage-installer inspect -- "${appimage_file}" >"${result_file}"; then
+    expected=$(python3 -IB -c 'import json,sys;print(json.load(sys.stdin)["sha256"])' <"${result_file}") || exit 1
+    [[ $expected =~ ^[0-9a-f]{64}$ ]] || exit 1
+    command -v zenity >/dev/null || exit 1
+    zenity --question --no-markup --title="安装 AppImage" --ok-label="安装" --cancel-label="取消" \
+        --text="仅安装到当前账户。发布者身份未经验证，请确认文件来源可信。\n文件：${appimage_file}\nSHA256：$expected" || exit 0
+    /usr/local/bin/ming-appimage-installer install --sha256 "$expected" -- "${appimage_file}" >"${result_file}"
+    rc=$?
 else
     rc=$?
 fi
@@ -1044,7 +1054,7 @@ else:
     title = "AppImage 安装失败"
     text = str(result.get("error") or "文件格式不受支持。")
 if shutil.which("zenity"):
-    subprocess.run(["zenity", "--info" if ok else "--error", "--title=" + title, "--text=" + text, "--width=520"], check=False)
+    subprocess.run(["zenity", "--no-markup", "--info" if ok else "--error", "--title=" + title, "--text=" + text, "--width=520"], check=False)
 elif shutil.which("notify-send"):
     subprocess.run(["notify-send", "-u", "normal" if ok else "critical", title, text], check=False)
 raise SystemExit(0 if ok else 1)

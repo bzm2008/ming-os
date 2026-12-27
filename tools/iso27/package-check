@@ -8,6 +8,8 @@ root=/package-check
 # Reject a stale copy in either the Settings library or the CLI used to connect.
 cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
 cmp assets/ming-device-control.py "$root/usr/local/lib/ming-os/ming-device-control.py"
+cmp assets/ming-appimage-installer.py "$root/usr/local/bin/ming-appimage-installer"
+cmp assets/ming-wine-installer.py "$root/usr/local/bin/ming-wine-installer"
 cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installer"
 cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
 # Check both the bytes in the package and the exact allowed app resource.

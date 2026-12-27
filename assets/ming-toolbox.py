@@ -1188,6 +1188,17 @@ def main(argv=None):
         return 0
     if args.store_request and not re.fullmatch(r"[a-f0-9]{32}", args.store_request):
         parser.error("--store-request 无效")
+    if args.install_windows and os.access("/usr/local/bin/ming-compat", os.X_OK):
+        # File handoff does not depend on optional Toolbox modules. The
+        # Windows UI owns the review, identity token and explicit consent.
+        if args.install_wine or args.store_request:
+            parser.error("Windows 本地文件不能与商店请求混用。")
+        path = pathlib.Path(args.install_windows).absolute()
+        try:
+            subprocess.Popen(["/usr/local/bin/ming-compat", str(path)], shell=False)
+        except OSError:
+            return 1
+        return 0
     return _gtk_main(
         args.section, args.install_windows or "", args.install_wine or "",
         args.store_request or "",

@@ -173,7 +173,7 @@ def launch(path=None, query=''):
                 button.connect('clicked',callback)
                 row.add_suffix(button)
 
-        def install(review):
+        def install(review,portable=False):
             try:
                 if os.geteuid()==0 or not stamp or identity(path)!=stamp:
                     raise ValueError()
@@ -186,7 +186,7 @@ def launch(path=None, query=''):
                     return str(report.get('error') or '未找到可用的启动入口。')[:200]
                 manage(report['metadata'])
                 return '已创建应用入口。请选择“打开”检查实际运行情况。'
-            worker([manager,'install',str(path),'--reviewed',review['identity']],result)
+            worker([manager,'portable' if portable else 'install',str(path),'--reviewed',review['identity']],result)
 
         def inspected(p):
             review=json.loads(p.stdout)
@@ -203,6 +203,11 @@ def launch(path=None, query=''):
                        str(path.name)+'\n'+detail+'\nSHA256 '+review['sha256'][:16]+'…\n'
                        '未验证发布者签名。程序会以你的身份运行，能访问个人文件。','确认运行',
                        lambda:install(review)))
+                if review['kind']=='exe':
+                    action(wine,'单文件便携应用','仅适用于不需要安装和配套文件的 EXE。','添加到应用',
+                           lambda _:confirm('添加便携应用？',path.name+'\n会复制到独立的本机目录。'
+                                            '本次不会运行这个程序。仅在信任来源后打开。','添加',
+                                            lambda:install(review,portable=True)))
             else:
                 action(wine,'安装兼容环境',needs+extra,'准备',prepare)
             return detail+'。仅完成文件检查，未运行程序。'

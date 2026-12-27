@@ -47,50 +47,66 @@ class FirefoxDefaultContracts(unittest.TestCase):
 
 
 class AppImageInstallerContracts(unittest.TestCase):
+    @staticmethod
+    def structural_type2(installer, path):
+        # Structural ELF + SquashFS fixture, used for parser and copy tests only.
+        ident = b"\x7fELF\x02\x01\x01\x00AI\x02" + b"\x00" * 5
+        runtime_size = 192
+        header = installer.ELF_HEADER.pack(ident, 2, 62, 1, 0x400080, 64, 128,
+                                           0, 64, 56, 1, 64, 1, 0)
+        program = installer.PROGRAM_HEADER.pack(1, 5, 0, 0x400000, 0, runtime_size, runtime_size, 4096)
+        superblock = installer.SQUASHFS_HEADER.pack(
+            0x73717368, 1, 0, 4096, 0, 1, 12, 0, 1, 4, 0,
+            0, 160, 150, 2**64 - 1, 96, 120, 2**64 - 1, 2**64 - 1)
+        path.write_bytes((header + program).ljust(runtime_size, b"\x00") + superblock + b"\x00" * 64)
+
     def test_user_appimage_install_creates_a_user_owned_desktop_launcher(self):
         installer = load_module("ming_appimage_installer", APPIMAGE_PATH)
         with CanonicalTempDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "Example.AppImage"
-            # A minimal x86_64 type-2 AppImage header is enough for validation;
-            # it is never executed by this unit test.
-            source.write_bytes(
-                b"\x7fELF\x02\x01\x01\x00AI\x02" + b"\x00" * 5
-                + b"\x02\x00\x3e\x00"
-            )
-            home = root / "home"
-            result = installer.AppImageInstaller(home=home, uid_getter=lambda: 1000).install(source)
+            self.structural_type2(installer, source)
+            manager = installer.AppImageInstaller(home=root / "home", uid_getter=lambda: 1000, architecture="amd64")
+            preview = manager.inspect(source)
+            self.assertTrue(preview["ok"], preview)
+            result = manager.install(source, preview["sha256"])
 
             self.assertTrue(result["ok"], result)
             target = pathlib.Path(result["installed_file"])
             launcher = pathlib.Path(result["desktop_file"])
             self.assertTrue(target.is_file())
-            if __import__("os").name != "nt":
-                self.assertTrue(target.stat().st_mode & 0o100)
+            self.assertEqual(source.read_bytes(), target.read_bytes())
+            self.assertTrue(target.stat().st_mode & 0o100)
             self.assertTrue(launcher.is_file())
             desktop = launcher.read_text(encoding="utf-8")
-            self.assertIn("Exec=/usr/local/bin/ming-appimage-run ", desktop)
-            self.assertIn(target.name, desktop)
+            self.assertIn("Exec=/usr/local/bin/ming-appimage-installer run ", desktop)
+            self.assertIn(result["app_id"], desktop)
             self.assertIn("Icon=application-x-executable", desktop)
 
-    def test_appimage_validation_reads_a_fixed_header_and_requires_type2_magic(self):
-        source = APPIMAGE_PATH.read_text(encoding="utf-8")
-        self.assertIn("APPIMAGE_MAGIC = b\"AI\\x02\"", source)
-        self.assertIn("handle.read(APPIMAGE_HEADER_SIZE)", source)
-        self.assertNotIn("resolved.read_bytes()", source)
+    def test_appimage_validation_requires_type2_header_program_and_squashfs(self):
+        installer = load_module("ming_appimage_installer_header", APPIMAGE_PATH)
+        source_code = APPIMAGE_PATH.read_text(encoding="utf-8")
+        self.assertIn('APPIMAGE_MAGIC = b"AI\\x02"', source_code)
+        self.assertIn("handle.read(APPIMAGE_HEADER_SIZE)", source_code)
+        self.assertNotIn("resolved.read_bytes()", source_code)
+        with CanonicalTempDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / "HeaderOnly.AppImage"
+            source.write_bytes(b"\x7fELF\x02\x01\x01\x00AI\x02" + b"\x00" * 5 + b"\x02\x00\x3e\x00")
+            manager = installer.AppImageInstaller(home=root / "home", uid_getter=lambda: 1000, architecture="amd64")
+            self.assertFalse(manager.inspect(source)["ok"])
+            self.assertFalse((root / "home").exists())
 
     def test_appimage_installer_rejects_an_elf_without_the_appimage_magic(self):
         installer = load_module("ming_appimage_installer_magic", APPIMAGE_PATH)
         with CanonicalTempDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "NotAnAppImage.AppImage"
-            source.write_bytes(
-                b"\x7fELF\x02\x01\x01\x00BAD" + b"\x00" * 5
-                + b"\x02\x00\x3e\x00"
-            )
-            result = installer.AppImageInstaller(
-                home=root / "home", uid_getter=lambda: 1000
-            ).install(source)
+            self.structural_type2(installer, source)
+            data = bytearray(source.read_bytes())
+            data[8:11] = b"BAD"
+            source.write_bytes(data)
+            result = installer.AppImageInstaller(home=root / "home", uid_getter=lambda: 1000, architecture="amd64").inspect(source)
             self.assertFalse(result["ok"])
             self.assertEqual("validation_failed", result["state"])
             self.assertIn("AppImage", result["error"])
@@ -100,13 +116,10 @@ class AppImageInstallerContracts(unittest.TestCase):
         with CanonicalTempDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "Fallback.AppImage"
-            source.write_bytes(
-                b"\x7fELF\x02\x01\x01\x00AI\x02" + b"\x00" * 5
-                + b"\x02\x00\x3e\x00"
-            )
-            result = installer.AppImageInstaller(
-                home=root / "home", uid_getter=lambda: 1000
-            ).install(source)
+            self.structural_type2(installer, source)
+            manager = installer.AppImageInstaller(home=root / "home", uid_getter=lambda: 1000, architecture="amd64")
+            result = manager.install(source, manager.inspect(source)["sha256"])
+            self.assertTrue(result["ok"], result)
             self.assertIn(result["run_mode"], {"direct", "extract-and-run"})
             if not result["fuse_ready"]:
                 self.assertEqual("extract-and-run", result["run_mode"])
@@ -116,13 +129,15 @@ class AppImageInstallerContracts(unittest.TestCase):
         with CanonicalTempDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "Bad.AppImage"
-            source.write_bytes(b"not an executable")
+            self.structural_type2(installer, source)
             home = root / "home"
-            result = installer.AppImageInstaller(home=home, uid_getter=lambda: 0).install(source)
-
+            result = installer.AppImageInstaller(home=home, uid_getter=lambda: 0, architecture="amd64").inspect(source)
             self.assertFalse(result["ok"])
             self.assertEqual("permission_denied", result["state"])
-            self.assertFalse((home / ".local" / "opt" / "appimages").exists())
+            result = installer.AppImageInstaller(home=home, uid_getter=lambda: 1000, architecture="arm64").inspect(source)
+            self.assertFalse(result["ok"])
+            self.assertEqual("wrong_architecture", result["state"])
+            self.assertFalse(home.exists())
 
 
 class SharedIconResolverContracts(unittest.TestCase):

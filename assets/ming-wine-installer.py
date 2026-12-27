@@ -522,7 +522,7 @@ class WineInstaller:
             return False
         return rc == 0
 
-    def install(self, source, reviewed=None):
+    def install(self, source, reviewed=None, portable=False):
         if self.uid_getter() == 0:
             return {"ok": False, "state": "permission_denied", "error": "Wine 应用必须由当前登录用户安装。"}
         path, error = self._validate_source(source)
@@ -531,6 +531,8 @@ class WineInstaller:
         review = self.inspect(path)
         if not review["ok"]:
             return review
+        if portable and (not reviewed or review["kind"] != "exe"):
+            return {"ok": False, "state": "review_required", "error": "请先核对单文件 EXE 后再添加便携应用。"}
         if reviewed is not None and reviewed != review["identity"]:
             return {"ok": False, "state": "source_changed", "error": "安装文件已变动，请重新确认。"}
         architecture = review["architecture"]
@@ -546,6 +548,8 @@ class WineInstaller:
         if existing and existing.get("source_sha256") != review["sha256"]:
             return {"ok": False, "state": "source_conflict",
                     "error": "同名安装包的内容已变化，原有应用已保留。请另选文件名或使用厂商升级入口。"}
+        if existing and existing.get("state") in ("installed", "installed_with_refresh_warning"):
+            return {"ok": False, "state": "already_installed", "error": "该程序已安装，请从应用列表打开。"}
         try:
             staged_path, source_sha256 = self._stage_source(path, review)
         except ValueError as exc:
@@ -561,6 +565,9 @@ class WineInstaller:
             self._log("install", "path_security_failed", path, error)
             return {"ok": False, "state": "path_security_failed", "kind": kind,
                     "error": error}
+        drive = prefix / "drive_c"
+        if drive.is_symlink() or (drive.exists() and not drive.is_dir()):
+            return {"ok": False, "state": "path_security_failed", "error": "Wine 应用目录无法安全使用。"}
         command = ("wine", "msiexec", "/i", str(staged_path)) if kind == "msi" else ("wine", str(staged_path))
         env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH=architecture)
         before = self._snapshot_executables(prefix)
@@ -571,24 +578,30 @@ class WineInstaller:
             "prefix": str(prefix), "launch_target": "", "architecture": architecture,
             "lab": {"dxvk": False, "proton": False, "game_mode": False},
         }
+        metadata["portable"] = portable
         self._write_metadata(path, metadata)
         try:
             self._ensure_private_file(staged_path)
             if self._sha256_file(staged_path) != source_sha256:
                 raise OSError("暂存安装包已变化，请重新检查。")
-            rc, output, stderr = self.runner(command, timeout=900, env=env)
+            if portable:
+                location = self._ensure_private_directory(drive / "MingPortable")
+                launch_target = location / "MingPortable.exe"
+                if launch_target.is_symlink() or launch_target.exists():
+                    raise OSError("已有便携应用文件，已保留原有数据。")
+                os.rename(staged_path, launch_target)
+                metadata["staged_source"] = str(launch_target)
+            else:
+                rc, _output, stderr = self.runner(command, timeout=900, env=env)
+                if rc:
+                    raise OSError(stderr or "Wine 安装失败。")
+                launch_target = self._discover_launch_target(prefix, before)
         except (OSError, subprocess.SubprocessError) as exc:
             metadata.update(state="install_failed", error=self._redact(exc))
             self._write_metadata(path, metadata)
             self._log("install", "install_failed", path, exc)
             return {"ok": False, "state": "install_failed", "kind": kind, "prefix": str(prefix), "error": self._redact(exc)}
-        if rc != 0:
-            metadata.update(state="install_failed", error=self._redact(stderr or "Wine 安装失败。"))
-            self._write_metadata(path, metadata)
-            self._log("install", "install_failed", path, metadata["error"])
-            return {"ok": False, "state": "install_failed", "kind": kind, "prefix": str(prefix), "error": metadata["error"]}
 
-        launch_target = self._discover_launch_target(prefix, before)
         if launch_target is not None:
             launch_target = self._validated_launch_target(path, {"launch_target": str(launch_target)})
         if launch_target is None:
@@ -612,6 +625,9 @@ class WineInstaller:
         self._write_metadata(path, metadata)
         refreshed = self._refresh_desktop()
         state = "installed" if refreshed else "installed_with_refresh_warning"
+        if not refreshed:
+            metadata.update(state=state, refresh_warning=True)
+            self._write_metadata(path, metadata)
         self._log("install", state, path)
         return {
             "ok": True, "state": state, "kind": kind, "app_id": app_id,
@@ -824,6 +840,8 @@ class WineInstaller:
             if uid is not None and int(getattr(info, "st_uid", uid)) != uid:
                 return None
         try:
+            if metadata.get("portable") and self._sha256_file(current) != metadata.get("source_sha256"):
+                return None
             with current.open("rb") as stream:
                 _pe_info(stream, os.fstat(stream.fileno()).st_size)
         except (OSError, ValueError):
@@ -946,7 +964,10 @@ class WineInstaller:
                 if self._sha256_file(staged) != metadata.get("source_sha256"):
                     raise OSError("已保存的 MSI 文件已变化，请重新检查。")
                 command = ("wine", "msiexec", "/x", str(staged))
-            rc, output, stderr = self.runner(command, timeout=300, env=dict(os.environ, WINEPREFIX=str(prefix)))
+            if metadata.get("portable"):
+                rc, stderr = 0, ""
+            else:
+                rc, _, stderr = self.runner(command, timeout=300, env=dict(os.environ, WINEPREFIX=str(prefix)))
         except (OSError, subprocess.SubprocessError) as exc:
             self._log("uninstall", "uninstall_failed", application, exc)
             return {"ok": False, "state": "uninstall_failed", "error": self._redact(exc)}
@@ -954,7 +975,7 @@ class WineInstaller:
             error = self._redact(stderr or "Wine 卸载失败。")
             self._log("uninstall", "uninstall_failed", application, error)
             return {"ok": False, "state": "uninstall_failed", "error": error}
-        if launch_target.is_file():
+        if not metadata.get("portable") and launch_target.is_file():
             error = "卸载程序已关闭，但应用文件仍存在；为避免误删数据，Ming 工具箱没有清理该兼容环境。"
             self._log("uninstall", "uninstall_cancelled_or_incomplete", application, error)
             return {"ok": False, "state": "uninstall_cancelled_or_incomplete", "error": error}
@@ -1016,7 +1037,7 @@ class WineInstaller:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="ming-wine-installer")
-    parser.add_argument("action", choices=("runtime", "inspect", "install", "launch", "run", "uninstall", "list"))
+    parser.add_argument("action", choices=("runtime", "inspect", "install", "portable", "launch", "run", "uninstall", "list"))
     parser.add_argument("value", nargs="?")
     parser.add_argument("--reviewed", help="identity returned by inspect")
     args = parser.parse_args(argv)
@@ -1031,11 +1052,11 @@ def main(argv=None):
         result = {"ok": False, "state": "invalid_request", "error": "缺少应用或安装文件。"}
     elif args.action == "inspect":
         result = installer.inspect(args.value)
-    elif args.action == "install":
+    elif args.action in ("install", "portable"):
         if not re.fullmatch(r"[0-9a-f]{64}", args.reviewed or ""):
             result = {"ok": False, "state": "review_required", "error": "请先检查文件并确认安装。"}
         else:
-            result = installer.install(args.value, reviewed=args.reviewed)
+            result = installer.install(args.value, reviewed=args.reviewed, portable=args.action == "portable")
     elif args.action == "launch":
         result = installer.launch(args.value)
     elif args.action == "run":

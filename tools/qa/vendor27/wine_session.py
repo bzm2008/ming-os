@@ -65,17 +65,32 @@ def test():
     root = Path.home()
     exe, msi = root / "MingSample.exe", root / "Ming Sample.msi"
     REPORT["wine"] = manager("runtime").get("version")
+    identities = {}
     for kind, path in (("exe", exe), ("msi", msi)):
         REPORT["step"] = "inspect_" + kind
         probe = manager("inspect", str(path))
         require(probe["kind"] == kind and probe["architecture"] == "win64"
                 and hashlib.sha256(path.read_bytes()).hexdigest() == probe["sha256"], "identity_mismatch")
         REPORT[kind + "_sha256"] = probe["sha256"]
+        identities[kind] = probe["identity"]
+    REPORT["step"] = "portable"
+    portable = manager("portable", str(exe), "--reviewed", identities["exe"])
+    direct = Path(portable["desktop_file"])
+    portable_prefix = Path(portable["prefix"])
+    require(portable["metadata"]["portable"] and not visible() and direct.is_file()
+            and Path(portable["metadata"]["launch_target"]).read_bytes() == exe.read_bytes(),
+            "portable_copy_or_unexpected_launch")
+    launch(direct, "portable_first")
+    launch(direct, "portable_reopened")
+    REPORT["step"] = "portable_uninstall"
+    manager("uninstall", portable["app_id"])
+    require(not direct.exists() and not portable_prefix.exists() and exe.is_file(), "portable_remove")
+    REPORT["portable_verified"] = True
     REPORT["step"] = "install"
-    result = manager("install", str(msi), "--reviewed", probe["identity"], timeout=135)
+    result = manager("install", str(msi), "--reviewed", identities["msi"], timeout=135)
     target, desktop = Path(result["metadata"]["launch_target"]), Path(result["desktop_file"])
     prefix = Path(result["prefix"])
-    require(target.is_file() and prefix in target.parents and desktop.is_file()
+    require(prefix != portable_prefix and target.is_file() and prefix in target.parents and desktop.is_file()
             and target.read_bytes() == exe.read_bytes(), "missing_entry_or_changed_program")
     REPORT["installed_exe_verified"] = True
     REPORT["private_prefix"] = prefix.stat().st_mode & 0o077 == 0

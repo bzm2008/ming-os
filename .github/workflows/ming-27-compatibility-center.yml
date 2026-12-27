@@ -23,3 +23,35 @@ jobs:
           path: ${{ runner.temp }}/wine27.json
           if-no-files-found: error
           retention-days: 7
+  appimage:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build an original local AppImage and verify its complete lifecycle offline
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d "$RUNNER_TEMP/appimage.XXXXXXXX")
+          install -m755 assets/ming-appimage-installer.py "$d/ming-appimage-installer"
+          install -m644 tools/qa/appimage27/{guest.py,runtime.c} "$d"
+          docker build -q -t ming-appimage-test -f- "$d" <<'IMAGE'
+          FROM debian:13
+          RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends python3 gcc libc6-dev libglib2.0-bin squashfs-tools desktop-file-utils && useradd -m -s /bin/bash appfixture
+          COPY ming-appimage-installer /usr/local/bin/
+          COPY guest.py runtime.c /opt/qa/
+          USER appfixture
+          ENV HOME=/home/appfixture LANG=C.UTF-8
+          IMAGE
+          timeout 120s docker run --rm --network=none --memory=2g --cpus=2 ming-appimage-test \
+            python3 -IB /opt/qa/guest.py --output /tmp/result.json | tee "$RUNNER_TEMP/appimage27.json"
+          jq -e '.accepted and .user_data_preserved and .stable_upgrade_identity' "$RUNNER_TEMP/appimage27.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-appimage
+          path: ${{ runner.temp }}/appimage27.json
+          if-no-files-found: error
+          retention-days: 7

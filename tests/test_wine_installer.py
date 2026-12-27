@@ -344,6 +344,7 @@ class WineInstallerTests(unittest.TestCase):
             result = installer.uninstall(source)
             self.assertTrue(result["ok"])
             self.assertFalse(installer.prefix_for(source).parent.exists())
+            self.assertTrue((pathlib.Path(result["recovery"]) / "prefix").is_dir())
             self.assertFalse(entry.exists())
 
     def test_visible_desktop_entry_uses_ming_launch_proxy(self):
@@ -505,6 +506,149 @@ class WineInstallerTests(unittest.TestCase):
             self.assertEqual("/usr/bin/gamemoderun", calls[0][0])
             self.assertEqual("dxgi,d3d11=n,b", calls[0][2]["WINEDLLOVERRIDES"])
             self.assertIn("+timestamp", calls[0][2]["WINEDEBUG"])
+
+
+class WindowsReviewTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name).resolve()
+        self.source = self.root / "Sample.exe"
+        self.source.write_bytes(fixture_pe())
+        self.runner = mock.Mock(return_value=(0, "wine", ""))
+        self.installer = MODULE.WineInstaller(home=self.root / "home", runner=self.runner)
+
+    def test_unknown_or_non_application_never_reaches_wine(self):
+        invalid = (b"MZ", b"MSI", b"not a Windows file", fixture_pe(machine=0xAA64),
+                   fixture_pe(subsystem=1), fixture_pe(flags=0x2002), fixture_pe(flags=0x1002),
+                   fixture_pe(flags=0), fixture_pe()[:-1])
+        for payload in invalid:
+            with self.subTest(size=len(payload)):
+                self.source.write_bytes(payload)
+                self.assertFalse(self.installer.inspect(self.source)["ok"])
+                self.assertFalse(self.installer.install(self.source)["ok"])
+        self.runner.assert_not_called()
+        self.assertFalse(self.installer.root.exists())
+
+    def test_review_records_static_imports_without_launching_anything(self):
+        raw = bytearray(fixture_pe())
+        for offset, number in ((260, 2), (272, 4096), (276, 40), (524, 4224)):
+            raw[offset:offset + 4] = number.to_bytes(4, "little")
+        raw[640:654] = b"VCRUNTIME.DLL\0"
+        self.source.write_bytes(raw)
+        review = self.installer.inspect(self.source)
+        self.assertEqual("win64", review["architecture"])
+        self.assertEqual(["vcruntime.dll"], review["imports"])
+        self.assertIn("Visual C++", review["requirements"])
+        self.assertFalse(review["publisher_verified"])
+        self.assertRegex(review["identity"], r"^[0-9a-f]{64}$")
+        self.runner.assert_not_called()
+
+    def test_same_name_and_contents_replaced_after_review_are_rejected(self):
+        review = self.installer.inspect(self.source)
+        other = self.root / "replacement.exe"
+        other.write_bytes(self.source.read_bytes())
+        other.replace(self.source)
+        result = self.installer.install(self.source, reviewed=review["identity"])
+        self.assertEqual("source_changed", result["state"])
+        self.runner.assert_not_called()
+
+    def test_change_during_handoff_preserves_previous_staged_object(self):
+        review = self.installer.inspect(self.source)
+        staged, digest = self.installer._stage_source(self.source, review)
+        self.source.write_bytes(fixture_pe() + b"changed")
+        with self.assertRaises(ValueError):
+            self.installer._stage_source(self.source, review)
+        self.assertEqual(digest, self.installer._sha256_file(staged))
+        self.assertEqual(fixture_pe(), staged.read_bytes())
+        self.assertEqual([], list(staged.parent.glob(".installer-*")))
+
+    def test_msi_requires_real_database_and_unambiguous_platform(self):
+        source = self.root / "setup.msi"
+        source.write_bytes(fixture_pe())
+        self.assertFalse(self.installer.inspect(source)["ok"])
+        source.write_bytes(bytes.fromhex("d0cf11e0a1b11ae1") + bytes(504))
+
+        def read(command, *, stdout, **kwargs):
+            self.assertEqual(("/usr/bin/msiinfo",), command[:1])
+            self.assertIn(command[1], ("tables", "suminfo"))
+            self.assertFalse(kwargs["shell"])
+            self.assertEqual("/proc/self/fd/%d" % kwargs["pass_fds"][0], command[2])
+            stdout.write(tables if command[1] == "tables" else template)
+            return mock.Mock(returncode=0)
+
+        tables = b"Property\nDirectory\nComponent\nInstallExecuteSequence\n"
+        with mock.patch.object(MODULE.os, "access", return_value=True), \
+                mock.patch.object(MODULE.subprocess, "run", side_effect=read):
+            for platform, expected in (("x64", "win64"), ("Intel", "win32"), ("Intel64", None),
+                                       ("ARM64", None), ("Intel,x64", None), ("", None)):
+                template = ("Template: %s;1033\n" % platform).encode()
+                self.assertEqual(expected, self.installer.inspect(source).get("architecture"))
+            tables = b"WordDocument\n"
+            template = b"Template: x64;1033\n"
+            self.assertFalse(self.installer.inspect(source)["ok"])
+        self.runner.assert_not_called()
+
+    def test_installed_entry_never_guesses_a_windows_system_binary(self):
+        prefix = self.root / "prefix"
+        for name in ("windows/system32/notepad.exe", "Program Files/Internet Explorer/iexplore.exe"):
+            file = prefix / "drive_c" / name
+            file.parent.mkdir(parents=True)
+            file.write_bytes(fixture_pe())
+        self.assertIsNone(self.installer._discover_launch_target(prefix))
+        for name in ("demo.exe", "second.exe"):
+            file = prefix / "drive_c/Program Files/Sample" / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(fixture_pe())
+        self.assertIsNone(self.installer._discover_launch_target(prefix))
+
+    def test_desktop_uses_fixed_program_and_id_when_legacy_broker_is_absent(self):
+        with mock.patch.object(MODULE.os, "access", return_value=False):
+            desktop = self.installer._write_desktop_by_id("demo", "Example\nExec=bad")
+        entries = [line for line in desktop.read_text().splitlines() if line.startswith("Exec=")]
+        self.assertEqual(["Exec=/usr/local/bin/ming-wine-installer run demo"], entries)
+
+    def test_portable_exe_requires_review_and_only_adds_verified_copy(self):
+        review = self.installer.inspect(self.source)
+        self.assertFalse(self.installer.install(self.source, portable=True)["ok"])
+        self.runner.assert_not_called()
+        result = self.installer.install(self.source, reviewed=review["identity"], portable=True)
+        self.assertTrue(result["ok"])
+        target = pathlib.Path(result["metadata"]["launch_target"])
+        self.assertEqual(self.source.read_bytes(), target.read_bytes())
+        self.assertTrue(pathlib.Path(result["desktop_file"]).exists())
+        self.assertTrue(result["metadata"]["portable"])
+        self.assertFalse(any(str(c.args[0][-1]).endswith(".exe") for c in self.runner.call_args_list))
+        target.write_bytes(fixture_pe() + b"changed")
+        self.assertEqual("launch_target_invalid", self.installer.launch(result["app_id"])["state"])
+        target.write_bytes(self.source.read_bytes())
+        self.assertTrue(self.installer.uninstall(result["app_id"])["ok"])
+        self.assertFalse(pathlib.Path(result["desktop_file"]).exists())
+        self.assertTrue(self.source.is_file())
+
+    def test_invalid_or_changed_input_never_launches_a_managed_installation(self):
+        result = self.installer.install_managed(
+            self.source, "test", "drive_c/Program Files/Test/test.exe", artifact_sha256="0" * 64)
+        self.assertEqual("integrity_failed", result["state"])
+        self.assertFalse(self.installer.prefix_for("test").exists())
+        self.assertFalse(any(str(c.args[0][-1]).endswith(".exe") for c in self.runner.call_args_list))
+
+    def test_privileged_sessions_never_run_windows_install_launch_or_removal(self):
+        installer = MODULE.WineInstaller(home=self.root, runner=self.runner, uid_getter=lambda: 0)
+        for method in (installer.install, installer.launch, installer.run_foreground, installer.uninstall):
+            self.assertEqual("permission_denied", method(self.source)["state"])
+        self.assertEqual("permission_denied", installer.install_managed(
+            self.source, "test", "drive_c/Program Files/app.exe")["state"])
+        self.runner.assert_not_called()
+
+    def test_uninstall_without_usable_metadata_must_not_remove_any_app_data(self):
+        prefix = self.installer.prefix_for("example")
+        prefix.mkdir(parents=True)
+        saved = prefix / "saved"
+        saved.write_bytes(b"fixture")
+        self.assertEqual("uninstall_unverified", self.installer.uninstall("example")["state"])
+        self.assertEqual(b"fixture", saved.read_bytes())
+        self.runner.assert_not_called()
 
 
 if __name__ == "__main__":

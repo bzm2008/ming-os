@@ -26,7 +26,7 @@ class PackageRuntimeContracts(unittest.TestCase):
         self.assertIn('Path("/usr/local/share/applications")', PHONE)
 
     def test_appimage_launcher_is_readable_by_desktop_catalog(self):
-        self.assertIn("os.chmod(desktop, 0o644)", APPIMAGE)
+        self.assertIn("self._atomic_write(desktop, desired, 0o644)", APPIMAGE)
 
     def test_appimage_runner_has_a_no_fuse_extract_fallback(self):
         self.assertIn("ming-appimage-run", DESKTOP)
