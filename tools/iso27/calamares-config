@@ -74,6 +74,9 @@ instances:
 - id: ming-types
   module: shellprocess
   config: ming-types.conf
+- id: ming-first
+  module: shellprocess
+  config: ming-first.conf
 - id: ming-target
   module: shellprocess
   config: ming-target.conf
@@ -96,6 +99,7 @@ sequence:
   - unpackfs
   - machineid
   - fstab
+  - shellprocess@ming-first
   - users
   - displaymanager
   - networkcfg
@@ -118,6 +122,7 @@ DM
 echo '---' > modules/ming-verify.conf
 printf '%s\n' '---' 'dontChroot: true' 'timeout: 120' 'script:' '  - "/usr/local/sbin/ming-fix-partition-types"' > modules/ming-types.conf
 printf '%s\n' '---' 'dontChroot: true' 'timeout: 360' 'script:' '  - "/usr/local/sbin/ming-target27"' > modules/ming-target.conf
+printf '%s\n' '---' 'dontChroot: false' 'timeout: 20' 'script:' '  - "/usr/libexec/ming-first-run inspect-empty-home"' > modules/ming-first.conf
 cat > modules/users.conf <<'EOF'
 ---
 defaultGroups: [ users, sudo, audio, video, render, plugdev, netdev, lp ]

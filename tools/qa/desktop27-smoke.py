@@ -49,6 +49,18 @@ def main():
         else:
             raise RuntimeError('session or shell IPC not ready')
         time.sleep(3)
+        # A disposable, empty profile is NOT an installed owner. First check
+        # that the session itself did not infer "new install" from missing JSON.
+        if subprocess.run(["pgrep", "-u", str(os.getuid()), "-f",
+                           r"(^|/| )ming-oobe( |$)"], check=False,
+                          stdout=subprocess.DEVNULL).returncode != 1:
+            raise RuntimeError("welcome opened without installer enrollment")
+        # Exercise the standalone UI as well. Genuine auto-launch is tested
+        # after actual disk installation in the four virtual machines.
+        welcome = subprocess.Popen(["/usr/bin/ming-oobe"])
+        time.sleep(3)
+        if welcome.poll() is not None:
+            raise RuntimeError("manual welcome did not start")
         # First-run must actually be readable over the running compositor.
         subprocess.run(['import', '-window', 'root', str(target / 'first-screen.png')], check=True)
         (target / 'first-tree.txt').write_bytes(subprocess.check_output(['xwininfo', '-root', '-tree']))
@@ -58,7 +70,8 @@ def main():
         if bright < 115000:
             raise RuntimeError(f'first run card is not visible: {bright} light pixels')
         subprocess.run(['xdotool','key','Escape'],check=True)
-        time.sleep(2)
+        if welcome.wait(timeout=8) != 0:
+            raise RuntimeError("welcome did not acknowledge skip")
         if not json.loads((config/'settings.json').read_text())['oobe']['completed']:
             raise RuntimeError('welcome failed to persist completion')
         prop = subprocess.check_output(['xprop', '-root', '_NET_SUPPORTING_WM_CHECK'], universal_newlines=True)

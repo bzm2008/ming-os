@@ -46,6 +46,9 @@ chroot "$target" runuser -u "$admin" -- /bin/sh -ec '
     cd "$HOME"
     mkdir -p .config/ming-os
     printf "%s\n" configured >.config/ming-os/oobe-account-done'
+# A separate enrollment proof is issued only on fresh installs with an
+# empty data volume. Account readiness is never evidence of onboarding.
+chroot "$target" /usr/libexec/ming-first-run provision "$admin"
 # The generator above writes slot-specific menu entries and binds the selected root.
 if [[ $install_mode != dual_boot_preserve ]]; then
     test -s "$target/etc/ming-update/slots.json"

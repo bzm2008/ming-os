@@ -6,7 +6,7 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive
 cd /tmp/ming-build
 MING_OS_VERSION=$(cat iso27/version)
-[[ "$MING_OS_VERSION" =~ ^27[.]0[.]0-(alpha|beta)[.][0-9]{1,2}$ ]]
+[[ "$MING_OS_VERSION" =~ ^27[.]0[.]0-(alpha|beta|rc)[.][0-9]{1,2}$ ]]
 export MING_USER=minglive MING_OS_VERSION
 install -d /usr/lib/ming-os /usr/local/lib/ming-os /etc/ming-update /etc/lightdm/lightdm.conf.d /etc/skel/.config
 sed -i 's/^# *zh_CN.UTF-8 UTF-8/zh_CN.UTF-8 UTF-8/;s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
@@ -75,6 +75,7 @@ install -m755 iso27/ming-live-install /usr/local/sbin/
 install -m755 iso27/ming-install /usr/local/bin/
 install -m644 assets/ming_install27.py /usr/local/lib/ming-os/
 install -m755 iso27/target /usr/local/sbin/ming-target27
+install -Dm755 assets/ming-first-run.py /usr/libexec/ming-first-run
 cat >/usr/share/polkit-1/actions/os.ming.live.policy <<'POL'
 <?xml version="1.0" encoding="UTF-8"?>
 <policyconfig><vendor>Ming OS</vendor>

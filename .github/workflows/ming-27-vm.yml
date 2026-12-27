@@ -57,4 +57,4 @@ jobs:
         with:
           name: ming27-vm-${{ matrix.firmware }}-${{ matrix.memory }}
           path: ${{ runner.temp }}/frames/
-          retention-days: 7
+          retention-days: 14

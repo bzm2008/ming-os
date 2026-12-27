@@ -87,6 +87,18 @@ def check(vm):
             # include raw desktop output, arbitrary names or arguments.
             read_home=readers[layout['home']['uuid']]
             xlog=read_home('/mingtester/.xsession-errors')
+            if build['version'] in ('27.0.0-beta.3', '27.0.0-rc.1'):
+                enrollment=json.loads(read_home('/.ming-first-run/installation.json'))
+                answer=read_home('/.ming-first-run/answer')
+                completed=json.loads(read_home('/mingtester/.config/ming/settings.json'))['oobe']
+                if not (enrollment['build_id']==build['build_id'] and enrollment['uid']>=1000
+                        and re.fullmatch(r'[a-f0-9]{32}',enrollment['id'])
+                        and answer==('S '+enrollment['id']+'\n').encode()
+                        and completed['completed'] is True and b'oobe: launched' not in xlog):
+                    raise RuntimeError('onboarding state was not retained across reboot')
+                (vm.out/'first-run.json').write_text(json.dumps({
+                    'owner_enrolled': True, 'skip_persisted': True,
+                    'repeated_launch': False, 'legacy_complete': True}))
             sl=read_home('/mingtester/.local/state/ming/session.log')
             counts={tag:xlog.count(tag.encode()) for tag in (
                 'keybind <Super>space', 'launcher.search', 'shell-keys: launcher-search',

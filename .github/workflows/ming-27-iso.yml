@@ -2,7 +2,8 @@ name: Ming 27 test media
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['desktop/session/src/**', 'tools/iso27/**', '.github/workflows/ming-27-iso.yml']
+    # Build only explicit integration checkpoints, not every installer change.
+    paths: ['tools/iso27/build-request']
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,7 +46,7 @@ jobs:
           path: ${{ runner.temp }}/iso27/
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14
   acceptance:
     needs: image
     uses: ./.github/workflows/ming-27-vm.yml

@@ -44,10 +44,12 @@ rm -f /target/usr/sbin/policy-rc.d /target/var/lib/dbus/machine-id /target/var/l
 ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
 version=$(cat tools/iso27/version)
-[[ $version =~ ^27[.]0[.]0-(alpha|beta)[.]([0-9]{1,2})$ ]]
+[[ $version =~ ^27[.]0[.]0-(alpha|beta|rc)[.]([0-9]{1,2})$ ]]
 channel=${BASH_REMATCH[1]}
 number=${BASH_REMATCH[2]}
-title="Ming OS 27.0.0 ${channel^} $number"
+label=${channel^}
+if [[ $channel == rc ]]; then label=RC; fi
+title="Ming OS 27.0.0 $label $number"
 echo "$title amd64" >/disc/.disk/info
 root=/target
 id="2700-${channel}${number}-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"

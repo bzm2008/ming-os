@@ -238,7 +238,9 @@ def signin(vm, secret, first):
     if first:
         vm.wait('welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',75)
         vm.key("esc")
-    vm.wait('installed' if first else 'restarted', r'我的存储|应用商店|若蘅浏览器|铭荼',65)
+    screen=vm.wait('installed' if first else 'restarted', r'我的存储|应用商店|若蘅浏览器|铭荼',65)
+    if not first and re.search('欢迎使用MingOS|稍后设置|选择桌面外观',screen):
+        raise RuntimeError('initial setup unexpectedly repeated on subsequent login')
     time.sleep(3)
     vm.capture('desktop' if first else 'desktop-again')
 
@@ -447,6 +449,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if getattr(vm, 'coco_check', False):
+        from coco_probe import install_and_measure
+        install_and_measure(vm, secret)
+        return
     if vm.resume_check:
         from resume_probe import exercise as resume
         resume(vm,secret)
@@ -538,7 +544,9 @@ def exercise(vm,iso,cycles):
         raise RuntimeError('unexpected Live display size')
     # The immutable previous media uses a different installer layout.
     earlier = {'aa069a3a652acc5d463b9c81f6e3cc7a6b2cd52c','1b86ff53f6cb8b0d342b9064e197e452a8614bc0'}
-    if iso.name=='ming-os-27.0.0-beta.2-amd64.iso' and os.environ.get('CANDIDATE_SHA') not in earlier:
+    if iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
+                              'ming-os-27.0.0-beta.3-amd64.iso',
+                              'ming-os-27.0.0-rc.1-amd64.iso') and os.environ.get('CANDIDATE_SHA') not in earlier:
         from installer_view import select
         select(vm,iso)
     else:

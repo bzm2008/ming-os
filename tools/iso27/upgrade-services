@@ -3,6 +3,20 @@
 set -Eeuo pipefail
 [[ -f /tmp/ming-build/iso27/.building && $PWD == /tmp/ming-build && $EUID == 0 ]]
 install -m755 assets/ming-slot-users.py /usr/local/sbin/ming-slot-users
+install -m755 assets/ming-state-compat.py /usr/local/sbin/ming-state-compat
+install -Dm644 assets/ming-state-compat.json /etc/ming-update/state-compat.json
+# Ordering alone allows LightDM to start even after a rejected migration.
+# The independent health timer must still be able to roll that boot back.
+install -d /etc/systemd/system/{lightdm,ming-ota-ab-health}.service.d
+cat >/etc/systemd/system/lightdm.service.d/20-ming-migration.conf <<'UNIT'
+[Unit]
+Requires=ming-slot-users.service
+After=ming-slot-users.service
+UNIT
+cat >/etc/systemd/system/ming-ota-ab-health.service.d/20-ming-migration.conf <<'UNIT'
+[Unit]
+After=ming-slot-users.service
+UNIT
 cat >/etc/systemd/system/ming-slot-users.service <<'UNIT'
 [Unit]
 Description=Preserve local Ming logins on first boot of a pending slot

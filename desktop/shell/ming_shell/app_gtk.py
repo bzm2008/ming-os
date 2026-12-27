@@ -277,7 +277,7 @@ class ShellApplication(Gtk.Application):
         self._routes.start()
         self._attach_shell_keys()
         self._attach_shell1()
-        # 契约 §1.15：`oobe.completed` 不为 true → 必须自动拉起 OOBE。
+        # 仅全新安装的拥有者可自动进入尚未完成的引导。
         # 放在最后：OOBE 是独立进程，且它要覆盖屏幕，不该和顶栏抢首帧。
         self._attach_oobe()
         self.startup_done = True
@@ -415,21 +415,13 @@ class ShellApplication(Gtk.Application):
         return supported
 
     def _attach_oobe(self):
-        """契约 §1.15：`oobe.completed` 不为 true 时自动拉起 OOBE。
-
-        **判定用 `is True`（见 shell_model.should_launch_oobe）** —— 配置文件里
-        被写坏的 `"false"` / `1` 一律算"未完成"。从严的理由是代价不对等：
-        误判成"未完成"只是老用户多看一次引导（可跳过），
-        误判成"已完成"则新用户**永远见不到引导**。
-
-        **失败不致命**：`ming-oobe` 找不到或起不来，只记一行 stderr，
-        shell 照常运行。OOBE 缺失不该让整个桌面起不来 —— 那比没有引导更糟。
-        """
+        """Welcome only the new local owner, including an interrupted first run."""
         settings = oobe_launch_mod.read_settings()
-        if not shell_model_mod.should_launch_oobe(settings):
-            _log("oobe: completed=true, nothing to launch")
+        if not shell_model_mod.should_launch_oobe(
+                settings, fresh_pending=oobe_launch_mod.fresh_install_pending()):
+            _log("oobe: no pending enrollment")
             self.oobe_launched = False
-            return False
+            return
         ok, detail = oobe_launch_mod.launch_oobe()
         self.oobe_launched = ok
         if ok:

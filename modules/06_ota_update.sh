@@ -2971,8 +2971,18 @@ esac
 target_build_id="$(jq -r '.build_id // empty' "${transaction}" 2>/dev/null || true)"
 current_build_id="$(jq -r '.build_id // empty' /etc/ming-os-build.json 2>/dev/null || true)"
 if [[ "${current}" == "${target}" ]]; then
-    if [[ -x /usr/local/sbin/ming-slot-users && ! -f /etc/ming-update/account-migration.json ]]; then
-        rollback_ab_boot "无法确认本地用户迁移，返回原系统"
+    if [[ -x /usr/local/sbin/ming-slot-users ]] &&
+       { [[ ! -f /etc/ming-update/account-migration.json ]] ||
+         systemctl is-failed --quiet ming-slot-users.service; }; then
+        cause="无法确认本地用户迁移，返回原系统"
+        if [[ -f /run/ming-slot-compat-reason && ! -L /run/ming-slot-compat-reason ]]; then
+            case "$(head -c 12 /run/ming-slot-compat-reason)" in
+                login) cause+="。请先在原系统配置本机密码并关闭自动登录。" ;;
+                group) cause+="。旧账户或文件访问权限无法无损迁移。" ;;
+                state) cause+="。应用资料格式、版本或读写状态无法安全兼容。" ;;
+            esac
+        fi
+        rollback_ab_boot "$cause"
         exit 1
     fi
     if [[ -z "${target_build_id}" || -z "${current_build_id}" ||
