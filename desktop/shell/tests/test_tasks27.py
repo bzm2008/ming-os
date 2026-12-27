@@ -11,6 +11,18 @@ from ming_shell import dock_model, tasks_model as model, window_preview as previ
 
 
 class TasksTests(unittest.TestCase):
+    def test_tools_task_icon_matches_dock_without_guessing_from_display_text(self):
+        path = Path(__file__).resolve().parents[3]/"apps/ming-tools/ming-photos.desktop"
+        key = "os.ming.app.photos"
+        entries = {key: dock_model.parse_desktop(path.read_text(encoding="utf-8"), app_id=key,
+                                                 desktop_file=str(path))}
+        for instance, expected in (("ming-tools", True), ("unrelated", False)):
+            win = dock_model.WindowInfo(42, wm_instance=instance, wm_class="Ming-tools", title="照片 · 铭览")
+            task = model.task_for(win, "照片 · 铭览", entries, True)
+            self.assertEqual(task.app_id == key, expected)
+            self.assertEqual(task.icon == "ming-photos", expected)
+            self.assertEqual(task.app_id, next(iter(dock_model.group_windows([win], entries)[0])))
+
     def test_only_anonymous_clients_without_any_identity_are_dropped(self):
         blank = dock_model.WindowInfo(7)
         self.assertIsNone(model.task_for(blank, "  ", {}, False))

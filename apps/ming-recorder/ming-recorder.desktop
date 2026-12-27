@@ -9,3 +9,4 @@ Icon=ming-recorder
 Terminal=false
 Categories=AudioVideo;Recorder;Video;
 StartupNotify=true
+StartupWMClass=ming-recorder

@@ -2,12 +2,36 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 APP = Path(__file__).resolve().parents[1] / 'apps' / 'ming-recorder'
+
+
+def test_recorder_script_sets_its_name_before_gtk(monkeypatch):
+    names = []
+
+    class GtkImport(Exception):
+        pass
+
+    class Repository:
+        GLib = SimpleNamespace(set_prgname=names.append)
+
+        @property
+        def Gtk(self):
+            raise GtkImport
+
+        Gdk = Gio = Pango = None
+
+    monkeypatch.setitem(sys.modules, 'gi', SimpleNamespace(require_version=lambda *_: None))
+    monkeypatch.setitem(sys.modules, 'gi.repository', Repository())
+    with pytest.raises(GtkImport):
+        runpy.run_path(str(APP / 'main.py'), run_name='__main__')
+    assert names == ['ming-recorder']
 
 
 def test_open_design_manifest_and_offline_export():

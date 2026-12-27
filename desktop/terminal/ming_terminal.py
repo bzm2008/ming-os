@@ -26,12 +26,18 @@ import sys
 import traceback
 
 import gi
+from gi.repository import GLib
+
+# The launcher is ming-term but the pinned entry is ming-terminal.desktop.
+# GDK derives WM_CLASS on import, before the first window is realized.
+if __name__ == "__main__" or os.path.basename(sys.argv[0]) == "ming-term":
+    GLib.set_prgname("ming-terminal")
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Vte", "3.91")
 gi.require_version("Pango", "1.0")
 
-from gi.repository import Gio, GLib, Gtk, Pango, Vte  # noqa: E402
+from gi.repository import Gio, Gtk, Pango, Vte  # noqa: E402
 
 APP_ID = "os.ming.Terminal"
 APP_NAME = "Ming 终端"

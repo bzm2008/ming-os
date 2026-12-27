@@ -6,10 +6,16 @@ from datetime import datetime
 from pathlib import Path
 
 import gi
+from gi.repository import GLib
+
+# GDK derives the X11 window class during GTK initialization. The desktop
+# entry and the control center both run this file as a script.
+if __name__ == '__main__':
+    GLib.set_prgname('ming-recorder')
 
 gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Gdk, Gio, Gtk, Pango
 
 from lib.capture import AUDIO_ERRORS, LOW_SPACE, Capture
 from lib.studio_art import illustration

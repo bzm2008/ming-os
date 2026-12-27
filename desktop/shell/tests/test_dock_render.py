@@ -801,6 +801,26 @@ class TestPropertyNotify(DockRenderTest):
 # ⑧ 刷新与重绘：走 build_dock_items / layout_items
 # ---------------------------------------------------------------------------
 class TestRefreshAndRender(DockRenderTest):
+    def test_papyrus_and_recorder_use_their_own_pins_not_python_script_names(self):
+        apps = os.path.join(_PKG_ROOT, "..", "..", "apps")
+        entries = self.dock_mod.read_desktop_entries(
+            [os.path.join(apps, name) for name in ("papyrus", "ming-recorder")])
+        pinned = [("os.ming.app.recorder", "ming-recorder.desktop"),
+                  ("papyrus-workbench", "papyrus-workbench.desktop")]
+        by_id = {entry.app_id: entry for entry in entries}
+        for key, filename in pinned:
+            self.assertEqual(by_id[key].startup_wm_class, self.model.desktop_stem(filename))
+        windows = [self.model.WindowInfo(11, "papyrus-workbench", "Papyrus-workbench"),
+                   self.model.WindowInfo(12, "ming-recorder", "Ming-recorder"),
+                   self.model.WindowInfo(13, "main.py", "Main.py"),
+                   self.model.WindowInfo(14, "__main__.py", "__main__.py")]
+        items = self.model.build_dock_items(pinned, windows, entries, active_xid=12)
+        self.assertEqual([item.key for item in items],
+                         [key for key, _ in pinned] + ["wmclass:main.py", "wmclass:__main__.py"])
+        self.assertEqual([item.icon for item in items[:2]], ["ming-recorder", "papyrus-workbench"])
+        self.assertTrue(items[0].active)
+        self.assertEqual([self.model.decide_click(item).window for item in items[:2]], [12, 11])
+
     def test_ruoheng_uses_its_pin_without_claiming_other_firefox_windows(self):
         from ming_shell import launcher_model
 

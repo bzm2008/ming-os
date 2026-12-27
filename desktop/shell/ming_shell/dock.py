@@ -62,6 +62,8 @@ from .tokens import load_css            # noqa: E402
 # ---------------------------------------------------------------------------
 NET_CLIENT_LIST = "_NET_CLIENT_LIST"
 NET_ACTIVE_WINDOW = "_NET_ACTIVE_WINDOW"
+NET_WM_NAME = "_NET_WM_NAME"
+_TOOL_TITLES = {title.encode("utf-8"): title for title in model.MING_TOOL_PAGES}
 NET_WM_STATE = "_NET_WM_STATE"
 NET_WM_STATE_SKIP_TASKBAR = "_NET_WM_STATE_SKIP_TASKBAR"
 NET_WM_WINDOW_TYPE = "_NET_WM_WINDOW_TYPE"
@@ -86,6 +88,7 @@ MING_APP_ID_PREFIX = "os.ming.app."
 
 # X11 协议常量（固定值，不是设计值）。
 _ANY_PROPERTY_TYPE = 0
+_XA_STRING = 31
 _XA_WINDOW = 33
 _XA_CARDINAL = 6
 _PROPERTY_CHANGE_MASK = 1 << 22
@@ -270,7 +273,7 @@ def _atom_name(display, lib, atom):
         return ""
 
 
-def get_property(display, lib, xid, name, req_type=_ANY_PROPERTY_TYPE):
+def get_property(display, lib, xid, name, req_type=_ANY_PROPERTY_TYPE, *, max_bytes=None):
     """读一个 X 属性 → (actual_type, format, values)；不存在返回 (0, 0, [])。
 
     format 32 的值按 `long` 读回（Xlib 在 64 位上把每个 32 位值放进一个 long
@@ -288,8 +291,10 @@ def get_property(display, lib, xid, name, req_type=_ANY_PROPERTY_TYPE):
     bytes_after = ctypes.c_ulong()
     data = ctypes.c_void_p()
     try:
+        # XGetWindowProperty 的长度单位是 4 字节。受限读取拒绝截断值。
+        length = 4096 if max_bytes is None else (max_bytes + 3) // 4
         status = lib.XGetWindowProperty(
-            display, xid, atom, 0, 4096, 0, req_type,
+            display, xid, atom, 0, length, 0, req_type,
             ctypes.byref(actual_type), ctypes.byref(actual_format),
             ctypes.byref(nitems), ctypes.byref(bytes_after),
             ctypes.byref(data))
@@ -300,6 +305,8 @@ def get_property(display, lib, xid, name, req_type=_ANY_PROPERTY_TYPE):
     try:
         fmt = actual_format.value
         count = nitems.value
+        if max_bytes is not None and (bytes_after.value or count * fmt // 8 > max_bytes):
+            return 0, 0, []
         if fmt == 32:
             array = ctypes.cast(
                 data, ctypes.POINTER(ctypes.c_ulong * max(1, count))).contents
@@ -324,7 +331,7 @@ def read_wm_class(display, lib, xid):
     X 里 WM_CLASS 是**两个** NUL 结尾的字符串拼在一起（instance\\0Class\\0），
     畸形输入（只有一个串）由 dock_model.normalize_wm_class 兜住。
     """
-    _, fmt, values = get_property(display, lib, xid, "WM_CLASS")
+    kind, fmt, values = get_property(display, lib, xid, "WM_CLASS")
     if fmt != 8 or not values:
         return "", ""
     parts = [part for part in values[0].split(b"\x00") if part]
@@ -332,6 +339,10 @@ def read_wm_class(display, lib, xid):
         return "", ""
     instance = parts[0].decode("utf-8", "replace")
     klass = parts[1].decode("utf-8", "replace") if len(parts) > 1 else ""
+    if model.is_ming_tools(instance, klass) and (
+            kind != _XA_STRING or values[0] != parts[0] + b"\0" + parts[1] + b"\0"):
+        # 普通应用保留原有宽松解析；缺终止符、空字段或额外字段不能触发标题读取。
+        return instance, ""
     return instance, klass
 
 
@@ -366,7 +377,22 @@ def read_active_xid(display, lib):
     return int(values[0])
 
 
-def read_windows(display, lib):
+def _read_tool_title(display, lib, xid, tools_xids):
+    """只返回六种已知常量。订阅在读取前，避免两者之间遗漏同窗口切页。"""
+    with x11_mod._XErrorTrap(lib, display):
+        if tools_xids is not None:
+            lib.XSelectInput(display, xid, _PROPERTY_CHANGE_MASK)
+            tools_xids.add(xid)
+        utf8 = _intern(display, lib, "UTF8_STRING")
+        if not utf8:
+            return ""
+        kind, fmt, values = get_property(display, lib, xid, NET_WM_NAME, utf8, max_bytes=32)
+        if kind == utf8 and fmt == 8 and values:
+            return _TOOL_TITLES.get(values[0], "")
+    return ""
+
+
+def read_windows(display, lib, *, tools_xids=None):
     """读 _NET_CLIENT_LIST + 每个窗口的 WM_CLASS/类型/状态 → list[WindowInfo]。
 
     **只读、不过滤**：过滤（SKIP_TASKBAR / window type）是 dock_model.is_dockable
@@ -375,8 +401,7 @@ def read_windows(display, lib):
 
     `has_icon` 一律 False：dock 的图标来自 .desktop 的 Icon 键（契约 §5.9），
     不读 _NET_WM_ICON —— 那条路要处理 ARGB 位图，M3 不做。
-    `title` 留空：dock 的 tooltip 用应用名，不显示窗口标题（多窗口合并后
-    标题会变来变去，闪）。
+    只对 Ming 工具主窗口提取固定页面名，其他窗口不读取标题。
     """
     if not display or not lib:
         return []
@@ -389,13 +414,17 @@ def read_windows(display, lib):
         if not xid:
             continue
         instance, klass = read_wm_class(display, lib, xid)
-        windows.append(model.WindowInfo(
+        window = model.WindowInfo(
             xid,
             wm_instance=instance,
             wm_class=klass,
             skip_taskbar=read_skip_taskbar(display, lib, xid),
             window_type=read_window_type(display, lib, xid),
-        ))
+        )
+        if (window.ming_tools and not window.skip_taskbar
+                and window.window_type in ("", "_NET_WM_WINDOW_TYPE_NORMAL")):
+            window.title = _read_tool_title(display, lib, xid, tools_xids)
+        windows.append(window)
     return windows
 
 
@@ -808,6 +837,8 @@ class Dock:
         self._lib = None
         self._event_source = None
         self._watched_atoms = set()
+        self._tools_xids = set()
+        self._tools_name_atom = 0
         self._refresh_pending = False
         self._warned_no_x = False
 
@@ -1145,7 +1176,10 @@ class Dock:
                 self._warned_no_x = True
                 _log("warning: 打不开 X display；dock 只显示固定项（无运行中窗口）")
             return []
-        return read_windows(self._display, self._lib)
+        tools_xids = set()
+        windows = read_windows(self._display, self._lib, tools_xids=tools_xids)
+        self._tools_xids = tools_xids
+        return windows
 
     def _read_active(self):
         """读 _NET_ACTIVE_WINDOW；没有 X 时返回 0。
@@ -1502,6 +1536,7 @@ class Dock:
             # PropertyChangeMask 是唯一能收到 root 属性变化的掩码。
             self._lib.XSelectInput(self._display, root, _PROPERTY_CHANGE_MASK)
             self._lib.XFlush(self._display)
+            self._tools_name_atom = _intern(self._display, self._lib, NET_WM_NAME)
             self._watched_atoms = {
                 atom for atom in (
                     _intern(self._display, self._lib, NET_CLIENT_LIST),
@@ -1520,7 +1555,7 @@ class Dock:
             return False
 
     def _on_x_events(self, fd, condition):
-        """X 连接可读：排空事件，只对两个属性的 PropertyNotify 安排刷新。
+        """X 连接可读：排空事件，监听根属性和 Ming 工具窗口的切页。
 
         为什么排空全部事件而不是只看第一个：X 连接上还可能有本窗口的
         ConfigureNotify / Expose 等；只读一个会让它们堆在队列里，下一次可读
@@ -1536,9 +1571,9 @@ class Dock:
                 ).contents
                 if prop.type != _PROPERTY_NOTIFY:
                     continue
-                if self._watched_atoms and prop.atom not in self._watched_atoms:
-                    continue
-                changed = True
+                if prop.atom in self._watched_atoms or (
+                        prop.atom == self._tools_name_atom and prop.window in self._tools_xids):
+                    changed = True
         except Exception as exc:             # noqa: BLE001
             _log("warning: 读 X 事件失败，停止订阅: %s" % exc)
             return GLib.SOURCE_REMOVE
@@ -1615,6 +1650,8 @@ class Dock:
                 pass
         self._display = None
         self._watched_atoms = set()
+        self._tools_xids.clear()
+        self._tools_name_atom = 0
         return True
 
     # -- 供验收/排障读取 ----------------------------------------------

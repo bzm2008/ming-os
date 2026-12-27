@@ -86,6 +86,11 @@ def main():
                         default="ui")
     args = parser.parse_args()
     if args.command in ("ui", "account"):
+        if args.command == "ui":
+            # Set the X11 identity before importing GTK, which would otherwise
+            # derive it from the generic Python module entry point.
+            from gi.repository import GLib
+            GLib.set_prgname("papyrus-workbench")
         from .ui import main as show
         return show(account=args.command == "account")
     try:

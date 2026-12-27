@@ -26,5 +26,9 @@ def parse(argv):
 
 if __name__ == "__main__":
     page, files = parse(sys.argv[1:])
+    # Use one stable X11 class even when started via a script or a symlink.
+    # The currently selected tool is tracked separately inside that window.
+    from gi.repository import GLib
+    GLib.set_prgname("ming-tools")
     from ui import launch
     raise SystemExit(launch(page, files))

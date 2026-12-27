@@ -5,18 +5,33 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 APP = Path(__file__).resolve().parents[1] / "apps/papyrus"
 sys.path.insert(0, str(APP))
 from workbench.core import KINDS, Library, WorkbenchError, as_text, blank, from_text, normalize
 from workbench.export import render, save_new
-from workbench.__main__ import dispatch
+from workbench.__main__ import dispatch, main
 from workbench.sca import decide, login_proof
 
 
 def mock_model(output):
     return Mock(return_value={"choices":[{"message":{"content":json.dumps(output, ensure_ascii=False)}}]})
+
+
+class LauncherTests(unittest.TestCase):
+    def test_only_workbench_claims_the_document_window_class(self):
+        for args in ([], ["ui"], ["account"]):
+            with self.subTest(args=args):
+                repository, ui = Mock(), Mock()
+                with patch.dict(sys.modules, {"gi.repository": repository, "workbench.ui": ui}), \
+                        patch.object(sys, "argv", ["__main__.py", *args]):
+                    main()
+                ui.main.assert_called_once_with(account=args == ["account"])
+                if args == ["account"]:
+                    repository.GLib.set_prgname.assert_not_called()
+                else:
+                    repository.GLib.set_prgname.assert_called_once_with("papyrus-workbench")
 
 
 class LibraryTests(unittest.TestCase):

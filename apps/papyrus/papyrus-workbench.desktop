@@ -9,3 +9,4 @@ Icon=papyrus-workbench
 Terminal=false
 Categories=Office;
 StartupNotify=true
+StartupWMClass=papyrus-workbench

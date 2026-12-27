@@ -34,7 +34,7 @@ def decode_title(data):
 
 def task_for(window, title, entries, closable, application_id=""):
     """只在读过窗口标题和应用标识之后，才排除完全无名的辅助窗口。"""
-    app_id = dock_model.resolve_app(window.wm_instance, window.wm_class, entries) or application_id.strip()
+    app_id = dock_model.resolve_window_app(window, entries) or application_id.strip()
     entry = entries.get(app_id)
     caption = title.strip() or window.title.strip()
     if not caption and entry:

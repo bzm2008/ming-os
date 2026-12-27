@@ -40,7 +40,7 @@ def wm_identity(window):
     # Never log the title or contents of any window. The result we need is
     # the class bound to the real top-level window, not a launcher flag.
     observed = subprocess.check_output(
-        ["xprop", "-id", window, "WM_CLASS"], text=True, timeout=4, stderr=subprocess.DEVNULL)
+        ["xprop", "-id", window, "WM_CLASS"], universal_newlines=True, timeout=4, stderr=subprocess.DEVNULL)
     values = re.findall(r'"([^"]*)"', observed)
     return len(values) == 2 and values[1].casefold() == "ming-browser"
 
