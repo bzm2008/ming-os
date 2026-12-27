@@ -1,0 +1,105 @@
+name: Ming 27 RC2 offline Tinglan and CoCo
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/vm27/tinglan-candidate', 'tools/vm27/tinglan-mode']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  plan:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select one short pair or independent endurance jobs per memory tier
+        id: select
+        run: |
+          set -euo pipefail
+          mode=$(cat tools/vm27/tinglan-mode)
+          case "$mode" in
+            short) matrix='{"memory":[2048,4096],"scenario":["pair"]}' ;;
+            hour) matrix='{"memory":[2048,4096],"scenario":["coco","tinglan"]}' ;;
+            *) exit 1 ;;
+          esac
+          printf 'mode=%s\nmatrix=%s\n' "$mode" "$matrix" >> "$GITHUB_OUTPUT"
+  offline:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify RC2 image identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QA_MODE: ${{ needs.plan.outputs.mode }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/report"
+          echo '{"stage":"image_verification","passed":false}' > "$RUNNER_TEMP/report/report.json"
+          test "$(wc -l < tools/vm27/tinglan-candidate)" = 1
+          read -r run sha digest bytes extra < tools/vm27/tinglan-candidate
+          [[ -z "$extra" && "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          test "$(cat tools/vm27/tinglan-mode)" = "$QA_MODE"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-rc2" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e 'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
+            .iso_sha256==$hash and .iso_size==$size and .source_commit==$sha and
+            .version=="27.0.0-rc.2" and .architecture=="amd64" and .profile=="vm-test" and .release_eligible==false' \
+            "$RUNNER_TEMP/media/build.json"
+          printf 'CANDIDATE_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
+      - name: Fetch the fixed GPL upstream DEB only for comparison jobs
+        if: matrix.scenario != 'tinglan'
+        run: |
+          set -euo pipefail
+          echo '{"stage":"deb_verification","passed":false}' > "$RUNNER_TEMP/report/report.json"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-filesize 106603516 --max-time 150 --retry 2 \
+            https://github.com/markcxx/CoCoMusic/releases/download/v0.1.8/CoCo-Music-0.1.8-linux-amd64.deb -o coco.deb
+          test "$(stat -c %s coco.deb)" = 106603516
+          echo '8028cc4c80a2ffd8c16dce6b57c3f0e2332b92223106906fd097e24e71a857da  coco.deb' | sha256sum -c -
+          test "$(dpkg-deb -f coco.deb Architecture)" = amd64
+          test "$(dpkg-deb -f coco.deb Version)" = 0.1.8
+          test "$(dpkg-deb -f coco.deb Package)" = cocomusic
+      - name: Install and measure the disposable KVM system without a NIC
+        env:
+          QA_MODE: ${{ needs.plan.outputs.mode }}
+          QA_SCENARIO: ${{ matrix.scenario }}
+          QA_MEMORY: ${{ matrix.memory }}
+        run: |
+          set -euo pipefail
+          echo '{"stage":"runner_prerequisites","passed":false}' > "$RUNNER_TEMP/report/report.json"
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs \
+            python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+          sudo env CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -B tools/vm27/tinglan_probe.py "$RUNNER_TEMP" "$QA_MEMORY" "$QA_MODE" "$QA_SCENARIO"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-tinglan-${{ needs.plan.outputs.mode }}-${{ matrix.memory }}-${{ matrix.scenario }}
+          path: |
+            ${{ runner.temp }}/report/report.json
+            ${{ runner.temp }}/report/library.png
+            ${{ runner.temp }}/report/dark.png
+            ${{ runner.temp }}/report/large-text.png
+            ${{ runner.temp }}/report/narrow.png
+          if-no-files-found: warn
+          retention-days: 7

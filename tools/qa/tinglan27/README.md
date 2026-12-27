@@ -1,0 +1,14 @@
+# RC2 offline music comparison
+
+The reference is the immutable internal RC2 build in `tools/vm27/tinglan-candidate` (build run, full source SHA, ISO SHA256 and byte count). The installed runtime and test source are compared with the same image's corresponding-source archive. The test runner accepts that exact RC2 build only. No previous CoCo fixture or installed component is patched.
+
+- `short` starts two fresh BIOS KVM jobs with 2 GiB / 4 GiB memory. Each installs CoCo 0.1.8 in Ming Store using the pinned upstream DEB, checks 20 real native launch/exit cycles per player, synthetic stereo playback and resource observations, separate app identities/profiles, simultaneous windows and independent closing, the packaged Tinglan renderer's UI checks, and normal authorized Store-controller removal with data retention.
+- `hour` starts independent 2 GiB and 4 GiB jobs for each player. Each observes at least 3600 seconds of its generated stereo signal after 20 launch/exit cycles. The separate results keep a failed player from suppressing the other player's evidence. It does not repeat the pair-only coexistence test.
+- The workflow is bound to `codex/ming-os-27-rc2`, `tools/vm27/tinglan-candidate` and `tools/vm27/tinglan-mode`. Its jobs have finite timeouts. The mode file must explicitly contain `short` or `hour`.
+- Entry point inside the existing workflow: `tools/vm27/tinglan_probe.py RUNNER_TEMP MEMORY MODE SCENARIO`. `SCENARIO` is `pair` for short or `tinglan`/`coco` for hour.
+
+Only generated calibration WAV files are supplied. Neither player receives an online URL or account. QEMU has no NIC. HDA monitor verifies expected stereo tones with the host sound output disabled. The pinned Tinglan UI test additionally uses its own muted, generated mono WAV files for pause, seek, next track, keyboard focus, local playlist preview/cancel/undo, 200% text and narrow window, a missing file, and restoration. Screenshots are restricted to known synthetic player frames. Installed production launcher metrics and the separate UI test are distinguished.
+
+Metrics are guest monotonic launch-to-visible-window times, the observed maximum of sampled process PSS, and one-second CPU delta (100% = one logical CPU). PSS coverage may be partial due to Chromium sandbox restrictions. No attempt is made to elevate for protected memory pages. These are VM observations, unsuitable as hardware or audio-device guarantees. The native player settings are tested in a disposable XDG profile shared with the separate CoCo IDs. Data retention checks only the generated user profiles and package-removal lifecycle. Reported status gates do not prove online playback, account or migration compatibility with arbitrary libraries.
+
+Local source-only tests: `python3 -m unittest discover -s tests -p test_tinglan_vm27.py`. The real installation/renderer/audio/performance tests require the pinned GitHub KVM jobs. A source-only pass does not establish the VM verdict.

@@ -282,10 +282,13 @@ def exercise_vendor(vm, secret):
                 frame = owner_probe.frame(vm)
                 require(frame.size == (1280, 800), "unexpected display")
                 from update_gui import ocr
-                rect = (218, 105, 1062, 630)
+                # Ming WM may place this transient at the upper left. The
+                # previous center crop cut off the origin and cancel button.
+                rect = (0, 0, 1280, 693)
                 visible = ocr(frame, rect, "eng", 11, 2).lower()
                 # Never persist an unclassified frame.
-                if "amd64" in visible and ("sha256" in visible or "https" in visible):
+                if ("amd64" in visible or vm.report["package_version"] in visible) and (
+                        "sha256" in visible or "https" in visible or vm.report["origins"][0] in visible):
                     frame.crop(rect).save(vm.report_path.parent / "review.png")
                     vm.report["review_screenshot"] = True
                 else:

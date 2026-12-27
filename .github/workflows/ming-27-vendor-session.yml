@@ -2,7 +2,7 @@ name: Ming 27 official DEB desktop sessions
 on:
   push:
     branches: [codex/ming-os-27-rc2]
-    paths: ['tools/vm27/vendor-candidate']
+    paths: ['tools/vm27/vendor-candidate', 'tools/vm27/vendor-checkpoint']
 permissions:
   contents: read
   actions: read

@@ -109,6 +109,10 @@ class VM:
             if not (getattr(self, 'owner_check', False) and iso is None and nic == 'none'):
                 raise RuntimeError('owner checks require an offline disposable guest')
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAOwner'])
+        if name=='workspace':
+            if not (getattr(self, 'workspace_check', False) and iso is None and nic == 'none'):
+                raise RuntimeError('desktop workspace checks require an offline disposable guest')
+            args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAWorkspace'])
         if name=='control-check':
             if not (self.controls_check and iso is None and nic=='none'):
                 raise ValueError('system controls require a guest with no network')
@@ -251,7 +255,11 @@ def signin(vm, secret, first):
     vm.key('ret')
     if first:
         vm.wait('welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',75)
-        if getattr(vm, "layout_check", False):
+        if getattr(vm, "workspace_check", False):
+        from workspace_probe import exercise_workspace
+        exercise_workspace(vm, secret)
+        return
+    if getattr(vm, "layout_check", False):
             from layout_probe import onboarding
             from owner_probe import login as private_login
             onboarding(vm, lambda: private_login(vm, secret))
@@ -479,6 +487,10 @@ def cold_boot(vm,secret,cycles):
     if getattr(vm, "layout_check", False):
         from layout_probe import exercise as check_layout
         check_layout(vm, secret)
+        return
+    if getattr(vm, 'tinglan_check', False):
+        from tinglan_probe import install_and_measure
+        install_and_measure(vm, secret)
         return
     if getattr(vm, 'coco_check', False):
         from coco_probe import install_and_measure

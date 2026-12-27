@@ -115,6 +115,17 @@ class VendorSession(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             host.verified_result(dict(data, windows=data["windows"][:1]), "qq")
 
+    def test_focus_request_is_scoped_and_never_authenticates(self):
+        for current, xid in (("no-agent", None), ("agent-multiple", None), ("focused", "0x20")):
+            with mock.patch.object(guest, "agent_window", return_value=(current, xid)), \
+                    mock.patch.object(guest.subprocess, "run") as start:
+                self.assertEqual(current, guest.focus_verified_agent())
+                start.assert_not_called()
+        with mock.patch.object(guest, "agent_window", return_value=("store-retained-focus", "0x20")), \
+                mock.patch.object(guest.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as start:
+            self.assertEqual("store-retained-focus", guest.focus_verified_agent())
+            self.assertEqual(["wmctrl", "-i", "-a", "0x20"], start.call_args.args[0])
+
     def test_workflow_upload_and_activation_boundaries(self):
         flow = (ROOT / ".github/workflows/ming-27-vendor-session.yml").read_text()
         self.assertIn("paths: ['tools/vm27/vendor-candidate']", flow)

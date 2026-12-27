@@ -1,0 +1,66 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parents[1] / 'tools/vm27'
+sys.path.insert(0, str(HERE))
+import tinglan_guest as guest
+import tinglan_probe as probe
+
+
+class ComparisonGates(unittest.TestCase):
+    def test_four_field_pin_and_rc2_identity(self):
+        run, sha, digest, size = probe.PIN.read_text().split()
+        self.assertEqual(sha, probe.PINNED_TEST_COMMIT)
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'CANDIDATE_SHA': sha}):
+            media = Path(folder)
+            build = dict(source_commit=sha, iso_sha256=digest, iso_size=int(size), architecture='amd64',
+                         version='27.0.0-rc.2', profile='vm-test', release_eligible=False)
+            (media / 'build.json').write_text(json.dumps(build))
+            mode = probe.MODE.read_text().strip()
+            scenario = 'pair' if mode == 'short' else 'tinglan'
+            result = probe.candidate(media, 2048, mode, scenario)
+            self.assertEqual(result['run_id'], run)
+            self.assertFalse(result['passed'])
+            self.assertFalse(result['production_component_overlay'])
+            self.assertEqual(result['network'], 'none')
+            (media / 'build.json').write_text(json.dumps(dict(build, release_eligible=True)))
+            with self.assertRaises(RuntimeError):
+                probe.candidate(media, 2048, mode, scenario)
+
+    def test_native_requires_cycles_audio_and_profile(self):
+        record = dict(status='passed', opens=20, exits=20, desktop=True, renderer_restricted=True,
+                      audio_hda=True, tone_verified=True, reopened_existing_profile=True,
+                      observations=25, first_window_ms=200, first_pss_kib=10000, cpu_peak_pct=3,
+                      elapsed_s=12, signal_samples=4, left_peak=2000, right_peak=1900)
+        self.assertTrue(probe.native_passed(record, 'short'))
+        self.assertFalse(probe.native_passed(record, 'hour'))
+        for field in ('renderer_restricted', 'tone_verified', 'reopened_existing_profile'):
+            self.assertFalse(probe.native_passed(dict(record, **{field:False}), 'short'))
+        self.assertFalse(probe.native_passed(dict(record, left_peak=0), 'short'))
+        self.assertFalse(probe.native_passed(dict(record, exits=19), 'short'))
+
+    def test_ui_probe_requires_all_fixed_checks(self):
+        result = dict(electron_45_4_1=True, profile_saved=True, passed=True, ready_ms=400,
+                      decoded_bytes=5000, duration_s=16, elapsed_s=.7, checks=list(guest.CHECKS))
+        self.assertTrue(probe.ui_passed(result))
+        self.assertFalse(probe.ui_passed(dict(result, checks=result['checks'][:-1])))
+        self.assertFalse(probe.ui_passed(dict(result, duration_s=15)))
+
+    def test_guest_report_exports_no_paths_or_arbitrary_text(self):
+        data = dict(stage='done', mode='short', scenario='pair', offline=True,
+                    tinglan=dict(status='audio', opens=20), ui=dict(checks=['ready']), coexistence={})
+        self.assertEqual(probe.verify_guest(data, 'short', 'pair'), data)
+        for altered in (dict(data, secret='unexpected'), dict(data, tinglan=dict(status='/guest/path')),
+                        dict(data, tinglan=dict(status='audio', opens=float('nan'))),
+                        dict(data, ui=dict(checks=['untrusted string'])), dict(data, scenario='coco')):
+            with self.assertRaises(RuntimeError):
+                probe.verify_guest(altered, 'short', 'pair')
+
+
+if __name__ == '__main__':
+    unittest.main()

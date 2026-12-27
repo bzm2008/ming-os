@@ -37,6 +37,10 @@ STEPS = ("session", "detail", "review", "consent", "prompt", "authorized", "inst
          "first", "closed", "reopened", "exited", "remove", "removed", "done")
 ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "no-consent",
           "no-focus", "no-dialog", "no-message", "no-user", "no-entry", "no-request", "no-agent",
+          "agent-ambiguous", "agent-identity", "agent-hidden", "agent-unmanaged", "agent-multiple",
+          "agent-not-active", "agent-no-keyboard-focus", "agent-focus-refused", "agent-focus-lost",
+          "store-retained-focus", "session-locked", "entry-not-empty", "entry-not-sensitive",
+          "entry-not-focused", "entry-not-readable", "entry-count",
           "auth-not-observed", "auth-timeout", "install-timeout", "no-carrier", "still-online",
           "button-missing", "no-window", "unstable-window", "no-renderer", "still-running",
           "remove-auth-required", "remove-timeout", "readback", "unsafe-state", "unexpected",
@@ -132,6 +136,90 @@ def local_request(app, version):
     return False
 
 
+def agent_window():
+    """Find a single mapped top-level dialog by package, uid and PID, never by title."""
+    run = check["run"]
+    pids = run("pgrep", "-u", str(os.getuid()), "-x", "lxpolkit", allowed=(0, 1)).split()
+    if not pids:
+        return "no-agent", None
+    if len(pids) != 1 or not pids[0].isdigit():
+        return "agent-ambiguous", None
+    pid = pids[0]
+    proc = Path("/proc") / pid
+    if (proc.stat().st_uid != os.getuid() or
+            (proc / "exe").resolve(strict=True) != Path("/usr/bin/lxpolkit").resolve(strict=True)):
+        return "agent-identity", None
+    visible = run("xdotool", "search", "--onlyvisible", "--pid", pid, allowed=(0, 1)).splitlines()
+    if not visible:
+        return "agent-hidden", None
+    clients = run("xprop", "-root", "_NET_CLIENT_LIST")
+    ids = [wid for wid in re.findall(r"0x[0-9a-fA-F]+", clients) if str(int(wid, 16)) in visible]
+    if len(ids) != 1:
+        return "agent-multiple" if ids else "agent-unmanaged", None
+    wid = ids[0]
+    if run("xdotool", "getwindowpid", wid, allowed=(0, 1)) != pid:
+        return "agent-identity", None
+    if owner["focused_agent"]() == int(pid):
+        return "focused", wid
+    active = run("xdotool", "getactivewindow", allowed=(0, 1))
+    if active == str(int(wid, 16)):
+        return "agent-no-keyboard-focus", wid
+    who = run("xdotool", "getwindowfocus", "getwindowpid", allowed=(0, 1))
+    return ("store-retained-focus" if who == str(os.getpid()) else "agent-not-active"), wid
+
+
+def focus_verified_agent():
+    # The Store confirmation dialog can finish unmapping *after* the separate
+    # auth agent appeared. Ask the WM to raise only that verified top level.
+    # This sends no text, clicks or password. A fresh full check is mandatory.
+    state, wid = agent_window()
+    if wid and state != "focused":
+        result = subprocess.run(["wmctrl", "-i", "-a", wid], timeout=3, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        if result.returncode:
+            return "agent-focus-refused"
+    return state
+
+
+def entry_detail():
+    """Diagnose an already identified agent after message and user checks."""
+    pid = owner["focused_agent"]()
+    if not pid:
+        return "agent-focus-lost"
+    desktop = Atspi.get_desktop(0)
+    for i in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(i)
+        if not app or app.get_process_id() != pid:
+            continue
+        pending, entries = [app], []
+        for _ in range(90):
+            if not pending:
+                break
+            widget = pending.pop()
+            if widget is None:
+                continue
+            if widget.get_role() == Atspi.Role.PASSWORD_TEXT:
+                if widget.get_state_set().contains(Atspi.StateType.SHOWING):
+                    entries.append(widget)
+                continue
+            pending.extend(widget.get_child_at_index(n) for n in range(min(24, widget.get_child_count())))
+        if len(entries) != 1:
+            return "entry-count"
+        field = entries[0]
+        if not field.get_state_set().contains(Atspi.StateType.SENSITIVE):
+            return "entry-not-sensitive"
+        if field.get_text_iface() is None:
+            return "entry-not-readable"
+        if field.get_text_iface().get_character_count() != 0:
+            return "entry-not-empty"
+        if not field.get_state_set().contains(Atspi.StateType.FOCUSED):
+            component = field.get_component_iface()
+            if component is not None:
+                component.grab_focus()
+            return "entry-not-focused"
+    return "no-entry"
+
+
 def mapped(widget):
     if widget is None or not widget.get_mapped():
         return
@@ -194,6 +282,8 @@ class Probe:
         self.data = {"windows": []}
         self.failure = "no-product"
         self.stable = None
+        self.focus_attempts = 0
+        self.next_activation = 0
         mark("session")
 
     def running(self):
@@ -271,13 +361,27 @@ class Probe:
             if not local_request(self.app, self.version):
                 self.failure = "no-request"
                 return True
+            if owner["focused_agent"]() is None:
+                if age > 1 and age >= self.next_activation and self.focus_attempts < 3:
+                    self.failure = focus_verified_agent()
+                    self.next_activation = age + 3
+                    self.focus_attempts += 1
+                else:
+                    self.failure, _ = agent_window()
+                if self.failure == "focused":
+                    self.failure = "agent-focus-lost"
+                return True
             state = owner["inspect_prompt"](self.message)
             if state != "ready":
                 self.failure = state if state in ERRORS else "no-dialog"
+                if state == "no-entry":
+                    self.failure = entry_detail()
                 return True
-            require(owner["session"](self.bus)[1] is False and not self.running()
-                    and owner["focused_agent"]() and owner["inspect_prompt"](self.message) == "ready",
-                    "no-focus")
+            require(owner["session"](self.bus)[1] is False, "session-locked")
+            require(not self.running() and local_request(self.app, self.version), "no-request")
+            if not owner["focused_agent"]() or owner["inspect_prompt"](self.message) != "ready":
+                self.failure = "agent-focus-lost"
+                return True
             # End all field inspection before the host may send a single input batch.
             self.advance("authorized", "install-timeout")
             return True
