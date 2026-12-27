@@ -157,7 +157,14 @@ def main():
         assert not status.power.window.get_visible()
         dispatch.assert_not_called()
         # 撤回能力必须清除已显示的确认，之后的确定事件也不得发出请求。
-        status.open_power("logout")
+        previous_session=status.collector._session_raw
+        status.collector._session_raw={"reachable":False, "methods":[]}
+        status.refresh_status()
+        with patch.object(status.collector,"probe_session",
+                          side_effect=lambda:setattr(status.collector,"_session_raw",previous_session)) as fresh:
+            status.open_power("logout")
+            fresh.assert_called_once()
+        dispatch.assert_not_called()
         assert "请先保存" in status.power.reminder.get_text()
         assert status._pending_item and status._pending_item.key == "logout"
         status.apply_menu(status_model.menu_view({"reachable": False}))

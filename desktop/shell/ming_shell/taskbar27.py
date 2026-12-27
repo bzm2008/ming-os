@@ -729,6 +729,11 @@ class Status(panel.TopBar):
         return True
 
     def open_power(self, key=None):
+        # A direct advanced request just after unlock must not depend on
+        # a ten-second-old "session locked" snapshot. Only present the
+        # ordinary confirmation. A refresh never dispatches the action.
+        if key == "logout" and not self._power_busy and not self.stopped:
+            self.refresh_status(session=True)
         if self.clipboard_panel:
             self.clipboard_panel.close()
         unavailable = self.install_media and key in ("lock","suspend","hibernate")

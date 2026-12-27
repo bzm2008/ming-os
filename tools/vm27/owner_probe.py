@@ -280,9 +280,8 @@ def logout_confirmation(im):
 def logout(vm):
     # Dedicated advanced shortcut opens the very same Shell confirmation as
     # Settings → Login and Recovery. Never issue a direct session command.
-    # A status snapshot can still describe the locked session until the
-    # next 10-second refresh. Do not race it or resend the shortcut.
-    time.sleep(10.5)
+    # Exercise the first user request immediately after unlock and the
+    # preceding authority decision, not after a scheduled status refresh.
     vm.key("meta_l+shift+q")
     save(vm, "checking-logout-confirmation")
     until=time.monotonic()+20
