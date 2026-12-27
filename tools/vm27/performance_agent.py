@@ -13,7 +13,7 @@ DMI = Path('/sys/class/dmi/id')
 LOG = HOME / '.cache/ming-qa-performance.jsonl'
 
 
-def permitted():
+def permitted(*, candidate_latency=False):
     uid = os.getuid()
     if (sys.platform != 'linux' or not sys.flags.isolated or uid < 1000 or os.geteuid() != uid
             or os.environ.get('HOME') != str(HOME) or pwd.getpwuid(uid).pw_name != 'mingtester'
@@ -28,7 +28,8 @@ def permitted():
         return False
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     return (build.get('profile') == 'vm-test' and build.get('release_eligible') is False
-            and build.get('architecture') == 'amd64' and build.get('version') == '27.0.0-rc.1')
+            and build.get('architecture') == 'amd64' and build.get('version') ==
+            ('27.0.0-rc.2' if candidate_latency else '27.0.0-rc.1'))
 
 
 def counters():

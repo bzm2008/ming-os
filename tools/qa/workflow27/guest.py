@@ -121,7 +121,7 @@ def firefox(root):
 
 def output(*args):
     return subprocess.check_output(args, stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
-                                   text=True,timeout=7).strip()
+                                   universal_newlines=True,timeout=7).strip()
 
 
 def owned(window, proc):
@@ -139,7 +139,9 @@ def capture(window, proc, marker, name):
     owned(window,proc)
     subprocess.run(['xdotool','windowactivate','--sync',window],check=True,timeout=8,**QUIET)
     time.sleep(.8)
-    handle = GdkX11.X11Window.foreign_new_for_display(Gdk.Display.get_default(),int(window))
+    display = Gdk.Display.get_default() or Gdk.Display.open(os.environ['DISPLAY'])
+    check(display is not None)
+    handle = GdkX11.X11Window.foreign_new_for_display(display,int(window))
     check(handle and handle.get_width()>400 and handle.get_height()>230)
     file = OUT/(name+'.png')
     for _ in range(4):
@@ -149,7 +151,7 @@ def capture(window, proc, marker, name):
         check(image and image.savev(str(file),'png',[],[]))
         owned(window,proc)
         ocr = subprocess.run(['tesseract',str(file),'stdout','-l','eng','--psm','11'],
-                             timeout=14,check=True,capture_output=True,text=True)
+                             timeout=14,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True)
         if marker in re.sub('[^A-Z]','',ocr.stdout.upper()):
             REPORT[name+'_verified'] = True
             REPORT[name+'_sha256'] = hashlib.sha256(file.read_bytes()).hexdigest()
@@ -204,6 +206,9 @@ def electron():
 def main():
     os.umask(0o077)
     guard(sys.argv[1])
+    def terminate(*_):
+        raise TimeoutError('probe deadline')
+    signal.signal(signal.SIGTERM, terminate)
     phase('installed')
     try:
         for file in (XPI,HOST,ELECTRON,Path('/usr/bin/ming-tea'),Path('/usr/bin/ming-browserctl')):

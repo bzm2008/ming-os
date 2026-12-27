@@ -101,7 +101,8 @@ def screenshot(wid, group):
     gi.require_version("Gdk", "3.0")
     gi.require_version("GdkX11", "3.0")
     from gi.repository import Gdk, GdkX11
-    display = Gdk.Display.get_default()
+    display = Gdk.Display.get_default() or Gdk.Display.open(os.environ["DISPLAY"])
+    require(display is not None)
     win = GdkX11.X11Window.foreign_new_for_display(display, int(wid))
     require(win and win.get_width() >= 400 and win.get_height() >= 220)
     focused(wid, group)
@@ -183,6 +184,9 @@ def office(root, library, files):
             app.wait(timeout=6)
         except ProcessLookupError:
             pass
+        except subprocess.TimeoutExpired:
+            os.killpg(app.pid, signal.SIGKILL)
+            app.wait(timeout=4)
 
 
 def pdf(root, files):
@@ -213,6 +217,9 @@ def pdf(root, files):
 def main():
     os.umask(0o077)
     guard(sys.argv[1])
+    def terminate(*_):
+        raise TimeoutError("probe deadline")
+    signal.signal(signal.SIGTERM, terminate)
     phase("check_installed")
     try:
         for name in ("workbench/documents.py", "workbench/documents_ui.py", "workbench/ui.py"):

@@ -67,13 +67,17 @@ def stats(rows):
     warm = rows[1:]
     values = [row[1] for row in warm]
     p95 = perf.percentile(values, .95)
-    return dict(first_ms=rows[0][1]/1000, warm_n=len(warm),
+    return dict(first_ms=rows[0][1]/1000, cold_n=1,
+                cold_bounds_ms=[rows[0][0]/1000, rows[0][1]/1000],
+                cold_p50_ms=rows[0][1]/1000, cold_p95_ms=rows[0][1]/1000,
+                cold_scope='one first popup after session login, not a population estimate',
+                warm_n=len(warm), warm_lower_p50_ms=perf.percentile([r[0] for r in warm], .50)/1000,
                 p50_ms=perf.percentile(values, .50)/1000, p95_ms=p95/1000,
                 max_ms=max(values)/1000, target_ms=TARGET_US/1000,
-                warm_p95_by_target=p95 <= TARGET_US,
-                warm_seen_by_target=sum(v <= TARGET_US for v in values),
-                warm_unresolved_at_target=sum(lo <= TARGET_US < hi for lo, hi, *_ in warm),
-                warm_last_miss_after_target=sum(lo > TARGET_US for lo, *_ in warm),
+                warm_p95_by_target=p95 < TARGET_US,
+                warm_seen_by_target=sum(v < TARGET_US for v in values),
+                warm_unresolved_at_target=sum(lo < TARGET_US <= hi for lo, hi, *_ in warm),
+                warm_last_miss_after_target=sum(lo >= TARGET_US for lo, *_ in warm),
                 warm_lower_p95_ms=perf.percentile([r[0] for r in warm], .95)/1000,
                 warm_interval_p95_ms=perf.percentile([b-a for a,b,*_ in warm], .95)/1000,
                 dismissals=len(rows), warm_dismiss_p95_ms=perf.percentile([r[4] for r in warm], .95)/1000,
@@ -117,13 +121,24 @@ def collect(vm, summary):
         return g.read_file(path)
 
     with appliance(vm, True) as (g, _):
-        stage, rows, details = json.loads(read(g, guest.REPORT, 16384))
+        stage, rows, details, diag = json.loads(read(g, guest.REPORT, 16384))
+        require(type(diag['memory_kib']) is int
+                and (vm.memory-512)*1024 <= diag['memory_kib'] <= vm.memory*1024
+                and type(diag['clock_ns']) is int and 0 < diag['clock_ns'] <= 1000000
+                and isinstance(diag['graphics'], list) and len(diag['graphics']) <= 8
+                and all(item in ('modeset(0)', 'vesa(0)', 'fbdev(0)', 'shadowfb', 'glamor initialized',
+                                 'glamor initialization failed', 'llvmpipe', 'bochs')
+                        for item in diag['graphics']), 'invalid guest diagnostics')
+        summary['diagnostics'] = diag
         require(stage in ('x11', 'arm', 'baseline', 'show', 'dismiss', 'convert', 'complete')
                 and isinstance(rows, list) and len(rows) <= guest.ROUNDS, 'invalid guest state')
         summary.update(guest_stage=stage, completed=len(rows))
         require(stage == 'complete', 'guest did not finish')
         summary['candidate'] = stats(rows)
         summary['polling'] = observations(rows, details)
+        summary['latency_verdict'] = ('pass' if summary['candidate']['warm_p95_by_target']
+                                      else 'miss' if summary['candidate']['warm_lower_p95_ms'] >= TARGET_US/1000
+                                      else 'unresolved')
         raw = read(g, guest.PROOF, guest.SIZE[0] * guest.SIZE[1] * 3)
     proof = Image.frombytes('RGB', guest.SIZE, raw)
     require(any(color(proof, (0, y, 226, y+94), (0, 119, 97), 2)[1] > 780 for y in (0, 38)),
@@ -136,13 +151,13 @@ def collect(vm, summary):
 
 
 def exercise(vm, secret):
-    build = perf.check_vm(vm, 'installed')
+    build = perf.check_vm(vm, 'installed', candidate_latency=True)
     require(vm.performance_check == 'short' and perf.visible(perf.frame(vm))
             and re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}', secret),
             'expected a disposable QA desktop')
-    summary = dict(schema=2, passed=False, source_commit=build['source_commit'],
+    summary = dict(schema=3, memory_mib=vm.memory, passed=False, source_commit=build['source_commit'],
                    iso_sha256=build['iso_sha256'], build_id=build['build_id'],
-                   guest='offline installed KVM, BIOS, 2 GiB, 4 vCPU, std VGA, 1280x800',
+                   guest=f'offline installed KVM, BIOS, {vm.memory//1024} GiB, 4 vCPU, std VGA, 1280x800',
                    method='Guest monotonic XTEST w press to first matching XGetImage return. '
                           'Cold 226x132 calibrates warm 44x34 patch. Same >780 threshold. '
                           'Independent 226x132 confirmation and Backspace reset for each. '
@@ -153,7 +168,7 @@ def exercise(vm, secret):
         summary['first_shutdown'] = perf.shutdown(vm)
         prepare(vm)
         vm.boot('performance')
-        perf.check_vm(vm, 'performance')
+        perf.check_vm(vm, 'performance', candidate_latency=True)
         perf.login(vm, secret)
         time.sleep(3)
         vm.key('meta_l+spc')
@@ -166,7 +181,7 @@ def exercise(vm, secret):
         summary['committed_network'] = result is not None
         vm.key('esc')
         time.sleep(1)
-        perf.check_vm(vm, 'performance')
+        perf.check_vm(vm, 'performance', candidate_latency=True)
         # The performance helper consumes its own temporary evidence. Retain
         # the final guest power event for independent offline verification.
         run.normal_power(vm, 'shutdown')
@@ -187,6 +202,8 @@ if __name__ == '__main__':
             and len(sys.argv) == 3, 'offline CI runner only')
     # Select this one post-install callback only in this standalone process.
     # run.main still owns ISO verification, installation, login, and cleanup.
-    sys.argv.extend(['bios', '--memory', '2048', '--performance-check', 'short'])
+    memory = os.environ.get('MING_QA_CANDIDATE_MIB')
+    require(memory in ('2048', '4096'), 'expected candidate-only memory selection')
+    sys.argv.extend(['bios', '--memory', memory, '--performance-check', 'short'])
     perf.exercise = exercise
     run.main()

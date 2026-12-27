@@ -64,6 +64,11 @@ def choose_patch(image):
     def hits(y):
         return patch_count(image.crop((37, y, 81, y+34)).tobytes('raw', 'BGRX'))
     best = max((15, 51, 53, 89), key=hits)
+    if hits(best) <= 780:
+        # In the RC2 theme text padding can move the first highlight.
+        # Keep both the original area and the >780 absolute threshold.
+        offsets = range(SIZE[1]-PATCH[1]+1)
+        best = max(offsets, key=hits)
     require(hits(best) > 780)
     return (37, best)
 
@@ -244,10 +249,30 @@ class Probe:
         raise TimeoutError()
 
 
+def diagnostics():
+    # Export only numeric quantities and a short allowlist of graphics classes.
+    # No XIDs, process names, log text, key events or arbitrary guest output.
+    mem = next(int(s.split()[1]) for s in Path('/proc/meminfo').read_text().splitlines()
+               if s.startswith('MemTotal:'))
+    graphics = set()
+    for path in (Path('/var/log/Xorg.0.log'), CACHE.parent / '.local/share/xorg/Xorg.0.log'):
+        if path.is_file() and path.stat().st_size <= 4*1024*1024:
+            try:
+                raw = path.read_bytes().lower()
+                for token in ('modeset(0)', 'vesa(0)', 'fbdev(0)', 'shadowfb', 'glamor initialized',
+                              'glamor initialization failed', 'llvmpipe', 'bochs'):
+                    if token.encode() in raw:
+                        graphics.add(token)
+            except OSError:
+                pass
+    return {'memory_kib': mem, 'graphics': sorted(graphics),
+            'clock_ns': round(time.get_clock_info('monotonic').resolution*1e9)}
+
+
 def main():
     # Reuse all checks including Linux isolated mode, non-root mingtester,
     # MingQAPerformance DMI, loopback only, installed slot A and vm-test build.
-    if (not runpy.run_path(GUARD)['permitted']() or REPORT.exists() or PROOF.exists()):
+    if (not runpy.run_path(GUARD)['permitted'](candidate_latency=True) or REPORT.exists() or PROOF.exists()):
         return
     os.umask(0o077)
     rows, details = [], []
@@ -294,7 +319,7 @@ def main():
             stage = 'complete'
         except Exception:
             pass  # Only a fixed stage and bounded numeric observations leave this process.
-        json.dump([stage, rows, details], output)
+        json.dump([stage, rows, details, diagnostics()], output)
 
 
 if __name__ == '__main__':

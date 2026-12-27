@@ -1,0 +1,74 @@
+name: Ming 27 offline installed Papyrus and workflow
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/vm27/workspace-candidate']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  workspace:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        memory: [2048, 4096]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bind four-field candidate identity to its successful RC2 ISO job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/workspace-report"
+          echo '{"stage":"media_verification","passed":false}' > "$RUNNER_TEMP/workspace-report/report.json"
+          pin=tools/vm27/workspace-candidate
+          [[ -f "$pin" && ! -L "$pin" && $(awk 'END {print NR}' "$pin") == 1 ]]
+          [[ $(cat "$pin") =~ ^[1-9][0-9]{5,15}\ [0-9a-f]{40}\ [0-9a-f]{64}\ [1-9][0-9]{8,9}$ ]]
+          read -r run sha digest bytes <<< "$(cat "$pin")"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .head_repository.full_name==$repo
+            and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$size and .version=="27.0.0-rc.2"
+            and .architecture=="amd64" and .profile=="vm-test" and .release_eligible==false' \
+            "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Prepare the disposable KVM runner
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-guestfs python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+      - name: Run installed applications offline as the disposable local owner
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            CANDIDATE_SHA="$CANDIDATE_SHA" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 -B tools/vm27/workspace_probe.py "$RUNNER_TEMP" "${{ matrix.memory }}"
+          jq -e '.passed==true and .guest_shutdown==true and .stage=="verified" and
+                 .results.papyrus.passed==true and .results.workflow.passed==true and
+                 .production_component_overlay==false' "$RUNNER_TEMP/workspace-report/report.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-workspace-${{ matrix.memory }}
+          path: |
+            ${{ runner.temp }}/workspace-report/report.json
+            ${{ runner.temp }}/workspace-report/papyrus-writer.png
+            ${{ runner.temp }}/workspace-report/workflow-first.png
+            ${{ runner.temp }}/workspace-report/workflow-second.png
+          retention-days: 7
+          if-no-files-found: warn

@@ -33,15 +33,22 @@ LABELS = dict(menu='常用应用|最近使用|全部应用|电源',
               settings='网络与蓝牙|显示与亮度|硬件与诊断|系统还原|声音与音频|高级设置')
 
 
-def check_vm(vm, phase):
+def check_vm(vm, phase, *, candidate_latency=False):
     build = identity(vm)
+    memory = 2048
+    if candidate_latency:
+        require(os.getenv('MING_QA_CANDIDATE_MIB') in ('2048', '4096')
+                and vm.performance_check == 'short' and build['version'] == '27.0.0-rc.2'
+                and build['iso_sha256'] == os.environ.get('CANDIDATE_DIGEST'),
+                'expected isolated candidate latency test')
+        memory = int(os.environ['MING_QA_CANDIDATE_MIB'])
     require(os.environ.get('CI') == 'true' and vm.performance_check in ('short', 'hour', 'limited', 'pilot')
             and phase in ('installed', 'performance') and vm.size == SIZE
-            and vm.memory == 2048 and vm.firmware == 'bios' and not vm.flags
+            and vm.memory == memory and vm.firmware == 'bios' and not vm.flags
             and not vm.metrics and not vm.extended and not vm.observe_display
             and not any(value for key, value in vars(vm).items()
                         if key.endswith('_check') and key != 'performance_check'), 'not the performance VM')
-    args = ['qemu-system-x86_64', '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', '2048',
+    args = ['qemu-system-x86_64', '-machine', 'q35,accel=kvm', '-cpu', 'host', '-m', str(memory),
             '-smp', '4', '-vga', 'std', '-display', 'none', '-nic', 'none', '-no-reboot',
             '-device', 'qemu-xhci', '-device', 'usb-tablet',
             '-qmp', f'unix:{vm.work}/qmp,server=on,wait=off',
@@ -52,7 +59,7 @@ def check_vm(vm, phase):
         args += ['-smbios', DMI]
     media = json.loads((vm.out / f'{phase}-media.json').read_bytes())
     require(vm.proc.args == args + ['-boot', 'order=c']
-            and media == dict(phase=phase, firmware='bios', memory_mib=2048, network='none',
+            and media == dict(phase=phase, firmware='bios', memory_mib=memory, network='none',
                               drives=[dict(name='disposable.qcow2', type='qcow2', readonly=False)])
             and json.loads((vm.out / 'live-media.json').read_bytes())['network'] == 'none',
             'unexpected performance hardware or media')
