@@ -1,4 +1,5 @@
 """RC2 typing and clipboard checks in freshly installed, disconnected KVM guests."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -33,14 +34,17 @@ PROOFS = {'gtk.png':('gtk_sha256','MINGTYPINGGTK'),
 FLAGS = ('offline','ordinary_before','ordinary_after','installed_engine','electron_sandbox',
          'engine_bus_owner','engine_remote_check','gtk_im_environment','x11_im_environment',
          *(app+'_'+method for app in ('gtk','electron','browser') for method in ('pinyin','wubi','english')),
-         'clipboard_default_off','clipboard_consent','clipboard_text_captured','clipboard_search',
+         'clipboard_default_off','clipboard_consent','clipboard_first_transfer','clipboard_second_transfer',
+         'clipboard_first_visible','clipboard_second_visible','clipboard_text_captured','clipboard_search',
          'clipboard_pin','clipboard_password_filtered','clipboard_sensitive_mime_filtered',
          'clipboard_cross_app_paste','clipboard_clear','clipboard_disabled_no_capture')
 PHASES = ('services','engine_service','gtk_context','electron_preflight','electron_sandbox',
           *(app+'_'+method for app in ('gtk','electron','browser')
             for method in ('start','launch','window','focus','pinyin_activate','pinyin','pinyin_commit',
                            'wubi_activate','wubi','wubi_commit','english_activate','english','proof')),
-          'clipboard_consent','clipboard_enable','clipboard_capture','clipboard_search','clipboard_pin',
+          'clipboard_consent','clipboard_enable','clipboard_copy_first','clipboard_copy_first_transfer',
+          'clipboard_copy_second','clipboard_copy_second_transfer','clipboard_capture_overlay','clipboard_capture','clipboard_plain_control',
+          'clipboard_search','clipboard_pin',
           'clipboard_privacy','clipboard_password_transfer','clipboard_password_filter','clipboard_mime_transfer',
           'clipboard_mime_filter','clipboard_paste','clipboard_clear','clipboard_disable','passed')
 ENUMS = {
@@ -61,6 +65,15 @@ ENUMS = {
     **{app+'_child_state': ('running','exit_zero','exit_nonzero','signalled')
        for app in ('gtk','electron','browser')},
 }
+FORMAT_FIELDS = ('clipboard_first_formats','clipboard_second_formats','clipboard_password_formats',
+                 'clipboard_marked_formats','clipboard_control_formats')
+FORMAT_STATES = ('no_owner','targets_timeout','malformed','owner_changed','query_failed',
+                 'no_plain','extra_targets','eligible_plain')
+PLAIN_FORMATS = ('targets','timestamp','multiple','save_targets','utf8_string','text','string',
+                 'compound_text','plain','plain_utf8')
+KNOWN_FORMATS = PLAIN_FORMATS + ('plain_iso8859_1','plain_ascii','plain_utf16','plain_utf16le','plain_utf16be',
+                 'plain_latin1','html','rtf','app_rtf','gtk_rich_text','private_fixture','private_kde',
+                 'private_kde_mime','gtk_buffer','gtk_rich_utf8')
 ERRORS = ('RuntimeError','TimeoutError','ValueError','FileNotFoundError','PermissionError',
           'CalledProcessError','TimeoutExpired','AssertionError','KeyError','OSError',
           'AttributeError','ImportError','ModuleNotFoundError','TypeError','ChildProcessError')
@@ -166,10 +179,12 @@ def observe(vm):
 
 
 def validated(raw, sha, memory):
-    diagnostics = ('engine_before_context_bus','engine_before_context_check')
-    common = ('schema','passed','source_commit','product','phase','exception_type','memory_kib','minimum_available_kib')
+    diagnostics = ('engine_before_context_bus','engine_before_context_check','clipboard_control_transfer','clipboard_control_visible','clipboard_panel_empty')
+    common = ('schema','passed','source_commit','product','phase','exception_type','memory_kib','minimum_available_kib',
+              'clipboard_control_error')
     hashes = tuple(field for field,_marker in PROOFS.values())
-    require(type(raw) is dict and set(raw) <= set(common + hashes + FLAGS + diagnostics) | set(ENUMS)
+    optional_hashes = ('clipboard_failed_sha256',)
+    require(type(raw) is dict and set(raw) <= set(common + hashes + optional_hashes + FLAGS + diagnostics + FORMAT_FIELDS) | set(ENUMS)
             and type(raw.get('schema')) is int and raw['schema'] == 1 and type(raw.get('passed')) is bool
             and raw.get('source_commit') == sha and raw.get('product') == guest.DMI
             and raw.get('phase') in PHASES, 'invalid guest report')
@@ -177,7 +192,27 @@ def validated(raw, sha, memory):
         require(flag not in raw or type(raw[flag]) is bool,'invalid result flag')
     for field,values in ENUMS.items():
         require(field not in raw or type(raw[field]) is str and raw[field] in values,'invalid diagnostic enum')
-    for field in hashes:
+    for field in FORMAT_FIELDS:
+        if field in raw:
+            value = raw[field]
+            require(type(value) is dict and set(value) == {'state','known','unknown'}
+                    and type(value['state']) is str and value['state'] in FORMAT_STATES
+                    and type(value['known']) is list and len(value['known']) <= len(KNOWN_FORMATS)
+                    and all(type(name) is str and name in KNOWN_FORMATS for name in value['known'])
+                    and value['known'] == sorted(set(value['known']))
+                    and type(value['unknown']) is int and 0 <= value['unknown'] <= 128-len(value['known']),
+                    'invalid clipboard format diagnostic')
+            plain = bool(set(value['known']).intersection(('plain','plain_utf8')))
+            extras = bool(value['unknown'] or set(value['known'])-set(PLAIN_FORMATS))
+            if value['state'] == 'eligible_plain':
+                require(plain and not extras,'invalid eligible format diagnostic')
+            elif value['state'] == 'extra_targets':
+                require(plain and extras,'invalid extra format diagnostic')
+            elif value['state'] == 'no_plain':
+                require(not plain,'invalid missing plain format diagnostic')
+            else:
+                require(not value['known'] and value['unknown'] == 0,'invalid format error diagnostic')
+    for field in hashes + optional_hashes:
         require(field not in raw or (type(raw[field]) is str and re.fullmatch('[a-f0-9]{64}',raw[field])),
                 'invalid evidence hash')
     for field in ('memory_kib','minimum_available_kib'):
@@ -188,13 +223,21 @@ def validated(raw, sha, memory):
         require(0 < raw['minimum_available_kib'] <= raw.get('memory_kib',0),'invalid available memory')
     if 'exception_type' in raw:
         raw = dict(raw,exception_type=raw['exception_type'] if raw['exception_type'] in ERRORS else 'other')
+    if 'clipboard_control_error' in raw:
+        raw = dict(raw,clipboard_control_error=raw['clipboard_control_error'] if raw['clipboard_control_error'] in ERRORS else 'other')
     if raw['passed']:
         require(raw['phase'] == 'passed' and 'exception_type' not in raw
                 and all(raw.get(flag) is True for flag in FLAGS)
                 and all(field in raw for field in (*hashes,'memory_kib','minimum_available_kib'))
                 and raw.get('electron_page_stage') == 'state_ready'
                 and raw.get('electron_page_failure') == 'none'
-                and raw.get('electron_runtime_check') == raw.get('electron_script_check') == 'ready',
+                and raw.get('electron_runtime_check') == raw.get('electron_script_check') == 'ready'
+                and all(field in raw for field in FORMAT_FIELDS[:-1])
+                and all(raw[field]['state'] in ('eligible_plain','extra_targets') for field in FORMAT_FIELDS[:3])
+                and raw['clipboard_password_formats'] in (raw['clipboard_first_formats'],raw['clipboard_second_formats'])
+                and raw['clipboard_marked_formats']['state'] == 'extra_targets'
+                and 'private_fixture' in raw['clipboard_marked_formats']['known']
+                and 'clipboard_failed_sha256' not in raw,
                 'incomplete successful report')
     return raw
 
@@ -211,11 +254,22 @@ def inspect(vm):
             raw = validated(json.loads(read(g,path+'/report.json',16384)),build['source_commit'],vm.memory)
             state.update(valid=True,report=raw)
             if status != 'typing-pass' or not raw['passed']:
+                if 'clipboard_failed_sha256' in raw:
+                    # Same bounded screenshot checks, but explicitly separate
+                    # failure diagnostics from verified synthetic pass proofs.
+                    try:
+                        with tempfile.TemporaryDirectory(dir=vm.work) as temp:
+                            image = screenshot(g,path+'/clipboard_failed.png',
+                                               raw['clipboard_failed_sha256'],'SUPERV',Path(temp))
+                        (vm.report_path.parent / 'clipboard.png').write_bytes(image)
+                        state['diagnostic_image'] = dict(sha256=hashlib.sha256(image).hexdigest(),
+                                                         purpose='failed clipboard observation')
+                    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+                        state['diagnostic_image_error'] = type(error).__name__
                 return
             with tempfile.TemporaryDirectory(dir=vm.work) as temp:
                 proofs = {name:screenshot(g,path+'/'+name,raw[field],marker,Path(temp))
                           for name,(field,marker) in PROOFS.items()}
-            import hashlib
             for name,proof in proofs.items():
                 (vm.report_path.parent / name).write_bytes(proof)
             state['synthetic_images'] = {name:hashlib.sha256(proof).hexdigest() for name,proof in proofs.items()}

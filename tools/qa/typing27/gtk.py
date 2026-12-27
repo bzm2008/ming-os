@@ -28,6 +28,32 @@ def main():
     marker = Gtk.Button(label='Publish synthetic marked content')
     box.append(marker)
     published = False
+    plain_published = 0
+    # A separate explicit plain copy action is a diagnostic control only.
+    # The installed desktop acceptance still requires ordinary Ctrl+C.
+    def plain_copy(_controller, keyval, _keycode, modifiers):
+        nonlocal plain_published
+        required = Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK
+        if keyval not in (Gdk.KEY_c,Gdk.KEY_C) or modifiers & required != required:
+            return False
+        bounds = editor.get_selection_bounds()
+        if len(bounds) < 2:
+            return False
+        start,end = bounds[-2:]
+        if start == end:
+            return False
+        value = editor.get_text()[min(start,end):max(start,end)]
+        clip = window.get_clipboard()
+        provider = Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8',GLib.Bytes.new(value.encode()))
+        if clip.set_content(provider):
+            Gdk.Display.get_default().sync()
+            plain_published += 1
+        return True
+
+    key = Gtk.EventControllerKey()
+    key.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    key.connect('key-pressed',plain_copy)
+    editor.add_controller(key)
 
     def publish(_):
         nonlocal published
@@ -45,7 +71,7 @@ def main():
     def save():
         focus = window.get_focus()
         focused = focus is not None and (focus == editor or focus.is_ancestor(editor))
-        data = dict(text=editor.get_text(), focused=focused, mime_published=published)
+        data = dict(text=editor.get_text(),focused=focused,mime_published=published,plain_published=plain_published)
         path = root / 'state.tmp'
         path.write_text(json.dumps(data))
         path.replace(root / 'state.json')

@@ -21,10 +21,14 @@ BUILD = dict(source_commit=SHA,iso_sha256=HASH,iso_size=1852088320,
 
 
 def result():
+    plain = dict(state='eligible_plain',known=['plain_utf8','targets'],unknown=0)
+    marked = dict(state='extra_targets',known=['plain_utf8','private_fixture','targets'],unknown=0)
     return dict(schema=1,passed=True,source_commit=SHA,product=guest.DMI,phase='passed',
                 memory_kib=1960000,minimum_available_kib=190000,
                 electron_page_stage='state_ready',electron_page_failure='none',
                 electron_runtime_check='ready',electron_script_check='ready',
+                clipboard_first_formats=plain,clipboard_second_formats=plain,
+                clipboard_password_formats=plain,clipboard_marked_formats=marked,
                 **{flag:True for flag in probe.FLAGS},
                 **{field:HASH for field,_marker in probe.PROOFS.values()})
 
@@ -65,6 +69,16 @@ class IdentityTests(unittest.TestCase):
                             ('electron_runtime_check','missing'),('electron_script_check','missing')):
             with self.assertRaises(RuntimeError):
                 probe.validated(dict(data,**{field:value}),SHA,2048)
+        bad_formats = (
+            dict(state='extra_targets',known=['plain_utf8','private random atom'],unknown=0),
+            dict(state='eligible_plain',known=['plain_utf8','private_fixture'],unknown=0),
+            dict(state='eligible_plain',known=['plain_utf8'],unknown=1),
+            dict(state='targets_timeout',known=['plain_utf8'],unknown=0),
+            dict(state='eligible_plain',known=['plain_utf8'],unknown=-1),
+        )
+        for format_data in bad_formats:
+            with self.assertRaises(RuntimeError):
+                probe.validated(dict(data,clipboard_first_formats=format_data),SHA,2048)
         fail = dict(data,passed=False,phase='clipboard_capture',exception_type='private message')
         self.assertNotIn('private message',json.dumps(probe.validated(fail,SHA,2048)))
 

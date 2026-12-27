@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import select
 import signal
 import subprocess
 import sys
@@ -335,6 +336,98 @@ class Editor:
         keys(self, 'ctrl+a', 'ctrl+c')
         time.sleep(1.6)
 
+    def diagnostic_plain_copy(self,text):
+        check(self.kind == 'gtk')
+        self.set_text(text)
+        before = self.state()['plain_published']
+        keys(self,'ctrl+a','ctrl+shift+c')
+        wait(lambda: self.state()['plain_published'] == before+1)
+        time.sleep(1.6)
+
+
+# Observe only X11 TARGETS after our known synthetic copy, never a payload.
+# Every exported name is a fixed enum, not an arbitrary selection atom.
+TARGET_NAMES = {
+    'targets':'targets','timestamp':'timestamp','multiple':'multiple','save_targets':'save_targets',
+    'utf8_string':'utf8_string','text':'text','string':'string','compound_text':'compound_text',
+    'text/plain':'plain','text/plain;charset=utf-8':'plain_utf8',
+    'text/plain;charset=iso-8859-1':'plain_iso8859_1','text/plain;charset=us-ascii':'plain_ascii',
+    'text/plain;charset=utf-16':'plain_utf16','text/plain;charset=utf-16le':'plain_utf16le',
+    'text/plain;charset=utf-16be':'plain_utf16be','text/plain;charset=latin1':'plain_latin1',
+    'text/html':'html','text/rtf':'rtf','application/rtf':'app_rtf',
+    'application/x-gtk-text-buffer-rich-text':'gtk_rich_text',
+    'application/x-ming-private-fixture':'private_fixture',
+    'x-kde-passwordmanagerhint':'private_kde','application/x-kde-passwordmanagerhint':'private_kde_mime',
+    'application/x-gtk-text-buffer-contents':'gtk_buffer',
+    'application/x-gtk-text-buffer-rich-text;charset=utf-8':'gtk_rich_utf8',
+}
+PLAIN_TARGETS = {'targets','timestamp','multiple','save_targets','utf8_string','text',
+                 'string','compound_text','plain','plain_utf8'}
+
+
+def clipboard_targets(editor):
+    from Xlib import X as X11, Xatom, display
+    editor.assert_focus()
+    observation = dict(state='no_owner',known=[],unknown=0)
+    connection = display.Display()
+    try:
+        clipboard = connection.intern_atom('CLIPBOARD')
+        targets = connection.intern_atom('TARGETS')
+        prop = connection.intern_atom('_MING_QA_CLIPBOARD_FORMATS')
+        owner = connection.get_selection_owner(clipboard)
+        if not owner:
+            return observation
+        window = connection.screen().root.create_window(0,0,1,1,0,X11.CopyFromParent,
+                                                       X11.InputOnly,X11.CopyFromParent)
+        window.convert_selection(clipboard,targets,prop,X11.CurrentTime)
+        connection.flush()
+        deadline = time.monotonic()+2
+        observation['state'] = 'targets_timeout'
+        while time.monotonic() < deadline:
+            if not connection.pending_events():
+                if not select.select([connection.fileno()],[],[],max(0,deadline-time.monotonic()))[0]:
+                    return observation
+                continue
+            event = connection.next_event()
+            if event.type != X11.SelectionNotify:
+                continue
+            observation['state'] = 'malformed'
+            if event.requestor != window or event.selection != clipboard or event.target != targets or event.property != prop:
+                return observation
+            result = window.get_property(prop,Xatom.ATOM,0,128,delete=True)
+            if not result or result.property_type != Xatom.ATOM or result.format != 32 or result.bytes_after or not 0 < len(result.value) <= 128:
+                return observation
+            if connection.get_selection_owner(clipboard) != owner:
+                observation['state'] = 'owner_changed'
+                return observation
+            found = [TARGET_NAMES.get(connection.get_atom_name(atom).lower()) for atom in result.value]
+            known = set(item for item in found if item)
+            observation.update(known=sorted(known),unknown=found.count(None))
+            if not known.intersection(('plain','plain_utf8')):
+                observation['state'] = 'no_plain'
+            elif observation['unknown'] or known-PLAIN_TARGETS:
+                observation['state'] = 'extra_targets'
+            else:
+                observation['state'] = 'eligible_plain'
+            return observation
+        return observation
+    except Exception:
+        observation['state'] = 'query_failed'
+        return observation
+    finally:
+        connection.close()
+
+
+def verify_copy(source,dest,text):
+    # Cross-application readback is restricted to the exact synthetic fixture.
+    # Selection ownership/format inspection alone would not prove real Ctrl+C.
+    dest.activate()
+    dest.clear()
+    keys(dest,'ctrl+v')
+    dest.expect(text)
+    dest.clear()
+    source.activate()
+
 
 def electron_sandbox(editor):
     import psutil
@@ -463,7 +556,11 @@ class Overlay:
         w, h = im.size
         left = w//2-270
         path = OUT / 'ocr.png'
-        im.crop((left, 0, left+540, h)).save(path, format='PNG')
+        crop = im.crop((left,0,left+540,h))
+        scale = 2 if language == 'eng' else 1
+        if scale == 2:
+            crop = crop.resize((1080,h*2))
+        crop.save(path,format='PNG')
         raw = subprocess.check_output(['tesseract',str(path),'stdout','-l',language,'--psm','11','tsv'],
                                       stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                                       universal_newlines=True,timeout=15)
@@ -473,7 +570,7 @@ class Overlay:
             cells = line.split('\t',11)
             if len(cells) != 12 or not cells[-1].strip():
                 continue
-            x,y,width,height = (int(cells[i]) for i in range(6,10))
+            x,y,width,height = (int(cells[i])//scale for i in range(6,10))
             key = tuple(cells[1:5])
             groups.setdefault(key,[]).append((cells[-1],x+left,y,x+left+width,y+height))
         return [(' '.join(word[0] for word in words),
@@ -487,9 +584,27 @@ class Overlay:
     def contains(self, value):
         return value in self.read()
 
-    def marker_row(self, marker):
-        found = [row for row in self.rows('eng') if ascii_norm(marker) in ascii_norm(row[0])]
-        return found[0] if len(found) == 1 else None
+    def markers(self,*markers):
+        rows = self.rows('eng')
+        # OCR may return a short spaced label as two neighboring lines in
+        # different blocks. Join adjacent fragments on the same vertical row.
+        combined = list(rows)
+        for first in rows:
+            for second in rows:
+                if 0 <= second[1]-first[3] <= 32 and abs(first[2]-second[2]) <= 7:
+                    combined.append((first[0]+' '+second[0],first[1],min(first[2],second[2]),second[3],
+                                     max(first[4],second[4])))
+        result = {}
+        for marker in markers:
+            found = [row for row in combined if ascii_norm(marker) in ascii_norm(row[0])]
+            # The same text might appear in a row expanded with an adjacent
+            # glyph. Keep the tightest matching box and reject distinct rows.
+            if found and max(row[2] for row in found)-min(row[2] for row in found) <= 7:
+                result[marker] = min(found,key=lambda row:row[3]-row[1])
+        return result
+
+    def marker_row(self,marker):
+        return self.markers(marker).get(marker)
 
     def button(self, label):
         def find():
@@ -530,11 +645,51 @@ def clip(gtk, electron):
     check(wait(lambda: panel.contains('清空历史')) and panel.marker_row('BEFORE ALPHA') is None)
     REPORT['clipboard_consent'] = True
     panel.close()
-    phase('clipboard_capture')
+    phase('clipboard_copy_first')
     gtk.copy('CEDAR PATH')
+    REPORT['clipboard_first_formats'] = clipboard_targets(gtk)
+    phase('clipboard_copy_first_transfer')
+    verify_copy(gtk,electron,'CEDAR PATH')
+    REPORT['clipboard_first_transfer'] = True
+    phase('clipboard_copy_second')
     gtk.copy('FROST LAKE')
+    REPORT['clipboard_second_formats'] = clipboard_targets(gtk)
+    phase('clipboard_copy_second_transfer')
+    verify_copy(gtk,electron,'FROST LAKE')
+    REPORT['clipboard_second_transfer'] = True
+    phase('clipboard_capture_overlay')
     panel = Overlay(gtk)
-    wait(lambda: panel.marker_row('CEDAR PATH') and panel.marker_row('FROST LAKE'))
+    phase('clipboard_capture')
+    def ordinary_history():
+        matches = panel.markers('CEDAR PATH','FROST LAKE')
+        REPORT['clipboard_first_visible'] = 'CEDAR PATH' in matches
+        REPORT['clipboard_second_visible'] = 'FROST LAKE' in matches
+        return len(matches) == 2
+    try:
+        wait(ordinary_history,15)
+    except (TimeoutError,subprocess.TimeoutExpired):
+        # Capture the actual failing overlay first, then test a separate
+        # explicit plain MIME control. The ordinary copy gate remains failed
+        # regardless of the diagnostic result.
+        try:
+            REPORT['clipboard_panel_empty'] = panel.contains('暂无记录')
+            proof(panel,'clipboard_failed')
+        except Exception:
+            pass
+        panel.close()
+        phase('clipboard_plain_control')
+        try:
+            gtk.diagnostic_plain_copy('CONTROL FIR')
+            REPORT['clipboard_control_formats'] = clipboard_targets(gtk)
+            verify_copy(gtk,electron,'CONTROL FIR')
+            REPORT['clipboard_control_transfer'] = True
+            panel = Overlay(gtk)
+            REPORT['clipboard_control_visible'] = bool(wait(lambda: panel.marker_row('CONTROL FIR'),10))
+            panel.close()
+        except Exception as error:
+            REPORT['clipboard_control_error'] = type(error).__name__
+        phase('clipboard_capture')
+        raise TimeoutError()
     REPORT['clipboard_text_captured'] = True
     phase('clipboard_search')
     panel.search('CEDAR')
@@ -556,6 +711,9 @@ def clip(gtk, electron):
     panel.close()
     phase('clipboard_password_transfer')
     gtk.copy('password synthetic alpha')
+    REPORT['clipboard_password_formats'] = clipboard_targets(gtk)
+    check(REPORT['clipboard_password_formats'] == REPORT['clipboard_first_formats']
+          or REPORT['clipboard_password_formats'] == REPORT['clipboard_second_formats'])
     # Confirm the synthetic password-shaped text really entered the clipboard,
     # using a second controlled fixture, before claiming history rejected it.
     electron.activate()
@@ -577,6 +735,10 @@ def clip(gtk, electron):
     time.sleep(2)
     keys(gtk, 'shift+Tab')
     gtk.expect('')
+    REPORT['clipboard_marked_formats'] = clipboard_targets(gtk)
+    check('private_fixture' in REPORT['clipboard_marked_formats']['known']
+          and REPORT['clipboard_marked_formats']['state'] == 'extra_targets')
+    verify_copy(gtk,electron,'MIME VIOLET')
     phase('clipboard_mime_filter')
     panel = Overlay(gtk)
     wait(lambda: panel.marker_row('CEDAR PATH') and not panel.marker_row('VIOLET'))
