@@ -13,6 +13,10 @@ cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
 # Check both the bytes in the package and the exact allowed app resource.
 cmp apps/ming-agent/app-chat/assets/tea-hills.svg "$root/usr/lib/ming-tea/app-chat/assets/tea-hills.svg"
 grep -Fq "['/assets/tea-hills.svg', 'image/svg+xml']" "$root/usr/lib/ming-tea/app-chat/main.mjs"
+cmp apps/ming-music/ming/main.cjs "$root/usr/share/ming-music/main.cjs"
+cmp apps/ming-music/ming/ming-music.svg "$root/usr/share/icons/hicolor/scalable/apps/ming-music.svg"
+cmp apps/ming-music/ming/NOTICE "$root/usr/share/doc/ming-music/NOTICE"
+cmp apps/papyrus/workbench/documents.py "$root/usr/share/ming-papyrus/workbench/documents.py"
 cmp apps/papyrus/workbench/readback.py "$root/usr/share/ming-papyrus/workbench/readback.py"
 cmp apps/ming-recorder/lib/capture.py "$root/usr/local/lib/ming-os/ming-recorder/lib/capture.py"
 cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
@@ -75,12 +79,12 @@ def run(*args):
     return p.stdout.strip()
 
 for cmd in ('ming-tools','ming-media-assist','ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
-            'ming-reader','ming-share','ming-mirrors','ming-compat','clamscan','ming-checksum','ming-tea','papyrus-workbench','ming-input-control','gnome-disks',
+            'ming-reader','ming-share','ming-mirrors','ming-compat','clamscan','ming-checksum','ming-tea','ming-music','papyrus-workbench','ming-input-control','gnome-disks',
             'simple-scan','vainfo','scrot','ffmpeg','nmcli', 'nm-connection-editor', 'lxpolkit', 'pkexec', 'gtk-update-icon-cache',
             'ming-radio-repair', 'ming-network-repair', 'ming-package-installer', 'ming-store-control'):
     if not shutil.which(cmd):
         raise SystemExit('missing program: ' + cmd)
-for app in ('ming-notes','ming-calendar','ming-video','ming-print','ming-photos','ming-archive','ming-media-assist','ming-reader','ming-share','ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-tea','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
+for app in ('ming-notes','ming-calendar','ming-video','ming-print','ming-photos','ming-archive','ming-media-assist','ming-reader','ming-share','ming-search','ming-updates','ming-care','ming-monitor','ming-backup','ming-compat','ming-tea','ming-music','ming-checksum','ming-recorder','ming-calculator','papyrus-workbench','ming-local-deb'):
     run('desktop-file-validate','/usr/share/applications/'+app+'.desktop')
 assert json.loads(run('ming-input-control','status','--json'))
 feedback = runpy.run_path('/usr/local/bin/ming-feedback')
@@ -101,7 +105,7 @@ assert pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.qm').stat().st_si
 assert '将清空磁盘' in pathlib.Path('/usr/share/calamares/lang/calamares_zh_CN.ts').read_text()
 catalog=json.loads(pathlib.Path('/usr/share/ming-os/store/catalog/debian-apt.json').read_text())
 apps={item['package_name'] for item in catalog['applications'] if item.get('origin')=='ming-local'}
-assert len(apps)==12
+assert len(apps)==13 and 'ming-music' in apps
 for app in sorted(apps):
     assert 'file:/usr/share/ming-os/packages' in run('apt-cache','policy',app), app
 run('ming-updates','--local')

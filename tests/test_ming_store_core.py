@@ -89,7 +89,7 @@ class MingStoreCatalogTests(unittest.TestCase):
                 "thunderbird", "filezilla", "remmina", "obs-studio",
                 "qbittorrent", "keepassxc", "flameshot", "simple-scan", "firefox-esr",
                 "git", "mpv", "7zip", "steam-installer", "python3",
-                "ming-checksum", "ming-recorder", "ming-calculator", "ming-papyrus-workbench",
+                "ming-music", "ming-checksum", "ming-recorder", "ming-calculator", "ming-papyrus-workbench",
                 "ming-search", "ming-care", "ming-backup", "ming-reader", "ming-media-assist",
                 "ming-tools", "ming-share", "ming-updates",
                 "deepin-movie", "deepin-screen-recorder", "deepin-album", "deepin-calculator",
@@ -664,11 +664,12 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 9, "工具": 10, "游戏": 2, "设计": 2}
+        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 10, "工具": 10, "游戏": 2, "设计": 2}
         entries = controller.featured_apps()
-        self.assertEqual(55, len(entries))
-        self.assertEqual(55, len({entry["name"] for entry in entries}))
-        self.assertEqual(33, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(56, len(entries))
+        self.assertEqual(56, len({entry["name"] for entry in entries}))
+        self.assertEqual(34, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():
             self.assertEqual(count, len(controller.featured_apps(category=category)))

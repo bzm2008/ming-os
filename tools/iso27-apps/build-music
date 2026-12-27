@@ -1,0 +1,68 @@
+#!/bin/bash
+# Usage: bash build-music SOURCE_DIR OUTPUT_DIR. Node 22.19+ builds the
+# offline subset. The full GPL source and this packager ship in the package.
+set -Eeuo pipefail
+umask 022
+[[ $# == 2 && $EUID != 0 && -d "$1/ming" && -d "$2" ]]
+src=$(realpath -e "$1")
+out=$(realpath -e "$2")
+version=0.1.8+ming1-1
+dest="$out/ming-music_${version}_all.deb"
+[[ ! -e "$dest" && ! -L "$dest" ]]
+work=$(mktemp -d "${TMPDIR:-/tmp}/ming-music.XXXXXXXX")
+trap 'rm -rf -- "${work:?}"' EXIT
+pkg="$work/package"
+lib="$pkg/usr/share/ming-music"
+docs="$pkg/usr/share/doc/ming-music"
+install -d -m755 "$pkg/DEBIAN" "$pkg/usr/bin" "$lib" "$docs"
+[[ -z $(find "$src" -type l -print -quit) && -f "$src/ming/NOTICE" ]]
+node "$src/ming/source.cjs" "$work/source"
+install -m755 "$0" "$work/source/build-music"
+printf '%s\n' 'Run as an ordinary user on Debian 13 with Node 22.19 or 24.22 and dpkg-dev.' \
+    'mkdir -p out && bash build-music . out' \
+    'The runtime uses the unmodified Electron 45.4.1 supplied by the Ming Tea package.' \
+    'Select the resulting package in the system installer. It does not change CoCo Music.' > "$work/source/BUILDING"
+tar --directory="$work" --mtime=@0 --sort=name --owner=0 --group=0 --numeric-owner \
+    -cJf "$docs/source.tar.xz" source
+install -m644 "$work/source/LICENSE" "$docs/copyright"
+install -m644 "$work/source/ming/NOTICE" "$docs/NOTICE"
+node "$work/source/ming/build.cjs"
+cp -a "$work/source/ming/." "$lib/"
+# No test hooks are present in the launched renderer. They remain in source.
+mv "$lib/test" "$work/qa-only"
+install -Dm644 "$lib/ming-music.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/ming-music.svg"
+install -Dm644 "$lib/ming-music.desktop" "$pkg/usr/share/applications/ming-music.desktop"
+desktop-file-validate "$pkg/usr/share/applications/ming-music.desktop"
+cat > "$pkg/usr/bin/ming-music" <<'LAUNCH'
+#!/usr/bin/python3 -IB
+"""Launch one offline app. No user-supplied Electron flags or remote URLs."""
+import os
+import sys
+
+args = sys.argv[1:]
+if not os.getuid() or os.getuid() != os.geteuid() or len(args) > 512:
+    raise SystemExit(2)
+if args[:1] == ["--preview-json"]:
+    if len(args) != 2 or not args[1].startswith("{") or len(os.fsencode(args[1])) > 2048:
+        raise SystemExit(2)
+elif any(not os.path.isabs(a) or not os.path.isfile(a) for a in args):
+    raise SystemExit(2)
+for name in ("ELECTRON_RUN_AS_NODE","NODE_OPTIONS","ELECTRON_NO_SANDBOX","ELECTRON_DISABLE_SECURITY_WARNINGS"):
+    os.environ.pop(name, None)
+runtime = "/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron"
+os.execv(runtime, [runtime, "/usr/share/ming-music", "--class=ming-music"] + args)
+LAUNCH
+chmod 755 "$pkg/usr/bin/ming-music"
+cat > "$pkg/DEBIAN/control" <<CONTROL
+Package: ming-music
+Version: $version
+Section: sound
+Priority: optional
+Architecture: all
+Maintainer: Ming OS <media@example.invalid>
+Depends: ming-tea (>= 26.4.7~ming27dev), python3 (>= 3.9)
+Description: Tinglan, a local Ming OS music library and player based on CoCo Music
+ Local playback, queues and optional playlist previews. No account required.
+ Corresponding source including build materials is in /usr/share/doc/ming-music.
+CONTROL
+dpkg-deb --root-owner-group --build "$pkg" "$dest"

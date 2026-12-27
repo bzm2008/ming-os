@@ -6,17 +6,25 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=
 cd /
 readonly tea=/usr/lib/ming-tea
 readonly runtime="$tea/app-editor/node_modules/electron/dist"
-for package in ming-tea ming-papyrus-workbench; do
+for package in ming-tea ming-papyrus-workbench ming-music; do
     [[ $(dpkg-query -W -f='${Status}' "$package") == 'install ok installed' ]]
     dpkg-query -W "$package"
 done
-for entry in ming-tea papyrus-workbench papyrus-sca-account; do
+for entry in ming-tea papyrus-workbench papyrus-sca-account ming-music; do
     test -x "/usr/bin/$entry"
     desktop-file-validate "/usr/share/applications/$entry.desktop"
 done
 [[ $(readlink -f /usr/local/bin/ming-assistant) == /usr/bin/ming-tea ]]
 [[ $(readlink -f /usr/local/bin/ming-agent) == "$tea/bin/pi" ]]
 test -x "$runtime/electron"
+test -s "$runtime/LICENSE"
+test -s "$runtime/LICENSES.chromium.html"
+test -s /usr/share/ming-music/core/src/server/local/library.mjs
+test ! -e /usr/share/ming-music/test
+cmp /tmp/ming-build/apps/ming-music/LICENSE /usr/share/doc/ming-music/copyright
+tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/build-music | cmp - /tmp/ming-build/tools/iso27-apps/build-music
+tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/ming/main.cjs | cmp - /usr/share/ming-music/main.cjs
+! dpkg-query -W cocomusic 2>/dev/null || exit 1
 test -s "$tea/app-chat/main.mjs"
 test -s "$tea/app-chat/release-public.pem"
 test -s "$tea/app-editor/dist/editor-ui.js"

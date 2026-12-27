@@ -102,6 +102,7 @@ OFFICIAL_LINK_HOSTS = {
 MING_APP_ICONS = {
     "ming-browser": ("ming-browser", "app-world"),
     "ming-calculator": ("ming-calculator", "calc"),
+    "ming-music": ("ming-music", "app-video"),
     "ming-recorder": ("ming-recorder", "app-video"),
     "papyrus": ("papyrus-workbench", "app-note"),
     "papyrus-workbench": ("papyrus-workbench", "app-note"),
@@ -1768,6 +1769,7 @@ DESKTOP_APPS = {
     "ming-browser": ("ming-browser.desktop", "ruoheng-browser.desktop"),
     "papyrus": ("papyrus.desktop", "papyrus-workbench.desktop"),
     "ming-calculator": ("ming-calculator.desktop",),
+    "ming-music": ("ming-music.desktop",),
     "ming-recorder": ("ming-recorder.desktop",),
     "ming-tea": ("ming-tea.desktop",),
 }
@@ -1776,6 +1778,7 @@ STORE_COPY = {
     "ming-papyrus-workbench": (MING_APP_ICONS["ming-papyrus-workbench"][1], "文档、表格与 PDF 工作台"),
     "ming-browser": (MING_APP_ICONS["ming-browser"][1], "浏览网页，随时查找资料"),
     "ming-calculator": (MING_APP_ICONS["ming-calculator"][1], "日常计算与百分比换算"),
+    "ming-music": (MING_APP_ICONS["ming-music"][1], "搜索本地音乐与整理歌单"),
     "ming-recorder": (MING_APP_ICONS["ming-recorder"][1], "截图、录屏与轻剪辑"),
     "ming-tea": ("chat", "随时可用的个人助理"),
     "firefox-esr": ("world", "浏览网页，管理书签与标签页"),

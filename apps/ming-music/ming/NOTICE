@@ -1,0 +1,26 @@
+听岚音乐 / ming-music 0.1.8-ming.1
+SPDX-License-Identifier: GPL-3.0-only
+
+Modified for Ming OS on 2026-12-27. This is an independent local-only
+derivative of CoCo Music 0.1.8 by markcxx and its contributors.
+Upstream: https://github.com/markcxx/CoCoMusic
+Revision: 18f06f6e08b9864671a5958eaf37c19629e45caa
+Preserve all upstream notices. No affiliation or endorsement is claimed.
+No CoCo brand artwork, service credentials, third-party music or platform
+clients are included. New SVG illustrations and interface code are part
+of this GPL-3.0-only derivative. No warranty, to the extent permitted by law.
+
+The full GNU GPL version 3 text is supplied in LICENSE (source root) and
+in core/LICENSE after building. upstream.json pins the original input files.
+The corresponding source includes those files and the complete ming/
+directory, including build.cjs, source.cjs, documentation and tests. Supply
+the matching installation and packaging scripts from the OS build alongside
+that source with each binary distribution. An upstream URL by itself is
+insufficient for reproducing this modified version.
+
+No npm dependency is needed. This program runs under a separate Electron
+45.4.1 runtime (Electron contributors and GitHub Inc., MIT), including
+Chromium, Node.js and SQLite. Preserve the runtime's LICENSE,
+LICENSES.chromium.html and all applicable third-party notices and source
+obligations if distributing that runtime. No music codecs are added by
+this fork. Format support depends on the supplied runtime.

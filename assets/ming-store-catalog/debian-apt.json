@@ -8,6 +8,13 @@
   },
   "applications": [
     {
+      "app_id": "ming-music", "name": "听岚音乐", "package_name": "ming-music",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": ["ming-tea"], "license": "GPL-3.0-only", "categories": ["影音"], "desktop_ids": ["ming-music.desktop"],
+      "summary": "播放本地音频，搜索曲库，整理歌单。基于 CoCo Music 独立开发。", "origin": "ming-local", "protected": false,
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true
+    },
+    {
       "app_id": "ming-checksum", "name": "文件校验", "package_name": "ming-checksum",
       "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
       "dependencies": [], "license": "请查看软件包许可说明", "categories": ["工具"], "desktop_ids": ["ming-checksum.desktop"],

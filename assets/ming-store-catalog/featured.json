@@ -42,6 +42,7 @@
       {"name": "Docker Desktop"}
     ],
     "影音": [
+      {"name": "听岚音乐", "aliases": ["ming-music", "听岚", "本地音乐", "音乐播放器"], "sources": [["debian-apt", "ming-music"]]},
       {"name": "CoCo Music", "aliases": ["cocomusic", "本地音乐", "音乐播放器"], "sources": [["vendor-official", "cocomusic"]]},
       {"name": "OBS Studio", "aliases": ["录屏", "直播"], "sources": [["debian-apt", "obs-studio"]]},
       {"name": "网易云音乐", "aliases": ["NetEase Cloud Music"]},
