@@ -22,7 +22,7 @@ import workspace_guest
 import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
-from proof import EDIT, EVENTS, FAILURES, accessible_text, check, digest, document
+from proof import EDIT, EVENTS, FAILURES, accessible_text, check, digest, document, locate
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
 AUDIT = HOME/'.config/ming/sentinel.db'
@@ -106,12 +106,16 @@ def ocr(pair, marker):
     return marker in re.sub('[^A-Z]', '', raw.upper())
 
 
-def items(pid):
-    # Match the real application *before* traversing any descendants.
+def pump():
     for _ in range(100):
         if not GLib.MainContext.default().pending():
             break
         GLib.MainContext.default().iteration(False)
+
+
+def items(pid):
+    # Match the real application *before* traversing any descendants.
+    pump()
     desktop = Atspi.get_desktop(0)
     queue = deque()
     for i in range(min(80, desktop.get_child_count())):
@@ -147,20 +151,87 @@ def button(pid, labels):
                 return item
 
 
-def press(pair, node, physical=False):
+def bounds(pair):
     active(pair)
-    if physical:
-        rect = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
-        a, b = rect.x + rect.width//2, rect.y + rect.height//2
-        if 0 < a < 1280 and 0 < b < 800 and node.get_state_set().contains(Atspi.StateType.SHOWING):
-            x('mousemove', a, b)
+    rows = dict(line.split('=',1) for line in x('getwindowgeometry','--shell',pair[0]).splitlines())
+    return tuple(int(rows[key]) for key in ('X','Y','WIDTH','HEIGHT'))
+
+
+def press(pair, node, kind):
+    # Some Gecko controls expose an Action object but return false on
+    # do_action(0). Use AT-SPI only to locate and observe a control. Actual
+    # activation always goes through the normal X11 pointer / keyboard path.
+    label = node.get_name()
+    role = node.get_role()
+    sidebar = kind in ('preview','transfer')
+    def record(action):
+        mark(kind+'_'+action)
+    def owned():
+        try:
             active(pair)
-            x('click', '1')
-            return
-    # These are real platform accessibility actions. No DOM dispatchEvent or
-    # executeScript. Firefox itself gates activeTab and event.isTrusted.
-    action = node.get_action_iface()
-    check(action and action.get_n_actions() and action.do_action(0))
+        except (RuntimeError, subprocess.CalledProcessError):
+            record('lost_focus')
+            raise
+        pump()
+        if node.get_name() != label or node.get_role() != role:
+            record('changed')
+            raise RuntimeError('control changed')
+
+    def position():
+        owned()
+        component = node.get_component_iface()
+        if component is None:
+            return 'no_geometry'
+        rect = component.get_extents(Atspi.CoordType.SCREEN)
+        state = node.get_state_set()
+        check(state.contains(Atspi.StateType.ENABLED) or state.contains(Atspi.StateType.SENSITIVE))
+        return locate(kind, bounds(pair), (rect.x,rect.y,rect.width,rect.height),
+                      state.contains(Atspi.StateType.SHOWING))
+
+    # Wait for opening animations and Firefox's copy.focus() auto-scroll.
+    time.sleep(.28)
+    for attempt in range(10):
+        loc = position()
+        if isinstance(loc, tuple):
+            record('visible')
+            x('mousemove', *loc)
+            time.sleep(.14)
+            if position() != loc:
+                record('unstable')
+                continue
+            owned()
+            x('click','1')
+            record('pointer')
+            return 'pointer'
+        record(loc)
+        if sidebar and attempt < 6:
+            # Wheel only within the left pane of the verified synthetic
+            # browser. Re-read bounds after each step. No fixed click target.
+            left, top, width, height = bounds(pair)
+            check(TITLE in x('getwindowname', pair[0]) and width >= 900 and height >= 450)
+            rect = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN) if loc != 'no_geometry' else None
+            above = (rect and rect.height > 0 and rect.y != 0 and
+                     -1000 < rect.y+rect.height//2 < top+210)
+            x('mousemove', '--window', pair[0], 135, height-100)
+            owned()
+            x('click', '--repeat', 2, '--delay', 90, 4 if above else 5)
+            record('scroll')
+        elif kind in ('preview','transfer','save','editor'):
+            # Bring the identified control into view without invoking it.
+            # For an inaccessible rectangle require real focus on this exact
+            # node before sending a key. Never use a blind key for Sentinel.
+            if node.get_state_set().contains(Atspi.StateType.FOCUSED):
+                owned()
+                key(pair,'space')
+                record('keyboard')
+                return 'keyboard'
+            comp = node.get_component_iface()
+            if comp is not None:
+                comp.grab_focus()
+                record('focus')
+        time.sleep(.38)
+    record('unreachable')
+    raise RuntimeError('unreachable control')
 
 
 def audit():
@@ -249,9 +320,9 @@ def selection(browser, root, server):
         opener = wait(lambda: button(browser.pid, labels), 6)
     except TimeoutError:
         extensions = wait(lambda: button(browser.pid, ('扩展','扩展管理','Extensions','扩展程序')), 5)
-        press(pair, extensions, True)
+        press(pair, extensions, 'extensions')
         opener = wait(lambda: button(browser.pid, labels), 6)
-    press(pair, opener, True)
+    press(pair, opener, 'toolbar')
     mark('toolbar_pressed')
     phase('sidebar')
     try:
@@ -265,7 +336,7 @@ def selection(browser, root, server):
 def sidebar(browser, pair):
     preview = wait(lambda: button(browser.pid, ('预览选中文字和出处',)), 16)
     mark('preview_found')
-    press(pair, preview)
+    press(pair, preview, 'preview')
     mark('preview_pressed')
     phase('review')
     transfer = wait(lambda: button(browser.pid, ('仅将以上选区和出处交给铭荼整理',)), 12)
@@ -311,7 +382,7 @@ def sidebar(browser, pair):
     check(not windows('Ming Tea') and not audit() and not DEST.exists())
     REPORT.update(no_early_handoff=True, review_before_transfer=True)
     phase('handoff')
-    press(pair, transfer)
+    press(pair, transfer, 'transfer')
     mark('transfer_pressed')
 
 
@@ -337,12 +408,12 @@ def ming_tea(root):
         # The packaged dialog initially focuses Close, followed by the
         # scroll region, action selector, query, preview and local save.
         key(pair, *(['Tab']*5))
+        mark('save_keyboard')
         REPORT['interaction'] = 'keyboard'
         key(pair, 'Return')
     else:
         mark('save_found')
-        REPORT['interaction'] = 'atspi'
-        press(pair, save)
+        REPORT['interaction'] = press(pair, save, 'save')
     mark('save_pressed')
     return pair
 
@@ -379,15 +450,26 @@ def approval(expected):
     pair = wait(visible, 24)
     mark(expected+'_window')
     time.sleep(.5)
+    mark(expected+'_identity')
     snapshot(pair, expected)
     def prompt():
         fields = {name for _,name,_ in items(pair[1])}
         needed = {'生成办公文档','铭荼 · 网页整理','Word (.docx)'} if expected == 'create' else {'file.write',str(DEST)}
+        if needed <= fields:
+            mark(expected+'_operation')
+        if '仅本次' in fields:
+            mark(expected+'_scope')
+        if '拒绝' in fields:
+            mark(expected+'_deny')
         if not needed <= fields or '仅本次' not in fields or '拒绝' not in fields:
             return
         if expected == 'write':
             prefixes = [f for f in fields if re.fullmatch('[0-9a-f]{16}', f)]
             sizes = [int(f) for f in fields if re.fullmatch('[0-9]{4,6}', f)]
+            if len(prefixes) == 1:
+                mark('write_prefix')
+            if len(sizes) == 1:
+                mark('write_size')
             if len(prefixes) != 1 or len(sizes) != 1:
                 return
             return prefixes[0], sizes[0]
@@ -395,8 +477,9 @@ def approval(expected):
     details = wait(prompt, 7)
     mark(expected+'_verified')
     allow = wait(lambda: button(pair[1], ('允许',)), 5)
+    mark(expected+'_allow')
     check(not DEST.exists() and not DEST.is_symlink())
-    press(pair, allow, True)
+    press(pair, allow, expected)
     mark(expected+'_pressed')
     return details
 
@@ -411,13 +494,17 @@ def save_document():
     REPORT['path_selected'] = True
     phase('readback')
     wait(DEST.is_file, 10)
+    mark('destination_exists')
     check(DEST.resolve() == DEST and DEST.stat().st_uid == os.getuid() and DEST.stat().st_mode & 0o777 == 0o600
           and DEST.stat().st_nlink == 1 and DEST.stat().st_size == size <= 350000)
+    mark('destination_verified')
     rows = audit()
     check([r[:3] for r in rows] == [('document.create','allow','once'),('file.write','allow','once')])
+    mark('audit_verified')
     data = DEST.read_bytes()
     args = json.dumps({'bytes':size,'path':str(DEST),'sha256':digest(data)},sort_keys=True,separators=(',',':'))
     check(digest(data).startswith(prefix) and rows[-1][3] == digest(args.encode()))
+    mark('digest_verified')
     document(data)
     REPORT.update(write_once=True, digest_matches=True, exclusive_docx=True, local_extract=True,
                   canaries_excluded=True, document=digest(data))
@@ -432,8 +519,9 @@ def edit(tea, root):
     except TimeoutError:
         # After saving, the removed Save action returns focus to the scroll area.
         key(tea, *(['Tab']*4), 'Return')
+        mark('editor_keyboard')
     else:
-        press(tea, opener)
+        press(tea, opener, 'editor')
     mark('editor_pressed')
     phase('writer')
     folder = root/'.local/share/ming-papyrus/documents'
@@ -450,6 +538,7 @@ def edit(tea, root):
     original = work.parent/'original.docx'
     check(work.resolve() == work and original.resolve() == original and work.stat().st_ino != original.stat().st_ino
           and digest(work.read_bytes()) == digest(original.read_bytes()) == REPORT['document'])
+    mark('copy_verified')
     REPORT['writer_open'] = True
     phase('edit')
     key(pair,'ctrl+Home')
@@ -464,7 +553,7 @@ def edit(tea, root):
         confirm = button(pair[1], ('使用 Word 2007–365 格式', '使用 Word 2007-365 格式',
                                    'Use Word 2007–365 Format', 'Use Word 2007-365 Format', '保持当前格式'))
         if confirm:
-            press((modal, pair[1]), confirm)
+            press((modal, pair[1]), confirm, 'format')
     def changed():
         try:
             raw = work.read_bytes()

@@ -30,7 +30,35 @@ EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found
           'text_type_error', 'text_unavailable', 'text_interface', 'text_name_only',
           'tea_window', 'save_found', 'save_pressed', 'chooser_found', 'chooser_submitted',
           'create_window', 'create_verified', 'create_pressed', 'write_window', 'write_verified',
-          'write_pressed', 'editor_pressed', 'writer_window', 'writer_saved')
+          'write_pressed', 'editor_pressed', 'writer_window', 'writer_saved',
+          'create_operation', 'create_scope', 'create_deny', 'create_identity', 'create_allow',
+          'write_operation', 'write_scope', 'write_deny', 'write_identity', 'write_allow',
+          'write_prefix', 'write_size', 'destination_exists', 'destination_verified', 'audit_verified',
+          'digest_verified', 'copy_verified')
+CONTROLS = ('extensions', 'toolbar', 'preview', 'transfer', 'save', 'create', 'write', 'editor', 'format')
+ACTIONS = ('hidden', 'offscreen', 'no_geometry', 'scroll', 'focus', 'unstable',
+           'visible', 'pointer', 'keyboard', 'unreachable', 'changed', 'lost_focus')
+EVENTS += tuple(control+'_'+action for control in CONTROLS for action in ACTIONS)
+
+
+def locate(control, window, button, showing):
+    # Use actual client bounds, not screen resolution, to avoid clicking the
+    # shell or a different scroll pane below a short browser window.
+    left, top, width, height = window
+    bx, by, bw, bh = button
+    if not (0 < bw <= width and 0 < bh <= height):
+        return 'no_geometry'
+    x, y = bx + bw//2, by + bh//2
+    xmin, ymin = max(0, left), max(0, top)
+    xmax, ymax = min(1280, left+width), min(800, top+height)
+    if control in ('preview', 'transfer'):
+        # The frozen profile has a left sidebar below the toolbar. Never
+        # click into the adjacent website or into browser chrome.
+        xmax = min(xmax, left+300)
+        ymin = max(ymin, top+210)
+    if not (xmin+3 <= x < xmax-3 and ymin+3 <= y < ymax-3):
+        return 'offscreen'
+    return (x,y) if showing else 'hidden'
 
 
 def accessible_text(node, api, mark):
@@ -96,10 +124,13 @@ def validate(data, sha):
           and all(type(event) == str and event in EVENTS for event in events)
           and len(events) == len(set(events)))
     check(type(data.get('line', 0)) == int and 0 <= data.get('line', 0) < 2000)
-    check(data.get('interaction') in (None, 'atspi', 'keyboard'))
+    check(data.get('interaction') in (None, 'atspi', 'keyboard', 'pointer'))
     if data['passed']:
         check(data['phase'] == 'passed' and 'failure' not in data and 'line' not in data
               and all(key in events for key in ('preview_found', 'preview_pressed', 'transfer_found',
                   'review_verified', 'transfer_pressed', 'create_verified', 'write_verified', 'writer_saved'))
+              and 'create_pointer' in events and 'write_pointer' in events
+              and all(any(control+'_'+kind in events for kind in ('pointer', 'keyboard'))
+                      for control in ('toolbar', 'preview', 'transfer', 'create', 'write', 'save', 'editor'))
               and data.get('interaction') and all(data.get(key) is True for key in FLAGS)
               and all(key in data for key in HASHES) and data['document'] != data['edited'])

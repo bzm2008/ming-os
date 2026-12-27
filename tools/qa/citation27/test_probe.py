@@ -94,10 +94,23 @@ class ProbeTest(unittest.TestCase):
                 return 513
         self.assertEqual(proof.accessible_text(Large(), API, events.append), 'safe name')
 
+    def test_visible_target(self):
+        # D04's browser client was shorter than the 1280 x 800 screen.
+        window = (0,0,1280,724)
+        for rect, expected in [((27,864,228,44),'offscreen'), ((27,720,228,44),'offscreen'),
+                               ((24,80,222,40),'offscreen'), ((520,320,300,44),'offscreen'),
+                               ((0,0,0,0),'no_geometry'), ((24,490,250,40),(149,510))]:
+            self.assertEqual(proof.locate('preview', window, rect, True), expected)
+        self.assertEqual(proof.locate('transfer', window, (24,490,250,40),False), 'hidden')
+        self.assertEqual(proof.locate('toolbar', window, (1138,60,40,40),True), (1158,80))
+        modal = (359,171,540,458)
+        self.assertEqual(proof.locate('write', modal, (440,550,72,34),True), (476,567))
+        self.assertEqual(proof.locate('write', modal, (20,200,72,34),True), 'offscreen')
+
     def test_reject_partial(self):
         sha = 'f'*40
         report = dict(schema=1, passed=True, product='MingQAWorkspace', phase='passed', source_commit=sha,
-                      interaction='atspi', events=list(proof.EVENTS))
+                      interaction='pointer', events=list(proof.EVENTS))
         report.update({k:True for k in proof.FLAGS})
         report.update({k:proof.digest(k.encode()) for k in proof.HASHES})
         proof.validate(report, sha)
@@ -107,7 +120,8 @@ class ProbeTest(unittest.TestCase):
         for wrong in ({'write_once':False},{'create_once':1},{'edited':report['document']},
                       {'log':'private'},{'interaction':'injected'},{'source_commit':'0'*40},
                       {'events':['raw exception text']},{'events':['preview_pressed']*2},
-                      {'events':list(set(proof.EVENTS)-{'write_verified'})}):
+                      {'events':list(set(proof.EVENTS)-{'write_verified'})},
+                      {'events':list(set(proof.EVENTS)-{'create_pointer'})}):
             with self.assertRaises(RuntimeError):
                 proof.validate({**report, **wrong}, sha)
 
