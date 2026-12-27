@@ -71,10 +71,14 @@ def pinned_browser(image, plan):
     distinguishes a running pinned sail from a detached Firefox icon,
     even on the classic left-anchored Dock where other icons do not move.
     """
+    return only_running_pin(image, plan, 1)
+
+
+def only_running_pin(image, plan, index):
     if not dock_icons(image, plan.center(0), plan.center(8), plan.icon):
         return False
     left, top, width, height = plan.middle
-    x, y = plan.center(1)
+    x, y = plan.center(index)
     mark, pixels = color(image, (left+2, y+19, left+width-2, top+height-1), (0, 125, 101), 8)
     return (8 <= mark[2]-mark[0] <= 18 and 3 <= mark[3]-mark[1] <= 6
             and abs(center(mark)[0]-x) <= 2 and abs(center(mark)[1]-(y+23)) <= 2

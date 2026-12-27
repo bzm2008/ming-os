@@ -502,6 +502,42 @@ def check_entries(vm, plan):
              desktop(im, plan) and difference(im, baseline, region) < 4)
 
 
+def check_app_pins(vm, plan):
+    """Observe actual running markers, including applications sharing a GTK process."""
+    observed = []
+    for name, index in (("papyrus", 4), ("photos", 5), ("recorder", 6), ("terminal", 7)):
+        original = frame(vm)
+        require(desktop(original, plan), "not on the expected desktop")
+        vm.click(*plan.center(index))
+        move(vm, 1090, 630)
+        stage(vm, "checking-pin-" + name)
+        deadline = time.monotonic()+25
+        while time.monotonic() < deadline:
+            time.sleep(.45)
+            candidate = frame(vm)
+            if (difference(original, candidate, (197, 130, 1010, 583)) > 12 and
+                    ql.only_running_pin(candidate, plan, index)):
+                # Keep only the strip. Never export the contents of an editor or shell.
+                keep(vm, "pin-" + name, candidate.crop((0, 716, 1280, 800)))
+                observed.append(name)
+                break
+        else:
+            keep(vm, "pin-mismatch-" + name, candidate.crop((0, 716, 1280, 800)))
+            raise RuntimeError("active window did not match pinned " + name)
+        vm.key("alt+f4")
+        stage(vm, "closing-pin-" + name)
+        deadline = time.monotonic()+16
+        while time.monotonic()<deadline:
+            time.sleep(.45)
+            candidate = frame(vm)
+            if (desktop(candidate, plan) and not ql.only_running_pin(candidate, plan, index)
+                    and difference(original, candidate, (197, 130, 1010, 583)) < 4):
+                break
+        else:
+            raise RuntimeError("pinned application did not close")
+    stage(vm, "checked-app-pins", verified_pins=observed)
+
+
 def fullscreen(vm, plan):
     """Exercise the real browser F11 path without any guest-side control utility."""
     original = frame(vm)
@@ -598,6 +634,7 @@ def exercise(vm, secret):
     vm.key("alt+f4")
     wait(vm, "split-desktop", lambda im: desktop(im, bars["split"]))
     check_entries(vm, bars["split"])
+    check_app_pins(vm, bars["split"])
     image = settings(vm, bars, "split")
     image = choose(vm, bars, image, "split", "classic")
     choose(vm, bars, image, "classic", "unified")
