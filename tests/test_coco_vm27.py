@@ -21,6 +21,9 @@ finally:
 
 def test_pinned_candidate_and_identity_rejection(tmp_path, monkeypatch):
     run, sha, digest, size, mode = (VM / "coco-candidate").read_text().splitlines()[0].split()
+    no_overlay = tmp_path / "candidate"
+    no_overlay.write_text(" ".join((run, sha, digest, size, mode)) + "\n")
+    monkeypatch.setattr(probe, "PIN", no_overlay)
     build = dict(profile="vm-test", release_eligible=False, architecture="amd64", version="27.0.0-beta.2",
                  source_commit=sha, iso_sha256=digest, iso_size=int(size))
     monkeypatch.setenv("CANDIDATE_SHA", sha)
@@ -105,6 +108,7 @@ def test_independent_acceptance_conditions():
     base = dict(status="passed", offline=True, user=True, package_verified=True, store_started=True,
                 store_state="installed", store_installed=True, store_named_coco=True,
                 installed=True, desktop=True, renderer_restricted=True, opens=20, exits=20, observations=20,
+                window_viewable=True, wm_delete_supported=True, binary_verified=True, desktop_arguments_valid=True,
                 first_window_ms=3300, first_pss_kib=120001, cpu_peak_pct=2.1)
     assert probe.passed(probe.check_guest(dict(base, opens=1, exits=1)), "smoke")
     assert not probe.passed(base, "short")
@@ -114,7 +118,7 @@ def test_independent_acceptance_conditions():
     for changes in (dict(exits=19), dict(elapsed_s=3599), dict(x11_diagnostic_window=True),
                     dict(signal_hits=349), dict(offline=False), dict(installed=False),
                     dict(first_pss_kib=0), dict(left_peak=0), dict(renderer_restricted=False),
-                    dict(debian_installed=True), dict(debian_diagnostic=True),
+                    dict(window_viewable=False), dict(wm_delete_supported=False),
                     dict(store_state="install_failed"), dict(store_installed=False)):
         assert not probe.passed(probe.check_guest(dict(complete, **changes)), "hour")
 
@@ -171,23 +175,6 @@ def test_apt_plan_requires_only_pinned_version():
     assert check(100, "Depends: libnotify4")[0] == "dependency"
 
 
-def test_diagnostic_installer_never_follows_ambiguous_or_rejected_authorization():
-    data = dict(store_state="install_failed", store_installed=False, minimal_plan="ok",
-                offline=True, user=True, admin_group=True, password_configured=True,
-                package_metadata=True, package_verified=True, store_named_coco=True,
-                dpkg_absent=True, minimal_plan_only_coco=True)
-    assert guest.eligible_for_diagnostic(data)
-    for key in data:
-        assert not guest.eligible_for_diagnostic({k: v for k, v in data.items() if k != key})
-    for state in guest.STORE_STATES:
-        if state != "install_failed":
-            assert not guest.eligible_for_diagnostic(dict(data, store_state=state))
-    with patch.object(guest.subprocess, "run") as run:
-        with pytest.raises(RuntimeError):
-            guest.debian_diagnostic(dict(data, package_verified=False))
-        run.assert_not_called()
-
-
 def test_diagnostics_never_emit_freeform_content():
     assert probe.feedback("空间不足，请检查 private") == "space"
     assert probe.feedback("授权被取消 private") == "authorization"
@@ -198,3 +185,70 @@ def test_diagnostics_never_emit_freeform_content():
     assert guest.apt_reason("Could not get lock /private") == "lock"
     assert guest.apt_reason("Permission denied: /private") == "permission"
     assert guest.apt_reason("private") == "other"
+
+
+def test_beta3_overlay_is_explicit_and_never_an_iso_acceptance(tmp_path, monkeypatch):
+    run, sha, digest, size = probe.BASE
+    pin = tmp_path / "pin"
+    first = " ".join((run, sha, digest, size, "short"))
+    pin.write_text(first + "\ncomponent_overlay=ming-package-installer@" + probe.PATCH_COMMIT + "\n")
+    monkeypatch.setattr(probe, "PIN", pin)
+    monkeypatch.setenv("GITHUB_SHA", "a"*40)
+    monkeypatch.setenv("CANDIDATE_SHA", sha)
+    build = dict(profile="vm-test", release_eligible=False, architecture="amd64", version="27.0.0-beta.3",
+                 source_commit=sha, iso_sha256=digest, iso_size=int(size))
+    path = tmp_path / "build.json"
+    path.write_text(json.dumps(build))
+    report = probe.candidate(tmp_path, 4096, "short")
+    assert report["component_overlay"] and not report["component_applied"]
+    with pytest.raises(RuntimeError):
+        probe.record_outcome(report, True)
+    report["component_applied"] = True
+    probe.record_outcome(report, True)
+    assert report["component_test_passed"] and not report["passed"]
+    path.write_text(json.dumps(dict(build, version="27.0.0-rc.1")))
+    with pytest.raises(RuntimeError):
+        probe.candidate(tmp_path, 4096, "short")
+    pin.write_text(first + "\ncomponent_overlay=unapproved\n")
+    with pytest.raises(RuntimeError):
+        probe.candidate(tmp_path, 4096, "short")
+    pin.write_text(first + "\n")
+    original = probe.candidate(tmp_path, 4096, "short")
+    probe.component(None, original)
+    probe.record_outcome(original, True)
+    assert original["passed"] and not original["component_overlay"] and not original["component_test_passed"]
+
+
+def test_component_rejects_mismatched_source_guest_and_permissions(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    disk = Mock()
+    disk.realpath.return_value = probe.INSTALLER
+    disk.is_file.return_value = True
+    disk.statns.return_value = dict(st_uid=0, st_gid=0, st_nlink=1, st_mode=0o100755)
+    report = dict(component_overlay=True)
+    sample = tmp_path / "test.py"
+    sample.write_bytes(b"test component")
+    monkeypatch.setattr(probe, "SOURCE", sample)
+    with pytest.raises(RuntimeError):
+        probe.component(disk, report)
+    monkeypatch.setattr(probe, "NEW_DIGEST", hashlib.sha256(sample.read_bytes()).hexdigest())
+    disk.checksum.return_value = "bad"
+    with pytest.raises(RuntimeError):
+        probe.component(disk, report)
+    disk.checksum.return_value = probe.OLD_DIGEST
+    disk.statns.return_value["st_nlink"] = 2
+    with pytest.raises(RuntimeError):
+        probe.component(disk, report)
+    disk.write.assert_not_called()
+    disk.statns.return_value["st_nlink"] = 1
+    disk.checksum.side_effect = [probe.OLD_DIGEST, probe.NEW_DIGEST]
+    probe.component(disk, report)
+    disk.write.assert_called_once_with("/usr/local/sbin/ming-package-installer", sample.read_bytes())
+    assert report["component_applied"]
+
+
+def test_process_arguments_use_exact_binary_even_for_zygote_titles():
+    assert guest.electron_args(b"/opt/CoCo Music/cocomusic\0--type=renderer\0") == [b"--type=renderer"]
+    assert guest.electron_args(b"/opt/CoCo Music/cocomusic --type=renderer --lang=zh-CN\0\0")[0] == b"--type=renderer"
+    assert guest.electron_args(b"/tmp/cocomusic\0--type=renderer") is None
+    assert guest.electron_args(b"/opt/CoCo Music/cocomusic-helper\0") is None

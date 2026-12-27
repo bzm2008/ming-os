@@ -1,4 +1,5 @@
 """Offline KVM candidate only. Export a single restricted report, never guest files or frames."""
+import hashlib
 import json
 import math
 import os
@@ -15,6 +16,14 @@ from update_fixture import appliance, identity, require
 HERE = Path(__file__).resolve().parent
 SMBIOS = "type=1,manufacturer=QEMU,product=MingQACoCo"
 ENTRY = "/etc/xdg/autostart/ming-qa-coco.desktop"
+PIN = HERE / "coco-candidate"
+INSTALLER = "/usr/local/sbin/ming-package-installer"
+SOURCE = HERE.parents[1] / "assets/ming-package-installer.py"
+PATCH_COMMIT = "463752a821d1da0fb3dd45fe7c024cdfd398045e"
+OLD_DIGEST = "4fa103376204ba609c54676e639d007a229b556fa6bec33bd7089112b781d4a5"
+NEW_DIGEST = "b271d64b44c7c5e2c3e41c4b1746f68e13a986c9ad3ca99382b7b3362058f464"
+BASE = ("52089195496", "986965b22738498f8c5b7f82781796ea990840be",
+        "283bbfb1f314f405cc94dc038ebec25e3191d61cecde095e1ad1806a2368b03e", "1677297664")
 
 
 def ci_only():
@@ -25,7 +34,11 @@ def ci_only():
 
 
 def candidate(media, memory, mode):
-    run_id, sha, digest, size, default = (HERE / "coco-candidate").read_text().splitlines()[0].split()
+    pin, *extra = PIN.read_text().splitlines()
+    run_id, sha, digest, size, default = pin.split()
+    options = [line for line in extra if line and not line.startswith("#")]
+    require(not options or options == ["component_overlay=ming-package-installer@" + PATCH_COMMIT],
+            "unknown test component")
     build = json.loads((media / "build.json").read_bytes())
     require(memory in (2048, 4096) and default in guest.MODES and mode in guest.MODES
             and run_id.isdecimal() and re.fullmatch("[a-f0-9]{64}", digest)
@@ -35,10 +48,40 @@ def candidate(media, memory, mode):
             and build["version"] in ("27.0.0-beta.2", "27.0.0-beta.3", "27.0.0-rc.1")
             and build["release_eligible"] is False and build["profile"] == "vm-test",
             "candidate identity mismatch")
-    return dict(schema=2, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
-                memory_mib=memory, mode=mode, network="none", version=build["version"],
-                package="cocomusic", upstream="0.1.8", deb_size=guest.SIZE, deb_sha256=guest.DIGEST,
-                close_behavior="quit", test_seconds=guest.MODES[mode][1], passed=False)
+    report = dict(schema=3, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
+                  memory_mib=memory, mode=mode, network="none", version=build["version"],
+                  package="cocomusic", upstream="0.1.8", deb_size=guest.SIZE, deb_sha256=guest.DIGEST,
+                  close_behavior="quit", test_seconds=guest.MODES[mode][1], component_overlay=bool(options),
+                  component_test_passed=False, passed=False)
+    if options:
+        require((run_id, sha, digest, size) == BASE and build["version"] == "27.0.0-beta.3"
+                and re.fullmatch("[a-f0-9]{40}", os.environ.get("GITHUB_SHA", "")),
+                "component test is only allowed on the pinned Beta 3")
+        report.update(component_source_commit=PATCH_COMMIT, tool_commit=os.environ["GITHUB_SHA"],
+                      component_target=INSTALLER, component_prior_sha256=OLD_DIGEST,
+                      component_sha256=NEW_DIGEST, component_applied=False)
+    return report
+
+
+def component(g, report):
+    """Only called on the powered-off disposable slot A in prepare(). No change to media."""
+    if not report["component_overlay"]:
+        return
+    require(SOURCE.is_file() and not SOURCE.is_symlink(), "expected local reviewed source")
+    data = SOURCE.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == NEW_DIGEST, "unexpected component source")
+
+    def verify(digest):
+        require(g.realpath(INSTALLER) == INSTALLER and g.is_file(INSTALLER)
+                and g.checksum("sha256", INSTALLER) == digest, "unexpected guest installer")
+        info = g.statns(INSTALLER)
+        require(info["st_uid"] == info["st_gid"] == 0 and info["st_nlink"] == 1
+                and info["st_mode"] & 0o7777 == 0o755, "unexpected installer permissions")
+
+    verify(OLD_DIGEST)
+    g.write(INSTALLER, data)
+    verify(NEW_DIGEST)
+    report["component_applied"] = True
 
 
 def stage(vm, name):
@@ -73,10 +116,10 @@ def passed(data, mode):
     count, duration = guest.MODES[mode]
     return (data.get("status") == "passed" and data.get("store_state") == "installed"
             and data.get("store_installed") is True and data.get("store_named_coco") is True
-            and not data.get("debian_diagnostic") and not data.get("debian_installed")
             and all(data.get(key) is True for key in
             ("offline", "user", "package_verified", "store_started", "installed", "desktop",
-             "renderer_restricted"))
+             "renderer_restricted", "window_viewable", "wm_delete_supported", "binary_verified",
+             "desktop_arguments_valid"))
             and data.get("opens") == data.get("exits") == count
             and data.get("observations", 0) >= count and data.get("first_window_ms", 0) > 0
             and data.get("first_pss_kib", 0) > 0 and data.get("cpu_peak_pct", -1) >= 0
@@ -96,9 +139,10 @@ def package_records(g):
 def prepare(vm):
     # Offline upload to slot A after a real clean installation. Never execute package code here.
     with appliance(vm, False) as (g, build):
-        for path in (str(guest.ROOT), str(guest.RESULT), str(guest.APT_MARKER), ENTRY):
+        for path in (str(guest.ROOT), str(guest.RESULT), ENTRY):
             require(not g.exists(path) and not g.is_symlink(path), "unexpected disposable fixture")
         require(not package_records(g) and not g.exists(str(guest.BINARY)), "CoCo already present")
+        component(g, vm.report)
         g.mkdir(str(guest.ROOT))
         g.chmod(0o755, str(guest.ROOT))
         g.upload(str(vm.deb), str(guest.DEB))
@@ -116,29 +160,28 @@ Exec=/usr/bin/python3 -IB {script} {vm.coco_check} {build['source_commit']}
         for path in (script, ENTRY):
             g.chmod(0o644, path)
         # Fixed lifecycle events only. Never forward guest text or commands to the runner.
-        for label, marker in (("DONE", guest.RESULT), ("APT", guest.APT_MARKER)):
-            name = "ming-coco-" + label.lower()
-            unit = "/etc/systemd/system/" + name
-            link = "/etc/systemd/system/multi-user.target.wants/" + name + ".path"
-            for path in (unit + ".path", unit + ".service", link):
-                require(not g.exists(path) and not g.is_symlink(path), "unexpected observer")
-            g.write(unit + ".path", f"""[Unit]
+        name = "ming-coco-done"
+        unit = "/etc/systemd/system/" + name
+        link = "/etc/systemd/system/multi-user.target.wants/" + name + ".path"
+        for path in (unit + ".path", unit + ".service", link):
+            require(not g.exists(path) and not g.is_symlink(path), "unexpected observer")
+        g.write(unit + ".path", f"""[Unit]
 Description=Observe offline CoCo test
 ConditionVirtualization=vm
 [Path]
-PathExists={marker}
+PathExists={guest.RESULT}
 """.encode())
-            g.write(unit + ".service", f"""[Unit]
+        g.write(unit + ".service", b"""[Unit]
 Description=Report end of offline CoCo test
 ConditionVirtualization=vm
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACoCo && echo MING_COCO_{label} >/dev/ttyS0'
-""".encode())
-            for path in (unit + ".path", unit + ".service"):
-                g.chmod(0o644, path)
-            g.ln_s("../" + name + ".path", link)
+ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACoCo && echo MING_COCO_DONE >/dev/ttyS0'
+""")
+        for path in (unit + ".path", unit + ".service"):
+            g.chmod(0o644, path)
+        g.ln_s("../" + name + ".path", link)
 
 
 def authorize(vm, secret):
@@ -226,37 +269,7 @@ def observe_feedback(vm):
             break
 
 
-def diagnostic_prompt(vm, secret):
-    """One separate normal pkexec prompt for the exact previously reviewed Debian file."""
-    from performance_beta2 import frame
-    from update_gui import auth_bar, color, ocr
-
-    stage(vm, "debian_diagnostic")
-    vm.report["debian_prompt_approved"] = False
-    for _ in range(10):
-        time.sleep(1)
-        im = frame(vm)
-        bar = auth_bar(im)
-        if not bar:
-            continue
-        left, _, right, _ = bar
-        context = ocr(im, (left+4, 274, right-4, 345), "eng", 11, 4).lower()
-        command = all(token in context for token in ("apt-get", "install", "cocomusic.deb"))
-        user = "mingtester" in context
-        empty = color(im, (left+80, 357, right-31, 386), (255, 255, 255))[1] >= (right-left-111)*29-50
-        vm.report.update(debian_command_verified=command, debian_identity_verified=user,
-                         debian_prompt_empty=empty)
-        if not (command and user and empty):
-            return  # Fail closed. Never type or retry in an ambiguous/password-filled dialog.
-        vm.click(644, 365)
-        for char in secret:
-            vm.key(char)
-        vm.click(right-51, 441)
-        vm.report["debian_prompt_approved"] = True
-        return
-
-
-def wait_done(vm, secret):
+def wait_done(vm):
     deadline = time.monotonic() + guest.MODES[vm.coco_check][1] + 1350
     last = time.monotonic()
     while time.monotonic() < deadline:
@@ -264,9 +277,6 @@ def wait_done(vm, secret):
         events = (vm.work / "coco.serial").read_bytes()
         if b"MING_COCO_DONE" in events:
             return
-        if b"MING_COCO_APT" in events and "debian_prompt_approved" not in vm.report:
-            diagnostic_prompt(vm, secret)
-            stage(vm, "debian_observation")
         if time.monotonic() - last > 42:
             vm.key("shift")  # Keep the virtual seat active without changing its lock policy.
             last = time.monotonic()
@@ -278,6 +288,9 @@ def wait_done(vm, secret):
 def inspect(vm):
     path = str(guest.RESULT)
     with appliance(vm, True) as (g, _):
+        if vm.report["component_overlay"]:
+            require(g.realpath(INSTALLER) == INSTALLER and g.checksum("sha256", INSTALLER) == NEW_DIGEST,
+                    "component changed during measurement")
         records = package_records(g)
         vm.report["installed_on_disk"] = len(records) == 1 and {
             b"Architecture: amd64", b"Status: install ok installed", b"Version: 0.1.8"
@@ -338,11 +351,11 @@ def install_and_measure(vm, secret):
             "unexpected virtual hardware")
     login(vm, secret)
     authorize(vm, secret)
+    del secret
     stage(vm, "store_feedback")
     observe_feedback(vm)
     stage(vm, "offline_observation")
-    wait_done(vm, secret)
-    del secret
+    wait_done(vm)
     stage(vm, "guest_shutdown")
     vm.call("system_powerdown")
     require(vm.proc.wait(timeout=145) == 0, "guest shutdown failed")
@@ -353,11 +366,20 @@ def install_and_measure(vm, secret):
     vm.report["store_passed"] = (vm.report["installed_on_disk"]
                                  and vm.report["guest"].get("store_state") == "installed"
                                  and vm.report["guest"].get("store_installed") is True
-                                 and "debian_prompt_approved" not in vm.report)
+                                 and vm.report.get("submitted_once") is True)
     ok = vm.report["store_passed"] and passed(vm.report["guest"], vm.coco_check)
-    vm.report["passed"] = ok
-    stage(vm, "verified" if ok else "guest_failed")
+    record_outcome(vm.report, ok)
+    stage(vm, "component_verified" if vm.report["component_test_passed"] else
+          "verified" if vm.report["passed"] else "guest_failed")
     require(ok, "incomplete offline candidate")
+
+
+def record_outcome(report, ok):
+    if report["component_overlay"]:
+        require(report.get("component_applied") is True, "unverified component")
+        report["component_test_passed"] = ok
+    else:
+        report["passed"] = ok
 
 
 def main(root, memory, mode):
@@ -385,7 +407,7 @@ def main(root, memory, mode):
         try:
             stage(vm, "clean_install")
             run.exercise(vm, iso, 1)
-            require(report["passed"], "missing test result")
+            require(report["passed"] or report["component_test_passed"], "missing test result")
         finally:
             vm.stop()
             write_report(report_path, report)

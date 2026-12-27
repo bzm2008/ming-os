@@ -71,7 +71,7 @@ jobs:
           sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs \
             python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
           sudo env CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
-            GITHUB_REF="$GITHUB_REF" CANDIDATE_SHA="$CANDIDATE_SHA" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -B tools/vm27/coco_probe.py "$RUNNER_TEMP" "${{ matrix.memory }}" "$COCO_MODE"
       - uses: actions/upload-artifact@v4
         if: always()

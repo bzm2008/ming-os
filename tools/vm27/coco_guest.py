@@ -25,12 +25,10 @@ SIZE = 106603516
 DIGEST = "8028cc4c80a2ffd8c16dce6b57c3f0e2332b92223106906fd097e24e71a857da"
 RESULT = HOME / ".cache/ming-coco-result.json"
 JOURNAL = HOME / ".local/state/ming-os/store/transactions.jsonl"
-APT_MARKER = HOME / ".cache/ming-coco-apt-request"
 BINARY = Path("/opt/CoCo Music/cocomusic")
 MODES = {"smoke": (1, 0), "short": (20, 12), "hour": (20, 3600)}
 STATUS = ("identity", "session", "package", "store", "install", "launcher", "profile",
-          "launch", "window", "renderer", "metrics", "audio_route", "tone", "exit", "passed",
-          "preflight", "debian_install", "diagnostic_complete")
+          "launch", "window", "renderer", "metrics", "audio_route", "tone", "exit", "passed", "preflight")
 STORE_STATES = ("not_observed", "unknown", "installed", "installed_with_refresh_warning",
                 "installed_without_launcher", "file_changed", "validation_failed",
                 "authorization_failed", "permission_denied", "administrator_not_ready",
@@ -39,7 +37,7 @@ APT_REASONS = ("ok", "dependency", "no_candidate", "lock", "permission", "disk",
                "repository", "archive", "maintainer_script", "dpkg", "interrupted",
                "timeout", "unavailable", "other")
 CHOICES = {"status": STATUS, "store_state": STORE_STATES, "apt_plan": APT_REASONS,
-           "minimal_plan": APT_REASONS, "debian_result": APT_REASONS}
+           "minimal_plan": APT_REASONS}
 LIBRARIES = ("libappindicator3-1", "libayatana-appindicator3-1", "libnotify4", "libnss3",
              "libxss1", "libxtst6", "libgtk-3-0", "libgtk-3-0t64", "libatspi2.0-0",
              "libasound2", "libasound2t64", "libuuid1", "libsecret-1-0", "xdg-utils",
@@ -47,9 +45,11 @@ LIBRARIES = ("libappindicator3-1", "libayatana-appindicator3-1", "libnotify4", "
 FLAGS = ("offline", "user", "package_verified", "store_started", "installed", "desktop",
          "helper_suid", "exec_error", "sandbox_error", "display_error", "library_error",
          "failed_dependency", "x11_diagnostic_window", "x11_diagnostic_exit",
+         "binary_verified", "desktop_arguments_valid", "namespace_error", "exec_missing",
+         "window_viewable", "wm_delete_supported",
          "renderer_restricted", "partial_pss", "tone_verified",
          "admin_group", "password_configured", "helper_executable", "package_metadata",
-         "store_installed", "store_returned", "debian_diagnostic", "debian_installed",
+         "store_installed", "store_returned",
          "dpkg_absent", "apt_plan_only_coco", "minimal_plan_only_coco", "store_named_coco")
 NUMBERS = ("opens", "exits", "first_window_ms", "max_window_ms", "observations",
            "max_pss_kib", "first_pss_kib", "last_pss_kib", "max_processes", "pss_processes",
@@ -57,7 +57,7 @@ NUMBERS = ("opens", "exits", "first_window_ms", "max_window_ms", "observations",
            "right_peak", "last_launcher_exit", "renderer_count", "root_free_mib",
            "runtime_free_mib", "home_free_mib", "available_ram_mib", "deb_installed_kib",
            "apt_plan_count", "minimal_plan_count", "apt_plan_rc", "minimal_plan_rc",
-           "debian_rc", "store_wait_s")
+           "store_wait_s", "desktop_count", "processes_at_timeout", "renderers_at_timeout")
 
 
 def check(ok):
@@ -179,49 +179,21 @@ def diagnose_install(report):
     report["failed_dependency"] = report["apt_plan"] in ("no_candidate", "dependency")
 
 
-def eligible_for_diagnostic(report):
-    # Never continue after a failed or ambiguous authorization, a partial installation,
-    # or a plan that calls for *any* additional package change.
-    return (report.get("store_state") == "install_failed" and report.get("store_installed") is False
-            and report.get("minimal_plan") == "ok" and all(report.get(field) is True for field in
-                ("offline", "user", "admin_group", "password_configured", "package_metadata",
-                 "package_verified", "store_named_coco", "dpkg_absent", "minimal_plan_only_coco")))
-
-
-def debian_diagnostic(report):
-    check(eligible_for_diagnostic(report))
-    verify_deb(DEB)
-    check(DEB.resolve() == DEB and DEB.stat().st_uid == ROOT.stat().st_uid == 0
-          and not (DEB.stat().st_mode | ROOT.stat().st_mode) & 0o022
-          and set(os.listdir("/sys/class/net")) == {"lo"} and not installed())
-    report.update(status="debian_install", debian_diagnostic=True)
-    time.sleep(10)  # Allow the Store feedback strip to be classified before another prompt.
-    APT_MARKER.touch(exist_ok=False)
-    args = apt_args(True)
-    # Normal Debian authentication for the same confirmed, pinned file. No policy changes.
-    command = ["/usr/bin/pkexec", "--disable-internal-agent", args[0], "-y", *args[1:]]
-    try:
-        result = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                                text=True, errors="replace", timeout=180)
-        report["debian_rc"] = result.returncode
-        report["debian_result"] = ("ok" if result.returncode == 0
-                                   else apt_reason(result.stdout + "\n" + result.stderr))
-        report["debian_installed"] = result.returncode == 0 and installed()
-    except (OSError, subprocess.TimeoutExpired) as error:
-        report["debian_result"] = "timeout" if isinstance(error, subprocess.TimeoutExpired) else "unavailable"
-
-
-def launcher():
+def launcher(report):
     paths = checked_output("dpkg-query", "-L", "cocomusic").splitlines()
     check(str(BINARY) in paths and BINARY.is_file() and BINARY.stat().st_uid == 0
           and not BINARY.stat().st_mode & 0o6022 and os.access(BINARY, os.X_OK))
-    desktop, = [p for p in paths if p.startswith("/usr/share/applications/") and p.endswith(".desktop")]
+    report["binary_verified"] = True
+    desktops = [p for p in paths if p.startswith("/usr/share/applications/") and p.endswith(".desktop")]
+    report["desktop_count"] = len(desktops)
+    desktop, = desktops
     config = configparser.ConfigParser(interpolation=None, strict=True)
     config.read(desktop)
     argv = shlex.split(config["Desktop Entry"]["Exec"])
     # Whitelist the normal file-association entry. No arbitrary packaged switches or shells.
-    check(argv[0] in (str(BINARY), "/usr/bin/cocomusic", "cocomusic")
-          and argv[1:] in ([], ["%U"], ["%u"], ["%F"], ["%f"]))
+    report["desktop_arguments_valid"] = bool(argv and argv[0] in (str(BINARY), "/usr/bin/cocomusic", "cocomusic")
+                                             and argv[1:] in ([], ["%U"], ["%u"], ["%F"], ["%f"]))
+    check(report["desktop_arguments_valid"])
     program = Path("/usr/bin/cocomusic") if argv[0] == "cocomusic" else Path(argv[0])
     check(program.resolve(strict=True) == BINARY)
     return str(program)
@@ -269,26 +241,37 @@ def sink_peaks(sink):
             return peaks(monitor.communicate(timeout=3)[0])
 
 
+def electron_args(raw):
+    # Chromium's zygote can rewrite argv as one process title with space-delimited switches.
+    args = raw.rstrip(b"\0").split(b"\0")
+    for program in (os.fsencode(BINARY), b"/usr/bin/cocomusic", b"cocomusic"):
+        if args[0] == program:
+            return args[1:]
+        if args[0].startswith(program + b" --"):
+            return args[0][len(program):].split() + args[1:]
+    return None
+
+
 def processes():
     """Include relaunched Electron and renderer children even after launcher exit."""
     result = {}
     for comm in Path("/proc").glob("[0-9]*/comm"):
         try:
-            if comm.read_text().strip().casefold() not in ("cocomusic", "coco music", "electron"):
+            if comm.read_text().strip().casefold() not in (
+                    "cocomusic", "coco music", "electron", "crrenderermain", "crgpumain", "crutilitymain"):
                 continue
             root = comm.parent
             status = dict(line.split(":", 1) for line in (root / "status").read_text().splitlines()
                           if ":" in line)
             if status["State"].strip().startswith("Z"):
                 continue
-            check(set(status["Uid"].split()) == {str(os.getuid())})
-            args = (root / "cmdline").read_bytes().split(b"\0")
-            if not args or not args[0].endswith(b"cocomusic"):
+            args = electron_args((root / "cmdline").read_bytes())
+            if args is None:
                 continue
+            check(set(status["Uid"].split()) == {str(os.getuid())})
             fields = (root / "stat").read_text().rsplit(")", 1)[1].split()
-            if b"--type=renderer" in args:
-                check(status["NoNewPrivs"].strip() == "1" and status["Seccomp"].strip() == "2")
-            result[int(root.name)] = (int(fields[11]) + int(fields[12]), b"--type=renderer" in args)
+            restricted = status.get("NoNewPrivs", "").strip() == "1" and status.get("Seccomp", "").strip() == "2"
+            result[int(root.name)] = (int(fields[11]) + int(fields[12]), b"--type=renderer" in args, restricted)
         except (OSError, IndexError, KeyError, UnicodeError):
             continue
     return result
@@ -380,13 +363,14 @@ def diagnose(log, report):
     log.seek(max(0, log.tell() - 65536))
     body = log.read().lower()
     report.update(exec_error=b"failed to exec" in body, sandbox_error=b"sandbox" in body,
+                  namespace_error=b"namespace" in body, exec_missing=b"no such file" in body,
                   library_error=b"shared librar" in body or b"shared object" in body,
                   display_error=b"missing x server" in body)
 
 
 def cycles(report, mode, profile):
     report["status"] = "launcher"
-    program = launcher()
+    program = launcher(report)
     helper = BINARY.with_name("chrome-sandbox")
     report.update(desktop=True, helper_suid=helper.is_file() and helper.stat().st_uid == 0
                   and bool(helper.stat().st_mode & 0o4000))
@@ -416,6 +400,8 @@ def cycles(report, mode, profile):
             window = await_window(42)
             if not window:
                 diagnose(log, report)
+                running = processes()
+                report.update(processes_at_timeout=len(running), renderers_at_timeout=sum(v[1] for v in running.values()))
                 if process.poll() is not None:
                     report["last_launcher_exit"] = process.returncode
                     if not i and not processes():
@@ -432,9 +418,15 @@ def cycles(report, mode, profile):
             report.update(opens=i + 1, max_window_ms=max(ms, report.get("max_window_ms", 0)))
             time.sleep(2)
             report["status"] = "renderer"
-            report["renderer_count"] = sum(v[1] for v in processes().values())
-            check(report["renderer_count"] and main_window() == window)
-            report["renderer_restricted"] = True
+            # Check the stable renderers after the sandbox initialization interval.
+            renderers = [v for v in processes().values() if v[1]]
+            report["renderer_count"] = len(renderers)
+            report["renderer_restricted"] = bool(renderers) and all(v[2] for v in renderers)
+            report["window_viewable"] = "IsViewable" in checked_output("xwininfo", "-id", window)
+            report["wm_delete_supported"] = "WM_DELETE_WINDOW" in checked_output(
+                "xprop", "-id", window, "WM_PROTOCOLS")
+            check(report["renderer_restricted"] and report["window_viewable"]
+                  and report["wm_delete_supported"] and main_window() == window)
             report["status"] = "metrics"
             metrics(report)
             if len(args) == 2:
@@ -488,16 +480,13 @@ def measure(report, mode):
                   store_installed=installed())
     if not report["store_installed"]:
         diagnose_install(report)
-        if eligible_for_diagnostic(report):
-            debian_diagnostic(report)
-        if not report.get("debian_installed"):
-            return
+        return
     report["installed"] = True
     time.sleep(4)
     with tempfile.TemporaryDirectory(prefix="coco-lab-", dir=RESULT.parent) as folder:
         cycles(report, mode, Path(folder))
     store.poll()
-    report["status"] = "diagnostic_complete" if report.get("debian_diagnostic") else "passed"
+    report["status"] = "passed"
 
 
 def main():
