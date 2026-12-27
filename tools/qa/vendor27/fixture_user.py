@@ -62,23 +62,42 @@ def terminate_leftovers(app):
     return wait_for(lambda: not CHECK["vendor_processes"](app), 8)
 
 
-def renderer_status(processes):
-    # Only inspect this fixture's package-owned child processes. No arguments
-    # are recorded. Match the existing offline player renderer checks.
+def renderer_status(processes, details=False):
+    # Some Electron builds rewrite the process title into one space-delimited
+    # argv[0]. Match complete tokens only, never a substring in another option.
     restricted = []
+    probes = dict(flattened=0, unreadable=0, filtered=0, no_new_privs=0, disabled=0,
+                  renderer_comm=0, zygote=0, gpu=0, utility=0, other=0)
     for pid in processes:
         root = pathlib.Path("/proc") / str(pid)
         try:
-            args = (root / "cmdline").read_bytes().split(b"\0")
-            if b"--type=renderer" not in args:
-                continue
+            raw = (root / "cmdline").read_bytes()
+            args = [token for token in re.split(rb"[\x00 \t]+", raw) if token]
             status = dict(line.split(":", 1) for line in (root / "status").read_text().splitlines() if ":" in line)
-            restricted.append(status.get("NoNewPrivs", "").strip() == "1"
-                              and status.get("Seccomp", "").strip() == "2"
-                              and b"--no-sandbox" not in args and b"--disable-seccomp-filter-sandbox" not in args)
+            if status.get("State", "").strip().startswith("Z"):
+                continue
+            if status.get("Name", "").strip().casefold() == "crrenderermain":
+                probes["renderer_comm"] += 1
+            if b"--type=renderer" not in args:
+                role = next((key for key in ("zygote", "gpu", "utility")
+                             if (b"--type=" + key.encode() + (b"-process" if key == "gpu" else b"")) in args), "other")
+                probes[role] += 1
+                continue
+            if b"--type=renderer" not in raw.split(b"\0"):
+                probes["flattened"] += 1
+            nnp = status.get("NoNewPrivs", "").strip() == "1"
+            filtered = status.get("Seccomp", "").strip() == "2"
+            disabled = b"--no-sandbox" in args or b"--disable-seccomp-filter-sandbox" in args
+            probes["no_new_privs"] += int(nnp)
+            probes["filtered"] += int(filtered)
+            probes["disabled"] += int(disabled)
+            restricted.append(nnp and filtered and not disabled)
         except (OSError, UnicodeError):
-            continue
-    return {"renderer_count": len(restricted), "renderer_restricted": bool(restricted) and all(restricted)}
+            probes["unreadable"] += 1
+    result = {"renderer_count": len(restricted), "renderer_restricted": bool(restricted) and all(restricted)}
+    if details:
+        result["process_diagnostics"] = probes
+    return result
 
 
 def launch_once(app, desktop, owned, result, log, *, on_visible=None, cleanup=False):
@@ -110,7 +129,7 @@ def launch_once(app, desktop, owned, result, log, *, on_visible=None, cleanup=Fa
     result.update(window_size=dimensions, stable_window_seconds=4,
                   process_count=len(CHECK["vendor_processes"](app)))
     if app == "qq":
-        result.update(renderer_status(CHECK["vendor_processes"](app)))
+        result.update(renderer_status(CHECK["vendor_processes"](app), details=True))
     if on_visible:
         on_visible()
     if RUN("xdotool", "getwindowpid", wid) != pid:

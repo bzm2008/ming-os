@@ -51,6 +51,8 @@ def exercise(app, report):
                 DRIVER["launch_once"](app, desktop, owned, report["windows"][opened], log,
                                       on_visible=record_window)
                 report["steps"].append(CHECK["readback"](app, closed, item, report["steps"]))
+                if app == "qq" and not report["windows"][opened].get("renderer_restricted"):
+                    raise RuntimeError("renderer_restrictions_unverified")
         finally:
             report["diagnostics"] = DRIVER["classify"](log)
     report["ok"] = True

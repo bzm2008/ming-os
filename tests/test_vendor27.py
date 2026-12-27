@@ -278,3 +278,25 @@ class IsolatedDriverTests(unittest.TestCase):
             log.flush()
             signals = self.driver.classify(log)
         self.assertEqual({"missing_libraries": ["libQtFoo.so.5"], "signals": []}, signals)
+
+    def test_renderer_check_requires_all_observed_renderers_to_be_restricted(self):
+        def args(path):
+            return {1: b"qq\0", 2: b"qq\0--type=renderer\0",
+                    3: b"qq\0--type=renderer\0--no-sandbox\0",
+                    4: b"/opt/QQ/qq --type=renderer --lang=zh-CN\0",
+                    5: b"/opt/QQ/qq --type=renderer --no-sandbox\0",
+                    6: b"/opt/QQ/qq --type=renderer-test\0"}[int(path.parent.name)]
+
+        status = "Name:\tqq\nNoNewPrivs:\t1\nSeccomp:\t2\n"
+        with mock.patch.object(pathlib.Path, "read_bytes", autospec=True, side_effect=args), \
+                mock.patch.object(pathlib.Path, "read_text", return_value=status) as fields:
+            self.assertFalse(self.driver.renderer_status([1])["renderer_restricted"])
+            self.assertEqual({"renderer_count": 1, "renderer_restricted": True}, self.driver.renderer_status([1, 2]))
+            self.assertFalse(self.driver.renderer_status([2, 3])["renderer_restricted"])
+            probe = self.driver.renderer_status([4, 6], details=True)
+            self.assertTrue(probe["renderer_restricted"])
+            self.assertEqual(1, probe["renderer_count"])
+            self.assertEqual(1, probe["process_diagnostics"]["flattened"])
+            self.assertFalse(self.driver.renderer_status([4, 5])["renderer_restricted"])
+            fields.return_value = status.replace("Seccomp:\t2", "Seccomp:\t0")
+            self.assertFalse(self.driver.renderer_status([2])["renderer_restricted"])
