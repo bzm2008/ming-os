@@ -1,0 +1,156 @@
+"""Offline checks for the RC2 AMD laboratory; no VM or host device is started."""
+import json
+from pathlib import Path
+import runpy
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools/vm27'))
+try:
+    import compat_guest as guest
+    import compat_probe as probe
+finally:
+    sys.path.pop(0)
+
+
+SHA='1'*40
+DIGEST='2'*64
+SIZE=1234567890
+ENV=dict(CI='true', GITHUB_ACTIONS='true', GITHUB_REPOSITORY='bzm2008/ming-os',
+         GITHUB_REF='refs/heads/codex/ming-os-27-rc2', CANDIDATE_SHA=SHA,
+         CANDIDATE_DIGEST=DIGEST, CANDIDATE_BYTES=str(SIZE))
+BUILD=dict(version='27.0.0-rc.2', architecture='amd64', profile='vm-test',
+           release_eligible=False, source_commit=SHA, iso_sha256=DIGEST, iso_size=SIZE,
+           build_id='2700-rc2-'+SHA[:12]+'-20261227T141000Z')
+
+
+def cpu_record(number, flags, family=16, vendor='AuthenticAMD'):
+    return ('processor\t: %d\nvendor_id\t: %s\ncpu family\t: %d\nflags\t: %s\n' %
+            (number, vendor, family, ' '.join(flags)))
+
+
+def observed(profile, memory=2048, firmware='bios'):
+    flags=dict(zip(probe.AMD_FLAGS, profile.features))
+    return dict(flags, amd_vendor=True, cpu_family=profile.family, long_mode=True,
+                nx=True, pni=True, cx16=True, lahf_lm=True, fma4=False, xop=False, tbm=False,
+                cores=2, sse2=True, efi=firmware=='uefi', memory_kib=memory*1024-131072,
+                cairo=True, mesa_software=True, drm=True, radeon_module_available=True,
+                amdgpu_module_available=True, radeon_firmware_present=True, amdgpu_firmware_present=True)
+
+
+class AmdChecks(unittest.TestCase):
+    def test_exact_candidate_binding(self):
+        probe.check_rc2(BUILD, ENV)
+        for key, value in (('GITHUB_REPOSITORY','other/ming-os'),
+                           ('GITHUB_REF','refs/heads/codex/ming-os-27-dev'),
+                           ('CANDIDATE_SHA','0'*40), ('CANDIDATE_DIGEST','1'*64),
+                           ('CANDIDATE_BYTES','1234567891'), ('CI','false')):
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                probe.check_rc2(BUILD,dict(ENV,**{key:value}))
+        for key, value in (('version','27.0.0-rc.1'), ('architecture','arm64'),
+                           ('release_eligible',0), ('profile','production'),
+                           ('source_commit','0'*40), ('iso_sha256','0'*64),
+                           ('iso_size',str(SIZE)), ('build_id','2700-rc1-broken')):
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                probe.check_rc2(dict(BUILD,**{key:value}),ENV)
+
+    def test_matrix_short_and_full_profiles(self):
+        matrix=runpy.run_path(str(ROOT/'tools/qa/amd27/matrix.py'))['matrix']
+        short=matrix('short')['include']
+        full=matrix('full')['include']
+        self.assertEqual(len(short),2)
+        self.assertEqual(len(full),12)
+        self.assertTrue(all(row in full for row in short))
+        self.assertEqual({row['profile'] for row in full if row['accelerator']=='tcg'},set(probe.AMD_MODELS))
+        self.assertEqual({row['profile'] for row in full if row['accelerator']=='kvm'},set(probe.MODELS))
+        self.assertEqual({(row['firmware'],row['memory']) for row in full if row['accelerator']=='tcg'},
+                         {(firmware,memory) for firmware in ('bios','uefi') for memory in (2048,4096)})
+        with self.assertRaises(ValueError):
+            matrix('unexpected')
+
+    def test_actual_profile_command_and_restricted_network(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe,'lab_identity',return_value=BUILD), \
+                patch.object(probe,'host_vendor',return_value='GenuineIntel'):
+            vm=SimpleNamespace(compat_check='amd-zen', memory=4096, firmware='uefi',
+                               flags=['pflash'], extended=False, metrics=False, out=Path(tmp))
+            def args():
+                return ['-machine','q35,accel=kvm','-cpu','host','-smp','4',
+                        '-vga','std','-nic','none']
+            for phase in ('live','installed','compat-hardware'):
+                argv=args()
+                probe.configure(vm,phase,argv)
+                self.assertIn('q35,accel=tcg',argv)
+                self.assertIn(probe.AMD_MODELS['amd-zen'].cpu,argv)
+                self.assertEqual(argv[argv.index('-smp')+1],'2')
+                self.assertEqual(argv[argv.index('-nic')+1], 'user,restrict=yes,model=virtio-net-pci,ipv6=off'
+                                 if phase=='compat-hardware' else 'none')
+                self.assertEqual(argv[argv.index('-vga')+1],'virtio' if phase=='compat-hardware' else 'std')
+                proof=json.loads((Path(tmp)/f'compat-{phase}-machine.json').read_text())
+                self.assertEqual(proof['runner_cpu_vendor'],'GenuineIntel')
+                self.assertEqual(proof['source_commit'],SHA)
+            vm.memory=1024
+            with self.assertRaises(RuntimeError):
+                probe.configure(vm,'live',args())
+            vm.memory=4096
+            invalid=args()
+            invalid[-1]='user'
+            with self.assertRaises(RuntimeError):
+                probe.configure(vm,'installed',invalid)
+            vm.compat_check='core2'; vm.memory=2048; vm.firmware='bios'; vm.flags=[]
+            legacy=args()
+            probe.configure(vm,'compat-hardware',legacy)
+            self.assertIn('q35,accel=kvm',legacy)
+            self.assertIn('core2duo',legacy)
+
+    def test_cpu_observations_require_each_online_core(self):
+        flags=['lm','nx','sse2','pni','sse4a','ssse3','cx16','lahf_lm']
+        first=cpu_record(0,flags)
+        second=cpu_record(1,[f for f in flags if f!='ssse3'])
+        result=guest.cpu_observations(first+'\n'+second)
+        self.assertEqual(result['cores'],2)
+        self.assertTrue(result['amd_vendor'] and result['long_mode'] and result['sse4a'])
+        self.assertFalse(result['ssse3'])
+        self.assertFalse(result['avx'])
+        self.assertFalse(guest.cpu_observations(first+'\n'+cpu_record(1,flags,vendor='GenuineIntel'))['amd_vendor'])
+        self.assertEqual(guest.cpu_observations(first+'\n'+cpu_record(1,flags,family=15))['cpu_family'],-1)
+        with self.assertRaises(ValueError):
+            guest.cpu_observations('processor: 0\ncpu family: 15\n')
+
+    def test_amd_feature_firmware_and_inventory_gates(self):
+        for profile in probe.AMD_MODELS.values():
+            good=observed(profile)
+            probe.validate_amd(good,profile,2048,'bios')
+            with self.assertRaises(RuntimeError):
+                probe.validate_amd(good,profile,4096,'bios')
+            with self.assertRaises(RuntimeError):
+                probe.validate_amd(good,profile,2048,'uefi')
+            for field in ('amd_vendor','avx','avx2','sse4a','fma4','radeon_firmware_present'):
+                with self.subTest(profile=profile.cpu,field=field), self.assertRaises(RuntimeError):
+                    probe.validate_amd(dict(good,**{field:not good[field]}),profile,2048,'bios')
+            if profile.adapter=='std':
+                with self.assertRaises(RuntimeError):
+                    probe.validate_amd(dict(good,mesa_software=False),profile,2048,'bios')
+
+    def test_normal_browser_close_is_scoped_to_owned_window(self):
+        child=Mock(pid=91)
+        child.wait.return_value=0
+        with tempfile.TemporaryDirectory() as tmp, patch.object(guest,'READY',Path(tmp)/'ready'), \
+                patch.object(guest.time,'sleep'), patch.object(guest.subprocess,'run',return_value=SimpleNamespace(returncode=1)):
+            with patch.object(guest,'output',side_effect=['123\n','WM_DELETE_WINDOW','']) as execute:
+                result={}
+                guest.close_video_window(child,result)
+                self.assertEqual(result,dict(browser_exit_code=0,browser_window_closed=True))
+                self.assertIn('91',execute.call_args_list[0].args)
+                self.assertEqual(execute.call_args_list[2].args,('wmctrl','-ic','0x7b'))
+                self.assertTrue(guest.READY.exists())
+            with patch.object(guest,'output',return_value='123\n456\n'), self.assertRaises(ValueError):
+                guest.close_video_window(child,{})
+
+
+if __name__=='__main__':
+    unittest.main()

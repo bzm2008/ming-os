@@ -1,7 +1,11 @@
 """Install the exact image with a restricted instruction set, then exercise X11."""
 import json
+import os
 from pathlib import Path
+import re
+import subprocess
 import time
+from dataclasses import dataclass
 from run import signin,desktop_checks,normal_power
 from update_fixture import appliance, identity, require
 
@@ -12,57 +16,173 @@ MODELS={'opteron':('Opteron_G3','std',False,False,False),
         'westmere':('Westmere','virtio',True,False,False),
         'sandy':('SandyBridge','qxl',True,True,False),
         'haswell':('Haswell-noTSX','std',True,True,True)}
+
+
+@dataclass(frozen=True)
+class AmdProfile:
+    cpu: str
+    adapter: str
+    family: int
+    # SSSE3, SSE4a, SSE4.1, SSE4.2, AVX, AVX2, FMA, F16C, POPCNT.
+    features: tuple
+    description: str
+
+
+AMD_FLAGS = ('ssse3', 'sse4a', 'sse4_1', 'sse4_2', 'avx', 'avx2',
+             'fma', 'f16c', 'popcnt')
+# QEMU 8.2 named models. TCG can execute the tested ISA on either an Intel or
+# AMD host. Nested virtualization is deliberately off; TCG does not implement
+# FMA4/XOP/TBM, so those extensions are explicitly excluded from the FX models.
+AMD_MODELS = {
+    'amd-k8': AmdProfile('Opteron_G2-v1,svm=off', 'std', 15,
+                         (False, False, False, False, False, False, False, False, False),
+                         'Later AMD64 K8 (Athlon 64/X2 ISA proxy)'),
+    'amd-k10': AmdProfile('phenom-v1,svm=off', 'std', 16,
+                          (False, True, False, False, False, False, False, False, True),
+                          'Phenom/K10 and a subset of Llano CPU instructions'),
+    'amd-bobcat': AmdProfile('phenom-v1,svm=off,ssse3=on', 'std', 16,
+                             (True, True, False, False, False, False, False, False, True),
+                             'Bobcat-like ISA subset on a K10 CPU model'),
+    'amd-fx': AmdProfile('Opteron_G4-v1,svm=off,fma4=off,xop=off', 'qxl', 21,
+                         (True, True, True, True, True, False, False, False, True),
+                         'Family 15h Bulldozer/FX general ISA subset'),
+    'amd-piledriver': AmdProfile('Opteron_G5-v1,svm=off,fma4=off,xop=off,tbm=off', 'std', 21,
+                                 (True, True, True, True, True, False, True, True, True),
+                                 'Piledriver/Trinity/Vishera general ISA subset'),
+    'amd-zen': AmdProfile('EPYC-v1,svm=off', 'virtio', 23,
+                          (True, True, True, True, True, True, True, True, True),
+                          'First Zen (early Ryzen ISA proxy)'),
+}
 QABIN='/usr/lib/ming-os/compat-check.py'
 RESULT='/home/mingtester/.cache/compat-seen.json'
+READY='/home/mingtester/.cache/compat-video-ready'
 UNIT='/etc/systemd/system/ming-cpu-observe'
 
 
+def check_rc2(build, env):
+    """Reject historical/foreign/release media even if its own receipt agrees."""
+    sha = env.get('CANDIDATE_SHA', '')
+    digest = env.get('CANDIDATE_DIGEST', '')
+    size = env.get('CANDIDATE_BYTES', '')
+    require(env.get('CI') == 'true' and env.get('GITHUB_ACTIONS') == 'true'
+            and env.get('GITHUB_REPOSITORY') == 'bzm2008/ming-os'
+            and env.get('GITHUB_REF') == 'refs/heads/codex/ming-os-27-rc2'
+            and re.fullmatch(r'[a-f0-9]{40}', sha)
+            and re.fullmatch(r'[a-f0-9]{64}', digest)
+            and re.fullmatch(r'[1-9][0-9]{8,9}', size), 'invalid RC2 candidate binding')
+    require(build.get('version') == '27.0.0-rc.2'
+            and build.get('architecture') == 'amd64'
+            and build.get('profile') == 'vm-test'
+            and build.get('release_eligible') is False
+            and build.get('source_commit') == sha
+            and build.get('iso_sha256') == digest
+            and type(build.get('iso_size')) is int and build['iso_size'] == int(size)
+            and re.fullmatch(r'2700-rc2-'+sha[:12]+r'-[0-9]{8}T[0-9]{6}Z',
+                             build.get('build_id', '')), 'wrong RC2 image receipt')
+
+
+def lab_identity(vm):
+    build = identity(vm)
+    if vm.compat_check in AMD_MODELS or build['version'] == '27.0.0-rc.2':
+        check_rc2(build, os.environ)
+    return build
+
+
+def host_vendor():
+    match = re.search(r'^vendor_id\s*:\s*(\S+)', Path('/proc/cpuinfo').read_text(), re.M)
+    vendor = match.group(1) if match else ''
+    return vendor if vendor in ('AuthenticAMD', 'GenuineIntel') else 'other-or-unknown'
+
+
 def configure(vm,name,args):
-    cpu,vga,*_=MODELS[vm.compat_check]
-    require(name in ('live','installed','compat-hardware') and vm.memory==2048 and vm.firmware=='bios'
-            and not vm.extended and not vm.metrics and not vm.flags and args[args.index('-nic')+1]=='none',
+    build = lab_identity(vm)
+    amd = AMD_MODELS.get(vm.compat_check)
+    if amd:
+        cpu, vga, accelerator = amd.cpu, amd.adapter, 'tcg'
+        supported = (vm.memory in (2048, 4096) and vm.firmware in ('bios', 'uefi')
+                     and bool(vm.flags) == (vm.firmware == 'uefi'))
+    else:
+        cpu,vga,*_=MODELS[vm.compat_check]
+        accelerator = 'kvm'
+        supported = vm.memory==2048 and vm.firmware=='bios' and not vm.flags
+    require(name in ('live','installed','compat-hardware') and supported
+            and not vm.extended and not vm.metrics and args[args.index('-nic')+1]=='none',
             'wrong CPU lab state')
     args[args.index('-smp')+1]='2'
     args[args.index('-cpu')+1]=cpu
+    args[args.index('-machine')+1]='q35,accel='+accelerator
     if name=='compat-hardware':
         args[args.index('-nic')+1]='user,restrict=yes,model=virtio-net-pci,ipv6=off'
         args[args.index('-vga')+1]=vga
         args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQACpu'])
+    if build['version'] == '27.0.0-rc.2':
+        report = dict(source_commit=build['source_commit'], build_id=build['build_id'],
+                      iso_sha256=build['iso_sha256'], cpu_profile=cpu,
+                      accelerator_requested=accelerator, runner_cpu_vendor=host_vendor(),
+                      firmware=vm.firmware, memory_mib=vm.memory, cores=2,
+                      adapter=args[args.index('-vga')+1], network=args[args.index('-nic')+1])
+        (vm.out/f'compat-{name}-machine.json').write_text(json.dumps(report, indent=2))
 
 
 def stage(vm):
+    lab_identity(vm)
     with appliance(vm,False) as (g,_):
         def deploy(name,content):
             require(not g.exists(name) and not g.is_symlink(name),'lab fixture collision')
             g.write(name,content.encode())
             g.chmod(0o644,name)
-        require(not g.exists(RESULT),'previous probe')
-        deploy(QABIN,Path(__file__).with_name('compat_guest.py').read_text())
-        deploy('/etc/xdg/autostart/ming-compat-check.desktop',f'''[Desktop Entry]
-Type=Application
-OnlyShowIn=Ming;
-Name=Ming compatibility test
-Exec=/usr/bin/python3 -IB {QABIN}
-''')
-        deploy(UNIT+'.path',f'''[Unit]
-Description=Observe the local decode check
+        def signal(unit, path, marker):
+            deploy(unit+'.path',f'''[Unit]
+Description=Observe disposable CPU probe progress
 [Path]
-PathExists={RESULT}
+PathExists={path}
 ''')
-        deploy(UNIT+'.service','''[Unit]
-Description=Signal completion of the local virtual CPU probe
+            deploy(unit+'.service',f'''[Unit]
+Description=Signal disposable virtual CPU probe progress
 ConditionVirtualization=vm
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu && echo MING_CPU_OBSERVED >/dev/ttyS0'
+ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu && echo {marker} >/dev/ttyS0'
 ''')
-        g.ln_s('../ming-cpu-observe.path','/etc/systemd/system/multi-user.target.wants/ming-cpu-observe.path')
+            g.ln_s('../'+Path(unit).name+'.path',
+                   '/etc/systemd/system/multi-user.target.wants/'+Path(unit).name+'.path')
+        require(not g.exists(RESULT) and not g.exists(READY),'previous probe')
+        deploy(QABIN,Path(__file__).with_name('compat_guest.py').read_text())
+        tcg_arg = ' --tcg' if vm.compat_check in AMD_MODELS else ''
+        deploy('/etc/xdg/autostart/ming-compat-check.desktop',f'''[Desktop Entry]
+Type=Application
+OnlyShowIn=Ming;
+Name=Ming compatibility test
+Exec=/usr/bin/python3 -IB {QABIN}{tcg_arg}
+''')
+        signal(UNIT, RESULT, 'MING_CPU_OBSERVED')
+        if vm.compat_check in AMD_MODELS:
+            signal(UNIT+'-video', READY, 'MING_CPU_VIDEO_READY')
+
+
+def observe_marker(vm, markers, deadline):
+    serial=vm.work/'compat-hardware.serial'
+    while time.monotonic()<deadline:
+        vm.alive()
+        data=serial.read_bytes()
+        for marker in markers:
+            if marker in data:
+                return marker
+        time.sleep(.2)
+    return None
 
 
 def exercise(vm,secret):
-    identity(vm)
-    cpu,display,sse,avx,avx2=MODELS[vm.compat_check]
+    build=lab_identity(vm)
+    amd=AMD_MODELS.get(vm.compat_check)
+    if amd:
+        cpu,display=amd.cpu,amd.adapter
+        expected_kvm=False
+    else:
+        cpu,display,sse,avx,avx2=MODELS[vm.compat_check]
+        expected_kvm=True
+    require(vm.call('query-kvm')['enabled'] is expected_kvm, 'wrong installed guest accelerator')
     desktop_checks(vm,'compat-')
     from input_gui import pinyin
     pinyin(vm)
@@ -70,16 +190,17 @@ def exercise(vm,secret):
     stage(vm)
     vm.boot('compat-hardware')
     signin(vm,secret,False)
-    deadline=time.monotonic()+150
-    seen=False
-    while time.monotonic()<deadline:
-        vm.alive()
-        if b'MING_CPU_OBSERVED' in (vm.work/'compat-hardware.serial').read_bytes():
-            seen=True
-            break
-        time.sleep(.2)
+    kvm_enabled=vm.call('query-kvm')['enabled']
+    require(kvm_enabled is expected_kvm,'wrong hardware guest accelerator')
+    deadline=time.monotonic()+(420 if amd else 150)
+    ready=b'MING_CPU_VIDEO_READY'
+    done=b'MING_CPU_OBSERVED'
+    marker=observe_marker(vm,(ready,done) if amd else (done,),deadline)
     vm.capture('compat-video')
-    time.sleep(10)
+    if amd and marker==ready:
+        marker=observe_marker(vm,(done,),deadline)
+    else:
+        time.sleep(10)
     vm.capture('compat-after-video')
     size=vm.size
     if size==(1280,800):
@@ -89,19 +210,54 @@ def exercise(vm,secret):
         # absolute clicks to an unrecognized geometry.
         vm.call('system_powerdown')
         require(vm.proc.wait(timeout=120)==0,'ACPI shutdown failed')
-    require(seen,'no probe response')
+    require(marker==done,'no probe response')
     with appliance(vm,True) as (g,_):
         require(g.is_file(RESULT) and not g.is_symlink(RESULT) and g.filesize(RESULT)<2048,'unexpected record')
         row=json.loads(g.read_file(RESULT))
-    require(set(row)<=set('phase cores sse2 ssse3 sse4_1 sse4_2 avx avx2 private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms fault_line fault_code'.split())
+    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver'.split())
             and all(type(v) in (bool,int) for k,v in row.items() if k!='phase')
             and row.get('phase') in 'session cpu network graphics synthetic_media firefox done'.split(),'unexpected probe data')
     row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
     row.update(cpu_profile=cpu,adapter=display,display=list(size),private_network=True,first_boot_std=True)
+    if amd or build['version'] == '27.0.0-rc.2':
+        row.update(profile=vm.compat_check, firmware=vm.firmware, memory_mib=vm.memory,
+                   source_commit=build['source_commit'], build_id=build['build_id'],
+                   iso_sha256=build['iso_sha256'], qemu_version=subprocess.check_output(
+                       ['qemu-system-x86_64','--version'],text=True,timeout=10).splitlines()[0],
+                   executor='kvm-cpuid-mask' if kvm_enabled else 'tcg-isa-emulation',
+                   runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
+                   amd_graphics_hardware_tested=False, desktop_apps_observed=[
+                       'files','store','recorder','papyrus','settings','search','mingtea'],
+                   desktop_input_action='pinyin committed and opened Network Settings')
     (vm.out/'compat.json').write_text(json.dumps(row,indent=2))
     print('Profile measurements',row,flush=True)
-    require(row['phase']=='done' and row['cores']==2 and row['sse2']
-            and (row['sse4_2'],row['avx'],row['avx2'])==(sse,avx,avx2),'wrong CPU capabilities or phase')
+    require(row['phase']=='done' and row['cores']==2 and row['sse2'], 'wrong CPU or phase')
+    if amd:
+        validate_amd(row, amd, vm.memory, vm.firmware)
+        require(row.get('browser_window_closed') is True and type(row.get('browser_exit_code')) is int
+                and row['browser_exit_code'] == 0,
+                'Firefox did not close its synthetic media window normally')
+    else:
+        require((row['sse4_2'],row['avx'],row['avx2'])==(sse,avx,avx2),'wrong CPU capabilities')
     require(row.get('private_dhcp') and row['ime'] and row['browser_signal']==0
             and row['frames_lower_bound']>=60,'no DHCP, IME or local 720p playback')
     (vm.out/'passed.txt').write_text('Isolated two-core CPU and graphics profile passed.\n')
+
+
+def validate_amd(row, profile, memory, firmware):
+    require(row.get('amd_vendor') is True and row.get('cpu_family') == profile.family
+            and row.get('long_mode') is True and row.get('nx') is True and row.get('pni') is True
+            and row.get('cx16') is True and row.get('lahf_lm') is True
+            and all(row.get(flag) is expected for flag, expected in zip(AMD_FLAGS, profile.features)),
+            'wrong observed AMD instruction capabilities')
+    require(all(row.get(flag) is False for flag in ('fma4', 'xop', 'tbm')),
+            'unexpected unsupported AMD extension')
+    require(row.get('efi') is (firmware == 'uefi') and type(row.get('memory_kib')) is int
+            and memory*1024*0.8 < row['memory_kib'] <= memory*1024,
+            'wrong installed firmware or available guest RAM')
+    require(all(row.get(item) is True for item in ('radeon_module_available', 'amdgpu_module_available',
+                                                    'radeon_firmware_present', 'amdgpu_firmware_present')),
+            'missing Radeon or AMDGPU module/firmware inventory')
+    if profile.adapter == 'std':
+        require(all(row.get(item) is True for item in ('cairo', 'mesa_software', 'drm')),
+                'standard VGA software rendering not observed')

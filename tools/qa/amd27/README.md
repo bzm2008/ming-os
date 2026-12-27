@@ -1,0 +1,69 @@
+# Ming OS 27.0.0 RC 2 AMD 旧平台兼容专项
+
+## 现有证据与边界
+
+RC 1 集成 02 的专项运行 [52106139467](https://github.com/bzm2008/ming-os/actions/runs/52106139467) 使用 KVM 限制 CPUID，验收了 Core2、Westmere、Sandy Bridge、Haswell 和 `Opteron_G3` 五组双核，BIOS、2 GiB，标准 VGA、VirtIO 或 QXL 虚拟显卡。交付报告和原存档的 `ming27-compat-opteron/compat.json` 显示，G3 暴露 SSE2、不暴露 SSSE3、SSE4.1、SSE4.2、AVX、AVX2，中文输入与 720p 合成片段解码通过，软件渲染为真，浏览器观察到至少 60 个视频帧。原记录未测 SSE4a，也未标明真实 AMD 宿主或实体 AMD 设备。这些旧结果保留在 RC 1 存档中，不作为 RC 2 的通过证据。
+
+Ming OS 的 Debian 13 amd64 基础架构按 x86-64 psABI v1 规划。当前最低实验配置仍含 SSE3、CX16、LAHF/SAHF 长模式、NX 等明确要求。更早的 K8 修订版本、32 位 Athlon XP/旧 Sempron、不同微码和芯片组的情况不在本次承诺范围。每个第三方软件也可能有更高的指令集最低要求，应按该软件独立验收。
+
+本轮 AMD 配置统一使用 QEMU TCG 执行指定的来宾指令集。即使 CI 宿主为 Intel，也不需要宿主具有 AMD SSE4a。TCG 不能替代 AMD-V 效率、CPU 微架构与勘误、主板 BIOS、芯片组、核显、整机散热、实际功耗或实体机休眠的测量。原五组继续使用 KVM；其能力受宿主支持的指令集限制。
+
+## RC 2 矩阵
+
+以下为**计划验收**，尚无 RC 2 整机 VM 运行结果。`short` 先跑首尾两种配置，`full` 再跑全部 12 个配置。均为双核、48 GiB 新建独立虚拟磁盘，Live 与首启用标准 VGA 无网络，第二次启动用表内虚拟显卡并启用隔离的私有 DHCP。
+
+| 配置 | QEMU CPU 模型（排除的扩展见下） | 实验代际 | SSSE3 / SSE4a / SSE4.2 | AVX / AVX2 | FMA3 / F16C | 固件、内存 | 第二次启动显卡 |
+|---|---|---|---|---|---|---|---|
+| `amd-k8` | `Opteron_G2-v1` | 后期 AMD64 K8，Athlon 64/X2 指令子集 | 否 / 否 / 否 | 否 / 否 | 否 / 否 | BIOS 2 GiB（short）、UEFI 4 GiB | std |
+| `amd-k10` | `phenom-v1` | Phenom/K10，Llano CPU 指令子集 | 否 / 是 / 否 | 否 / 否 | 否 / 否 | BIOS 2 GiB | std |
+| `amd-bobcat` | `phenom-v1,ssse3=on` | Bobcat/Ontario/Zacate 指令近似 | 是 / 是 / 否 | 否 / 否 | 否 / 否 | UEFI 2 GiB | std |
+| `amd-fx` | `Opteron_G4-v1` | Bulldozer/FX Family 15h 指令子集 | 是 / 是 / 是 | 是 / 否 | 否 / 否 | BIOS 4 GiB | QXL |
+| `amd-piledriver` | `Opteron_G5-v1` | Piledriver/Vishera、Trinity CPU 指令子集 | 是 / 是 / 是 | 是 / 否 | 是 / 是 | UEFI 2 GiB | std |
+| `amd-zen` | `EPYC-v1` | 初代 Zen CPU 指令子集，覆盖早期 Ryzen 代表性指令 | 是 / 是 / 是 | 是 / 是 | 是 / 是 | UEFI 4 GiB（short） | VirtIO |
+
+QEMU 的 `athlon-v1` 为旧的 32 位模型，不能代表 Athlon 64。选择 `Opteron_G2-v1` 作为明确具备 AMD64 的后期 K8 代理。`amd-bobcat` 保留 Phenom 的 CPUID family 0x10，并增加 Bobcat 代表性的 SSSE3，报告明确标注近似，不伪造 Bobcat 型号。Llano 未模拟其 APU GPU。Piledriver 和 Bulldozer 的硬件支持 FMA4/XOP，Piledriver 还支持 TBM，但 Ubuntu 所用 QEMU 8.2 的 TCG 未实现这三项，相关模型显式排除这些扩展。具备 FMA4/XOP/TBM 的硬件和相关代码路径需另外测试。Jaguar/Puma、Carrizo/Bristol Ridge、每个独立 Ryzen 型号也没有逐一仿真。其具备的部分指令在矩阵中已有交集，不能据此宣告这些 SKU 通过。
+
+旧五组仍按原有固件、2 GiB、双核、CPU 与虚拟显卡组合运行，原 `SSE4.2/AVX/AVX2` 通过条件保持不变。`short`/`full` 无法将 AMD 模拟结果混入实体硬件统计。
+
+## 每组通过条件和证据
+
+1. GitHub API 确定原始 ISO 构建运行的仓库、分支、commit、构建工作流和成功的 `image` job。仅获取以该 commit 命名的 artifact。`build.json` 同时符合 `27.0.0-rc.2`、`amd64`、`vm-test`、`release_eligible:false`、固定 SHA-256、文件字节数和对应 build ID，且 `audit.json` 通过。`run.py` 对 ISO 全量重新计算 SHA-256，安装后从 A/B 测试盘读回相同构建身份，复核家目录与空白备用槽。失败时没有通过标记。
+2. 受限制的 CPU 下经过正常 Live 安装、用随机测试口令首次登录并退出首次设置。以真实 GUI 操作打开文件管理器、Ming Store、铭录、Papyrus、系统设置、智能搜索、铭荼、任务概览和开始菜单。检查原窗口品牌和稳定图像规则。输入法实际取消组合、输入拼音 `wangluo`、提交「网络」，打开网络设置，关闭应用并正常从电源菜单关机。保存截图、输入证明及第一次应用显示时间。此处的 Papyrus 仅核对原入口可启动，办公文档保真另行测试。
+3. 第二次开机使用对应虚拟显卡和受限虚拟 LAN。在本地用户会话逐核读 `/proc/cpuinfo`，对照表内特征、SSE4.1、POPCNT、基础长模式等，并观察从来宾读取的真实 MemTotal、BIOS/UEFI 状态。QMP 验证安装后两个启动轮次启用了请求的 KVM 或 TCG 加速器。无法提供所需 CPU flags 或来宾安装失败应保留诊断并标为失败，不通过删除判据处理。
+4. 标准 VGA AMD TCG 组必须实际观察到 Cairo、DRM 与 Mesa 软件 GL。VirtIO/QXL 的软件 GL、render node、DRM、驱动绑定单独记录。不附加 AMD GPU 主机设备。检查本候选中 Radeon/AMDGPU 开源内核模块和对应固件文件是否存在，记录两模块是否加载；模块和固件有库存只代表供应，不证明任一 Radeon GPU 已经能运行。真实旧显卡测试仍需 DRI/驱动探测、软件/硬件渲染切换、多个输出和兼容启动，复用既有兼容图形专项。
+5. 局域网仅 `restrict=yes`，验证虚拟 DHCP；使用 ffmpeg 在来宾生成 100 帧无音频的测试图样。Firefox 实际打开 1280×720 本地文件并报告至少 60 个解码显示帧，不为此连接外部媒体。AMD TCG 组在截图后对唯一受测 Firefox 进程的窗口发出 WM 正常关闭请求，验证窗口消失与退出码 0，之后正常关机。记录帧下界和原始耗时，不把 TCG 的耗时解释为真实老 CPU 的帧率或性能，也不放宽其他专项的 10 秒电源验收指标。
+6. 产物保留 `compat-media-proof.json`、`build.json`、三个 `compat-*-machine.json`、QEMU media 证明、`compat.json`、GUI/中文输入/播放/关闭后截图、虚拟串口筛选记录和正常电源事件。`passed.txt` 只在上述条件均成功后生成。RC 2 的兼容报告以真实完成的行逐项汇总。
+
+## 触发与耗时
+
+仅推进明确的 RC 2 候选后启动。`tools/vm27/compat-candidate` 保留原历史指针，待协调者把它写成一行、换行结尾的四个字段：`RUN_ID SOURCE_SHA ISO_SHA256 ISO_BYTES`。仅提交该路径变更会触发 `short`（K8 BIOS 2 GiB 与 Zen UEFI 4 GiB），源码或测试脚本自身的更改不自动触发。完整矩阵可以把同一行增加明确的第五字段 `full`，再次提交候选指针。也可在 GitHub 已提供该工作流手动触发入口时执行：
+
+```sh
+gh workflow run ming-27-compat.yml --repo bzm2008/ming-os --ref codex/ming-os-27-rc2 -f mode=full
+```
+
+旧运行来源和旧版本均被 RC 2 工作流拒绝。每个任务新建临时磁盘，KVM 任务时限 25 分钟，TCG 任务时限 45 分钟，工作流准备矩阵时限 5 分钟。TCG 容许更长安装界面和视频检测预算，但每个测试均有限额。真实兼容性专项之前，不需要在 Mac 下载 ISO、修改 Windows 日用机或任何实体机环境。
+
+离线单测命令（仅测试观察逻辑、矩阵、候选绑定、指令验证、QEMU 参数与正常退出边界）：
+
+```sh
+python3 -B -m unittest discover -s tests -p test_amd27.py -v
+```
+
+## 后续实体机证据等级
+
+| 等级 | 证据 | 当前状态 |
+|---|---|---|
+| TCG 指令模拟 | 表内 CPU 指令、实际来宾安装/应用/关机，虚拟显卡 | RC 2 脚本已准备，待 CI |
+| KVM CPUID 限制 | 原五组，用宿主指令执行经限制的 CPUID | RC 1 通过，RC 2 待重新运行 |
+| 真实 AMD 宿主 VM | 授权的 AMD Linux 宿主，记录物理 CPU 型号、`AuthenticAMD`、QMP KVM 实际启用和来宾 flags | 未提供本轮授权宿主，待验证 |
+| 实体主板和 GPU | 专用空盘或测试机，型号、固件版本/启动模式、芯片组/GPU/驱动，安装、声网屏与外设、硬件加速、睡眠及恢复、资源和稳定性 | 待授权实体机。日用 5700U 保持现状 |
+
+## 一手参考
+
+- [QEMU CPU 模型文档](https://www.qemu.org/docs/master/system/qemu-cpu-models.html) 的命名模型、KVM CPUID 配置和 AMD Opteron G1/G2/G3/G4/G5、EPYC 世代对应。具体模型和 TCG 可用扩展以 [QEMU v8.2.0 源文件 target/i386/cpu.c](https://gitlab.com/qemu-project/qemu/-/blob/v8.2.0/target/i386/cpu.c) 中 `TCG_EXT_FEATURES`、`TCG_EXT3_FEATURES`、`TCG_7_0_EBX_FEATURES` 及各模型定义为准。
+- [AMD Athlon 64 产品资料，24659](https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/datasheets/24659.PDF) 第 1 页说明 AMD64、SSE2 和 Rev E 后的 SSE3。该修订差异是本轮不承诺早期 K8 的依据。
+- [AMD Family 10h/12h 软件优化手册，40546](https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/software-optimization-guides/40546.pdf) 涉及 Family 10h/12h 的 AMD64 及 SSE/SSE2/SSE3/SSE4a。
+- [AMD FX Family 15h 00h–0Fh 数据资料，49686](https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/datasheets/49686_15h_Mod_00h-0Fh_FX-Series_PDS.pdf) 第 4 页列出 Bulldozer 指令。另见 [Family 15h 10h–1Fh Athlon 产品资料，52422](https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/datasheets/52422_15h_Mod_10h-1Fh_Athlon_PDS.pdf) 第 4 页的 Piledriver 类指令。
+- AMD 自己发布的 [GDC 2017 Ryzen CPU Optimization](https://gpuopen.com/download/GDC2017-Optimizing-For-AMD-Ryzen.pdf) 第 12 页的历代扩展矩阵包含 Phenom II、Llano、Bobcat、Jaguar、Bulldozer、Piledriver、Steamroller、Excavator 与 Zen，可核对无 AVX、AVX、AVX2 的代际差异及 Bobcat 的 SSSE3。
+- [Debian 13 amd64-baseline-support 的官方说明](https://packages.debian.org/trixie/amd64-baseline-support) 对应 x86-64 psABI v1；[Debian trixie 发布信息](https://www.debian.org/releases/trixie/) 界定 i386 为 amd64 的兼容架构使用。
