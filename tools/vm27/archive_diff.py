@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -28,11 +29,13 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def check_media(meta, pin):
+def check_media(meta, pin, arch=None):
+    require(arch in (None, "arm64", "loong64"), "unexpected architecture")
+    expected_name = "ming27-experimental-" + arch if arch else "ming27-test-" + pin["commit"]
     require(meta["id"] == pin["id"] and not meta["expired"] and
             meta["digest"] == "sha256:" + pin["zip"] and
             meta["size_in_bytes"] == pin["size"] and
-            meta["name"] == "ming27-test-" + pin["commit"] and
+            meta["name"] == expected_name and
             meta["workflow_run"]["id"] == pin["run"] and
             meta["workflow_run"]["head_sha"] == pin["commit"] and
             meta["workflow_run"]["head_branch"] == BRANCH and
@@ -51,17 +54,21 @@ def check_pair(source, target, request):
             str(target["run"]), target["commit"], target["iso"]], "unrelated review")
 
 
-def fetch(pin, path):
+def download(pin, path, arch=None):
     api = ["gh", "api",
            "repos/" + REPO + "/actions/artifacts/" + str(pin["id"])]
     meta = json.loads(subprocess.check_output(api, timeout=35))
-    check_media(meta, pin)
+    check_media(meta, pin, arch)
     with path.open("xb") as out:
         subprocess.run([*api[:-1], api[-1] + "/zip"], stdout=out, stderr=subprocess.DEVNULL,
                        timeout=270, check=True)
     require(path.stat().st_size == pin["size"], "archive length")
     with path.open("rb") as stream:
         require(hashlib.file_digest(stream, "sha256").hexdigest() == pin["zip"], "archive digest")
+
+
+def fetch(pin, path):
+    download(pin, path)
     with zipfile.ZipFile(path) as archive:
         record = json.loads(archive.read("build.json"))
         require(record["source_commit"] == pin["commit"] and record["iso_sha256"] == pin["iso"]
@@ -73,6 +80,23 @@ def fetch(pin, path):
                 and record["iso_size"] < pin["size"], "wrong ISO")
         with archive.open(name) as stream:
             require(hashlib.file_digest(stream, "sha256").hexdigest() == pin["iso"], "ISO digest")
+
+
+def fetch_preview(arch, pin, version, path):
+    require(arch in ("arm64", "loong64") and pin["version"] == version and
+            all(type(pin[k]) is int and pin[k] > 0 for k in ("run", "id", "size"))
+            and 0 < pin["size"] < 650*1024**2 and re.fullmatch("[0-9a-f]{64}", pin["tar"]),
+            "invalid desktop preview")
+    envelope = path.with_suffix(".zip")
+    download(pin, envelope, arch)
+    name = "ming-os-" + version + "-" + arch + "-qemu-preview.tar"
+    with zipfile.ZipFile(envelope) as archive:
+        require(archive.namelist() == [name] and archive.getinfo(name).file_size < pin["size"],
+                "unexpected preview layout")
+        with path.open("xb") as out, archive.open(name) as src:
+            shutil.copyfileobj(src, out, 1024**2)
+    with path.open("rb") as stream:
+        require(hashlib.file_digest(stream, "sha256").hexdigest() == pin["tar"], "preview digest")
 
 
 def encode(source, target, proof, out):
@@ -115,6 +139,16 @@ def main():
         fetch(pair["source"], old)
         fetch(pair["target"], new)
         encode(old, new, pair, dest)
+    previews = json.loads((DIR / "preview-pairs.json").read_bytes())
+    for arch in ("arm64", "loong64"):
+        pair = previews[arch]
+        output = scratch / "preview-transfer" / arch
+        output.mkdir(mode=0o700, parents=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            old, new = Path(tmp) / "source.tar", Path(tmp) / "target.tar"
+            fetch_preview(arch, pair["source"], "27.0.0-beta.2", old)
+            fetch_preview(arch, pair["target"], "27.0.0-rc.1", new)
+            encode(old, new, pair, output)
 
 
 if __name__ == "__main__":

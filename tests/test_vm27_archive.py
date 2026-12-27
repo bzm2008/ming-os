@@ -52,3 +52,16 @@ def test_no_foreign_expired_or_replaced_artifact(which):
             (altered if section=="archive" else altered[section])[key] = True
             with pytest.raises(ValueError):
                 API["check_media"](altered,pin)
+
+
+@pytest.mark.parametrize("arch",["arm64","loong64"])
+def test_previews_are_separate_from_system_installer_and_from_each_other(arch):
+    pair = json.loads((ROOT/"preview-pairs.json").read_bytes())[arch]
+    assert pair["source"]["tar"] != pair["target"]["tar"]
+    for pin in pair.values():
+        proof = metadata(pin)
+        proof["name"] = "ming27-experimental-" + arch
+        API["check_media"](proof, pin, arch)
+        for other in (None, "amd64", "arm64" if arch=="loong64" else "loong64"):
+            with pytest.raises(ValueError):
+                API["check_media"](proof, pin, other)
