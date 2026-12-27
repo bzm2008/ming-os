@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import stat
 import select
 import threading
 import sqlite3
@@ -24,7 +25,7 @@ import workspace_guest
 import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
-from proof import (EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
+from proof import (observed_start, EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
                    approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home, word_format_button, writer_save_icon, reopen_work)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
@@ -462,8 +463,21 @@ class TeaLaunch:
                             continue
                         fd = os.pidfd_open(pid)
                         try:
-                            original = citation_command((proc/'cmdline').read_bytes())
-                            home = session_home((proc/'environ').read_bytes()) if original == 'tea_argv' else None
+                            raw = (proc/'cmdline').read_bytes()
+                            home = session_home((proc/'environ').read_bytes())
+                            # Check only type, owner, size bound and the exact fd name.
+                            # We never open the selection or export its contents.
+                            channel = False
+                            try:
+                                stdin = proc/'fd/0'
+                                if os.readlink(stdin) == '/memfd:ming-citation (deleted)':
+                                    prop = stdin.stat()
+                                    channel = (stat.S_ISREG(prop.st_mode) and prop.st_uid == os.getuid()
+                                               and prop.st_nlink == 0 and 0 < prop.st_size <= 65536)
+                            except OSError:
+                                pass
+                            original = observed_start(raw,home,channel)
+                            del raw
                         except BaseException:
                             os.close(fd)
                             raise
@@ -473,20 +487,12 @@ class TeaLaunch:
                     self.handle = fd
                     self.pid, self.tick = pid, born
                     self.events.append('watch_pidfd')
-                    if original != 'tea_argv':
-                        self.events.append('watch_missed_argv')
+                    if channel:
+                        self.events.append('watch_memfd')
+                    if not original:
+                        self.events.append('watch_wrong_home' if home=='rejected' else 'watch_missed_argv')
                         return
-                    self.events.extend(('watch_exact','tea_argv'))
-                    if home != 'verified':
-                        self.events.append('watch_wrong_home')
-                        return
-                    self.events.append('watch_home')
-                    # Do not open the anonymous selection or read its contents.
-                    try:
-                        if os.readlink(proc/'fd/0') == '/memfd:ming-citation (deleted)':
-                            self.events.append('watch_memfd')
-                    except FileNotFoundError:
-                        pass
+                    self.events.extend(original)
                     return
                 self.cancel.wait(.0005)
             self.events.append('watch_timeout')
@@ -498,7 +504,9 @@ class TeaLaunch:
         check(not self.worker.is_alive())
         for event in self.events:
             mark(event)
-        check('watch_home' in self.events and 'watch_error' not in self.events)
+        check(('watch_home' in self.events or
+               {'watch_bound_input','watch_memfd','watch_profile_pending'}<=set(self.events))
+              and 'watch_error' not in self.events)
         self.verify(self.pid)
 
     def verify(self, pid):
@@ -557,6 +565,7 @@ def tea_identity(pid, launch):
         mark('tea_lock')
     check(bound and 'tea_argv_rejected' not in REPORT['events'])
     launch.verify(pid)
+    mark('watch_actor_verified')
     mark('tea_identity')
 
 

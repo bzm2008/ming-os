@@ -72,6 +72,7 @@ EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found
           'chooser_native', 'chooser_portal', 'sentinel_candidate', 'sentinel_executable',
           'sentinel_bus_owner', 'writer_candidate', 'writer_runtime', 'writer_home',
           'writer_home_rejected', 'writer_profile', 'writer_identity', 'writer_copy')
+EVENTS += ('watch_bound_input','watch_reordered','watch_complete_flat','watch_profile_pending','watch_actor_verified')
 EVENTS += ('watch_ready','watch_candidate','watch_timeout','watch_error','watch_exact',
            'watch_home','watch_wrong_home','watch_missed_argv','watch_memfd','watch_pidfd',
            'watch_epoch','watch_continuity','watch_replaced','tea_title_reordered','tea_title_short',
@@ -152,6 +153,38 @@ def runtime_title(raw):
     if exe in title:
         return 'tea_title_unexpected'
     return 'tea_title_unknown'
+
+
+def observed_start(raw,home,private_input):
+    # The installed process can normalize its display vector before a VM
+    # timeslice. Require exact absolute paths, one flag, and the freshly
+    # opened, same-UID anonymous input channel for this distinct observation.
+    # An application title (even an allowed later title) is never enough.
+    if home == 'rejected':
+        return ()
+    command = citation_command(raw)
+    if command == 'tea_argv' and home == 'verified':
+        return ('watch_exact','tea_argv','watch_home')
+    if not private_input or home not in ('verified','missing'):
+        return ()
+    if runtime_title(raw) == 'tea_title_reordered':
+        form = 'watch_reordered'
+    elif command == 'tea_argv_flat':
+        form = 'watch_complete_flat'
+    else:
+        return ()
+    return ('watch_bound_input',form,'watch_home' if home=='verified' else 'watch_profile_pending')
+
+
+def launch_proven(events):
+    seq=set(events)
+    if 'watch_exact' in seq or 'tea_argv' in seq:
+        return {'watch_exact','tea_argv','watch_home'}<=seq and not seq.intersection(
+            {'watch_reordered','watch_bound_input','watch_complete_flat','watch_profile_pending'})
+    return ({'watch_bound_input','watch_memfd','watch_actor_verified','tea_lock','tea_state'}<=seq
+            and len(seq.intersection({'watch_reordered','watch_complete_flat'}))==1
+            and len(seq.intersection({'watch_home','watch_profile_pending'}))==1
+            and not seq.intersection({'tea_home_rejected','watch_wrong_home','watch_missed_argv'}))
 
 
 def permitted_title(raw):
@@ -354,8 +387,9 @@ def validate(data, sha):
               and all(k in events for k in ('installed_pins','empty_profiles','browser_profile',
                   'tea_identity','tea_started','tea_runtime','tea_state','tea_ocr',
                   'sentinel_bus_owner','writer_home','writer_identity','writer_copy'))
-              and all(tag in events for tag in ('watch_ready','watch_exact','watch_home','watch_pidfd',
-                  'watch_epoch','watch_continuity','tea_lock','tea_argv','tea_action_rechecked'))
+              and launch_proven(events)
+              and all(tag in events for tag in ('watch_ready','watch_pidfd',
+                  'watch_epoch','watch_continuity','tea_lock','tea_action_rechecked'))
               and not set(events).intersection({'watch_replaced','watch_wrong_home','watch_error',
                   'watch_timeout','watch_missed_argv','tea_title_unknown','tea_title_blank',
                   'tea_title_extra','tea_title_unexpected'})

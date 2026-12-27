@@ -202,6 +202,21 @@ class ProbeTest(unittest.TestCase):
                         b' '.join((exe, flag, b'/tmp/substitute'))):
             self.assertFalse(proof.permitted_title(hostile))
 
+    def test_normalized_vector_needs_exact_bound_input_and_private_lock(self):
+        exe,app,flag=proof.ELECTRON_ARGV
+        raw=b' '.join((exe,flag,app))
+        required=['watch_memfd','watch_actor_verified','tea_lock','tea_state']
+        for home in ('verified','missing'):
+            seen=proof.observed_start(raw,home,True)
+            self.assertTrue(proof.launch_proven(required+list(seen)))
+            self.assertNotIn('watch_exact',seen)
+            for name in required+list(seen):
+                self.assertFalse(proof.launch_proven([v for v in required+list(seen) if v!=name]))
+        self.assertFalse(proof.observed_start(raw,'missing',False))
+        self.assertFalse(proof.observed_start(raw,'rejected',True))
+        for value in (exe,b'Ming Tea',b'electron',raw+b' --extra',b' '.join((b'other',flag,app))):
+            self.assertFalse(proof.observed_start(value,'verified',True))
+
     def test_reject_partial(self):
         sha = 'f'*40
         steps = ('installed_pins empty_profiles browser_profile toolbar_pointer '
