@@ -130,6 +130,7 @@ def read_preferences(path):
 PRESENTATION = {
     "dock.layout": ("split", "classic", "unified"),
     "appearance.glass": ("auto", "full", "lite", "solid"),
+    "appearance.cursor_theme": ("MingJade", "Adwaita"),
 }
 # Logical units. Parent containers own the gutter, never both children.
 SPACE = dict(tight=4, item=8, line=12, section=16, block=24, page=32)
@@ -159,6 +160,8 @@ def save_preference(path, key, value):
     import fcntl
     if key == "appearance.developer_visible" and type(value) is not bool:
         raise ValueError("无法保存开发者工具的显示偏好。")
+    if key == "appearance.cursor_size" and (type(value) is not int or not 8 <= value <= 256):
+        raise ValueError("不支持的指针大小。")
     if key in PRESENTATION and value not in PRESENTATION[key]:
         raise ValueError("不支持的外观选项。")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -405,7 +408,7 @@ SETTINGS_GLYPHS = {
 
 def native_page_module(name):
     if name not in ("ming_levels27", "ming_datetime27", "ming_energy27",
-                    "ming_compat_report27", "ming_dock_layout27", "ming_developer27"):
+                    "ming_compat_report27", "ming_dock_layout27", "ming_developer27", "ming_cursor27"):
         raise ValueError("未知设置模块")
     path = Path(__file__).resolve().with_name(name + ".py")
     if not path.is_file():
@@ -1155,6 +1158,12 @@ class MingSettings(Adw.ApplicationWindow):
                     self.add_css_class("ming-solid")
             except (OSError, ValueError):
                 pass
+        self._controls_provider = None
+        self._contrast_listener = None
+        self._cursor_job = 0
+        if self.native_shell:
+            self._sync_window_controls()
+            self._contrast_listener = self.style_manager.connect("notify::high-contrast", self._sync_window_controls)
         self.apply_settings_theme("system")
         self._dark_listener = self.style_manager.connect(
             "notify::dark", lambda *_: self.apply_settings_theme("system"))
@@ -1891,6 +1900,48 @@ class MingSettings(Adw.ApplicationWindow):
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
             )
 
+    def _sync_window_controls(self, *_args):
+        display = Gdk.Display.get_default()
+        if not display:
+            return
+        if self._controls_provider:
+            Gtk.StyleContext.remove_provider_for_display(display,self._controls_provider)
+            self._controls_provider = None
+        try:
+            config = read_preferences(native_config("settings.json"))
+            care = config.get("care", {})
+            if self.style_manager.get_high_contrast() or not isinstance(care, dict) or (
+                    config.get("care.enabled",care.get("enabled")) is True
+                    and config.get("care.contrast",care.get("contrast","high")) != "normal"):
+                return
+            path = Path("/usr/local/lib/ming-os/ming-cursors27/window-controls.css")
+            if not path.is_file():
+                return
+            provider = Gtk.CssProvider()
+            provider.load_from_path(str(path))
+            Gtk.StyleContext.add_provider_for_display(display,provider,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION+1)
+            self._controls_provider = provider
+        except (OSError,ValueError):
+            return
+
+    def _sync_cursor(self):
+        self._cursor_job += 1
+        generation = self._cursor_job
+        module = native_page_module("ming_cursor27")
+        def apply_now():
+            return module.sync(read_preferences(native_config("settings.json")))
+        def applied(value,error):
+            if generation != self._cursor_job:
+                return
+            if error:
+                self.toast("偏好已保存，本次会话未能确认指针变化。请查看主题是否可用。","warning")
+                return
+            settings = Gtk.Settings.get_default()
+            if settings:
+                settings.set_property("gtk-cursor-theme-name",value[0])
+                settings.set_property("gtk-cursor-theme-size",value[1])
+        run_task_async(apply_now,applied)
+
     def apply_settings_theme(self, theme):
         dark = theme == "dark"
         if theme == "system":
@@ -2143,6 +2194,12 @@ class MingSettings(Adw.ApplicationWindow):
         if self._nav_reveal is not None:
             self.nav_scroll.remove_tick_callback(self._nav_reveal)
             self._nav_reveal = None
+        if getattr(self, "_contrast_listener", None) is not None:
+            self.style_manager.disconnect(self._contrast_listener)
+            self._contrast_listener = None
+        if getattr(self, "_controls_provider", None) and Gdk.Display.get_default():
+            Gtk.StyleContext.remove_provider_for_display(Gdk.Display.get_default(), self._controls_provider)
+            self._controls_provider = None
         if self._dark_listener is not None:
             self.style_manager.disconnect(self._dark_listener)
             self._dark_listener = None
@@ -2249,6 +2306,10 @@ class MingSettings(Adw.ApplicationWindow):
                 result = {}
             success = rc == 0 and result.get("ok") is True and result.get("value") == value
             if success:
+                if self.native_shell and key in ("care.enabled","care.contrast"):
+                    self._sync_window_controls()
+                if self.native_shell and key in ("care.enabled","care.cursor_scale","appearance.cursor_theme","appearance.cursor_size"):
+                    self._sync_cursor()
                 if key == "appearance.glass":
                     (self.add_css_class if value == "solid" else self.remove_css_class)("ming-solid")
                 if success_text:
@@ -4539,6 +4600,22 @@ class MingSettings(Adw.ApplicationWindow):
             else "支持静态 PNG、JPG 和 JPEG 图片，应用后会读取确认。",
             choose_wallpaper))
 
+        if self.native_shell:
+            module = native_page_module("ming_cursor27")
+            theme,current = module.defaults(module.interface())
+            size_options = sorted(set(module.SIZES + (current,)))
+            size_labels = [str(size) for size in size_options]
+            cursors = Adw.PreferencesGroup(title="指针外观",description=
+                "保留鼠标速度和加速度。关怀模式会在基础大小上放大指针，部分应用重新打开后生效。")
+            cursor_theme = self.backend_combo_row("样式","箭头、文本和窗口调整指针",
+                "appearance.cursor_theme",["青玉","经典"],list(module.THEMES),
+                1 if theme=="Adwaita" else 0)
+            if theme not in module.THEMES:
+                cursor_theme.set_subtitle("已保留原有的其他主题。选择后应用新样式。")
+            cursors.add(cursor_theme)
+            cursors.add(self.backend_combo_row("基础大小","逻辑像素","appearance.cursor_size",
+                                                size_labels,size_options,size_options.index(current)))
+            box.append(cursors)
         pointer = Adw.PreferencesGroup(
             title="鼠标与触控板", description="直接读取并应用设备支持的 libinput 设置；虚拟机没有指针设备时会明确提示。")
         box.append(pointer)

@@ -26,6 +26,8 @@ install -Dm644 assets/ming-cursors27/window-controls.css "$DESTDIR/usr/local/lib
 3. 分别查看 jade、quiet、dark-large、contrast、dual 的 result.json、窗口截图及 WM 日志。测试从真实指针事件、窗口属性、几何位置和屏幕像素读回结果。覆盖长中文标题、取消关闭、最小化后激活、键盘缩放、拖动、左右平铺、菜单不打断平铺、GTK3 未保存提示取消、GTK4 自绘、Qt6 系统标题栏、两块逻辑屏幕跨屏拖动与最大化、光标热点和切回 Adwaita。缺少两个有效 RandR 监视器时 dual 写入 accepted=null，不能按通过计。
 4. 在已安装候选的隔离测试系统内，若存在 Ming Tea 的 Electron 运行时，额外检测系统框与自绘框。脚本不下载运行时，不关闭安全隔离。其余环境的 electron 字段明确标出未验证。Xvfb 的两个逻辑屏幕不能代替多块物理显示器。
 
+光标检查在 X11 上加载 24、48 和 96 三种尺寸。Xvfb 可能只返回 1×1 的动画包装层。watch 和 progress 通过 libXcursor 逐一载入各 12 帧，由独立 XCB 连接读回每帧几何、热点和像素摘要。每种图形的 12 帧必须互异。检查 `animation-frames.json` 分辨包装层与真实单帧，此用例无法证明显卡上的动画播放时序。
+
 ## 候选机另验
 
 在可丢弃的 2 GiB 和 4 GiB 虚拟机分别登录，检查默认外观、原光标切换、重登保留、放大光标、浅深壁纸和真实应用菜单。对照设置前后鼠标速度与加速保持原值。在可授权的双屏环境另测上下排列、拔除副屏后恢复、HiDPI 混合缩放、睡眠后恢复。截图只使用合成测试文档，保留每次实际运行的 commit、ISO 摘要、设置和失败日志。

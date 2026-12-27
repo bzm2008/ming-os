@@ -75,6 +75,19 @@ entry files 'Ming 文件' 'ming-files %u' Utility
 printf 'MimeType=inode/directory;\n' >> "$apps/ming-files.desktop"
 entry store 应用商店 ming-store System
 entry terminal 终端 ming-term System
+install -m755 assets/ming_cursor27.py "$lib/ming_cursor27.py"
+install -Dm755 assets/ming-cursors27/apply-session "$lib/ming-cursors27/apply-session"
+install -m644 assets/ming-cursors27/window-controls.css "$lib/ming-cursors27/"
+python3 -IB assets/ming-cursors27/build.py "$root/usr/share/icons"
+install -d "$root/etc/xdg/autostart"
+cat > "$root/etc/xdg/autostart/ming-cursor.desktop" <<'CURSOR'
+[Desktop Entry]
+Type=Application
+Name=Ming pointer appearance
+OnlyShowIn=Ming;
+NoDisplay=true
+Exec=/usr/local/lib/ming-os/ming_cursor27.py
+CURSOR
 install -Dm755 assets/ming-login-state27.py "$root/usr/libexec/ming-login-state"
 printf 'StartupWMClass=ming-terminal\n' >> "$apps/ming-terminal.desktop"
 desktop-file-validate "$apps"/*.desktop "$root/usr/share/xsessions/ming-session.desktop"

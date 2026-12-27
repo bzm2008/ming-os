@@ -354,7 +354,7 @@ try:
 
     def check_cursors():
         marks["xcursor"] = xcursor.exercise(output)
-        mark("30 cursor sizes/states loaded with verified XFIXES hot spots and Adwaita fallback")
+        mark("24 static cursors and 72 explicit animation frames, XFIXES hot spots and Adwaita fallback")
 
     run("controls", control_checks)
     if scene == "jade":
