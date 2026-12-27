@@ -12,8 +12,9 @@ import time
 SRC=Path(__file__).resolve().parents[3]
 PIN='a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17'
 SHA='596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2'
-STAGES=('launch','policy','mode','receipt','calamares','exit')
-TAGS=('fatal','qt','modules','dbus','display','partition','denied','illegal','config','warning','storage','oserror')
+STAGES=('launch','policy','mode','receipt','version','calamares','exit')
+TAGS=('fatal','qt','modules','dbus','display','partition','denied','illegal','config','warning','storage','oserror',
+      'kernel_signal','loader','libc','libqt','icudata','libstd','opengl','libcalamares','graphics','no_log')
 
 
 def require(ok):
@@ -46,6 +47,11 @@ printf 'MINGLAB_STAGE=launch/0;\n' >/dev/ttyS0
     block=r'''phase=calamares
 printf 'MINGLAB_STAGE=calamares/0;' >/dev/ttyS0
 set +e
+# A distinct comparison using only normal software UI settings on the lab
+# copy. The original ISO, kernel, authorization and CPU model stay fixed.
+export QT_QUICK_BACKEND=software QT_OPENGL=software LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=softpipe
+/usr/bin/calamares --version >/dev/null 2>&1
+printf 'MINGLAB_STAGE=version/%d;' "$?" >/dev/ttyS0
 /usr/bin/calamares > /run/ming-installer/calamares.log 2>&1
 status=$?
 phase=exit
@@ -65,6 +71,26 @@ if [[ -f $log && ! -L $log ]]; then
     tag storage 'filesystem|mount'
     tag oserror 'could not|not found|unable to|failed to'
 fi
+[[ -s $log ]] || printf 'MINGLAB_TAG=no_log;' >/dev/ttyS0
+# Collect only a fixed family name for our disposable installer. Do not
+# forward any raw journal line, processor state, address or application text.
+classify() {
+    case "$1" in
+        *ld-linux*|*ld-2.*) family=loader ;;
+        *libc.so*|*libc-2.*) family=libc ;;
+        *libQt*) family=libqt ;;
+        *libicu*) family=icudata ;;
+        *libstdc++*) family=libstd ;;
+        *libGL*|*libEGL*|*swrast*|*libgallium*) family=opengl ;;
+        *libcalamares*) family=libcalamares ;;
+        *libxcb*|*libX11*) family=graphics ;;
+        *) family=kernel_signal ;;
+    esac
+    printf 'MINGLAB_TAG=%s;' "$family" >/dev/ttyS0
+}
+while IFS= read -r row; do
+    case "$row" in *calamares*segfault*|*calamares*trap*) classify "$row" ;; esac
+done < <(journalctl -b -k -o cat --no-pager --quiet 2>/dev/null)
 exit "$status"'''
     return source.replace(command,block)
 
@@ -104,7 +130,7 @@ def observe(work,profile):
         derived=hashlib.file_digest(f,'sha256').hexdigest()
     require(derived!=SHA)
     record=dict(profile=profile,original=SHA,diagnostic_sha256=derived,acceptance=False,
-                selected_destination=False,network=False,installer_observed=False)
+                selected_destination=False,network=False,installer_observed=False,software_ui=True)
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as name:
         lab=Path(name)
         out=lab/'private'
