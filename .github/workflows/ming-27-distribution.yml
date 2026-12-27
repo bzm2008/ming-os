@@ -1,12 +1,38 @@
 name: Ming 27 source lab
 on:
   push:
-    branches: [codex/ming-os-27-dev]
-    paths: ['tools/iso27/package-check', 'tools/beta27/distribution.py', '.github/workflows/ming-27-distribution.yml', 'apps/ming-mirrors/mirrors.py']
+    branches: [codex/ming-os-27-dev, codex/ming-os-27-rc2]
+    paths: ['tools/iso27/package-check', 'tools/beta27/distribution.py', '.github/workflows/ming-27-distribution.yml', 'apps/ming-mirrors/mirrors.py', 'tools/qa/vendor27/request']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  vendor:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [wechat, qq, tencent-meeting]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the vendor DEB without installing it
+        shell: bash
+        run: |
+          set -eu
+          args=()
+          if grep -Fxq verify-pins tools/qa/vendor27/request; then args+=(--require-pins); fi
+          python3 -IB tools/qa/vendor27/probe.py --app "${{ matrix.app }}" "${args[@]}" --output "$RUNNER_TEMP/vendor.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-vendor-${{ matrix.app }}
+          path: ${{ runner.temp }}/vendor.json
+          if-no-files-found: error
+          retention-days: 7
   sources:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
