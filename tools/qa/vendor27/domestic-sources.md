@@ -31,3 +31,14 @@
 | [钉钉](https://www.dingtalk.com/) | 本次获取下载资料时 TLS 连接中断 | 保留已有入口，待官方页面可用时复核，不关闭证书检查 |
 
 候选升级为直装前，必须核对实际下载流程、明确安装授权、完整包内容、主程序与桌面文件归属，以及安装、启动、正常退出、重开、卸载和失败恢复。不得将第三方重新打包视作官方 DEB。
+
+## 公开分发前的品牌与许可核对
+
+本表记录当前集成方式与待核对事项。厂商官网可下载、项目验证过 SHA256、软件可运行，这些证据均不能单独证明获得了重分发、商标使用或联合推广许可。
+
+| 项目 | 当前边界与应保留的证据 |
+| --- | --- |
+| Chromium、Google Chrome 与 Electron | [浏览器对比](../browser27/README.md)单独使用 Debian Chromium。系统中还存在 [Electron 45.4.1](https://github.com/electron/electron/blob/v45.4.1/LICENSE) 内嵌的 Chromium。按[现有构建检查](../../iso27-apps/verify)保留实际运行时的 LICENSE、LICENSES.chromium.html 与适用的第三方通知，逐项核对版本及源码义务。[Chromium 许可证](https://chromium.googlesource.com/chromium/src/+/main/LICENSE)和[官方品牌构建说明](https://chromium.googlesource.com/chromium/src/+/main/docs/google_chrome_branded_builds.md)区分了开源代码与 Chrome 专有标识。商店里的 Chrome 仅保留厂商官网入口，产品界面不借用 Chrome 标志或宣称 Google 背书，参见 [Google 品牌规则](https://about.google/brand-resource-center/guidance/)。 |
+| 若蘅与 Firefox ESR | [若蘅集成说明](../../../apps/ming-browser/README.md)使用 Debian Firefox ESR、系统扩展和企业策略。公开发布前，对照实际包、搜索及主页设置、预装扩展和用户可见品牌，保存适用条款或授权依据。[Mozilla 分发政策](https://www.mozilla.org/en-US/foundation/trademarks/distribution-policy/)明确列举扩展和默认设置，[Debian 与 Mozilla 的历史说明](https://bugs.debian.org/cgi-bin/bugreport.cgi?bug=815006)对特定类别的 Debian 衍生版补丁另有说明。当前组合能否适用仍待核实。不能把 [MPL 2.0](https://www.mozilla.org/en-US/MPL/2.0/) 或 Debian 包的可安装性当成这一组合已取得[商标许可](https://www.mozilla.org/en-US/foundation/trademarks/policy/)的证据。 |
+| Ming Store 与兼容助手 | 首次安装前显示实际厂商和核验方式，首次使用协议交由用户本人处理。第三方名称仅用于准确识别产品和描述兼容范围。未安装时使用通用功能图形，安装后从真实系统桌面入口读取应用图标。上线宣传及截图另核实许可，避免宣称品牌授权、认证或合作。参见 [Microsoft 商标要求](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks)与 [Debian 商标政策](https://www.debian.org/trademark)。 |
+| 听岚与 Papyrus | 听岚的上游版权、修改日期、对应源码与运行时义务见[随附声明](../../../apps/ming-music/ming/NOTICE)，工作名仍需商标核对。办公引擎、插件和文档格式的许可与品牌边界沿用[办公验收说明](../papyrus27/README.md)，分别核对实际随镜像分发的版本。 |

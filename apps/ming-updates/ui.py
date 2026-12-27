@@ -41,7 +41,7 @@ window.inbox.dark, .inbox.dark headerbar {background:#172421; color:#eff8f4;}
 .inbox.dark .card row:hover {background:#334b42;}
 """
 ICONS = {
-    'ming-recorder': 'media-record-symbolic', 'ming-papyrus-workbench': 'x-office-document-symbolic',
+    'ming-music': 'audio-x-generic-symbolic', 'ming-recorder': 'media-record-symbolic', 'ming-papyrus-workbench': 'x-office-document-symbolic',
     'ming-calculator': 'accessories-calculator-symbolic', 'ming-search': 'system-search-symbolic',
     'firefox-esr': 'web-browser-symbolic', 'mpv': 'video-x-generic-symbolic', 'eog': 'image-x-generic-symbolic',
 }

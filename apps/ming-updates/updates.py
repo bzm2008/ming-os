@@ -18,6 +18,7 @@ import tempfile
 import time
 
 APP_LABELS = {
+    'ming-music': '听岚音乐',
     'ming-papyrus-workbench': 'Papyrus 文档工作台', 'ming-recorder': '铭录',
     'ming-calculator': '铭算', 'ming-checksum': '文件校验', 'ming-search': 'Ming 智能搜索',
     'ming-care': '铭卫', 'ming-tools': 'Ming 工具', 'ming-share': '铭传',
@@ -140,7 +141,7 @@ def available_apps():
 
 
 def busy(name, uid=None, proc=Path('/proc')):
-    markers = {'ming-papyrus-workbench': ('ming-papyrus', 'papyrus-workbench'),
+    markers = {'ming-music': ('/usr/share/ming-music',), 'ming-papyrus-workbench': ('ming-papyrus', 'papyrus-workbench'),
                'ming-recorder': ('ming-recorder/',), 'ming-calculator': ('ming-calculator/',),
                'ming-checksum': ('ming-checksum/',), 'ming-search': ('ming-search/',),
                'ming-care': ('ming-care/', '/ming-monitor'),
@@ -157,6 +158,9 @@ def busy(name, uid=None, proc=Path('/proc')):
             # Interpret only the executable / script, never log or retain arguments.
             args = (task/'cmdline').read_bytes()[:2048].decode(errors='replace').split('\0')
             location = args[0]
+            if name == "ming-music" and (location == "/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron"
+                                         and "/usr/share/ming-music" in args[1:3]):
+                return True
             if 'python' in Path(location).name:
                 location = next((arg for arg in args[1:] if arg and not arg.startswith('-')), '')
             if Path(location).name == name or any(item in location for item in markers.get(name, ())):

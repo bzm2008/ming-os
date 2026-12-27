@@ -72,7 +72,7 @@ def digest(path):
 
 def checked(*args):
     return subprocess.check_output(args, timeout=6, stdin=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, text=True).strip()
+                                   stderr=subprocess.DEVNULL, universal_newlines=True).strip()
 
 
 def wait(predicate, seconds=40):

@@ -471,7 +471,7 @@ class AppImageInstaller:
                 if self.desktop_dir.exists():
                     self._directory(self.desktop_dir)
                     for desktop in self.desktop_dir.glob("ming-appimage-*.desktop"):
-                        app_id = desktop.stem.removeprefix("ming-appimage-")
+                        app_id = desktop.stem[len("ming-appimage-"):]
                         if ID_RE.fullmatch(app_id) and len(app_id) == 12:
                             ids.add(app_id)
                 apps = []

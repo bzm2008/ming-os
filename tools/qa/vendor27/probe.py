@@ -52,7 +52,7 @@ def fetch(app, url, dest):
         size = int(source.headers.get("Content-Length", 0))
         if not (0 < size <= LIMIT):
             raise ValueError("unbounded_download")
-        while chunk := source.read(256 * 1024):
+        for chunk in iter(lambda: source.read(256 * 1024), b""):
             if out.tell() + len(chunk) > size or time.monotonic() > start + 300:
                 raise ValueError("transfer_limit")
             if out.tell() == 0 and not chunk.startswith(b"!<arch>\n"):

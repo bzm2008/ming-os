@@ -223,7 +223,7 @@ def exercise(vm,secret):
         row.update(profile=vm.compat_check, firmware=vm.firmware, memory_mib=vm.memory,
                    source_commit=build['source_commit'], build_id=build['build_id'],
                    iso_sha256=build['iso_sha256'], qemu_version=subprocess.check_output(
-                       ['qemu-system-x86_64','--version'],text=True,timeout=10).splitlines()[0],
+                       ['qemu-system-x86_64','--version'],universal_newlines=True,timeout=10).splitlines()[0],
                    executor='kvm-cpuid-mask' if kvm_enabled else 'tcg-isa-emulation',
                    runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
                    amd_graphics_hardware_tested=False, desktop_apps_observed=[

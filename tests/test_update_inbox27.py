@@ -29,7 +29,8 @@ class Inbox(unittest.TestCase):
         self.assertEqual(local - {'ming-updates'}, supported)
         self.assertNotIn('ming-tea', supported)
         self.assertNotIn('ming-updates', supported)
-        self.assertEqual(len(supported), 11)
+        self.assertIn('ming-music', supported)
+        self.assertEqual(len(supported), 12)
         for app in packages:
             if app['package_name'] == 'ming-updates':
                 self.assertTrue(app['protected'])

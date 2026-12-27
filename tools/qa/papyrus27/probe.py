@@ -48,14 +48,14 @@ def wait_for(fn, seconds=35):
             return value
         time.sleep(.12)
     diagnostic = subprocess.run(["xwininfo", "-root", "-tree"], stdout=subprocess.PIPE,
-                                timeout=4, text=True, errors="replace")
+                                timeout=4, universal_newlines=True, errors="replace")
     print("Visible test windows on the private X server:", diagnostic.stdout[:3500], flush=True)
     raise RuntimeError("timeout: " + fn.__name__)
 
 
 def window(pattern):
     result = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", pattern],
-                            timeout=4, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                            timeout=4, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True)
     return result.stdout.splitlines()[-1] if result.stdout.strip() else None
 
 
@@ -251,7 +251,7 @@ def fill_form(copy):
     from PIL import Image
     from pypdf import PdfReader
     wid = window("Review27")
-    assert wid and subprocess.check_output(["xdotool", "getactivewindow"], text=True).strip() == wid
+    assert wid and subprocess.check_output(["xdotool", "getactivewindow"], universal_newlines=True).strip() == wid
     with Image.open(OUT / "okular.png") as bitmap:
         frame = bitmap.convert("RGB")
     assert frame.size == (910, 512)
@@ -259,7 +259,7 @@ def fill_form(copy):
     assert min(frame.getpixel((799, 92))) >= 240, "Show Forms not visible"
 
     def control(*args):
-        assert subprocess.check_output(["xdotool", "getactivewindow"], text=True).strip() == wid
+        assert subprocess.check_output(["xdotool", "getactivewindow"], universal_newlines=True).strip() == wid
         subprocess.run(["xdotool", *args], check=True, timeout=4)
         time.sleep(.4)
 
