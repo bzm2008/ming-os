@@ -690,6 +690,9 @@ def exercise(vm,iso,cycles):
             vm.key('spc')
     time.sleep(4)
     vm.capture('after-mode')
+    if getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver'):
+        from live_startup_observer import observe
+        observe(vm)
     disk=vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|抹除磁盘',30)
     if not re.search(r'48[.,]00|/dev/vda',disk) or vm.size!=(1280,800):
         raise RuntimeError('no verified blank 48 GiB device in Calamares')
