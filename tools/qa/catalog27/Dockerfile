@@ -6,7 +6,10 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources \
  && apt-get update -q \
  && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
     ca-certificates dbus-x11 xvfb xauth openbox wmctrl xdotool x11-utils \
-    procps python3 python3-pil ffmpeg tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
+    procps python3 python3-pil python3-xlib scrot ffmpeg \
+    libgl1-mesa-dri mesa-utils libxcb-randr0 libxcb-composite0 libxcb-damage0 \
+    libxcb-render0 adwaita-icon-theme shared-mime-info desktop-file-utils \
+    xdg-utils xdg-user-dirs at-spi2-core libnotify-bin tesseract-ocr tesseract-ocr-eng fonts-dejavu-core \
  && useradd --create-home --uid 10001 --shell /bin/sh catalogfixture
 COPY guest.sh session.py /opt/catalog/
 RUN chmod 755 /opt/catalog/guest.sh
