@@ -14,20 +14,32 @@ from PIL import Image
 
 
 def authenticate(vm, secret):
+    from performance_beta2 import frame
+    from update_gui import auth_bar, color
+    from PIL import ImageChops
     # Verify the prompt belongs to the expected disposable user and helper.
     text = vm.wait('online-auth',r'需要授权|认证以|需要认证|认证身份|认证您|密码[：:]|[Aa]uthentication|[Pp]assword',50,1)
     assert vm.size==(1280,800) and 'mingtester' in text.lower()
     with Image.open(vm.out/'online-auth.png') as im:
-        x=[x for x in range(498,782) if im.getpixel((x,232))[:3] == (46,52,64)]
-        assert x and 232 <= max(x)-min(x) <= 260 and abs((max(x)+min(x))//2-640)<4
+        bar=auth_bar(im,narrow=True)
+        assert bar and 233 <= bar[2]-bar[0] <= 261
+        challenge=im.crop((512,275,768,349)).convert("RGB")
         fragment=vm.work/'prompt.png'
         im.crop((512,275,768,349)).resize((768,222)).save(fragment)
         caption=subprocess.check_output(['tesseract',str(fragment),'stdout','-l','chi_sim+eng','--psm','6'],
                                         universal_newlines=True,stderr=subprocess.DEVNULL,timeout=12)
         assert re.search('管理员授权|更改系统软件',re.sub(r'\s+','',caption+text))
         assert 'filezilla' in text.lower() and 'mingtester' in text.lower()
-        confirm=(min(x)+max(x))//2+75
+        confirm=(bar[0]+bar[2]-1)//2+75
     vm.click(644,365)
+    vm.call('input-send-event',events=[
+        {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
+    time.sleep(.5)
+    active=frame(vm)
+    if (auth_bar(active,focused=True,narrow=True)!=bar
+            or ImageChops.difference(challenge,active.crop((512,275,768,349))).getbbox()
+            or color(active,(bar[0]+80,357,bar[2]-31,386),(255,255,255))[1] < (bar[2]-bar[0]-111)*29-50):
+        raise RuntimeError('Store authorization was not active, unchanged and empty')
     for ch in secret:
         vm.key(ch)
     vm.click(confirm,441)

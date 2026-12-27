@@ -83,10 +83,17 @@ def install(vm, secret):
     # Only the random guest account. Do not export any input frames.
     if vm.size != (1280,800):
         raise RuntimeError('unexpected guest dimensions')
-    vm.click(644,365)  # password field on the verified lxpolkit dialog
+    from download_gui import confirm_local_prompt
+    from performance_beta2 import frame
+    from update_gui import auth_bar
+    bar = auth_bar(frame(vm))
+    if not bar or not 695 < bar[2]-bar[0] < 860:
+        raise RuntimeError('unexpected local authorization geometry')
+    vm.click(644,365)
+    confirm_local_prompt(vm,bar)
     for ch in secret:
         vm.key(ch)
-    vm.click(968,441)
+    vm.click(bar[2]-51,441)
     for _ in range(12):
         time.sleep(3)
         frame = vm.work/'auth-result.ppm'
