@@ -45,6 +45,7 @@ window.papyrus, .pap-paper { background-color:#fff; color:#193633; font-size:14p
 .pap-list row { border-bottom:1px solid #edf3f1; padding:1px 6px; }
 .pap-list row:hover { background-color:#f5fbf8; }
 .pap-list row:selected { background-color:#dbf2ea; }
+.pap-list row:selected label { color:#124c40; }
 .pap-list-title { color:#1a3932; font-weight:600; }
 .pap-divider { background-color:#dfeae6; min-height:1px; }
 .pap-input, entry.pap-input { background-image:none; background-color:#f1f6f4; color:#163c32;

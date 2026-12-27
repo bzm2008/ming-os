@@ -273,3 +273,26 @@ def test_local_selection_failure_does_not_change_provider():
         files.request_selection("解释公式", "=A1+A2", approved=True, target="本机模型", revision=None, broker=broker)
     broker.request.assert_not_called()
     broker.account_state.assert_not_called()
+
+
+def test_pdf_expected_page_count_does_not_mask_version_guard(tmp_path, monkeypatch):
+    source = sample(tmp_path / "source.pdf")
+    calls = []
+    expected = files.version(source)
+
+    def simulate_native_page_copy(args):
+        calls.append(args)
+        assert args[1:3] == ["--empty", "--pages"] and args[4] == "1-1"
+        # One-page fixture: fake just the command, verify real input/output, limits and version check.
+        Path(args[-1]).write_bytes(Path(args[3]).read_bytes())
+
+    monkeypatch.setattr(files, "_tool", lambda name: name)
+    monkeypatch.setattr(files, "_run", simulate_native_page_copy)
+    output = files.pdf_task(source, tmp_path / "only.pdf", pages="1", expected=expected)
+    assert output.read_bytes() == source.read_bytes()
+    with source.open("ab") as stream:
+        stream.write(b"\n% newer revision\n")
+    with pytest.raises(WorkbenchError, match="改变"):
+        files.pdf_task(source, tmp_path / "stale-output.pdf", pages="1", expected=expected)
+    assert not (tmp_path / "stale-output.pdf").exists()
+    assert len(calls) == 2

@@ -425,20 +425,20 @@ def pdf_task(src, dest, *, pages="", append=None, ocr=False, expected=None):
             if not result.read_bytes().strip():
                 raise WorkbenchError("未识别到文字，请检查扫描质量。")
         else:
-            expected = hi - lo + 1
+            output_pages = hi - lo + 1
             inputs = [str(first), f"{lo}-{hi}"]
             if append:
                 _copy(Path(append), second)
                 extra = inspect(second)
-                expected += extra["pages"]
+                output_pages += extra["pages"]
                 inputs.extend([str(second), "1-z"])
             if info["form"] or (append and extra["form"]):
                 raise WorkbenchError("表单字段在拆合时可能丢失，已停止。可在 Okular 中填写另存。")
-            if expected > MAX_PAGES:
+            if output_pages > MAX_PAGES:
                 raise WorkbenchError("合并后超过 600 页。")
             result = directory / "result.pdf"
             _run([_tool("qpdf"), "--empty", "--pages", *inputs, "--", str(result)])
-            if inspect(result)["pages"] != expected:
+            if inspect(result)["pages"] != output_pages:
                 raise WorkbenchError("输出页数不符，未另存。")
         result.chmod(0o600)
         if expected is not None and expected != version(src):

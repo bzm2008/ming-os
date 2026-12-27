@@ -87,7 +87,7 @@ class FileDesk(Gtk.Window):
         box.pack_start(style(label("最近副本"), "pap-section"), False, False, 0)
         scroll = Gtk.ScrolledWindow(min_content_height=108)
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.listing = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+        self.listing = style(Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE), "pap-list")
         self.listing.connect("row-activated", lambda _, row: self.edit(row.doc))
         self.listing.connect("row-selected", self.selected)
         scroll.add(self.listing)

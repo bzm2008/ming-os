@@ -246,6 +246,54 @@ def office_case():
         engine.close()
 
 
+def fill_form(copy):
+    """Only on this isolated synthetic viewer. Confirm the fixture geometry before sending input."""
+    from PIL import Image
+    from pypdf import PdfReader
+    wid = window("Review27")
+    assert wid and subprocess.check_output(["xdotool", "getactivewindow"], text=True).strip() == wid
+    with Image.open(OUT / "okular.png") as bitmap:
+        frame = bitmap.convert("RGB")
+    assert frame.size == (910, 512)
+    assert frame.getpixel((375, 460)) == (204, 215, 255), "unexpected form location"
+    assert min(frame.getpixel((799, 92))) >= 240, "Show Forms not visible"
+
+    def control(*args):
+        assert subprocess.check_output(["xdotool", "getactivewindow"], text=True).strip() == wid
+        subprocess.run(["xdotool", *args], check=True, timeout=4)
+        time.sleep(.4)
+
+    control("mousemove", "--window", wid, "828", "98", "click", "1")
+    shot("Review27", "form-controls")
+    with Image.open(OUT / "form-controls.png") as bitmap:
+        enabled = bitmap.convert("RGB")
+    # Showing forms may dismiss the notification bar. Locate the upper and
+    # lower edges at their rendered position before clicking inside the field.
+    rows = [y for y in range(330, 500)
+            if sum(min(enabled.getpixel((x, y))) < 240 for x in range(280, 463, 8)) >= 20]
+    assert rows and 25 < max(rows) - min(rows) < 60, "form field moved or unavailable"
+    midpoint = str((min(rows) + max(rows)) // 2)
+    control("mousemove", "--window", wid, "365", midpoint, "click", "1")
+    control("key", "--clearmodifiers", "ctrl+a")
+    control("type", "--delay", "50", "Suzhou")
+    control("key", "Tab")
+    control("key", "--clearmodifiers", "ctrl+s")
+    shot("Review27", "form-edited")
+
+    def field_saved():
+        try:
+            with copy.file.open("rb") as stream:
+                return PdfReader(stream).get_fields()["city"]["/V"] == "Suzhou"
+        except Exception:
+            return False
+
+    wait_for(field_saved, 5)
+    REPORT["cases"]["okular_form"] = ["Show Forms", "replace Hangzhou with Suzhou", "Ctrl+S", "reopen field value"]
+    REPORT["not_tested"].remove("interactive Okular editing")
+    REPORT["not_tested"].append("interactive highlight creation")
+    checkpoint()
+
+
 def pdf_case():
     from pypdf import PdfReader
     plain, form = pdf(ROOT)
@@ -268,6 +316,12 @@ def pdf_case():
         wait_for(lambda: window("Review27"))
         engine.ready()
         shot("Review27", "okular")
+        try:
+            fill_form(copy)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            REPORT["cases"]["okular_form"] = {"confirmed": False}
     finally:
         engine.close()
     try:
@@ -282,6 +336,7 @@ def pdf_case():
     assert "MING" in text.read_text().upper()
     assert files.inspect(merged)["pages"] == 3 and sha(form) == digest
     assert "Review page 2" in PdfReader(merged).pages[2].extract_text()
+    assert sha(form) == digest
     REPORT["cases"]["pdf"] = ["Okular window", "read highlight and form", "write and reopen incremental note", "protected form split",
                               "page extraction", "append and verify page order", "offline OCR English token"]
     checkpoint()
@@ -329,6 +384,8 @@ if __name__ == "__main__":
         peak = Path("/sys/fs/cgroup/memory.peak")
         if peak.is_file() and REPORT["docker"]:
             REPORT["container_peak_bytes"] = peak.read_text().strip()
+        if REPORT["cases"].get("okular_form") == {"confirmed": False}:
+            failed.append("okular_form")
         REPORT["failed"] = failed
         REPORT["passed"] = not failed
         checkpoint()
