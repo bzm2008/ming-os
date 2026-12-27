@@ -24,7 +24,6 @@ STAGE = COMMON + r"""
 [[ ! -e /home/.ming-ota/ab-transaction.json ]]
 mv pending started
 finish() {
-    if (( $? == 0 )); then echo PREVIOUS_STAGED >/dev/ttyS0; fi
     sync
     systemctl poweroff --no-block
 }
@@ -34,10 +33,33 @@ trap finish EXIT
 cmp sample /home/mingtester/previous.txt
 echo PREVIOUS_STAGING >/dev/ttyS0
 export MING_OTA_AB_TRUSTED_STAGING_ROOT=/home/.ming-ota/verified-media
-/usr/local/sbin/ming-ota-ab-stage --iso "$MING_OTA_AB_TRUSTED_STAGING_ROOT/next.iso" \
-    --version '@NEW_VERSION@' --build-id '@TARGET@' --checksum '@SHA256@'
-jq -e '.status=="pending" and .previous_slot=="A" and .target_slot=="B"' \
-    /home/.ming-ota/ab-transaction.json >/dev/null
+export LC_ALL=C.UTF-8
+if /usr/local/sbin/ming-ota-ab-stage --iso "$MING_OTA_AB_TRUSTED_STAGING_ROOT/next.iso" \
+        --version '@NEW_VERSION@' --build-id '@TARGET@' --checksum '@SHA256@' 2>stage-error; then
+    if [[ -e expect-refusal ]]; then
+        echo PREVIOUS_UNEXPECTED_ACCEPTANCE >/dev/ttyS0
+        exit 1
+    fi
+    jq -e '.status=="pending" and .previous_slot=="A" and .target_slot=="B"' \
+        /home/.ming-ota/ab-transaction.json >/dev/null
+    echo PREVIOUS_STAGED >/dev/ttyS0
+else
+    rc=$?
+    reason=OTHER
+    if grep -Fxq '应用数据格式或读写版本不兼容，已停止升级并保留原有资料。' stage-error; then
+        reason=STATE
+    elif grep -Fxq '请先在原系统设置本机密码并关闭免密或自动登录。' stage-error; then
+        reason=LOGIN
+    elif grep -Fxq '无法安全保留原有用户组或文件访问权限，已停止升级。' stage-error; then
+        reason=GROUP
+    fi
+    echo PREVIOUS_STAGE_FAILURE_$reason >/dev/ttyS0
+    [[ $(cat /etc/ming-version) == 27.0.0-beta.3 && '@NEW_VERSION@' == 27.0.0-rc.1 ]]
+    [[ -f expect-refusal && $rc == 2 && $reason == STATE ]]
+    grep -Fxq 'ming-ota-ab-stage: 无法确认账户和个人资料可安全升级及回滚，原系统未更改' stage-error
+    [[ ! -e /home/.ming-ota/ab-transaction.json ]]
+    echo PREVIOUS_PREFLIGHT_REFUSED >/dev/ttyS0
+fi
 """
 
 # Select the phase from the actual transaction *before* allowing login. Never

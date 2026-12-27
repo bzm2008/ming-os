@@ -1,5 +1,7 @@
 """Host checks for the offline, disposable A/B continuity rehearsal."""
+import hashlib
 import json
+import re
 from pathlib import Path
 import stat
 
@@ -11,7 +13,59 @@ BASELINES = {
               "48e140e77444ecc43c2b6cdeab9bff9cb017c3cd7aed6c51d2e30be557cdc913"),
     "beta2": ("27.0.0-beta.2", "52026451619 12e35b9c888fc156fdadee61848f85d665b7aa7b "
               "81764c8d0c833094b3a9463ceaaf766c14fa3e61ba07854685420859b76355b8"),
+    "beta3": ("27.0.0-beta.3", "52089195496 986965b22738498f8c5b7f82781796ea990840be "
+              "283bbfb1f314f405cc94dc038ebec25e3191d61cecde095e1ad1806a2368b03e"),
 }
+FAULT_FILES = {"notes": fixture.DATABASE, "settings": fixture.SETTINGS}
+
+
+def baselines(version):
+    if version == "27.0.0-beta.3":
+        return ["beta1", "beta2"]
+    if version == "27.0.0-rc.1":
+        return ["beta1", "beta2", "beta3"]
+    raise ValueError("unsupported destination for previous-image rehearsal")
+
+
+def incompatible_fixture(kind, raw):
+    """Produce one explicit unsupported version without corrupting the file."""
+    if kind == "notes":
+        # SQLite stores PRAGMA user_version as one big-endian integer at offset 60.
+        assert raw.startswith(b"SQLite format 3\0") and raw[60:64] == bytes(4)
+        return raw[:60] + (2).to_bytes(4, "big") + raw[64:]
+    assert kind == "settings"
+    settings = json.loads(raw)
+    assert settings.get("schema_version", 1) == 1
+    settings["schema_version"] = 2
+    return (json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def first_run_proof(g, old):
+    """Bind the Beta 3 installer and its persisted skip to the same synthetic owner."""
+    receipt_path = "/.ming-first-run/installation.json"
+    answer_path = "/.ming-first-run/answer"
+    receipt = json.loads(g.read_file(receipt_path))
+    answer = g.read_file(answer_path)
+    owner = g.lstatns("/mingtester")
+    assert receipt["schema"] == 1 and receipt["build_id"] == old["build_id"]
+    assert re.fullmatch("[a-f0-9]{32}", receipt["id"])
+    assert receipt["uid"] == owner["st_uid"] and receipt["gid"] == owner["st_gid"]
+    assert receipt["profile_inode"] == owner["st_ino"]
+    assert answer == ("S " + receipt["id"] + "\n").encode("ascii")
+    for path, uid, mode in ((receipt_path, 0, 0o644), (answer_path, owner["st_uid"], 0o600)):
+        info = g.lstatns(path)
+        assert stat.S_ISREG(info["st_mode"]) and stat.S_IMODE(info["st_mode"]) == mode
+        assert info["st_nlink"] == 1 and info["st_uid"] == uid and g.realpath(path) == path
+    # The random enrollment token is private, even for an ephemeral test install.
+    return hashlib.sha256(g.read_file(receipt_path) + answer).digest()
+
+
+def stage_events(serial):
+    """Only literal QA labels. No raw stderr, guest IDs, paths, or credentials."""
+    labels = re.findall(rb"\bPREVIOUS_(STAGING|STAGED|STAGE_FAILURE_(?:STATE|LOGIN|GROUP|OTHER)"
+                        rb"|PREFLIGHT_REFUSED|UNEXPECTED_ACCEPTANCE|WATCH_READY|WATCH_END"
+                        rb"|OOBE_OPEN|INCOMPATIBLE_BEFORE_LOGIN)\b", serial)
+    return [label.decode("ascii") for label in labels[:20]]
 
 
 def verify_home(g, edited):

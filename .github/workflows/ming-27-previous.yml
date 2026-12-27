@@ -13,14 +13,34 @@ permissions:
   contents: read
   actions: read
 jobs:
+  targets:
+    if: github.ref == 'refs/heads/codex/ming-os-27-dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      baselines: ${{ steps.matrix.outputs.baselines }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: matrix
+        run: |
+          PYTHONPATH=tools/vm27 python3 -B - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+          from continuity_checks import baselines
+          version = Path("tools/iso27/version").read_text().strip()
+          print("baselines=" + json.dumps(baselines(version)))
+          PY
   previous:
+    needs: targets
     if: github.ref == 'refs/heads/codex/ming-os-27-dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        baseline: [beta1, beta2]
+        baseline: ${{ fromJSON(needs.targets.outputs.baselines) }}
     env:
       BASELINE: ${{ matrix.baseline }}
       REQUESTED_CANDIDATE: ${{ inputs.candidate }}

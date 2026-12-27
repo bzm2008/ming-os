@@ -221,3 +221,199 @@ def test_transaction_and_grub_are_both_required(qa, monkeypatch, phase, state, s
     tx["status"] = "pending" if state != "pending" else "confirmed"
     with pytest.raises(AssertionError):
         transition.read_state(StoppedDisk(), parts, new, phase, incompatible=incompatible)
+
+
+def test_beta3_is_an_immutable_source_only_for_rc(qa):
+    _, checks = qa
+    assert checks.baselines("27.0.0-beta.3") == ["beta1", "beta2"]
+    assert checks.baselines("27.0.0-rc.1") == ["beta1", "beta2", "beta3"]
+    assert checks.BASELINES["beta3"] == (
+        "27.0.0-beta.3", "52089195496 986965b22738498f8c5b7f82781796ea990840be "
+        "283bbfb1f314f405cc94dc038ebec25e3191d61cecde095e1ad1806a2368b03e")
+    with pytest.raises(ValueError):
+        checks.baselines("27.0.0")
+
+
+@pytest.mark.parametrize("kind", ("notes", "settings"))
+def test_preflight_fixture_is_valid_data_with_unsupported_schema(qa, profile, kind):
+    import runpy
+    import sqlite3
+
+    guest, checks = qa
+    validator = runpy.run_path(str(ROOT / "assets/ming-state-compat.py"))
+    path = profile.home / checks.FAULT_FILES[kind]
+    saved = path.read_bytes()
+    changed = checks.incompatible_fixture(kind, saved)
+    assert saved != changed and saved == path.read_bytes()
+    if kind == "notes":
+        if not hasattr(sqlite3.Connection, "deserialize"):
+            pytest.skip("the deployed Debian Python SQLite reader supports deserialize")
+        validator["validate_journal"](saved)
+        db = sqlite3.connect(":memory:")
+        try:
+            db.deserialize(changed)
+            assert db.execute("PRAGMA user_version").fetchone()[0] == 2
+            assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+            assert db.execute("SELECT body FROM entries").fetchall() == [(guest.NOTES[0],)]
+        finally:
+            db.close()
+        with pytest.raises(ValueError, match="unsupported shared state"):
+            validator["validate_journal"](changed)
+    else:
+        validator["validate_settings"](json.loads(saved))
+        assert json.loads(changed) == dict(json.loads(saved), schema_version=2)
+        with pytest.raises(ValueError, match="unsupported shared state"):
+            validator["validate_settings"](json.loads(changed))
+
+
+def test_failure_report_has_no_raw_guest_data(qa):
+    _, checks = qa
+    data = b"not for export PREVIOUS_STAGING\nPREVIOUS_STAGED_BAD\nPREVIOUS_STAGE_FAILURE_LOGIN\n"
+    data += b"PREVIOUS_STAGE_FAILURE_STATEFUL\nPREVIOUS_APP_CHECK_mingtester\nPREVIOUS_WATCH_END"
+    assert checks.stage_events(data) == ["STAGING", "STAGE_FAILURE_LOGIN", "WATCH_END"]
+
+
+@pytest.mark.parametrize("rc,reason,expected", [
+    (2, "state", True), (1, "state", False), (2, "group", False),
+    (2, "other", False), (2, "partial", False), (0, "state", False),
+])
+def test_only_exact_stage_rejection_can_pass(qa, tmp_path, rc, reason, expected):
+    import previous_guest
+
+    _, checks = qa
+    # Exercise the real QA classification in a private directory. There is
+    # no VM, mounted system, GRUB command, privileged service or reboot.
+    start = "if /usr/local/sbin/ming-ota-ab-stage"
+    code = previous_guest.STAGE[previous_guest.STAGE.index(start):]
+    code = code.replace(start, "if fake_stage").replace(">/dev/ttyS0", "")
+    code = code.replace("$(cat /etc/ming-version)", "27.0.0-beta.3").replace("@NEW_VERSION@", "27.0.0-rc.1")
+    code = code.replace("/home/.ming-ota/ab-transaction.json", "./transaction")
+    (tmp_path / "expect-refusal").touch()
+    messages = {
+        "state": "应用数据格式或读写版本不兼容，已停止升级并保留原有资料。",
+        "partial": "应用数据格式或读写版本不兼容，已停止升级并保留原有资料。",
+        "group": "无法安全保留原有用户组或文件访问权限，已停止升级。",
+        "other": "a generic error",
+    }
+    output = messages[reason] + "\n"
+    if reason != "partial":
+        output += "ming-ota-ab-stage: 无法确认账户和个人资料可安全升级及回滚，原系统未更改\n"
+    script = 'set -euo pipefail\nMING_OTA_AB_TRUSTED_STAGING_ROOT=.\nfake_stage() { cat ./fixture >&2; return %d; }\n' % rc
+    (tmp_path / "fixture").write_text(output)
+    result = subprocess.run(["bash", "-c", script + code], cwd=tmp_path,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
+    assert (result.returncode == 0) is expected
+    expected_event = {"state": "STATE", "partial": "STATE", "group": "GROUP", "other": "OTHER"}[reason]
+    events = ["UNEXPECTED_ACCEPTANCE" if rc == 0 else "STAGE_FAILURE_" + expected_event]
+    if expected:
+        events.append("PREFLIGHT_REFUSED")
+    assert checks.stage_events(result.stdout) == events
+    assert not any(m.encode() in result.stdout for m in messages.values())
+
+
+def test_skip_answer_must_remain_bound_to_original_owner(qa):
+    _, checks = qa
+    token = "a" * 32
+    receipt = dict(schema=1, build_id="installed-beta3", profile_inode=99, id=token, uid=1000, gid=1000)
+
+    class Enrollment:
+        answer = ("S " + token + "\n").encode("ascii")
+
+        def read_file(self, path):
+            return self.answer if path.endswith("/answer") else json.dumps(receipt).encode()
+
+        def realpath(self, path):
+            return path
+
+        def lstatns(self, path):
+            system = path.endswith(".json")
+            return dict(st_uid=0 if system else 1000, st_gid=1000, st_ino=99,
+                        st_nlink=1, st_mode=0o100644 if system else 0o100600)
+
+    disk = Enrollment()
+    old = {"build_id": receipt["build_id"]}
+    assert len(checks.first_run_proof(disk, old)) == 32
+    for answer in ("P " + token + "\n", "S " + "b"*32 + "\n", ""):
+        disk.answer = answer.encode()
+        with pytest.raises(AssertionError):
+            checks.first_run_proof(disk, old)
+    disk.answer = Enrollment.answer
+    receipt["uid"] += 1
+    with pytest.raises(AssertionError):
+        checks.first_run_proof(disk, old)
+
+
+def test_refusal_readback_checks_every_inactive_block_and_boot_record(qa, profile):
+    pytest.importorskip("PIL")
+    import previous_transition as transition
+
+    class Standby:
+        sentinel = b"standby-notes"
+        raw = b"unmounted standby filesystem"
+        mount = None
+        tx = False
+
+        def __init__(self):
+            self.boot = {path: path.encode() for path in
+                         ("/grub/grubenv", "/grub/grub.cfg", "/ming-slots/B/vmlinuz", "/ming-slots/B/initrd.img")}
+
+        def mount_ro(self, device, root):
+            assert root == "/" and self.mount is None and device in ("B", "boot", "home")
+            self.mount = device
+
+        def umount_all(self):
+            self.mount = None
+
+        def checksum_device(self, algorithm, device):
+            assert self.mount is None and device == "B" and algorithm == "sha256"
+            return hashlib.sha256(self.raw).hexdigest()
+
+        def checksum(self, algorithm, path):
+            if self.mount == "boot":
+                return hashlib.new(algorithm, self.boot[path]).hexdigest()
+            assert self.mount == "home"
+            return profile.checksum(algorithm, path)
+
+        def exists(self, path):
+            assert self.mount == "home" and path == transition.TRANSACTION
+            return self.tx
+
+        def is_symlink(self, path):
+            return False
+
+        def ls(self, path):
+            if self.mount == "B":
+                assert path == "/"
+                return ["lost+found", transition.SENTINEL[1:]]
+            return profile.ls(path)
+
+        def read_file(self, path):
+            if self.mount == "B":
+                assert path == transition.SENTINEL
+                return self.sentinel
+            return profile.read_file(path)
+
+        def __getattr__(self, name):
+            assert self.mount == "home" and name in ("realpath", "lstatns")
+            return getattr(profile, name)
+
+    def snapshot(disk):
+        return transition.refusal_state(disk, {name: name for name in ("B", "boot", "home")}, "notes")
+
+    disk = Standby()
+    before = snapshot(disk)
+    assert snapshot(disk) == before
+    disk.raw += b"changed without removing the marker"
+    assert snapshot(disk) != before
+    for path in disk.boot:
+        disk = Standby()
+        disk.boot[path] += b"changed"
+        assert snapshot(disk) != before
+    disk = Standby()
+    disk.tx = True
+    with pytest.raises(AssertionError):
+        snapshot(disk)
+    disk = Standby()
+    disk.sentinel = b"replaced"
+    with pytest.raises(AssertionError):
+        snapshot(disk)
