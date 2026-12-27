@@ -1,0 +1,29 @@
+#!/bin/bash
+# PID 1 in a diskless test guest only. No disk, NIC, agent or shared folder.
+set -euo pipefail
+[[ $$ == 1 ]] || exit 2
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin
+mkdir -p /dev /proc /sys /run
+mount -t devtmpfs devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+trap '/bin/busybox reboot -f' EXIT
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mkdir -p /dev/shm /dev/pts /run/dbus /opt
+mount -t tmpfs tmpfs /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o size=1200m tmpfs /opt
+ip link set lo up
+hostname vendor-lab
+dbus-uuidgen --ensure
+dbus-daemon --system
+export HOME=/root LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+python3 -IB /lab/tools/qa/vendor27/kvm_lab.py guest > /run/session.log 2>&1 || true
+echo MING_VENDOR27_BEGIN
+if [[ -f /run/result.json ]]; then
+    cat /run/result.json
+else
+    echo '{"ok":false,"error":"no_guest_report"}'
+fi
+echo MING_VENDOR27_END

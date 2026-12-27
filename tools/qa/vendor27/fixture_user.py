@@ -40,6 +40,9 @@ def classify(log):
     size = os.fstat(log.fileno()).st_size
     data = os.pread(log.fileno(), min(size, 65536), max(0, size - 65536)).decode("utf-8", "ignore")
     patterns = {"sandbox": r"sandbox|namespace.*permitted", "display": r"cannot open display|xcb plugin",
+                "sandbox_no_usable": r"no usable sandbox|sandbox is not supported",
+                "sandbox_setuid": r"suid sandbox helper|setuid sandbox",
+                "sandbox_namespace_denied": r"namespace.{0,180}(?:denied|not permitted)|failed to move to new namespace",
                 "qt": r"qt.qpa|Qt platform plugin", "gpu": r"eglInitialize|GPU process",
                 "crash": r"SIGSEGV|Segmentation fault|Illegal instruction|Trace/breakpoint trap",
                 "audio": r"ALSA lib|PulseAudio", "dbus": r"Failed to connect to the bus"}
@@ -57,6 +60,25 @@ def terminate_leftovers(app):
         except ProcessLookupError:
             pass
     return wait_for(lambda: not CHECK["vendor_processes"](app), 8)
+
+
+def renderer_status(processes):
+    # Only inspect this fixture's package-owned child processes. No arguments
+    # are recorded. Match the existing offline player renderer checks.
+    restricted = []
+    for pid in processes:
+        root = pathlib.Path("/proc") / str(pid)
+        try:
+            args = (root / "cmdline").read_bytes().split(b"\0")
+            if b"--type=renderer" not in args:
+                continue
+            status = dict(line.split(":", 1) for line in (root / "status").read_text().splitlines() if ":" in line)
+            restricted.append(status.get("NoNewPrivs", "").strip() == "1"
+                              and status.get("Seccomp", "").strip() == "2"
+                              and b"--no-sandbox" not in args and b"--disable-seccomp-filter-sandbox" not in args)
+        except (OSError, UnicodeError):
+            continue
+    return {"renderer_count": len(restricted), "renderer_restricted": bool(restricted) and all(restricted)}
 
 
 def launch_once(app, desktop, owned, result, log, *, on_visible=None, cleanup=False):
@@ -87,6 +109,8 @@ def launch_once(app, desktop, owned, result, log, *, on_visible=None, cleanup=Fa
     pid, wid, dimensions = sample
     result.update(window_size=dimensions, stable_window_seconds=4,
                   process_count=len(CHECK["vendor_processes"](app)))
+    if app == "qq":
+        result.update(renderer_status(CHECK["vendor_processes"](app)))
     if on_visible:
         on_visible()
     if RUN("xdotool", "getwindowpid", wid) != pid:

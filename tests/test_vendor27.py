@@ -232,3 +232,49 @@ class SessionEvidenceTests(unittest.TestCase):
                     session.readback("qq", "closed", item, previous)
             with self.assertRaisesRegex(RuntimeError, "dpkg_identity_mismatch"):
                 session.readback("qq", "installed", dict(item, version="0"), previous)
+
+
+class IsolatedDriverTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import os
+        if os.name != "posix":
+            raise unittest.SkipTest("Debian disposable session helpers require POSIX")
+        cls.driver = load("vendor27_driver", "tools/qa/vendor27/fixture_user.py")
+        cls.disposable = load("vendor27_container", "tools/qa/vendor27/run_disposable.py")
+
+    def test_unsafe_host_or_existing_ming_system_cannot_enter_fixture(self):
+        with mock.patch.object(self.disposable.os, "geteuid", return_value=1000):
+            with self.assertRaisesRegex(RuntimeError, "fresh_debian13_amd64_docker_required"):
+                self.disposable.prepare()
+        with mock.patch.object(self.disposable.os, "geteuid", return_value=0), \
+                mock.patch.object(pathlib.Path, "exists", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "fresh_debian13_amd64_docker_required"):
+                self.disposable.prepare()
+
+    def test_desktop_fixture_uses_the_entry_without_adding_flags_and_rejects_tray_only_exit(self):
+        desktop = pathlib.Path("/usr/share/applications/qq.desktop")
+        result = {}
+        window = ("101", "0x1a", [480, 300])
+        with mock.patch.dict(self.driver.CHECK, {"vendor_processes": lambda _app: {}}), \
+                mock.patch.object(self.driver.subprocess, "run") as launch, \
+                mock.patch.object(self.driver, "window", return_value=window), \
+                mock.patch.object(self.driver, "RUN", return_value="101") as send, \
+                mock.patch.object(self.driver, "wait_for", side_effect=[window, None]), \
+                mock.patch.object(self.driver.time, "monotonic", side_effect=range(12)), \
+                mock.patch.object(self.driver.time, "sleep"), \
+                mock.patch.object(self.driver, "terminate_leftovers") as kill:
+            with self.assertRaisesRegex(RuntimeError, "application_still_running"):
+                self.driver.launch_once("qq", desktop, {"/opt/QQ/qq"}, result, None)
+        self.assertEqual(["gio", "launch", str(desktop)], launch.call_args.args[0])
+        self.assertEqual(("wmctrl", "-i", "-c", "0x1a"), send.call_args.args)
+        kill.assert_not_called()
+        self.assertFalse(result["normal_exit"])
+        self.assertFalse(result["processes_gone"])
+
+    def test_diagnostics_never_include_program_log_or_query(self):
+        with tempfile.TemporaryFile() as log:
+            log.write(b"login?token=example\nlibQtFoo.so.5: cannot open shared object file\n")
+            log.flush()
+            signals = self.driver.classify(log)
+        self.assertEqual({"missing_libraries": ["libQtFoo.so.5"], "signals": []}, signals)

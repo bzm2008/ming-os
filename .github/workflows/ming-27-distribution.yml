@@ -62,7 +62,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [wechat, qq, tencent-meeting]
+        app: [wechat, tencent-meeting]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -91,5 +91,26 @@ jobs:
         with:
           name: ming27-vendor-session-${{ matrix.app }}
           path: ${{ runner.temp }}/vendor-session/result.json
+          if-no-files-found: error
+          retention-days: 7
+  vendor-kvm:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    needs: vendor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify QQ in a network-isolated VM with its native sandbox
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends qemu-system-x86 jq
+          bash tools/qa/vendor27/kvm.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-vendor-session-qq-kvm
+          path: ${{ runner.temp }}/vendor-kvm.json
           if-no-files-found: error
           retention-days: 7
