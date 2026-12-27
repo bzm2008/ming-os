@@ -10,7 +10,7 @@ SCRIPTS = {node.targets[0].id:node.value.value for node in ast.parse(CODE).body
 
 
 def test_legacy_fixture_and_watcher():
-    for k in ('DRIVER', 'OBSERVER'):
+    for k in ('DRIVER', 'OBSERVER', 'RETURN_CHECK'):
         subprocess.run(['bash','-n'], input=SCRIPTS[k].encode(),check=True)
     assert 'After=ming-autologin-setup.service' in SCRIPTS['UNIT']
     assert 'ConditionKernelCommandLine=boot=live' in SCRIPTS['DRIVER']

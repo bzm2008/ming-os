@@ -104,6 +104,27 @@ def test_report_rejects_raw_text_injected_fields_and_nonfinite_values():
             probe.check_guest(data)
 
 
+def test_tone_follows_original_window_despite_title_change_and_lyrics():
+    cases = [(1100, 700, "main"), (440, 96, "mini"), (76, 88, "docked")]
+    for width, height, role in cases:
+        rows = [f"0x0012 0 25 0 0 {width} {height} electron.Electron host stereo-test.wav",
+                "0x0013 0 25 0 0 820 150 cocomusic.Cocomusic host CoCo Music 桌面歌词"]
+        def read(command, *args):
+            return "\n".join(rows) if command == "wmctrl" else "IsViewable"
+        with patch.object(guest, "processes", return_value={25: (1, False, False), 26: (2, True, True)}), \
+                patch.object(guest, "checked_output", side_effect=read):
+            report = {"status": "tone"}
+            guest.observe_player(report, "0x0012", 25)
+            assert report["audio_role"] == role and report["lyrics_visible"]
+            assert "stereo-test.wav" not in json.dumps(probe.check_guest(report))
+            with pytest.raises(RuntimeError):
+                guest.observe_player(report, "0x0012", 26)
+            with pytest.raises(RuntimeError):
+                guest.observe_player(report, "0x0013", 25)
+            if role != "main":
+                assert guest.main_window() is None
+
+
 def test_independent_acceptance_conditions():
     base = dict(status="passed", offline=True, user=True, package_verified=True, store_started=True,
                 store_state="installed", store_installed=True, store_named_coco=True,
@@ -112,15 +133,55 @@ def test_independent_acceptance_conditions():
                 first_window_ms=3300, first_pss_kib=120001, cpu_peak_pct=2.1)
     assert probe.passed(probe.check_guest(dict(base, opens=1, exits=1)), "smoke")
     assert not probe.passed(base, "short")
+    assert probe.normal_cycles_passed(dict(base, status="audio_window"), "short")
+    assert not probe.normal_cycles_passed(dict(base, exits=19), "short")
     complete = dict(base, elapsed_s=3600, signal_hits=350, signal_samples=350, tone_verified=True,
+                    audio_main_opened=True, audio_delete_supported=True, audio_forwarded=True,
+                    audio_window_viewable=True, audio_main_pid_unchanged=True, audio_renderer_restricted=True,
+                    audio_hda=True, audio_closed=True, audio_forward_rc=0, audio_initial_width=1100,
+                    audio_initial_height=700, audio_renderer_count=1, audio_width=440, audio_height=96,
+                    audio_role="mini",
                     left_peak=2000, right_peak=1950)
     assert probe.passed(probe.check_guest(complete), "hour")
     for changes in (dict(exits=19), dict(elapsed_s=3599), dict(x11_diagnostic_window=True),
                     dict(signal_hits=349), dict(offline=False), dict(installed=False),
                     dict(first_pss_kib=0), dict(left_peak=0), dict(renderer_restricted=False),
+                    dict(audio_renderer_restricted=False), dict(audio_main_pid_unchanged=False),
+                    dict(audio_window_viewable=False), dict(audio_closed=False), dict(audio_forward_rc=1),
+                    dict(audio_role="main"), dict(audio_role="other", lyrics_visible=True),
                     dict(window_viewable=False), dict(wm_delete_supported=False),
                     dict(store_state="install_failed"), dict(store_installed=False)):
         assert not probe.passed(probe.check_guest(dict(complete, **changes)), "hour")
+
+
+def test_playback_failure_cannot_erase_twenty_verified_plain_starts(tmp_path, monkeypatch):
+    launches = []
+    active = []
+    report = {}
+
+    def start(argv, **options):
+        assert not active
+        launches.append(argv)
+        active.append(True)
+        return object()
+
+    def audio(*args):
+        assert not active and len(launches) == 20
+        raise RuntimeError("audio session failed")
+
+    monkeypatch.setattr(guest, "launcher", lambda report: "cocomusic")
+    monkeypatch.setattr(guest, "processes", lambda: {2: (1, True, True)} if active else {})
+    monkeypatch.setattr(guest.subprocess, "Popen", start)
+    monkeypatch.setattr(guest.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(guest, "checked_output", lambda *args: "IsViewable WM_DELETE_WINDOW")
+    monkeypatch.setattr(guest, "main_window", lambda: "0x0012")
+    monkeypatch.setattr(guest, "metrics", lambda report: None)
+    monkeypatch.setattr(guest, "close", lambda window, proc: active.pop())
+    monkeypatch.setattr(guest, "audio_session", audio)
+    with pytest.raises(RuntimeError, match="audio session failed"):
+        guest.cycles(report, "short", tmp_path)
+    assert launches == [["cocomusic"]] * 20
+    assert report["opens"] == report["exits"] == 20
 
 
 def test_workflow_limits_network_artifacts_and_authentication():
@@ -136,7 +197,7 @@ def test_workflow_limits_network_artifacts_and_authentication():
     assert len(artifacts) == 1 and artifacts[0]["with"]["path"].endswith("/report/report.json")
     for step in job["steps"]:
         if "run" in step:
-            subprocess.run(["bash", "-n"], input=step["run"], text=True, check=True, timeout=3)
+            subprocess.run(["bash", "-n"], input=step["run"], universal_newlines=True, check=True, timeout=3)
     for path in (VM / "coco_guest.py", VM / "coco_probe.py"):
         src = path.read_text()
         assert "no-" + "sandbox" not in src and "chmod 4755" not in src

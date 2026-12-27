@@ -196,6 +196,69 @@ def shutdown_old(vm):
         raise
 
 
+# Installed only in the failure overlay. ACPI at the old login screen
+# opens no desktop power dialog and the greeter ignores a synthetic power key.
+# Observe the real protected return and transaction before requesting an
+# orderly shutdown. This observer never logs in, writes a receipt or selects a slot.
+RETURN_UNIT = """[Unit]
+Description=Disposable legacy return observation
+After=local-fs.target
+[Service]
+Type=simple
+ExecStart=/bin/bash /var/lib/ming-acceptance/return-check
+TimeoutStopSec=4
+[Install]
+WantedBy=multi-user.target
+"""
+RETURN_CHECK = r"""#!/bin/bash
+set -euo pipefail
+[[ $(cat /sys/class/dmi/id/product_name) == MingQAUpgrade && $(cat /etc/ming-ota-slot) == A ]]
+[[ $(cat /etc/ming-version) == 26.4.5* && ! -d /run/live/medium ]]
+[[ $(findmnt -nro SOURCE -T /) == /dev/vda* && $(findmnt -nro SOURCE -T /home) == /dev/vda* ]]
+for ((i=0;i<80;i++)); do
+    if systemctl is-active --quiet display-manager.service &&
+       [[ $(jq -er .status /home/.ming-ota/ab-transaction.json) == rolled_back ]]; then
+        # The host has time to verify the graphical challenge twice.
+        sleep 30
+        if loginctl list-sessions --no-legend --no-pager | awk '$2==1000 || $2==19872 {seen=1} END {exit !seen}'; then
+            exit 2
+        fi
+        echo MING_RETURN_VERIFIED >/dev/ttyS0
+        sync
+        systemctl poweroff --no-block
+        exit 0
+    fi
+    sleep 2
+done
+exit 1
+"""
+
+
+def protected_return(vm):
+    deadline = time.monotonic() + 145
+    frames = 0
+    while time.monotonic() < deadline:
+        path = vm.capture('returned-to-preview')
+        with Image.open(path) as raw:
+            if raw.size == (1280, 800):
+                im = raw.convert('RGB')
+                # The signed 26.4.5 LightDM theme after normal login is enabled.
+                avatar = color(im, (494,350,567,427), (83,147,226), tolerance=15)[1]
+                fields = color(im, (586,352,794,419),(255,255,255),tolerance=4)[1]
+                if avatar > 1380 and fields > 6600:
+                    frames += 1
+                    if frames >= 2:
+                        vm.capture('recovered-preview')
+                        break
+                else:
+                    frames = 0
+        time.sleep(1)
+    else:
+        raise RuntimeError("legacy protected greeter was not painted")
+    assert 'guest-shutdown' in wait_exit(vm,205)
+    assert (vm.work/'recovered.serial').read_bytes().count(b'MING_RETURN_VERIFIED') == 1
+
+
 def inspect(vm, name, layout, receipt):
     with appliance(vm,readonly=True) as (g,parts):
         assert parts==layout
@@ -398,12 +461,14 @@ def run(vm,media):
     assert 'guest-reset' in events
     rejected=inspect(vm,'rollback-requested',parts,receipt)
     assert rejected['state']=='rollback_required' and rejected['default']=='A' and rejected['next']=='A'
+    with appliance(vm) as (g,copy_parts):
+        assert parts==copy_parts and vm.disk==vm.work/'failure.qcow2'
+        g.mount(parts['A'],'/')
+        g.write('/var/lib/ming-acceptance/return-check', RETURN_CHECK.encode())
+        g.write('/etc/systemd/system/ming-qa-return.service', RETURN_UNIT.encode())
+        g.ln_s('../ming-qa-return.service', '/etc/systemd/system/multi-user.target.wants/ming-qa-return.service')
     vm.boot('recovered')
-    screen=vm.wait('returned-to-preview',r'账户|密码|用户名|aaccept|MingOSUser|登录|Password|LogIn|Other[.]*|ming-os',130)
-    assert not re.search(r'所有应用程序|主文件夹|文件系统|MING-ROOT-B',screen,re.I)
-    time.sleep(5)
-    vm.capture('recovered-preview')
-    shutdown_old(vm)
+    protected_return(vm)
     back=inspect(vm,'rollback-complete',parts,receipt)
     assert back['state']=='rolled_back' and back['default']=='A' and not back['next']
     vm.disk=staged_disk
