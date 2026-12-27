@@ -26,7 +26,7 @@ trap cleanup EXIT
 timeout -k 15s 420s docker build -t "$name" --build-arg QA_UID="$(id -u)" - < tools/qa/workflow27/Dockerfile
 mounts=()
 for part in tools/qa/workflow27 apps/ming-browser apps/ming-agent/lib apps/ming-agent/app-editor/launch.mjs \
-    apps/papyrus/workbench system/ming-sentinel/ming-sentinel; do
+    apps/ming-agent/app-editor/preview-protocol.mjs apps/papyrus/workbench system/ming-sentinel/ming-sentinel; do
     mounts+=(-v "$PWD/$part:/repo/$part:ro")
 done
 timeout -k 10s 240s docker run --init --rm --name "$name" --network=none --cap-drop=ALL \

@@ -204,7 +204,7 @@ class VM:
         # Instruction-level emulation takes longer than hardware virtualization.
         # Preserve the content assertions and the measured power-off budget.
         if getattr(self, "compat_check", None) in AMD_PROFILES:
-            timeout = min(timeout * 3, 960)
+            timeout = 2040 if name == "finished" else min(timeout * 3, 960)
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             time.sleep(interval)

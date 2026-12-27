@@ -280,10 +280,30 @@ def logout_confirmation(im):
 def logout(vm):
     # Dedicated advanced shortcut opens the very same Shell confirmation as
     # Settings → Login and Recovery. Never issue a direct session command.
+    # A status snapshot can still describe the locked session until the
+    # next 10-second refresh. Do not race it or resend the shortcut.
+    time.sleep(10.5)
     vm.key("meta_l+shift+q")
     save(vm, "checking-logout-confirmation")
-    vm.wait("logout-confirmation", "确定|确认", 15, 1)
-    vm.click(*logout_confirmation(frame(vm)))
+    until=time.monotonic()+20
+    observed=False
+    while time.monotonic()<until:
+        time.sleep(.6)
+        image=frame(vm)
+        if not image.size==SIZE:
+            continue
+        _,count=color(image,(523,398,757,533),(8,115,88),5)
+        if count<2900:
+            continue
+        observed=True
+        try:
+            target=logout_confirmation(image)
+        except RuntimeError:
+            continue
+        vm.click(*target)
+        return
+    save(vm,"unrecognized-logout" if observed else "missing-logout-dialog")
+    raise RuntimeError("logout not confirmed")
 
 
 def boot(vm, phase, secret):

@@ -9,9 +9,12 @@ case "${2:-}" in ''|*[!0-9]*|????*) exit 2 ;; esac
 size=$2
 test "$size" -ge 8 && test "$size" -le 256 || exit 2
 arrow=/usr/share/icons/$theme/cursors/left_ptr
-if test "${MING_DISPOSABLE_X11:-}" = 1 && test "$theme" = MingJade; then
-    arrow=${XCURSOR_PATH%%:*}/$theme/cursors/left_ptr
-fi
+# Follow an explicit first Xcursor search directory if the theme is
+# installed there. Empty, relative or unset paths keep the system default.
+case "${XCURSOR_PATH:-}" in
+    /*) candidate=${XCURSOR_PATH%%:*}/$theme/cursors/left_ptr
+        if test -f "$candidate"; then arrow=$candidate; fi ;;
+esac
 test -r "$arrow" || exit 1
 xsetroot -xcf "$arrow" "$size"
 printf 'Xcursor.theme: %s\nXcursor.size: %s\n' "$theme" "$size" | xrdb -nocpp -merge
