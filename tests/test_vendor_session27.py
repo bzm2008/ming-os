@@ -1,0 +1,133 @@
+"""Static and synthetic guard checks only. No network, VM or real account."""
+import copy
+import json
+from pathlib import Path
+import ssl
+import sys
+import types
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+VM_DIR = ROOT / "tools/vm27"
+sys.path.insert(0, str(VM_DIR))
+try:
+    import vendor_forward as forward
+    import vendor_guest as guest
+    import vendor_probe as host
+finally:
+    sys.path.pop(0)
+
+
+class VendorSession(unittest.TestCase):
+    def setUp(self):
+        self.build = dict(source_commit="a"*40, iso_sha256="b"*64, iso_size=1800000000,
+                          version="27.0.0-rc.2", architecture="amd64", profile="vm-test",
+                          release_eligible=False, build_id="2700-rc2-aaaaaaaaaaaa-20261227T101112Z")
+        self.pin = "12345678901 " + "a"*40 + " " + "b"*64 + " 1800000000\n"
+
+    def test_exact_rc2_media_only(self):
+        result = host.candidate(self.pin, self.build, "a"*40, "qq")
+        self.assertFalse(result["passed"])
+        self.assertEqual("linuxqq", result["package"])
+        for change in ({"source_commit": "c"*40}, {"version": "27.0.0-rc.1"}, {"architecture": "arm64"},
+                       {"iso_size": 1}, {"iso_sha256": "0"*64}, {"profile": "release"},
+                       {"build_id": "other"}, {"release_eligible": True}):
+            with self.assertRaises(RuntimeError):
+                host.candidate(self.pin, dict(self.build, **change), "a"*40, "qq")
+        for bad in (self.pin.strip().rsplit(" ", 1)[0], self.pin + "another", self.pin.replace(" ", "\t")):
+            with self.assertRaises(RuntimeError):
+                host.candidate(bad, self.build, "a"*40, "qq")
+
+    def test_three_immutable_app_identities(self):
+        catalog = json.loads((ROOT / "assets/ming-store-catalog/vendor-official.json").read_text())
+        for app, (pkg, name, version, desktop, digest, origins) in guest.APPS.items():
+            item, = [x for x in catalog["applications"] if x["app_id"] == app]
+            self.assertEqual((pkg, name, version, desktop, digest),
+                             (item["package_name"], item["name"], item["version"],
+                              item["desktop_ids"][0], item["identity"]["sha256"]))
+            self.assertTrue(item["download_url"].startswith("https://" + origins[0] + "/"))
+            self.assertNotIn("?", item["download_url"])
+            self.assertEqual(len(origins), 2 if app == "qq" else 1)
+        self.assertIn("im.qq.com", guest.APPS["qq"][-1])
+
+    def test_network_limited_to_named_public_tls_endpoints(self):
+        permit = Path("/tmp/ming27-abcd1234/vendor-access")
+        for app, info in guest.APPS.items():
+            hosts = {origin: "1.1.1.1" for origin in info[-1]}
+            args, mappings = host.network(app, hosts, permit)
+            self.assertIn("restrict=on", args[1])
+            self.assertIn("ipv6=off", args[1])
+            self.assertNotIn("hostfwd", str(args))
+            self.assertNotIn("localhost", str(args))
+            self.assertEqual(args[1].count(":443-cmd:"), len(hosts))
+            self.assertEqual(len(mappings.splitlines()), len(hosts))
+            self.assertIn(host.DMI, args)
+            with self.assertRaises(RuntimeError):
+                host.network(app, {**hosts, "example.com": "1.1.1.1"}, permit)
+        for bad in ("127.0.0.1", "169.254.169.254", "10.1.2.3", "192.168.1.3", "172.16.12.3",
+                    "100.64.2.3", "224.0.0.1", "0.0.0.0", "::1", "1.1.1.1 -bad", "198.51.100.6"):
+            with self.assertRaises(ValueError):
+                forward.public_address(bad)
+
+    def test_only_the_client_offered_origin_is_considered(self):
+        context = ssl.create_default_context()
+        for domain in ("im.qq.com", "im.qq.com.invalid"):
+            incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+            client = context.wrap_bio(incoming, outgoing, server_hostname=domain)
+            with self.assertRaises(ssl.SSLWantReadError):
+                client.do_handshake()
+            data = outgoing.read()[5:]
+            self.assertEqual(domain, forward.offered_name(data))
+            with self.assertRaises(ValueError):
+                forward.offered_name(data[:-1])
+
+    def test_no_secret_without_correct_event_order_or_repeated_submission(self):
+        vm = types.SimpleNamespace(report={"events": []}, call=mock.Mock())
+        sample = "a"*20
+        with mock.patch.object(host, "bound") as bound:
+            with self.assertRaises(RuntimeError):
+                host.authorize(vm, sample)
+            vm.report["events"] = list(guest.STEPS[:6])
+            with self.assertRaises(RuntimeError):
+                host.authorize(vm, "not-the-fixture")
+            vm.call.assert_not_called()
+            host.authorize(vm, sample)
+            with self.assertRaises(RuntimeError):
+                host.authorize(vm, sample)
+            bound.assert_called_once()
+            vm.call.assert_called_once()
+            self.assertEqual("input-send-event", vm.call.call_args.args[0])
+            self.assertNotIn(sample, json.dumps(vm.report))
+            self.assertNotIn("secret", vm.report)
+
+    def test_report_rejects_raw_labels_or_incomplete_renderer_checks(self):
+        data = {"result": "done", "stage": "removed",
+                "windows": [dict(size=[320, 480], stable_seconds=4, renderer_count=2,
+                                 renderer_restricted=True) for _ in range(2)]}
+        self.assertEqual(len(host.verified_result(data, "qq")), 2)
+        for change in ({"title": "untrusted"}, {"renderer_count": 0}, {"renderer_restricted": False},
+                       {"stable_seconds": 1}, {"size": [-1, 320]}):
+            altered = copy.deepcopy(data)
+            altered["windows"][1].update(change)
+            with self.assertRaises(RuntimeError):
+                host.verified_result(altered, "qq")
+        with self.assertRaises(RuntimeError):
+            host.verified_result(dict(data, windows=data["windows"][:1]), "qq")
+
+    def test_workflow_upload_and_activation_boundaries(self):
+        flow = (ROOT / ".github/workflows/ming-27-vendor-session.yml").read_text()
+        self.assertIn("paths: ['tools/vm27/vendor-candidate']", flow)
+        self.assertNotIn("workflow_dispatch:", flow)
+        upload = flow.split("actions/upload-artifact@v4")[-1]
+        self.assertIn("vendor-report/report.json", upload)
+        self.assertIn("vendor-report/review.png", upload)
+        self.assertNotIn("*.png", upload)
+        self.assertNotIn("frames", upload)
+        script = (VM_DIR / "vendor_guest.py").read_text()
+        self.assertIn('runpy.run_path(STORE, run_name="__main__")', script)
+        self.assertIn("owner[\"inspect_prompt\"]", script)
+        self.assertNotIn("run_transaction(", script)
+        self.assertNotIn("no-sandbox", script)
+        self.assertNotIn("SIGTERM", script)
+        self.assertNotIn("pkexec --", script)

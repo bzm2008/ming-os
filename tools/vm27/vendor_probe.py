@@ -1,0 +1,366 @@
+"""Exact RC2 candidate, disposable disk and one approved direct DEB per CI job."""
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import sys
+import tempfile
+import time
+
+import vendor_forward
+import vendor_guest as guest
+from update_fixture import appliance, identity, require
+
+
+HERE = Path(__file__).resolve().parent
+PIN = HERE / "vendor-candidate"
+DMI = "type=1,manufacturer=QEMU,product=MingQAVendor"
+VERSION = "27.0.0-rc.2"
+PHASE = "vendor-session"
+FILES = {guest.STORE: "ming-store.py", guest.HELPER: "ming-store-control.py",
+         "/usr/local/lib/ming-os/ming-store-core.py": "ming-store-core.py",
+         str(guest.CATALOG): "ming-store-catalog/vendor-official.json"}
+
+
+def ci_only():
+    return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
+            and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
+            and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc2"
+            and Path("/dev/kvm").is_char_device())
+
+
+def candidate(pin, build, sha, app):
+    require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}\n?", pin), "pin")
+    number, commit, digest, size = pin.split()
+    require(app in guest.APPS and build["source_commit"] == sha == commit and build["iso_sha256"] == digest
+            and type(build["iso_size"]) is int and build["iso_size"] == int(size)
+            and build["version"] == VERSION and build["profile"] == "vm-test"
+            and build["architecture"] == "amd64" and build["release_eligible"] is False
+            and re.fullmatch("2700-rc2-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            "candidate")
+    package, _, version, desktop, checksum, origins = guest.APPS[app]
+    return dict(schema=1, app=app, package=package, package_version=version, desktop=desktop,
+                package_sha256=checksum, iso_run=number, source_commit=sha, iso_sha256=digest,
+                build_id=build["build_id"], version=VERSION, iso_size=int(size), profile="vm-test",
+                architecture="amd64", memory_mib=4096, disk_gib=48, stage="candidate", events=[],
+                gui="installed GTK controls", origins=origins, egress="restricted HTTPS only during install",
+                real_accounts=False, vendor_agreement_accepted=False, passed=False)
+
+
+def save(vm, stage):
+    vm.report["stage"] = stage
+    tmp = vm.report_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(vm.report, indent=2, sort_keys=True) + "\n")
+    tmp.replace(vm.report_path)
+    print("Vendor session", vm.vendor_check, stage, flush=True)
+
+
+def endpoints(app):
+    result = {}
+    for host in guest.APPS[app][-1]:
+        require(host in vendor_forward.HOSTS, "origin")
+        addresses = [a[4][0] for a in socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)]
+        require(bool(addresses), "dns")
+        for value in addresses:
+            vendor_forward.public_address(value)
+        result[host] = addresses[0]
+    return result
+
+
+def network(app, addresses, permit):
+    require(tuple(addresses) == guest.APPS[app][-1] and re.fullmatch(
+        r"/tmp/ming27-[a-z0-9_]{8}/vendor-access", str(permit)), "wrong origins")
+    script = HERE / "vendor_forward.py"
+    require(re.fullmatch(r"[/A-Za-z0-9_.-]+", str(script)) and script.is_file()
+            and script.resolve() == script, "relay location")
+    options = ["user", "id=vendorlan", "restrict=on", "ipv6=off"]
+    hosts = []
+    for i, (host, address) in enumerate(addresses.items(), start=100):
+        require(host in vendor_forward.HOSTS, "origin")
+        address = vendor_forward.public_address(address)
+        local = str(ipaddress.IPv4Address("10.0.2.0") + i)
+        hosts.append(f"{local} {host}\n")
+        options.append(f"guestfwd=tcp:{local}:443-cmd:/usr/bin/python3 -IB {script} {host} {address} {permit}")
+    return ["-netdev", ",".join(options), "-device", "virtio-net-pci,netdev=vendorlan,id=vendorlink",
+            "-smbios", DMI], "".join(hosts)
+
+
+def configure(vm, iso, args):
+    require(ci_only() and iso is None and vm.vendor_check in guest.APPS and not vm.flags
+            and vm.phase == PHASE and vm.permit == vm.work / "vendor-access"
+            and not vm.permit.exists() and args.count("-nic") == 1
+            and not any(k in args for k in ("-netdev", "-net", "-cdrom")), "restricted VM only")
+    identity(vm)
+    i = args.index("-nic")
+    require(args[i+1] == "none", "prior NIC")
+    args[i:i+2] = network(vm.vendor_check, vm.addresses, vm.permit)[0]
+
+
+def bound(vm, phase):
+    build = identity(vm)
+    require(ci_only() and vm.vendor_check in guest.APPS and phase in ("installed", PHASE)
+            and not any(v for k, v in vars(vm).items() if k.endswith("_check") and k != "vendor_check")
+            and vm.firmware == "bios" and vm.memory == 4096 and vm.size == (1280, 800)
+            and not vm.flags and not vm.metrics and not vm.extended and not vm.observe_display
+            and vm.report["build_id"] == build["build_id"] and vm.report["iso_sha256"] == build["iso_sha256"],
+            "unexpected VM")
+    nic = ["-nic", "none"] if phase == "installed" else network(
+        vm.vendor_check, vm.addresses, vm.permit)[0]
+    expected = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "4096", "-smp", "4",
+                "-vga", "std", "-display", "none", *nic, "-no-reboot", "-device", "qemu-xhci",
+                "-device", "usb-tablet", "-qmp", f"unix:{vm.work}/qmp,server=on,wait=off", "-drive",
+                f"file={vm.disk},if=virtio,format=qcow2", "-serial", f"file:{vm.work}/{phase}.serial", "-boot", "order=c"]
+    record = json.loads((vm.out / f"{phase}-media.json").read_bytes())
+    require(vm.proc.args == expected and record == dict(phase=phase, firmware="bios", memory_mib=4096,
+            network="none" if phase == "installed" else "restricted",
+            drives=[dict(name="disposable.qcow2", type="qcow2", readonly=False)])
+            and json.loads((vm.out / "live-media.json").read_bytes())["network"] == "none"
+            and json.loads((vm.out / "wizard.json").read_bytes())["blank_disk_only"] is True, "media")
+    vm.alive()
+
+
+def verify_payload(vm, g):
+    for path, source in FILES.items():
+        require(g.realpath(path) == path and g.is_file(path) and g.statns(path)["st_uid"] == 0
+                and g.read_file(path) == (vm.source / "assets" / source).read_bytes(), "installed source changed")
+    require(g.is_file("/usr/bin/lxpolkit") and not g.exists("/etc/polkit-1/rules.d/47-ming-live.rules")
+            and json.loads(g.read_file(str(guest.HOME / ".config/ming/settings.json")))["oobe"]["completed"] is True,
+            "account or authorization policy")
+
+
+def prepare(vm):
+    with appliance(vm, False) as (g, build):
+        verify_payload(vm, g)
+        unit = "/etc/systemd/system/ming-qa-vendor.service"
+        link = "/etc/systemd/system/multi-user.target.wants/ming-qa-vendor.service"
+        for path in (unit, link, str(guest.ROOT), guest.ENTRY, str(guest.RESULT)):
+            require(not g.exists(path) and not g.is_symlink(path)
+                    and g.realpath(str(Path(path).parent)) == str(Path(path).parent), "fixture target")
+        old = g.read_file("/etc/hosts")
+        require(g.realpath("/etc/hosts") == "/etc/hosts" and not any(
+            name.encode() in old for name in vm.addresses), "ambiguous hosts")
+        _, hosts = network(vm.vendor_check, vm.addresses, vm.permit)
+        g.write("/etc/hosts", old + b"\n" + hosts.encode("ascii"))
+        g.mkdir(str(guest.ROOT))
+        g.chmod(0o755, str(guest.ROOT))
+        qa = HERE.parent / "qa/vendor27"
+        for source in (HERE / "vendor_guest.py", HERE / "owner_guest.py", qa / "check_session.py", qa / "fixture_user.py"):
+            target = str(guest.ROOT / source.name)
+            g.write(target, source.read_bytes())
+            g.chmod(0o644, target)
+        cmd = f"/usr/bin/python3 -IB {guest.PROBE} {build['build_id']} {vm.vendor_check}"
+        g.write(guest.ENTRY, ("[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\n"
+                              "Name=Vendor session test\nExec=" + cmd + "\n").encode())
+        g.write(unit, f"""[Unit]
+Description=Fixed event relay for the disposable vendor desktop
+ConditionVirtualization=vm
+After=local-fs.target
+Before=display-manager.service
+[Service]
+Type=simple
+User=mingtester
+RuntimeDirectory=ming-qa-vendor
+RuntimeDirectoryMode=0700
+ExecStart={cmd} relay
+RuntimeMaxSec=720
+NoNewPrivileges=yes
+StandardInput=null
+StandardOutput=file:/dev/ttyS0
+StandardError=null
+""".encode())
+        for path in (unit, guest.ENTRY):
+            g.chmod(0o644, path)
+        g.ln_s("../ming-qa-vendor.service", link)
+
+
+def event(vm, expected):
+    require(guest.STEPS[len(vm.report["events"])] == expected, "out of order")
+    latest = time.monotonic()
+    deadline = latest + (380 if expected == "installed" else 100)
+    last_poll = latest
+    while time.monotonic() < deadline:
+        vm.alive()
+        raw = (vm.work / f"{PHASE}.serial").read_bytes()
+        records = re.findall(rb"MING_VENDOR27:([a-z0-9_-]{1,40});", raw)
+        index = len(vm.report["events"])
+        if index < len(records):
+            observed = records[index].decode("ascii")
+            if observed != expected:
+                vm.report["failure"] = observed if observed in guest.ERRORS else "unrecognized"
+                save(vm, "stopped-" + expected)
+                raise RuntimeError("unexpected guest event")
+            if expected in ("authorized", "consent"):
+                require(len(records) == index+1 and time.monotonic() - last_poll < 1, "stale GUI event")
+            vm.report["events"].append(expected)
+            save(vm, "observed-" + expected)
+            return
+        if expected == "installed" and time.monotonic() - latest > 45:
+            # Do not change the user's lock policy. No text input.
+            vm.key("shift")
+            latest = time.monotonic()
+        last_poll = time.monotonic()
+        time.sleep(.1)
+    raise TimeoutError()
+
+
+def authorize(vm, secret):
+    require(vm.report["events"] == list(guest.STEPS[:6]) and not vm.report.get("submitted")
+            and re.fullmatch("[abcdefghjkmnpqrstuvwx23456789]{20}", secret), "unauthorized input")
+    bound(vm, PHASE)
+    # One ordered input batch, after focused, empty lxpolkit and exact pending
+    # request checks. No clipboard, command line, captured prompt or retry.
+    events = [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}
+              for key in [*secret, "ret"] for down in (True, False)]
+    vm.report["submitted"] = True
+    vm.call("input-send-event", events=events)
+
+
+def verified_result(data, app):
+    require(type(data) is dict and set(data) == {"result", "stage", "windows"}
+            and data["result"] == "done" and data["stage"] == "removed"
+            and type(data["windows"]) is list and len(data["windows"]) == 2, "incomplete cycle")
+    for window in data["windows"]:
+        keys = {"size", "stable_seconds"} | ({"renderer_restricted", "renderer_count"} if app == "qq" else set())
+        require(type(window) is dict and set(window) == keys and type(window["stable_seconds"]) is int
+                and window["stable_seconds"] == 4 and type(window["size"]) is list and len(window["size"]) == 2
+                and all(type(n) is int and 100 <= n <= 4096 for n in window["size"]), "window metrics")
+        if app == "qq":
+            require(window["renderer_restricted"] is True and type(window["renderer_count"]) is int
+                    and 0 < window["renderer_count"] < 256, "missing renderer restrictions")
+    return data["windows"]
+
+
+def inspect(vm):
+    with appliance(vm, True) as (g, build):
+        verify_payload(vm, g)
+        path = str(guest.RESULT)
+        require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 4096, "result")
+        vm.report["windows"] = verified_result(json.loads(g.read_file(path)), vm.vendor_check)
+        log = "/var/log/ming-store-transactions.jsonl"
+        require(g.realpath(log) == log and g.statns(log)["st_uid"] == 0 and g.filesize(log) < 1024**2, "system journal")
+        rows = [json.loads(line) for line in g.read_file(log).splitlines() if line]
+        for action in ("install", "remove"):
+            selected = [r for r in rows if r.get("app_id") == vm.vendor_check
+                        and r.get("provider") == "vendor-official" and r.get("action") == action]
+            required = ["resolving"] + (["downloading", "verifying"] if action == "install" else []) + [
+                "awaiting_authorization", "installing", "readback", "refreshing", "succeeded"]
+            require([r.get("state") for r in selected] == required
+                    and len({r.get("request_id") for r in selected}) == 1, "phase mismatch")
+        record = b"Package: " + vm.report["package"].encode() + b"\n"
+        entries = [p for p in g.read_file("/var/lib/dpkg/status").split(b"\n\n") if p.startswith(record)]
+        require(not any(b" installed\n" in row for row in entries)
+                and not g.exists("/usr/share/applications/" + vm.report["desktop"]), "still installed")
+        vm.report["root_journal_confirmed"] = True
+
+
+def exercise_vendor(vm, secret):
+    import owner_probe
+    import run
+
+    bound(vm, "installed")
+    save(vm, "offline-shutdown")
+    run.normal_power(vm, "shutdown")
+    vm.phase = PHASE
+    save(vm, "verify-installed-components")
+    vm.addresses = endpoints(vm.vendor_check)
+    prepare(vm)
+    vm.boot(PHASE)
+    bound(vm, PHASE)
+    save(vm, "test-login")
+    owner_probe.login(vm, secret)
+    try:
+        for name in guest.STEPS:
+            event(vm, name)
+            if name == "consent":
+                # Capture only the store review, before the first authorization.
+                # Never capture a store, login or vendor screen after the click.
+                time.sleep(.35)
+                frame = owner_probe.frame(vm)
+                require(frame.size == (1280, 800), "unexpected display")
+                from update_gui import ocr
+                rect = (218, 105, 1062, 630)
+                visible = ocr(frame, rect, "eng", 11, 2).lower()
+                # Never persist an unclassified frame.
+                if "amd64" in visible and ("sha256" in visible or "https" in visible):
+                    frame.crop(rect).save(vm.report_path.parent / "review.png")
+                    vm.report["review_screenshot"] = True
+                else:
+                    vm.report["review_screenshot"] = False
+            if name == "authorized":
+                with vm.permit.open("x") as out:
+                    out.write("".join(f"{k} {v}\n" for k, v in vm.addresses.items()))
+                vm.permit.chmod(0o600)
+                authorize(vm, secret)
+                del secret
+            if name == "installed":
+                vm.permit.unlink()
+                vm.call("set_link", name="vendorlink", up=False)
+                vm.report["link_down"] = True
+    finally:
+        vm.permit.unlink(missing_ok=True)
+    save(vm, "shutdown")
+    time.sleep(1)
+    vm.call("system_powerdown")
+    require(vm.proc.wait(timeout=145) == 0, "guest shutdown")
+    vm.stream.close()
+    vm.sock.close()
+    inspect(vm)
+    vm.report["passed"] = True
+    save(vm, "verified")
+
+
+def main(folder, app):
+    import owner_probe
+    import run
+    from update_gui import ocr
+
+    class PrivateVM(run.VM):
+        def wait(self, name, pattern, timeout=100, interval=3):
+            if name not in ("greeter", "welcome"):
+                return super().wait(name, pattern, timeout, interval)
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                time.sleep(.9)
+                image = owner_probe.frame(self)
+                if name == "greeter":
+                    if owner_probe.empty_login(image):
+                        return "mingtester"
+                elif re.search(pattern, ocr(image, (0, 0, *image.size), mode=11, scale=1)):
+                    return "欢迎使用MingOS"
+            raise TimeoutError()
+
+    require(ci_only() and PIN.is_file() and not PIN.is_symlink() and folder.is_dir(), "GitHub KVM only")
+    media = folder / "media"
+    report = candidate(PIN.read_text(), json.loads((media / "build.json").read_bytes()),
+                       os.environ["CANDIDATE_SHA"], app)
+    iso = run.verified_iso(media)
+    require(iso.name == f"ming-os-{VERSION}-amd64.iso", "filename")
+    with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as temp:
+        work = Path(temp)
+        out = work / "private"
+        out.mkdir(mode=0o700)
+        shutil.copyfile(media / "build.json", out / "build.json")
+        vm = PrivateVM(work, out, "bios", 4096)
+        vm.vendor_check, vm.report, vm.report_path = app, report, folder / "vendor-report/report.json"
+        vm.metrics = vm.extended = vm.interaction_check = vm.observe_display = False
+        vm.source = HERE.parents[1] / "pinned-vendor-source"
+        vm.permit = work / "vendor-access"
+        try:
+            save(vm, "clean-install")
+            run.exercise(vm, iso, 1)
+            require(vm.report["passed"], "missing result")
+        finally:
+            vm.stop()
+            save(vm, vm.report["stage"])
+
+
+if __name__ == "__main__":
+    try:
+        main(Path(sys.argv[1]).resolve(), sys.argv[2])
+    except Exception as exc:
+        print("Vendor test stopped:", type(exc).__name__, flush=True)
+        raise SystemExit(1) from None

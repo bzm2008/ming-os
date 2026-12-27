@@ -1,0 +1,387 @@
+"""Disposable RC2 user session. Exercise the installed Gtk controls, never vendor UI."""
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import runpy
+import socket
+import struct
+import subprocess
+import sys
+import time
+from xml.etree import ElementTree
+
+
+ROOT = Path("/usr/local/lib/ming-qa-vendor")
+PROBE = ROOT / "vendor_guest.py"
+ENTRY = "/etc/xdg/autostart/ming-qa-vendor.desktop"
+WIRE = "/run/ming-qa-vendor/events"
+HOME = Path("/home/mingtester")
+RESULT = HOME / ".cache/ming-qa-vendor.json"
+STORE = "/usr/local/bin/ming-store"
+HELPER = "/usr/local/sbin/ming-store-control"
+CATALOG = Path("/usr/share/ming-os/store/catalog/vendor-official.json")
+APPS = {
+    "wechat": ("wechat", "微信", "4.1.13.29", "wechat.desktop",
+               "d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b",
+               ("dldir1v6.qq.com",)),
+    "qq": ("linuxqq", "QQ", "3.2.36-55723", "qq.desktop",
+           "68da7d61a0798f79e65788fb8c07497e1800954c3b7110e510a576d21312f48c",
+           ("qqdl.gtimg.cn", "im.qq.com")),
+    "tencent-meeting": ("wemeet", "腾讯会议", "3.26.10.401", "wemeetapp.desktop",
+                        "70f37b029209c0ef91be9813eebf6650c6cb9a00f7c718490158773e2fe6acaf",
+                        ("updatecdn.meeting.qq.com",)),
+}
+STEPS = ("session", "detail", "review", "consent", "prompt", "authorized", "installed", "offline",
+         "first", "closed", "reopened", "exited", "remove", "removed", "done")
+ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "no-consent",
+          "no-focus", "no-dialog", "no-message", "no-user", "no-entry", "no-request", "no-agent",
+          "auth-not-observed", "auth-timeout", "install-timeout", "no-carrier", "still-online",
+          "button-missing", "no-window", "unstable-window", "no-renderer", "still-running",
+          "remove-auth-required", "remove-timeout", "readback", "unsafe-state", "unexpected",
+          "network_failed", "integrity_failed", "dependency_failed", "authorization_failed",
+          "insufficient_space", "provider_unavailable", "identity_mismatch", "candidate_changed",
+          "readback_failed", "invalid_package", "dpkg_lock", "refresh_warning", "timeout", "failed")
+
+
+def require(ok, name="unsafe-state"):
+    if not ok:
+        raise RuntimeError(name)
+
+
+def identity(build, app):
+    require(__debug__ and sys.platform == "linux" and Path(__file__).resolve() == PROBE
+            and os.getuid() == os.geteuid() and 1000 <= os.getuid() < 60000
+            and pwd.getpwuid(os.getuid()).pw_name == "mingtester"
+            and Path(pwd.getpwuid(os.getuid()).pw_dir) == HOME and app in APPS
+            and Path("/sys/class/dmi/id/sys_vendor").read_text().strip() == "QEMU"
+            and Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingQAVendor"
+            and not Path("/run/live").exists() and Path("/etc/ming-ota-slot").read_text().strip() == "A")
+    receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
+    require(receipt["build_id"] == build and receipt["version"] == "27.0.0-rc.2"
+            and receipt["profile"] == "vm-test" and receipt["architecture"] == "amd64"
+            and receipt["release_eligible"] is False
+            and re.fullmatch("2700-rc2-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
+            "bad-receipt")
+
+
+def relay(build, app):
+    # Only relay known enums from this exact fixture process. Never forward
+    # arbitrary text, clipboard, titles, application output or credentials.
+    expected = [b"/usr/bin/python3", b"-IB", bytes(PROBE), build.encode(), app.encode(), b""]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+        channel.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        channel.bind(WIRE)
+        channel.settimeout(680)
+        sender = None
+        for _ in range(24):
+            payload, meta, flags, _ = channel.recvmsg(64, socket.CMSG_SPACE(12))
+            require(not flags and len(meta) == 1)
+            level, kind, data = meta[0]
+            require(level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS)
+            pid, uid, _gid = struct.unpack("iII", data)
+            require(uid == os.getuid() and pid > 1 and (sender is None or sender == pid))
+            require(Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") == expected)
+            sender = pid
+            event = payload.decode("ascii")
+            require(event in STEPS + ERRORS)
+            print("MING_VENDOR27:" + event + ";", flush=True)
+            if event == "done" or event in ERRORS:
+                return
+
+
+def mark(event):
+    require(event in STEPS + ERRORS)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+        channel.sendto(event.encode("ascii"), WIRE)
+
+
+def local_request(app, version):
+    runtime = Path("/run/user") / str(os.getuid())
+    if os.environ.get("XDG_RUNTIME_DIR") != str(runtime):
+        return False
+    folder = runtime / "ming-os/store/requests"
+    files = list(folder.glob("*.json"))
+    if len(files) != 1:
+        return False
+    path = files[0]
+    info = path.lstat()
+    if (path.resolve() != path or not path.is_file() or info.st_uid != os.getuid()
+            or info.st_mode & 0o077 or not 0 < info.st_size <= 16384 or not re.fullmatch("[a-f0-9]{32}", path.stem)):
+        return False
+    obj = json.loads(path.read_bytes())
+    if (obj.get("uid"), obj.get("provider"), obj.get("app_id"), obj.get("expected_version"),
+            obj.get("action"), obj.get("request_id")) != (
+            os.getuid(), "vendor-official", app, version, "install", path.stem):
+        return False
+    # pkexec is the child of the authenticated store, not a background dialog.
+    for child in Path("/proc/self/task").glob("*/children"):
+        try:
+            pids = child.read_text().split()
+        except OSError:
+            continue
+        for pid in pids:
+            try:
+                cmd = Path("/proc", pid, "cmdline").read_bytes().split(b"\0")
+                if (cmd[0] in (b"pkexec", b"/usr/bin/pkexec") and
+                        cmd[1:] == [HELPER.encode(), b"install", path.stem.encode(), b""]):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def mapped(widget):
+    if widget is None or not widget.get_mapped():
+        return
+    yield widget
+    child = widget.get_first_child()
+    while child is not None:
+        yield from mapped(child)
+        child = child.get_next_sibling()
+
+
+def button(root, title):
+    hits = [w for w in mapped(root) if isinstance(w, Gtk.Button) and w.is_sensitive()
+            and (w.get_label() == title or (not w.get_label() and labels(w) == [title]))]
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
+def labels(root):
+    return [w.get_text() for w in mapped(root) if isinstance(w, Gtk.Label)]
+
+
+def activate(widget):
+    require(widget is not None and widget.get_mapped() and widget.is_sensitive(), "button-missing")
+    require(widget.activate(), "button-missing")
+
+
+def nic_carrier():
+    nets = [p for p in Path("/sys/class/net").iterdir() if p.name != "lo"]
+    require(len(nets) == 1)
+    try:
+        return (nets[0] / "carrier").read_text().strip()
+    except OSError:
+        return ""
+
+
+class Probe:
+    def __init__(self, app):
+        self.app = app
+        self.pkg, self.name, self.version, self.desktop, self.digest, self.hosts = APPS[app]
+        self.item, = [s for s in json.loads(CATALOG.read_bytes())["applications"] if s["app_id"] == app]
+        require((self.item["package_name"], self.item["version"], self.item["name"], self.item["architectures"],
+                 self.item["identity"]["sha256"], self.item["desktop_ids"]) ==
+                (self.pkg, self.version, self.name, ["amd64"], self.digest, [self.desktop]), "bad-receipt")
+        policy = ElementTree.parse("/usr/share/polkit-1/actions/org.mingos.store.manage.policy")
+        action = policy.find("./action[@id='org.mingos.store.manage']")
+        self.message = action.findtext("message")
+        require(self.message and action.findtext("annotate[@key='org.freedesktop.policykit.exec.path']") == HELPER
+                and action.findtext("defaults/allow_active") == "auth_admin_keep", "bad-receipt")
+        require(HOME == Path.home() == HOME.resolve() and HOME.stat().st_uid == os.getuid()
+                and (HOME / ".config/ming-os/oobe-account-done").read_text().strip() == "configured"
+                and json.loads((HOME / ".config/ming/settings.json").read_bytes())["oobe"]["completed"] is True
+                and RESULT.parent.resolve() == RESULT.parent and not RESULT.exists(), "bad-session")
+        self.bus = owner["connect"]()
+        require(owner["session"](self.bus)[1] is False and owner["focused_agent"]() is None, "bad-session")
+        require(not check["package_state"](self.pkg)["installed"] and not self.running()
+                and not check["journal"](app), "bad-session")
+        self.stage = "session"
+        self.start = time.monotonic()
+        self.data = {"windows": []}
+        self.failure = "no-product"
+        self.stable = None
+        mark("session")
+
+    def running(self):
+        return check["vendor_processes"](self.app)
+
+    def advance(self, name, failure):
+        require(STEPS[STEPS.index(self.stage) + 1] == name)
+        self.stage, self.start, self.failure = name, time.monotonic(), failure
+        mark(name)
+
+    def record(self, name):
+        with RESULT.open("x", encoding="utf-8") as out:
+            json.dump(dict(self.data, stage=self.stage, result=name), out)
+        mark(name)
+        # Keep the sender alive until SO_PASSCRED has been checked.
+        time.sleep(.5)
+        Gio.Application.get_default().quit()
+
+    def poll(self):
+        try:
+            return self.tick()
+        except Exception as exc:
+            code = str(exc) if type(exc) is RuntimeError and str(exc) in ERRORS else "unexpected"
+            try:
+                self.record(code)
+            except Exception:
+                os._exit(2)
+            return False
+
+    def tick(self):
+        age = time.monotonic() - self.start
+        limit = 360 if self.stage == "authorized" else 65 if self.stage in ("offline", "closed", "remove") else 35
+        require(age < limit, self.failure)
+        windows = [w for w in Gtk.Window.list_toplevels() if w.get_mapped()]
+        main = next((w for w in windows if isinstance(w, Adw.ApplicationWindow)), None)
+        if self.stage == "session":
+            if not main or nic_carrier() != "1":
+                return True
+            cards = [w for w in mapped(main) if isinstance(w, Gtk.Button) and w.has_css_class("store-shortcut")
+                     and self.name in labels(w) and button(w.get_parent(), "安装") is not None]
+            if len(cards) == 1:
+                activate(cards[0])
+                self.advance("detail", "no-detail")
+            return True
+        if self.stage == "detail":
+            if not main or not button(main, "安装"):
+                return True
+            text = "\n".join(labels(main))
+            if not all(value in text for value in (self.name, "厂商官方", self.version, "amd64", self.pkg)):
+                return True
+            activate(button(main, "安装"))
+            self.advance("review", "no-consent")
+            return True
+        if self.stage == "review":
+            dialog = next((w for w in windows if isinstance(w, Adw.MessageDialog)), None)
+            if not dialog or not button(dialog, "继续授权"):
+                return True
+            require(dialog.get_heading() == "从厂商下载并安装%s？" % self.name and
+                    all(t in dialog.get_body() for t in (self.hosts[0], self.version, "SHA256", "amd64"))
+                    and dialog.get_default_response() == "cancel" and dialog.get_close_response() == "cancel",
+                    "no-consent")
+            if age < 1 or not dialog.is_active() or owner["focused_agent"]():
+                return True
+            self.advance("consent", "no-dialog")
+            return True
+        if self.stage == "consent":
+            if age < 6:
+                return True
+            dialog, = [w for w in windows if isinstance(w, Adw.MessageDialog)]
+            require(dialog.is_active() and not owner["focused_agent"]() and not self.running())
+            activate(button(dialog, "继续授权"))
+            self.advance("prompt", "no-dialog")
+            return True
+        if self.stage == "prompt":
+            if not local_request(self.app, self.version):
+                self.failure = "no-request"
+                return True
+            state = owner["inspect_prompt"](self.message)
+            if state != "ready":
+                self.failure = state if state in ERRORS else "no-dialog"
+                return True
+            require(owner["session"](self.bus)[1] is False and not self.running()
+                    and owner["focused_agent"]() and owner["inspect_prompt"](self.message) == "ready",
+                    "no-focus")
+            # End all field inspection before the host may send a single input batch.
+            self.advance("authorized", "install-timeout")
+            return True
+        if self.stage in ("authorized", "remove"):
+            removing = self.stage == "remove"
+            if removing and owner["focused_agent"]():
+                raise RuntimeError("remove-auth-required")
+            rows = check["journal"](self.app)
+            if len(rows) < (2 if removing else 1):
+                return True
+            row = rows[-1]
+            require(row.get("action") == ("remove" if removing else "install"), "readback")
+            state = row.get("state")
+            require(state == "succeeded" and row.get("ok") is True,
+                    state if state in ERRORS else "readback")
+            require(row["installed_state"]["installed"] is (not removing), "readback")
+            installed = check["package_state"](self.pkg)
+            if removing:
+                require(not installed["installed"] and not self.running()
+                        and not (Path("/usr/share/applications") / self.desktop).exists(), "readback")
+                if main and "已卸载" in labels(main) and button(main, "安装"):
+                    self.advance("removed", "readback")
+                return True
+            require(installed == {"installed": True, "version": self.version, "architecture": "amd64"}
+                    and not self.running() and not owner["focused_agent"](), "readback")
+            if main and button(main, "打开") and button(main, "卸载"):
+                self.owned = set(check["run"]("dpkg-query", "-L", self.pkg).splitlines())
+                require("/usr/share/applications/" + self.desktop in self.owned, "readback")
+                self.advance("installed", "still-online")
+            return True
+        if self.stage == "installed":
+            if nic_carrier() == "0" and not self.running():
+                self.advance("offline", "no-window")
+            return True
+        if self.stage in ("offline", "closed"):
+            require(nic_carrier() != "1", "still-online")
+            if not self.stable:
+                if age < 1:
+                    return True
+                require(not self.running())
+                activate(button(main, "打开"))
+                self.stable = (None, time.monotonic())
+                return True
+            sample = driver["window"](self.app, self.owned)
+            if not sample:
+                self.stable = (None, time.monotonic())
+                return True
+            if self.stable[0] != sample[:2]:
+                self.stable = (sample[:2], time.monotonic())
+                return True
+            if time.monotonic() - self.stable[1] < 4:
+                return True
+            observed = dict(size=sample[2], stable_seconds=4)
+            if self.app == "qq":
+                observed.update(driver["renderer_status"](self.running()))
+                require(observed["renderer_restricted"], "no-renderer")
+            self.data["windows"].append(observed)
+            pid, wid, _ = sample
+            require(check["run"]("xdotool", "getwindowpid", wid) == pid, "unstable-window")
+            check["run"]("wmctrl", "-i", "-c", wid)
+            self.advance("first" if self.stage == "offline" else "reopened", "still-running")
+            return True
+        if self.stage in ("first", "reopened"):
+            if self.running():
+                return True
+            self.stable = None
+            main.present()
+            self.advance("closed" if self.stage == "first" else "exited", "no-window")
+            return True
+        if self.stage == "exited":
+            if age < 1 or not main.is_active():
+                return True
+            require(not self.running() and not owner["focused_agent"]())
+            activate(button(main, "卸载"))
+            self.advance("remove", "remove-timeout")
+            return True
+        require(self.stage == "removed" and not check["run"]("dpkg", "--audit"), "readback")
+        self.record("done")
+        return False
+
+
+if __name__ == "__main__":
+    build_id, app_id = sys.argv[1:3]
+    identity(build_id, app_id)
+    if sys.argv[3:] == ["relay"]:
+        relay(build_id, app_id)
+        raise SystemExit(0)
+    require(len(sys.argv) == 3)
+    try:
+        import gi
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Gio, Gtk, Adw, GLib, Atspi
+        owner = runpy.run_path(str(ROOT / "owner_guest.py"))
+        driver = runpy.run_path(str(ROOT / "fixture_user.py"))
+        check = driver["CHECK"]
+        time.sleep(5)
+        Atspi.init()
+        probe = Probe(app_id)
+    except Exception:
+        mark("bad-session")
+        time.sleep(.5)
+        raise SystemExit(1)
+    GLib.timeout_add(280, probe.poll)
+    sys.argv = [STORE, "--search=" + probe.pkg]
+    runpy.run_path(STORE, run_name="__main__")
