@@ -9,10 +9,11 @@ import sys
 import tempfile
 import time
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 import owner_guest as guest
 import run
+from interaction_gui import empty_lock
 from update_fixture import appliance, identity, require
 from update_gui import color, ocr
 
@@ -227,15 +228,26 @@ def login(vm, secret):
 
 
 def unlock(vm, secret):
-    # The guest already observed logind LockedHint, the running locker and
-    # denial on the original connection. This hint exists only with no input.
-    time.sleep(1)
-    im = frame(vm)
-    require(im.size == SIZE, "wrong lock surface")
-    hint = ImageOps.invert(im.crop((466, 723, 814, 766)).convert("L")).point(lambda x: 0 if x < 64 else 255)
-    text = ocr(hint, (0, 0, *hint.size), "chi_sim", 7, 4)
-    require("输入密码" in text and "回车" in text and "解锁" in text, "not empty lock prompt")
-    submit(vm, secret)
+    # The guest has just checked logind LockedHint, the locker PID and the
+    # original connection. Use the interaction suite's exact empty prompt
+    # geometry (mark, clock, chevrons, hint and absence of an entry) instead
+    # of inferring an empty field from OCR of a single line of small type.
+    expected = ORDER[:ORDER.index("locked-denied") + 1]
+    events = vm.report["events"]
+    require(len(events) == len(expected) and all(accepts(k, v) for k, v in zip(expected, events)),
+            "not at locked denial")
+    save(vm, "checking-empty-lock")
+    deadline = time.monotonic() + 20
+    stable = 0
+    while time.monotonic() < deadline:
+        time.sleep(.35)
+        im = frame(vm)
+        require(im.size == SIZE, "wrong lock surface")
+        stable = stable + 1 if empty_lock(im) else 0
+        if stable == 2:
+            submit(vm, secret)
+            return
+    raise TimeoutError("no stable empty lock prompt")
 
 
 def authorize(vm, secret, stage):

@@ -216,3 +216,36 @@ def test_runner_validates_its_actual_network_namespace(probe,monkeypatch):
     routes.pop()
     interfaces.append((2,"eth0"))
     assert not probe.private_network()
+
+
+def test_unlock_requires_the_original_denial_and_two_stable_empty_frames(probe, monkeypatch):
+    events = list(probe.ORDER[:probe.ORDER.index("locked-denied")])
+    events[events.index("firewall")] = "limited"
+    vm = SimpleNamespace(report={"events": events})
+    attempts = []
+    states = iter([True, False, True, True])
+    monkeypatch.setattr(probe, "save", lambda *_: None)
+    monkeypatch.setattr(probe, "frame", lambda _: SimpleNamespace(size=probe.SIZE))
+    monkeypatch.setattr(probe, "empty_lock", lambda im: next(states))
+    monkeypatch.setattr(probe, "submit", lambda *_: attempts.append("submit"))
+    monkeypatch.setattr(probe, "time", SimpleNamespace(monotonic=lambda: 0,
+                                                     sleep=lambda _: attempts.append("read")))
+    with pytest.raises(RuntimeError, match="locked denial"):
+        probe.unlock(vm, None)
+    assert attempts == []
+    events.append("locked-denied")
+    probe.unlock(vm, None)
+    assert attempts == ["read"] * 4 + ["submit"]
+
+
+def test_nonempty_prompt_never_receives_input(probe, monkeypatch):
+    events = list(probe.ORDER[:probe.ORDER.index("locked-denied")+1])
+    events[events.index("firewall")] = "verified"
+    vm = SimpleNamespace(report={"events": events})
+    ticks = iter([0, 1, 2, 21])
+    monkeypatch.setattr(probe, "save", lambda *_: None)
+    monkeypatch.setattr(probe, "time", SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda _: None))
+    monkeypatch.setattr(probe, "frame", lambda _: probe.Image.new("RGB", probe.SIZE, "white"))
+    monkeypatch.setattr(probe, "submit", lambda *_: pytest.fail("not allowed"))
+    with pytest.raises(TimeoutError, match="empty lock"):
+        probe.unlock(vm, None)
