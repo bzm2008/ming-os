@@ -164,8 +164,30 @@ def inspect(vm, baseline, manifest):
         vm.report["existing_package_versions_retained"] = all(after.get(k) == v for k, v in baseline.items())
         setup = json.loads(read(g, ROOT+"/install-result.json"))
         stage = setup.get("stage")
-        vm.report["setup"] = {"passed": setup.get("passed") is True and stage == "installed",
-                              "stage": stage if stage in ("identity", "bundle", "simulate", "install", "installed") else "unknown"}
+        vm.report["setup"] = checked = {
+            "passed": setup.get("passed") is True and stage == "installed",
+            "stage": stage if stage in ("identity", "bundle", "simulate", "install", "installed") else "unknown",
+            "plan_exact": setup.get("plan_exact") is True,
+        }
+        error = setup.get("error_type")
+        if error is not None:
+            checked["error_type"] = error if error in ("OSError", "ValueError", "KeyError", "RuntimeError",
+                "CalledProcessError", "TimeoutExpired", "FileNotFoundError", "PermissionError") else "other"
+        for key in ("expected_new_packages", "planned_new_packages", "planned_missing_packages",
+                    "planned_unexpected_packages", "planned_existing_packages", "planned_wrong_versions",
+                    "planned_removals", "planned_malformed_installs", "actual_existing_changed",
+                    "actual_new_packages", "actual_expected_missing", "retained_count", "added_count"):
+            value = setup.get(key)
+            if type(value) is int and 0 <= value <= 10000:
+                checked[key] = value
+        for verb in ("simulate", "install"):
+            code = setup.get(verb+"_exit_code")
+            if type(code) is int and -128 <= code <= 255:
+                checked[verb+"_exit_code"] = code
+            categories = setup.get(verb+"_error_categories")
+            if type(categories) is list:
+                allowed = set(installer.APT_ERRORS) | {"other_apt_error"}
+                checked[verb+"_error_categories"] = [name for name in categories if name in allowed]
         installed = all(after.get((row["name"], row["architecture"])) == row["version"] for row in manifest)
         vm.report["new_packages_installed"] = installed
         data = json.loads(read(g, CACHE+"/report.json"))

@@ -1,1 +1,1 @@
-RC2 · observe four native Debian packages after a frozen, isolated installation 01
+RC2 · isolate offline APT metadata and verify exact before and after package versions 02
