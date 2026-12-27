@@ -68,6 +68,155 @@ def _desktop_escape(value):
     return str(value).replace("\\", "\\\\").replace("\n", " ").replace("\r", " ")
 
 
+def _file_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def _review_token(path, info, digest):
+    # Bind the explicit review to the file object, content and installation path.
+    data = json.dumps([str(path), _file_stamp(info), digest], separators=(",", ":"))
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
+def _pe_info(stream, size):
+    """Bounded static checks for desktop PE executables. Never load the file."""
+    def read(offset, count):
+        if offset < 0 or count < 0 or offset + count > size:
+            raise ValueError("Windows 程序文件不完整。")
+        stream.seek(offset)
+        data = stream.read(count)
+        if len(data) != count:
+            raise ValueError("读取 Windows 程序时文件发生变化。")
+        return data
+
+    def number(data, offset, count=4):
+        return int.from_bytes(data[offset:offset + count], "little")
+
+    header = read(0, 64)
+    offset = number(header, 60)
+    if header[:2] != b"MZ" or not 64 <= offset <= 1024 * 1024:
+        raise ValueError("未找到受支持的 Windows PE 文件头。")
+    coff = read(offset, 24)
+    machine, sections = number(coff, 4, 2), number(coff, 6, 2)
+    options, flags = number(coff, 20, 2), number(coff, 22, 2)
+    if coff[:4] != b"PE\0\0" or not 0 < sections <= 96 or not 96 <= options <= 4096:
+        raise ValueError("Windows 程序结构无效或已损坏。")
+    if flags & 0x3000 or not flags & 2:
+        raise ValueError("DLL、驱动和系统组件不能作为桌面程序安装。")
+    optional = read(offset + 24, options)
+    if machine == 0x8664 and number(optional, 0, 2) == 0x20B:
+        arch, directory = "win64", 112
+    elif machine == 0x14C and number(optional, 0, 2) == 0x10B:
+        arch, directory = "win32", 96
+    else:
+        raise ValueError("不支持此 Windows 处理器架构或 PE 格式。")
+    if number(optional, 68, 2) not in (2, 3):
+        raise ValueError("仅支持普通 Windows 图形或控制台应用，不能运行内核驱动。")
+    count = number(optional, directory - 4)
+    table_end = offset + 24 + options + sections * 40
+    headers_size = number(optional, 60)
+    if directory + count * 8 > options or not table_end <= headers_size <= size:
+        raise ValueError("PE 目录或节表不完整。")
+    ranges = []
+    for i in range(sections):
+        section = read(offset + 24 + options + i * 40, 40)
+        rva, length, position = (number(section, j) for j in (12, 16, 20))
+        if length and (position < headers_size or position + length > size):
+            raise ValueError("PE 文件节超出实际文件范围。")
+        ranges.append((rva, length, position, number(section, 36)))
+
+    def locate(rva, amount, executable=False):
+        for addr, length, position, section_flags in ranges:
+            if (addr <= rva and rva + amount <= addr + length
+                    and (not executable or section_flags & 0x20000000)):
+                return position + rva - addr, addr + length - rva
+        raise ValueError("PE 入口或依赖目录指向无效位置。")
+
+    entry = number(optional, 16)
+    if not entry:
+        raise ValueError("该 PE 文件没有程序入口。")
+    locate(entry, 1, True)
+    imports = set()
+    if count >= 2:
+        start, length = number(optional, directory + 8), number(optional, directory + 12)
+        if start or length:
+            if not start or length < 20:
+                raise ValueError("PE 导入表不完整。")
+            for i in range(min(512, length // 20)):
+                descriptor = read(locate(start + i * 20, 20)[0], 20)
+                if descriptor == bytes(20):
+                    break
+                pos, available = locate(number(descriptor, 12), 1)
+                name, end, _ = read(pos, min(available, 256)).partition(b"\0")
+                if not end or not re.fullmatch(rb"[a-zA-Z0-9._+-]{1,255}", name):
+                    raise ValueError("PE 依赖项名称无法确认。")
+                imports.add(name.decode("ascii").lower())
+            else:
+                raise ValueError("PE 导入表无法完整核对。")
+    requirements = ["wine64" if arch == "win64" else "wine32"]
+    if (count >= 15 and number(optional, directory + 112)) or "mscoree.dll" in imports:
+        requirements.append(".NET")
+    if any(dll.startswith(("vcruntime", "msvcp", "mfc")) for dll in imports):
+        requirements.append("Visual C++")
+    return arch, requirements, sorted(imports)
+
+
+def _msi_info(fd):
+    """Use libmsi on the open object, without unpacking or invoking Windows code."""
+    def query(action):
+        with tempfile.TemporaryFile() as out:
+            result = subprocess.run(
+                ("/usr/bin/msiinfo", action, "/proc/self/fd/%d" % fd), pass_fds=(fd,),
+                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
+                timeout=12, check=False, shell=False, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"})
+            if result.returncode or out.tell() > 128 * 1024:
+                raise ValueError("无法验证 MSI 数据库。")
+            out.seek(0)
+            return out.read().decode("utf-8", "replace")
+
+    if not os.access("/usr/bin/msiinfo", os.X_OK):
+        raise ValueError("缺少 MSI 只读检查工具 msitools，无法确认该文件。")
+    tables = set(query("tables").splitlines())
+    if not {"Property", "Directory", "Component", "InstallExecuteSequence"} <= tables:
+        raise ValueError("该文件不是受支持的 MSI 安装数据库。")
+    templates = re.findall(r"(?mi)^Template:\s*([^;\r\n]*);[0-9, ]*\r?$", query("suminfo"))
+    if len(templates) != 1 or templates[0].strip().lower() not in ("intel", "x64"):
+        raise ValueError("无法确认 MSI 目标平台，或该平台不受支持。")
+    arch = "win64" if templates[0].strip().lower() == "x64" else "win32"
+    # MSI can contain custom actions. A successful parse does not imply trust.
+    return arch, ["wine64" if arch == "win64" else "wine32", "msiexec"], []
+
+
+def _inspect_windows_file(path):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_WINDOWS_PACKAGE_BYTES:
+            raise ValueError("安装文件不是受支持的普通文件。")
+        kind = path.suffix.lower().lstrip(".")
+        if kind == "exe":
+            arch, requirements, imports = _pe_info(stream, info.st_size)
+        elif kind == "msi" and stream.read(8) == bytes.fromhex("d0cf11e0a1b11ae1"):
+            arch, requirements, imports = _msi_info(stream.fileno())
+        else:
+            raise ValueError("文件内容与安装包类型不符。")
+        stream.seek(0)
+        sha = hashlib.sha256()
+        remaining = info.st_size
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise ValueError("安装文件不完整。")
+            remaining -= len(chunk)
+            sha.update(chunk)
+        if _file_stamp(os.fstat(stream.fileno())) != _file_stamp(info) or _file_stamp(path.lstat()) != _file_stamp(info):
+            raise ValueError("安装文件在检查期间发生变化，请重新选择。")
+    digest = sha.hexdigest()
+    return {"ok": True, "state": "inspected", "kind": kind, "architecture": arch,
+            "size": info.st_size, "sha256": digest, "identity": _review_token(path, info, digest),
+            "requirements": requirements, "imports": imports, "publisher_verified": False}
+
+
 class WineInstaller:
     def __init__(self, home=None, runner=None, log_path=None, uid_getter=None,
                  spawner=None, sleeper=None, executable=None, execer=None):
@@ -141,7 +290,8 @@ class WineInstaller:
                 raise OSError("Wine 应用目录不能是符号链接或普通文件。")
             if current_uid is not None and int(getattr(info, "st_uid", current_uid)) != current_uid:
                 raise OSError("Wine 应用目录不属于当前用户。")
-            current.chmod(0o700)
+            if "ming-wine" in current.relative_to(self.home).parts:
+                current.chmod(0o700)
         return path
 
     def app_dir_for(self, application):
@@ -172,7 +322,8 @@ class WineInstaller:
             "detail": self._redact(detail),
         }
         try:
-            self.log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self._ensure_private_directory(self.log_path.parent)
+            self._ensure_private_file(self.log_path)
             self.log_path.parent.chmod(0o700)
             with self.log_path.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
@@ -180,7 +331,8 @@ class WineInstaller:
             if application:
                 channel = "launch" if action == "launch" else "install"
                 channel_path = self._channel_log_path(application, channel)
-                channel_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                self._ensure_private_directory(channel_path.parent)
+                self._ensure_private_file(channel_path)
                 channel_path.parent.chmod(0o700)
                 with channel_path.open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + "\n")
@@ -202,49 +354,52 @@ class WineInstaller:
                 digest.update(chunk)
         return digest.hexdigest()
 
-    def _stage_source(self, source):
-        app_dir = self.app_dir_for(source)
-        source_dir = app_dir / "source"
-        # Do not let an existing link in the per-app tree redirect staging
-        # files outside the user's private Wine state directory.
-        self._ensure_private_directory(app_dir, create=True)
-        self._ensure_private_directory(source_dir, create=True)
-        staged = source_dir / ("installer" + pathlib.Path(source).suffix.lower())
-        temporary = source_dir / (".installer.%s.tmp" % os.getpid())
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-        descriptor = os.open(source, flags)
-        digest = hashlib.sha256()
-        total = 0
-        try:
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError("安装源不再是普通文件。")
-            with os.fdopen(descriptor, "rb", closefd=True) as source_handle:
-                descriptor = -1
-                with temporary.open("wb") as target_handle:
-                    for chunk in iter(lambda: source_handle.read(1024 * 1024), b""):
-                        total += len(chunk)
-                        if total > MAX_WINDOWS_PACKAGE_BYTES:
-                            raise OSError("安装文件超过允许大小。")
-                        digest.update(chunk)
-                        target_handle.write(chunk)
-                    target_handle.flush()
-                    os.fsync(target_handle.fileno())
-            temporary.chmod(0o600)
-            os.replace(temporary, staged)
-            staged.chmod(0o600)
-            return staged, digest.hexdigest()
-        finally:
-            if descriptor >= 0:
-                os.close(descriptor)
+    def _stage_source(self, source, review, managed_id=None):
+        """Publish only an exact, stable copy after rechecking the reviewed object."""
+        app_dir = self.root / (managed_id or self.app_id(source))
+        source_dir = self._ensure_private_directory(app_dir / "source", create=True)
+        staged = source_dir / ("installer." + review["kind"])
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        with os.fdopen(os.open(source, flags), "rb") as handle:
+            before = os.fstat(handle.fileno())
+            if (not stat.S_ISREG(before.st_mode) or before.st_size != review["size"]
+                    or _review_token(source, before, review["sha256"]) != review["identity"]):
+                raise ValueError("安装文件已变动，请重新检查。")
+            if shutil.disk_usage(source_dir).free < before.st_size + 16 * 1024**2:
+                raise OSError("暂存安装文件的可用空间不足。")
+            temp_fd, temp_name = tempfile.mkstemp(prefix=".installer-", dir=str(source_dir))
             try:
-                temporary.unlink()
-            except FileNotFoundError:
-                pass
+                digest = hashlib.sha256()
+                total = 0
+                with os.fdopen(temp_fd, "wb") as target:
+                    for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                        total += len(chunk)
+                        if total > review["size"]:
+                            raise ValueError("安装文件大小已变化。")
+                        digest.update(chunk)
+                        target.write(chunk)
+                    target.flush()
+                    os.fsync(target.fileno())
+                if (total != review["size"] or digest.hexdigest() != review["sha256"]
+                        or _file_stamp(os.fstat(handle.fileno())) != _file_stamp(before)
+                        or _file_stamp(source.lstat()) != _file_stamp(before)):
+                    raise ValueError("复制期间安装文件已变化，请重新检查。")
+                self._ensure_private_file(staged)
+                os.replace(temp_name, staged)
+                return staged, digest.hexdigest()
+            finally:
+                _unlink_if_exists(pathlib.Path(temp_name))
+
+    def _has_wine32(self):
+        # Debian's wine32:i386 installs a loader rather than a wine32 command.
+        return bool(self.executable("wine32") or (self.runner is _run and os.access("/usr/lib/wine/wine", os.X_OK)))
 
     def detect_runtime(self):
         version = ""
-        for command in (("wine", "--version"), ("wineboot", "--help")):
+        if not self.executable("wineboot"):
+            return {"ok": False, "state": "runtime_unavailable", "error": "缺少 wineboot，请先安装 Wine 运行环境。"}
+        # Calling wineboot for a probe can create or modify the default prefix.
+        for command in (("wine", "--version"),):
             try:
                 rc, output, error = self.runner(command, timeout=10)
             except (OSError, subprocess.SubprocessError) as exc:
@@ -278,63 +433,25 @@ class WineInstaller:
             return None, "安装文件大小无效。"
         return resolved, ""
 
+    def inspect(self, source):
+        path, error = self._validate_source(source)
+        if error:
+            return {"ok": False, "state": "validation_failed", "error": error}
+        try:
+            return _inspect_windows_file(path)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else "文件检查未完成，请核对读取权限和 MSI 工具。"
+            return {"ok": False, "state": "validation_failed", "error": message}
+
     @staticmethod
     def detect_architecture(path):
-        if pathlib.Path(path).suffix.lower() != ".exe":
-            return "win64"
-        try:
-            with pathlib.Path(path).open("rb") as handle:
-                data = handle.read(0x1000)
-            if len(data) >= 0x40 and data[:2] == b"MZ":
-                pe_offset = int.from_bytes(data[0x3C:0x40], "little")
-                if pe_offset + 6 <= len(data) and data[pe_offset:pe_offset + 4] == b"PE\0\0":
-                    machine = int.from_bytes(data[pe_offset + 4:pe_offset + 6], "little")
-                    return "win32" if machine == 0x014C else "win64"
-        except (OSError, ValueError):
-            pass
-        return "win64"
+        return _inspect_windows_file(pathlib.Path(path))["architecture"]
 
     def _write_metadata(self, application, payload):
         _atomic_json(self.metadata_for(application), payload)
 
     def _write_desktop(self, application, name):
-        app_id = self.app_id(application)
-        desktop = self.desktop_for(application)
-        target_desktop = self.target_desktop_dir / ("ming-wine-target-%s.desktop" % app_id)
-        self._ensure_private_directory(desktop.parent, create=True)
-        self._ensure_private_directory(target_desktop.parent, create=True)
-        self._ensure_private_file(desktop)
-        self._ensure_private_file(target_desktop)
-        target_desktop.write_text(
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=%s\n"
-            "Exec=/usr/local/bin/ming-wine-installer run %s\n"
-            "Icon=application-x-ms-dos-executable\n"
-            "Terminal=false\n"
-            "StartupWMClass=%s\n"
-            "X-Ming-Managed=true\n"
-            % (_desktop_escape(name), app_id, _desktop_escape(name)),
-            encoding="utf-8",
-        )
-        target_desktop.chmod(0o644)
-        desktop.write_text(
-            "[Desktop Entry]\n"
-            "Type=Application\n"
-            "Name=%s\n"
-            "Comment=通过 Ming Wine 兼容层启动\n"
-            "Exec=/usr/local/bin/ming-launch --desktop-file %s --source desktop\n"
-            "Icon=application-x-ms-dos-executable\n"
-            "Terminal=false\n"
-            "Categories=Utility;\n"
-            "StartupNotify=true\n"
-            "X-Ming-Wine-App=%s\n"
-            "X-Ming-Managed=true\n"
-            % (_desktop_escape(name), str(target_desktop), app_id),
-            encoding="utf-8",
-        )
-        desktop.chmod(0o644)
-        return desktop
+        return self._write_desktop_by_id(self.app_id(application), name)
 
     def _ensure_private_file(self, path):
         """Reject link/device replacement for a user-owned generated file."""
@@ -343,8 +460,8 @@ class WineInstaller:
             info = path.lstat()
         except FileNotFoundError:
             return path
-        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-            raise OSError("Wine 生成文件不能是符号链接或特殊文件。")
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError("Wine 生成文件不能是链接或特殊文件。")
         current_uid = None
         if hasattr(os, "geteuid"):
             try:
@@ -380,6 +497,10 @@ class WineInstaller:
             resolved = str(path.resolve())
             if resolved in before:
                 continue
+            parts = [part.casefold() for part in path.relative_to(drive_c).parts]
+            if (parts[0] == "windows" or path.is_symlink()
+                    or (len(parts) > 1 and parts[1] in {"internet explorer", "windows nt", "windows media player", "common files"})):
+                continue
             lower_name = path.name.casefold()
             if any(marker in lower_name for marker in rejected):
                 continue
@@ -388,50 +509,50 @@ class WineInstaller:
             except OSError:
                 size = 0
             candidates.append((-size, len(path.parts), lower_name, path))
-        return sorted(candidates)[0][-1] if candidates else None
+        # Never guess a launcher by EXE size when several programs appeared.
+        return candidates[0][-1] if len(candidates) == 1 else None
 
     def _refresh_desktop(self):
         try:
-            rc, _output, _error = self.runner(("/usr/local/bin/ming-refresh-desktop-state",), timeout=30)
+            command = (("/usr/local/bin/ming-refresh-desktop-state",)
+                       if os.access("/usr/local/bin/ming-refresh-desktop-state", os.X_OK)
+                       else ("update-desktop-database", str(self.desktop_dir)))
+            rc, _output, _error = self.runner(command, timeout=30)
         except (OSError, subprocess.SubprocessError):
             return False
         return rc == 0
 
-    def install(self, source):
+    def install(self, source, reviewed=None):
         if self.uid_getter() == 0:
             return {"ok": False, "state": "permission_denied", "error": "Wine 应用必须由当前登录用户安装。"}
         path, error = self._validate_source(source)
         if error:
-            self._log("install", "validation_failed", detail=error)
             return {"ok": False, "state": "validation_failed", "error": error}
+        review = self.inspect(path)
+        if not review["ok"]:
+            return review
+        if reviewed is not None and reviewed != review["identity"]:
+            return {"ok": False, "state": "source_changed", "error": "安装文件已变动，请重新确认。"}
+        architecture = review["architecture"]
+        kind = review["kind"]
+        if architecture == "win32" and not self._has_wine32():
+            return {"ok": False, "state": "runtime_32_unavailable", "architecture": architecture,
+                    "error": "需要 32 位 Wine 运行环境，本机未提供。请优先选择 x64 安装包或 Linux 版本。"}
         runtime = self.detect_runtime()
         if not runtime["ok"]:
-            self._log("install", "runtime_unavailable", path, runtime["error"])
             return runtime
-
         app_id = self.app_id(path)
+        existing = self._load_metadata(path)
+        if existing and existing.get("source_sha256") != review["sha256"]:
+            return {"ok": False, "state": "source_conflict",
+                    "error": "同名安装包的内容已变化，原有应用已保留。请另选文件名或使用厂商升级入口。"}
         try:
-            staged_path, source_sha256 = self._stage_source(path)
+            staged_path, source_sha256 = self._stage_source(path, review)
+        except ValueError as exc:
+            return {"ok": False, "state": "source_changed", "error": str(exc)}
         except OSError as exc:
             state = "path_security_failed" if "Wine 应用目录" in str(exc) else "staging_failed"
-            error = (
-                "Wine 应用目录不安全，已停止安装：%s" % self._redact(exc)
-                if state == "path_security_failed"
-                else "无法把安装文件复制到受保护的临时目录：%s" % self._redact(exc)
-            )
-            self._log("install", state, path, error)
-            return {"ok": False, "state": state, "error": error}
-        existing = self._load_metadata(path)
-        if existing and existing.get("source_sha256") != source_sha256:
-            error = "同一路径上的安装文件内容已变化；为保护现有 Wine 应用，请先卸载旧应用或使用新文件名。"
-            self._log("install", "source_conflict", path, error)
-            return {"ok": False, "state": "source_conflict", "error": error}
-        architecture = self.detect_architecture(staged_path)
-        if architecture == "win32" and not self.executable("wine32"):
-            error = "检测到 32 位 Windows 应用，但 Wine 32 位组件未安装。请在 Ming 工具箱中启用 32 位兼容。"
-            self._log("install", "runtime_32_unavailable", path, error)
-            return {"ok": False, "state": "runtime_32_unavailable", "architecture": architecture, "error": error}
-        kind = path.suffix.lower().lstrip(".")
+            return {"ok": False, "state": state, "error": "无法安全暂存安装文件：" + self._redact(exc)}
         prefix = self.prefix_for(path)
         try:
             self._ensure_private_directory(prefix, create=True)
@@ -452,6 +573,9 @@ class WineInstaller:
         }
         self._write_metadata(path, metadata)
         try:
+            self._ensure_private_file(staged_path)
+            if self._sha256_file(staged_path) != source_sha256:
+                raise OSError("暂存安装包已变化，请重新检查。")
             rc, output, stderr = self.runner(command, timeout=900, env=env)
         except (OSError, subprocess.SubprocessError) as exc:
             metadata.update(state="install_failed", error=self._redact(exc))
@@ -465,10 +589,12 @@ class WineInstaller:
             return {"ok": False, "state": "install_failed", "kind": kind, "prefix": str(prefix), "error": metadata["error"]}
 
         launch_target = self._discover_launch_target(prefix, before)
+        if launch_target is not None:
+            launch_target = self._validated_launch_target(path, {"launch_target": str(launch_target)})
         if launch_target is None:
             metadata.update(
                 state="installed_needs_launcher",
-                error="安装已完成，但未找到可安全启动的主程序。请在 Ming 工具箱中选择启动程序。",
+                error="安装程序已退出，但未能确认唯一的主程序。已保留独立环境，未创建启动入口。",
             )
             self._write_metadata(path, metadata)
             self._log("install", "installed_needs_launcher", path, metadata["error"])
@@ -491,7 +617,7 @@ class WineInstaller:
             "ok": True, "state": state, "kind": kind, "app_id": app_id,
             "architecture": architecture, "metadata": metadata,
             "prefix": str(prefix), "file": str(path), "desktop_file": str(desktop),
-            "output": (output or "").strip(), "refresh_ok": refreshed,
+            "refresh_ok": refreshed,
         }
 
     def install_managed(self, source, managed_id, launch_target, display_name=None,
@@ -502,11 +628,13 @@ class WineInstaller:
         the installer must never guess a launch target from whatever executable
         happens to be largest in the prefix.
         """
+        if self.uid_getter() == 0:
+            return {"ok": False, "state": "permission_denied", "error": "Wine 应用必须由当前登录用户安装。"}
         if not APP_ID_PATTERN.fullmatch(str(managed_id)):
             return {"ok": False, "state": "validation_failed", "error": "应用 ID 无效。"}
         target_value = str(launch_target or "")
         target_path = pathlib.PurePosixPath(target_value)
-        if (not target_value or target_path.is_absolute()
+        if (not target_value or target_path.is_absolute() or target_path.parts[:1] != ("drive_c",)
                 or any(part in ("", ".", "..") for part in target_path.parts)
                 or target_path.suffix.lower() != ".exe"):
             return {"ok": False, "state": "validation_failed", "error": "Wine 启动文件路径无效。"}
@@ -517,9 +645,15 @@ class WineInstaller:
         runtime = self.detect_runtime()
         if not runtime["ok"]:
             return runtime
-        architecture = self.detect_architecture(path)
-        if architecture == "win32" and not self.executable("wine32"):
-            error = "该安装包需要 32 位 Wine 组件，请先在 Ming 工具箱中安装 32 位支持。"
+        review = self.inspect(path)
+        if not review["ok"]:
+            return review
+        if artifact_sha256 and str(artifact_sha256).lower() != review["sha256"]:
+            return {"ok": False, "state": "integrity_failed", "error": "Wine 安装包 SHA256 校验失败。"}
+        architecture = review["architecture"]
+        kind = review["kind"]
+        if architecture == "win32" and not self._has_wine32():
+            error = "该安装包需要 32 位 Wine 组件，请选择 x64 安装包或原生版本。"
             self._log("install", "runtime_32_unavailable", path, error)
             return {
                 "ok": False, "state": "runtime_32_unavailable",
@@ -533,7 +667,9 @@ class WineInstaller:
             self._log("install", "path_security_failed", str(managed_id), error)
             return {"ok": False, "state": "path_security_failed", "error": error}
         try:
-            staged_path, source_sha256 = self._stage_source_for_id(path, str(managed_id))
+            staged_path, source_sha256 = self._stage_source(path, review, str(managed_id))
+        except ValueError as exc:
+            return {"ok": False, "state": "source_changed", "error": str(exc)}
         except OSError as exc:
             state = "path_security_failed" if "Wine 应用目录" in str(exc) else "staging_failed"
             error = (
@@ -547,26 +683,12 @@ class WineInstaller:
             error = "Wine 安装包 SHA256 校验失败。"
             self._log("install", "integrity_failed", path, error)
             return {"ok": False, "state": "integrity_failed", "error": error}
-        staged_architecture = self.detect_architecture(staged_path)
-        if staged_architecture != architecture:
-            error = "安装文件在安全复制期间发生变化，已停止安装。"
-            self._log("install", "source_changed", path, error)
-            return {"ok": False, "state": "source_changed", "error": error}
-        architecture = staged_architecture
-        if architecture == "win32" and not self.executable("wine32"):
-            error = "该安装包需要 32 位 Wine 组件，请先在 Ming 工具箱中安装 32 位支持。"
-            self._log("install", "runtime_32_unavailable", path, error)
-            return {
-                "ok": False, "state": "runtime_32_unavailable",
-                "architecture": architecture, "error": error,
-            }
         try:
             prefix = self._ensure_private_directory(app_dir / "prefix", create=True)
         except OSError as exc:
             error = "Wine 应用目录不安全，已停止安装：%s" % self._redact(exc)
             self._log("install", "path_security_failed", str(managed_id), error)
             return {"ok": False, "state": "path_security_failed", "error": error}
-        kind = path.suffix.lower().lstrip(".")
         command = ("wine", "msiexec", "/i", str(staged_path)) if kind == "msi" else ("wine", str(staged_path))
         env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH=architecture)
         metadata = {
@@ -580,6 +702,9 @@ class WineInstaller:
         }
         self._write_metadata_by_id(str(managed_id), metadata)
         try:
+            self._ensure_private_file(staged_path)
+            if self._sha256_file(staged_path) != source_sha256:
+                raise OSError("暂存安装包已变化，请重新检查。")
             rc, output, stderr = self.runner(command, timeout=900, env=env)
         except (OSError, subprocess.SubprocessError) as exc:
             metadata.update(state="install_failed", error=self._redact(exc))
@@ -589,18 +714,14 @@ class WineInstaller:
             metadata.update(state="install_failed", error=self._redact(stderr or "Wine 安装失败。"))
             self._write_metadata_by_id(str(managed_id), metadata)
             return {"ok": False, "state": "install_failed", "app_id": str(managed_id), "error": metadata["error"]}
-        resolved_target = (prefix / pathlib.Path(*target_path.parts)).resolve()
-        try:
-            resolved_prefix = prefix.resolve()
-            inside_prefix = resolved_prefix == resolved_target or resolved_prefix in resolved_target.parents
-        except OSError:
-            inside_prefix = False
-        if (not inside_prefix or resolved_target.is_symlink() or not resolved_target.is_file()):
+        candidate = prefix / pathlib.Path(*target_path.parts)
+        resolved_target = self._validated_launch_target(str(managed_id), {"launch_target": str(candidate)})
+        if resolved_target is None:
             error = "安装已完成，但目录中没有清单指定的可启动程序。"
             metadata.update(state="installed_needs_launcher", error=error)
             self._write_metadata_by_id(str(managed_id), metadata)
             return {"ok": False, "state": "installed_needs_launcher", "app_id": str(managed_id), "metadata": metadata, "error": error}
-        desktop = self._write_desktop_by_id(str(managed_id), str(display_name or path.stem), resolved_target)
+        desktop = self._write_desktop_by_id(str(managed_id), str(display_name or path.stem))
         metadata.update(state="installed", launch_target=str(resolved_target), desktop_file=str(desktop))
         metadata.pop("error", None)
         self._write_metadata_by_id(str(managed_id), metadata)
@@ -615,40 +736,13 @@ class WineInstaller:
         self._log("install", state, str(managed_id))
         return {"ok": True, "state": state, "app_id": str(managed_id), "metadata": metadata,
                 "prefix": str(prefix), "desktop_file": str(desktop), "refresh_ok": refreshed,
-                "output": (output or "").strip()}
-
-    def _stage_source_for_id(self, source, managed_id):
-        app_dir = self._ensure_private_directory(self.root / managed_id, create=True)
-        source_dir = self._ensure_private_directory(app_dir / "source", create=True)
-        staged = source_dir / ("installer" + pathlib.Path(source).suffix.lower())
-        temporary = source_dir / (".installer.%s.tmp" % os.getpid())
-        descriptor = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-        digest = hashlib.sha256(); total = 0
-        try:
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError("安装源不再是普通文件。")
-            with os.fdopen(descriptor, "rb", closefd=True) as source_handle:
-                descriptor = -1
-                with temporary.open("wb") as target_handle:
-                    for chunk in iter(lambda: source_handle.read(1024 * 1024), b""):
-                        total += len(chunk)
-                        if total > MAX_WINDOWS_PACKAGE_BYTES:
-                            raise OSError("安装文件超过允许大小。")
-                        digest.update(chunk); target_handle.write(chunk)
-                    target_handle.flush(); os.fsync(target_handle.fileno())
-            temporary.chmod(0o600); os.replace(temporary, staged); staged.chmod(0o600)
-            return staged, digest.hexdigest()
-        finally:
-            if descriptor >= 0:
-                os.close(descriptor)
-            _unlink_if_exists(temporary)
+                "publisher_verified": False}
 
     def _write_metadata_by_id(self, managed_id, payload):
         app_dir = self._ensure_private_directory(self.root / managed_id, create=False)
         _atomic_json(app_dir / "metadata.json", payload)
 
-    def _write_desktop_by_id(self, managed_id, name, launch_target):
+    def _write_desktop_by_id(self, managed_id, name):
         desktop = self.desktop_dir / ("ming-wine-%s.desktop" % managed_id)
         target_desktop = self.target_desktop_dir / ("ming-wine-target-%s.desktop" % managed_id)
         self._ensure_private_directory(desktop.parent, create=True)
@@ -659,9 +753,18 @@ class WineInstaller:
             "[Desktop Entry]\nType=Application\nName=%s\nExec=/usr/local/bin/ming-wine-installer run %s\nIcon=application-x-ms-dos-executable\nTerminal=false\nStartupWMClass=%s\nX-Ming-Managed=true\n"
             % (_desktop_escape(name), managed_id, _desktop_escape(name)), encoding="utf-8")
         target_desktop.chmod(0o644)
+        if (os.access("/usr/local/bin/ming-launch", os.X_OK)
+                and re.fullmatch(r"[/A-Za-z0-9_.-]+", str(target_desktop))):
+            launch = "/usr/local/bin/ming-launch --desktop-file %s --source desktop" % target_desktop
+        else:
+            # Ming 27 ships the Wine manager without the legacy launch broker.
+            # Only the validated ID crosses the desktop Exec boundary.
+            launch = "/usr/local/bin/ming-wine-installer run " + managed_id
         desktop.write_text(
-            "[Desktop Entry]\nType=Application\nName=%s\nComment=通过 Ming Wine 兼容层启动\nExec=/usr/local/bin/ming-launch --desktop-file %s --source desktop\nIcon=application-x-ms-dos-executable\nTerminal=false\nCategories=Utility;\nStartupNotify=true\nX-Ming-Wine-App=%s\nX-Ming-Managed=true\n"
-            % (_desktop_escape(name), str(target_desktop), managed_id), encoding="utf-8")
+            "[Desktop Entry]\nType=Application\nName=%s\nComment=通过 Ming Wine 兼容层启动\nExec=%s\n"
+            "Icon=application-x-ms-dos-executable\nTerminal=false\nCategories=Utility;\nStartupNotify=true\n"
+            "X-Ming-Wine-App=%s\nX-Ming-Managed=true\n"
+            % (_desktop_escape(name), launch, managed_id), encoding="utf-8")
         desktop.chmod(0o644)
         return desktop
 
@@ -695,7 +798,7 @@ class WineInstaller:
         except (OSError, RuntimeError, ValueError):
             return None
         if (not relative.parts or any(part in ("", ".", "..") for part in relative.parts)
-                or relative.suffix.lower() != ".exe"):
+                or relative.suffix.lower() != ".exe" or relative.parts[0] != "drive_c"):
             return None
         current = prefix_absolute
         uid = None
@@ -714,12 +817,17 @@ class WineInstaller:
             if stat.S_ISLNK(info.st_mode):
                 return None
             if is_last:
-                if not stat.S_ISREG(info.st_mode):
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                     return None
             elif not stat.S_ISDIR(info.st_mode):
                 return None
             if uid is not None and int(getattr(info, "st_uid", uid)) != uid:
                 return None
+        try:
+            with current.open("rb") as stream:
+                _pe_info(stream, os.fstat(stream.fileno()).st_size)
+        except (OSError, ValueError):
+            return None
         return current
 
     def _lab_state(self, application):
@@ -737,6 +845,8 @@ class WineInstaller:
         }
 
     def launch(self, application):
+        if self.uid_getter() == 0:
+            return {"ok": False, "state": "permission_denied", "error": "请以普通用户运行 Wine。"}
         metadata = self._load_metadata(application)
         if not metadata or metadata.get("state") not in {"installed", "installed_with_refresh_warning"}:
             return {"ok": False, "state": "not_installed", "error": "找不到可启动的 Wine 应用。"}
@@ -746,11 +856,6 @@ class WineInstaller:
             self._log("launch", "launch_target_invalid", application, "target outside prefix or missing")
             return {"ok": False, "state": "launch_target_invalid", "error": "应用启动目标不在受信任的 Wine 前缀内。"}
         env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH=str(metadata.get("architecture") or "win64"))
-        launch_output = self._channel_log_path(application, "launch")
-        launch_output.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        launch_output.parent.chmod(0o700)
-        launch_output.touch(exist_ok=True)
-        launch_output.chmod(0o600)
         try:
             process = self.spawner(
                 ("wine", str(target)), env=env, shell=False,
@@ -774,6 +879,8 @@ class WineInstaller:
         return {"ok": True, "state": "started", "pid": getattr(process, "pid", 0)}
 
     def run_foreground(self, application):
+        if self.uid_getter() == 0:
+            return {"ok": False, "state": "permission_denied", "error": "请以普通用户运行 Wine。"}
         metadata = self._load_metadata(application)
         if not metadata or metadata.get("state") not in {"installed", "installed_with_refresh_warning"}:
             return {"ok": False, "state": "not_installed", "error": "找不到可启动的 Wine 应用。"}
@@ -812,11 +919,16 @@ class WineInstaller:
         return {"ok": True, "state": "exec_requested", "argv": command}
 
     def uninstall(self, application):
+        if self.uid_getter() == 0:
+            return {"ok": False, "state": "permission_denied", "error": "请以普通用户运行 Wine。"}
         app_dir = self.app_dir_for(application)
         prefix = self.prefix_for(application)
         desktop = self.desktop_for(application)
         metadata = self._load_metadata(application) or {}
-        launch_target = pathlib.Path(str(metadata.get("launch_target") or ""))
+        launch_target = self._validated_launch_target(application, metadata)
+        if not launch_target or metadata.get("state") not in ("installed", "installed_with_refresh_warning"):
+            return {"ok": False, "state": "uninstall_unverified",
+                    "error": "无法确认已安装的程序。为保护数据，保留了原有兼容环境。"}
         try:
             self._ensure_private_directory(app_dir, create=False)
             self._ensure_private_directory(prefix, create=False)
@@ -827,7 +939,14 @@ class WineInstaller:
         if not app_dir.is_dir() or not prefix.is_dir():
             return {"ok": False, "state": "not_installed", "prefix": str(prefix), "error": "找不到该应用的 Wine 前缀。"}
         try:
-            rc, output, stderr = self.runner(("wine", "uninstaller"), timeout=120, env=dict(os.environ, WINEPREFIX=str(prefix)))
+            command = ("wine", "uninstaller")
+            if metadata.get("kind") == "msi":
+                staged = self._ensure_private_directory(app_dir / "source", create=False) / "installer.msi"
+                self._ensure_private_file(staged)
+                if self._sha256_file(staged) != metadata.get("source_sha256"):
+                    raise OSError("已保存的 MSI 文件已变化，请重新检查。")
+                command = ("wine", "msiexec", "/x", str(staged))
+            rc, output, stderr = self.runner(command, timeout=300, env=dict(os.environ, WINEPREFIX=str(prefix)))
         except (OSError, subprocess.SubprocessError) as exc:
             self._log("uninstall", "uninstall_failed", application, exc)
             return {"ok": False, "state": "uninstall_failed", "error": self._redact(exc)}
@@ -844,7 +963,11 @@ class WineInstaller:
             resolved_app = self._ensure_private_directory(app_dir, create=False)
             if resolved_app.parent != resolved_root:
                 raise OSError("拒绝清理 Wine 应用目录以外的路径。")
-            shutil.rmtree(resolved_app)
+            # A vendor uninstaller can leave user data behind. Move the one
+            # managed prefix out of the active list, preserving its contents.
+            recovery = self._ensure_private_directory(self.root.parent / "recovery", create=True)
+            saved = pathlib.Path(tempfile.mkdtemp(prefix=self.app_id(application) + "-", dir=str(recovery)))
+            os.rename(resolved_app, saved / "app")
             try:
                 desktop.unlink()
             except FileNotFoundError:
@@ -858,7 +981,7 @@ class WineInstaller:
             return {"ok": False, "state": "cleanup_failed", "error": self._redact(exc)}
         self._refresh_desktop()
         self._log("uninstall", "uninstalled", application)
-        return {"ok": True, "state": "uninstalled", "prefix": str(prefix), "output": (output or "").strip()}
+        return {"ok": True, "state": "uninstalled", "prefix": str(prefix), "recovery": str(saved / "app")}
 
     def list_apps(self):
         items = []
@@ -893,18 +1016,26 @@ class WineInstaller:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="ming-wine-installer")
-    parser.add_argument("action", choices=("runtime", "install", "launch", "run", "uninstall", "list"))
+    parser.add_argument("action", choices=("runtime", "inspect", "install", "launch", "run", "uninstall", "list"))
     parser.add_argument("value", nargs="?")
+    parser.add_argument("--reviewed", help="identity returned by inspect")
     args = parser.parse_args(argv)
     installer = WineInstaller()
-    if args.action == "runtime":
+    if installer.uid_getter() == 0:
+        result = {"ok": False, "state": "permission_denied", "error": "请以普通用户运行 Windows 兼容助手。"}
+    elif args.action == "runtime":
         result = installer.detect_runtime()
     elif args.action == "list":
         result = {"ok": True, "state": "listed", "apps": installer.list_apps()}
     elif not args.value:
         result = {"ok": False, "state": "invalid_request", "error": "缺少应用或安装文件。"}
+    elif args.action == "inspect":
+        result = installer.inspect(args.value)
     elif args.action == "install":
-        result = installer.install(args.value)
+        if not re.fullmatch(r"[0-9a-f]{64}", args.reviewed or ""):
+            result = {"ok": False, "state": "review_required", "error": "请先检查文件并确认安装。"}
+        else:
+            result = installer.install(args.value, reviewed=args.reviewed)
     elif args.action == "launch":
         result = installer.launch(args.value)
     elif args.action == "run":

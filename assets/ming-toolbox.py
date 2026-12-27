@@ -3,6 +3,7 @@
 
 import argparse
 import importlib.util
+import importlib.machinery
 import json
 import os
 import pathlib
@@ -145,7 +146,9 @@ def _load_wine_module():
     for path in candidates:
         if not path.is_file():
             continue
-        spec = importlib.util.spec_from_file_location("ming_wine_installer_for_toolbox", path)
+        module_name = "ming_wine_installer_for_toolbox"
+        loader = importlib.machinery.SourceFileLoader(module_name, str(path))
+        spec = importlib.util.spec_from_file_location(module_name, path, loader=loader)
         if spec is None or spec.loader is None:
             continue
         module = importlib.util.module_from_spec(spec)
@@ -520,20 +523,11 @@ class ToolboxController:
         return result
 
     def launch_windows_app(self, item):
-        desktop = pathlib.Path(str(item.get("desktop_file") or ""))
-        allowed = self.home / ".local/share/applications"
+        app_id = str(item.get("app_id") or "")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", app_id):
+            return {"ok": False, "state": "launcher_invalid", "error": "应用 ID 无效。"}
         try:
-            resolved = desktop.resolve(strict=True)
-            allowed = allowed.resolve(strict=True)
-        except OSError as exc:
-            return {"ok": False, "state": "launcher_missing", "error": str(exc)}
-        if resolved.parent != allowed:
-            return {"ok": False, "state": "launcher_invalid", "error": "应用入口不在受信任目录中。"}
-        try:
-            subprocess.Popen(
-                ["/usr/local/bin/ming-launch", "--desktop-file", str(resolved), "--source", "settings"],
-                shell=False,
-            )
+            subprocess.Popen(["/usr/local/bin/ming-wine-installer", "run", app_id], shell=False)
         except OSError as exc:
             return {"ok": False, "state": "launch_failed", "error": str(exc)}
         return {"ok": True, "state": "launch_requested"}
@@ -753,7 +747,7 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             if requested_section in ALL_SECTIONS:
                 self.tabs.set_visible_child_name(requested_section)
             if requested_file:
-                self._queue_install("windows", requested_file)
+                self._install_file(requested_file)
             if requested_wine:
                 self._queue_install("wine", requested_wine, requested_wine_request_id)
             self.present()
@@ -1042,7 +1036,23 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             dialog.destroy()
 
         def _install_file(self, path):
-            self._queue_install("windows", path)
+            # An external file-open event must never imply consent to run it.
+            if not path:
+                return
+            if os.access("/usr/local/bin/ming-compat", os.X_OK):
+                try:
+                    subprocess.Popen(["/usr/local/bin/ming-compat", str(path)], shell=False)
+                except OSError:
+                    _show_dialog("Windows 兼容助手", "无法打开兼容助手。", error=True)
+                return
+            confirm = Adw.MessageDialog.new(self, "运行 Windows 安装程序？",
+                                            "仅运行来源可信的文件。Wine 程序仍能访问个人文件。")
+            confirm.add_response("cancel", "取消")
+            confirm.add_response("run", "确认运行")
+            confirm.set_default_response("cancel")
+            confirm.set_close_response("cancel")
+            confirm.connect("response", lambda _, key: self._queue_install("windows", path) if key == "run" else None)
+            confirm.present()
 
         def _install_wine_manifest(self, app_id, request_id=""):
             self._queue_install("wine", app_id, request_id)
@@ -1082,7 +1092,7 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
             try:
                 confirmed = subprocess.run(
                     ["zenity", "--question", "--title", "卸载 Windows 应用",
-                     "--text", "确定卸载 %s？只会删除它自己的 Wine 环境。" % name,
+                     "--text", "确定卸载 %s？请按卸载程序提示操作。残余环境会转到本机恢复目录。" % name,
                      "--ok-label", "卸载", "--cancel-label", "取消", "--width", "460"],
                     timeout=60, check=False, shell=False,
                 ).returncode == 0

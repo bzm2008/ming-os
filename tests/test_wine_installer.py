@@ -3,6 +3,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 def _unlink_if_exists(path):
     """Python 3.6 compatible _unlink_if_exists(Path).
@@ -24,8 +25,23 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 
+def fixture_pe(machine=0x8664, flags=2, subsystem=2):
+    """Structurally complete, non-running test data with one empty code section."""
+    raw = bytearray(1024)
+    raw[:2] = b"MZ"
+    raw[60:64] = (128).to_bytes(4, "little")
+    raw[128:132] = b"PE\0\0"
+    for offset, value in ((132, machine), (134, 1), (148, 240), (150, flags),
+                          (152, 0x10B if machine == 0x14C else 0x20B), (220, subsystem)):
+        raw[offset:offset + 2] = value.to_bytes(2, "little")
+    for offset, value in ((168, 4096), (212, 512), (404, 4096), (408, 512),
+                          (412, 512), (428, 0x60000020)):
+        raw[offset:offset + 4] = value.to_bytes(4, "little")
+    return bytes(raw)
+
+
 class WineInstallerTests(unittest.TestCase):
-    def test_runtime_requires_wine_and_executes_safe_wineboot_probe(self):
+    def test_runtime_requires_wine_without_invoking_wineboot_in_default_prefix(self):
         calls = []
 
         def runner(command, timeout=20, env=None):
@@ -41,7 +57,7 @@ class WineInstallerTests(unittest.TestCase):
         ).detect_runtime()
         self.assertTrue(result["ok"])
         self.assertEqual(["wine", "--version"], list(calls[0]))
-        self.assertIn(("wineboot", "--help"), calls)
+        self.assertEqual([("wine", "--version")], calls)
 
     def test_prefix_uses_per_application_apps_directory_and_metadata_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -60,18 +76,18 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "sample.exe"
-            source.write_bytes(b"MZ first")
+            source.write_bytes(fixture_pe() + b"first")
 
             def runner(command, timeout=20, env=None):
                 if len(command) > 1 and command[0] == "wine" and str(command[1]).lower().endswith(".exe"):
                     target = pathlib.Path(env["WINEPREFIX"]) / "drive_c/Program Files/Sample/sample.exe"
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"MZ app")
+                    target.write_bytes(fixture_pe())
                 return 0, "", ""
 
             installer = MODULE.WineInstaller(home=root / "home", runner=runner)
             self.assertTrue(installer.install(source)["ok"])
-            source.write_bytes(b"MZ second")
+            source.write_bytes(fixture_pe() + b"second")
             result = installer.install(source)
             self.assertFalse(result["ok"])
             self.assertEqual("source_conflict", result["state"])
@@ -80,7 +96,7 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "sample.msi"
-            source.write_bytes(b"MSI")
+            source.write_bytes(bytes.fromhex("d0cf11e0a1b11ae1") + bytes(504))
             calls = []
 
             def runner(command, timeout=20, env=None):
@@ -88,11 +104,12 @@ class WineInstallerTests(unittest.TestCase):
                 if tuple(command)[:3] == ("wine", "msiexec", "/i"):
                     target = pathlib.Path(env["WINEPREFIX"]) / "drive_c/Program Files/Sample/sample.exe"
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"MZ app")
+                    target.write_bytes(fixture_pe())
                 return 0, "installed", ""
 
             installer = MODULE.WineInstaller(home=root / "home", runner=runner)
-            result = installer.install(source)
+            with mock.patch.object(MODULE, "_msi_info", return_value=("win64", ["wine64", "msiexec"], [])):
+                result = installer.install(source)
             self.assertTrue(result["ok"])
             install_call = next(item for item in calls if item[0][:3] == ("wine", "msiexec", "/i"))
             self.assertTrue(install_call[0][3].endswith("installer.msi"))
@@ -108,7 +125,7 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "downloaded-artifact.exe"
-            source.write_bytes(b"MZ managed")
+            source.write_bytes(fixture_pe())
             managed_id = "notepad-plus-plus-wine"
             declared_target = "drive_c/Program Files/Notepad++/notepad++.exe"
 
@@ -116,7 +133,7 @@ class WineInstallerTests(unittest.TestCase):
                 if len(command) > 1 and command[0] == "wine" and str(command[1]).lower().endswith(".exe"):
                     target = pathlib.Path(env["WINEPREFIX"]) / declared_target
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"MZ app")
+                    target.write_bytes(fixture_pe())
                 return 0, "", ""
 
             installer = MODULE.WineInstaller(home=root / "home", runner=runner)
@@ -136,7 +153,7 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "downloaded-artifact.exe"
-            source.write_bytes(b"MZ managed")
+            source.write_bytes(fixture_pe())
 
             installer = MODULE.WineInstaller(
                 home=root / "home", runner=lambda *args, **kwargs: (0, "", ""))
@@ -154,14 +171,14 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "downloaded-artifact.exe"
-            source.write_bytes(b"MZ managed")
+            source.write_bytes(fixture_pe())
             declared_target = "drive_c/Program Files/Managed/managed.exe"
 
             def runner(command, timeout=20, env=None):
                 if len(command) > 1 and command[0] == "wine" and str(command[1]).lower().endswith(".exe"):
                     target = pathlib.Path(env["WINEPREFIX"]) / declared_target
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"MZ app")
+                    target.write_bytes(fixture_pe())
                 return 0, "", ""
 
             installer = MODULE.WineInstaller(home=root / "home", runner=runner)
@@ -180,7 +197,7 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "payload.exe"
-            source.write_bytes(b"MZ")
+            source.write_bytes(fixture_pe())
             link = root / "link.exe"
             try:
                 link.symlink_to(source)
@@ -196,16 +213,12 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "legacy.exe"
-            payload = bytearray(b"MZ" + b"\0" * 0x3c)
-            payload[0x3c:0x3c + 4] = (0x40).to_bytes(4, "little")
-            payload.extend(b"\0" * (0x40 - len(payload)))
-            payload.extend(b"PE\0\0" + (0x14C).to_bytes(2, "little"))
-            source.write_bytes(payload)
+            source.write_bytes(fixture_pe(machine=0x14C))
             def runner(command, timeout=20, env=None):
                 if len(command) > 1 and command[0] == "wine" and str(command[1]).lower().endswith(".exe"):
                     target = pathlib.Path(env["WINEPREFIX"]) / "drive_c/Program Files/Legacy/legacy.exe"
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"MZ app")
+                    target.write_bytes(fixture_pe())
                 return 0, "", ""
 
             installer = MODULE.WineInstaller(
@@ -220,11 +233,7 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "legacy.exe"
-            payload = bytearray(b"MZ" + b"\0" * 0x3c)
-            payload[0x3c:0x3c + 4] = (0x40).to_bytes(4, "little")
-            payload.extend(b"\0" * (0x40 - len(payload)))
-            payload.extend(b"PE\0\0" + (0x14C).to_bytes(2, "little"))
-            source.write_bytes(payload)
+            source.write_bytes(fixture_pe(machine=0x14C))
             installer = MODULE.WineInstaller(
                 home=root / "home", runner=lambda *_args, **_kwargs: (0, "", ""),
                 executable=lambda name: "/usr/bin/" + name if name == "wineboot" else None,
@@ -241,7 +250,7 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "managed.exe"
-            source.write_bytes(b"MZ managed")
+            source.write_bytes(fixture_pe())
             apps_root = root / "home/.local/share/ming-wine/apps"
             apps_root.mkdir(parents=True)
             outside = root / "outside"
@@ -266,7 +275,7 @@ class WineInstallerTests(unittest.TestCase):
             root = pathlib.Path(directory)
             home = root / "home"
             source = root / "managed.exe"
-            source.write_bytes(b"MZ managed")
+            source.write_bytes(fixture_pe())
             installer = MODULE.WineInstaller(
                 home=home, runner=lambda *_args, **_kwargs: (0, "", ""))
             apps_root = home / ".local/share/ming-wine/apps"
@@ -291,7 +300,7 @@ class WineInstallerTests(unittest.TestCase):
             root = pathlib.Path(directory)
             home = root / "home"
             source = root / "managed.exe"
-            source.write_bytes(b"MZ managed")
+            source.write_bytes(fixture_pe())
             installer = MODULE.WineInstaller(
                 home=home, runner=lambda *_args, **_kwargs: (0, "", ""))
             app_dir = installer.app_dir_for(source)
@@ -314,7 +323,7 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "sample.exe"
-            source.write_bytes(b"MZ")
+            source.write_bytes(fixture_pe())
             calls = []
 
             def runner(command, timeout=20, env=None):
@@ -322,7 +331,7 @@ class WineInstallerTests(unittest.TestCase):
                 if len(command) > 1 and command[0] == "wine" and str(command[1]).lower().endswith(".exe"):
                     target = pathlib.Path(env["WINEPREFIX"]) / "drive_c/Program Files/Sample/sample.exe"
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"MZ app")
+                    target.write_bytes(fixture_pe())
                 if tuple(command)[:2] == ("wine", "uninstaller"):
                     target = pathlib.Path(env["WINEPREFIX"]) / "drive_c/Program Files/Sample/sample.exe"
                     _unlink_if_exists(target)
@@ -341,17 +350,18 @@ class WineInstallerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             source = root / "sample.exe"
-            source.write_bytes(b"MZ")
+            source.write_bytes(fixture_pe())
 
             def runner(command, timeout=20, env=None):
                 if len(command) > 1 and command[0] == "wine" and str(command[1]).lower().endswith(".exe"):
                     target = pathlib.Path(env["WINEPREFIX"]) / "drive_c/Program Files/Sample/sample.exe"
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(b"MZ app")
+                    target.write_bytes(fixture_pe())
                 return 0, "", ""
 
             installer = MODULE.WineInstaller(home=root / "home", runner=runner)
-            result = installer.install(source)
+            with mock.patch.object(MODULE.os, "access", return_value=True):
+                result = installer.install(source)
             self.assertTrue(result["ok"])
             text = pathlib.Path(result["desktop_file"]).read_text(encoding="utf-8")
             self.assertIn("/usr/local/bin/ming-launch", text)
@@ -386,7 +396,7 @@ class WineInstallerTests(unittest.TestCase):
             prefix = app_dir / "prefix"
             target = prefix / "drive_c/Program Files/Demo/demo.exe"
             target.parent.mkdir(parents=True)
-            target.write_bytes(b"MZ")
+            target.write_bytes(fixture_pe())
             (app_dir / "metadata.json").write_text(json.dumps({
                 "app_id": "demo", "state": "installed", "launch_target": str(target),
                 "architecture": "win64",
@@ -453,7 +463,7 @@ class WineInstallerTests(unittest.TestCase):
             prefix = app_dir / "prefix"
             target = prefix / "drive_c/Program Files/Demo/demo.exe"
             target.parent.mkdir(parents=True)
-            target.write_bytes(b"MZ")
+            target.write_bytes(fixture_pe())
             outside = root / "metadata.json"
             outside.write_text(json.dumps({
                 "app_id": "demo", "state": "installed", "launch_target": str(target),
@@ -475,7 +485,7 @@ class WineInstallerTests(unittest.TestCase):
             app_dir = root / ".local/share/ming-wine/apps/demo"
             target = app_dir / "prefix/drive_c/Program Files/Demo/demo.exe"
             target.parent.mkdir(parents=True)
-            target.write_bytes(b"MZ")
+            target.write_bytes(fixture_pe())
             (app_dir / "metadata.json").write_text(json.dumps({
                 "app_id": "demo", "state": "installed", "launch_target": str(target),
                 "architecture": "win64",

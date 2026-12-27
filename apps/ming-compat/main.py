@@ -100,52 +100,125 @@ def launch(path=None, query=''):
         wine=Adw.PreferencesGroup(title='使用 Wine',description='独立前缀不等于安全沙箱。Windows 程序仍可能访问个人文件。仅运行你信任的程序。')
         box.append(wine)
         runtime=bool(shutil.which('wine') and shutil.which('wineboot'))
-        def worker(argv,done):
+        manager='/usr/local/bin/ming-wine-installer'
+
+        def worker(argv,done,timeout=960):
             box.set_sensitive(False)
-            def finish(message):
+            def finish(completed):
                 box.set_sensitive(True)
+                try:
+                    message=done(completed) if completed else '未完成操作，请检查运行环境或稍后重试。'
+                except (ValueError,KeyError,TypeError):
+                    message='兼容组件未返回有效结果。'
                 status.set_text(message)
                 return False
             def job():
                 try:
                     p=subprocess.run(argv,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                                     stderr=subprocess.DEVNULL,universal_newlines=True,errors='replace',cwd=Path.home())
-                    message=done(p)
-                except (OSError,ValueError,KeyError):
-                    message='未完成操作，请检查运行环境。'
-                GLib.idle_add(finish,message)
+                                     stderr=subprocess.DEVNULL,universal_newlines=True,errors='replace',
+                                     cwd=Path.home(),timeout=timeout,check=False,shell=False)
+                except (OSError,subprocess.SubprocessError):
+                    p=None
+                GLib.idle_add(finish,p)
             threading.Thread(target=job,daemon=True).start()
-        def confirm(runtime_only):
-            prompt=Adw.MessageDialog(transient_for=window,heading='安装兼容环境？' if runtime_only else '确认运行该安装包？',
-                body=('将从系统仓库安装 64 位 Wine 和字体。不会运行你的文件。安装完成后请重新打开助手。'
-                      if runtime_only else str(path)+'\n请确认来源可信。运行此程序不需要管理员权限。'))
+
+        def confirm(title,body,label,callback):
+            prompt=Adw.MessageDialog(transient_for=window,heading=title,body=body)
             prompt.add_response('cancel','取消')
-            prompt.add_response('go','安装环境' if runtime_only else '确认运行')
+            prompt.add_response('go',label)
             prompt.set_default_response('cancel')
             prompt.set_close_response('cancel')
-            def reply(_,key):
-                if key!='go':
-                    return
-                if runtime_only:
-                    worker(['/usr/bin/pkexec','/usr/local/sbin/ming-wine-on-demand'],
-                           lambda p:'环境已安装。请重新打开兼容助手。' if not p.returncode else '授权或安装未完成，请检查仓库和可用空间。')
-                    return
-                try:
-                    if os.geteuid()==0 or not stamp or identity(path)!=stamp:
-                        raise ValueError()
-                except (ValueError,OSError):
-                    status.set_text('文件或用户已变化。请重新打开文件并确认。')
-                    return
-                def result(p):
-                    report=json.loads(p.stdout)
-                    return '操作完成，请查看开始菜单。' if p.returncode==0 and report.get('ok') else str(report.get('error') or '未找到可用的启动入口。')[:150]
-                worker(['/usr/local/bin/ming-wine-installer','install',str(path)],result)
-            prompt.connect('response',reply)
+            prompt.connect('response',lambda _,key:callback() if key=='go' else None)
             prompt.present()
-        if not runtime:
-            action(wine,'安装兼容环境','按需下载，占用空间较大。部分 32 位程序和硬件驱动无法运行。','准备',lambda _:confirm(True))
-        elif stamp:
-            action(wine,'尝试运行','将以当前用户运行，不能保证 Windows 软件兼容。','继续',lambda _:confirm(False))
+
+        def prepare(_):
+            confirm('安装兼容环境？','将从系统仓库安装 64 位 Wine 和字体。安装完成后请重新打开助手。'
+                    '这一步不会运行 Windows 文件。','安装环境',
+                    lambda:worker(['/usr/bin/pkexec','/usr/local/sbin/ming-wine-on-demand'],
+                                  lambda p:'环境已安装。请重新打开兼容助手。' if not p.returncode
+                                  else '授权或安装未完成，请检查仓库和可用空间。'))
+
+        managed=Adw.PreferencesGroup(title='本机 Windows 应用')
+        managed.set_visible(False)
+
+        def manage(item):
+            app_id=str(item.get('app_id',''))
+            if (not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}',app_id)
+                    or item.get('state') not in ('installed','installed_with_refresh_warning')):
+                return
+            name=str(item.get('name') or app_id)[:80]
+            row=Adw.ActionRow()
+            row.set_use_markup(False)
+            row.set_title(name)
+            row.set_subtitle('64 位' if item.get('architecture')=='win64' else '32 位')
+            managed.add(row)
+            managed.set_visible(True)
+
+            def operation(command):
+                def completed(p):
+                    result=json.loads(p.stdout)
+                    if p.returncode or not result.get('ok'):
+                        return str(result.get('error') or '未完成操作。')[:200]
+                    if command=='uninstall':
+                        managed.remove(row)
+                        return '已卸载。剩余文件保留在 ~/.local/share/ming-wine/recovery/。'
+                    return '进程已启动。请在应用窗口确认是否可用。'
+                worker([manager,command,app_id],completed,330)
+            for label,callback in (
+                    ('打开',lambda _:operation('launch')),
+                    ('卸载',lambda _:confirm('卸载 Windows 应用？',
+                        name+' 将交给卸载程序处理。成功后，剩余文件会移到本机恢复目录。','卸载',
+                        lambda:operation('uninstall')))):
+                button=Gtk.Button(label=label,valign=Gtk.Align.CENTER)
+                button.connect('clicked',callback)
+                row.add_suffix(button)
+
+        def install(review):
+            try:
+                if os.geteuid()==0 or not stamp or identity(path)!=stamp:
+                    raise ValueError()
+            except (ValueError,OSError):
+                status.set_text('文件或用户已变化。请重新打开文件并确认。')
+                return
+            def result(p):
+                report=json.loads(p.stdout)
+                if p.returncode or not report.get('ok'):
+                    return str(report.get('error') or '未找到可用的启动入口。')[:200]
+                manage(report['metadata'])
+                return '已创建应用入口。请选择“打开”检查实际运行情况。'
+            worker([manager,'install',str(path),'--reviewed',review['identity']],result)
+
+        def inspected(p):
+            review=json.loads(p.stdout)
+            if p.returncode or not review.get('ok'):
+                return str(review.get('error') or '无法核对该文件。')[:200]
+            label='64 位' if review['architecture']=='win64' else '32 位'
+            detail='%s · %s · %s' % (review['kind'].upper(),label,GLib.format_size(review['size']))
+            needs='检测到的运行要求：'+'、'.join(review['requirements'])
+            extra='。此应用还可能需要厂商运行库，驱动及反作弊组件未验证。'
+            if review['architecture']=='win32' and not (shutil.which('wine32') or os.access('/usr/lib/wine/wine',os.X_OK)):
+                return detail+'。本机没有 32 位 Wine 组件，请优先选择 x64 或 Linux 版本。'
+            if runtime:
+                action(wine,'确认来源后运行',needs+extra,'继续',lambda _:confirm('运行该 Windows 文件？',
+                       str(path.name)+'\n'+detail+'\nSHA256 '+review['sha256'][:16]+'…\n'
+                       '未验证发布者签名。程序会以你的身份运行，能访问个人文件。','确认运行',
+                       lambda:install(review)))
+            else:
+                action(wine,'安装兼容环境',needs+extra,'准备',prepare)
+            return detail+'。仅完成文件检查，未运行程序。'
+
+        if stamp:
+            status.set_text('正在本机检查文件类型、架构和内容摘要…')
+            worker([manager,'inspect',str(path)],inspected,180)
+        elif not path:
+            if not runtime:
+                action(wine,'安装兼容环境','按需下载 64 位 Wine 和字体。','准备',prepare)
+            def listed(p):
+                items=json.loads(p.stdout)
+                for item in items.get('apps',[]):
+                    manage(item)
+                return '请先尝试原生版本。仅打开此窗口不会运行安装包。'
+            worker([manager,'list'],listed,15)
         def pick(_):
             file=Gtk.FileChooserNative(title='选择 Windows 安装包',transient_for=window,action=Gtk.FileChooserAction.OPEN)
             mask=Gtk.FileFilter()
@@ -162,6 +235,7 @@ def launch(path=None, query=''):
             file.connect('response',chosen)
             file.show()
         action(wine,'选择其他文件','支持 .exe 和 .msi。','浏览',pick)
+        box.append(managed)
         window.present()
     app.connect('activate',activate)
     return app.run([])

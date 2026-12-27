@@ -1,0 +1,25 @@
+name: Ming 27 compatibility center
+on:
+  push:
+    branches: [codex/ming-os-27-rc2]
+    paths: ['tools/qa/compatibility-request']
+permissions:
+  contents: read
+jobs:
+  windows:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Roundtrip local synthetic 64-bit Windows software offline as an unprivileged user
+        run: bash tools/qa/vendor27/wine.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-wine
+          path: ${{ runner.temp }}/wine27.json
+          if-no-files-found: error
+          retention-days: 7
