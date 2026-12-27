@@ -1,0 +1,234 @@
+"""No installed apps, credentials, network access or privileges required."""
+import hashlib
+import importlib.util
+import io
+import json
+import pathlib
+import tempfile
+import types
+import unittest
+import urllib.request
+from unittest import mock
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CATALOG = ROOT / "assets/ming-store-catalog"
+IDS = {
+    "wechat": ("wechat", "4.1.13.29", "wechat.desktop", "dldir1v6.qq.com"),
+    "qq": ("linuxqq", "3.2.36-55723", "qq.desktop", "qqdl.gtimg.cn"),
+    "tencent-meeting": ("wemeet", "3.26.10.401", "wemeetapp.desktop", "updatecdn.meeting.qq.com"),
+}
+
+
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, ROOT / file)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+control = load("vendor27_control", "assets/ming-store-control.py")
+probe = load("vendor27_probe", "tools/qa/vendor27/probe.py")
+core = control._load_core()
+
+
+def response(url, data):
+    stream = io.BytesIO(data)
+    stream.getcode = lambda: 200
+    stream.geturl = lambda: url
+    stream.headers = {"Content-Length": str(len(data))}
+    return stream
+
+
+class Vendor27Tests(unittest.TestCase):
+    def test_exact_paths_bind_program_version_architecture_and_desktop(self):
+        provider = core.VendorOfficialProvider(CATALOG)
+        for app, (package, version, desktop, host) in IDS.items():
+            with self.subTest(app=app):
+                item = provider.resolve(app)
+                self.assertEqual((package, item["download_url"]), probe.SOURCES[app])
+                self.assertEqual(package, item["package_name"])
+                self.assertEqual(version, item["resolved_version"])
+                self.assertEqual("amd64", item["resolved_architecture"])
+                self.assertEqual([desktop], item["desktop_ids"])
+                self.assertEqual("catalog", item["installation_mode"])
+                self.assertNotIn("requires_user_artifact", item)
+                self.assertRegex(item["sha256"], r"^[0-9a-f]{64}$")
+                url = item["download_url"]
+                self.assertTrue(url.startswith("https://" + host + "/"))
+                self.assertNotIn("?", url)
+                self.assertEqual(url.rsplit("/", 1)[1], item["artifact_filename"])
+                for change in ({"download_url": url + "?new=1"},
+                               {"download_url": url.replace(host, host + ".example")},
+                               {"download_url": url.replace(".deb", ".arm64.deb")},
+                               {"version": "1.0"}, {"package_name": "fake"},
+                               {"architectures": ["arm64"]}, {"identity": {"sha256": None}},
+                               {"download_size": 0}, {"enabled": False}):
+                    with mock.patch.object(provider, "get", return_value=dict(item, **change)):
+                        with self.assertRaises(core.ProviderUnavailable):
+                            provider.resolve(app)
+
+    def test_qq_public_ticket_scoped_to_the_reviewed_deb_and_resume(self):
+        base = probe.SOURCES["qq"][1]
+        client = mock.Mock()
+
+        def serve(req, timeout):
+            if req.get_method() == "POST":
+                self.assertTrue(req.full_url.startswith("https://im.qq.com/"))
+                self.assertEqual({"url": base}, json.loads(req.data))
+                self.assertIsNone(req.get_header("Range"))
+                return response(req.full_url, json.dumps({
+                    "retcode": 0, "data": {"url": base + "?temporary=1"}}).encode())
+            self.assertEqual(base + "?temporary=1", req.full_url)
+            self.assertEqual("bytes=32-", req.get_header("Range"))
+            self.assertIsNone(req.get_header("Cookie"))
+            return response(req.full_url, b"fixture")
+
+        client.open.side_effect = serve
+        with mock.patch.object(urllib.request, "build_opener", return_value=client):
+            opener = core.vendor_opener("qq")
+        with self.assertRaises(core.DownloadRejected):
+            opener(urllib.request.Request(base + "?other=1"), timeout=20)
+        client.open.assert_not_called()
+        req = urllib.request.Request(base, headers={"Range": "bytes=32-", "Cookie": "fixture"})
+        with opener(req, timeout=20) as result:
+            self.assertEqual(b"fixture", result.read())
+        self.assertEqual(2, client.open.call_count)
+        self.assertEqual(base, req.full_url)
+
+    def test_qq_official_denial_or_bad_link_never_falls_back(self):
+        base = probe.SOURCES["qq"][1]
+        for blob in [b"invalid", b'{"retcode":1}', b"x" * 16385, b'{"retcode":false}'] + [
+                json.dumps({"retcode": 0, "data": {"url": bad}}).encode() for bad in
+                [base, base + "/other?test", base + "?fragment#x", base.replace("https:", "http:") + "?test",
+                 base.replace(".cn/", ".cn.example/") + "?test", base + "?x\ny"]]:
+            with self.subTest(blob_size=len(blob)):
+                client = mock.Mock()
+                client.open.side_effect = lambda req, timeout: response(req.full_url, blob)
+                with mock.patch.object(urllib.request, "build_opener", return_value=client):
+                    opener = core.vendor_opener("qq")
+                with self.assertRaises(core.StoreError):
+                    opener(urllib.request.Request(base), timeout=10)
+                client.open.assert_called_once()
+        with self.assertRaises(core.DownloadRejected):
+            core._NoVendorRedirect().redirect_request(None, None, 302, "", {}, base)
+
+    def exercise(self, app, failure=None):
+        payload = b"!<arch>\nfixture"
+        request = types.SimpleNamespace(uid=1000, provider="vendor-official", app_id=app, request_id="a" * 32)
+        package, version, _, _ = IDS[app]
+        calls = []
+
+        def runner(command, timeout):
+            calls.append(command)
+            if command[0] == "dpkg":
+                return 0, ("arm64" if failure == "host" else "amd64") + "\n", ""
+            if command[0] == "dpkg-deb":
+                arch = "arm64" if failure == "arch" else "amd64"
+                name = "wrong" if failure == "package" else package
+                ver = "0" if failure == "version" else version
+                return 0, f"Package: {name}\nVersion: {ver}\nArchitecture: {arch}\nDepends: libgtk-3-0\n", ""
+            if command[0] == "apt-get":
+                self.assertIn("--no-remove", command)
+                self.assertEqual("install", command[-2])
+                self.assertEqual(payload, pathlib.Path(command[-1]).read_bytes())
+                if failure == "apt":
+                    return 100, "", "E: Unmet dependencies"
+                return 0, "", ""
+            if command[0] == "dpkg-query":
+                self.assertEqual(package, command[-1])
+                return 0, "ii \t%s\tamd64" % ("0" if failure == "readback" else version), ""
+            self.fail(command)
+
+        with tempfile.TemporaryDirectory() as temp:
+            ctl = control.StoreControl(catalog_root=CATALOG, runner=runner,
+                                       artifact_root=pathlib.Path(temp) / "cache")
+            ctl._journal = mock.Mock()
+            item = ctl._provider(request).resolve(app)
+            item["sha256"] = hashlib.sha256(payload).hexdigest()
+            item["download_size"] = len(payload)
+            data = payload if failure != "content" else b"modified"
+            get = mock.Mock(return_value=response(item["download_url"], data))
+            with mock.patch.object(ctl.core, "vendor_opener", return_value=get):
+                if failure:
+                    with self.assertRaises(control.StoreControlError) as caught:
+                        ctl._official_install(request, item, item, "install")
+                    if failure in {"content", "host", "package", "version", "arch"}:
+                        self.assertFalse(any(cmd[0] == "apt-get" for cmd in calls))
+                    if failure == "host":
+                        get.assert_not_called()
+                    if failure == "content":
+                        self.assertFalse(any(cmd[0] == "dpkg-deb" for cmd in calls))
+                    self.assertFalse(list(ctl.artifact_root.rglob("*.deb")))
+                    return caught.exception.state
+                state = ctl._official_install(request, item, item, "install")
+                self.assertEqual({"installed": True, "version": version, "architecture": "amd64"}, state)
+                self.assertEqual(["dpkg", "dpkg-deb", "apt-get", "dpkg-query"], [cmd[0] for cmd in calls])
+                self.assertEqual(item["download_url"], get.call_args.args[0].full_url)
+                self.assertFalse(list(ctl.artifact_root.rglob("*.deb")))
+
+    def test_three_installs_and_negative_paths(self):
+        for app in IDS:
+            with self.subTest(app=app):
+                self.exercise(app)
+            for fault, expected in {"content": "integrity_failed", "host": "unsupported_architecture",
+                                    "package": "identity_mismatch", "arch": "identity_mismatch",
+                                    "version": "identity_mismatch", "readback": "readback_failed",
+                                    "apt": "dependency_failed"}.items():
+                with self.subTest(app=app, fault=fault):
+                    self.assertEqual(expected, self.exercise(app, fault))
+
+    def test_probe_fails_closed_on_stale_or_incorrect_catalog(self):
+        provider = core.VendorOfficialProvider(CATALOG)
+        for app in IDS:
+            item = provider.resolve(app)
+            report = dict(url=item["download_url"], download_size=item["download_size"],
+                          fields={"Version": item["version"], "Package": item["package_name"],
+                                  "Architecture": "amd64"},
+                          sha256=item["sha256"], desktop_ids=item["desktop_ids"])
+            self.assertTrue(probe.matches(item, report))
+            for changed in ({"sha256": "0" * 64}, {"url": "https://example.com"},
+                            {"desktop_ids": ["hidden.desktop"]}, {"download_size": 1},
+                            {"fields": dict(report["fields"], Architecture="arm64")}):
+                self.assertFalse(probe.matches(item, dict(report, **changed)))
+
+
+session = load("vendor27_session", "tools/qa/vendor27/check_session.py")
+
+
+class SessionEvidenceTests(unittest.TestCase):
+    def test_other_app_window_or_hidden_tray_does_not_count(self):
+        def run(*command, **_kwargs):
+            outputs = {"xprop": "_NET_CLIENT_LIST(WINDOW): window id # 0x1a",
+                       "getwindowpid": "123", "search": "26",
+                       "getwindowgeometry": "WIDTH=350\nHEIGHT=400"}
+            return outputs[command[0] if command[0] == "xprop" else command[1]]
+
+        with mock.patch.object(session, "vendor_processes", return_value={123: "/opt/QQ/qq"}), \
+                mock.patch.object(session, "run", side_effect=run):
+            self.assertEqual([350, 400], session.visible_window("qq", {"/opt/QQ/qq"})[2])
+            with self.assertRaisesRegex(RuntimeError, "no_visible_package_window"):
+                session.visible_window("qq", {"/usr/bin/other"})
+            with mock.patch.object(session, "run",
+                                   side_effect=lambda *a, **kw: "" if a[1] == "search" else run(*a, **kw)):
+                with self.assertRaisesRegex(RuntimeError, "no_visible_package_window"):
+                    session.visible_window("qq", {"/opt/QQ/qq"})
+
+    def test_rejects_stale_store_receipt_wrong_version_or_process_left_in_tray(self):
+        item = core.VendorOfficialProvider(CATALOG).resolve("qq")
+        installed = dict(installed=True, version=item["version"], architecture="amd64")
+        previous = [{"store_events": 1}]
+        receipt = dict(action="install", ok=True, state="succeeded", installed_state=installed)
+        with mock.patch.object(session, "package_state", return_value=installed), \
+                mock.patch.object(pathlib.Path, "is_file", return_value=True), \
+                mock.patch.object(session, "run", return_value="/usr/share/applications/qq.desktop"), \
+                mock.patch.object(session, "journal", return_value=[receipt]) as receipts:
+            with self.assertRaisesRegex(RuntimeError, "no_new_store_transaction"):
+                session.readback("qq", "installed", item, previous)
+            receipts.return_value = [receipt, receipt]
+            self.assertEqual("install", session.readback("qq", "installed", item, previous)["store_action"])
+            with mock.patch.object(session, "vendor_processes", return_value={123: "/opt/QQ/qq"}):
+                with self.assertRaisesRegex(RuntimeError, "application_still_running"):
+                    session.readback("qq", "closed", item, previous)
+            with self.assertRaisesRegex(RuntimeError, "dpkg_identity_mismatch"):
+                session.readback("qq", "installed", dict(item, version="0"), previous)

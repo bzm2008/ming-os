@@ -643,15 +643,26 @@ class StoreControl:
                     allowed_hosts={urllib.parse.urlsplit(url).hostname})
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
-        self._journal(request, "downloading")
-        self._artifact(request, downloader, url, destination, digest)
+        try:
+            self._journal(request, "downloading")
+            self._artifact(request, downloader, url, destination, digest)
+            return self._install_checked_deb(request, destination, digest, package_name, version, architecture)
+        finally:
+            # A failed dependency check or version readback must not strand
+            # hundreds of MiB. _artifact already handles resumable partials.
+            try:
+                _unlink_if_exists(destination)
+                artifact_dir.rmdir()
+            except OSError:
+                pass
+
+    def _install_checked_deb(self, request, destination, digest, package_name, version, architecture):
         self._journal(request, "verifying")
         with destination.open("rb") as artifact:
             actual = hashlib.sha256()
             for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
                 actual.update(chunk)
         if actual.hexdigest() != digest:
-            _unlink_if_exists(destination)
             raise StoreControlError("integrity_failed", "目录软件包 SHA256 校验失败。", 9)
         rc, metadata_output, _error = self._call((
             "dpkg-deb", "--field", str(destination), "Package", "Version", "Architecture",
@@ -672,11 +683,6 @@ class StoreControl:
         if (not state["installed"] or state["version"] != version
                 or str(state.get("architecture") or "").strip().casefold() != architecture):
             raise StoreControlError("readback_failed", "软件操作结束，但版本或架构读回不一致。")
-        _unlink_if_exists(destination)
-        try:
-            artifact_dir.rmdir()
-        except OSError:
-            pass
         return state
 
     def _is_protected(self, package):

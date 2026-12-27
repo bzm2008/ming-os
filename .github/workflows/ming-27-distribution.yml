@@ -54,3 +54,42 @@ jobs:
           name: ming27-sources
           path: /tmp/distribution/
           retention-days: 7
+  vendor-desktop:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    needs: vendor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [wechat, qq, tencent-meeting]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Exercise a real package on an isolated Linux desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m700 "$RUNNER_TEMP/vendor-session"
+          docker run --rm --shm-size=512m --memory=4g --cpus=2 \
+            -v "$PWD/assets:/src/assets:ro" -v "$PWD/tools/qa/vendor27:/src/tools/qa/vendor27:ro" \
+            -v "$RUNNER_TEMP/vendor-session:/evidence:rw" -w /src debian:13 bash -euo pipefail -c '
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends -o Acquire::Retries=3 \
+            python3 python3-gi python3-pil ca-certificates fonts-noto-cjk dbus-x11 xvfb xauth openbox xdotool \
+            x11-utils wmctrl procps desktop-file-utils libglib2.0-bin xdg-utils libgtk-3-0t64 libgtk-3-bin \
+            libgl1-mesa-dri libgl1 libegl1 libasound2t64 libgbm1 libxss1 libxtst6 libnss3 libnotify4 \
+            libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libxcb-xinerama0 libxcb-xkb1 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 libx11-xcb1 libpulse0 \
+            libsecret-1-0 libdbus-1-3 libxcomposite1 libxdamage1 libxrandr2 libxfixes3 libdrm2 passwd
+          useradd -m -s /bin/bash vendorfixture
+          python3 -IB tools/qa/vendor27/run_disposable.py --allow-disposable-install --app "$1" --output /evidence/result.json
+          ' bash "${{ matrix.app }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming27-vendor-session-${{ matrix.app }}
+          path: ${{ runner.temp }}/vendor-session/result.json
+          if-no-files-found: error
+          retention-days: 7
