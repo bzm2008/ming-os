@@ -70,7 +70,7 @@ def inspect(vm):
     raise RuntimeError('no installed system found')
 
 
-def completed(vm, beta, left, top):
+def completed(vm, has_open_button, left, top):
     # The sidebar always contains "已安装". Check only the product row.
     # Large isolated text helps Tesseract with two-character GTK buttons.
     deadline=time.monotonic()+210
@@ -94,7 +94,7 @@ def completed(vm, beta, left, top):
                 raise RuntimeError('The store reported a failed installation')
             title=read((337,133,564,165))
             if ('卸载' in action+contents or '软件操作已完成' in detail or '已安装' in title+detail):
-                if beta and ('已安装' not in detail+title or
+                if has_open_button and ('已安装' not in detail+title or
                              ('打开' not in contents and '打开' not in read((912,144,1006,187)))):
                     continue
                 return
@@ -108,7 +108,14 @@ def exercise(vm,secret):
     vm.wait('online-store','下载管理|软件源|装机必备|商店设置|本地安装',32,1.5)
     from coordinates import app_origin
     time.sleep(.65)
-    left,top=app_origin(vm.capture('online-store'),1010)
+    path = vm.capture('online-store')
+    left,top=app_origin(path,1010)
+    version=json.loads((vm.out/'build.json').read_text())['version']
+    if version.startswith('27.0.0-rc.'):
+        from qinglan_pixels import brand
+        with Image.open(path) as image:
+            if not brand(image, 'store', (left, top)):
+                raise RuntimeError('unverified Store header')
     vm.click(left+420,top+36)
     vm.key('ctrl+a')
     for letter in 'filezilla':
@@ -123,10 +130,9 @@ def exercise(vm,secret):
     vm.capture('online-plan')
     vm.click(left+927,top+151)
     authenticate(vm,secret)
-    version=json.loads((vm.out/'build.json').read_text())['version']
-    beta='-beta.' in version
-    completed(vm,beta,left,top)
-    if beta:
+    has_open_button = '-beta.' in version or version.startswith('27.0.0-rc.')
+    completed(vm,has_open_button,left,top)
+    if has_open_button:
         vm.click(left+834,top+164)
     else:
         vm.click(left+969,top+36)

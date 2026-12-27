@@ -4,6 +4,7 @@ import re
 from PIL import Image, ImageChops
 
 from interaction_gui import blue, difference, green, visible
+import qinglan_pixels as ql
 from update_fixture import require
 from update_gui import color, ocr
 from visual_display_guest import BASE, SMALL
@@ -49,7 +50,11 @@ def spans(binary, box, horizontal, threshold, length):
 
 
 def base_desktop(im):
-    return im.size == BASE and visible(im) and known_icons(im)
+    if im.size != BASE or not visible(im):
+        return False
+    if ql.dock_tab(im):
+        return ql.desktop_icons(im) and ql.light_lite(im)
+    return known_icons(im)
 
 
 def known_icons(im):
@@ -60,6 +65,12 @@ def known_icons(im):
 
 def dark_desktop(im, plan):
     if im.size not in (BASE, SMALL) or not known_icons(im):
+        return False
+    # The previous folder's plain tab and the new folder's paper inset
+    # are mutually exclusive. Never accept just a blue/green placeholder.
+    legacy = color(im, (45, 34, 103, 85), (8, 116, 218), 3)[1] >= 140
+    if not legacy and not (ql.desktop_icons(im, enlarged=True)
+                           and ql.dock_icons(im, plan.center(0), plan.center(8), plan.icon)):
         return False
     x, y, w, h = plan.left
     return (color(im, (x+26, y+1, x+w-26, y+5), (34, 64, 59), 10)[1] > 265

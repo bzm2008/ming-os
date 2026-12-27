@@ -10,6 +10,7 @@ import time
 from PIL import Image, ImageChops, ImageStat
 
 from coordinates import layout
+import qinglan_pixels as ql
 from run import normal_power
 from update_fixture import identity, require
 from update_gui import color
@@ -82,10 +83,13 @@ def difference(a, b, box):
 
 def dock(im):
     # Mint mark, blue Files tab and status glyphs, one per independent surface.
-    return [color(im, box, rgb)[1] for box, rgb in (
+    counts = [color(im, box, rgb)[1] for box, rgb in (
         ((36, 721, 90, 772), (130, 214, 212)),
         ((224, 721, 942, 772), (8, 116, 218)),
         ((986, 721, 1242, 772), (28, 53, 51)))]
+    # Same evidence units as the older build: actual blue tab pixels.
+    counts[1] = ql.dock_tab(im) or counts[1]
+    return counts
 
 
 def visible(im):
@@ -107,8 +111,18 @@ def cover(im):
 
 
 def grouped(im):
-    return (visible(im) and cover(im) and green(im, (44, 254, 104, 310)) < 40
-            and blue(im, (44, 144, 104, 200)) > 1600)
+    if not visible(im) or not cover(im) or green(im, (44, 254, 104, 310)) >= 40:
+        return False
+    if ql.dock_tab(im):
+        return (ql.glyph(im, "files", (60, 62), 21) and ql.glyph(im, "store", (88, 62), 21)
+                and ql.glyph(im, "browser", (74, 172), 55))
+    return blue(im, (44, 144, 104, 200)) > 1600
+
+
+def ungrouped(im):
+    if ql.dock_tab(im):
+        return ql.desktop_icons(im)
+    return blue(im, (44, 35, 104, 89)) > 1500 and green(im, (44, 254, 104, 310)) > 1600
 
 
 def drag_group(vm):
@@ -120,7 +134,9 @@ def drag_group(vm):
         # by the drag image. Wait for the actual preview, not just HOVER_MS.
         for point in ((98, 294), (143, 195), (142, 94), (104, 85), (100, 82)):
             move(vm, *point)
-        observe(vm, 'preview', lambda im: cover(im) and green(im, (44, 254, 104, 310)) > 1600)
+        observe(vm, 'preview', lambda im: cover(im) and (
+            ql.glyph(im, "store", (74, 282), 55) if ql.dock_tab(im)
+            else green(im, (44, 254, 104, 310)) > 1600))
     finally:
         vm.call('input-send-event', events=[dict(type='btn', data=dict(button='left', down=False))])
     move(vm, 284, 260)
@@ -130,10 +146,15 @@ def drag_group(vm):
 def open_group(vm, name):
     vm.click(74, 65)
     move(vm, 284, 260)
-    return observe(vm, name, lambda im: (
-        blue(im, (490, 360, 556, 425)) > 1150
-        and green(im, (606, 360, 673, 425)) > 1400
-        and color(im, (731, 465, 811, 500), (22, 57, 49), 35)[1] > 35))
+
+    def expanded(im):
+        if color(im, (731, 465, 811, 500), (22, 57, 49), 35)[1] <= 35:
+            return False
+        if ql.dock_tab(im):
+            return ql.glyph(im, "files", (523, 392), 51) and ql.glyph(im, "store", (640, 392), 51)
+        return blue(im, (490, 360, 556, 425)) > 1150 and green(im, (606, 360, 673, 425)) > 1400
+
+    return observe(vm, name, expanded)
 
 
 def shutdown(vm, label):
@@ -301,9 +322,7 @@ def exercise(vm, secret):
         (vm.out/'interaction-stages.json').write_text(json.dumps(stage_log, indent=2))
 
     stage('desktop')
-    observe(vm, 'before', lambda im: visible(im)
-            and blue(im, (44, 35, 104, 89)) > 1500
-            and green(im, (44, 254, 104, 310)) > 1600)
+    observe(vm, 'before', lambda im: visible(im) and ungrouped(im))
     group = drag_group(vm)
     folder = open_group(vm, 'expanded')
     vm.click(523, 393)

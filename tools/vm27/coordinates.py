@@ -1,4 +1,4 @@
-"""Beta 2 geometry in the fixed 1280 x 800 CI screen.
+"""Beta 2 and Qinglan geometry in the fixed 1280 x 800 CI screen.
 
 Independently check the expected normal density; never detect buttons by a
 destructive label alone. Pixel comparisons use only synthetic guest displays.
@@ -25,12 +25,27 @@ def box(origin, rect):
     return tuple(value+origin[i%2] for i,value in enumerate(rect))
 
 
-def settings_origin(image):
+def settings_origin(image, *, require_gear=False):
     from update_gui import color
-    logo,n=color(image,(0,0,220,140),(83,108,124),tolerance=0)
-    if image.size!=(1280,800) or not (675<=n<=920 and 31<=logo[2]-logo[0]<=35 and 31<=logo[3]-logo[1]<=35):
-        raise ValueError('unrecognized Settings mark')
-    return logo[0]-22,logo[1]-21
+    from qinglan_pixels import settings_header
+    if image.size != (1280, 800):
+        raise ValueError('unexpected Settings geometry')
+    origin = settings_header(image)
+    if origin is None and require_gear:
+        raise ValueError('missing Qinglan Settings identity')
+    if origin is None:
+        # Beta 1/2: the original slider badge, not an arbitrary grey patch.
+        logo,n=color(image,(0,0,220,140),(83,108,124),tolerance=0)
+        if not (675<=n<=920 and 31<=logo[2]-logo[0]<=35 and 31<=logo[3]-logo[1]<=35):
+            raise ValueError('unrecognized Settings mark')
+        origin = logo[0]-22, logo[1]-21
+    if origin[0] + 1100 > image.width or origin[1] + 610 > image.height:
+        raise ValueError('Settings action area outside verified viewport')
+    # A valid header is also present when the selected page builder failed.
+    warning, n = color(image, box(origin, (420, 145, 910, 422)), (130,144,143), 2)
+    if n > 6000 and warning[2]-warning[0] >= 110 and warning[3]-warning[1] >= 100:
+        raise ValueError('Settings error placeholder is visible')
+    return origin
 
 
 def app_origin(path, expected_width):

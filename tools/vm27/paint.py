@@ -51,7 +51,23 @@ def open_window(vm, name, x, y, pattern):
         frame=observe()
         points.append((round((time.monotonic()-start)*1000),frame))
         time.sleep(.1)
-    result=measurement(points,thumbnail(vm.out/(name+'.png')))
+    path = vm.out / (name + '.png')
+    result=measurement(points,thumbnail(path))
+    # Validate only after timing the two stable paints. Keep the existing
+    # independent OCR and timing gates for both the normal and CPU labs.
+    kind = name.split('-')[-1]
+    version = json.loads((vm.out / 'build.json').read_text())['version']
+    if kind in ('settings', 'files') and version.startswith('27.0.0-rc.'):
+        from coordinates import app_origin, settings_origin
+        from qinglan_pixels import brand
+        with Image.open(path) as image:
+            if kind == 'settings':
+                result['origin'] = settings_origin(image, require_gear=True)
+            else:
+                result['origin'] = app_origin(path, 1010)
+                if not brand(image, kind, result['origin']):
+                    raise RuntimeError('unverified Files header')
+            result['brand_verified'] = True
     target=vm.out/'window-timing.json'
     data=json.loads(target.read_text()) if target.exists() else {}
     data[name]=result

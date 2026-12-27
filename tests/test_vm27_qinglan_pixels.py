@@ -1,0 +1,89 @@
+"""Small synthetic feature probes. No VM, login input or saved desktop image."""
+from pathlib import Path
+
+import pytest
+
+Image = pytest.importorskip("PIL.Image")
+ImageDraw = pytest.importorskip("PIL.ImageDraw")
+
+
+@pytest.fixture
+def vision(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools/vm27"))
+    import coordinates
+    import qinglan_pixels
+
+    return coordinates, qinglan_pixels
+
+
+def settings_frame(x, y, dark):
+    image = Image.new("RGB", (1280, 800), "#244737")
+    draw = ImageDraw.Draw(image)
+    bg = "#1a3530" if dark else "#f1f5f4"
+    ink = "#e7eee9" if dark else "#303134"
+    draw.rectangle((x, y, x+1098, y+648), "#1c211f" if dark else "#ebf8f2")
+    # Simulated 34px gear. Independent of the locator's sample coordinates.
+    cx, cy = x+39, y+37
+    draw.ellipse((cx-15, cy-15, cx+15, cy+15), "#586f84")
+    draw.rectangle((cx-11, cy-11, cx+10, cy-8), "#667f91")
+    draw.rectangle((cx-10, cy+8, cx+10, cy+11), "#476076")
+    draw.ellipse((cx-5, cy-5, cx+4, cy+4), "#17a9aa")
+    for i in range(4):
+        draw.rectangle((x+69+20*i, y+28, x+86+20*i, y+46), outline=ink)
+    draw.rounded_rectangle((x+328, y+17, x+637, y+56), radius=14, fill=bg)
+    return image
+
+
+@pytest.mark.parametrize("offset", [(5, 5), (72, 16), (72, 54)])
+@pytest.mark.parametrize("dark", [False, True])
+def test_settings_needs_gear_title_and_wide_field(vision, offset, dark):
+    coordinates, _ = vision
+    frame = settings_frame(*offset, dark)
+    assert coordinates.settings_origin(frame, require_gear=True) == offset
+    for rect in ((18, 17, 61, 57), (66, 21, 150, 54), (319, 11, 658, 61)):
+        damaged = frame.copy()
+        ImageDraw.Draw(damaged).rectangle(coordinates.box(offset, rect), fill="red")
+        with pytest.raises(ValueError):
+            coordinates.settings_origin(damaged)
+    # The failed home-page placeholder retains an otherwise valid header.
+    ImageDraw.Draw(frame).rectangle(coordinates.box(offset, (588, 195, 715, 314)), "#82908f")
+    with pytest.raises(ValueError, match="placeholder"):
+        coordinates.settings_origin(frame)
+
+
+def test_legacy_badge_is_not_an_rc_gear(vision):
+    coordinates, _ = vision
+    image = Image.new("RGB", (1280, 800))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((94, 37, 126, 69), "#536c7c")
+    draw.rectangle((101, 45, 119, 59), "white")
+    assert coordinates.settings_origin(image) == (72, 16)
+    with pytest.raises(ValueError):
+        coordinates.settings_origin(image, require_gear=True)
+    with pytest.raises(ValueError):
+        coordinates.settings_origin(image.crop((0, 0, 510, 545)))
+
+
+def test_jade_light_strip_requires_the_gradient(vision):
+    _, ql = vision
+    image = Image.new("RGB", (1280, 800), "#e2f0eb")
+    assert not ql.light_lite(image)
+    for x, rgb in ((45, (212, 238, 226)), (100, (190, 233, 222)), (145, (193, 228, 228))):
+        ImageDraw.Draw(image).rectangle((x-1, 729, x+1, 731), rgb)
+    assert ql.light_lite(image)
+    assert not ql.light_lite(Image.new("RGB", (1280, 800), "#c6f7eb"))
+
+
+def test_uniform_tiles_and_swapped_ink_cannot_stand_in_for_icons(vision):
+    _, ql = vision
+    image = Image.new("RGB", (1280, 800), "#ecfbf5")
+    draw = ImageDraw.Draw(image)
+    for x, name, colour in ((409, "files", "#196ec9"), (459, "browser", "#2b90e4"),
+                            (509, "store", "#00896f"), (821, "gear", "#17a9aa")):
+        draw.rectangle((x-19, 735, x+18, 772), colour)
+        assert not ql.glyph(image, name, (x, 754), 38)
+    # A blue tab with the exact width, height and area alone is insufficient.
+    draw.rectangle((390, 735, 427, 772), "#4aa8f4")
+    draw.rectangle((392, 740, 424, 742), "#196ec9")
+    draw.rectangle((392, 743, 393, 750), "#196ec9")
+    assert ql.dock_tab(image) == 0
