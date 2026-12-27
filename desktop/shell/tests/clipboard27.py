@@ -36,9 +36,16 @@ def producer():
     Gtk.init()
     clipboard = Gdk.Display.get_default().get_clipboard()
     mime = "text/plain;charset=utf-8"
-    data = GLib.Bytes.new(sys.argv[2].encode())
+    payload = sys.argv[2].encode()
+    if len(sys.argv) > 3 and sys.argv[3] == "file":
+        mime = "text/uri-list"
+    elif len(sys.argv) > 3 and sys.argv[3] == "image":
+        import base64
+        mime = "image/png"
+        payload = base64.b64decode(payload)
+    data = GLib.Bytes.new(payload)
     provider = Gdk.ContentProvider.new_for_bytes(mime, data)
-    if len(sys.argv) > 3:
+    if len(sys.argv) > 3 and sys.argv[3] not in ("file", "image"):
         flag = Gdk.ContentProvider.new_for_bytes(sys.argv[3], GLib.Bytes.new(b"secret"))
         provider = Gdk.ContentProvider.new_union([provider, flag])
     assert clipboard.set_content(provider)
@@ -47,7 +54,28 @@ def producer():
     GLib.MainLoop().run()
 
 
+def receiver():
+    from native27 import Gdk, GLib, Gtk
+    Gtk.init()
+    clipboard = Gdk.Display.get_default().get_clipboard()
+    received = []
+    loop = GLib.MainLoop()
+
+    def read(source, result):
+        stream, mime = source.read_finish(result)
+        assert mime == sys.argv[2]
+        received.append(stream.read_bytes(1024, None).get_data())
+        loop.quit()
+
+    GLib.timeout_add(3000, loop.quit)
+    clipboard.read_async([sys.argv[2]], 0, None, read)
+    loop.run()
+    import base64
+    assert received == [base64.b64decode(sys.argv[3])]
+
+
 def exercise():
+    import base64
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from native27 import Gtk, capture, pump, taskbar27
     from ming_shell import app_gtk, clipboard_gtk27, dock, oobe_launch, session27, x11
@@ -65,6 +93,22 @@ def exercise():
     def key(name):
         subprocess.run(["xdotool", "key", name], check=True, timeout=4)
         pump()
+
+    def verify_transfer(mime, payload):
+        child = subprocess.Popen([sys.executable, "-c",
+                                  "import runpy,sys; runpy.run_path(sys.argv[1])['receiver']()",
+                                  str(Path(__file__).resolve()), mime, base64.b64encode(payload).decode()],
+                                 cwd=Path(__file__).resolve().parent)
+        try:
+            for _ in range(15):
+                pump()
+                if child.poll() is not None:
+                    break
+            assert child.poll() == 0
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=5)
 
     wm = subprocess.Popen(["ming-wm"])
     try:
@@ -103,10 +147,36 @@ def exercise():
             key("Super_L+v")
             assert panel.window.get_mapped() and len(panel.history.items) == 2
             capture("clipboard-on")
+            panel.search.set_text("薄雾")
+            panel._pin(panel.history.items[1])
+            assert len(panel.history.pins) == 1
+            capture("clipboard-search")
             panel._copy(1)
             pump()
             assert panel.clipboard.is_local() and not panel.window.get_visible()
+            verify_transfer("text/plain;charset=utf-8", "周末去看山间的薄雾".encode())
+            sample = "file:///tmp/ming-synthetic.txt\r\n"
+            publish(sample, "file")
+            assert len(panel.history.items) == 2
             key("Super_L+v")
+            panel.media.set_active(True)
+            publish(sample, "file")
+            assert panel.history.items[0].mime == "text/uri-list"
+            panel._copy(0)
+            pump()
+            verify_transfer("text/uri-list", sample.encode())
+            pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+            publish(pixel, "image")
+            assert panel.history.items[0].mime == "image/png"
+            key("Super_L+v")
+            capture("clipboard-media")
+            panel._copy(0)
+            pump()
+            verify_transfer("image/png", base64.b64decode(pixel))
+            key("Super_L+v")
+            panel._remove(panel.history.items[0])
+            panel.media.set_active(False)
+            assert len(panel.history.items) == 2
             panel.clear.emit("clicked")
             assert panel.history.enabled and not panel.history.items
             capture("clipboard-cleared")

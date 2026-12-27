@@ -9,8 +9,8 @@ import threading
 
 if Path(__file__).name == "ming-ime":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib/ming-os"))
-from ming_ime import (DARK, FUZZY, LIGHT, PREEDIT_MODES, Settings, TRIGGERS, action, controller,
-                      reload_settings)
+from ming_ime import (DARK, ENGINES, FUZZY, LIGHT, PREEDIT_MODES, Settings, TRIGGERS, WUBI_ORDERS, action, controller,
+                      active_engines, reload_settings)
 
 
 def main():
@@ -47,7 +47,7 @@ CSS = b"""
 .ming-ime .preview.night { background: #1a302d; color: #ecf8f4; border-color: #577c72; }
 .ming-ime .preview.night .chosen { background: #87e2c2; color: #10342b; }
 .ming-ime .preview .word { padding: 5px 9px; border-radius: 8px; }
-.ming-ime .preview .keys { font-size: 14px; opacity: .80; }
+.ming-ime .preview .keys { font-size: .92em; opacity: .82; }
 """
 
 
@@ -98,19 +98,29 @@ def run_window(settings):
             top.append(self.entry)
             self.group(panel).add(top)
             group = self.group(panel)
-            self.status = Adw.ActionRow(title="输入状态")
-            for name, label in [("pinyin", "拼音"), ("rime", "中州韵")]:
-                self.button(self.status, label, lambda engine=name: self.select(engine))
+            self.status = Adw.ActionRow(title="输入方案")
+            menu = Gtk.MenuButton(label="切换方案", valign=Gtk.Align.CENTER)
+            popover = Gtk.Popover()
+            choices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            popover.set_child(choices)
+            menu.set_popover(popover)
+            for name, label in ENGINES.items():
+                option = Gtk.Button(label=label, css_classes=["flat"])
+                option.connect("clicked", lambda _, engine=name: (popover.popdown(), self.select(engine)))
+                choices.append(option)
+            self.status.add_suffix(menu)
+            self.status.set_activatable_widget(menu)
             group.add(self.status)
             names = ["跟随系统", "青瓷 · 浅色", "夜色 · 深色"]
             names.extend("个人 · " + label for label, _ in self.themes.values())
             self.choice(group, "配色", "theme", ["system", LIGHT, DARK, *self.themes], names)
-            self.choice(group, "候选字号", "size", list(map(str, range(9, 25))))
-            self.choice(group, "每页候选", "count", list(map(str, range(3, 11))),
+            self.choice(group, "候选字号", "size", list(map(str, range(9, 27))))
+            self.choice(group, "拼音每页候选", "count", list(map(str, range(3, 11))),
                         note="" if settings.managed_rime() else "仅调整拼音。中州韵沿用你的自定义方案。")
             self.toggle(group, "竖排显示", "vertical", "适合长词、大字或窄屏")
             self.toggle(group, "切换时显示简短提示", "hint", "在光标附近显示，约一秒后消失")
-            group = self.group(typing, "键盘", "默认用数字选词，空格确认，Tab 移到下一项，Esc 取消。")
+            group = self.group(typing, "全拼与英文", "默认用 Ctrl + Shift + 空格轮换方案，左 Shift 暂切英文。"
+                               "拼音用 Tab 选下一项，− / = 翻页，数字或空格确认，Esc 取消。")
             self.choice(group, "中英文主切换键", "shortcut", list(TRIGGERS),
                         ["Ctrl + 空格", "Ctrl + 左 Shift", "Ctrl + 右 Shift"], "保留其他快捷键")
             self.choice(group, "输入时预览", "preedit", list(PREEDIT_MODES),
@@ -119,7 +129,17 @@ def run_window(settings):
             self.toggle(group, "中文标点", "chinese", "拼音下可用 Ctrl + 句号切换")
             self.toggle(group, "成对输入引号和括号", "paired")
             self.toggle(group, "在候选中显示符号", "symbols")
-            self.toggle(group, "本地联想", "prediction", "上屏后继续推荐词语")
+            self.toggle(group, "本地联想", "prediction", "上屏后推荐词语。请在输入隐私内容前关闭。")
+            self.toggle(group, "常见拼写纠错", "typo", "例如把误写的 gn 识别成 ng")
+            self.choice(group, "相邻键纠错", "correction", ["None", "QWERTY"],
+                        ["关闭", "QWERTY 26 键"], "低配置设备建议先用常见拼写纠错。")
+            group = self.group(typing, "五笔 · wbx", "输入 wqvb 试打“你好”，用左右键选词、上下键翻页。"
+                               "以下选项在重新登录后生效。")
+            self.choice(group, "五笔每页候选", "wubi_count", list(map(str, range(3, 11))))
+            self.choice(group, "候选排序", "wubi_order", list(WUBI_ORDERS), ["按词频", "快速调序", "码表顺序"])
+            self.toggle(group, "本机学习", "wubi_learning", "按使用情况学习，关闭不会删除已有词库。")
+            self.group(typing, "简繁转换与自定义词", "全拼和五笔默认用 Ctrl + Shift + F 切换简繁。"
+                       "五笔用 Ctrl + 8 编辑词条，五笔和全拼用 Ctrl + 7 选择要忘记的候选。")
             group = self.group(typing, "模糊拼音", "允许以下发音互换，逐项生效。")
             for name in FUZZY:
                 self.toggle(group, name.lower().replace("_", "  ↔  "), name)
@@ -140,7 +160,7 @@ def run_window(settings):
             self.row(group, "重新部署", "首次部署可能需要一些时间。", "部署",
                      lambda: (action("rime/deploy"), self.toast("已请求中州韵重新部署。")))
             group = self.group(words, "隐私")
-            self.privacy = Adw.ActionRow(title="离线拼音和密码框保护")
+            self.privacy = Adw.ActionRow(title="离线与隐私保护")
             self.protection = self.button(self.privacy, "启用保护", self.protect)
             group.add(self.privacy)
             self.style = Adw.StyleManager.get_default()
@@ -253,6 +273,7 @@ def run_window(settings):
             self.edits.clear()
             self.update_buttons()
             self.render()
+            self.refresh()
             self.toast(message)
 
         def render(self):
@@ -282,7 +303,7 @@ def run_window(settings):
             for i, word in enumerate("网络 网罗 王洛 网 往 王 望 忘 旺 汪".split()[:count]):
                 text = Gtk.Label(xalign=0, valign=Gtk.Align.CENTER,
                                  css_classes=["word", "chosen"] if not i else ["word"])
-                text.set_markup(f'<span size="{max(9, min(24, size)) * 1024}"><small>{(i + 1) % 10}.</small> {word}</span>')
+                text.set_markup(f'<span size="{max(9, min(26, size)) * 1024}"><small>{(i + 1) % 10}.</small> {word}</span>')
                 line.append(text)
 
         def show_engine(self):
@@ -290,7 +311,7 @@ def run_window(settings):
                 name, = controller("CurrentInputMethod")
             except (OSError, GLib.Error):
                 name = None
-            label = {"pinyin": "拼音", "rime": "中州韵", "keyboard-us": "英文",
+            label = {**ENGINES,
                      "": "点击上方试打框查看", None: "未连接"}.get(name, name)
             if self.status.get_subtitle() != label:
                 self.status.set_subtitle(GLib.markup_escape_text(label))
@@ -303,14 +324,17 @@ def run_window(settings):
             protected = settings.private()
             self.protection.set_label("已启用" if protected else "启用保护")
             self.protection.set_sensitive(not protected)
-            self.privacy.set_subtitle("云拼音已关闭。应用标记的密码框由键盘直接输入，不显示预编辑内容。"
-                                      if protected else "当前配置允许云拼音或密码框输入法。可一键关闭。")
+            self.privacy.set_subtitle("已配置关闭云拼音、上屏联想和输入法剪贴板。应用标明的密码框直接输入。"
+                                      if protected else "关闭云拼音、上屏联想和输入法剪贴板，并保护应用标明的密码框。")
 
         def select(self, engine):
             if engine == "rime" and not (settings.data / "rime/build/default.yaml").is_file():
                 self.toast("中州韵首次使用时需要准备本地词库，请稍候再输入。")
             self.entry.grab_focus()
             def switch():
+                if engine not in active_engines():
+                    self.toast("当前组没有此方案，请在高级设置中添加" + ENGINES[engine] + "。")
+                    return
                 controller("SetCurrentIM", "(s)", engine)
                 if self.show_engine() != engine:
                     self.toast("切换失败，请在高级设置中检查当前输入方案。")
@@ -325,13 +349,19 @@ def run_window(settings):
                 self.base.update(self.edits)
                 self.edits.clear()
                 self.update_buttons()
+                self.refresh()
                 self.toast("设置已应用。" if applied else "设置已保存，重新登录后生效。")
             self.guarded(save)
 
         def protect(self):
-            applied = reload_settings(settings.apply({"offline": True}))
+            reload_settings(settings.apply({"offline": True}))
+            self.base["prediction"] = False
+            self.edits.pop("prediction", None)
+            self.setters["prediction"](False)
+            self.journal.clear()
+            self.update_buttons()
             self.refresh()
-            self.toast("已启用保护。" if applied else "已保存，重新登录后生效。")
+            self.toast("已保存，请重新登录以完全停用输入法插件。")
 
         def confirm(self, title, text, callback):
             box = Adw.MessageDialog.new(self, title, text)
@@ -346,7 +376,9 @@ def run_window(settings):
         def reset(self):
             edits = {"theme": "system", "size": 13, "count": 5, "shortcut": TRIGGERS[0],
                      "vertical": False, "hint": True, "prediction": False, "symbols": False, "preedit": PREEDIT_MODES[0],
-                     "chinese": True, "paired": False, "offline": True, **dict.fromkeys(FUZZY, False)}
+                     "chinese": True, "paired": False, "offline": True, "typo": True,
+                     "correction": "None", "wubi_order": "Freq", "wubi_learning": True, "wubi_count": 5,
+                     **dict.fromkeys(FUZZY, False)}
             applied = reload_settings(settings.apply(edits))
             window = Window(self.get_application())
             window.present()

@@ -49,6 +49,8 @@ for _ in {1..80}; do
     sleep .1
 done
 ming-ime --repair --json | tee "$PROOF/repair.json"
+dpkg-query -W -f='${Package}\t${Version}\n' fcitx5 fcitx5-pinyin fcitx5-table libime-bin libime-data >"$PROOF/engines.tsv"
+sha256sum /usr/share/fcitx5/inputmethod/wbx.conf /usr/share/libime/wbx.main.dict >"$PROOF/wubi.sha256"
 ming-ime >"$PROOF/gui.log" 2>&1 &
 prefs=$!
 for _ in {1..70}; do
@@ -106,6 +108,10 @@ box.append(password)
 # Compare synthetic input in memory, never persist password contents.
 text.connect('changed', lambda entry: Path('converted').touch() if entry.get_text() == '网络' else None)
 text.connect('changed', lambda entry: Path('simplified').touch() if entry.get_text() == '网络网络' else None)
+text.connect('changed', lambda entry: Path('wubi').touch() if entry.get_text() == '网络网络你好' else None)
+text.connect('changed', lambda entry: Path('english').touch() if entry.get_text() == 'abcdefghijklmnopqrstuvwxyz' else None)
+text.connect('changed', lambda entry: Path('traditional').touch() if entry.get_text() in ('網絡', '網路') else None)
+text.connect('changed', lambda entry: Path('punct').touch() if entry.get_text() == '网络。' else None)
 password.connect('changed', lambda entry: Path('passed').touch() if entry.get_text() == 'wangluo' else None)
 def announce_probe():
     if not w.get_mapped():
@@ -150,15 +156,17 @@ xdotool key space
 sleep .3
 test -f converted
 python3 - <<'PY'
-from ming_ime import Settings, DARK, reload_settings, controller, action
+from ming_ime import Settings, DARK, reload_settings, controller, action, active_engines
 from pathlib import Path
 s = Settings.current()
 assert s.private()
+assert set(active_engines()) == {"pinyin", "rime", "wbx", "keyboard-us"}
+assert not any(a[-1] and a[0] in {"clipboard", "cloudpinyin"} for a in controller("GetAddons")[0])
 assert s.options()["count"] == "5"
 Path(".config/ming").mkdir(parents=True, exist_ok=True)
 Path(".config/ming/settings.json").write_text('{"appearance":{"theme":"dark"}}')
 assert reload_settings(s.sync_theme())
-assert reload_settings(s.apply({"vertical": True, "size": 15}))
+assert reload_settings(s.apply({"vertical": True, "size": 26}))
 def config(addon):
     return controller("GetConfig", "(s)", "fcitx://config/addon/" + addon)[0]
 assert config("classicui")["Theme"] == DARK
@@ -194,7 +202,48 @@ scrot "$PROOF/rime.png"
 xdotool key space
 sleep .3
 test -f simplified
+fcitx5-remote -s wbx
+sleep .45
+test "$(fcitx5-remote -n)" = wbx
+xdotool type --delay 70 wq
+sleep .3
+scrot "$PROOF/wubi-vertical-200.png"
+xdotool type --delay 70 vb
+sleep .3
+test -f wubi || xdotool key space
+sleep .3
+test -f wubi
+fcitx5-remote -c
+sleep .2
+xdotool key ctrl+a BackSpace
+xdotool type --delay 30 abcdefghijklmnopqrstuvwxyz
+sleep .3
+test -f english
+xdotool key ctrl+a BackSpace
 fcitx5-remote -s pinyin
+sleep .3
+xdotool key ctrl+shift+f
+sleep .3
+xdotool type --delay 60 wangluo
+xdotool key space
+sleep .3
+test -f traditional
+xdotool key ctrl+shift+f
+sleep .3
+xdotool key ctrl+a BackSpace
+xdotool type --delay 60 wangluo
+xdotool key space period
+sleep .3
+test -f punct
+scrot "$PROOF/committed.png"
+xdotool type --delay 70 shi
+xdotool key equal
+sleep .3
+scrot "$PROOF/page-next.png"
+xdotool key minus
+sleep .3
+scrot "$PROOF/page-prev.png"
+xdotool key Escape
 xdotool key Tab
 sleep .3
 xdotool type --delay 50 wangluo
@@ -203,5 +252,5 @@ test -f passed
 ming-ime --status >"$PROOF/status.json"
 python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["preferences"]["preedit"]=="Commit preview" and s["offline_defaults"]' "$PROOF/status.json"
 kill "$probe"
-echo 'PASS GTK4 Pinyin and Rime simplified conversion, password fallback, live theme reload and local dict import' | tee "$PROOF/passed.txt"
+echo 'PASS GTK4 full Pinyin, punctuation, simplified/traditional, Rime, wbx, ASCII a-z, password fallback, live theme reload and local dictionary import' | tee "$PROOF/passed.txt"
 SESSION

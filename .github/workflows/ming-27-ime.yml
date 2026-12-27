@@ -1,7 +1,7 @@
 name: Ming 27 IME desktop lab
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-dev, codex/ming-os-27-rc2]
     paths: ['assets/ming-ime27/**', 'tools/iso27/package-check', '.github/workflows/ming-27-ime.yml']
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
           apt-get -qq update
           DEBIAN_FRONTEND=noninteractive apt-get -yqq -o Acquire::Retries=3 --no-install-recommends install \
             ca-certificates git python3 python3-gi python3-pil python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1 librsvg2-common \
-            fcitx5 fcitx5-chinese-addons fcitx5-pinyin fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin \
+            fcitx5 fcitx5-chinese-addons fcitx5-table fcitx5-pinyin fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin \
             fcitx5-frontend-gtk4 libime-bin fonts-noto-cjk xauth xvfb xdotool scrot dbus-x11 procps adwaita-icon-theme
           useradd -m -s /bin/bash minginput
           install -d -m700 -o minginput -g minginput /home/minginput/evidence

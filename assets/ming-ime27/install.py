@@ -27,10 +27,10 @@ def install(root):
     put("usr/share/applications/ming-ime.desktop", """[Desktop Entry]
 Type=Application
 Name=铭言输入法
-Comment=切换拼音和中州韵，调整候选窗与离线词库
+Comment=切换英文、全拼、五笔和中州韵，调整候选窗与离线词库
 Exec=ming-ime
 Icon=ming-ime
-Keywords=拼音;中文;输入法;Fcitx;Rime;
+Keywords=拼音;全拼;五笔;英文;中文;输入法;Fcitx;Rime;Wubi;wbx;
 Categories=Settings;Utility;
 Terminal=false
 """)

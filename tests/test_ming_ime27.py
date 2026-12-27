@@ -21,6 +21,53 @@ def settings(tmp_path):
     return ime.Settings(tmp_path / "config", tmp_path / "data")
 
 
+def test_wubi_and_privacy_upgrade_is_exact_and_non_destructive(settings):
+    personal = settings.data / "table/wbx.user.dict"
+    ime.atomic(personal, b"fixture")
+    ime.atomic(settings.path("profile"), ime.RC1_PROFILE)
+    ime.atomic(settings.path("config"), ime.RC1_CONFIG)
+    settings.migrate()
+    assert settings.migrate() == []
+    assert "Name=wbx" in ime.read(settings.path("profile"))
+    assert settings.private()
+    for name, original in (("profile", ime.RC1_PROFILE), ("config", ime.RC1_CONFIG)):
+        assert ime.read(settings.config / (name + ".ming27-rc1.bak")) == original
+        ime.atomic(settings.path(name), original + "# retained\n")
+        assert settings.migrate() == []
+        assert ime.read(settings.path(name)) == original + "# retained\n"
+    assert personal.read_bytes() == b"fixture"
+    with patch.object(ime, "controller", return_value=("Default", "pinyin", "us", {},
+                                                       [("pinyin",), ("wbx",), ("third-party",)])):
+        assert ime.active_engines() == ["pinyin", "wbx"]
+
+
+def test_wubi_corrections_and_local_privacy_controls(settings):
+    settings.migrate()
+    prefs = {"typo": False, "correction": "QWERTY", "wubi_count": "6",
+             "wubi_order": "No", "wubi_learning": False}
+    ime.atomic(settings.path(ime.WUBI), "[Table]\nHint=True\n")
+    base = settings.options()
+    journal = {}
+    changes = settings.apply(prefs, journal)
+    assert all(settings.options()[k] == v for k, v in prefs.items())
+    assert "Hint=True" in ime.read(settings.path(ime.WUBI))
+    with patch.object(ime, "controller"):
+        assert not ime.reload_settings(changes)
+    settings.undo(journal)
+    assert settings.options() == base
+    for invalid in ({"correction": "bogus"}, {"wubi_count": 30}, {"wubi_order": "#"}):
+        with pytest.raises(ValueError):
+            settings.apply(invalid)
+    ime.atomic(settings.path("config"), "[Behavior/DisabledAddons]\n0=custom\n")
+    ime.atomic(settings.path(ime.TABLE), "Prediction=True\n")
+    settings.apply({"prediction": True})
+    assert not settings.private()
+    settings.apply({"offline": True})
+    assert settings.private()
+    assert "0=custom" in ime.read(settings.path("config"))
+    assert "Prediction=False" in ime.read(settings.path(ime.TABLE))
+
+
 def test_install_is_confined_and_all_theme_references_resolve(tmp_path):
     image = tmp_path / "image"
     image.mkdir()

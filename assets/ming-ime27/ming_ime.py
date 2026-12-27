@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 
-PROFILE = """[Groups/0]
+RC1_PROFILE = """[Groups/0]
 Name=Default
 Default Layout=us
 DefaultIM=pinyin
@@ -27,9 +27,14 @@ Layout=
 [GroupOrder]
 0=Default
 """
+PROFILE = RC1_PROFILE.replace("[GroupOrder]", "[Groups/0/Items/3]\nName=wbx\nLayout=\n\n[GroupOrder]")
+ENGINES = {"keyboard-us": "英文", "pinyin": "全拼", "wbx": "五笔", "rime": "中州韵"}
 LIGHT, DARK = "Ming-Candidate", "Ming-Candidate-Dark"
 UI = "conf/classicui.conf"
 PINYIN = "conf/pinyin.conf"
+WUBI = "table/wbx.conf"
+TABLE = "conf/table.conf"
+WUBI_ORDERS = ("Freq", "Fast", "No")
 PUNCT = "conf/punctuation.conf"
 RIME = "rime/default.custom.yaml"
 LEGACY_UI = """Theme=Ming-Candidate
@@ -62,6 +67,10 @@ ShowPreeditForPassword=False
 
 [Behavior/DisabledAddons]
 0=cloudpinyin
+1=clipboard
+
+[Hotkey/EnumerateForwardKeys]
+0=Control+Shift+space
 """,
     PINYIN: """PageSize=5
 PreeditMode=Commit preview
@@ -71,6 +80,7 @@ Prediction=False
 SymbolsEnabled=False
 """,
 }
+RC1_CONFIG = DEFAULTS["config"].split("1=clipboard\n", 1)[0]
 FUZZY = ("Z_ZH", "C_CH", "S_SH", "L_N", "AN_ANG", "EN_ENG", "IN_ING")
 PREEDIT_MODES = ("Commit preview", "Composing pinyin", "Do not show")
 TRIGGERS = ("Control+space", "Control+Shift_L", "Control+Shift_R")
@@ -164,19 +174,29 @@ def action(name):
     controller("SetConfig", "(sv)", "fcitx://config/addon/" + name, GLib.Variant("a{sv}", {}))
 
 
+def active_engines():
+    # FullInputMethodGroupInfo resolves an empty name to the current group
+    # and filters entries whose engine is missing. Never reset custom groups.
+    entries = controller("FullInputMethodGroupInfo", "(s)", "")[-1]
+    return [entry[0] for entry in entries if entry[0] in ENGINES]
+
+
 def reload_settings(changed):
     if not changed:
         return True
     try:
         if "config" in changed:
             controller("ReloadConfig")
-        for filename, addon in ((UI, "classicui"), (PINYIN, "pinyin"), (PUNCT, "punctuation")):
+        for filename, addon in ((UI, "classicui"), (PINYIN, "pinyin"), (PUNCT, "punctuation"),
+                                (TABLE, "table")):
             if filename in changed:
                 controller("ReloadAddonConfig", "(s)", addon)
         if RIME in changed:
             action("rime/deploy")
         # ResetIMList would discard custom groups. A restored profile is read at login.
-        return "profile" not in changed
+        # ReloadAddonConfig(table) reloads conf/table.conf only. The per-scheme
+        # dictionaries and add-on allow/deny list are loaded at startup.
+        return not {"profile", WUBI}.intersection(changed)
     except (OSError, ImportError):
         return False
 
@@ -262,7 +282,12 @@ class Settings:
 
     def migrate(self):
         changed = []
-        legacy = {UI: LEGACY_UI, "config": "[Behavior]\nDefaultPageSize=7\n"}
+        legacy = {UI: LEGACY_UI, "profile": RC1_PROFILE,
+                  "config": "[Behavior]\nDefaultPageSize=7\n"}
+        config = self.path("config")
+        if (not self.config.is_symlink() and not config.is_symlink()
+                and config.is_file() and config.read_bytes() == RC1_CONFIG.encode()):
+            legacy["config"] = RC1_CONFIG
         # Only our untouched Pinyin seed qualifies. An edited scheme, a
         # user-selected preedit style or a dictionary is never replaced.
         legacy[PINYIN] = DEFAULTS[PINYIN].replace("PreeditMode=Commit preview\n", "")
@@ -279,7 +304,8 @@ class Settings:
                 # Upgrade only exact templates emitted by the old Ming repair tool.
                 if name not in legacy or path.read_bytes() != legacy[name].encode():
                     continue
-                backup = path.with_name(path.name + ".ming27.bak")
+                suffix = ".ming27-rc1.bak" if legacy[name] in (RC1_PROFILE, RC1_CONFIG) else ".ming27.bak"
+                backup = path.with_name(path.name + suffix)
                 if backup.exists() or backup.is_symlink():
                     continue
                 atomic(backup, legacy[name], new=True)
@@ -297,6 +323,7 @@ class Settings:
 
     def options(self):
         ui, config, py, punct = (values(read(self.path(name))) for name in (UI, "config", PINYIN, PUNCT))
+        wubi = values(read(self.path(WUBI)))
         theme = ui.get(("", "Theme"), "default")
         if ui.get(("", "UseDarkTheme")) == "True":
             theme = "system" if self.follows_system(ui) else "custom"
@@ -316,6 +343,11 @@ class Settings:
             "hint": config.get(("Behavior", "ShowInputMethodInformation"), "True") == "True",
             "symbols": py.get(("", "SymbolsEnabled"), "True") == "True",
             "prediction": py.get(("", "Prediction")) == "True",
+            "typo": py.get(("Fuzzy", "NG_GN"), "True") == "True",
+            "correction": py.get(("Fuzzy", "Correction"), "None"),
+            "wubi_order": wubi.get(("Table", "OrderPolicy"), "Freq"),
+            "wubi_learning": wubi.get(("Table", "Learning"), "True") == "True",
+            "wubi_count": wubi.get(("Table", "PageSize"), "5"),
             "paired": punct.get(("", "TypePairedPunctuationsTogether")) == "True",
             "chinese": punct.get(("", "Enabled"), "True") == "True",
         }
@@ -344,8 +376,8 @@ class Settings:
             put(UI, "UseDarkTheme", theme == "system")
         if "size" in changes:
             size = int(changes["size"])
-            if not 9 <= size <= 24:
-                raise ValueError("字号应在 9 到 24 之间。")
+            if not 9 <= size <= 26:
+                raise ValueError("字号应在 9 到 26 之间。")
             font = values(read(self.path(UI))).get(("", "Font"), "Noto Sans CJK SC 13")
             put(UI, "Font", re.sub(r"\s+\d+(?:\.\d+)?$", "", font) + f" {size}")
         if "preedit" in changes:
@@ -362,15 +394,40 @@ class Settings:
             if changes["shortcut"] not in TRIGGERS:
                 raise ValueError("切换键不可用。")
             put("config", "0", changes["shortcut"], "Hotkey/TriggerKeys")
+        if "correction" in changes:
+            if changes["correction"] not in ("None", "QWERTY"):
+                raise ValueError("请选择支持的纠错键盘。")
+            put(PINYIN, "Correction", changes["correction"], "Fuzzy")
+        if "wubi_order" in changes:
+            if changes["wubi_order"] not in WUBI_ORDERS:
+                raise ValueError("请选择支持的五笔排序方式。")
+            put(WUBI, "OrderPolicy", changes["wubi_order"], "Table")
+        if "wubi_count" in changes:
+            count_wb = int(changes["wubi_count"])
+            if not 3 <= count_wb <= 10:
+                raise ValueError("五笔候选数应在 3 到 10 之间。")
+            put(WUBI, "PageSize", count_wb, "Table")
         if changes.get("offline"):
             put(PINYIN, "CloudPinyinEnabled", False)
             put(PINYIN, "FirstRun", False)
+            put(PINYIN, "Prediction", False)
+            if values(read(self.path(TABLE))).get(("", "Prediction")) == "True":
+                put(TABLE, "Prediction", False)
+            disabled = {key: value for (section, key), value in values(read(self.path("config"))).items()
+                        if section == "Behavior/DisabledAddons"}
+            for addon in ("cloudpinyin", "clipboard"):
+                if addon not in disabled.values():
+                    index = next(str(i) for i in range(len(disabled)+1) if str(i) not in disabled)
+                    put("config", index, addon, "Behavior/DisabledAddons")
+                    disabled[index] = addon
             for key in ("AllowInputMethodForPassword", "ShowPreeditForPassword"):
                 put("config", key, False, "Behavior")
         for key, (file, section, field) in {
             "hint": ("config", "Behavior", "ShowInputMethodInformation"),
             "vertical": (UI, "", "Vertical Candidate List"),
             "prediction": (PINYIN, "", "Prediction"),
+            "typo": (PINYIN, "Fuzzy", "NG_GN"),
+            "wubi_learning": (WUBI, "Table", "Learning"),
             "symbols": (PINYIN, "", "SymbolsEnabled"),
             "chinese": (PUNCT, "", "Enabled"),
             "paired": (PUNCT, "", "TypePairedPunctuationsTogether"),
@@ -382,6 +439,8 @@ class Settings:
         pending, before = {}, {}
         for name, edits in updates.items():
             path = self.path(name)
+            if path.is_symlink() or path.parent.is_symlink() or self.config.is_symlink():
+                raise ValueError("配置使用了符号链接，已保留原文件。请使用高级设置修改。")
             before[name] = path.read_bytes() if path.exists() else None
             old = (before[name] or b"").decode()
             new = patch(old, edits)
@@ -412,7 +471,8 @@ class Settings:
         """One in-memory undo step. Never roll back external edits or personal data."""
         for name, (_, applied) in journal.items():
             path = self.path(name)
-            if (name not in (UI, PINYIN, PUNCT, "config", RIME) or path.is_symlink()
+            if (name not in (UI, PINYIN, PUNCT, WUBI, TABLE, "config", RIME) or path.is_symlink()
+                    or path.parent.is_symlink() or (self.data if name == RIME else self.config).is_symlink()
                     or not path.is_file() or path.read_bytes() != applied):
                 raise ValueError("配置已在其他地方修改，已保留当前设置。")
         for name, (previous, _) in journal.items():
@@ -435,7 +495,11 @@ class Settings:
     def private(self):
         global_config = values(read(self.path("config")))
         py = values(read(self.path(PINYIN)))
-        return (py.get(("", "CloudPinyinEnabled"), "False") == "False" and
+        disabled = {v for (s, _), v in global_config.items() if s == "Behavior/DisabledAddons"}
+        return ({"cloudpinyin", "clipboard"} <= disabled
+                and values(read(self.path(TABLE))).get(("", "Prediction"), "False") == "False"
+                and py.get(("", "Prediction"), "False") == "False"
+                and py.get(("", "CloudPinyinEnabled"), "False") == "False" and
                 all(global_config.get(("Behavior", key), "False") == "False"
                     for key in ("AllowInputMethodForPassword", "ShowPreeditForPassword")))
 
@@ -444,8 +508,12 @@ class Settings:
             engine, = controller("CurrentInputMethod")
         except (ImportError, OSError):
             engine = None
+        try:
+            available = active_engines()
+        except (ImportError, OSError):
+            available = None
         return {"engine": engine, "preferences": self.options(), "offline_defaults": self.private(),
-                "managed_rime": self.managed_rime()}
+                "active_group_engines": available, "managed_rime": self.managed_rime()}
 
     def import_dict(self, source):
         # libime accepts malformed rows silently. Validate, then round-trip before publishing.
