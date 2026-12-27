@@ -97,9 +97,19 @@ OFFICIAL_LINK_HOSTS = {
     "www.google.com", "www.microsoft.com", "code.visualstudio.com", "dbeaver.io", "obsidian.md", "zoom.us",
 }
 # Keep remote catalog data from selecting arbitrary or missing icon names.  The
-# aliases below are names shipped by the standard Debian icon themes; unknown
-# entries intentionally use the generic executable icon.
+# aliases below are names shipped by Ming or Debian icon themes. Keep the
+# bundled Ming art separate from generic fallbacks for other publishers.
+MING_APP_ICONS = {
+    "ming-browser": ("ming-browser", "app-world"),
+    "ming-calculator": ("ming-calculator", "calc"),
+    "ming-recorder": ("ming-recorder", "app-video"),
+    "papyrus": ("papyrus-workbench", "app-note"),
+    "papyrus-workbench": ("papyrus-workbench", "app-note"),
+    "ming-papyrus-workbench": ("papyrus-workbench", "app-note"),
+}
 APP_ICON_ALIASES = {
+    **{key: name for key, (name, _) in MING_APP_ICONS.items()},
+    **{name: name for name in ("ming-files", "ming-store", "ming-settings", "ming-photos", "ming-terminal")},
     "vlc": "vlc",
     "libreoffice": "libreoffice-startcenter",
     "gimp": "gimp",
@@ -1763,11 +1773,11 @@ DESKTOP_APPS = {
 }
 STORE_COPY = {
     "wechat": ("chat", "聊天、视频通话与文件传输"),
-    "papyrus": ("note", "文档、表格与 PDF 工作台"),
-    "ming-papyrus-workbench": ("note", "文档、表格与 PDF 工作台"),
-    "ming-browser": ("world", "浏览网页，随时查找资料"),
-    "ming-calculator": ("calc", "日常计算与百分比换算"),
-    "ming-recorder": ("video", "截图、录屏与轻剪辑"),
+    "papyrus": (MING_APP_ICONS["papyrus"][1], "文档、表格与 PDF 工作台"),
+    "ming-papyrus-workbench": (MING_APP_ICONS["ming-papyrus-workbench"][1], "文档、表格与 PDF 工作台"),
+    "ming-browser": (MING_APP_ICONS["ming-browser"][1], "浏览网页，随时查找资料"),
+    "ming-calculator": (MING_APP_ICONS["ming-calculator"][1], "日常计算与百分比换算"),
+    "ming-recorder": (MING_APP_ICONS["ming-recorder"][1], "截图、录屏与轻剪辑"),
     "ming-tea": ("chat", "随时可用的个人助理"),
     "firefox-esr": ("world", "浏览网页，管理书签与标签页"),
     "libreoffice": ("note", "文档、表格与演示文稿"),
@@ -2067,6 +2077,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         return button
 
     window = Adw.ApplicationWindow(application=application, title=APP_NAME)
+    window.set_icon_name("ming-store")
     if os.environ.get("MING_LOW_RESOURCE") == "1":
         window.add_css_class("ming-low-resource")
     if os.environ.get("MING_REDUCED_MOTION") == "1":
@@ -2696,8 +2707,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                    "、".join(item.get("categories") or []) or SOURCES.get(item.get("source_id"), ""))
 
     def app_icon(item):
-        if item.get("app_id") in ("ming-browser", "ming-calculator", "ming-recorder", "papyrus"):
-            return art(STORE_COPY[item["app_id"]][0], 48)
+        native = MING_APP_ICONS.get(item.get("app_id"))
+        if native:
+            name, fallback = native
+            if Gtk.IconTheme.get_for_display(window.get_display()).has_icon(name):
+                return Gtk.Image(icon_name=name, pixel_size=48, valign=Gtk.Align.CENTER)
+            return art(fallback, 48)
         installed = item.get("_installed_state", {}).get("installed")
         entry = desktop_entry(item) if installed else None
         if entry and entry.get_icon():

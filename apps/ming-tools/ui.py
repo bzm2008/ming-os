@@ -248,6 +248,7 @@ class Window(Adw.ApplicationWindow):
         self.nav[name].add_css_class("selected")
         title, brand = PAGES[name]
         self.set_title(f"{title} · {brand}")
+        self.set_icon_name("ming-photos" if name == "photos" else None)
         self.heading.set_text(f"{title}   ·   {brand}")
         if not self.stack.get_child_by_name(name):
             if not self.db and name in ("notes", "calendar"):

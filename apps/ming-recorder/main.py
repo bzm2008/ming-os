@@ -12,7 +12,7 @@ gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango
 
 from lib.capture import AUDIO_ERRORS, LOW_SPACE, Capture
-from lib.studio_art import clapper, illustration
+from lib.studio_art import illustration
 from lib.portal import CaptureCancelled, explicit_x11
 from lib.profiles import PROFILES
 from lib.screenshot import save_screenshot
@@ -45,6 +45,7 @@ class Recorder(Gtk.Application):
             self.window.present()
             return
         self.window = Gtk.ApplicationWindow(application=self, title='铭录工作台')
+        self.window.set_icon_name('ming-recorder')
         self.window.set_default_size(924, 614)
         self.window.connect('close-request', self.on_close)
         self.build_ui()
@@ -63,8 +64,11 @@ class Recorder(Gtk.Application):
         root.append(rail)
         brand = Gtk.Box(spacing=10)
         brand.add_css_class('brand')
-        icon = Gtk.DrawingArea(content_width=32, content_height=32, valign=Gtk.Align.CENTER)
-        icon.set_draw_func(clapper)
+        mark = Path(__file__).resolve().with_name('ming-recorder.svg')
+        icon = (Gtk.Image.new_from_file(str(mark)) if mark.is_file()
+                else Gtk.Image.new_from_icon_name('ming-recorder'))
+        icon.set_pixel_size(32)
+        icon.set_valign(Gtk.Align.CENTER)
         brand.append(icon)
         brand.append(self.label('铭录', 'heading'))
         self.widths = Gtk.SizeGroup(mode=Gtk.SizeGroupMode.HORIZONTAL)

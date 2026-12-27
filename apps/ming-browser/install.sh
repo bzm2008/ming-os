@@ -49,7 +49,6 @@ fi
 install -d -m 0755 "${root}/usr/lib/ming-os" "${root}/usr/bin" \
     "${root}/usr/lib/mozilla/native-messaging-hosts" "${root}/usr/share/dbus-1/services" \
     "${root}/usr/share/applications" "${root}/usr/share/icons/hicolor/scalable/apps" \
-    "${root}/usr/share/icons/hicolor/256x256/apps" \
     "${root}/usr/share/ming-os/ming-browser" "${root}/etc/firefox-esr/policies" \
     "${root}/usr/lib/firefox-esr/distribution"
 install -m 0755 "${source_dir}/ming-browserctl" "${root}/usr/bin/ming-browserctl"
@@ -59,7 +58,8 @@ install -m 0644 "${source_dir}/../../system/ming-ai/ming_sca.py" "${root}/usr/li
 install -m 0644 "${source_dir}/native-host/os.ming.browser.json" "${root}/usr/lib/mozilla/native-messaging-hosts/"
 install -m 0644 "${source_dir}/native-host/os.ming.AI1.service" "${root}/usr/share/dbus-1/services/"
 install -m 0644 "${source_dir}/icons/ming-browser.svg" "${root}/usr/share/icons/hicolor/scalable/apps/"
-install -m 0644 "${source_dir}/icons/ruoheng-browser.png" "${root}/usr/share/icons/hicolor/256x256/apps/"
+# Keep the old theme lookup available for pinned launchers from earlier installations.
+install -m 0644 "${source_dir}/icons/ming-browser.svg" "${root}/usr/share/icons/hicolor/scalable/apps/ruoheng-browser.svg"
 install -m 0644 "${source_dir}/user.js" "${root}/usr/share/ming-os/ming-browser/"
 if [[ -n "${xpi}" ]]; then
     install -m 0644 "${xpi}" "${policy_xpi}"

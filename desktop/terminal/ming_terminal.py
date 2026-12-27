@@ -185,6 +185,7 @@ def wire_child_exited(terminal, window):
 class TerminalWindow(Gtk.ApplicationWindow):
     def __init__(self, application):
         super().__init__(application=application, title=APP_NAME)
+        self.set_icon_name("ming-terminal")
         self.set_default_size(COLS * CELL_W, ROWS * CELL_H)
 
         self.set_titlebar(make_header_bar(self))

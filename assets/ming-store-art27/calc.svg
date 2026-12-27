@@ -1,14 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-  <defs><linearGradient id="g" x1=".32" y1="0" x2=".68" y2="1"><stop stop-color="#5a7384"/><stop offset="1" stop-color="#1c333c"/></linearGradient></defs>
-  <rect x=".5" y=".5" width="63" height="63" rx="17" fill="url(#g)" stroke="#ffffff" stroke-opacity=".45"/>
-  <g transform="translate(12.8 12.8) scale(1.6)" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" fill="none"><rect width="16" height="20" x="4" y="2" rx="2" />
-  <line x1="8" x2="16" y1="6" y2="6" />
-  <line x1="16" x2="16" y1="14" y2="18" />
-  <path d="M16 10h.01" />
-  <path d="M12 10h.01" />
-  <path d="M8 10h.01" />
-  <path d="M12 14h.01" />
-  <path d="M8 14h.01" />
-  <path d="M12 18h.01" />
-  <path d="M8 18h.01" /></g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><defs><linearGradient id="base" x1="0" y1="0" x2=".28" y2="1"><stop stop-color="#178F77"/><stop offset="1" stop-color="#096255"/></linearGradient></defs><g fill="url(#base)" stroke-linecap="round" stroke-linejoin="round"><rect x="11" y="4" width="78" height="92" rx="14"/><rect x="21" y="14" width="58" height="20" rx="5" fill="#C8F3E1"/><path fill="none" stroke="#F4FFFC" stroke-width="5.5" d="M26 51H42M34 43V59M58 51H74M28 70L40 82M40 70L28 82"/><path fill="none" stroke="#A6F1CD" stroke-width="5" d="M58 72H74M58 81H74"/></g></svg>

@@ -264,7 +264,8 @@ def test_desktop_entries_are_executable_and_icons_parse(monkeypatch, tmp_path):
         assert main.parse(["--page", page, "--"])[0] == page
         text = (SOURCE / f"ming-{page}.desktop").read_text()
         assert f"Exec=/usr/local/bin/ming-tools --page {page}" in text
-        assert f"Icon=/usr/local/lib/ming-os/ming-tools/ming-{page}.svg" in text
+        icon = "ming-photos" if page == "photos" else f"/usr/local/lib/ming-os/ming-tools/ming-{page}.svg"
+        assert f"Icon={icon}" in text.splitlines()
         ElementTree.parse(SOURCE / f"ming-{page}.svg")
     ElementTree.parse(SOURCE / "landscape.svg")
 

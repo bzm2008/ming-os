@@ -90,6 +90,7 @@ def popup(parent, title, detail, question=False):
 class Workbench(Gtk.ApplicationWindow):
     def __init__(self, app, library):
         super().__init__(application=app, title="Papyrus · 文档工作台")
+        self.set_icon_name("papyrus-workbench")
         display = self.get_display()
         monitor = display.get_primary_monitor() or display.get_monitor(0)
         area = monitor.get_workarea()

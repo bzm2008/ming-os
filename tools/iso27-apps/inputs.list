@@ -175,6 +175,7 @@ apps/papyrus/lib/pdf-core.py
 apps/papyrus/papyrus-main.py
 apps/papyrus/papyrus-sca-account.desktop
 apps/papyrus/papyrus-workbench.desktop
+apps/papyrus/papyrus-workbench.svg
 apps/papyrus/workbench/__init__.py
 apps/papyrus/workbench/__main__.py
 apps/papyrus/workbench/browser.py

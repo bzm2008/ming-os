@@ -41,6 +41,7 @@ for app in "${apps[@]}"; do
             python3 -IB tools/iso27-apps/header.py "$wallpaper" "$lib/terrace-preview.png"
             deps+=', gir1.2-adw-1, ming-calculator, libglib2.0-bin' ;;
         ming-tools)
+            install -Dm644 apps/ming-tools/ming-photos.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-photos.svg"
             deps+=', gir1.2-adw-1, python3-pil, mpv, file-roller, system-config-printer, simple-scan' ;;
         ming-media-assist)
             deps+=', gir1.2-adw-1, ffmpeg' ;;

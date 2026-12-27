@@ -133,6 +133,7 @@ if GTK_AVAILABLE:
     class MingFiles(Adw.ApplicationWindow):
         def __init__(self, application, initial_uri=None):
             super().__init__(application=application, title="Ming 文件")
+            self.set_icon_name("ming-files")
             screen = self.get_display().get_monitors().get_item(0).get_geometry()
             self.set_default_size(min(1010, screen.width - 64), min(668, screen.height - 124))
             self.set_size_request(620, 440)

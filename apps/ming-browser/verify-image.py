@@ -11,7 +11,7 @@ POLICY_XPI = Path("usr/share/ming-os/ming-browser/ming-ai.xpi")
 POLICY_PATH = Path("etc/firefox-esr/policies/policies.json")
 DISTRIBUTION_POLICY = Path("usr/lib/firefox-esr/distribution/policies.json")
 START_FALLBACK = Path("usr/share/ming-os/homepage")
-START_ASSETS = ("index.html", "start.js", "favorites.js", "start.css", "ruoheng-browser.png")
+START_ASSETS = ("index.html", "start.js", "favorites.js", "start.css", "mark.svg", "ruoheng-browser.png")
 
 
 def read_json(path):

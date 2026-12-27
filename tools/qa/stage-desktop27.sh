@@ -47,9 +47,11 @@ install -d "$lib/ming-store-catalog"
 install -m644 assets/ming-store-catalog/*.json "$lib/ming-store-catalog/"
 install -d "$lib/ming-store-art27"
 install -m644 assets/ming-store-art27/{*.svg,LUCIDE-LICENSE} "$lib/ming-store-art27/"
+app_icons=desktop/shell/ming_shell/art27
+install -m644 "$app_icons/app-bin.svg" "$icons/ming-trash.svg"
 entry() {
     local id=$1 label=$2 command=$3 category=$4
-    install -m644 "assets/icons/ming-mint/$id.svg" "$icons/ming-$id.svg"
+    install -m644 "$app_icons/app-$id.svg" "$icons/ming-$id.svg"
     printf '%s\n' '[Desktop Entry]' 'Type=Application' "Name=$label" "Exec=$command" \
       "Icon=ming-$id" 'Terminal=false' "Categories=$category;" > "$apps/ming-$id.desktop"
 }

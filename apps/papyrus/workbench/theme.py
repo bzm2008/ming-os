@@ -1,5 +1,6 @@
 """Ming desktop palette and bundled vector illustrations for Papyrus."""
 from functools import lru_cache
+from pathlib import Path
 
 import gi
 gi.require_version("Gtk", "3.0")
@@ -61,11 +62,6 @@ entry.pap-work-title:focus { border-color:transparent; border-bottom-color:#6ec7
 
 # The only SVG inputs are these fixed illustrations. No document content is interpolated.
 ART = {
-    "papyrus": (40, 40, """
-    <defs><linearGradient id="ink" x2="0.6" y2="1"><stop stop-color="#9995ff"/><stop offset="1" stop-color="#5654d9"/></linearGradient></defs>
-    <rect width="40" height="40" rx="11" fill="url(#ink)"/>
-    <path d="M22 9H12Q10 9 10 11V29Q10 31 12 31H26Q28 31 28 29V21 M7 14H13 M7 20H13 M7 26H13 M19 21L20 16L29 7Q33 6 33 11L24 20Z"
-          stroke="white" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>"""),
     "desk": (260, 112, """
     <circle cx="152" cy="153" r="149" fill="#fff" opacity=".24"/>
     <circle cx="152" cy="153" r="116" fill="#fff" opacity=".29"/>
@@ -108,6 +104,11 @@ for kind, tint, detail in (
 
 @lru_cache(maxsize=24)
 def pixbuf(name, height):
+    if name == "papyrus":
+        source = Path(__file__).resolve().parents[1] / "papyrus-workbench.svg"
+        if source.is_file():
+            return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(source), height, height, True)
+        return Gtk.IconTheme.get_default().load_icon("papyrus-workbench", height, Gtk.IconLookupFlags.FORCE_SIZE)
     width, base, body = ART[name]
     loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
     loader.set_size(round(height * width / base), height)

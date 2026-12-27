@@ -53,6 +53,7 @@ install -m 0644 lib/*.py "$stage/usr/share/ming-papyrus/lib/"
 install -m 0644 papyrus-main.py "$stage/usr/share/ming-papyrus/"
 install -m 0644 WORKBENCH.md "$stage/usr/share/doc/ming-papyrus-workbench/README.md"
 install -m 0644 SYSTEM-OTA.md "$stage/usr/share/doc/ming-papyrus-workbench/"
+install -Dm644 papyrus-workbench.svg "$stage/usr/share/icons/hicolor/scalable/apps/papyrus-workbench.svg"
 install -m 0644 papyrus-workbench.desktop papyrus-sca-account.desktop "$stage/usr/share/applications/"
 # Pin a pure-Python wheel because Trixie provides the runtime deps, but not python3-pptx.
 # Its license and metadata are included with the wheel, in vendor/*.dist-info.
