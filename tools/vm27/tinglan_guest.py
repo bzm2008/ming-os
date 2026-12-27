@@ -64,17 +64,19 @@ def guarded(mode, scenario, source, relay=False):
 
 
 def relay(mode, scenario, source):
-    # Only this exact user fixture process may tell the host authentication is ready.
+    # The listener accepts only fixed events from the exact logged-in fixture.
     expected = [b'/usr/bin/python3', b'-IB', os.fsencode(ROOT / 'tinglan_guest.py'),
                 mode.encode(), scenario.encode(), source.encode(), b'']
-    allowed = {'pair': {'authorize-coco', 'authorize-tinglan'},
-               'coco': {'authorize-coco'}, 'tinglan': {'authorize-tinglan'}}[scenario]
+    labels = {'pair': ('coco', 'tinglan'), 'coco': ('coco',), 'tinglan': ('tinglan',)}[scenario]
+    allowed = {prefix + '-' + label for label in labels for prefix in ('authorize', 'abort')}
+    allowed.add('complete')
     seen = set()
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
         server.bind(WIRE)
         server.settimeout(5300 if mode == 'hour' else 1650)
-        while seen != allowed:
+        print('MING_TINGLAN:relay-ready;', flush=True)
+        while True:
             body, metadata, flags, _ = server.recvmsg(64, socket.CMSG_SPACE(12))
             require(not flags and len(metadata) == 1)
             level, kind, data = metadata[0]
@@ -86,12 +88,15 @@ def relay(mode, scenario, source):
             require(name in allowed - seen)
             seen.add(name)
             print('MING_TINGLAN:' + name + ';', flush=True)
+            if name == 'complete':
+                return
 
 
-def mark_authorization(label):
-    require(label in ('coco', 'tinglan'))
+def mark(event):
+    require(event == 'complete' or event in tuple(prefix + '-' + label
+            for label in ('coco', 'tinglan') for prefix in ('authorize', 'abort')))
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
-        sender.sendto(('authorize-' + label).encode('ascii'), WIRE)
+        sender.sendto(event.encode('ascii'), WIRE)
 
 
 def cmd(*args):
@@ -364,38 +369,273 @@ def profiles():
             and p.name in ('app-settings.json', 'coco.db', 'preferences.json')}
 
 
-def remove(app, provider, label):
-    """Exercise the normal installed Store controller and its bounded polkit action."""
-    from gi.repository import Atspi
+HELPER = '/usr/local/sbin/ming-store-control'
+REMOVAL_STEPS = ('profile', 'session', 'controller', 'policy', 'request', 'launch', 'prompt',
+                 'authorization', 'transaction', 'result', 'readback', 'complete')
+PROMPT_STATES = ('not-observed', 'no-request', 'wrong-process', 'no-agent', 'agent-ambiguous',
+                 'agent-identity', 'agent-hidden', 'agent-unmanaged', 'agent-multiple', 'agent-raised',
+                 'agent-focus-refused', 'no-focus', 'no-dialog', 'no-message', 'no-user', 'no-entry',
+                 'entry-count', 'entry-not-sensitive', 'entry-not-readable', 'entry-not-empty',
+                 'entry-refocused', 'ready', 'claimed', 'agent-focus-lost')
+REMOVE_RESULTS = ('not-observed', 'succeeded', 'refresh_warning', 'protected_package', 'invalid_request',
+                  'permission_denied', 'authorization_failed', 'dependency_failed', 'provider_unavailable',
+                  'dpkg_lock', 'readback_failed', 'failed', 'other')
+REMOVE_ERRORS = ('unexpected', 'timeout', 'prompt-timeout', 'auth-focus-lost', 'relay-unavailable',
+                 'transaction-timeout', 'bad-result', 'store-failed', 'data-or-package-readback',
+                 'previous-challenge-active')
+
+
+class RemovalFailure(RuntimeError):
+    pass
+
+
+def read_command(*args):
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=4, text=True)
+    if result.returncode not in (0, 1):
+        return ''
+    return result.stdout.strip()
+
+
+def request_matches(request, payload):
+    try:
+        uid = os.getuid()
+        runtime = Path('/run/user') / str(uid)
+        expected = runtime / 'ming-os/store/requests' / (payload['request_id'] + '.json')
+        if (request != expected or os.environ.get('XDG_RUNTIME_DIR') != str(runtime)
+                or not re.fullmatch('[a-f0-9]{32}', payload['request_id'])):
+            return False
+        info = request.lstat()
+        return (request.is_file() and request.resolve() == request and info.st_uid == uid
+                and info.st_mode & 0o077 == 0 and 0 < info.st_size <= 16384
+                and json.loads(request.read_bytes()) == payload)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def pkexec_matches(pid, request_id):
+    try:
+        args = (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')
+        return (args[0] in (b'pkexec', b'/usr/bin/pkexec') and
+                args[1:] == [HELPER.encode(), b'remove', request_id.encode(), b''])
+    except (OSError, IndexError):
+        return False
+
+
+def raise_verified_agent():
+    # Same guarded WM activation as the vendor-app acceptance: only one mapped,
+    # managed lxpolkit window of the disposable uid and verified executable.
+    pids = read_command('pgrep', '-u', str(os.getuid()), '-x', 'lxpolkit').split()
+    if not pids:
+        return 'no-agent'
+    if len(pids) != 1 or not pids[0].isdigit():
+        return 'agent-ambiguous'
+    pid = pids[0]
+    proc = Path('/proc') / pid
+    try:
+        if (proc.stat().st_uid != os.getuid() or (proc/'exe').resolve(strict=True) !=
+                Path('/usr/bin/lxpolkit').resolve(strict=True)):
+            return 'agent-identity'
+    except OSError:
+        return 'agent-identity'
+    visible = read_command('xdotool', 'search', '--onlyvisible', '--pid', pid).splitlines()
+    if not visible:
+        return 'agent-hidden'
+    clients = read_command('xprop', '-root', '_NET_CLIENT_LIST')
+    ids = [wid for wid in re.findall(r'0x[0-9a-fA-F]+', clients) if str(int(wid, 16)) in visible]
+    if len(ids) != 1:
+        return 'agent-multiple' if ids else 'agent-unmanaged'
+    if read_command('xdotool', 'getwindowpid', ids[0]) != pid:
+        return 'agent-identity'
+    result = subprocess.run(['wmctrl', '-i', '-a', ids[0]], timeout=3, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 'agent-raised' if result.returncode == 0 else 'agent-focus-refused'
+
+
+def focus_empty_entry(owner, Atspi):
+    # Only after the exact action message and user have matched. Do not read
+    # password content or query this entry after marking it ready for input.
+    pid = owner['focused_agent']()
+    if not pid:
+        return 'agent-focus-lost'
+    desktop = Atspi.get_desktop(0)
+    for index in range(desktop.get_child_count()):
+        app = desktop.get_child_at_index(index)
+        if not app or app.get_process_id() != pid:
+            continue
+        pending, entries = [app], []
+        for _ in range(90):
+            if not pending:
+                break
+            item = pending.pop()
+            if item is None:
+                continue
+            if item.get_role() == Atspi.Role.PASSWORD_TEXT:
+                if item.get_state_set().contains(Atspi.StateType.SHOWING):
+                    entries.append(item)
+                continue
+            pending.extend(item.get_child_at_index(n) for n in range(min(24, item.get_child_count())))
+        if len(entries) != 1:
+            return 'entry-count'
+        field = entries[0]
+        if not field.get_state_set().contains(Atspi.StateType.SENSITIVE):
+            return 'entry-not-sensitive'
+        text = field.get_text_iface()
+        if text is None:
+            return 'entry-not-readable'
+        if text.get_character_count() != 0:
+            return 'entry-not-empty'
+        if not field.get_state_set().contains(Atspi.StateType.FOCUSED):
+            component = field.get_component_iface()
+            if component is not None:
+                component.grab_focus()
+                return 'entry-refocused'
+        return 'no-entry'
+    return 'no-dialog'
+
+
+def remove(app, provider, label, diagnostic):
+    """Use the installed Store controller and the normal bounded pkexec path."""
+    diagnostic['step'] = 'session'
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi, GLib
     Atspi.init()
     owner = runpy.run_path(str(ROOT / 'owner_guest.py'))
+    bus = owner['connect']()
+    if owner['session'](bus)[1] or owner['focused_agent']() is not None:
+        raise RemovalFailure('previous-challenge-active')
+    diagnostic['step'] = 'controller'
     controller = runpy.run_path('/usr/local/bin/ming-store')['StoreController']()
+    diagnostic['step'] = 'policy'
     policy = ElementTree.parse('/usr/share/polkit-1/actions/org.mingos.store.manage.policy')
     action = policy.find("./action[@id='org.mingos.store.manage']")
     message = action.findtext('message')
-    require(message and action.findtext("annotate[@key='org.freedesktop.policykit.exec.path']") == '/usr/local/sbin/ming-store-control')
+    require(message and action.findtext("annotate[@key='org.freedesktop.policykit.exec.path']") == HELPER
+            and action.findtext('defaults/allow_active') == 'auth_admin_keep')
+    diagnostic['step'] = 'request'
     requested = controller.create_transaction('remove', provider, app)
     command = controller.authorization_command('remove', requested['request_id'])
     require(command == ['/usr/local/bin/ming-authorized-action', 'store', 'remove', requested['request_id']]
-            and requested['uid'] == os.getuid() and requested['app_id'] == app and requested['provider'] == provider)
+            and requested['uid'] == os.getuid() and requested['app_id'] == app and requested['provider'] == provider
+            and requested['action'] == 'remove')
+    request = Path('/run/user') / str(os.getuid()) / 'ming-os/store/requests' / (requested['request_id'] + '.json')
+    require(request_matches(request, requested))
+    diagnostic['request_verified'] = True
+    diagnostic['step'] = 'launch'
+    submitted = False
+    process = None
     with tempfile.TemporaryFile(dir=STATE) as out:
-        process = subprocess.Popen(command, stdout=out, stderr=out)
-        submitted = False
-        deadline = time.monotonic() + 140
-        while process.poll() is None and time.monotonic() < deadline:
-            if not submitted and owner['inspect_prompt'](message) == 'ready':
-                request = Path(os.environ['XDG_RUNTIME_DIR']) / 'ming-os/store/requests' / (requested['request_id'] + '.json')
-                require(request.is_file() and request.resolve() == request and request.stat().st_uid == os.getuid()
-                        and request.stat().st_mode & 0o077 == 0 and json.loads(request.read_bytes()) == requested)
-                mark_authorization(label)
-                submitted = True
-            time.sleep(.25)
-        require(process.poll() == 0)
-        out.seek(0)
-        result = json.loads(out.read(65536).splitlines()[-1])
-        require(result.get('ok') is True and result.get('state') == 'succeeded'
-                and result.get('installed_state', {}).get('installed') is False)
-    return submitted
+        try:
+            process = subprocess.Popen(command, stdout=out, stderr=out, stdin=subprocess.DEVNULL)
+            diagnostic['step'] = 'prompt'
+            started = time.monotonic()
+            prompt_deadline = started + 38
+            transaction_deadline = started + 150
+            raised = 0
+            last_raise = started
+            while process.poll() is None:
+                now = time.monotonic()
+                pending = request_matches(request, requested)
+                if not submitted and pending:
+                    if now >= prompt_deadline:
+                        raise RemovalFailure('prompt-timeout')
+                    if not pkexec_matches(process.pid, requested['request_id']):
+                        diagnostic['prompt'] = 'wrong-process'
+                    elif not owner['focused_agent']():
+                        diagnostic['prompt'] = 'no-focus'
+                        if now - last_raise >= 2 and raised < 3:
+                            diagnostic['prompt'] = raise_verified_agent()
+                            raised += 1
+                            last_raise = now
+                            diagnostic['focus_attempts'] = raised
+                    else:
+                        prompt = owner['inspect_prompt'](message)
+                        if prompt == 'no-entry':
+                            prompt = focus_empty_entry(owner, Atspi)
+                        diagnostic['prompt'] = prompt if prompt in PROMPT_STATES else 'no-dialog'
+                        if prompt == 'ready':
+                            require(not owner['session'](bus)[1] and request_matches(request, requested)
+                                    and pkexec_matches(process.pid, requested['request_id'])
+                                    and owner['focused_agent']() and owner['inspect_prompt'](message) == 'ready')
+                            try:
+                                mark('authorize-' + label)
+                            except OSError as exc:
+                                raise RemovalFailure('relay-unavailable') from exc
+                            submitted = True
+                            diagnostic.update(step='authorization', auth_requested=True)
+                            submitted_at = now
+                elif not pending and not request.exists():
+                    # Cached Polkit authorization may consume the request with no prompt.
+                    diagnostic['request_claimed'] = True
+                    diagnostic['step'] = 'transaction'
+                elif not pending:
+                    diagnostic['prompt'] = 'no-request'
+                    raise RemovalFailure('bad-result')
+                elif submitted and not owner['focused_agent']() and now - submitted_at < 2.9:
+                    mark('abort-' + label)
+                    raise RemovalFailure('auth-focus-lost')
+                if now >= transaction_deadline:
+                    raise RemovalFailure('transaction-timeout')
+                if not submitted:
+                    try:
+                        for _ in range(8):
+                            if not GLib.MainContext.default().iteration(False):
+                                break
+                    except GLib.Error:
+                        pass
+                time.sleep(.2)
+            rc = process.returncode
+            diagnostic['exit_code'] = rc
+            diagnostic['request_claimed'] = not request.exists()
+            diagnostic['step'] = 'result'
+            out.seek(0)
+            try:
+                result = json.loads(out.read(65536).splitlines()[-1])
+            except (ValueError, IndexError) as exc:
+                raise RemovalFailure('bad-result') from exc
+            state = result.get('state') if isinstance(result, dict) else None
+            diagnostic['store_state'] = state if state in REMOVE_RESULTS else 'other'
+            require(isinstance(result, dict))
+            if (rc != 0 or result.get('ok') is not True or state != 'succeeded'
+                    or result.get('app_id') != app or result.get('provider') != provider
+                    or result.get('installed_state', {}).get('installed') is not False):
+                raise RemovalFailure('store-failed')
+            diagnostic['step'] = 'readback'
+            return submitted
+        finally:
+            # Cancel only our still-unclaimed pkexec challenge. Never signal
+            # a root helper after it has consumed the request or begun dpkg.
+            if process is not None and process.poll() is None and request_matches(request, requested):
+                if pkexec_matches(process.pid, requested['request_id']):
+                    try:
+                        process.terminate()
+                        process.wait(timeout=5)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+            if process is not None and process.poll() is not None and request_matches(request, requested):
+                request.unlink()
+
+
+def attempt_removal(report, app, provider, label, profile, missing):
+    diagnostic = report[label + '_removal'] = {'step': 'profile', 'prompt': 'not-observed',
+                                                'store_state': 'not-observed', 'auth_requested': False,
+                                                'request_verified': False, 'request_claimed': False, 'result': 'failed'}
+    report[label + '_removed'] = False
+    report[label + '_data_retained'] = False
+    try:
+        before = profile()
+        require(before)
+        report[label + '_remove_prompt'] = remove(app, provider, label, diagnostic)
+        report[label + '_removed'] = missing()
+        report[label + '_data_retained'] = before == profile()
+        if not report[label + '_removed'] or not report[label + '_data_retained']:
+            raise RemovalFailure('data-or-package-readback')
+        diagnostic.update(step='complete', result='passed')
+    except Exception as exc:
+        code = str(exc) if isinstance(exc, RemovalFailure) else 'unexpected'
+        diagnostic['error'] = code if code in REMOVE_ERRORS else 'unexpected'
+        report.setdefault('failures', []).append(label + '_removal')
+    atomic_report(report)
 
 
 def run(report, mode, scenario, coco):
@@ -414,7 +654,7 @@ def run(report, mode, scenario, coco):
             coco.cycles(original, mode, PROFILE)
             original['status'] = 'passed'
         except Exception:
-            pass
+            report.setdefault('failures', []).append(report['stage'])
         atomic_report(report)
     original_before = profiles()
     if scenario in ('tinglan', 'pair'):
@@ -423,44 +663,37 @@ def run(report, mode, scenario, coco):
         try:
             native(coco, tinglan, mode)
         except Exception:
-            pass
+            report.setdefault('failures', []).append(report['stage'])
         atomic_report(report)
         report['stage'] = 'tinglan_ui'
         report['ui'] = {}
         try:
             ui_probe(report['ui'])
         except Exception:
-            pass
+            report.setdefault('failures', []).append(report['stage'])
         atomic_report(report)
     if scenario == 'pair':
         report['stage'] = 'coexistence'
         report['original_profile_unchanged_by_tinglan'] = bool(original_before and profiles() == original_before)
         report['coexistence'] = {}
         try:
+            require(report['original_profile_unchanged_by_tinglan'])
             require(coco.installed() and not coco.processes())
             coexist(coco, report['coexistence'])
         except Exception:
-            pass
+            report.setdefault('failures', []).append(report['stage'])
     if scenario in ('tinglan', 'pair'):
         report['stage'] = 'tinglan_removal'
-        try:
-            before = data_files(PROFILE)
-            report['tinglan_remove_prompt'] = remove('ming-music', 'debian-apt', 'tinglan')
-            report['tinglan_removed'] = not package('ming-music', VERSION, 'all') and not DESKTOP.exists() and not LAUNCHER.exists()
-            report['tinglan_data_retained'] = bool(before and before == data_files(PROFILE))
-        except Exception:
-            pass
+        attempt_removal(report, 'ming-music', 'debian-apt', 'tinglan', lambda: data_files(PROFILE),
+                        lambda: not package('ming-music', VERSION, 'all') and not DESKTOP.exists() and not LAUNCHER.exists())
     if scenario in ('coco', 'pair'):
         report['stage'] = 'coco_removal'
-        try:
-            before = profiles()
-            report['coco_remove_prompt'] = remove('cocomusic', 'vendor-official', 'coco')
-            report['coco_removed'] = not coco.installed() and not coco.BINARY.exists()
-            report['coco_data_retained'] = bool(before and before == profiles())
-        except Exception:
-            pass
-    report['stage'] = 'done'
+        attempt_removal(report, 'cocomusic', 'vendor-official', 'coco', profiles,
+                        lambda: not coco.installed() and not coco.BINARY.exists())
     report['dpkg_clean'] = not cmd('dpkg', '--audit')
+    if not report['dpkg_clean']:
+        report.setdefault('failures', []).append('dpkg_readback')
+    report['stage'] = 'failed' if report.get('failures') else 'done'
 
 
 def main():
@@ -481,8 +714,14 @@ def main():
     try:
         run(report, mode, scenario, coco)
     except Exception:
-        pass
+        report.setdefault('failures', []).append(report['stage'])
+        report['stage'] = 'failed'
     atomic_report(report)
+    try:
+        mark('complete')
+        time.sleep(.5)
+    except OSError:
+        pass
     (STATE / 'done').touch(exist_ok=False)
 
 

@@ -34,7 +34,7 @@ TOP_FLAGS = ('offline', 'native_installed', 'original_absent_before', 'original_
              'tinglan_remove_prompt', 'coco_remove_prompt', 'tinglan_removed', 'tinglan_data_retained',
              'coco_removed', 'coco_data_retained', 'dpkg_clean')
 STAGES = ('session', 'installed_identity', 'coco_install', 'coco_playback', 'tinglan_playback', 'tinglan_ui',
-          'coexistence', 'tinglan_removal', 'coco_removal', 'done')
+          'coexistence', 'tinglan_removal', 'coco_removal', 'dpkg_readback', 'done', 'failed')
 NATIVE_FLAGS = ('desktop', 'renderer_restricted', 'partial_pss', 'audio_hda', 'tone_verified', 'reopened_existing_profile')
 NATIVE_NUMBERS = ('opens', 'exits', 'first_window_ms', 'max_window_ms', 'max_renderers', 'max_processes',
                   'first_pss_kib', 'max_pss_kib', 'last_pss_kib', 'pss_processes', 'cpu_peak_pct', 'observations',
@@ -172,31 +172,50 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQATing
             g.ln_s('../' + name + '.path', link)
 
 
-def auth(vm, secret):
+def auth(vm, secret, serial, label):
     require(re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}', secret), 'unexpected disposable credential shape')
-    batch = [{'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': key}}}
-             for key in [*secret, 'ret'] for down in (True, False)]
-    vm.call('input-send-event', events=batch)
+    # The vendor fixture verified that one large QMP key batch can overrun
+    # the virtual keyboard queue. Pace keys like login; stop if focus is lost.
+    ready = f'MING_TINGLAN:authorize-{label};'.encode()
+    abort = f'MING_TINGLAN:abort-{label};'.encode()
+    for key in [*secret, 'ret']:
+        events = serial.read_bytes()
+        if ready not in events or abort in events:
+            return False
+        vm.key(key)
+    return True
 
 
 def wait_done(vm, secret):
     deadline = time.monotonic() + vm.report['test_seconds_per_player'] + 1650
     last = time.monotonic()
+    observed = set()
     submitted = set()
+    aborted = set()
     serial = vm.work / 'tinglan.serial'
     while time.monotonic() < deadline:
         vm.alive()
-        # The two authorization events are emitted only after verifying the
-        # exact request, focused lxpolkit process and empty disposable-user field.
         events = serial.read_bytes()
+        if b'MING_TINGLAN:relay-ready;' in events:
+            vm.report['auth_relay_ready'] = True
         for name in ('tinglan', 'coco'):
-            if f'MING_TINGLAN:authorize-{name};'.encode() in events and name not in submitted:
-                require(vm.report['scenario'] in ('pair', name), 'unexpected authorization request')
-                auth(vm, secret)
-                submitted.add(name)
-                vm.report['submitted_removal_auth'] = sorted(submitted)
-                stage(vm, 'authorized_' + name + '_removal')
+            if f'MING_TINGLAN:authorize-{name};'.encode() in events and name not in observed:
+                require(vm.report['scenario'] in ('pair', name) and vm.report.get('auth_relay_ready') is True,
+                        'unexpected authorization request')
+                observed.add(name)
+                vm.report['observed_removal_auth'] = sorted(observed)
+                if auth(vm, secret, serial, name):
+                    submitted.add(name)
+                    vm.report['submitted_removal_auth'] = sorted(submitted)
+                    stage(vm, 'authorized_' + name + '_removal')
+                else:
+                    aborted.add(name)
+                    vm.report['aborted_removal_auth'] = sorted(aborted)
+                    stage(vm, 'aborted_' + name + '_removal_auth')
                 last = time.monotonic()
+            if f'MING_TINGLAN:abort-{name};'.encode() in events and name in observed:
+                aborted.add(name)
+                vm.report['aborted_removal_auth'] = sorted(aborted)
         if b'MING_TINGLAN:done' in events:
             return
         if time.monotonic() - last > 42:
@@ -218,10 +237,39 @@ def scalar_fields(data, flags, numbers, extras=()):
                 'unexpected guest measurement')
 
 
+def validate_removal(data):
+    scalar_fields(data, ('request_verified', 'request_claimed', 'auth_requested'), ('focus_attempts',),
+                  ('step', 'prompt', 'store_state', 'result', 'error', 'exit_code'))
+    require(data.get('step') in guest.REMOVAL_STEPS and data.get('prompt') in guest.PROMPT_STATES
+            and data.get('store_state') in guest.REMOVE_RESULTS and data.get('result') in ('passed', 'failed')
+            and ('error' not in data or data['error'] in guest.REMOVE_ERRORS)
+            and ('exit_code' not in data or type(data['exit_code']) is int and -256 <= data['exit_code'] <= 255),
+            'unexpected removal diagnostic')
+    if data['result'] == 'passed':
+        require(data['step'] == 'complete' and data['store_state'] == 'succeeded' and data.get('exit_code') == 0
+                and data.get('request_verified') is True and data.get('request_claimed') is True
+                and 'error' not in data, 'unverified successful removal')
+
+
+def removal_passed(data, label):
+    removal = data.get(label + '_removal', {})
+    return (removal.get('result') == 'passed' and data.get(label + '_removed') is True
+            and data.get(label + '_data_retained') is True)
+
+
 def verify_guest(data, mode, scenario):
-    scalar_fields(data, TOP_FLAGS, (), ('stage', 'mode', 'scenario', 'coco', 'tinglan', 'ui', 'coexistence'))
+    scalar_fields(data, TOP_FLAGS, (), ('stage', 'mode', 'scenario', 'coco', 'tinglan', 'ui', 'coexistence',
+                                       'tinglan_removal', 'coco_removal', 'failures'))
     require(data.get('stage') in STAGES and data.get('mode') == mode and data.get('scenario') == scenario,
             'unexpected guest stage or identity')
+    failures = data.get('failures', [])
+    require(type(failures) is list and len(failures) <= len(STAGES) and all(value in STAGES for value in failures),
+            'unexpected failure stage')
+    require(not (data.get('stage') == 'done' and failures), 'completed guest has failed stages')
+    for label in ('tinglan', 'coco'):
+        key = label + '_removal'
+        if key in data:
+            validate_removal(data[key])
     if 'coco' in data:
         coco_probe.check_guest(data['coco'])
     if 'tinglan' in data:
@@ -274,12 +322,43 @@ def images(vm, g, data):
     vm.report['synthetic_ui_images'] = found
 
 
+ROOT_STATES = ('resolving', 'awaiting_authorization', 'installing', 'readback', 'refreshing', 'succeeded')
+
+
+def removal_journal(g, app, provider):
+    path = '/var/log/ming-store-transactions.jsonl'
+    if not g.is_file(path) or g.realpath(path) != path or g.statns(path)['st_uid'] != 0:
+        return {'states': [], 'confirmed': False}
+    if not 0 < g.filesize(path) < 1024**2:
+        return {'states': [], 'confirmed': False}
+    try:
+        rows = [json.loads(line) for line in g.read_file(path).splitlines() if line]
+    except (ValueError, TypeError):
+        return {'states': ['other'], 'confirmed': False}
+    if any(type(row) is not dict for row in rows):
+        return {'states': ['other'], 'confirmed': False}
+    selected = [row for row in rows if row.get('app_id') == app and row.get('provider') == provider
+                and row.get('action') == 'remove']
+    raw = [row.get('state') for row in selected]
+    allowed = set(ROOT_STATES + guest.REMOVE_RESULTS)
+    # Never export journal detail, request identifiers, usernames or paths.
+    states = [state if state in allowed else 'other' for state in raw][:24]
+    confirmed = (tuple(raw) == ROOT_STATES and len({row.get('request_id') for row in selected}) == 1
+                 and all(row.get('request_id') for row in selected))
+    return {'states': states, 'confirmed': confirmed}
+
+
 def inspect(vm):
     with appliance(vm, True) as (g, _build):
         path = str(guest.RESULT)
         require(g.realpath(path) == path and g.is_file(path) and 2 < g.filesize(path) < 16384, 'missing guest report')
         data = verify_guest(json.loads(g.read_file(path)), vm.report['mode'], vm.report['scenario'])
         vm.report['guest'] = data
+        scenario = vm.report['scenario']
+        if scenario in ('tinglan', 'pair'):
+            vm.report['tinglan_root_removal'] = removal_journal(g, 'ming-music', 'debian-apt')
+        if scenario in ('coco', 'pair'):
+            vm.report['coco_root_removal'] = removal_journal(g, 'cocomusic', 'vendor-official')
         vm.report['native_present_after'] = installed(g, 'ming-music', guest.VERSION, 'all')
         vm.report['coco_present_after'] = installed(g, 'cocomusic', '0.1.8', 'amd64')
         database = str(guest.PROFILE / 'config/os.ming.Music/music.db')
@@ -296,12 +375,12 @@ def inspect(vm):
     mode, scenario = vm.report['mode'], vm.report['scenario']
     if scenario in ('pair', 'coco'):
         vm.report['coco_passed'] = (coco_probe.passed(data.get('coco', {}), mode)
-                                    and data.get('coco_removed') is True and data.get('coco_data_retained') is True
+                                    and removal_passed(data, 'coco') and vm.report['coco_root_removal']['confirmed']
                                     and not vm.report['coco_present_after'] and vm.report['coco_data_on_disk'])
     if scenario in ('pair', 'tinglan'):
         vm.report['tinglan_passed'] = (native_passed(data.get('tinglan', {}), mode) and ui_passed(data.get('ui', {}))
                                       and set(vm.report.get('synthetic_ui_images', [])) == set(PICTURES)
-                                      and data.get('tinglan_removed') is True and data.get('tinglan_data_retained') is True
+                                      and removal_passed(data, 'tinglan') and vm.report['tinglan_root_removal']['confirmed']
                                       and not vm.report['native_present_after'] and vm.report['native_data_on_disk'])
     if scenario == 'coco':
         vm.report['coco_passed'] = vm.report['coco_passed'] and vm.report['native_present_after']

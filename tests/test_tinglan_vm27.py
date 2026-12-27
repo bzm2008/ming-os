@@ -5,7 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parents[1] / 'tools/vm27'
 sys.path.insert(0, str(HERE))
@@ -67,6 +67,42 @@ class ComparisonGates(unittest.TestCase):
             self.assertEqual(db.read_bytes(), before)
             with self.assertRaises(RuntimeError):
                 guest.retained_track(profile, profile / 'missing.wav')
+
+    def test_removal_failure_cannot_claim_guest_completion(self):
+        failed = dict(step='prompt', prompt='no-focus', store_state='not-observed', result='failed',
+                      request_verified=True, request_claimed=False, auth_requested=False, error='prompt-timeout')
+        data = dict(stage='failed', mode='short', scenario='pair', offline=True, failures=['tinglan_removal'],
+                    tinglan_removal=failed, tinglan_removed=False, tinglan_data_retained=False)
+        self.assertEqual(probe.verify_guest(data, 'short', 'pair'), data)
+        self.assertFalse(probe.removal_passed(data, 'tinglan'))
+        with self.assertRaises(RuntimeError):
+            probe.verify_guest(dict(data, stage='done'), 'short', 'pair')
+        with self.assertRaises(RuntimeError):
+            probe.validate_removal(dict(failed, result='passed'))
+        passed = dict(step='complete', prompt='ready', store_state='succeeded', result='passed',
+                      request_verified=True, request_claimed=True, auth_requested=True, exit_code=0)
+        probe.validate_removal(passed)
+        self.assertTrue(probe.removal_passed(dict(tinglan_removal=passed, tinglan_removed=True,
+                                                  tinglan_data_retained=True), 'tinglan'))
+        with self.assertRaises(RuntimeError):
+            probe.validate_removal(dict(failed, prompt='raw private prompt'))
+
+    def test_root_journal_keeps_only_fixed_states(self):
+        filesystem = Mock()
+        filesystem.is_file.return_value = True
+        filesystem.realpath.side_effect = lambda name: name
+        filesystem.statns.return_value = {'st_uid': 0}
+        filesystem.filesize.return_value = 1800
+        rows = [dict(app_id='ming-music', provider='debian-apt', action='remove', state=state,
+                     request_id='private-id', detail='private-detail') for state in probe.ROOT_STATES]
+        filesystem.read_file.return_value = b'\n'.join(json.dumps(row).encode() for row in rows)
+        self.assertEqual(probe.removal_journal(filesystem, 'ming-music', 'debian-apt'),
+                         {'states': list(probe.ROOT_STATES), 'confirmed': True})
+        rows[-1]['state'] = 'unrecognized private string'
+        filesystem.read_file.return_value = b'\n'.join(json.dumps(row).encode() for row in rows)
+        result = probe.removal_journal(filesystem, 'ming-music', 'debian-apt')
+        self.assertEqual(result['states'][-1], 'other')
+        self.assertFalse(result['confirmed'])
 
     def test_guest_report_exports_no_paths_or_arbitrary_text(self):
         data = dict(stage='done', mode='short', scenario='pair', offline=True,
