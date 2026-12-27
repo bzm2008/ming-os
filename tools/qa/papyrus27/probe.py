@@ -269,7 +269,8 @@ def fill_form(copy):
         enabled = bitmap.convert("RGB")
     # Showing forms may dismiss the notification bar. Locate the upper and
     # lower edges at their rendered position before clicking inside the field.
-    rows = [y for y in range(330, 500)
+    # Restrict detection to the field region, excluding the highlighted text at y=315–341.
+    rows = [y for y in range(360, 500)
             if sum(min(enabled.getpixel((x, y))) < 240 for x in range(280, 463, 8)) >= 20]
     assert rows and 25 < max(rows) - min(rows) < 60, "form field moved or unavailable"
     midpoint = str((min(rows) + max(rows)) // 2)
