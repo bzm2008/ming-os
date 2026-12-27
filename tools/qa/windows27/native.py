@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import traceback
 
 from PIL import Image
 from Xlib import display, protocol, X
@@ -127,7 +128,9 @@ def client(csd=False):
         win.change_property(atom("_MOTIF_WM_HINTS"), atom("_MOTIF_WM_HINTS"), 32, [2, 0, 0, 0, 0])
     win.map()
     d.flush()
-    wait("map", lambda: win.id in prop(root, "_NET_CLIENT_LIST") and active(win))
+    wait("map", lambda: win.id in prop(root, "_NET_CLIENT_LIST"))
+    request(win, "_NET_ACTIVE_WINDOW", 2)
+    wait("activate", lambda: active(win))
     return win
 
 
@@ -159,6 +162,18 @@ def control_checks():
         click(frame, 2)
         wait("right monitor restore", lambda: geometry(frame) == original)
         mark("RandR right monitor maximize and restore")
+        x, y, width, height = original
+        move(x+100, y+14)
+        mouse(True)
+        move(330, 215)
+        mouse(False)
+        wait("drag across monitors", lambda: geometry(frame) == (230, 201, width, height))
+        click(frame, 2)
+        wait("left monitor maximize", lambda: geometry(frame) == (0, 0, 1024, 768))
+        capture("left-screen")
+        click(frame, 2)
+        wait("left monitor restore", lambda: geometry(frame) == (230, 201, width, height))
+        mark("RandR cross-monitor drag and left maximize and restore")
         return
     move(48, 48)
     regular = capture("normal")
@@ -204,6 +219,15 @@ def control_checks():
     wait("left tile", lambda: geometry(frame) == (0, 0, width//2, server_height))
     keys("Super_L+Right")
     wait("right tile", lambda: geometry(frame) == (width//2, 0, width//2, server_height))
+    # A tooltip mapping/unmapping forces the WM to re-evaluate struts.
+    tooltip = root.create_window(10, 10, 100, 28, 0, X.CopyFromParent, override_redirect=True)
+    tooltip.map()
+    d.sync()
+    time.sleep(.08)
+    tooltip.destroy()
+    d.sync()
+    time.sleep(.08)
+    assert geometry(frame) == (width//2, 0, width//2, server_height), geometry(frame)
     keys("Super_L+Down")
     wait("restore after drag and tile", lambda: geometry(frame) == moved)
     keys("alt+F8", "Right")
@@ -249,26 +273,38 @@ def by_name(name):
     return None
 
 
+electron = Path("/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron")
+
+
 def toolkit(kind):
     path = output / f"{kind}.log"
     env = dict(os.environ, GTK_CSD="0") if kind == "gtk3" else os.environ
+    command = [sys.executable, "-B", str(Path(__file__).with_name("client.py")), kind]
+    if kind.startswith("electron"):
+        command = [str(electron), "--ozone-platform=x11", str(Path(__file__).with_name("electron.cjs"))]
+        if kind == "electron-custom":
+            command.append("--ming-custom-window")
     with path.open("w") as log:
-        process = subprocess.Popen([sys.executable, "-B", str(Path(__file__).with_name("client.py")), kind],
-                                   env=env, stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         name = "Window27-" + kind
         wait(kind, lambda: by_name(name) is not None)
         app = by_name(name)
+        request(app, "_NET_ACTIVE_WINDOW", 2)
+        wait("application focused", lambda: active(app))
         frame = app.query_tree().parent
         csd = frame.id == root.id
-        assert csd == (kind == "gtk4"), (kind, csd, prop(app, "_NET_FRAME_EXTENTS"))
+        assert csd == (kind in ("gtk4", "electron-custom")), (kind, csd, prop(app, "_NET_FRAME_EXTENTS"))
         capture(kind)
-        if kind == "gtk4":
+        if csd:
             assert "GTK CSS ERROR" not in path.read_text()
             keys("alt+F4")
         elif kind == "gtk3":
             click(frame, 1)
             wait("unsaved prompt", lambda: by_name("Window27-Confirm") is not None)
+            dialog = by_name("Window27-Confirm")
+            request(dialog, "_NET_ACTIVE_WINDOW", 2)
+            wait("focus prompt", lambda: active(dialog))
             capture("unsaved")
             keys("Escape")
             wait("preserve buffer", lambda: (Path.home() / "cancelled").exists() and active(app))
@@ -305,12 +341,33 @@ with (output / "wm.log").open("wb") as log:
     wm = subprocess.Popen([wm_path], stdout=log, stderr=subprocess.STDOUT)
 try:
     wait("startup", lambda: prop(root, "_NET_WORKAREA"))
-    control_checks()
-    if scene == "jade":
+    errors = []
+
+    def run(name, operation):
+        try:
+            operation()
+        except Exception:
+            traceback.print_exc()
+            errors.append(name)
+            marks["failed"] = errors
+            save()
+
+    def check_cursors():
         marks["xcursor"] = xcursor.exercise(output)
         mark("30 cursor sizes/states loaded with verified XFIXES hot spots and Adwaita fallback")
-        for kind in ("gtk3", "gtk4", "qt"):
-            toolkit(kind)
+
+    run("controls", control_checks)
+    if scene == "jade":
+        run("cursors", check_cursors)
+        kinds = ["gtk3", "gtk4", "qt"]
+        if electron.is_file():
+            kinds.extend(("electron", "electron-custom"))
+        else:
+            marks["electron"] = "unverified: installed Ming Tea Electron runtime absent"
+        for kind in kinds:
+            run(kind, lambda: toolkit(kind))
+    if errors:
+        raise AssertionError((scene, errors))
     marks.update(accepted=True)
 finally:
     save()

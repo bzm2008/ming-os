@@ -1,5 +1,6 @@
 """Load the compiled theme through libXcursor and read back X server pixels."""
 import ctypes as c
+import subprocess
 from ctypes import c_int, c_ulong, c_void_p, c_char_p, c_ushort, c_short
 from pathlib import Path
 
@@ -29,6 +30,19 @@ def exercise(output):
     results = []
     try:
         x.XWarpPointer(d, 0, root, 0, 0, 0, 0, 48, 48)
+        x.XSync(d, 0)
+        for theme, size in (("MingJade", 48), ("Adwaita", 24), ("MingJade", 24)):
+            subprocess.run(["assets/ming-cursors27/apply-session", theme, str(size)], check=True, timeout=5)
+            lines = subprocess.check_output(["xrdb", "-query"], text=True, timeout=3)
+            resources = dict(line.split(":", 1) for line in lines.splitlines() if ":" in line)
+            assert resources["Xcursor.theme"].strip() == theme
+            assert resources["Xcursor.size"].strip() == str(size)
+            pointer = fixes.XFixesGetCursorImage(d)
+            assert pointer
+            info = pointer.contents
+            if theme == "MingJade":
+                assert (info.width, info.xhot, info.yhot) == (size, size // 8, size // 12)
+            x.XFree(c.cast(pointer, c_void_p))
         for size in [24, 48, 96]:
             lib.XcursorSetDefaultSize(d, c_int(size))
             for name, point in shapes.items():

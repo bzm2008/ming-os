@@ -156,14 +156,18 @@ static void test_drag_target_clamp_right(void **state)
     assert_int_equal(out.x, SCREEN.w - 48);
 }
 
-/* A9 水平裁剪左侧：窗口不能被拖到屏幕左边之外（同样留 48 可见）。 */
+/* At both scales retain three complete controls plus 24px to drag back. */
 static void test_drag_target_clamp_left(void **state)
 {
     ming_rect_t out;
     (void)state;
 
     ming_drag_target(402, 328, 0, 0, -5000, 300, &SCREEN, &out);
-    assert_int_equal(out.x, SCREEN.x - 402 + 48);
+    assert_int_equal(out.x, SCREEN.x - 402 + 4 + 28 * 3 + 24);
+    ming_frame_height = 54;
+    ming_drag_target(402, 328, 0, 0, -5000, 300, &SCREEN, &out);
+    ming_frame_height = MING_FRAME_TOP;
+    assert_int_equal(out.x, SCREEN.x - 402 + 4 + 40 * 3 + 24);
 }
 
 /* A10 垂直裁剪：**标题栏必须完整留在屏内**（不可恢复状态的硬闸）。

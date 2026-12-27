@@ -16,12 +16,12 @@
 #include <string.h>
 
 #include "ming-wm.h"
+#include "jade.h"
 
 int ming_frame_height = MING_FRAME_TOP;
 
-/* 拖动时窗口最少要留多少像素在屏内（否则用户把窗口拖出屏幕就再也抓不回来）。
- * 取 48 的理由：MING_TB_CLOSE_SIZE=20 + 左右内边距，48 保证标题栏上
- * "关闭按钮左侧的拖动区"仍然完全可见可点。 */
+/* Left edge needs the controls plus a real drag handle. On the right
+ * edge only the left side of the titlebar is visible, so 48px suffices. */
 #define MING_DRAG_MIN_VISIBLE 48
 
 /* --------------------------------------------------------------- 拖动可行性 */
@@ -97,7 +97,10 @@ void ming_drag_target(int32_t frame_w, int32_t frame_h, int32_t dx, int32_t dy,
     y = pointer_root_y - dy;
 
     if (screen != NULL) {
-        x = clamp_range(x, screen->x - frame_w + MING_DRAG_MIN_VISIBLE,
+        int slot = ming_frame_height < JADE_MAX_SIZE ? ming_frame_height : JADE_MAX_SIZE;
+        int visible = 4 + 3 * slot + 24;
+        if (visible > frame_w) { visible = frame_w; }
+        x = clamp_range(x, screen->x - frame_w + visible,
                         screen->x + screen->w - MING_DRAG_MIN_VISIBLE);
         y = clamp_range(y, screen->y,
                         screen->y + screen->h - (int32_t)ming_frame_height);

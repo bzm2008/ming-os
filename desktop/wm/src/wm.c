@@ -2280,8 +2280,16 @@ static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x
     }
     frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
                                 ming_frame_height, MING_FRAME_BOTTOM);
-    /* 裁剪到窗口所在显示器（不是主显示器 —— 双屏下右屏窗口要能在右屏拖）。 */
+    /* Follow the pointer across a vertical seam too. Clamping to the old
+     * monitor permanently trapped the titlebar above/below the boundary. */
     mon = client_monitor(wm, cl);
+    ming_rect_t pointer = {pointer_root_x, pointer_root_y, 1, 1};
+    for (size_t i = 0; i < wm->monitor_count; ++i) {
+        if (ming_rect_center_in(&pointer, &wm->monitors[i])) {
+            mon = &wm->monitors[i];
+            break;
+        }
+    }
     ming_drag_target(frame.w, frame.h, cl->drag_dx, cl->drag_dy,
                      pointer_root_x, pointer_root_y, mon, &frame);
 
@@ -2609,10 +2617,13 @@ static void workarea_recompute(ming_wm_t *wm)
     }
 
     for (it = wm->clients; it != NULL; it = it->next) {
-        if (!it->maximized_v && !it->maximized_h) {
-            continue;
+        if (it->snap_zone != MING_SNAP_NONE) {
+            /* Half-screen tiles expose a single maximize axis to apps.
+             * A menu or strut change must not stretch them to full width. */
+            apply_snap(wm, it, it->snap_zone);
+        } else if (it->maximized_v || it->maximized_h) {
+            apply_maximized(wm, it);
         }
-        apply_maximized(wm, it);
     }
     xcb_flush(wm->c);
 }
@@ -2742,6 +2753,9 @@ static void monitors_apply_layout_change(ming_wm_t *wm)
             configure_client_rect(wm, it, target);
             printf("[ming-wm] monitors: refit fullscreen 0x%08x -> %dx%d+%d+%d\n",
                    it->win, target.w, target.h, target.x, target.y);
+        } else if (it->snap_zone != MING_SNAP_NONE) {
+            /* workarea_recollect below refits tiles using the new struts. */
+            continue;
         } else if (it->maximized_v || it->maximized_h) {
             /* 最大化窗口：按新屏重算（apply_maximized 内部取 client_monitor）。 */
             apply_maximized(wm, it);
@@ -2754,26 +2768,7 @@ static void monitors_apply_layout_change(ming_wm_t *wm)
             ming_rect_t clamped = geometry_clamp_to_screen(&it->client_geom, mon);
             if (clamped.x != it->client_geom.x || clamped.y != it->client_geom.y
                 || clamped.w != it->client_geom.w || clamped.h != it->client_geom.h) {
-                ming_rect_t fg;
-                uint32_t ff[4];
-                uint32_t cw[2];
-
-                it->client_geom = clamped;
-                fg = geometry_frame_rect(&it->client_geom, MING_FRAME_LEFT,
-                                         MING_FRAME_RIGHT, ming_frame_height,
-                                         MING_FRAME_BOTTOM);
-                ff[0] = (uint32_t)fg.x; ff[1] = (uint32_t)fg.y;
-                ff[2] = (uint32_t)fg.w; ff[3] = (uint32_t)fg.h;
-                if (it->frame != XCB_WINDOW_NONE) {
-                    xcb_configure_window(wm->c, it->frame,
-                                         XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y
-                                         | XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT,
-                                         ff);
-                }
-                cw[0] = (uint32_t)it->client_geom.w;
-                cw[1] = (uint32_t)it->client_geom.h;
-                xcb_configure_window(wm->c, it->win,
-                                     XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, cw);
+                configure_client_rect(wm, it, clamped);
                 printf("[ming-wm] monitors: clamp 0x%08x -> %dx%d+%d+%d\n",
                        it->win, it->client_geom.w, it->client_geom.h,
                        it->client_geom.x, it->client_geom.y);
@@ -3201,6 +3196,7 @@ static void set_client_visible(ming_wm_t *wm, ming_client_t *cl, bool visible)
         }
         xcb_map_window(wm->c, top);
     } else {
+        cl->pressed = cl->hover = JADE_NONE;
         cl->ignore_unmap_self = true;
         xcb_unmap_window(wm->c, top);
         if (cl->frame && cl->hidden) {
@@ -3653,6 +3649,10 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
         /* 契约 §5.12：必须响应未映射窗口，同步写 */
         uint32_t extents[4] = { MING_FRAME_LEFT, MING_FRAME_RIGHT,
                                 ming_frame_height, MING_FRAME_BOTTOM };
+        ming_client_t *target = find_client(wm, ev->window);
+        if (target ? (target->fullscreen || !target->frame) : client_is_csd(wm, ev->window)) {
+            memset(extents, 0, sizeof(extents));
+        }
         ewmh_set_cardinal_list(wm->c, ev->window,
                                wm->atoms.v[MING_ATOM_NET_FRAME_EXTENTS], extents, 4u);
         xcb_flush(wm->c);
@@ -4923,9 +4923,11 @@ static void wmkey_dispatch(ming_wm_t *wm, ming_client_t *cl,
          * 半屏但状态位说"没吸附"，两边打架。先 apply_snap(NONE) 把
          * 快照与状态位一起归零，最大化/还原就是干净的完整窗口语义。 */
         if (cl->snap_zone != MING_SNAP_NONE) {
+            bool restore = cl->snap_zone == MING_SNAP_TOP;
             apply_snap(wm, cl, MING_SNAP_NONE);
+            if (restore) { break; }
         }
-        post_wm_state(wm, cl, 2u, maxv, maxh);   /* TOGGLE */
+        post_wm_state(wm, cl, cl->maximized_h && cl->maximized_v ? 0u : 1u, maxv, maxh);
         break;
     case MING_WMKEY_RESTORE:
         /* 吸附 → 还原吸附；否则最大化中 → 取消最大化；都不是 → 无操作。 */
