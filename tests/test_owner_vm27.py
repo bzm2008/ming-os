@@ -198,3 +198,21 @@ def test_lingering_autostart_waits_for_new_revoke_and_rechecks_original_connecti
     monkeypatch.setattr(guest, "request", lambda sender, action: calls.append((sender, action)))
     guest.wait_for_exit("logout-ready", bus, events)
     assert calls == ["logout-ready", (bus, "verify-firewall"), "disconnected"]
+
+
+def test_runner_validates_its_actual_network_namespace(probe,monkeypatch):
+    ids = {"/proc/self/ns/net":10,"/proc/1/ns/net":11}
+    routes=["Iface Destination"]
+    interfaces=[(1,"lo")]
+    monkeypatch.setattr(probe,"os",SimpleNamespace(stat=lambda p:SimpleNamespace(st_ino=ids[p])))
+    monkeypatch.setattr(probe,"Path",lambda p:SimpleNamespace(read_text=lambda:"\n".join(routes)))
+    monkeypatch.setattr(probe.socket,"if_nameindex",lambda:interfaces)
+    assert probe.private_network()
+    ids["/proc/1/ns/net"]=10
+    assert not probe.private_network()
+    ids["/proc/1/ns/net"]=11
+    routes.append("eth0 00000000")
+    assert not probe.private_network()
+    routes.pop()
+    interfaces.append((2,"eth0"))
+    assert not probe.private_network()

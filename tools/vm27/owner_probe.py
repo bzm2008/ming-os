@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import time
@@ -34,12 +35,25 @@ FILES = {
 }
 
 
+def private_network():
+    # /sys/class/net describes the namespace that originally mounted sysfs.
+    # Check the calling process via rtnetlink and the kernel's own namespace
+    # and route tables instead. Neither the runner nor the lab VM may
+    # silently substitute a connected network for this isolated process.
+    try:
+        return (os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino
+                and socket.if_nameindex() == [(1, "lo")]
+                and not Path("/proc/self/net/route").read_text().splitlines()[1:])
+    except OSError:
+        return False
+
+
 def ci_only():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
             and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
             and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-dev"
-            and Path("/dev/kvm").is_char_device() and os.listdir("/sys/class/net") == ["lo"])
+            and Path("/dev/kvm").is_char_device() and private_network())
 
 
 def candidate(pin, build, sha):
@@ -305,7 +319,9 @@ def exercise_owner(vm, secret):
 
 
 def main(folder):
+    folder.joinpath("owner-report.json").write_text('{"stage":"isolation","passed":false}\n')
     require(ci_only(), "CI only")
+    folder.joinpath("owner-report.json").write_text('{"stage":"media","passed":false}\n')
     media = folder/"media"
     require(media.resolve() == media and (media/"build.json").is_file() and
             not (media/"build.json").is_symlink() and not PIN.is_symlink(), "invalid input")

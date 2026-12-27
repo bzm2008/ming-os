@@ -2,7 +2,7 @@ name: Ming 27 local owner and developer authorization
 on:
   push:
     branches: [codex/ming-os-27-dev]
-    paths: ['tools/vm27/owner-candidate']
+    paths: ['tools/vm27/owner-candidate', 'tools/vm27/owner_probe.py', 'tools/vm27/owner_guest.py']
 permissions:
   actions: read
   contents: read
