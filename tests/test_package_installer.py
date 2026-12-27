@@ -291,7 +291,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -328,6 +328,33 @@ class PackageInstallerInstallTests(unittest.TestCase):
         self.assertIn(expected, installer.PackageInstaller._apt_fix_command())
         self.assertIn(expected, installer.PackageInstaller._apt_reinstall_command("sample-app"))
 
+    def test_local_deb_does_not_fetch_recommends_or_ignore_missing_required_dependencies(self):
+        cls = load_installer().PackageInstaller
+        with CanonicalTempDirectory() as folder:
+            path = pathlib.Path(folder) / "offline.deb"
+            path.write_bytes(b"test DEB")
+            inspect = ("dpkg-deb", "--field", str(path), "Package", "Version", "Architecture")
+            install = cls._apt_install_command(str(path))
+            repair = cls._apt_fix_command(local_deb=True)
+            for command in (install, repair):
+                self.assertIn("--no-install-recommends", command)
+                self.assertIn("--no-remove", command)
+                self.assertNotIn("--allow-unauthenticated", command)
+                self.assertNotIn("--no-download", command)
+            self.assertNotIn("--no-install-recommends", cls._apt_fix_command())
+            runner = FakeRunner({
+                inspect: (0, "offline\n1.0\namd64\n", ""),
+                install: (100, "", "unmet dependencies"),
+                repair: (100, "", "Depends: required-runtime but it is not installable"),
+            })
+            result = cls(runner=runner, uid_getter=lambda: 0,
+                         log_path=path.parent / "installer.log").install(path)
+        self.assertEqual(runner.commands, [inspect, install, repair])
+        self.assertFalse(result["installed"])
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["state"], "install_failed")
+        self.assertEqual(result["error_code"], "E_RESOLVER_FAILED")
+
     def test_install_does_not_leak_apt_output_when_the_package_manager_is_busy(self):
         installer = load_installer()
         with CanonicalTempDirectory() as directory:
@@ -338,11 +365,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             repair = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
             )
             sensitive_error = (
@@ -392,7 +419,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -437,7 +464,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -479,11 +506,11 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             fix_dependencies = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -528,7 +555,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -568,7 +595,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")
@@ -625,7 +652,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
                 "Package", "Version", "Architecture",
             )
             apt_install = (
-                "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+                "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
                 "-o", "Dpkg::Lock::Timeout=30", "install", str(package),
             )
             verify = ("dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", "sample-app")

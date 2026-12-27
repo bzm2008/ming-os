@@ -216,15 +216,18 @@ class PackageInstaller:
 
     @staticmethod
     def _apt_install_command(package_file):
+        # Match the Store policy. A local DEB must not require network access
+        # just to fetch Recommends. APT still resolves Depends and Pre-Depends.
         return (
-            "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+            "apt-get", "-y", "--no-remove", "--no-install-recommends", "-o", "Dpkg::Use-Pty=0",
             "-o", "Dpkg::Lock::Timeout=30", "install", str(package_file),
         )
 
     @staticmethod
-    def _apt_fix_command():
+    def _apt_fix_command(*, local_deb=False):
+        options = ("--no-install-recommends",) if local_deb else ()
         return (
-            "apt-get", "-y", "--no-remove", "-o", "Dpkg::Use-Pty=0",
+            "apt-get", "-y", "--no-remove", *options, "-o", "Dpkg::Use-Pty=0",
             "-o", "Dpkg::Lock::Timeout=30", "-f", "install",
         )
 
@@ -637,7 +640,7 @@ class PackageInstaller:
                 "unmet dependencies", "broken dependencies", "dependency problems",
                 "apt --fix-broken install", "apt-get -f install")):
             dependency_repair_attempted = True
-            fix_code, _fix_output, fix_error = self._call(self._apt_fix_command(), timeout=180)
+            fix_code, _fix_output, fix_error = self._call(self._apt_fix_command(local_deb=True), timeout=180)
             if fix_code == 0:
                 returncode, _output, error = self._call(command, timeout=180)
             else:
