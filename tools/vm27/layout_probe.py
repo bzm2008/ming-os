@@ -211,8 +211,19 @@ def oobe_page(image, pattern):
 def report_button(image):
     """Locate the optional on-device report only on the verified storage page."""
     require(image.size == SIZE and oobe_page(image, "存储|文件管理器|本机文件"), "wrong onboarding page")
+    # The report is an unfilled Gtk.Button. Only the account button on a
+    # different page uses the mint fill. Locate its green ink, then check
+    # the single-line caption with enough margin for antialiased strokes.
+    region = (643, 265, 1100, 548)
+    (x, y, right, bottom), ink = color(image, region, (8, 115, 88), 14)
+    if (72 <= right-x <= 145 and 10 <= bottom-y <= 24 and 25 <= ink <= 740):
+        box = (x-11, y-9, right+17, bottom+9)
+        for scale in (4, 3):
+            label = ocr(image, box, lang="chi_sim", mode=7, scale=scale)
+            if re.search("查看本机|本机兼容|兼容性", label):
+                return center((x, y, right, bottom))
     for shade in ((225, 244, 236), (198, 235, 219)):
-        bounds, n = color(image, (643, 265, 1100, 548), shade, 2)
+        bounds, n = color(image, region, shade, 2)
         w, h = bounds[2]-bounds[0], bounds[3]-bounds[1]
         if 104 <= w <= 208 and 30 <= h <= 62 and n > w*h*.48:
             label = ocr(image, bounds, mode=7, scale=4)
@@ -222,11 +233,14 @@ def report_button(image):
 
 
 def report_visible(image):
-    text = ocr(image, (285, 56, 995, 628), mode=11, scale=2)
-    return (re.search("虚拟环境|本机检测|受限|逐项查看结果", text) and
-            re.search("处理器|指令集|计算与存储", text) and
-            re.search("内存|磁盘|图形与声音", text) and
-            re.search("已识别|驱动已加载|尚未检测|未测试|不适用|检查通过|受限", text))
+    for mode in (11, 6):
+        text = ocr(image, (285, 56, 995, 628), lang="chi_sim", mode=mode, scale=2)
+        if (re.search("虚拟环境|本机检测|受限|逐项查看结果", text) and
+                re.search("处理器|指令集|计算与存储", text) and
+                re.search("内存|磁盘|图形与声音", text) and
+                re.search("已识别|驱动已加载|尚未检测|未测试|不适用|检查通过|受限", text)):
+            return True
+    return False
 
 
 def onboarding(vm):

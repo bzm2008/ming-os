@@ -135,7 +135,7 @@ def test_reboot_readback_is_readonly_minimal_and_fails_closed(probe, monkeypatch
 
 def test_workflow_exports_only_audited_artifacts():
     workflow = (ROOT / ".github/workflows/ming-27-layout.yml").read_text()
-    assert "paths: ['tools/vm27/layout-candidate']" in workflow
+    assert "paths: ['tools/vm27/layout-candidate', 'tools/vm27/layout-checkpoint']" in workflow
     assert "bios --memory 2048 --layout-check" in workflow
     assert ".iso_sha256==$hash" in workflow and ".source_commit==$sha" in workflow
     assert 'and .profile=="vm-test"' in workflow
@@ -204,3 +204,24 @@ def test_optional_report_requires_a_readable_button_and_conclusive_device_labels
         assert not probe.report_visible(im)
     monkeypatch.setattr(probe, "ocr", lambda *_a, **kw: "虚拟环境 处理器 已识别 磁盘")
     assert probe.report_visible(im)
+
+
+def test_storage_report_uses_unfilled_text_action_and_requires_the_caption(probe, monkeypatch):
+    im = Image.new("RGB", probe.SIZE, "white")
+    draw = ImageDraw.Draw(im)
+    for x in range(683, 780, 16):
+        draw.line((x, 411, x, 424), "#087358")
+    def label(_im, box, **kw):
+        if kw["mode"] == 6:
+            return "认识我的存储"
+        assert box[0] < 683 and box[1] < 411 and box[2] > 780 and box[3] > 424
+        return "查看本机兼容性"
+    monkeypatch.setattr(probe, "ocr", label)
+    assert probe.report_button(im) == (731, 418)
+    monkeypatch.setattr(probe, "ocr", lambda *_a, **kw: "认识我的存储" if kw["mode"] == 6 else "打开账户设置")
+    with pytest.raises(RuntimeError):
+        probe.report_button(im)
+    monkeypatch.setattr(probe, "ocr", label)
+    draw.line((924, 345, 924, 366), "#087358")
+    with pytest.raises(RuntimeError):
+        probe.report_button(im)
