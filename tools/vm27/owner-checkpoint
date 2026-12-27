@@ -1,1 +1,1 @@
-RC 1 · Verify the empty lock screen in memory across two frames before a single guest unlock.
+RC 1 · Verify the logout tile and confirmation label within the observed five-action panel.

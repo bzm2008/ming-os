@@ -249,3 +249,30 @@ def test_nonempty_prompt_never_receives_input(probe, monkeypatch):
     monkeypatch.setattr(probe, "submit", lambda *_: pytest.fail("not allowed"))
     with pytest.raises(TimeoutError, match="empty lock"):
         probe.unlock(vm, None)
+
+
+def test_logout_needs_its_own_tile_and_confirmation_not_the_help_text(probe, monkeypatch):
+    from PIL import ImageDraw
+    image = probe.Image.new("RGB", probe.SIZE, "white")
+    pen = ImageDraw.Draw(image)
+    monkeypatch.setattr(probe, "ocr", lambda *_: "注销")
+    with pytest.raises(RuntimeError):
+        probe.logout_target(image)
+    pen.rectangle((488, 412, 492, 440), (49, 128, 111))
+    pen.rectangle((486, 485, 518, 490), (28, 53, 51))
+    assert probe.logout_target(image) == (502, 426)
+    monkeypatch.setattr(probe, "ocr", lambda *_: "锁屏")
+    with pytest.raises(RuntimeError):
+        probe.logout_target(image)
+    image = probe.Image.new("RGB", probe.SIZE, "white")
+    pen = ImageDraw.Draw(image)
+    pen.rounded_rectangle((565, 442, 714, 491), 12, "#087358")
+    for wrong in ("注销、重启或关机前，请先保存", "确定要重启吗？", "确认关机", "注销"):
+        monkeypatch.setattr(probe, "ocr", lambda *_: wrong)
+        with pytest.raises(RuntimeError):
+            probe.logout_confirmation(image)
+    monkeypatch.setattr(probe, "ocr", lambda _im, box, *_: "确定要注销吗？" if box[1] < 410 < box[3] else "")
+    assert probe.logout_confirmation(image) == (640, 467)
+    pen.rectangle((525, 409, 546, 465), "#087358")
+    with pytest.raises(RuntimeError):
+        probe.logout_confirmation(image)

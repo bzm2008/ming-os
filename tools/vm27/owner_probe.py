@@ -184,8 +184,8 @@ def accepts(expected, actual):
 
 
 def frame(vm):
-    # Only the pre-input login and lock surfaces, never polkit or credential
-    # submission. QEMU writes its PPM to anonymous RAM; no frame artifact.
+    # Only the pre-input login, lock and logout controls, never polkit or
+    # credential submission. QEMU writes to anonymous RAM; no frame artifact.
     vm.alive()
     with os.fdopen(os.memfd_create("owner-preinput", os.MFD_CLOEXEC), "w+b") as buffer:
         vm.call("screendump", filename=f"/proc/{os.getpid()}/fd/{buffer.fileno()}")
@@ -261,6 +261,34 @@ def authorize(vm, secret, stage):
         submit(vm, secret)
 
 
+def logout_target(im):
+    # On this VM five actions are supported. Suspended/disabled actions
+    # can alter the spacing; require the selected tile's own icon and label.
+    require(im.size == SIZE and
+            color(im, (477, 397, 528, 453), (49, 128, 111), 6)[1] > 38 and
+            color(im, (476, 476, 531, 510), (28, 53, 51), 7)[1] > 80,
+            "logout tile unavailable")
+    require(any("注销" in ocr(im, (462, 474, 542, 511), "chi_sim", 7, s)
+                for s in (4, 3)), "unidentified logout tile")
+    return (502, 426)
+
+
+def logout_confirmation(im):
+    require(im.size == SIZE, "unexpected confirmation surface")
+    bounds, count = color(im, (523, 398, 757, 533), (8, 115, 88), 5)
+    x, y, right, bottom = bounds
+    require(abs((x+right)//2 - 640) < 6 and 124 < right-x < 183 and 35 <= bottom-y <= 62
+            and count >= (bottom-y)*(right-x)*.65, "missing confirmation button")
+    # The panel hint lists several actions. Check only the title immediately
+    # above the actual button and the caption inside it, independently.
+    for box in ((x-27, y-60, right+27, y-4), bounds):
+        for scale in (3, 4):
+            caption = ocr(im, box, "chi_sim", 7, scale)
+            if "注销" in caption and ("确定" in caption or "确认" in caption):
+                return (x+right)//2, (y+bottom)//2
+    raise RuntimeError("wrong logout confirmation")
+
+
 def logout(vm):
     # Same menu and confirmation as run.normal_power; only accept logout.
     plan = run.layout(vm)
@@ -268,16 +296,12 @@ def logout(vm):
     vm.wait("logout-start", "常用应用|最近使用|全部应用|电源", 15, 1)
     vm.click(*plan.power)
     vm.wait("logout-panel", "电源与会话|保存正在编辑|请先保存", 15, 1)
+    save(vm, "checking-logout-tile")
     time.sleep(1)
-    vm.click(450, 428)
-    vm.wait("logout-confirmation", "注销", 15, 1)
-    with Image.open(vm.capture("logout-confirmation")) as im:
-        title = ocr(im, (435, 337, 845, 412), "chi_sim", 6, 3)
-        require("注销" in title and ("确定" in title or "确认" in title), "wrong logout confirmation")
-        ys = [y for y in range(410, 528) if all(
-            abs(a-b) <= 5 for a, b in zip(im.getpixel((619, y))[:3], (8, 115, 88)))]
-        require(30 <= len(ys) <= 62 and ys[-1]-ys[0] <= 63, "missing confirmation button")
-    vm.click(640, ys[len(ys)//2])
+    vm.click(*logout_target(frame(vm)))
+    save(vm, "checking-logout-confirmation")
+    vm.wait("logout-confirmation", "确定|确认", 15, 1)
+    vm.click(*logout_confirmation(frame(vm)))
 
 
 def boot(vm, phase, secret):
