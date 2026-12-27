@@ -1,4 +1,4 @@
-"""Ming 27 三段悬浮任务栏。只在 X11 的默认底部布局启用。"""
+"""Ming 27 X11 底栏。三种布局共享按钮、应用模型、状态和全屏策略。"""
 
 from pathlib import Path
 import shutil
@@ -12,7 +12,7 @@ from .desktop import ART, DesktopLayer, button, icon, map_surface, position
 from . import dock_updates27, launcher_model, shell_model, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
 from .dock_settings27 import sync_dnd, write_dnd, write_dock_options
-from .menus27 import PowerPanel, column, fade_in, link_button, text
+from .menus27 import PowerPanel, column, fade_in, focus_window, link_button, text
 
 
 # 仅选取实际安装的 .desktop；保留原应用身份以便匹配 WM_CLASS。
@@ -134,11 +134,14 @@ class Status(panel.TopBar):
 
     def _show_popover(self, popover):
         # GTK 默认贴着按钮顶边弹出。按钮在玻璃栏内居中，需再让出其上方的空隙。
-        ok, rect = popover.get_parent().compute_bounds(self.window)
+        host = self.owner.window if self.owner.plan.joined else self.window
+        ok, rect = popover.get_parent().compute_bounds(host)
         top = round(rect.get_y()) if ok else self.owner.plan.right[3] // 2
         shift = 0
         if ok:
             anchor = rect.get_x() + rect.get_width() / 2
+            if self.owner.plan.joined:
+                anchor -= self.owner.plan.right[0] - self.owner.plan.surface[0]
             natural = popover.get_child().measure(Gtk.Orientation.HORIZONTAL, -1)[1]
             padding = 42 if popover.has_css_class("control27") else 34
             shift = self.owner.plan.popup_offset(anchor, natural + padding)
@@ -906,7 +909,9 @@ class Status(panel.TopBar):
 class Taskbar(dock.Dock):
     def __init__(self, app, theme, settings):
         self.monitor = dock.monitor_geometry()
-        self.preferences = layout27.preferences(settings.get("dock"))
+        self.preview = None
+        self.preferences = self._preferences(settings.get("dock"))
+        self._appearance = settings.get("appearance")
         self._text_settings = None
         self._text_listener = None
         self._text_pending = None
@@ -932,7 +937,10 @@ class Taskbar(dock.Dock):
                 item = installed.get(dock.derive_app_id(stem))
                 if item:
                     self.apps[name] = item
-                    self.art[item.app_id] = "tea" if name == "tea" else "app-" + name
+                    if name == "tea":
+                        self.art[item.app_id] = "tea"
+                    elif stem == stems[0]:
+                        self.art[item.app_id] = "app-" + name
                     break
         config = settings.get("dock")
         config = config if isinstance(config, dict) else {}
@@ -950,16 +958,74 @@ class Taskbar(dock.Dock):
         self.left_box = glass(self.left, 0)
         self._build_left()
         self.status = Status(self, settings)
-        self.surfaces = (self.left, self.window, self.status.window)
+        self._windows = (self.left, self.window, self.status.window)
+        self._slots = None
+        self._arrange()
+        from .dock_preview27 import Preview
+        self.preview = Preview(app.get_dbus_connection(), self._preview_changed)
         self.status.watch_updates()
         if self._text_settings is not None:
             self._text_listener = self._text_settings.connect(
                 "changed::text-scaling-factor", self._queue_text_refresh)
-        for surface in self.surfaces:
+        for surface in self._windows:
             keys = Gtk.EventControllerKey()
             keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             keys.connect("key-pressed", self._overlay_key)
             surface.add_controller(keys)
+
+    @property
+    def surfaces(self):
+        return (self.window,) if self.plan.joined else self._windows
+
+    def _arrange(self):
+        """Reparent the three rows, never a duplicate task model or status collector."""
+        frame = self.window.get_child()
+        for mode in ("classic", "unified"):
+            if mode == self.plan.mode:
+                frame.add_css_class(mode)
+            else:
+                frame.remove_css_class(mode)
+        rows = (self.left_box, self.box, self.status.row)
+        if self.plan.joined and self._slots is None:
+            self.left.set_visible(False)
+            self.status.window.set_visible(False)
+            self._slots = []
+            for row in rows:
+                row.get_parent().remove(row)
+                slot = Gtk.Box()
+                slot.append(row)
+                frame.append(slot)
+                self._slots.append(slot)
+            # Only classic stretches the gap after the running applications.
+            self._space = Gtk.Box(hexpand=True)
+            frame.insert_child_after(self._space, self._slots[1])
+        elif not self.plan.joined and self._slots is not None:
+            for window, slot, row in zip(self._windows, self._slots, rows):
+                slot.remove(row)
+                frame.remove(slot)
+                window.get_child().append(row)
+            frame.remove(self._space)
+            self._slots = self._space = None
+        if self._slots:
+            self._space.set_visible(self.plan.mode == "classic")
+            widths = (self.plan.left[2] - 1, self.plan.middle[2], self.plan.right[2] - 1)
+            for slot, width in zip(self._slots, widths):
+                # One pixel at each end belongs to the frame border.
+                slot.set_hexpand(False)
+                slot.set_size_request(width, -1)
+
+    def _preferences(self, config):
+        value = self.preview.value if self.preview else None
+        return dict(layout27.preferences(config), layout=value or layout27.layout_name(config))
+
+    def _preview_changed(self, value):
+        if not value:
+            # An atomic save can finish before the directory monitor fires.
+            from .oobe_launch import read_settings
+            self.apply_preferences(read_settings())
+        elif value != self.preferences["layout"]:
+            self.preferences = dict(self.preferences, layout=value)
+            self._reflow()
 
     def _read_text_factor(self):
         try:
@@ -990,6 +1056,10 @@ class Taskbar(dock.Dock):
             css += (ART / "night.css").read_text()
         if self.reduced:
             css += "\n.ming27 button, .ming27 .glass button image { transition: none; }"
+        if Path(__file__).with_name("jade27.py").is_file():
+            from . import jade27
+            css += jade27.shell_css(self.night, self.preferences["opacity"], self.reduced)
+        css += "\n.ming27 .glass.classic { border-radius: 0; }"
         return tokens.attach_window_css(
             "ming27", Gtk, Gdk, Gtk.CssProvider(), css,
             priority=Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)[0]
@@ -997,7 +1067,7 @@ class Taskbar(dock.Dock):
     def apply_preferences(self, settings):
         config = settings.get("dock")
         config = config if isinstance(config, dict) else {}
-        prefs = layout27.preferences(config)
+        prefs = self._preferences(config)
         night = night_mode(settings)
         reduced = shell_model.desktop_effects(settings)[1]
         self.status.settings = settings
@@ -1006,11 +1076,14 @@ class Taskbar(dock.Dock):
         if chosen != self.status.chosen:
             self.status.chosen = chosen
             self.status._layout_tiles()
-        if (prefs, night, reduced) == (self.preferences, self.night, self.reduced):
+        appearance = settings.get("appearance")
+        if (prefs, night, reduced, appearance) == (
+                self.preferences, self.night, self.reduced, self._appearance):
             return
+        self._appearance = appearance
         old = self.preferences
         self.preferences, self.night, self.reduced = prefs, night, reduced
-        if any(prefs[key] != old[key] for key in ("size_mode", "icon_size")):
+        if any(prefs[key] != old[key] for key in ("size_mode", "icon_size", "layout")):
             self._reflow()
         else:
             self._apply_tokens()
@@ -1073,6 +1146,10 @@ class Taskbar(dock.Dock):
 
     def _drop_app(self, target, value, x, y):
         """开始菜单或桌面可以把应用拖到中间栏，外部文本和整个文件夹均拒绝。"""
+        if target is not None and self.plan.joined:
+            start = self.plan.middle[0] - self.plan.surface[0]
+            if not start <= x < self.plan.right[0] - self.plan.surface[0]:
+                return False
         grid = getattr(self.desktop, "grid", None)
         if not grid or not grid.drag or grid.drag[2] != value:
             return False
@@ -1099,13 +1176,16 @@ class Taskbar(dock.Dock):
         return True
 
     def geometry(self):
-        return self.plan.middle
+        return self.plan.surface
 
     def icon_size(self):
         return self.plan.icon
 
     def _render(self, items):
+        previous = self.plan
         self.plan = layout27.layout(self.monitor, len(items), self.preferences, self.text_factor)
+        if self.plan != previous:
+            self._arrange()
         self._items = layout27.fold(items, self.plan.capacity)
         overflow = getattr(self, "_overflow_popover", None)
         if overflow:
@@ -1134,6 +1214,8 @@ class Taskbar(dock.Dock):
         self._fit_to_screen()
         if self._xid:
             self.place()
+            if self.window.get_visible() and self.plan.surface != previous.surface:
+                self._strut(True)
 
     def _build_item_content(self, item):
         overlay = super()._build_item_content(item)
@@ -1166,26 +1248,30 @@ class Taskbar(dock.Dock):
         return x11.write_cardinal_array(self._xid, dock.NET_WM_STRUT_PARTIAL, values)
 
     def place(self):
-        return position(self.window, self.plan.middle)
+        return position(self.window, self.plan.surface)
 
     def set_visible(self, visible):
         if not visible:
             self._strut(False)
             for popover in self._popovers():
                 popover.popdown()
-        for surface in self.surfaces:
-            surface.set_visible(visible)
-        if visible:
-            Gdk.Display.get_default().sync()
+            for surface in self.surfaces:
+                surface.set_visible(False)
+        else:
             self._place_all()
+            Gdk.Display.get_default().sync()
             if self._fullscreen_input:
                 for surface in self.surfaces:
                     x11.raise_window(surface.ming_xid)
         return True
 
     def _place_all(self):
-        for surface, rect in zip(self.surfaces, (self.plan.left, self.plan.middle, self.plan.right)):
-            position(surface, rect)
+        for surface, rect in zip(self.surfaces, self.plan.rectangles):
+            if not surface.get_realized():
+                map_surface(surface, rect)
+            else:
+                surface.set_visible(True)
+                position(surface, rect)
         self._strut(True)
 
     def _read_windows(self):
@@ -1279,12 +1365,61 @@ class Taskbar(dock.Dock):
                 or (self.overview and self.overview.window.get_visible())
                 or any(p.get_mapped() for p in self._popovers()))
 
-    def _overlay_key(self, keys, key, code, mods):
-        if key != Gdk.KEY_Escape or not self.reveal.visible:
+    def _keyboard_targets(self):
+        for row in (self.left_box, self.box, self.status.signals, self.status.row):
+            widget = row.get_first_child()
+            while widget:
+                if isinstance(widget, Gtk.Button) and widget.get_mapped() and widget.is_sensitive():
+                    yield widget
+                widget = widget.get_next_sibling()
+
+    @staticmethod
+    def _focus_button(widget):
+        host = widget.get_root()
+        host.set_can_focus(True)
+        focus_window(host)
+        return widget.grab_focus()
+
+    def _desktop_key(self, keys, key, code, mods):
+        if key != Gdk.KEY_F6 or not self.window.get_mapped():
             return False
-        self.reveal.dismiss()
-        self._set_actual(False)
-        return True
+        focus = self.desktop.window.get_focus()
+        if focus and focus.get_ancestor(Gtk.Popover):
+            return False
+        if getattr(getattr(self.application, "shell_state", None), "locked", False):
+            return False
+        return self._focus_button(self.left_box.get_first_child())
+
+    def _overlay_key(self, keys, key, code, mods):
+        focus = keys.get_widget().get_focus()
+        if focus and focus.get_ancestor(Gtk.Popover):
+            return False
+        if key == Gdk.KEY_Escape and self.reveal.visible:
+            self.reveal.dismiss()
+            self._set_actual(False)
+            return True
+        if key in (Gdk.KEY_Escape, Gdk.KEY_F6) and self.desktop:
+            focus_window(self.desktop.window)
+            return True
+        if key in (Gdk.KEY_Menu, Gdk.KEY_F10) and focus in self._buttons:
+            popover = getattr(focus, "_dock_popover", None)
+            if popover and (key == Gdk.KEY_Menu or mods & Gdk.ModifierType.SHIFT_MASK):
+                item = self._items[self._buttons.index(focus)]
+                self._on_right_click(None, 1, focus.get_width() // 2, 0, item, popover)
+                return True
+        if key not in (Gdk.KEY_Left, Gdk.KEY_Right, Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab,
+                       Gdk.KEY_Home, Gdk.KEY_End):
+            return False
+        targets = list(self._keyboard_targets())
+        if not targets:
+            return False
+        index = targets.index(focus) if focus in targets else -1
+        backwards = key in (Gdk.KEY_Left, Gdk.KEY_ISO_Left_Tab) or (
+            key == Gdk.KEY_Tab and mods & Gdk.ModifierType.SHIFT_MASK)
+        index += -1 if backwards else 1
+        if key in (Gdk.KEY_Home, Gdk.KEY_End):
+            index = 0 if key == Gdk.KEY_Home else -1
+        return self._focus_button(targets[index % len(targets)])
 
     def _sample_edge(self):
         source = self._fullscreen_input
@@ -1304,7 +1439,14 @@ class Taskbar(dock.Dock):
         self.refresh()
         self.desktop = DesktopLayer(self.status.settings, shortcuts, self.monitor, art=self.art,
                                     reserve=self.plan.reserve)
-        for surface, rect in zip(self.surfaces, (self.plan.left, self.plan.middle, self.plan.right)):
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._desktop_key)
+        self.desktop.window.add_controller(keys)
+        if self.desktop.grid and any(key not in self.art for key, _, _ in shortcuts):
+            # Third-party fallback launchers keep their original .desktop icons.
+            self.desktop.grid.update_catalog(self._entries)
+            self.desktop.grid.render()
+        for surface, rect in zip(self.surfaces, self.plan.rectangles):
             map_surface(surface, rect)
         self._xid = self.window.ming_xid
         self._scale = self.window.get_scale_factor()
@@ -1315,6 +1457,8 @@ class Taskbar(dock.Dock):
         return True
 
     def stop(self):
+        if self.preview:
+            self.preview.close()
         if self._text_listener is not None:
             self._text_settings.disconnect(self._text_listener)
             self._text_listener = None
@@ -1330,7 +1474,7 @@ class Taskbar(dock.Dock):
         if self.overview is not None:
             self.overview.stop()
         self.status.stop_controls()
-        for surface in self.surfaces:
+        for surface in self._windows:
             surface.destroy()
         if self.desktop:
             self.desktop.window.destroy()

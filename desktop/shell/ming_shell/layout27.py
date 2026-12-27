@@ -7,6 +7,14 @@ import re
 from . import dock_model as model
 
 
+LAYOUTS = ("split", "classic", "unified")
+
+
+def layout_name(options):
+    value = options.get("layout") if isinstance(options, dict) else None
+    return value if value in LAYOUTS else "split"
+
+
 SIZE_MODES = ("auto", "compact", "normal", "large", "custom")
 
 
@@ -64,6 +72,23 @@ class Layout:
     minimal: bool
     monitor: tuple
     text_scale: float = 1.0
+    mode: str = "split"
+
+    @property
+    def joined(self):
+        return self.mode != "split"
+
+    @property
+    def surface(self):
+        """The app window owns the whole frame in either continuous mode."""
+        if not self.joined:
+            return self.middle
+        x, y, _, height = self.left
+        return x, y, self.right[0] + self.right[2] - x, height
+
+    @property
+    def rectangles(self):
+        return (self.surface,) if self.joined else (self.left, self.middle, self.right)
 
     @property
     def stride(self):
@@ -100,12 +125,18 @@ class Layout:
         return self.right[0] + self.right[2] - (38 if self.minimal else 75), self.middle_y
 
     @property
+    def safe_edge(self):
+        return 16 if self.joined else max(16, self.left[0] - self.monitor[0])
+
+    @property
     def panel_left(self):
-        return max(16, self.left[0] - self.monitor[0])
+        # Align Start to the actual button group, independently of popup width.
+        return max(self.safe_edge, min(self.left[0] - self.monitor[0],
+                                      self.monitor[2] - self.safe_edge - self.panel_width))
 
     @property
     def panel_width(self):
-        return min(round(536+244*(self.text_scale-1)), self.monitor[2] - 2 * self.panel_left)
+        return min(round(536+244*(self.text_scale-1)), self.monitor[2] - 2 * self.safe_edge)
 
     @property
     def panel_bottom(self):
@@ -134,12 +165,15 @@ class Layout:
 
     @property
     def center_width(self):
-        return min(round(372+262*(self.text_scale-1)), self.monitor[2] - 2 * self.panel_left)
+        return min(round(372+262*(self.text_scale-1)), self.monitor[2] - 2 * self.safe_edge)
 
     def popup_offset(self, anchor, width):
         """anchor 位于状态段内部，弹层左右安全边距以当前显示器为准。"""
-        return round(self.monitor[0] + self.monitor[2] - self.panel_left
-                     - width / 2 - self.right[0] - anchor)
+        end = self.monitor[0] + self.monitor[2] - self.safe_edge
+        if self.mode == "unified":
+            end = min(end, max(self.right[0] + self.right[2],
+                               self.monitor[0] + self.safe_edge + width))
+        return round(end - width / 2 - self.right[0] - anchor)
 
     def strut(self, scale=1):
         x, _, _, h = self.left
@@ -171,17 +205,27 @@ def layout(monitor, count, options=None, text_scale=1.0):
         # areas still fit. Small layouts recover the space from the gaps.
         spare = max(0,width - left - right - 4*edge - 26 - 10*(icon+gap))
         right += min(round((text_scale-1)*42),spare)
-    lo = edge + left + edge
-    hi = width - edge - right - edge
+    style = layout_name(options)
+    if style == "classic":
+        edge = inset = 0
+    gutter = edge if style == "split" else 0
+    lo = edge + left + gutter
+    hi = width - edge - right - gutter
     # 两端留白和分隔线。中心区先居中，必要时向左平移让出状态栏。
     extra = 8 if minimal else 14 if compact else 26
     capacity = max(1, (hi - lo - extra) // (icon + gap))
     middle = extra + min(max(count, 1), capacity) * (icon + gap)
     start = min(max(lo, (width - middle) // 2), hi - middle)
+    if style == "classic":
+        start = left
+    elif style == "unified":
+        edge = (width - left - right - middle) // 2
+        start = edge + left
+    right_x = start + middle if style == "unified" else width - edge - right
     bottom = y + height - h - inset
     return Layout((x + edge, bottom, left, h), (x + start, bottom, middle, h),
-                  (x + width - edge - right, bottom, right, h),
-                  icon, gap, capacity, inset, compact, minimal, monitor, text_scale)
+                  (x + right_x, bottom, right, h),
+                  icon, gap, capacity, inset, compact, minimal, monitor, text_scale, style)
 
 
 def fold(items, capacity):
