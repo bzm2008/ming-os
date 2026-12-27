@@ -2,7 +2,7 @@ name: Ming 27 RC2 offline Tinglan and CoCo
 on:
   push:
     branches: [codex/ming-os-27-rc2]
-    paths: ['tools/vm27/tinglan-candidate', 'tools/vm27/tinglan-mode']
+    paths: ['tools/vm27/tinglan-candidate', 'tools/vm27/tinglan-mode', 'tools/vm27/tinglan-checkpoint']
 permissions:
   contents: read
   actions: read

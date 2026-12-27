@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -50,6 +51,22 @@ class ComparisonGates(unittest.TestCase):
         self.assertTrue(probe.ui_passed(result))
         self.assertFalse(probe.ui_passed(dict(result, checks=result['checks'][:-1])))
         self.assertFalse(probe.ui_passed(dict(result, duration_s=15)))
+
+    def test_read_only_existing_library_track(self):
+        with tempfile.TemporaryDirectory() as folder:
+            profile = Path(folder)
+            directory = profile / 'config/os.ming.Music'
+            directory.mkdir(parents=True)
+            db = directory / 'music.db'
+            tone = profile / 'stereo-test-tinglan.wav'
+            with sqlite3.connect(db) as connection:
+                connection.execute('CREATE TABLE library_tracks(id TEXT, path TEXT)')
+                connection.execute('INSERT INTO library_tracks VALUES(?,?)', ('fixture', str(tone)))
+            before = db.read_bytes()
+            self.assertEqual(guest.retained_track(profile, tone), 'fixture')
+            self.assertEqual(db.read_bytes(), before)
+            with self.assertRaises(RuntimeError):
+                guest.retained_track(profile, profile / 'missing.wav')
 
     def test_guest_report_exports_no_paths_or_arbitrary_text(self):
         data = dict(stage='done', mode='short', scenario='pair', offline=True,

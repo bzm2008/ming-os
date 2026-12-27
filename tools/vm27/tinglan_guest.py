@@ -7,7 +7,9 @@ from pathlib import Path
 import pwd
 import re
 import runpy
-import shutil
+import socket
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,7 @@ ROOT = Path('/usr/local/lib/ming-qa-tinglan')
 HOME = Path('/home/mingtester')
 STATE = HOME / '.cache/ming-qa-tinglan'
 RESULT = STATE / 'result.json'
+WIRE = '/run/ming-qa-tinglan/events'
 PROFILE = STATE / 'profile'
 UI = STATE / 'ui'
 RUNTIME = Path('/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron')
@@ -37,11 +40,12 @@ def require(ok):
         raise RuntimeError('guest gate stopped')
 
 
-def guarded(mode, scenario, source):
+def guarded(mode, scenario, source, relay=False):
     uid = os.getuid()
     dmi = Path('/sys/class/dmi/id')
     require(sys.platform == 'linux' and sys.flags.isolated and mode in ('short', 'hour')
             and scenario in SCENARIOS and (scenario == 'pair') == (mode == 'short')
+            and Path(__file__).resolve() == ROOT / 'tinglan_guest.py'
             and uid == os.geteuid() and uid >= 1000 and pwd.getpwuid(uid).pw_name == 'mingtester'
             and Path.home() == HOME == HOME.resolve(strict=True) and HOME.stat().st_uid == uid
             and (dmi / 'sys_vendor').read_text().strip() == 'QEMU'
@@ -53,9 +57,41 @@ def guarded(mode, scenario, source):
     require(receipt['profile'] == 'vm-test' and receipt['release_eligible'] is False
             and receipt['architecture'] == 'amd64' and receipt['source_commit'] == source
             and receipt['version'] == '27.0.0-rc.2' and re.fullmatch('[a-f0-9]{40}', source))
-    require(os.environ.get('XDG_CURRENT_DESKTOP') == 'Ming' and not os.environ.get('WAYLAND_DISPLAY')
-            and re.fullmatch(r':[0-9]+(?:[.][0-9]+)?', os.environ.get('DISPLAY', ''))
-            and STATE.parent.resolve(strict=True) == STATE.parent and not os.path.lexists(STATE))
+    if not relay:
+        require(os.environ.get('XDG_CURRENT_DESKTOP') == 'Ming' and not os.environ.get('WAYLAND_DISPLAY')
+                and re.fullmatch(r':[0-9]+(?:[.][0-9]+)?', os.environ.get('DISPLAY', ''))
+                and STATE.parent.resolve(strict=True) == STATE.parent and not os.path.lexists(STATE))
+
+
+def relay(mode, scenario, source):
+    # Only this exact user fixture process may tell the host authentication is ready.
+    expected = [b'/usr/bin/python3', b'-IB', os.fsencode(ROOT / 'tinglan_guest.py'),
+                mode.encode(), scenario.encode(), source.encode(), b'']
+    allowed = {'pair': {'authorize-coco', 'authorize-tinglan'},
+               'coco': {'authorize-coco'}, 'tinglan': {'authorize-tinglan'}}[scenario]
+    seen = set()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as server:
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_PASSCRED, 1)
+        server.bind(WIRE)
+        server.settimeout(5300 if mode == 'hour' else 1650)
+        while seen != allowed:
+            body, metadata, flags, _ = server.recvmsg(64, socket.CMSG_SPACE(12))
+            require(not flags and len(metadata) == 1)
+            level, kind, data = metadata[0]
+            require(level == socket.SOL_SOCKET and kind == socket.SCM_CREDENTIALS)
+            pid, uid, _gid = struct.unpack('iII', data)
+            require(uid == os.getuid() and pid > 1 and
+                    Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0') == expected)
+            name = body.decode('ascii')
+            require(name in allowed - seen)
+            seen.add(name)
+            print('MING_TINGLAN:' + name + ';', flush=True)
+
+
+def mark_authorization(label):
+    require(label in ('coco', 'tinglan'))
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sender:
+        sender.sendto(('authorize-' + label).encode('ascii'), WIRE)
 
 
 def cmd(*args):
@@ -186,6 +222,18 @@ def data_files(profile):
     return {name: digest(directory / name) for name in ('music.db', 'music.db-wal') if (directory / name).exists()}
 
 
+def retained_track(profile, tone):
+    # Closed application. Read only the generated track row from the persisted DB.
+    db = profile / 'config/os.ming.Music/music.db'
+    connection = sqlite3.connect(db.as_uri() + '?mode=ro', uri=True)
+    try:
+        rows = connection.execute('SELECT id, path FROM library_tracks WHERE path=?', (str(tone),)).fetchall()
+        require(len(rows) == 1 and rows[0][0] and rows[0][1] == str(tone))
+        return rows[0][0]
+    finally:
+        connection.close()
+
+
 def native(coco, report, mode):
     report['status'] = 'launcher'
     require(package('ming-music', VERSION, 'all') and LAUNCHER.is_file() and DESKTOP.is_file())
@@ -234,10 +282,11 @@ def native(coco, report, mode):
     # Reopen through the production launcher with no explicit file. Its user DB
     # must already exist, and no fresh profile is substituted.
     before = data_files(PROFILE)
+    track = retained_track(PROFILE, tone)
     process, wid = native_start(env, report)
     sample(process.pid, report)
     close(process, wid)
-    report['reopened_existing_profile'] = bool(before and data_files(PROFILE))
+    report['reopened_existing_profile'] = bool(before and data_files(PROFILE) and retained_track(PROFILE, tone) == track)
     report['status'] = 'passed'
 
 
@@ -338,13 +387,13 @@ def remove(app, provider, label):
                 request = Path(os.environ['XDG_RUNTIME_DIR']) / 'ming-os/store/requests' / (requested['request_id'] + '.json')
                 require(request.is_file() and request.resolve() == request and request.stat().st_uid == os.getuid()
                         and request.stat().st_mode & 0o077 == 0 and json.loads(request.read_bytes()) == requested)
-                (STATE / ('authorize-' + label)).touch(exist_ok=False)
+                mark_authorization(label)
                 submitted = True
             time.sleep(.25)
         require(process.poll() == 0)
         out.seek(0)
         result = json.loads(out.read(65536).splitlines()[-1])
-        require(result.get('ok') is True and result.get('state') in ('succeeded', 'removed', 'refresh_warning')
+        require(result.get('ok') is True and result.get('state') == 'succeeded'
                 and result.get('installed_state', {}).get('installed') is False)
     return submitted
 
@@ -415,10 +464,14 @@ def run(report, mode, scenario, coco):
 
 
 def main():
-    mode, scenario, source = sys.argv[1:]
+    mode, scenario, source = sys.argv[1:4]
     os.umask(0o077)
     os.environ['PATH'] = '/usr/local/bin:/usr/bin:/bin'
-    guarded(mode, scenario, source)
+    require(sys.argv[4:] in ([], ['relay']))
+    guarded(mode, scenario, source, relay=bool(sys.argv[4:]))
+    if sys.argv[4:]:
+        relay(mode, scenario, source)
+        return
     STATE.mkdir(mode=0o700)
     # The old test module is copied to this private fixture only. No edits to it.
     sys.path.insert(0, str(ROOT))
@@ -434,7 +487,10 @@ def main():
 
 
 if __name__ == '__main__':
-    with open(os.devnull, 'wb') as null:
-        os.dup2(null.fileno(), 1)
-        os.dup2(null.fileno(), 2)
+    if sys.argv[4:] == ['relay']:
         main()
+    else:
+        with open(os.devnull, 'wb') as null:
+            os.dup2(null.fileno(), 1)
+            os.dup2(null.fileno(), 2)
+            main()

@@ -29,7 +29,7 @@ PROBE_HASHES = {
 }
 PINNED_TEST_COMMIT = '83ccc01a55d3ad96d3f980bd2f3b7168ef9f5d07'
 PICTURES = ('library', 'dark', 'large-text', 'narrow')
-EVENTS = ('authorize-tinglan', 'authorize-coco', 'done')
+EVENTS = ('done',)
 TOP_FLAGS = ('offline', 'native_installed', 'original_absent_before', 'original_profile_unchanged_by_tinglan',
              'tinglan_remove_prompt', 'coco_remove_prompt', 'tinglan_removed', 'tinglan_data_retained',
              'coco_removed', 'coco_data_retained', 'dpkg_clean')
@@ -132,8 +132,29 @@ def prepare(vm):
                    vm.report['mode'] + ' ' + vm.report['scenario'] + ' ' + build['source_commit'])
         g.write(ENTRY, ('[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\nName=Ming music test\nExec=' + command + '\n').encode())
         g.chmod(0o644, ENTRY)
-        # Three independent one-shot, fixed-enum observations. Never forward
-        # arbitrary user text or commands through serial.
+        # Fixed enum relay with sender credentials, running under mingtester.
+        service = '/etc/systemd/system/ming-qa-tinglan-relay.service'
+        wanted = '/etc/systemd/system/multi-user.target.wants/ming-qa-tinglan-relay.service'
+        require(not g.exists(service) and not g.is_symlink(service) and not g.exists(wanted)
+                and not g.is_symlink(wanted), 'unexpected authorization relay')
+        g.write(service, f'''[Unit]
+ConditionVirtualization=vm
+After=local-fs.target
+Before=display-manager.service
+[Service]
+Type=simple
+User=mingtester
+RuntimeDirectory=ming-qa-tinglan
+RuntimeDirectoryMode=0700
+ExecStart={command} relay
+RuntimeMaxSec=5400
+NoNewPrivileges=yes
+StandardInput=null
+StandardOutput=file:/dev/ttyS0
+StandardError=null
+'''.encode())
+        g.ln_s('../ming-qa-tinglan-relay.service', wanted)
+        # One fixed end-of-test observation. No guest text or commands.
         for event in EVENTS:
             name = 'ming-qa-tinglan-' + event
             unit = '/etc/systemd/system/' + name
@@ -169,7 +190,7 @@ def wait_done(vm, secret):
         # exact request, focused lxpolkit process and empty disposable-user field.
         events = serial.read_bytes()
         for name in ('tinglan', 'coco'):
-            if f'MING_TINGLAN:authorize-{name}'.encode() in events and name not in submitted:
+            if f'MING_TINGLAN:authorize-{name};'.encode() in events and name not in submitted:
                 require(vm.report['scenario'] in ('pair', name), 'unexpected authorization request')
                 auth(vm, secret)
                 submitted.add(name)
@@ -261,18 +282,31 @@ def inspect(vm):
         vm.report['guest'] = data
         vm.report['native_present_after'] = installed(g, 'ming-music', guest.VERSION, 'all')
         vm.report['coco_present_after'] = installed(g, 'cocomusic', '0.1.8', 'amd64')
+        database = str(guest.PROFILE / 'config/os.ming.Music/music.db')
+        vm.report['native_data_on_disk'] = (g.is_file(database) and g.realpath(database) == database
+                                             and g.statns(database)['st_uid'] >= 1000
+                                             and g.statns(database)['st_mode'] & 0o777 == 0o600
+                                             and g.filesize(database) > 0)
+        settings = [str(guest.PROFILE / 'config' / name / 'app-settings.json') for name in ('CoCo Music', 'cocomusic')]
+        vm.report['coco_data_on_disk'] = any(g.is_file(path) and g.realpath(path) == path
+                                               and g.statns(path)['st_uid'] >= 1000 and g.filesize(path) > 0
+                                               for path in settings)
         if 'ui' in data:
             images(vm, g, data)
     mode, scenario = vm.report['mode'], vm.report['scenario']
     if scenario in ('pair', 'coco'):
         vm.report['coco_passed'] = (coco_probe.passed(data.get('coco', {}), mode)
                                     and data.get('coco_removed') is True and data.get('coco_data_retained') is True
-                                    and not vm.report['coco_present_after'])
+                                    and not vm.report['coco_present_after'] and vm.report['coco_data_on_disk'])
     if scenario in ('pair', 'tinglan'):
         vm.report['tinglan_passed'] = (native_passed(data.get('tinglan', {}), mode) and ui_passed(data.get('ui', {}))
                                       and set(vm.report.get('synthetic_ui_images', [])) == set(PICTURES)
                                       and data.get('tinglan_removed') is True and data.get('tinglan_data_retained') is True
-                                      and not vm.report['native_present_after'])
+                                      and not vm.report['native_present_after'] and vm.report['native_data_on_disk'])
+    if scenario == 'coco':
+        vm.report['coco_passed'] = vm.report['coco_passed'] and vm.report['native_present_after']
+    if scenario == 'tinglan':
+        vm.report['tinglan_passed'] = vm.report['tinglan_passed'] and not vm.report['coco_present_after']
     if scenario == 'pair':
         vm.report['coexistence_passed'] = (data.get('original_profile_unchanged_by_tinglan') is True and
                                            data.get('coexistence') == {'simultaneous_views': True, 'independent_close': True})
