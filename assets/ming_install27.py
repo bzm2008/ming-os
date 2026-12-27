@@ -332,7 +332,7 @@ def activate(app, dispatch=None):
     if app.get_active_window():
         app.get_active_window().present()
         return
-    w = Adw.ApplicationWindow(application=app, title="安装 Ming OS 27.0.0")
+    w = Adw.ApplicationWindow(application=app, title="安装 Ming OS 27.0.0 · 青岚流光")
     monitor = Gdk.Display.get_default().get_monitors().get_item(0)
     area = monitor.get_geometry() if monitor else None
     compact = bool(area and (area.width < 980 or area.height < 704))

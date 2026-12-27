@@ -237,7 +237,11 @@ def signin(vm, secret, first):
     vm.key('ret')
     if first:
         vm.wait('welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',75)
-        vm.key("esc")
+        if getattr(vm, "layout_check", False):
+            from layout_probe import onboarding
+            onboarding(vm)
+        else:
+            vm.key("esc")
     screen=vm.wait('installed' if first else 'restarted', r'我的存储|应用商店|若蘅浏览器|铭荼',65)
     if not first and re.search('欢迎使用MingOS|稍后设置|选择桌面外观',screen):
         raise RuntimeError('initial setup unexpectedly repeated on subsequent login')
@@ -313,11 +317,12 @@ def finish_power_monitor(vm, action, events):
         vm.sock.close()
 
 
-def normal_power(vm,action):
+def normal_power(vm,action,plan=None):
     w,h=vm.size
-    vm.click(*layout(vm).start)
+    plan = plan or layout(vm)
+    vm.click(*plan.start)
     vm.wait(action+'-start','常用应用|最近使用|全部应用|电源',15,1)
-    vm.click(*layout(vm).power)
+    vm.click(*plan.power)
     vm.wait(action+'-panel','电源与会话|保存正在编辑|请先保存',15,1)
     # Do not send a click before the initial read-only session probe has
     # enabled the panel. Never retry the confirmation or power action.
@@ -449,6 +454,10 @@ def cold_boot(vm,secret,cycles):
     vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
+    if getattr(vm, "layout_check", False):
+        from layout_probe import exercise as check_layout
+        check_layout(vm, secret)
+        return
     if getattr(vm, 'coco_check', False):
         from coco_probe import install_and_measure
         install_and_measure(vm, secret)
@@ -649,6 +658,7 @@ def main():
     specialized.add_argument('--usb-check', action='store_true')
     specialized.add_argument('--online-check', action='store_true')
     specialized.add_argument('--update-check', action='store_true')
+    specialized.add_argument('--layout-check', action='store_true')
     specialized.add_argument('--wifi-check', action='store_true')
     specialized.add_argument('--interaction-check', action='store_true')
     specialized.add_argument('--resume-check', action='store_true')
@@ -676,6 +686,7 @@ def main():
         vm.lightweight_check = args.lightweight_check
         vm.interaction_check = args.interaction_check
         vm.observe_display = args.interaction_check and os.environ.get("OBSERVE_DISPLAY")=="1"
+        vm.layout_check = args.layout_check
         vm.wifi_check = args.wifi_check
         vm.update_check = args.update_check
         vm.snooze_check = args.update_check and os.environ.get("MING_QA_SNOOZE")=="1"

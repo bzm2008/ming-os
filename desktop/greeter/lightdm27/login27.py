@@ -111,7 +111,7 @@ class Login:
         top = Gtk.Box(spacing=12, valign=Gtk.Align.START)
         top.add_css_class("top")
         top.append(image("app-mark", 39))
-        top.append(Gtk.Label(label="Ming OS", xalign=0, hexpand=True))
+        top.append(Gtk.Label(label="Ming OS · 青岚流光", xalign=0, hexpand=True))
         self.indicators = Gtk.Box(spacing=10)
         self.indicators.add_css_class("indicators")
         self._status()

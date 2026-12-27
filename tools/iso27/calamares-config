@@ -17,8 +17,8 @@ strings:
     shortProductName: "Ming OS"
     version: "__MING_DISPLAY_VERSION__"
     shortVersion: "27.0.0"
-    versionedName: "Ming OS __MING_DISPLAY_VERSION__"
-    shortVersionedName: "Ming OS 27"
+    versionedName: "Ming OS __MING_DISPLAY_VERSION__ · 青岚流光"
+    shortVersionedName: "Ming OS 27 · 青岚流光"
     bootloaderEntryName: "Ming OS"
     productUrl: "https://ming.sca-hub.cn/ming-os"
     supportUrl: "https://github.com/bzm2008/ming-os/issues"
@@ -61,7 +61,7 @@ import QtQuick 2.0
 Rectangle {
     color: "#ecf7f1"
     Image { anchors.fill: parent; source: "welcome.png"; fillMode: Image.PreserveAspectCrop; clip: true }
-    Text { anchors.centerIn: parent; text: "Ming OS 27"; font.pixelSize: 35; font.bold: true; color: "#153932" }
+    Text { anchors.centerIn: parent; text: "Ming OS 27 · 青岚流光"; font.pixelSize: 32; font.bold: true; color: "#153932" }
 }
 EOF
 cat >settings.conf <<'EOF'

@@ -3,6 +3,11 @@
 set -eu
 [[ -f /.dockerenv && "$1" == /package-check && -f "$1/etc/ming-os-build.json" ]]
 root=$1
+python3 -IB tools/qa/icons27.py --root "$root"
+for file in ming_dock_layout27.py ming_compat_report27.py; do
+  cmp "assets/$file" "$root/usr/local/lib/ming-os/$file"
+  cmp "assets/$file" "$root/usr/lib/ming-os/$file"
+done
 cmp assets/ming-first-run.py "$root/usr/libexec/ming-first-run"
 cmp assets/ming-state-compat.py "$root/usr/local/sbin/ming-state-compat"
 cmp assets/ming-slot-users.py "$root/usr/local/sbin/ming-slot-users"

@@ -111,9 +111,31 @@ def read_preferences(path):
     return data
 
 
+PRESENTATION = {
+    "dock.layout": ("split", "classic", "unified"),
+    "appearance.glass": ("auto", "full", "lite", "solid"),
+}
+# Logical units. Parent containers own the gutter, never both children.
+SPACE = dict(tight=4, item=8, line=12, section=16, block=24, page=32)
+
+
+def settings_measures(width, scale, label_width):
+    """Budget both panes from the current window and local text metrics."""
+    scale = min(2.0, max(1.0, scale))
+    sidebar = max(221, min(320, label_width + 2 * SPACE["block"] + 32))
+    narrow = width < sidebar + 524 + round(192 * (scale - 1))
+    compact = narrow or width < sidebar + 679
+    # Keep the selection and content in the same NavigationSplitView.
+    available = width if narrow else width - sidebar
+    search = min(320, max(100, available - (196 if compact else 368)))
+    return narrow, compact, sidebar, search
+
+
 def save_preference(path, key, value):
     """Share the shell/OOBE lock across read, merge, atomic replacement and verification."""
     import fcntl
+    if key in PRESENTATION and value not in PRESENTATION[key]:
+        raise ValueError("不支持的外观选项。")
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = os.open(str(path) + ".lock", os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(lock, "r") as handle:
@@ -357,7 +379,8 @@ SETTINGS_GLYPHS = {
 
 
 def native_page_module(name):
-    if name not in ("ming_levels27", "ming_datetime27", "ming_energy27"):
+    if name not in ("ming_levels27", "ming_datetime27", "ming_energy27",
+                    "ming_compat_report27", "ming_dock_layout27", "ming_developer27"):
         raise ValueError("未知设置模块")
     path = Path(__file__).resolve().with_name(name + ".py")
     if not path.is_file():
@@ -1060,6 +1083,12 @@ class MingSettings(Adw.ApplicationWindow):
         super().__init__(application=app, title="Ming 设置")
         window_width, window_height = responsive_window_size()
         self.set_default_size(window_width, window_height)
+        self.set_size_request(350, 310)
+        self.set_icon_name("ming-settings")
+        self._scale_factor_ui = 1.0
+        self._sidebar_label_width = 0
+        self._responsive_width = None
+        self._breakpoints = []
         self.add_css_class("ming-settings-window")
         if os.environ.get("MING_LOW_RESOURCE") == "1":
             self.add_css_class("ming-low-resource")
@@ -1090,6 +1119,14 @@ class MingSettings(Adw.ApplicationWindow):
         self.pointer_mutations = PointerMutationSerial()
         self.connect("close-request", self.on_close_request)
         self.install_css()
+        if self.native_shell:
+            try:
+                appearance = read_preferences(native_config("settings.json")).get("appearance", {})
+                if isinstance(appearance, dict) and (appearance.get("glass") == "solid"
+                        or appearance.get("transparency") is False):
+                    self.add_css_class("ming-solid")
+            except (OSError, ValueError):
+                pass
         self.apply_settings_theme("system")
         self._dark_listener = self.style_manager.connect(
             "notify::dark", lambda *_: self.apply_settings_theme("system"))
@@ -1112,7 +1149,12 @@ class MingSettings(Adw.ApplicationWindow):
         sb_header.set_title_widget(Gtk.Box())
         brand = Gtk.Box(spacing=12)
         brand.add_css_class("ming-settings-brand")
-        brand.append(settings_glyph("preferences-other-symbolic", 21, "#ffffff"))
+        logo_file = Path("/usr/share/icons/hicolor/scalable/apps/ming-settings.svg")
+        if not logo_file.is_file():
+            logo_file = Path(__file__).resolve().parent.parent / "desktop/shell/ming_shell/art27/app-settings.svg"
+        logo = Gtk.Image.new_from_file(str(logo_file)) if logo_file.is_file() else Gtk.Image.new_from_icon_name("ming-settings")
+        logo.set_pixel_size(34)
+        brand.append(logo)
         brand.append(Gtk.Label(label="设置中心"))
         sb_header.pack_start(brand)
         sidebar_box.append(sb_header)
@@ -1168,6 +1210,8 @@ class MingSettings(Adw.ApplicationWindow):
         content_box.append(c_header)
         self.content_title = Gtk.Label(xalign=0)
         self.content_title.add_css_class("ming-page-heading")
+        self.content_title.set_wrap(True)
+        self.content_title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         content_box.append(self.content_title)
         content_box.append(self.content_stack)
         content_page = Adw.NavigationPage(title="设置", child=content_box)
@@ -1240,6 +1284,15 @@ class MingSettings(Adw.ApplicationWindow):
         self.nav_list.select_row(self.nav_list.get_row_at_index(initial_index))
         if initial_title in self.nav_rows:
             self.split.set_show_content(True)
+        if hasattr(Adw, "Breakpoint") and hasattr(self, "add_breakpoint"):
+            # Update only on boundary crossings. No idle animation/tick loop.
+            for _ in range(3):
+                bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1px"))
+                for signal in ("apply", "unapply"):
+                    bp.connect(signal, self._cross_breakpoint)
+                self.add_breakpoint(bp)
+                self._breakpoints.append(bp)
+        self._update_thresholds()
         GLib.idle_add(self.update_responsive_layout)
 
     def install_css(self):
@@ -1473,10 +1526,23 @@ class MingSettings(Adw.ApplicationWindow):
             font-weight: 600;
         }
         .ming-settings-window .ming-settings-brand { margin-left: 16px; }
-        .ming-settings-window .ming-settings-brand image {
-            background: #536c7c;
-            padding: 6px;
-            border-radius: 9px;
+        .ming-settings-window .ming-settings-brand image { padding: 0; }
+        .ming-settings-window:not(.ming-settings-dark):not(.ming-solid) .ming-settings-sidebar {
+            background-image: linear-gradient(154deg, #ecf8f3, #dcf2e9 62%, #d4f0ee);
+        }
+        .ming-settings-window:not(.ming-settings-dark):not(.ming-solid) .ming-settings-content headerbar {
+            background-image: linear-gradient(115deg, #f8fffb, #eefbf8 62%, #e4f7f7);
+        }
+        .ming-settings-window.ming-compact headerbar .ming-settings-search {
+            min-width: 88px; padding: 0 8px; margin: 4px;
+        }
+        .ming-settings-window.ming-compact .ming-settings-sidebar { min-width: 0; }
+        .ming-settings-window.ming-compact .ming-settings-brand { margin-left: 8px; }
+        .ming-settings-window.ming-compact .ming-settings-brand label { font-size: 17px; }
+        .ming-settings-window.ming-compact .ming-detail-page row { min-height: 56px; }
+        .ming-settings-window.ming-compact .ming-detail-page row button { padding: 6px 8px; }
+        .ming-settings-window .ming-dock-choices button:focus-visible {
+            outline: 2px solid #007f70; outline-offset: -2px;
         }
         .ming-settings-window .ming-page-heading {
             margin: 0 18px 4px;
@@ -1808,6 +1874,8 @@ class MingSettings(Adw.ApplicationWindow):
         for step in steps[1:]:
             toggle = self.add_css_class if step == nearest else self.remove_css_class
             toggle("ming-type-%d" % step)
+        self._scale_factor_ui = nearest / 100
+        self._update_thresholds()
         self._queue_nav_reveal()
 
     def on_nav_selected(self, listbox, row):
@@ -1911,19 +1979,41 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(status)
         return sc
 
+    def _update_thresholds(self):
+        # Use the widest localized label and the selected type size, not monitor DPI.
+        widest = max((self.create_pango_layout(t).get_pixel_size()[0] for t in self.nav_rows), default=0)
+        self._sidebar_label_width = round(widest * self._scale_factor_ui)
+        _, _, sidebar, _ = settings_measures(1000, self._scale_factor_ui, self._sidebar_label_width)
+        single = sidebar + 524 + round(192 * (self._scale_factor_ui - 1))
+        for bp, width in zip(self._breakpoints, (sidebar + 679, single, 520)):
+            bp.set_condition(Adw.BreakpointCondition.parse("max-width: %dpx" % (width - 1)))
+        self.update_responsive_layout()
+
+    def _cross_breakpoint(self, *_):
+        GLib.idle_add(self.update_responsive_layout)
+
     def on_window_width_changed(self, *_args):
         self.update_responsive_layout()
 
     def update_responsive_layout(self):
-        width = self.get_width()
-        if width <= 0:
-            width = self.get_default_size()[0]
-        self.split.set_collapsed(width < 760)
-        self.nav_list.set_size_request(170 if width < 900 else 190, -1)
-        self.search.set_size_request(320 if width >= 980 else 156, -1)
+        width = self.get_width() or self.get_default_size()[0]
+        narrow, compact, sidebar, search = settings_measures(
+            width, self._scale_factor_ui, self._sidebar_label_width)
+        previous = self.split.get_collapsed()
+        self.split.set_max_sidebar_width(sidebar)
+        self.split.set_min_sidebar_width(min(196, sidebar))
+        self.split.set_collapsed(narrow)
+        if narrow and not previous and self.get_mapped():
+            self.split.set_show_content(True)
+        self.nav_list.set_size_request(170 if compact else 190, -1)
+        # A narrow header reserves the back affordance and window controls.
+        self.search.set_size_request(min(search, 120) if width < 520 else
+                                     min(search, 180) if compact else search, -1)
         for action in self.history_buttons:
-            action.set_visible(width >= 900)
-        (self.add_css_class if width < 900 else self.remove_css_class)("ming-compact")
+            action.set_visible(not compact)
+        (self.add_css_class if compact else self.remove_css_class)("ming-compact")
+        if previous != narrow:
+            self._queue_nav_reveal()
         return False
 
     def navigate_to_page(self, title):
@@ -1971,10 +2061,10 @@ class MingSettings(Adw.ApplicationWindow):
         sc = Gtk.ScrolledWindow()
         sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sc.set_vexpand(True)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=SPACE["section"])
         box.set_hexpand(True)
-        box.set_margin_top(22); box.set_margin_bottom(28)
-        box.set_margin_start(18); box.set_margin_end(18)
+        box.set_margin_top(SPACE["block"]); box.set_margin_bottom(SPACE["page"])
+        box.set_margin_start(SPACE["section"]); box.set_margin_end(SPACE["section"])
         sc.set_child(box)
         return sc, box
 
@@ -2046,6 +2136,8 @@ class MingSettings(Adw.ApplicationWindow):
                 result = {}
             success = rc == 0 and result.get("ok") is True and result.get("value") == value
             if success:
+                if key == "appearance.glass":
+                    (self.add_css_class if value == "solid" else self.remove_css_class)("ming-solid")
                 if success_text:
                     self.toast(success_text)
             else:
@@ -2400,7 +2492,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         account = Gtk.Button(label="打开账户")
         account.connect("clicked", lambda _button: self.navigate_to_page("Ming 账户"))
-        shortcut("avatar-default-symbolic", "重设密码", "设置本机管理员密码，用于安装软件和系统操作。", account)
+        shortcut("avatar-default-symbolic", "重设密码", "管理本机登录密码和授权。离线也能使用这台电脑。", account)
         if self.native_shell:
             tools = Adw.PreferencesGroup(title="电脑维护")
             box.append(tools)
@@ -2416,9 +2508,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.build_sca_account(sca)
         box.append(sca)
 
-        pw_grp = Adw.PreferencesGroup(title="本机用户 · %s" % USER,
-                                      description="此密码只用于本机授权，与 Ming 账户无关。"
-                                                  "设置后开机仍自动进入桌面。")
+        pw_grp = Adw.PreferencesGroup(title="本机账户 · %s" % USER,
+                                      description="此密码用于登录和确认本机操作。连接或退出 Scallion 不会改变本机密码。")
         self.pw1 = Adw.PasswordEntryRow(title="新密码")
         self.pw2 = Adw.PasswordEntryRow(title="确认新密码")
         pw_grp.add(self.pw1)
@@ -2653,8 +2744,11 @@ class MingSettings(Adw.ApplicationWindow):
         if p1 != p2:
             self.toast("两次密码不一致。")
             return
+        if not p1 and self.native_shell:
+            self.toast("请输入新密码。留空不会取消登录保护。", "warning")
+            return
         if not p1:
-            # 清空密码 = 保持免密
+            # 只保留 26 系列旧桌面的兼容入口。
             run_capture_async(
                 account_password_command(USER, clear=True),
                 timeout=30,
@@ -4179,8 +4273,15 @@ class MingSettings(Adw.ApplicationWindow):
     def build_appearance_pointer(self):
         sc, box = self.page_scroller()
         if self.native_shell:
-            group = Adw.PreferencesGroup(title="悬浮任务栏",
-                description="三段同时生效。手动设置图标大小时，请将显示大小选为自定义。")
+            picker = native_page_module("ming_dock_layout27").build_picker(self)
+            picker.add_css_class("ming-dock-choices")
+            self.dock_layout_picker = picker
+            box.append(picker)
+            group = Adw.PreferencesGroup(title="任务栏与玻璃效果",
+                description="选择自定义大小可手动调节图标。外观切换会保留固定应用。")
+            group.add(self.backend_combo_row("青玉玻璃",
+                "自动会根据设备降低绘制开销。完整效果使用静态磨砂与渐变，省电时可选轻量。",
+                "appearance.glass", ["自动", "完整", "轻量", "不透明"], list(PRESENTATION["appearance.glass"])))
             group.add(self.backend_combo_row("显示大小", "自动根据屏幕空间选择大小。", "dock.size_mode",
                 ["自动", "紧凑", "标准", "大号", "自定义"], ["auto", "compact", "normal", "large", "custom"]))
             group.add(self.backend_scale_row("自定义图标", "逻辑像素", "dock.icon_size", 32, 96, 2, 38))
@@ -4670,7 +4771,7 @@ class MingSettings(Adw.ApplicationWindow):
         badge_text = text("当前系统", "badge")
         badge.append(badge_text)
         cover.append(badge)
-        version = text("Ming OS " + cur, "version")
+        version = text("Ming OS " + cur + " · 青岚流光", "version")
         cover.append(version)
         metadata = text("")
         metadata.set_visible(False)
@@ -4747,7 +4848,7 @@ class MingSettings(Adw.ApplicationWindow):
             checked = str(status.get("last_check") or "").replace("T", " ")[:16]
             source.set_text("  ·  ".join(part for part in (source_name, checked) if part) or "暂无记录")
             badge_text.set_text("发现新版本" if ready else "已准备重启" if staged else "当前系统")
-            version.set_text("Ming OS " + (target if target and (ready or staged) else current))
+            version.set_text("Ming OS " + (target if target and (ready or staged) else current) + " · 青岚流光")
             metadata.set_text("当前版本 " + current + ("    ·    来源 " + source_name if source_name else ""))
             metadata.set_visible(ready or staged)
             safety.set_visible(ready)
@@ -6092,17 +6193,27 @@ class MingSettings(Adw.ApplicationWindow):
         run_task_async(audio_test_input_snapshot, done)
 
     # ---- 7. 硬件与诊断：老电脑网络、驱动、打印、诊断包 ----
+    def open_compatibility_report(self, *_):
+        try:
+            native_page_module("ming_compat_report27").present(self)
+        except (OSError, ImportError, ValueError, RuntimeError):
+            self.toast("兼容性报告暂时无法打开，仍可查看设备卡片。", "warning")
+
     def build_hardware(self):
         sc, box = self.page_scroller()
 
         summary = Adw.PreferencesGroup(
             title="硬件状态",
-            description="显卡、声卡和网络均显示为正常、注意或失败，并给出型号、驱动与下一步建议。")
+            description="查看本机已识别的设备、驱动和实际验证过的功能。未测试的项目可稍后检查。")
         box.append(summary)
 
         self.hardware_summary_row = Adw.ActionRow(
             title="正在读取硬件状态", subtitle="设备卡片来自 Ming 硬件状态服务...")
         summary.add(self.hardware_summary_row)
+        self.compatibility_button = Gtk.Button(label="查看兼容报告")
+        self.compatibility_button.connect("clicked", self.open_compatibility_report)
+        summary.add(self.button_row("软硬件兼容性", "在本机检测，不联网、不上传、不会自动修复。",
+                                    self.compatibility_button))
         self.hardware_refresh_button = Gtk.Button(label="刷新硬件信息")
         self.hardware_refresh_button.connect(
             "clicked", lambda _button: self.refresh_hardware_status())
@@ -6197,7 +6308,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         raw_grp = Adw.PreferencesGroup(
             title="原始诊断",
-            description="仅在排障或提交支持信息时导出、复制原始证据；默认不会显示在设置页面。")
+            description="可复制或导出脱敏检查摘要。此操作不会自动上传。")
         box.append(raw_grp)
         export_raw = Gtk.Button(label="导出原始诊断")
         export_raw.connect("clicked", lambda _button: self.export_hardware_diagnostics(copy_only=False))
@@ -6254,7 +6365,9 @@ class MingSettings(Adw.ApplicationWindow):
                 self.apply_broadcom_status(broadcom)
                 return False
             devices = snapshot["devices"]
-            states = {"normal": "正常", "attention": "注意", "failure": "失败"}
+            states = {"normal": "此项检查通过", "attention": "需检查", "failure": "检测失败",
+                      "driver": "驱动已加载", "detected": "已识别", "unknown": "尚未验证",
+                      "not_applicable": "不适用", "limited": "功能受限"}
             rows = (("graphics", "显卡", self.hardware_graphics_row),
                     ("audio", "声卡", self.hardware_audio_row),
                     ("network", "网络", self.hardware_network_row))
@@ -6264,9 +6377,9 @@ class MingSettings(Adw.ApplicationWindow):
                 row.set_title("%s — %s" % (title, state))
                 row.set_subtitle("型号：%s · 驱动：%s · 建议：%s" % (
                     card.get("model") or "未知", card.get("driver") or "未知",
-                    card.get("recommendation") or "请导出原始诊断以继续排查。"))
+                    card.get("recommendation") or "请查看兼容性报告或稍后重新检测。"))
             self.hardware_summary_row.set_title("硬件状态已更新")
-            self.hardware_summary_row.set_subtitle("显卡、声卡与网络卡片均已读取；原始证据仅在导出或复制时提供。")
+            self.hardware_summary_row.set_subtitle("已读取显卡、声音与网络信息。可在兼容性报告里展开检查详情。")
             self.apply_broadcom_status(broadcom)
             return False
 
@@ -6284,7 +6397,7 @@ class MingSettings(Adw.ApplicationWindow):
                 if not display:
                     self.toast("无法访问剪贴板；请使用“导出原始诊断”。", "warning")
                     return False
-                display.get_clipboard().set_text(content)
+                display.get_clipboard().set(content)
                 self.toast("原始诊断已复制到剪贴板。", "info")
                 return False
             desktop = os.path.join(HOME, "Desktop")

@@ -678,6 +678,10 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 self._add_heading(step)
                 self._content.append(label("从任务栏打开「我的存储」，查找文档、图片和下载。", "oobe-body"))
                 self._content.append(label("你可以离线使用本机，无需登录云账户。", "oobe-body"))
+                report = Gtk.Button(label="查看本机兼容性", halign=Gtk.Align.START)
+                report.connect("clicked", self._compatibility)
+                self._content.append(report)
+                self._content.append(label("此项可跳过。检查仅在本机运行，不会上传资料。", "oobe-body"))
             elif step == model.STEP_SCALLION:
                 self._add_heading(step)
                 self._content.append(label("在「设置 → Ming 账户」选择「浏览器登录」。"
@@ -691,6 +695,13 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 for title, note in QUICK_TIPS:
                     self._content.append(label(title, "preview-title"))
                     self._content.append(label(note, "oobe-body"))
+
+        def _compatibility(self, *_):
+            try:
+                import ming_compat_report27
+                ming_compat_report27.present(self)
+            except (ImportError, OSError, ValueError, RuntimeError):
+                self._flash_hint("暂时无法显示报告。可继续设置，稍后从“硬件与诊断”打开。")
 
         def _render_done(self):
             self._content.append(label("准备就绪", "title"))
