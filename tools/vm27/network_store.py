@@ -27,7 +27,9 @@ def prompt_checks(image, bar, origin):
         ((left+17,289,left+228,311),'494f913cd8859a8870e8aad146ebac6e39d2530ab7b9b9055909554d4026ffd0'),
         ((left+75,320,left+150,345),'fb61a120134af485c3d5b1babdfdd62b8d6deed59174faba60a8b27d725c2db7'),
         ((left+19,358,left+59,386),'a5e3aad6ea38fffceb9eedac97edcee2bbc11dabf98a888f79eb91a882e6c5d6'),
-        ((x+221,y+87,x+302,y+112),'a9cfb87ad1699a0edcbf9e82261187bd801b0de493ceeed93ee427cf0c1a8d87'))
+        # Preserve every FileZilla glyph (y+93..107). Exclude the unrelated
+        # animated panel edge on y+111 which changes as the prompt opens.
+        ((x+222,y+87,x+301,y+110),'94b4b8232d4dcf81fe533aa9f02b0cdc54a3ba4d9e9202250409c3316289213d'))
     checks={key:matches(image,box,ref) for key,(box,ref) in zip(
             ("policy","user","label","package"),regions)}
     checks["active_frame"]=True
