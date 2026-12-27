@@ -7,7 +7,7 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import dock, dock_model as model, layout27, panel, tokens, topbar_model, x11
+from . import dock, dock_model as model, jade27, layout27, panel, tokens, topbar_model, x11
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
 from . import dock_updates27, launcher_model, shell_model, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
@@ -911,7 +911,7 @@ class Taskbar(dock.Dock):
         self.monitor = dock.monitor_geometry()
         self.preview = None
         self.preferences = self._preferences(settings.get("dock"))
-        self._appearance = settings.get("appearance")
+        self._appearance = jade27.appearance(settings)
         self._text_settings = None
         self._text_listener = None
         self._text_pending = None
@@ -1049,16 +1049,14 @@ class Taskbar(dock.Dock):
 
     def _apply_tokens(self):
         css = layout27.text_styles((ART / "shell.css").read_text(), self.text_factor)
-        rgb = "31,60,56" if self.night else "239,250,245"
-        css += "\n.ming27 .glass { background: rgba(%s, %.2f); border-radius: %dpx; }" % (
-            rgb, self.preferences["opacity"] / 100, min(34, self.plan.left[3] // 2))
+        css += "\n.ming27 .glass { border-radius: %dpx; }" % min(34, self.plan.left[3] // 2)
         if self.night:
             css += (ART / "night.css").read_text()
         if self.reduced:
             css += "\n.ming27 button, .ming27 .glass button image { transition: none; }"
-        if Path(__file__).with_name("jade27.py").is_file():
-            from . import jade27
-            css += jade27.shell_css(self.night, self.preferences["opacity"], self.reduced)
+        self.glass_mode = jade27.resolve(self._appearance, self.reduced)
+        css += jade27.shell_css(self.night, self.preferences["opacity"], self.reduced,
+                                self._appearance, mode=self.glass_mode)
         css += "\n.ming27 .glass.classic { border-radius: 0; }"
         return tokens.attach_window_css(
             "ming27", Gtk, Gdk, Gtk.CssProvider(), css,
@@ -1076,7 +1074,7 @@ class Taskbar(dock.Dock):
         if chosen != self.status.chosen:
             self.status.chosen = chosen
             self.status._layout_tiles()
-        appearance = settings.get("appearance")
+        appearance = jade27.appearance(settings)
         if (prefs, night, reduced, appearance) == (
                 self.preferences, self.night, self.reduced, self._appearance):
             return

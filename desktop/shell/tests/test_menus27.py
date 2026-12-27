@@ -35,6 +35,7 @@ class Menus27Tests(unittest.TestCase):
         saved, _ = _install_fake_gi([])
         try:
             from ming_shell import taskbar27, menus27
+            cls.taskbar = taskbar27
             cls.status = taskbar27.Status
             cls.menus = menus27
         finally:
@@ -128,7 +129,7 @@ class Menus27Tests(unittest.TestCase):
         target.pending, target.targets, target.probes, target.writing = {}, {}, {}, set()
         target.sliders = {"volume": (scale, Mock(), 1)}
         target.readings = {"volume": {"target": "speaker"}}
-        with patch.object(self.menus.GLib, "timeout_add", return_value=42, create=True):
+        with patch.object(self.taskbar.GLib, "timeout_add", return_value=42, create=True):
             target._queue_change(scale, "volume")
             target._apply_reading("volume", {"target": "earphones", "level": 5})
             target._queue_change(scale, "volume")

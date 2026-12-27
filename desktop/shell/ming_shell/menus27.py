@@ -27,7 +27,11 @@ def fade_in(widget, owner):
     initial = widget.get_opacity() if getattr(widget, "_fade", None) else .35
     _clear_fade(widget)
     settings = widget.get_settings()
-    if owner.reduced or not widget.get_mapped() or not settings.get_property("gtk-enable-animations"):
+
+    def opaque():
+        return owner.reduced or getattr(owner, "glass_mode", None) == "solid"
+
+    if opaque() or not widget.get_mapped() or not settings.get_property("gtk-enable-animations"):
         widget.set_opacity(1)
         return
     if not getattr(widget, "_fade_unmap", None):
@@ -47,7 +51,7 @@ def fade_in(widget, owner):
             _clear_fade(widget, remove=False)
             return False
         elapsed = max(0, clock.get_frame_time() - start)
-        progress = min(1, elapsed / 150000) if not owner.reduced else 1
+        progress = min(1, elapsed / 150000) if not opaque() else 1
         widget.set_opacity(1 - (1 - initial) * (1 - progress) ** 3)
         if widget._fade != handle:
             return False
