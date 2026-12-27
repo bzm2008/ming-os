@@ -41,7 +41,9 @@ jobs:
             python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
           sudo env CI=true GITHUB_ACTIONS=true CANDIDATE_SHA="$CANDIDATE_SHA" LIBGUESTFS_BACKEND=direct \
             /usr/bin/python3 -B tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --memory 2048 --layout-check
-          jq -e '.passed==true and .first_readback.layout=="unified" and .second_readback.layout=="unified"' \
+          jq -e '.passed==true and .first_readback.layout=="unified" and .second_readback.layout=="unified"
+            and .pending_readback.pending==true and .pending_readback.layout=="classic"
+            and .unfinished_resumed==true and .report_centered==true and .pinned_browser_indicator==true' \
             "$RUNNER_TEMP/frames/layout-summary.json"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -52,6 +54,7 @@ jobs:
             ${{ runner.temp }}/frames/layout-verified-*.png
             ${{ runner.temp }}/frames/live-media.json
             ${{ runner.temp }}/frames/installed-media.json
+            ${{ runner.temp }}/frames/setup-resume-media.json
             ${{ runner.temp }}/frames/restarted-media.json
             ${{ runner.temp }}/frames/reboot-events.json
             ${{ runner.temp }}/frames/shutdown-events.json

@@ -31,7 +31,7 @@ def check_vm(vm, phase):
     require(len(fields) == 3 and re.fullmatch("[0-9]+", fields[0])
             and fields[1:] == [build["source_commit"], build["iso_sha256"]]
             and build["version"] == "27.0.0-rc.1", "incorrect layout candidate")
-    require(phase in ("installed", "restarted") and os.environ.get("CI") == "true"
+    require(phase in ("installed", "setup-resume", "restarted") and os.environ.get("CI") == "true"
             and vm.layout_check and not any((vm.metrics, vm.extended, vm.flags))
             and (phase == "restarted" or vm.size == SIZE) and vm.memory == 2048 and vm.firmware == "bios",
             "unexpected layout VM")
@@ -327,7 +327,56 @@ def skip_login_target(image):
     return center(bounds)
 
 
-def onboarding(vm):
+def pending_setup(g):
+    """Read only committed choices from a stopped synthetic installation."""
+    answer = "/home/.ming-first-run/answer"
+    require(g.is_file(answer) and g.realpath(answer) == answer and g.filesize(answer) == 35
+            and g.pread(answer, 1, 0) == b"P", "first setup was incorrectly marked finished")
+
+    def private_json(filename):
+        path = "/home/mingtester/" + filename
+        require(g.is_file(path) and g.realpath(path) == path and 0 < g.filesize(path) < 1048576,
+                "missing first-setup progress")
+        data = json.loads(g.read_file(path))
+        require(isinstance(data, dict), "invalid first-setup progress")
+        return data
+
+    data = private_json(".config/ming/settings.json")
+    state = private_json(".local/state/ming/oobe-progress.json")
+    oobe = data.get("oobe", {})
+    # The storage page retains its original internal name "account".
+    require(state.get("page") == "account" and state.get("shortcut") is False
+            and oobe.get("completed") is not True and oobe.get("language") == "zh-CN"
+            and bool(oobe.get("timezone")) and oobe.get("care_choice") is False
+            and data.get("dock", {}).get("layout") == "classic", "lost unfinished first-setup choices")
+    return {"pending": True, "page": "storage", "layout": "classic", "prior_answers": True}
+
+
+def resume_setup(vm, login, proof):
+    """Cycle only the isolated guest, without altering the first-run settings or ticket."""
+    require(check_vm(vm, "installed") == proof, "wrong setup installation")
+    stage(vm, "interrupting-storage")
+    vm.call("system_powerdown")
+    require(vm.proc.wait(timeout=125) == 0, "guest did not shut down normally during first setup")
+    vm.stream.close()
+    vm.sock.close()
+    with appliance(vm, True) as (g, _):
+        pending = pending_setup(g)
+    stage(vm, "pending-at-shutdown", pending_readback=pending)
+    vm.boot("setup-resume")
+    require(check_vm(vm, "setup-resume") == proof, "resume used different media")
+    # The same local account has to authenticate again. The in-memory
+    # greeter check refuses unknown/nonempty surfaces and never exports them.
+    login()
+    resumed = wait(vm, "resumed-storage",
+                   lambda im: oobe_page(im, "认识.*存储|文件管理器"), timeout=65)
+    require(report_button(resumed) == tuple(vm.layout_report["report_target"]),
+            "did not resume at the storage page")
+    stage(vm, "interruption-resumed", unfinished_resumed=True)
+    return resumed
+
+
+def onboarding(vm, login):
     proof = check_vm(vm, "installed")
     vm.layout_report = dict(**proof, passed=False, memory_mib=2048, network="none", frames={})
     wait(vm, "welcome", lambda im: oobe_page(im, "欢迎|MingOS|连接网络|选择桌面外观"))
@@ -346,7 +395,8 @@ def onboarding(vm):
         if name == "storage":
             open_report(vm, current)
             vm.key("esc")
-            resumed = wait(vm, "storage-return", lambda im: oobe_page(im, text))
+            wait(vm, "storage-return", lambda im: oobe_page(im, text))
+            resumed = resume_setup(vm, login, proof)
             vm.click(*footer(resumed))
             stage(vm, "optional-report-returned", offline_compatibility=True)
             continue
@@ -621,8 +671,9 @@ def readback(vm):
 
 
 def exercise(vm, secret):
-    proof = check_vm(vm, "installed")
+    proof = check_vm(vm, "setup-resume")
     require(vm.layout_report.get("offline_skip") is True
+            and vm.layout_report.get("unfinished_resumed") is True
             and all(vm.layout_report[key] == value for key, value in proof.items()),
             "missing first-login observations")
     bars = plans(vm)

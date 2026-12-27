@@ -265,3 +265,32 @@ def test_report_requires_centered_card_with_visible_content(probe, size):
         draw.rectangle(box, "#335447")
         draw.rounded_rectangle(box, 22, outline="white", width=3)
         assert not probe.report_centered(im)
+
+
+def test_mid_setup_requires_pending_ticket_choices_and_correct_page(probe):
+    answer = "/home/.ming-first-run/answer"
+    root = "/home/mingtester/"
+    prefs = root+".config/ming/settings.json"
+    progress = root+".local/state/ming/oobe-progress.json"
+    config = {"oobe":{"language":"zh-CN", "timezone":"Asia/Shanghai", "care_choice":False},
+              "dock":{"layout":"classic"}}
+    files = {answer:b"P "+b"x"*32+b"\n", prefs:json.dumps(config).encode(),
+             progress:b'{"page":"account","shortcut":false}'}
+    def read_json(name):
+        assert name != answer
+        return files[name]
+    g = SimpleNamespace(is_file=lambda path:path in files, realpath=lambda path:path,
+                        filesize=lambda path:len(files[path]), read_file=read_json,
+                        pread=lambda path,n,offset:files[path][offset:offset+n])
+    assert probe.pending_setup(g)==dict(pending=True,page="storage",layout="classic",prior_answers=True)
+    for changed in (
+            {answer:b"S"+files[answer][1:]}, {answer:b"D"+files[answer][1:]}, {answer:b"P"},
+            {prefs:json.dumps(dict(config,dock={"layout":"split"})).encode()},
+            {prefs:json.dumps(dict(config,oobe=dict(config["oobe"], completed=True))).encode()},
+            {progress:b'{"page":"account","shortcut":true}'},
+            {progress:b'{"page":"welcome","shortcut":false}'}):
+        saved = files.copy()
+        files.update(changed)
+        with pytest.raises(RuntimeError):
+            probe.pending_setup(g)
+        files.update(saved)

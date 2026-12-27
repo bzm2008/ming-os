@@ -243,7 +243,8 @@ def signin(vm, secret, first):
         vm.wait('welcome',r'欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观',75)
         if getattr(vm, "layout_check", False):
             from layout_probe import onboarding
-            onboarding(vm)
+            from owner_probe import login as private_login
+            onboarding(vm, lambda: private_login(vm, secret))
         else:
             vm.key("esc")
     screen=vm.wait('installed' if first else 'restarted', r'我的存储|应用商店|若蘅浏览器|铭荼',65)
