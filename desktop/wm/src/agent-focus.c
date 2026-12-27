@@ -122,7 +122,13 @@ bool ming_agent_focus_safe(xcb_connection_t *c, xcb_window_t root,
     if (!reply) { return false; }
     xcb_window_t current = reply->focus;
     free(reply);
-    if (current == XCB_INPUT_FOCUS_POINTER_ROOT) { return previous == XCB_NONE; }
+    /* An empty LightDM session may focus the actual root XID instead of
+     * PointerRoot. Only accept either while the WM still has no active
+     * client. None means input was explicitly disabled and must stay so. */
+    if (current == XCB_NONE) { return false; }
+    if (current == root || current == XCB_INPUT_FOCUS_POINTER_ROOT) {
+        return previous == XCB_NONE;
+    }
     for (unsigned depth = 0; depth < 12 && current != root && current != XCB_NONE; ++depth) {
         if (current == previous || current == win) { return true; }
         xcb_query_tree_reply_t *tree = xcb_query_tree_reply(c, xcb_query_tree(c, current), NULL);
