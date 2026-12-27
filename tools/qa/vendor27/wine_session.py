@@ -7,6 +7,7 @@ from pathlib import Path
 import pwd
 import subprocess
 import sys
+import tempfile
 import time
 
 
@@ -15,9 +16,20 @@ TITLE = "^Ming QA 27 Windows Sample$"
 REPORT = {"ok": False, "scope": "synthetic x64 MSI and EXE, Debian 13, Xvfb", "step": "preflight"}
 
 
+def checkpoint(phase):
+    REPORT["step"] = phase
+    print(json.dumps(REPORT, ensure_ascii=False), flush=True)
+
+
 def run(*args, timeout=30, check=True):
-    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                          timeout=timeout, check=check, universal_newlines=True).stdout.strip()
+    # A long-lived Wine server or DBus client must not keep the driver's
+    # stdout reader open. Read the completed command's finite result only.
+    with tempfile.TemporaryFile() as output:
+        subprocess.run(args, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                       timeout=timeout, check=check)
+        if output.tell() > 64 * 1024:
+            raise RuntimeError("oversized_result")
+        return os.pread(output.fileno(), 64 * 1024, 0).decode("utf-8", "replace").strip()
 
 
 def require(condition, reason):
@@ -40,10 +52,13 @@ def visible():
 
 
 def launch(desktop, phase):
-    REPORT["step"] = phase
+    checkpoint(phase)
     require(not visible(), "already_visible")
     start = time.monotonic()
-    run("gio", "launch", str(desktop))
+    # A GUI child may inherit gio's stdout. Never wait for EOF on that pipe
+    # before we have had a chance to observe and close the actual window.
+    subprocess.run(["gio", "launch", str(desktop)], stdin=subprocess.DEVNULL,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=12)
     while not visible() and time.monotonic() - start < 45:
         time.sleep(.25)
     windows = visible()
@@ -64,16 +79,17 @@ def test():
             and Path("/.dockerenv").exists() and set(os.listdir("/sys/class/net")) == {"lo"}, "wrong_environment")
     root = Path.home()
     exe, msi = root / "MingSample.exe", root / "Ming Sample.msi"
+    checkpoint("runtime")
     REPORT["wine"] = manager("runtime").get("version")
     identities = {}
     for kind, path in (("exe", exe), ("msi", msi)):
-        REPORT["step"] = "inspect_" + kind
+        checkpoint("inspect_" + kind)
         probe = manager("inspect", str(path))
         require(probe["kind"] == kind and probe["architecture"] == "win64"
                 and hashlib.sha256(path.read_bytes()).hexdigest() == probe["sha256"], "identity_mismatch")
         REPORT[kind + "_sha256"] = probe["sha256"]
         identities[kind] = probe["identity"]
-    REPORT["step"] = "portable"
+    checkpoint("portable")
     portable = manager("portable", str(exe), "--reviewed", identities["exe"])
     direct = Path(portable["desktop_file"])
     portable_prefix = Path(portable["prefix"])
@@ -82,11 +98,11 @@ def test():
             "portable_copy_or_unexpected_launch")
     launch(direct, "portable_first")
     launch(direct, "portable_reopened")
-    REPORT["step"] = "portable_uninstall"
+    checkpoint("portable_uninstall")
     manager("uninstall", portable["app_id"])
     require(not direct.exists() and not portable_prefix.exists() and exe.is_file(), "portable_remove")
     REPORT["portable_verified"] = True
-    REPORT["step"] = "install"
+    checkpoint("install")
     result = manager("install", str(msi), "--reviewed", identities["msi"], timeout=135)
     target, desktop = Path(result["metadata"]["launch_target"]), Path(result["desktop_file"])
     prefix = Path(result["prefix"])
@@ -99,7 +115,7 @@ def test():
     state.write_text("fixture only")
     launch(desktop, "first")
     launch(desktop, "reopened")
-    REPORT["step"] = "uninstall"
+    checkpoint("uninstall")
     removed = manager("uninstall", result["app_id"], timeout=115)
     saved = Path(removed["recovery"]) / "prefix/drive_c/MingQA-state.txt"
     require(not desktop.exists() and not prefix.exists() and saved.read_text() == "fixture only"
@@ -108,12 +124,13 @@ def test():
 
 
 if __name__ == "__main__":
-    wm = subprocess.Popen(["openbox"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    checkpoint("x11")
+    wm = subprocess.Popen(["openbox"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         test()
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
         REPORT["error"] = str(exc) if type(exc) is RuntimeError else type(exc).__name__
     finally:
         wm.terminate()
-    print(json.dumps(REPORT, ensure_ascii=False))
+    checkpoint(REPORT["step"])
     sys.exit(int(not REPORT["ok"]))
