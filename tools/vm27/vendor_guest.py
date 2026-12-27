@@ -42,11 +42,18 @@ ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "
           "store-retained-focus", "session-locked", "entry-not-empty", "entry-not-sensitive",
           "entry-not-focused", "entry-not-readable", "entry-count",
           "auth-not-observed", "auth-timeout", "install-timeout", "no-carrier", "still-online",
+          "auth-prompt-remained", "auth-focus-lost", "request-not-claimed", "user-log-missing",
+          "ui-not-updated", "authorization_cancelled", "authorization_agent_missing",
           "button-missing", "no-window", "unstable-window", "no-renderer", "still-running",
           "remove-auth-required", "remove-timeout", "readback", "unsafe-state", "unexpected",
           "network_failed", "integrity_failed", "dependency_failed", "authorization_failed",
           "insufficient_space", "provider_unavailable", "identity_mismatch", "candidate_changed",
           "readback_failed", "invalid_package", "dpkg_lock", "refresh_warning", "timeout", "failed")
+
+
+OBSERVATIONS = ("agent-raised", "request-claimed", "ui-resolving", "ui-downloading", "ui-verifying",
+                "ui-installing", "ui-readback", "ui-refreshing", "ui-cancelled", "ui-authorization",
+                "dpkg-installed", "receipt-available", "agent-dismissed", "auth-window-retained")
 
 
 def require(ok, name="unsafe-state"):
@@ -79,7 +86,7 @@ def relay(build, app):
         channel.bind(WIRE)
         channel.settimeout(680)
         sender = None
-        for _ in range(24):
+        for _ in range(48):
             payload, meta, flags, _ = channel.recvmsg(64, socket.CMSG_SPACE(12))
             require(not flags and len(meta) == 1)
             level, kind, data = meta[0]
@@ -89,14 +96,15 @@ def relay(build, app):
             require(Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") == expected)
             sender = pid
             event = payload.decode("ascii")
-            require(event in STEPS + ERRORS)
-            print("MING_VENDOR27:" + event + ";", flush=True)
+            require(event in STEPS + ERRORS + OBSERVATIONS)
+            prefix = "MING_VENDOR_METRIC:" if event in OBSERVATIONS else "MING_VENDOR27:"
+            print(prefix + event + ";", flush=True)
             if event == "done" or event in ERRORS:
                 return
 
 
 def mark(event):
-    require(event in STEPS + ERRORS)
+    require(event in STEPS + ERRORS + OBSERVATIONS)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
         channel.sendto(event.encode("ascii"), WIRE)
 
@@ -284,10 +292,50 @@ class Probe:
         self.stable = None
         self.focus_attempts = 0
         self.next_activation = 0
+        self.seen = set()
+        self.next_sample = 0
         mark("session")
 
     def running(self):
         return check["vendor_processes"](self.app)
+
+    def note(self, event):
+        if event not in self.seen:
+            mark(event)
+            self.seen.add(event)
+
+    def installation_progress(self, age, main):
+        # Once submission begins, do not touch the password field again.
+        # A lost challenge must abort the one input sequence, never retry.
+        pending = bool(list((Path("/run/user") / str(os.getuid()) / "ming-os/store/requests").glob("*.json")))
+        focused = owner["focused_agent"]()
+        if age < 2.9 and pending and not focused:
+            raise RuntimeError("auth-focus-lost")
+        if not pending:
+            self.note("request-claimed")
+        if not focused:
+            self.note("agent-dismissed")
+        if pending and focused and age > 9:
+            self.note("auth-window-retained")
+        if pending and age > 22:
+            raise RuntimeError("auth-prompt-remained" if focused else "request-not-claimed")
+        if age < self.next_sample:
+            return
+        self.next_sample = age + 1
+        text = "\n".join(labels(main))
+        for phrase, stage in (("正在解析可信软件来源", "ui-resolving"), ("正在下载软件包", "ui-downloading"),
+                              ("正在校验软件身份", "ui-verifying"), ("正在执行软件操作", "ui-installing"),
+                              ("正在读回安装状态", "ui-readback"), ("正在刷新桌面入口", "ui-refreshing"),
+                              ("等待管理员授权", "ui-authorization"), ("等待系统授权", "ui-authorization"),
+                              ("授权被取消", "ui-cancelled"), ("已取消授权", "ui-cancelled")):
+            if phrase in text:
+                self.note(stage)
+        if not pending and "dpkg-installed" not in self.seen:
+            try:
+                if check["package_state"](self.pkg)["installed"]:
+                    self.note("dpkg-installed")
+            except RuntimeError:
+                pass
 
     def advance(self, name, failure):
         require(STEPS[STEPS.index(self.stage) + 1] == name)
@@ -364,6 +412,8 @@ class Probe:
             if owner["focused_agent"]() is None:
                 if age > 1 and age >= self.next_activation and self.focus_attempts < 3:
                     self.failure = focus_verified_agent()
+                    if self.failure in ("store-retained-focus", "agent-not-active", "agent-no-keyboard-focus"):
+                        self.note("agent-raised")
                     self.next_activation = age + 3
                     self.focus_attempts += 1
                 else:
@@ -389,9 +439,16 @@ class Probe:
             removing = self.stage == "remove"
             if removing and owner["focused_agent"]():
                 raise RuntimeError("remove-auth-required")
+            if not removing:
+                self.installation_progress(age, main)
             rows = check["journal"](self.app)
             if len(rows) < (2 if removing else 1):
+                if not removing and "dpkg-installed" in self.seen and button(main, "打开"):
+                    raise RuntimeError("user-log-missing")
                 return True
+            if not removing:
+                self.note("receipt-available")
+                self.failure = "ui-not-updated"
             row = rows[-1]
             require(row.get("action") == ("remove" if removing else "install"), "readback")
             state = row.get("state")

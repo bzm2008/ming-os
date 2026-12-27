@@ -132,9 +132,64 @@ def verify_payload(vm, g):
             "account or authorization policy")
 
 
+def dependencies(g, item):
+    # Query the immutable installed dpkg status, including t64 virtual Provides.
+    available = set()
+    for record in g.read_file("/var/lib/dpkg/status").decode("utf-8", "replace").split("\n\n"):
+        fields = dict(line.split(": ", 1) for line in record.splitlines()
+                      if ": " in line and not line.startswith((" ", "\t")))
+        if (fields.get("Status") != "install ok installed"
+                or fields.get("Architecture") not in ("all", "amd64")):
+            continue
+        available.add(fields.get("Package"))
+        available.update(name.strip().split(" ", 1)[0].split(":", 1)[0]
+                         for name in fields.get("Provides", "").split(","))
+    return sorted(set(item["dependencies"]) - available)
+
+
+def network_summary(addresses, content):
+    summary = {name: {} for name in addresses}
+    for line in content[:32768].decode("ascii", "ignore").splitlines():
+        name, _, code = line.partition(" ")
+        if name in summary and code in vendor_forward.MEASURES:
+            summary[name][code] = summary[name].get(code, 0) + 1
+    return summary
+
+
+def observe(vm):
+    stats = vm.work / "vendor-access.stats"
+    vm.report["network_counts"] = network_summary(vm.addresses, stats.read_bytes() if stats.exists() else b"")
+    raw = (vm.work / f"{PHASE}.serial").read_bytes()
+    tokens = re.findall(rb"MING_VENDOR_METRIC:([a-z-]{1,40});", raw)
+    vm.report["observations"] = list(dict.fromkeys(
+        t.decode("ascii") for t in tokens if t.decode("ascii") in guest.OBSERVATIONS))
+
+
+def disk_diagnostics(vm):
+    # Only read the stopped disposable image. No raw log lines or request IDs.
+    with appliance(vm, True) as (g, _):
+        log = "/var/log/ming-store-transactions.jsonl"
+        allowed = {"resolving", "downloading", "verifying", "awaiting_authorization",
+                   "installing", "readback", "refreshing", "refresh_warning", "succeeded"}
+        vm.report["root_install_phases"] = []
+        if g.is_file(log) and g.realpath(log) == log and g.filesize(log) < 1024**2:
+            for line in g.read_file(log).splitlines():
+                row = json.loads(line)
+                if (row.get("provider") == "vendor-official" and row.get("app_id") == vm.vendor_check
+                        and row.get("action") == "install" and row.get("state") in allowed):
+                    vm.report["root_install_phases"].append(row["state"])
+        records = g.read_file("/var/lib/dpkg/status").split(b"\n\n")
+        prefix = b"Package: " + vm.report["package"].encode() + b"\n"
+        vm.report["dpkg_installed_at_stop"] = any(
+            row.startswith(prefix) and b"Status: install ok installed\n" in row for row in records)
+
+
 def prepare(vm):
     with appliance(vm, False) as (g, build):
         verify_payload(vm, g)
+        item, = [item for item in json.loads(g.read_file(str(guest.CATALOG)))["applications"]
+                 if item["app_id"] == vm.vendor_check]
+        vm.report["missing_declared_dependencies"] = dependencies(g, item)
         unit = "/etc/systemd/system/ming-qa-vendor.service"
         link = "/etc/systemd/system/multi-user.target.wants/ming-qa-vendor.service"
         for path in (unit, link, str(guest.ROOT), guest.ENTRY, str(guest.RESULT)):
@@ -211,12 +266,14 @@ def authorize(vm, secret):
     require(vm.report["events"] == list(guest.STEPS[:6]) and not vm.report.get("submitted")
             and re.fullmatch("[abcdefghjkmnpqrstuvwx23456789]{20}", secret), "unauthorized input")
     bound(vm, PHASE)
-    # One ordered input batch, after focused, empty lxpolkit and exact pending
-    # request checks. No clipboard, command line, captured prompt or retry.
-    events = [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": key}}}
-              for key in [*secret, "ret"] for down in (True, False)]
+    # Pace one submission exactly like the verified desktop login. A single
+    # 42-event input batch can overrun the virtual keyboard's input queue.
     vm.report["submitted"] = True
-    vm.call("input-send-event", events=events)
+    serial = vm.work / f"{PHASE}.serial"
+    for key in [*secret, "ret"]:
+        records = re.findall(rb"MING_VENDOR27:([a-z0-9_-]{1,40});", serial.read_bytes())
+        require(records == [s.encode() for s in guest.STEPS[:6]], "challenge no longer valid")
+        vm.key(key)
 
 
 def verified_result(data, app):
@@ -294,6 +351,7 @@ def exercise_vendor(vm, secret):
                 else:
                     vm.report["review_screenshot"] = False
             if name == "authorized":
+                (vm.work / "vendor-access.stats").touch(mode=0o600, exist_ok=False)
                 with vm.permit.open("x") as out:
                     out.write("".join(f"{k} {v}\n" for k, v in vm.addresses.items()))
                 vm.permit.chmod(0o600)
@@ -303,8 +361,23 @@ def exercise_vendor(vm, secret):
                 vm.permit.unlink()
                 vm.call("set_link", name="vendorlink", up=False)
                 vm.report["link_down"] = True
+    except Exception:
+        vm.permit.unlink(missing_ok=True)
+        observe(vm)
+        save(vm, vm.report["stage"])
+        try:
+            vm.call("system_powerdown")
+            if vm.proc.wait(timeout=95) == 0:
+                vm.stream.close()
+                vm.sock.close()
+                disk_diagnostics(vm)
+        except Exception:
+            vm.report["disk_diagnostics_unavailable"] = True
+        save(vm, vm.report["stage"])
+        raise
     finally:
         vm.permit.unlink(missing_ok=True)
+    observe(vm)
     save(vm, "shutdown")
     time.sleep(1)
     vm.call("system_powerdown")

@@ -83,23 +83,41 @@ class VendorSession(unittest.TestCase):
                 forward.offered_name(data[:-1])
 
     def test_no_secret_without_correct_event_order_or_repeated_submission(self):
-        vm = types.SimpleNamespace(report={"events": []}, call=mock.Mock())
+        vm = types.SimpleNamespace(report={"events": []}, work=Path("/fixture"), key=mock.Mock())
         sample = "a"*20
-        with mock.patch.object(host, "bound") as bound:
+        stream = b"".join(b"MING_VENDOR27:" + name.encode() + b";" for name in guest.STEPS[:6])
+        with mock.patch.object(host, "bound") as bound, mock.patch.object(Path, "read_bytes", return_value=stream):
             with self.assertRaises(RuntimeError):
                 host.authorize(vm, sample)
             vm.report["events"] = list(guest.STEPS[:6])
             with self.assertRaises(RuntimeError):
                 host.authorize(vm, "not-the-fixture")
-            vm.call.assert_not_called()
+            vm.key.assert_not_called()
             host.authorize(vm, sample)
             with self.assertRaises(RuntimeError):
                 host.authorize(vm, sample)
             bound.assert_called_once()
-            vm.call.assert_called_once()
-            self.assertEqual("input-send-event", vm.call.call_args.args[0])
+            self.assertEqual([mock.call("a")] * 20 + [mock.call("ret")], vm.key.call_args_list)
             self.assertNotIn(sample, json.dumps(vm.report))
             self.assertNotIn("secret", vm.report)
+
+    def test_focus_loss_aborts_remaining_keys(self):
+        vm = types.SimpleNamespace(report={"events": list(guest.STEPS[:6])}, work=Path("/fixture"), key=mock.Mock())
+        stream = b"".join(b"MING_VENDOR27:" + name.encode() + b";" for name in guest.STEPS[:6])
+        with mock.patch.object(host, "bound"), mock.patch.object(
+                Path, "read_bytes", side_effect=[stream, stream + b"MING_VENDOR27:auth-focus-lost;"]):
+            with self.assertRaises(RuntimeError):
+                host.authorize(vm, "a"*20)
+        vm.key.assert_called_once_with("a")
+
+    def test_network_counts_no_raw_payload_and_t64_provider(self):
+        summary = host.network_summary({"im.qq.com": "1.1.1.1"},
+                                       b"im.qq.com connected\nim.qq.com hello\nim.qq.com sample-secret\nother failed\n")
+        self.assertEqual({"im.qq.com": {"connected": 1, "hello": 1}}, summary)
+        g = mock.Mock()
+        g.read_file.return_value = (b"Package: libgtk-3-0t64\nStatus: install ok installed\nArchitecture: amd64\n"
+                                    b"Provides: libgtk-3-0 (= 3.24.1)\n\nPackage: missing\nStatus: deinstall ok config-files\n")
+        self.assertEqual(["missing"], host.dependencies(g, {"dependencies": ["libgtk-3-0", "missing"]}))
 
     def test_report_rejects_raw_labels_or_incomplete_renderer_checks(self):
         data = {"result": "done", "stage": "removed",

@@ -294,7 +294,7 @@ TRANSACTION_PHASE_LABELS = {
     "paused": "已暂停",
     "pausing": "正在暂停下载",
     "verifying": "正在校验软件身份与完整性",
-    "awaiting_authorization": "等待管理员授权",
+    "awaiting_authorization": "等待系统授权。请在系统授权窗口中确认或取消。",
     "installing": "正在执行软件操作",
     "readback": "正在读回安装状态",
     "refreshing": "正在刷新桌面入口",
@@ -384,8 +384,52 @@ def home_empty_presentation(items, statuses, refreshing=False):
     return "没有找到软件", "请更换关键词或来源。"
 
 
+def authorization_error(returncode):
+    """For an empty helper response only. Never display raw pkexec output."""
+    if returncode == 126:
+        # pkexec(1) reserves 126 for a dismissed challenge. Exit 127 is
+        # ambiguous and must not be reported as a deliberate cancellation.
+        return {"ok": False, "state": "authorization_cancelled", "message": "已取消授权，未开始操作。"}
+    if returncode == 5:
+        # The installed Ming desktop wrapper checks the graphical agent
+        # before exec. A real helper JSON response always takes precedence.
+        return {"ok": False, "state": "authorization_agent_missing",
+                "message": "系统授权窗口未就绪。请完成账户设置，保存工作并重新登录后再试。"}
+    if returncode == 127:
+        return {"ok": False, "state": "authorization_failed",
+                "message": "未取得系统授权。请检查账户权限和系统授权服务后重试。"}
+    return {"ok": False, "state": "authorization_failed",
+            "message": "未收到可确认的操作结果。请先检查软件状态，再决定是否重试。"}
+
+
+def after_vendor_review(dialog, window, schedule, submit, blocked, clock=time.monotonic):
+    """A response signal can precede the WM restoring focus to the parent."""
+    deadline = clock() + 5
+    settled = False
+
+    def check_window():
+        nonlocal settled
+        if clock() >= deadline:
+            blocked()
+            return False
+        # Require two ticks after unmap so the next authorization dialog
+        # does not compete with the previous dialog's delayed focus return.
+        ready = not dialog.get_mapped() and window.get_mapped() and window.is_active()
+        if ready and settled:
+            submit()
+            return False
+        settled = ready
+        return True
+
+    schedule(100, check_window)
+
+
 def operation_presentation(result):
     state = str(result.get("state") or "failed")
+    if state == "authorization_cancelled":
+        return {"tone": "warning", "retry_label": "重新授权",
+                "retry_action": str(result.get("action") or "install"),
+                "message": "已取消授权，未开始操作。"}
     if state in ("toolbox_handoff", "toolbox_handoff_pending"):
         return {
             "tone": "pending", "retry_label": "重新打开工具箱",
@@ -1001,7 +1045,7 @@ class StoreController:
                 continue
             if isinstance(item, dict) and item.get("state") in {
                 "failed", "timeout", "runtime_missing", "authorization_failed",
-                "network_failed", "dependency_failed", "dpkg_lock",
+                "network_failed", "dependency_failed", "dpkg_lock", "authorization_agent_missing",
                 "readback_failed", "refresh_warning", "live_blocked", "integrity_failed",
                 "insufficient_space", "install_failed", "provider_unavailable", "paused",
             }:
@@ -1334,10 +1378,7 @@ class StoreController:
             except (ValueError, TypeError):
                 result = {}
             if not isinstance(result, dict) or "state" not in result:
-                result = {
-                    "ok": False, "state": "authorization_failed",
-                    "message": "授权被取消，或系统没有返回可读结果。",
-                }
+                result = authorization_error(completed.returncode)
             result.update({
                 "request_id": payload["request_id"], "action": action,
                 "provider": source_id, "app_id": app_id,
@@ -1927,7 +1968,8 @@ def completed_installation(item, result):
 
 class StoreJobs:
     """Serialize authorizations. A paused download relinquishes its place."""
-    def __init__(self, controller, dispatch, changed):
+    def __init__(self, controller, dispatch, changed, schedule=None):
+        self.schedule = schedule
         self.controller = controller
         self.dispatch = dispatch
         self.changed = changed
@@ -2000,6 +2042,23 @@ class StoreJobs:
             self.jobs.remove(old)
         self._advance()
 
+    def _authorization_reminder(self, job):
+        # No timeout may terminate pkexec or an APT transaction. Keep this
+        # job pending and deduplicated until its actual terminal response.
+        if self.schedule is None:
+            return
+        attempt = job["pause_requested"]
+
+        def remind():
+            if (not self.closed and self.active is job and not job.get("result")
+                    and job["state"] == "awaiting_authorization" and job["pause_requested"] is attempt):
+                job["label"] = ("等待授权已超时，任务仍在等待。请用 Alt+Tab 切换到系统授权窗口，"
+                                "确认或取消本次操作。请勿重复提交。")
+                self._publish(job)
+            return False
+
+        self.schedule(30, remind)
+
     def _progress(self, job, event):
         if job.get("result"):
             return
@@ -2012,6 +2071,8 @@ class StoreJobs:
             return
         job["state"] = state
         job["label"] = str(event.get("label") or TRANSACTION_PHASE_LABELS.get(state, "处理中"))
+        if state == "awaiting_authorization":
+            self._authorization_reminder(job)
         if state == "downloading":
             done, total = event.get("received"), event.get("total")
             percent = event.get("percent")
@@ -2327,7 +2388,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if current_page["name"] == "downloads":
             show_downloads()
 
-    jobs = StoreJobs(controller, GLib.idle_add, job_changed)
+    jobs = StoreJobs(controller, GLib.idle_add, job_changed, GLib.timeout_add_seconds)
 
     def confirm_or_enqueue(item, action, notify=None):
         if (item.get("source_id") != "vendor-official" or action not in ("install", "update")
@@ -2347,8 +2408,21 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         dialog.set_close_response("cancel")
 
         def response(_dialog, response_id):
-            if response_id == "accept" and not jobs.pending(item):
-                jobs.enqueue(item, action, notify)
+            if response_id != "accept" or jobs.closed or jobs.pending(item):
+                return
+
+            def blocked():
+                if jobs.closed or jobs.pending(item):
+                    return
+                message = "返回商店窗口超时，未请求系统授权。请回到商店后重试。"
+                if notify:
+                    notify({"state": "timeout", "result": {
+                        "ok": False, "state": "timeout", "action": action, "message": message}})
+                else:
+                    add_message("尚未开始操作", message, "warning")
+
+            after_vendor_review(_dialog, window, GLib.timeout_add,
+                                lambda: jobs.enqueue(item, action, notify), blocked)
 
         dialog.connect("response", response)
         dialog.present()

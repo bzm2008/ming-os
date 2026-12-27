@@ -73,6 +73,9 @@ def exact(length):
     return data
 
 
+MEASURES = ("started", "hello", "origin", "connected", "sent", "received", "mib", "bulk", "timeout", "failed")
+
+
 def forward(host, address, permit):
     if host not in HOSTS or os.geteuid() != 0 or not re.fullmatch(r"/tmp/ming27-[a-z0-9_]{8}/vendor-access", permit):
         raise ValueError()
@@ -82,6 +85,13 @@ def forward(host, address, permit):
     if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != 0
             or (host + " " + address) not in os.read(fd, 512).decode().splitlines()):
         raise ValueError()
+    stats = os.open(permit + ".stats", os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
+
+    def observe(label):
+        if label in MEASURES:
+            os.write(stats, (host + " " + label + "\n").encode("ascii"))
+
+    observe("started")
     user = pwd.getpwnam("nobody")
     os.chdir("/")
     os.setgroups([])
@@ -89,15 +99,31 @@ def forward(host, address, permit):
     os.setuid(user.pw_uid)
     os.environ.clear()
     end = time.monotonic() + 370
+    try:
+        transfer(fd, host, address, end, observe)
+    except TimeoutError:
+        observe("timeout")
+        raise
+    except Exception:
+        observe("failed")
+        raise
+
+
+def transfer(fd, host, address, end, observe):
     header = exact(5)
     size = int.from_bytes(header[3:], "big")
     if header[:2] != b"\x16\x03" or not 40 <= size <= 16384:
         return
     hello = exact(size)
+    observe("hello")
     if offered_name(hello) != host or os.fstat(fd).st_nlink != 1:
         return
+    observe("origin")
     with socket.create_connection((address, 443), timeout=12) as stream:
+        observe("connected")
         stream.sendall(header + hello)
+        observe("sent")
+        received = 0
         while time.monotonic() < end and os.fstat(fd).st_nlink == 1:
             for channel in select.select([0, stream], [], [], 1)[0]:
                 if channel == 0:
@@ -109,6 +135,10 @@ def forward(host, address, permit):
                     packet = stream.recv(65536)
                     if not packet:
                         return
+                    for minimum, label in ((1, "received"), (1024**2, "mib"), (150*1024**2, "bulk")):
+                        if received < minimum <= received + len(packet):
+                            observe(label)
+                    received += len(packet)
                     while packet:
                         packet = packet[os.write(1, packet):]
 
