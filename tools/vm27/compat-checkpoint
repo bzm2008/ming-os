@@ -1,2 +1,4 @@
-all
-d04 fullcpu2
+retest
+d04 fullretry1
+amd-piledriver-uefi-2048
+amd-fx-bios-4096

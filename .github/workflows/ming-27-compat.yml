@@ -39,6 +39,14 @@ jobs:
           if [[ "$mode" == short && $(head -n1 tools/vm27/compat-checkpoint) == zen ]]; then
             matrix=$(jq -c '{include:[.include[]|select(.profile=="amd-zen")]}' <<< "$matrix")
           fi
+          if [[ "$GITHUB_EVENT_NAME" == push && "$mode" == full && $(head -n1 tools/vm27/compat-checkpoint) == retest ]]; then
+            # Only named members of the frozen matrix. This remains a partial
+            # run; prior results are never overwritten or marked successful.
+            profiles=$(tail -n+3 tools/vm27/compat-checkpoint | jq -Rc -s 'split("\n")|map(select(length>0))')
+            matrix=$(jq -e -c --argjson profiles "$profiles" '
+              {include:[.include[]|select((.profile+"-"+.firmware+"-"+(.memory|tostring)) as $p | ($profiles|index($p))!=null)]}
+              | select((.include|length)>0 and (.include|length)==($profiles|length))' <<< "$matrix")
+          fi
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   compat:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
@@ -109,6 +117,8 @@ jobs:
             ${{ runner.temp }}/frames/desktop*.png
             ${{ runner.temp }}/frames/live.png
             ${{ runner.temp }}/frames/mode-*.png
+            ${{ runner.temp }}/frames/after-mode.png
+            ${{ runner.temp }}/frames/partition.png
             ${{ runner.temp }}/frames/account.png
             ${{ runner.temp }}/frames/finished.png
             ${{ runner.temp }}/frames/summary.png
