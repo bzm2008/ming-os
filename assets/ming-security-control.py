@@ -201,10 +201,44 @@ def update_probes(runner=run_command, apt_path=APT_AUTO_UPGRADES_PATH):
     }
 
 
+def probe_input_policy(runner, table_loaded):
+    """Only report the policy of the system's own input hook, never the first chain."""
+    query = (["nft", "-j", "list", "chain", "inet", "ming_filter", "input"]
+             if table_loaded else ["nft", "-j", "list", "tables"])
+    rc, output, _error = runner(query)
+    if rc or len(output) > 1048576:
+        return "unknown", "unavailable"
+    try:
+        rows = json.loads(output)["nftables"]
+    except (TypeError, KeyError, ValueError, RecursionError):
+        return "unknown", "unavailable"
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return "unknown", "unavailable"
+    if not table_loaded:
+        # A permission error must never look like a disabled firewall.
+        for row in rows:
+            if set(row) == {"metainfo"}:
+                continue
+            table = row.get("table")
+            if (not isinstance(table, dict) or not table.get("family") or not table.get("name") or
+                    (table["family"], table["name"]) == ("inet", "ming_filter")):
+                return "unknown", "unavailable"
+        return "unknown", "absent"
+    wanted = dict(family="inet", table="ming_filter", name="input", type="filter", hook="input")
+    chains = [row["chain"] for row in rows if "chain" in row]
+    if len(chains) != 1 or not isinstance(chains[0], dict):
+        return "unknown", "unavailable"
+    chain = chains[0]
+    if (any(chain.get(key) != value for key, value in wanted.items()) or
+            chain.get("policy") not in ("drop", "accept")):
+        return "unknown", "unavailable"
+    return chain["policy"], "inspected"
+
+
 def runtime_probes(runner=run_command, apt_path=APT_AUTO_UPGRADES_PATH):
     nft_rc, nft_output, _nft_error = runner(
         ["nft", "list", "table", "inet", "ming_filter"])
-    policy_match = re.search(r"\bpolicy\s+(drop|accept)\s*;", nft_output)
+    policy, input_probe = probe_input_policy(runner, nft_rc == 0)
     ssh_rc, ssh_output, _ssh_error = runner(
         ["dpkg-query", "-W", "-f=${db:Status-Abbrev}", "openssh-server"])
     probes = {
@@ -217,7 +251,8 @@ def runtime_probes(runner=run_command, apt_path=APT_AUTO_UPGRADES_PATH):
         "nftables_active": _probe(
             runner, ["systemctl", "is-active", "nftables.service"], "active"),
         "nft_rules_loaded": nft_rc == 0,
-        "nft_policy": policy_match.group(1) if policy_match else "unknown",
+        "nft_policy": policy,
+        "input_probe": input_probe,
         "effective_profile": (
             "home" if nft_rc == 0 and "udp dport 5353" in nft_output
             else "public" if nft_rc == 0 else "unknown"),
@@ -246,6 +281,7 @@ def build_status(state=None, probes=None):
             "service_active": bool(probes.get("nftables_active")),
             "rules_loaded": bool(probes.get("nft_rules_loaded")),
             "policy": nft_policy,
+            "input_probe": probes.get("input_probe", "unavailable"),
             "effective": firewall_effective,
         },
         "profile": {

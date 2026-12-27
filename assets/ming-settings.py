@@ -3106,13 +3106,18 @@ class MingSettings(Adw.ApplicationWindow):
                 # Never substitute an installer default for effective protection.
                 have_nft = os.access("/usr/sbin/nft", os.X_OK)
                 have_updates = os.access("/usr/bin/unattended-upgrade", os.X_OK)
-                unverified = have_nft and not firewall.get("rules_loaded") and not verify and not confirmed
+                unreadable = firewall.get("input_probe") == "unavailable"
+                unverified = have_nft and (unreadable or (not firewall.get("rules_loaded")
+                                                        and not verify and not confirmed))
                 self.security_verify_button.set_visible(self.security_admin_ready and bool(unverified))
                 self.firewall_switch.set_active(have_nft and bool(firewall.get("effective")))
                 self.firewall_switch.set_subtitle(
-                    "阻止未经请求的外部连接" if firewall.get("rules_loaded") else
+                    "未安装 nftables。" if not have_nft else
+                    "已核实 Ming 入站规则，默认拒绝未匹配的外部连接。" if firewall.get("effective") else
+                    "未能读取 Ming 入站策略，请稍后重新核实。" if unreadable and (verify or confirmed) else
                     "尚未确认防火墙规则，请先授权核实。" if unverified else
-                    "尚未加载 Ming 防火墙规则。" if have_nft else "未安装 nftables。")
+                    "已加载 Ming 规则，但未确认入站保护生效。" if firewall.get("rules_loaded") else
+                    "尚未加载 Ming 防火墙规则。")
                 self.home_profile_switch.set_active(profile.get("effective") == "home")
                 self.ssh_switch.set_active(bool(ssh.get("active")))
                 self.ssh_switch.set_subtitle(

@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import pathlib
 import tempfile
 import unittest
@@ -22,6 +23,50 @@ class SecurityControlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.api = load_asset()
+
+    def test_policy_is_only_read_from_the_expected_input_hook(self):
+        original = dict(family="inet", table="ming_filter", name="input",
+                        type="filter", hook="input", policy="drop")
+        def inspect(items):
+            def runner(command):
+                self.assertEqual(command, ["nft", "-j", "list", "chain", "inet", "ming_filter", "input"])
+                return 0, json.dumps({"nftables": [{"metainfo": {}}] + [{"chain": c} for c in items]}), ""
+            return self.api.probe_input_policy(runner, True)
+        self.assertEqual(inspect([original]), ("drop", "inspected"))
+        self.assertEqual(inspect([dict(original, policy="accept")]), ("accept", "inspected"))
+        for attr, value in (("type", "nat"), ("policy", "maybe"), ("hook", "forward"),
+                            ("table", "other"), ("family", "ip"), ("name", "output")):
+            with self.subTest(attr=attr):
+                self.assertEqual(inspect([dict(original, **{attr: value})]), ("unknown", "unavailable"))
+        for values in ([], [original, original], [None]):
+            self.assertEqual(inspect(values), ("unknown", "unavailable"))
+
+    def test_policy_unavailable_is_distinct_from_absent(self):
+        def probe(rc, output):
+            def runner(cmd):
+                self.assertEqual(cmd, ["nft", "-j", "list", "tables"])
+                return rc, output, "test-only private exception"
+            return self.api.probe_input_policy(runner, False)
+        listing = '{"nftables":[{"table":{"family":"inet","name":"different_table"}}]}'
+        self.assertEqual(probe(0, listing), ("unknown", "absent"))
+        for rc, body in ((1, listing), (0, "invalid"), (0, "{}"), (0, '{"nftables":[null]}'),
+                         (0, listing.replace("different_table", "ming_filter"))):
+            self.assertEqual(probe(rc, body), ("unknown", "unavailable"))
+
+    def test_forward_drop_does_not_confirm_input_protection(self):
+        def runner(cmd):
+            if cmd == ["nft", "list", "table", "inet", "ming_filter"]:
+                return 0, "chain forward { policy drop; } chain input { policy accept; }", ""
+            if cmd[:4] == ["nft", "-j", "list", "chain"]:
+                return 0, json.dumps({"nftables":[{"chain":dict(family="inet", table="ming_filter", name="input",
+                                                                  type="filter", hook="input", policy="accept")}]}), ""
+            if cmd == ["systemctl", "is-active", "nftables.service"]:
+                return 0, "active", ""
+            return 1, "", ""
+        firewall = self.api.build_status(probes=self.api.runtime_probes(runner))["firewall"]
+        self.assertEqual(firewall["policy"], "accept")
+        self.assertTrue(firewall["rules_loaded"])
+        self.assertFalse(firewall["effective"])
 
     def test_firewall_only_manages_ming_owned_table(self):
         rules = self.api.firewall_rules(self.api.DEFAULT_STATE)
