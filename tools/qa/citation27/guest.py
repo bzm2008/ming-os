@@ -25,7 +25,7 @@ import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
 from proof import (EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
-                   digest, document, locate, permitted_title, runtime_title, session_home)
+                   approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
 AUDIT = HOME/'.config/ming/sentinel.db'
@@ -164,6 +164,7 @@ def bounds(pair):
 
 
 def press(pair, node, kind, *, before=None):
+    check(kind not in ('create','write'))
     # Some Gecko controls expose an Action object but return false on
     # do_action(0). Use AT-SPI only to locate and observe a control. Actual
     # activation always goes through the normal X11 pointer / keyboard path.
@@ -617,54 +618,197 @@ def choose(tea):
     mark('chooser_still_open' if chooser[0] in windows('用 Papyrus 保存为新文档') else 'chooser_gone')
 
 
+def focused_frame(pair, expected, pointer=None):
+    # Read the final composited client rectangle, never a full desktop or
+    # a GTK foreign-window backing store which may still be all black.
+    from Xlib import X, display
+    from PIL import Image
+    active(pair)
+    connection = display.Display()
+    try:
+        screen = connection.screen()
+        root = screen.root
+        wid = int(pair[0])
+        win = connection.create_resource_object('window',wid)
+        if win.get_attributes().map_state != X.IsViewable:
+            mark(expected+'_unmapped')
+            return None
+        focus = connection.get_input_focus().focus
+        for _ in range(12):
+            if getattr(focus,'id',0) in (0,1,root.id,wid):
+                break
+            focus = focus.query_tree().parent
+        if getattr(focus,'id',0) != wid:
+            mark(expected+'_focus_wait')
+            return None
+        mark(expected+'_focused')
+        origin = root.translate_coords(win,0,0)
+        geometry = win.get_geometry()
+        left, top = origin.x, origin.y
+        width, height = geometry.width, geometry.height
+        if not (300 <= width <= 960 and 200 <= height <= 800 and 0 <= left <= 1280-width
+                and 0 <= top <= 800-height):
+            mark(expected+'_geometry_retry')
+            return None
+        if pointer is not None:
+            current = root
+            for _ in range(12):
+                if current.id == wid:
+                    break
+                child = current.query_pointer().child
+                if not getattr(child,'id',0):
+                    break
+                current = child
+            loc = win.query_pointer()
+            if current.id != wid or (loc.win_x,loc.win_y) != pointer:
+                mark(expected+'_obscured')
+                return None
+            mark(expected+'_hover')
+        raw = root.get_image(left,top,width,height,X.ZPixmap,0xffffffff)
+        image = Image.frombytes('RGB', (width,height), raw.data, 'raw', 'BGRX')
+        active(pair)
+        if not painted(image):
+            mark(expected+'_black')
+            return None
+        mark(expected+'_frame')
+        return (left,top),image
+    finally:
+        connection.close()
+
+
 def approval(expected):
+    check(expected in ('create','write'))
+    def note(tag):
+        mark(expected+'_'+tag)
+    def identity(wid):
+        pid = pid_of(wid)
+        proc = Path('/proc',str(pid))
+        mark('sentinel_candidate')
+        if (not (proc/'exe').samefile('/usr/bin/python3')
+                or SENTINEL.encode() not in (proc/'cmdline').read_bytes().split(b'\0')):
+            return None
+        mark('sentinel_executable')
+        if (bus.get_unix_user(ROLE) == os.getuid()
+                and int(bus.get_object('org.freedesktop.DBus','/org/freedesktop/DBus')
+                        .GetConnectionUnixProcessID(ROLE,dbus_interface='org.freedesktop.DBus',timeout=4)) == pid):
+            mark('sentinel_bus_owner')
+            return wid,pid
+
     def visible():
-        for wid in windows('^Ming 权限审批$'):
-            pid = pid_of(wid)
-            proc = Path('/proc',str(pid))
-            mark('sentinel_candidate')
-            if SENTINEL.encode() not in (proc/'cmdline').read_bytes().split(b'\0'):
-                continue
-            mark('sentinel_executable')
-            if (bus.get_unix_user(ROLE) == os.getuid()
-                    and int(bus.get_object('org.freedesktop.DBus','/org/freedesktop/DBus')
-                            .GetConnectionUnixProcessID(ROLE,dbus_interface='org.freedesktop.DBus',timeout=4)) == pid):
-                mark('sentinel_bus_owner')
-                return foreground(wid,pid)
-    pair = wait(visible, 24)
-    mark(expected+'_window')
-    time.sleep(.5)
-    mark(expected+'_identity')
-    snapshot(pair, expected)
+        matches = windows('^Ming 权限审批$')
+        if len(matches) == 1:
+            target = identity(matches[0])
+            if target:
+                return foreground(*target)
+
+    pair = wait(visible,24)
+    note('window')
+    note('identity')
+    time.sleep(.75)
+
+    def current():
+        active(pair)
+        if windows('^Ming 权限审批$') != [pair[0]] or identity(pair[0]) != pair:
+            note('window_replaced')
+            raise RuntimeError('approval window changed')
+        check(not DEST.exists() and not DEST.is_symlink())
+
     def prompt():
-        fields = {name for _,name,_ in items(pair[1])}
+        current()
+        nodes = list(items(pair[1]))
+        fields = {name for _,name,_ in nodes}
         needed = {'生成办公文档','铭荼 · 网页整理','Word (.docx)'} if expected == 'create' else {'file.write',str(DEST)}
         if needed <= fields:
-            mark(expected+'_operation')
+            note('operation')
         if '仅本次' in fields:
-            mark(expected+'_scope')
+            note('scope')
         if '拒绝' in fields:
-            mark(expected+'_deny')
+            note('deny')
         if not needed <= fields or '仅本次' not in fields or '拒绝' not in fields:
             return
+        details = True
         if expected == 'write':
             prefixes = [f for f in fields if re.fullmatch('[0-9a-f]{16}', f)]
             sizes = [int(f) for f in fields if re.fullmatch('[0-9]{4,6}', f)]
             if len(prefixes) == 1:
-                mark('write_prefix')
+                note('prefix')
             if len(sizes) == 1:
-                mark('write_size')
+                note('size')
             if len(prefixes) != 1 or len(sizes) != 1:
                 return
-            return prefixes[0], sizes[0]
-        return True
-    details = wait(prompt, 7)
-    mark(expected+'_verified')
-    allow = wait(lambda: button(pair[1], ('允许',)), 5)
-    mark(expected+'_allow')
-    check(not DEST.exists() and not DEST.is_symlink())
-    press(pair, allow, expected)
-    mark(expected+'_pressed')
+            details = prefixes[0], sizes[0]
+        note('verified')
+        controls = []
+        for label in ('拒绝','允许'):
+            matches = [node for node,name,role in nodes if name == label and role == Atspi.Role.PUSH_BUTTON]
+            if len(matches) != 1:
+                note('buttons_missing')
+                return
+            state = matches[0].get_state_set()
+            if not (state.contains(Atspi.StateType.SENSITIVE) or state.contains(Atspi.StateType.ENABLED)):
+                note('hidden')
+                return
+            controls.append(matches[0])
+        note('allow')
+        return details,controls
+
+    def frame_target(pointer=None):
+        observed = prompt()
+        if not observed:
+            return
+        details,controls = observed
+        frame = focused_frame(pair,expected,pointer)
+        if not frame:
+            return
+        origin,image = frame
+        # The two GTK4 backends can expose either window coordinates or
+        # absolute screen coordinates. Never infer one from a fixed offset.
+        points = set()
+        for system,offset,tag in ((Atspi.CoordType.WINDOW,(0,0),'window_coords'),
+                                  (Atspi.CoordType.SCREEN,origin,'screen_coords')):
+            try:
+                boxes = []
+                for control in controls:
+                    rect = control.get_component_iface().get_extents(system)
+                    boxes.append((rect.x-offset[0],rect.y-offset[1],rect.width,rect.height))
+                point = approval_target(image,*boxes)
+                if point:
+                    points.add(point)
+                    note(tag)
+            except GLib.Error:
+                continue
+        # Preserve only the verified synthetic approval window, with visible
+        # content. A frame alone is never sufficient to authorize an action.
+        if expected not in REPORT or (pointer is not None and len(points) == 1):
+            path = OUT/(expected+'.png')
+            image.save(path)
+            REPORT[expected] = digest(path.read_bytes())
+            phase(REPORT['phase'])
+        if len(points) != 1:
+            note('geometry_retry')
+            return
+        note('buttons_visible')
+        note('labels_drawn')
+        return details,points.pop(),origin
+
+    first = wait(frame_target,14)
+    details,point,_ = first
+    x('mousemove','--window',pair[0],*point)
+    time.sleep(.35)
+    if wait(lambda: frame_target(point),7) != first:
+        note('content_changed')
+        raise RuntimeError('approval changed')
+    current()
+    # No enter, shortcut or programmatic permission fallback. Confirm that
+    # the same owned client and the exact Allow location remain under the mouse.
+    check(frame_target(point) == first)
+    note('stable')
+    active(pair)
+    x('click','1')
+    note('pointer')
+    note('pressed')
+    wait(lambda: pair[0] not in windows('^Ming 权限审批$'),8)
+    note('closed')
     return details
 
 
@@ -746,16 +890,21 @@ def edit(tea):
     mark('writer_save_requested')
     # LibreOffice may ask explicitly whether to keep the source format.
     # Only act in the Writer PID and only on the exact format confirmation.
-    time.sleep(.9)
-    modal = x('getactivewindow')
-    if modal != pair[0] and pid_of(modal) == pair[1]:
-        mark('writer_format_dialog')
-        confirm = button(pair[1], ('使用 Word 2007–365 格式', '使用 Word 2007-365 格式',
-                                   'Use Word 2007–365 Format', 'Use Word 2007-365 Format', '保持当前格式'))
-        if confirm:
-            press((modal, pair[1]), confirm, 'format')
-            mark('writer_format_accepted')
+    time.sleep(.6)
     def changed():
+        modal = x('getactivewindow')
+        if modal != pair[0]:
+            if pid_of(modal) == pair[1] and 'writer_format_accepted' not in REPORT['events']:
+                mark('writer_format_dialog')
+                confirm = button(pair[1], ('使用 Word 2007–365 格式', '使用 Word 2007-365 格式',
+                                           'Use Word 2007–365 Format', 'Use Word 2007-365 Format',
+                                           '使用 Word 2010–365 格式', '使用 Word 2010-365 格式',
+                                           'Use Word 2010–365 Format', 'Use Word 2010-365 Format',
+                                           '保持当前格式'))
+                if confirm:
+                    press((modal, pair[1]), confirm, 'format')
+                    mark('writer_format_accepted')
+            return None
         try:
             raw = work.read_bytes()
             document(raw, edited=True)
@@ -770,6 +919,7 @@ def edit(tea):
     mark('writer_saved')
     wait(lambda: x('getactivewindow') == pair[0], 6)
     mark('writer_stable_window')
+    wait(lambda: painted(snapshot(pair)), 8)
     snapshot(pair, 'writer')
     key(pair,'ctrl+w')
 

@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1]/'vm27')]
 import workspace_probe as lab
 from fixture import SEED
-from proof import PINNED, PICTURES, check, digest, document, validate
+from proof import PINNED, PICTURES, check, digest, document, painted, validate
 
 ORIGINAL_PREPARE = lab.prepare
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
@@ -87,6 +87,7 @@ def inspect(vm):
                 check(im.format == 'PNG' and 300 <= im.width <= 1280 and 180 <= im.height <= 1000)
                 image = Image.new('RGB', im.size)
                 image.paste(im.convert('RGB'))
+                check(painted(image))
                 target = vm.report_path.parent/(key+'.png')
                 image.save(target)
                 outputs[key] = digest(target.read_bytes())

@@ -80,6 +80,10 @@ EVENTS += ('watch_ready','watch_candidate','watch_timeout','watch_error','watch_
            'chooser_still_open','sentinel_create_audited','sentinel_write_audited',
            'writer_save_requested','writer_format_dialog','writer_format_accepted','writer_saved_copy',
            'writer_stable_window','tea_action_rechecked')
+EVENTS += tuple(op+'_'+event for op in ('create','write') for event in (
+    'focused', 'focus_wait', 'unmapped', 'black', 'frame', 'window_coords', 'screen_coords',
+    'buttons_missing', 'buttons_visible', 'labels_drawn', 'hover', 'obscured', 'stable',
+    'geometry_retry', 'identity_retry', 'content_changed', 'window_replaced', 'closed'))
 EVENTS += tuple(f'pin_mismatch_{i:02d}' for i in range(1,len(PINNED)+1))
 CONTROLS = ('extensions', 'toolbar', 'preview', 'transfer', 'save', 'create', 'write', 'editor', 'format')
 ACTIONS = ('hidden', 'offscreen', 'no_geometry', 'scroll', 'focus', 'unstable',
@@ -161,6 +165,35 @@ def locate(control, window, button, showing):
     return (x,y) if showing else 'hidden'
 
 
+def painted(image):
+    gray = image.convert('L')
+    lo, hi = gray.getextrema()
+    return hi-lo >= 48 and sum(gray.histogram()[lo+24:hi+1]) >= 80
+
+
+def approval_target(image, deny, allow):
+    # These are two independently named controls from the focused Sentinel.
+    # Reject wrong transforms, missing glyphs, clipping, overlap or reversal.
+    width, height = image.size
+    dx, dy, dw, dh = deny
+    ax, ay, aw, ah = allow
+    if not (abs(dy+dh//2-ay-ah//2) <= 5 and dx+dw <= ax and ax-dx-dw <= 48):
+        return None
+    for x,y,w,h in (deny, allow):
+        if not (32 <= w <= 160 and 18 <= h <= 72 and 0 <= x and x+w <= width
+                and height*.68 < y+h/2 and y+h <= height):
+            return None
+        # Ignore button edges and any focus ring. Both glyph interiors
+        # must actually be rendered at the measured coordinates.
+        text = image.crop((x+w//6,y+h//5,x+w-w//6,y+h-h//5)).convert('L')
+        lo, hi = text.getextrema()
+        mid = (lo+hi)//2
+        hist = text.histogram()
+        if hi-lo < 45 or min(sum(hist[:mid]),sum(hist[mid:])) < 14:
+            return None
+    return ax+aw//2, ay+ah//2
+
+
 def accessible_text(node, api, mark):
     # Accessible and the Text interface both expose get_text in PyGObject.
     # Dispatch through the interface and use the exact bounded character count.
@@ -230,7 +263,10 @@ def validate(data, sha):
               and all(key in events for key in ('preview_found', 'preview_pressed', 'transfer_found',
                   'review_verified', 'transfer_pressed', 'create_verified', 'write_verified', 'writer_saved'))
               and not any(evt.startswith('pin_mismatch_') for evt in events)
-              and 'create_pointer' in events and 'write_pointer' in events
+              and all(op+'_'+tag in events for op in ('create','write') for tag in
+                      ('identity','focused','frame','scope','deny','allow','verified','buttons_visible',
+                       'labels_drawn','hover','stable','pointer','pressed','closed'))
+              and all(op+'_window_coords' in events or op+'_screen_coords' in events for op in ('create','write'))
               and all(k in events for k in ('installed_pins','empty_profiles','browser_profile',
                   'tea_identity','tea_started','tea_runtime','tea_state','tea_ocr',
                   'sentinel_bus_owner','writer_home','writer_identity','writer_copy'))

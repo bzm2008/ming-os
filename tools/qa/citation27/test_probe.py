@@ -107,6 +107,26 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(proof.locate('write', modal, (440,550,72,34),True), (476,567))
         self.assertEqual(proof.locate('write', modal, (20,200,72,34),True), 'offscreen')
 
+    def test_permission_geometry(self):
+        from PIL import Image, ImageDraw
+        deny = (18,366,64,36)
+        allow = (90,366,64,36)
+        blank = Image.new('RGB',(520,420),'black')
+        self.assertFalse(proof.painted(blank))
+        self.assertIsNone(proof.approval_target(blank,deny,allow))
+        image = Image.new('RGB',(520,420),'white')
+        draw = ImageDraw.Draw(image)
+        for x in (41,113):
+            draw.rectangle((x,378,x+14,388), fill='black')
+        self.assertTrue(proof.painted(image))
+        self.assertEqual(proof.approval_target(image,deny,allow),(122,384))
+        for left,right in ((allow,deny),(deny,deny),(deny,(470,366,64,36)),
+                           (deny,(200,366,64,36)),(deny,(90,338,64,36)),
+                           ((398,546,64,36),(470,546,64,36))):
+            self.assertIsNone(proof.approval_target(image,left,right))
+        draw.rectangle((113,378,127,388),fill='white')
+        self.assertIsNone(proof.approval_target(image,deny,allow))
+
     def test_identity(self):
         exe = b'/usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron'
         command = (exe, b'/usr/lib/ming-tea/app-chat', b'--ming-citation-stdin')
@@ -144,6 +164,9 @@ class ProbeTest(unittest.TestCase):
                  'tea_identity tea_window tea_ocr tea_action_rechecked save_pointer '
                  'sentinel_bus_owner create_verified create_pointer write_verified write_pointer '
                  'editor_pointer writer_home writer_identity writer_copy writer_saved').split()
+        for op in ('create','write'):
+            steps.extend(op+'_'+tag for tag in ('identity','focused','frame','scope','deny','allow',
+                         'buttons_visible','labels_drawn','window_coords','hover','stable','pressed','closed'))
         report = dict(schema=1, passed=True, product='MingQAWorkspace', phase='passed', source_commit=sha,
                       interaction='pointer', events=steps)
         report.update({k:True for k in proof.FLAGS})
@@ -153,7 +176,8 @@ class ProbeTest(unittest.TestCase):
         proof.validate({**report, 'events': missing}, sha)
         with self.assertRaises(RuntimeError):
             proof.validate({**report, 'events':[k for k in missing if k != 'tea_lock']}, sha)
-        for event in ('watch_ready','watch_exact','watch_home','watch_epoch','watch_pidfd',
+        for event in ('create_hover','write_deny','write_stable','create_frame','write_window_coords',
+                      'watch_ready','watch_exact','watch_home','watch_epoch','watch_pidfd',
                       'watch_continuity','tea_argv','tea_lock','tea_action_rechecked'):
             with self.assertRaises(RuntimeError):
                 proof.validate({**report,'events':[k for k in steps if k != event]},sha)
