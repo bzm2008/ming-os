@@ -8,7 +8,7 @@ RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Ret
     gir1.2-poppler-0.18 adwaita-icon-theme openbox imagemagick xdotool x11-utils procps ca-certificates curl unzip passwd && \
     curl --fail --silent --show-error -L --retry 3 'https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl' -o /tmp/pptx.whl && \
     echo '160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba  /tmp/pptx.whl' | sha256sum -c - && \
-    unzip -qq /tmp/pptx.whl -d /usr/share/ming-papyrus/vendor && useradd -u "$QA_UID" -m -s /bin/bash mingwriter
+    mkdir -p /usr/share/ming-papyrus/vendor && unzip -qq /tmp/pptx.whl -d /usr/share/ming-papyrus/vendor && useradd -u "$QA_UID" -m -s /bin/bash mingwriter
 USER mingwriter
 ENV MING_PAPYRUS_DISPOSABLE=1 PYTHONPATH=/apps/papyrus
 CMD ["/bin/bash","/test/run","/evidence/office"]

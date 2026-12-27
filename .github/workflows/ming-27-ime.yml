@@ -16,7 +16,7 @@ jobs:
           apt-get -qq update
           DEBIAN_FRONTEND=noninteractive apt-get -yqq -o Acquire::Retries=3 --no-install-recommends install \
             ca-certificates git python3 python3-gi python3-pil python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1 librsvg2-common \
-            fcitx5 fcitx5-chinese-addons fcitx5-table fcitx5-pinyin fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin \
+            fcitx5 fcitx5-chinese-addons fcitx5-table fcitx5-module-chttrans gir1.2-vte-3.91 fcitx5-pinyin fcitx5-config-qt fcitx5-rime librime-data rime-data-luna-pinyin \
             fcitx5-frontend-gtk4 libime-bin fonts-noto-cjk xauth xvfb xdotool scrot dbus-x11 procps adwaita-icon-theme
           useradd -m -s /bin/bash minginput
           install -d -m700 -o minginput -g minginput /home/minginput/evidence

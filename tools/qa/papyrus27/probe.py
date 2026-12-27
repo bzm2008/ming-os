@@ -245,6 +245,13 @@ def pdf_case():
     assert reader.get_fields()["city"]["/V"] == "Hangzhou"
     assert {"/Text", "/Highlight", "/Widget"} <= {ref.get_object()["/Subtype"] for ref in reader.pages[0]["/Annots"]}
     reader.stream.close()
+    result = files.annotate(copy.file, OUT / "reviewed.pdf", 1, "青岚审阅", files.version(copy.file))
+    after = PdfReader(result)
+    assert after.get_fields()["city"]["/V"] == "Hangzhou"
+    assert after.pages[0]["/Annots"][-1].get_object()["/Contents"] == "青岚审阅"
+    assert any(a.get_object()["/Subtype"] == "/Highlight" for a in after.pages[0]["/Annots"])
+    assert result.read_bytes().startswith(form.read_bytes())
+    after.stream.close()
     engine = Engine("okular")
     try:
         files.launch(LIB, copy.file, start=engine.start)
@@ -265,7 +272,7 @@ def pdf_case():
     assert "MING" in text.read_text().upper()
     assert files.inspect(merged)["pages"] == 3 and sha(form) == digest
     assert "Review page 2" in PdfReader(merged).pages[2].extract_text()
-    REPORT["cases"]["pdf"] = ["Okular window", "read annotation and form fixture", "protected form split",
+    REPORT["cases"]["pdf"] = ["Okular window", "read highlight and form", "write and reopen incremental note", "protected form split",
                               "page extraction", "append and verify page order", "offline OCR English token"]
     checkpoint()
 

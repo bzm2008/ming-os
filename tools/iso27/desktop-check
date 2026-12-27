@@ -47,6 +47,11 @@ done
 cmp assets/ming-ime27/main.py "$root/usr/local/bin/ming-ime"
 cmp assets/ming-ime27/ming_ime.py "$root/usr/local/lib/ming-os/ming_ime.py"
 grep -q '^DefaultIM=pinyin$' "$root/etc/skel/.config/fcitx5/profile"
+grep -q '^Name=wbx$' "$root/etc/skel/.config/fcitx5/profile"
+test -s "$root/usr/share/fcitx5/inputmethod/wbx.conf"
+test -s "$root/usr/share/libime/wbx.main.dict"
+test -s "$root/usr/share/fcitx5/addon/chttrans.conf"
+test -s "$root/usr/lib/python3/dist-packages/Xlib/__init__.py"
 for style in Ming-Candidate Ming-Candidate-Dark; do
     for file in "assets/ming-ime27/$style"/*; do
         cmp "$file" "$root/usr/share/fcitx5/themes/$style/${file##*/}"

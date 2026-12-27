@@ -49,7 +49,9 @@ for _ in {1..80}; do
     sleep .1
 done
 ming-ime --repair --json | tee "$PROOF/repair.json"
-dpkg-query -W -f='${Package}\t${Version}\n' fcitx5 fcitx5-pinyin fcitx5-table libime-bin libime-data >"$PROOF/engines.tsv"
+dpkg-query -W -f='${Package}\t${Version}\n' fcitx5 fcitx5-pinyin fcitx5-table libime-bin libime-data \
+    fcitx5-module-chttrans gir1.2-vte-3.91 >"$PROOF/engines.tsv"
+test -s /usr/share/fcitx5/addon/chttrans.conf
 sha256sum /usr/share/fcitx5/inputmethod/wbx.conf /usr/share/libime/wbx.main.dict >"$PROOF/wubi.sha256"
 ming-ime >"$PROOF/gui.log" 2>&1 &
 prefs=$!
@@ -161,6 +163,7 @@ from pathlib import Path
 s = Settings.current()
 assert s.private()
 assert set(active_engines()) == {"pinyin", "rime", "wbx", "keyboard-us"}
+assert any(a[-1] and a[0] == "chttrans" for a in controller("GetAddons")[0])
 assert not any(a[-1] and a[0] in {"clipboard", "cloudpinyin"} for a in controller("GetAddons")[0])
 assert s.options()["count"] == "5"
 Path(".config/ming").mkdir(parents=True, exist_ok=True)
@@ -225,8 +228,11 @@ sleep .3
 xdotool key ctrl+shift+f
 sleep .3
 xdotool type --delay 60 wangluo
+sleep .25
+scrot "$PROOF/traditional-candidates.png"
 xdotool key space
 sleep .3
+scrot "$PROOF/traditional-committed.png"
 test -f traditional
 xdotool key ctrl+shift+f
 sleep .3
@@ -252,5 +258,60 @@ test -f passed
 ming-ime --status >"$PROOF/status.json"
 python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert s["preferences"]["preedit"]=="Commit preview" and s["offline_defaults"]' "$PROOF/status.json"
 kill "$probe"
-echo 'PASS GTK4 full Pinyin, punctuation, simplified/traditional, Rime, wbx, ASCII a-z, password fallback, live theme reload and local dictionary import' | tee "$PROOF/passed.txt"
+wait "$probe" || [[ $? == 143 ]]
+# The production GTK4/VTE app runs a fixture reader instead of a real shell.
+# Only compare synthetic strings and write pass markers; never execute input.
+cat > "$HOME/fixture-reader" <<'PY'
+#!/usr/bin/python3
+from pathlib import Path
+import sys
+home = Path.home()
+(home / "term-ready").touch()
+for name, expected in (("pinyin", "网络"), ("wbx", "你好"), ("latin", "ming")):
+    if sys.stdin.readline(128).strip() != expected:
+        raise SystemExit(1)
+    (home / ("term-" + name)).touch()
+PY
+chmod 700 "$HOME/fixture-reader"
+test -x "$HOME/fixture-reader"
+SHELL="$HOME/fixture-reader" python3 -B "$IME_SRC/../../desktop/terminal/ming_terminal.py" >"$PROOF/terminal.log" 2>&1 &
+term=$!
+for _ in {1..80}; do
+    test ! -f term-ready || break
+    kill -0 "$term"
+    sleep .1
+done
+test -f term-ready
+termid=$(xdotool search --onlyvisible --name '^Ming 终端$' 2>/dev/null | head -1 || true)
+test -n "$termid"
+xdotool windowmove "$termid" 145 84 windowfocus --sync "$termid"
+sleep .5
+fcitx5-remote -s pinyin
+sleep .3
+test "$(fcitx5-remote -n)" = pinyin
+xdotool type --delay 70 wangluo
+sleep .25
+scrot "$PROOF/terminal-pinyin.png"
+xdotool key space Return
+sleep .4
+test -f term-pinyin
+fcitx5-remote -s wbx
+sleep .3
+test "$(fcitx5-remote -n)" = wbx
+xdotool type --delay 70 wq
+sleep .25
+scrot "$PROOF/terminal-wubi.png"
+xdotool type --delay 70 vb
+xdotool key space Return
+sleep .4
+test -f term-wbx
+fcitx5-remote -c
+sleep .25
+xdotool type --delay 70 ming
+sleep .25
+scrot "$PROOF/terminal-result.png"
+xdotool key Return
+wait "$term"
+test -f term-latin
+echo 'PASS GTK4 full Pinyin, punctuation, simplified/traditional, Rime, wbx, ASCII a-z, password fallback, live theme reload, local dictionary import and Ming Terminal PTY readback' | tee "$PROOF/passed.txt"
 SESSION

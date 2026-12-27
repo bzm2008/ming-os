@@ -5658,7 +5658,7 @@ class MingSettings(Adw.ApplicationWindow):
                 row.set_subtitle(error or "Fcitx5 未运行，请点击修复输入法。")
                 return
             engine = status.get("current_engine") or status.get("profile", {}).get("default")
-            label = {"pinyin": "拼音", "rime": "中州韵", "keyboard-us": "英文"}.get(engine, engine or "未知")
+            label = {"pinyin": "全拼", "wbx": "五笔", "rime": "中州韵", "keyboard-us": "英文"}.get(engine, engine or "未知")
             rime = status.get("rime", {}).get("available")
             suffix = "，中州韵已就绪" if rime else "，中州韵组件未就绪"
             row.set_title("当前输入法：%s" % label)
@@ -5668,7 +5668,7 @@ class MingSettings(Adw.ApplicationWindow):
 
     def set_input_method_engine(self, button, engine):
         button.set_sensitive(False)
-        label = {"pinyin": "拼音", "rime": "中州韵", "keyboard-us": "英文"}.get(engine, engine)
+        label = {"pinyin": "全拼", "wbx": "五笔", "rime": "中州韵", "keyboard-us": "英文"}.get(engine, engine)
 
         def done(rc, output, error):
             button.set_sensitive(True)
@@ -5847,7 +5847,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         input_grp = Adw.PreferencesGroup(
             title="输入法",
-            description="默认使用 Fcitx5。可直接切换拼音和中州韵，切换结果会读回确认。")
+            description="用铭言切换英文、全拼、五笔和中州韵，管理候选窗和离线词库。")
         box.append(input_grp)
         self.input_method_status_row = Adw.ActionRow(
             title="正在读取输入法状态", subtitle="正在检查 Fcitx5 和 Rime...")
@@ -5860,7 +5860,7 @@ class MingSettings(Adw.ApplicationWindow):
         config_button.connect("clicked", self.open_input_method_settings)
         input_grp.add(self.button_row("切换输入法", "拼音适合普通中文输入，Rime 适合自定义词库。", pinyin_button))
         input_grp.add(self.button_row("切换输入法", "需要扩展词库时选择中州韵；组件未就绪会明确提示。", rime_button))
-        input_grp.add(self.button_row("高级输入法设置", "打开 Fcitx5 图形配置工具。", config_button))
+        input_grp.add(self.button_row("高级输入法设置", "在铭言中管理输入方案、候选窗和个人词库。", config_button))
         self.refresh_input_method_status()
 
         if not self.native_shell:
