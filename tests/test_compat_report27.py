@@ -139,3 +139,62 @@ def test_probe_budget_and_remote_display_are_fail_closed(monkeypatch):
     monkeypatch.setenv("DISPLAY", "example.invalid:1")
     for tool in ("xrandr", "glxinfo"):
         assert BACKEND["run_command"]([tool])[0] != 0
+
+
+@pytest.fixture()
+def report_reader(monkeypatch):
+    """Only the wire adapter runs here. The native harness exercises real GTK."""
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, "gi", SimpleNamespace(require_version=lambda *args: None))
+    monkeypatch.setitem(sys.modules, "gi.repository",
+                        SimpleNamespace(Gdk=None, Gio=None, GLib=None, Gtk=None, Pango=None))
+    return runpy.run_path(str(Path(__file__).resolve().parents[1]/"assets/ming_compat_report27.py"))
+
+
+def test_frontend_accepts_only_known_states_and_displays_no_extraneous_fields(report_reader):
+    report = synthetic()[0].report()
+    report["checks"]["cpu"]["untrusted"] = LEAK
+    report["new_diagnostic"] = LEAK
+    sections = report_reader["_rows"](report)
+    assert LEAK not in str(sections)
+    assert sum(len(group) for _, group in sections) == 14
+    report["checks"]["cpu"]["state"] = "success-by-default"
+    with pytest.raises(ValueError):
+        report_reader["_rows"](report)
+
+
+@pytest.mark.parametrize("cause", ["cancel", "deadline"])
+def test_frontend_cancel_or_timeout_terminates_only_its_local_probe_group(report_reader, monkeypatch, cause):
+    import os
+    import threading
+    import time
+
+    stopped = []
+    cancel = threading.Event()
+    clock = iter((0.0, 0.1, 15.0))
+
+    class Child:
+        pid = 87654
+
+        def __init__(self, command, **options):
+            assert command == ["/usr/local/bin/ming-hardware-status", "report", "--json"]
+            assert options["start_new_session"] and options["stderr"] == subprocess.DEVNULL
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def communicate(self, timeout):
+            if cause == "cancel":
+                cancel.set()
+            raise subprocess.TimeoutExpired(["probe"], timeout)
+
+    monkeypatch.setattr(subprocess, "Popen", Child)
+    monkeypatch.setattr(os, "killpg", lambda pid, _signal: stopped.append(pid))
+    monkeypatch.setattr(time, "monotonic", lambda: next(clock))
+    with pytest.raises(TimeoutError):
+        report_reader["_read_report"](cancel)
+    assert stopped == [Child.pid]
