@@ -104,7 +104,7 @@ def record():
             continue
         props=cmd('xprop','-id',xid,'WM_CLASS','_NET_WM_STATE','_NET_FRAME_EXTENTS',
                   '_NET_WM_WINDOW_TYPE','WM_NORMAL_HINTS','WM_TRANSIENT_FOR')
-        known=('firefox','ming-shell','fcitx','blueman','ibus','lxpolkit','networkmanager','ming-')
+        known=('ming-browser','firefox','ming-shell','fcitx','blueman','ibus','lxpolkit','networkmanager','ming-')
         kind=next((k for k in known if k in props.lower()),'unknown')
         win=dict(kind=kind,geometry=geometry(xid),
                  fullscreen='_NET_WM_STATE_FULLSCREEN' in props,focused='_NET_WM_STATE_FOCUSED' in props,
@@ -122,11 +122,11 @@ def record():
     for line in lines:
         match=re.match(r'\s*(0x[0-9a-f]+) .*?\s+(\d+)x(\d+)([+-]\d+)([+-]\d+)',line)
         if match and int(match[2])*int(match[3])>=3500:
-            flag='firefox' if 'firefox' in line.lower() else 'shell' if 'ming-shell' in line.lower() else 'other'
+            flag='firefox' if any(s in line.lower() for s in ('ming-browser','firefox')) else 'shell' if 'ming-shell' in line.lower() else 'other'
             children.append([match[1],flag,*map(int,match.groups()[1:])])
     result['children']=children[:16]
     for xid,win in windows.items():
-        if win['kind']=='firefox' and win['geometry'].get('visible'):
+        if win['kind'] in ('firefox','ming-browser') and win['geometry'].get('visible'):
             try:
                 win['app_pixmap']=preview(xid)
             except Exception:

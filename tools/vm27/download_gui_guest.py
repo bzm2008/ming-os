@@ -75,7 +75,8 @@ def main():
         server.timeout = .5
         # The supplied launcher invokes Firefox ESR. No change to the profile,
         # file associations, download location, policy, or browser preferences.
-        subprocess.Popen(['/usr/local/bin/ming-firefox', 'http://' + server.authority + '/'],
+        subprocess.Popen(['/usr/bin/gio', 'launch', '/usr/share/applications/ming-browser.desktop',
+                          'http://' + server.authority + '/'],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         end = time.monotonic() + 135
         while not server.sent.is_set() and time.monotonic() < end:

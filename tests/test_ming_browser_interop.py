@@ -73,7 +73,7 @@ def test_every_open_goes_through_native_dialog(monkeypatch, answer, expected):
     if expected:
         assert len(observed) == 1
     else:
-        assert observed[1] == ["/usr/bin/firefox-esr", "--new-tab", request["url"]]
+        assert observed[1] == ["/usr/bin/firefox-esr", "--class", "ming-browser", "--new-tab", request["url"]]
 
 
 def test_briefing_lists_exact_scope_and_launches_one_firefox_window_request(monkeypatch):
@@ -92,7 +92,8 @@ def test_briefing_lists_exact_scope_and_launches_one_firefox_window_request(monk
     assert "--no-markup" in dialog and "--default-cancel" in dialog
     assert dialog[-1].endswith(f"1. {urls[0]}\n\n2. {urls[1]}")
     assert observed[0][2]["timeout"] == 90
-    assert observed[1][1] == ["/usr/bin/firefox-esr", "--url", urls[0], "--url", urls[1]]
+    assert observed[1][1] == ["/usr/bin/firefox-esr", "--class", "ming-browser",
+                              "--url", urls[0], "--url", urls[1]]
 
 
 @pytest.mark.parametrize("raw,error", [
@@ -153,7 +154,7 @@ def test_search_uses_default_provider_and_passes_an_approved_query_as_one_arg(mo
     assert "--no-markup" in dialog and "--default-cancel" in dialog
     assert "搜索词会发送给该搜索引擎" in dialog[-1] and dialog[-1].endswith("\n\n" + query)
     assert called[0][2]["timeout"] == 90
-    assert called[1][1] == ["/usr/bin/firefox-esr", "--search", query]
+    assert called[1][1] == ["/usr/bin/firefox-esr", "--class", "ming-browser", "--search", query]
     assert called[1][2].get("shell", False) is False
 
 

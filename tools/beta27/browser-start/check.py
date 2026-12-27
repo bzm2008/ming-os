@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -35,6 +36,15 @@ def wait_for(probe, seconds=12):
     return None
 
 
+def wm_identity(window):
+    # Never log the title or contents of any window. The result we need is
+    # the class bound to the real top-level window, not a launcher flag.
+    observed = subprocess.check_output(
+        ["xprop", "-id", window, "WM_CLASS"], text=True, timeout=4, stderr=subprocess.DEVNULL)
+    values = re.findall(r'"([^"]*)"', observed)
+    return len(values) == 2 and values[1].casefold() == "ming-browser"
+
+
 def window_for(pid):
     # Match the actual Firefox process on our own isolated X display only.
     try:
@@ -52,7 +62,11 @@ def launch(profile, *page):
     (profile / "user.js").write_text(
         'user_pref("marionette.port", 0);\n'
         'user_pref("remote.prefs.recommended", false);\n')
-    with media.process("firefox-esr", "--no-remote", "--new-instance", "--marionette",
+    launcher = Path("/usr/share/applications/ming-firefox.desktop").read_text().splitlines()
+    if ("Exec=/usr/local/bin/ming-firefox --class ming-browser %U" not in launcher
+            or "StartupWMClass=ming-browser" not in launcher):
+        raise media.Failure("unexpected_packaged_launcher")
+    with media.process("firefox-esr", "--class", "ming-browser", "--no-remote", "--new-instance", "--marionette",
                        "--profile", profile, *page) as child:
         marker = profile / "MarionetteActivePort"
 
@@ -104,7 +118,8 @@ def default_start(home, info):
     with launch(profile) as (driver, window):
         items = addons(profile)
         lang = items.get(LANGPACK, {})
-        info.update(language_pack_present=bool(lang), language_pack_active=lang.get("active") is True,
+        info.update(window_identity=wm_identity(window),
+                    language_pack_present=bool(lang), language_pack_active=lang.get("active") is True,
                     language_pack_user_disabled=lang.get("userDisabled") is True,
                     ruoheng_active=items.get(EXTENSION, {}).get("active") is True,
                     initial_tabs=tab_count(driver), start_title=START_PAGE in xdo("getwindowname", window))
@@ -114,7 +129,7 @@ def default_start(home, info):
         info["tabs_before_ctrl_t"] = tab_count(driver)
         info["ctrl_t_title"] = shortcut(window, "ctrl+t", START_PAGE)
         info["tabs_after_ctrl_t"] = tab_count(driver)
-        return (info["language_pack_active"] and info["ruoheng_active"] and info["chinese_ui"]
+        return (info["window_identity"] and info["language_pack_active"] and info["ruoheng_active"] and info["chinese_ui"]
                 and info["initial_tabs"] == 1 and info["start_title"] and info["ctrl_t_title"]
                 and info["tabs_after_ctrl_t"] == info["tabs_before_ctrl_t"] + 1)
 
@@ -123,11 +138,12 @@ def explicit_start(home, info):
     page = home / "probe.html"
     page.write_text(f'<!doctype html><meta charset="utf-8"><title>{LOCAL_PAGE}</title>')
     with launch(home / "explicit", page.as_uri()) as (driver, window):
-        info.update(initial_tabs=tab_count(driver), explicit_title=LOCAL_PAGE in xdo("getwindowname", window),
+        info.update(window_identity=wm_identity(window),
+                    initial_tabs=tab_count(driver), explicit_title=LOCAL_PAGE in xdo("getwindowname", window),
                     explicit_url_preserved=driver.command("GetCurrentURL")["value"] == page.as_uri())
         info["alt_home_title"] = shortcut(window, "alt+Home", START_PAGE)
         info["tabs_after_alt_home"] = tab_count(driver)
-        return (info["initial_tabs"] == 1 and info["explicit_title"] and info["explicit_url_preserved"]
+        return (info["window_identity"] and info["initial_tabs"] == 1 and info["explicit_title"] and info["explicit_url_preserved"]
                 and info["alt_home_title"] and info["tabs_after_alt_home"] == 1)
 
 

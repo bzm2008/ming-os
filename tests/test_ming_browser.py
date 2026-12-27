@@ -204,6 +204,11 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
     assert "Name=os.ming.AI1" in (root / "usr/share/dbus-1/services/os.ming.AI1.service").read_text()
     assert (root / "usr/share/icons/hicolor/scalable/apps/ming-browser.svg").is_file()
     assert os.access(root / "usr/bin/ming-browserctl", os.X_OK)
+    launcher, command = (("ming-browser.desktop", "firefox-esr") if install_mode == "standalone"
+                         else ("ming-firefox.desktop", "/usr/local/bin/ming-firefox"))
+    desktop = (root / "usr/share/applications" / launcher).read_text().splitlines()
+    assert f"Exec={command} --class ming-browser %U" in desktop
+    assert "StartupWMClass=ming-browser" in desktop
     if install_mode != "standalone":
         defaults = policies["Preferences"]
         for key, value in {
@@ -223,7 +228,6 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
         for name in ("index.html", "start.css", "start.js", "mark.svg", "ruoheng-browser.png", "favorites.js"):
             assert (root / "usr/share/ming-os/homepage" / name).read_bytes() == (BROWSER / "extension/start" / name).read_bytes()
         assert policies["ExtensionSettings"]["uBlock0@raymondhill.net"]["installation_mode"] == "force_installed"
-        assert "Exec=/usr/local/bin/ming-firefox %U" in (root / "usr/share/applications/ming-firefox.desktop").read_text()
     if install_mode == "signed-policy":
         assert policies["ExtensionSettings"][extension_id]["installation_mode"] == "normal_installed"
         assert policies["ExtensionSettings"][extension_id]["updates_disabled"] is True
@@ -265,7 +269,6 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
     else:
         assert "Homepage" not in policies
         assert policies["ExtensionSettings"][extension_id] == {"installation_mode": "allowed", "updates_disabled": True}
-        assert "Exec=firefox-esr %U" in (root / "usr/share/applications/ming-browser.desktop").read_text()
 
 
 def test_image_gate_rejects_duplicate_startup_and_disabled_language_pack(tmp_path, browser_source):

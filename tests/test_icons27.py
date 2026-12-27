@@ -56,7 +56,8 @@ def test_store_and_launcher_identity(package, theme):
 def test_browser_icon_swap_preserves_browser_and_assistant_roles():
     browser = ROOT / "apps/ming-browser"
     launcher = (browser / "ming-browser.desktop").read_text().splitlines()
-    assert "Exec=firefox-esr %U" in launcher and "StartupWMClass=Firefox-esr" in launcher
+    assert "Exec=firefox-esr --class ming-browser %U" in launcher
+    assert "StartupWMClass=ming-browser" in launcher
     start = (browser / "extension/start/index.html").read_text()
     assert 'href="mark.svg" type="image/svg+xml"' in start
     assert 'src="mark.svg"' in start and 'src="../icons/ruoheng-assistant.png"' in start

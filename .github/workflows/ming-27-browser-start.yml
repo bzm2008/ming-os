@@ -16,7 +16,7 @@ jobs:
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
             git ca-certificates python3 firefox-esr firefox-esr-l10n-zh-cn dbus dbus-x11 \
-            xvfb xauth xdotool fonts-dejavu-core fonts-noto-cjk util-linux passwd
+            xvfb xauth xdotool x11-utils fonts-dejavu-core fonts-noto-cjk util-linux passwd
           useradd -m qa
       - uses: actions/checkout@v4
         with:

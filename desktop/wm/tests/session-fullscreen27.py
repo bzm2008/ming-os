@@ -138,7 +138,8 @@ def exercise():
         for xid in prop(root, "_NET_CLIENT_LIST"):
             try:
                 w = d.create_resource_object("window", xid)
-                if ("firefox" in " ".join(w.get_wm_class() or ()).lower() and
+                wm_class = w.get_wm_class() or ()
+                if (len(wm_class) == 2 and wm_class[1].casefold() == "ming-browser" and
                         "若蘅" in title(w) and "起始页" in title(w)):
                     return w
             except error.BadWindow:

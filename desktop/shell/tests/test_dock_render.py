@@ -801,6 +801,36 @@ class TestPropertyNotify(DockRenderTest):
 # ⑧ 刷新与重绘：走 build_dock_items / layout_items
 # ---------------------------------------------------------------------------
 class TestRefreshAndRender(DockRenderTest):
+    def test_ruoheng_uses_its_pin_without_claiming_other_firefox_windows(self):
+        from ming_shell import launcher_model
+
+        directory = os.path.join(_PKG_ROOT, "..", "..", "apps", "ming-browser")
+        browser, = self.dock_mod.read_desktop_entries([directory])
+        firefox = self.model.parse_desktop(
+            "[Desktop Entry]\nName=Firefox ESR\nExec=firefox-esr %u\n"
+            "Icon=firefox-esr\nStartupWMClass=firefox-esr\n",
+            app_id="firefox-esr", desktop_file="firefox-esr.desktop")
+        pinned = [("os.ming.app.files", "ming-files.desktop"),
+                  ("os.ming.app.browser", "ming-browser.desktop")]
+        entries = [firefox, browser]
+        windows = [self.model.WindowInfo(7, "Navigator", browser.startup_wm_class.lower())]
+        items = self.model.build_dock_items(pinned, windows, entries, active_xid=7)
+        self.assertEqual([item.key for item in items], [key for key, _ in pinned])
+        self.assertTrue(items[1].active and items[1].running)
+        self.assertEqual(items[1].icon, "ming-browser")
+        self.assertEqual(self.model.decide_click(items[1]).window, 7)
+        self.assertEqual(items[1].exec_argv, ["firefox-esr", "--class", "ming-browser"])
+        self.assertEqual(launcher_model.app_from_entry(browser).exec_argv, items[1].exec_argv)
+
+        windows.extend([self.model.WindowInfo(8, "Navigator", "firefox-esr"),
+                        self.model.WindowInfo(9, "Navigator", "Ming-Browser"),
+                        self.model.WindowInfo(10, "Navigator", "Firefox-plugin")])
+        items = self.model.build_dock_items(pinned, windows, entries, active_xid=8)
+        self.assertEqual([item.xids for item in items], [[], [7, 9], [8], [10]])
+        self.assertEqual(self.model.decide_click(items[1], active_xid=7).window, 9)
+        self.assertTrue(items[2].active)
+        self.assertEqual(items[2].icon, "firefox-esr")
+
     def test_refresh_uses_build_dock_items_with_active_xid(self):
         dock = self.make_dock()
         windows = [self.model.WindowInfo(0x11, "firefox", "Firefox")]
