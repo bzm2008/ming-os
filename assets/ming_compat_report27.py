@@ -135,26 +135,15 @@ def _row(container, row, message, expanded):
     toggle.set_active(key in expanded)
 
 
-def present(parent):
-    """Present at most one native window per caller; no probe until requested."""
-    previous = getattr(parent, "_ming_compat_report", None)
-    if previous is not None:
-        previous.present()
-        return previous
-    width = min(660, max(320, (parent.get_width() or 720) - 32))
-    height = min(640, max(300, (parent.get_height() or 680) - 32))
-    win = Gtk.Window(title="兼容性报告", transient_for=parent, modal=True,
-                     destroy_with_parent=True, default_width=width, default_height=height)
-    win.add_css_class("ming-compat-report")
+def build_content(dismiss):
+    """One report per host. Removing the widget cancels any local probe."""
+    shell = _box(0)
+    shell.add_css_class("ming-compat-report")
     css = Gtk.CssProvider()
     if hasattr(css, "load_from_string"):
         css.load_from_string(CSS.decode("ascii"))
     else:
         css.load_from_data(CSS)
-    display = win.get_display()
-    Gtk.StyleContext.add_provider_for_display(display, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    shell = _box(0)
-    win.set_child(shell)
     scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
     shell.append(scroll)
     content = _box(8)
@@ -227,24 +216,57 @@ def present(parent):
         if not cancel.is_set():
             GLib.idle_add(finish, result)
 
-    def start(_button):
+    def start(button):
         if not refresh.get_sensitive() or cancel.is_set():
             return
+        if button.has_focus():
+            close.grab_focus()
         refresh.set_sensitive(False)
         copy.set_sensitive(False)
         scroll.get_vadjustment().set_value(0)
         message.set_text("正在检查本机…")
         threading.Thread(target=collect, daemon=True, name="ming-compat-report").start()
 
-    def copy_report(_button):
-        win.get_clipboard().set("\n".join(lines))
+    def copy_report(button):
+        button.get_clipboard().set("\n".join(lines))
         message.set_text("已复制脱敏报告")
         scroll.get_vadjustment().set_value(0)
 
-    def release(*_):
-        if not cancel.is_set():
-            cancel.set()
-            Gtk.StyleContext.remove_provider_for_display(display, css)
+    def begin(widget):
+        Gtk.StyleContext.add_provider_for_display(widget.get_display(), css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        start(refresh)
+
+    def release(widget):
+        cancel.set()
+        # The refresh callback holds the result rows. Break its signal
+        # reference when the host removes this one-use report.
+        refresh.disconnect(refresh_handler)
+        Gtk.StyleContext.remove_provider_for_display(widget.get_display(), css)
+
+    shell.connect("realize", begin)
+    shell.connect("unrealize", release)
+    close.connect("clicked", lambda _: dismiss())
+    copy.connect("clicked", copy_report)
+    refresh_handler = refresh.connect("clicked", start)
+    return shell, close
+
+
+def present(parent):
+    """Present at most one native window per caller; no probe until requested."""
+    previous = getattr(parent, "_ming_compat_report", None)
+    if previous is not None:
+        previous.present()
+        return previous
+    width = min(660, max(320, (parent.get_width() or 720) - 32))
+    height = min(640, max(300, (parent.get_height() or 680) - 32))
+    win = Gtk.Window(title="兼容性报告", transient_for=parent, modal=True,
+                     destroy_with_parent=True, default_width=width, default_height=height)
+    shell, _ = build_content(win.close)
+    win.set_child(shell)
+
+    def release(window):
+        if getattr(parent, "_ming_compat_report", None) is window:
             parent._ming_compat_report = None
         return False
 
@@ -259,10 +281,6 @@ def present(parent):
     win.add_controller(keys)
     win.connect("close-request", release)
     win.connect("unrealize", release)
-    close.connect("clicked", lambda _: win.close())
-    copy.connect("clicked", copy_report)
-    refresh.connect("clicked", start)
     parent._ming_compat_report = win
     win.present()
-    start(refresh)
     return win

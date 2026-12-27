@@ -370,7 +370,10 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             keys = Gtk.EventControllerKey()
             keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             keys.connect("key-pressed", self._key_pressed)
+            keys.connect("key-released", self._key_released)
             self.add_controller(keys)
+            self._report = None
+            self._report_escape = False
             self.shortcut = False
             self.save_failed = False
             self.step = None
@@ -399,6 +402,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             card.set_size_request(width, height)
             card.add_css_class("card")
             stage.add_overlay(card)
+            self._card = card
 
             landscape = column()
             landscape.add_css_class("landscape")
@@ -470,12 +474,26 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             right.append(links)
 
         def _on_close_request(self, _window):
+            if self._report is not None:
+                self._dismiss_report()
+                return True
             if model.is_completed(state["settings"]):
                 return False
             self._flash_hint("可按 Esc 稍后设置，或继续完成引导。")
             return True
 
         def _key_pressed(self, _controller, key, _code, modifiers):
+            # This controller runs before the focused widget. A held Escape
+            # must not repeat through the report into "skip first setup".
+            if key == Gdk.KEY_Escape and self._report_escape:
+                return True
+            if self._report is not None:
+                if key == Gdk.KEY_Escape:
+                    self._report_escape = True
+                    self._dismiss_report()
+                    return True
+                return bool(modifiers & Gdk.ModifierType.ALT_MASK and
+                            key in (Gdk.KEY_Left, Gdk.KEY_s, Gdk.KEY_S))
             if (modifiers & Gdk.ModifierType.ALT_MASK and key == Gdk.KEY_Left
                     and self.step in model.STEPS):
                 self._on_back(None)
@@ -485,6 +503,10 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 self._skip()
                 return True
             return False
+
+        def _key_released(self, _controller, key, *_):
+            if key == Gdk.KEY_Escape:
+                self._report_escape = False
 
         def _flash_hint(self, message):
             self._hint.set_text(message)
@@ -696,12 +718,48 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                     self._content.append(label(title, "preview-title"))
                     self._content.append(label(note, "oobe-body"))
 
-        def _compatibility(self, *_):
+        def _compatibility(self, opener):
+            if self._report is not None:
+                return
             try:
                 import ming_compat_report27
-                ming_compat_report27.present(self)
-            except (ImportError, OSError, ValueError, RuntimeError):
+                content, close = ming_compat_report27.build_content(self._dismiss_report)
+            except (ImportError, AttributeError, OSError, ValueError, RuntimeError):
                 self._flash_hint("暂时无法显示报告。可继续设置，稍后从“硬件与诊断”打开。")
+                return
+
+            # A fullscreen X11 parent has no reliable transient placement.
+            # Let GTK center the report inside the existing stage instead.
+            shade = column()
+            shade.add_css_class("report-shade")
+            panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                            accessible_role=Gtk.AccessibleRole.DIALOG,
+                            valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER, vexpand=True)
+            panel.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.MODAL],
+                                  ["兼容性报告", True])
+            panel.add_css_class("report-panel")
+            panel.set_overflow(Gtk.Overflow.HIDDEN)
+            panel.set_size_request(min(660, self.get_width() - 32),
+                                   min(640, self.get_height() - 32))
+            panel.append(label("兼容性报告", "report-title"))
+            close.add_css_class("primary")
+            panel.append(content)
+            shade.append(panel)
+            self._report = shade, opener
+            self.set_default_widget(None)
+            self._card.set_sensitive(False)
+            self.get_child().add_overlay(shade)
+            close.grab_focus()
+
+        def _dismiss_report(self):
+            if self._report is None:
+                return
+            shade, opener = self._report
+            self._report = None
+            self.get_child().remove_overlay(shade)
+            self._card.set_sensitive(True)
+            self.set_default_widget(self._next_button)
+            opener.grab_focus()
 
         def _render_done(self):
             self._content.append(label("准备就绪", "title"))

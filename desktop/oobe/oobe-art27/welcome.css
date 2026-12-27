@@ -3,6 +3,19 @@ window.welcome27 {
     font-family: "Noto Sans CJK SC", sans-serif; font-size: 15px;
 }
 .welcome27 .veil { background: rgba(5,50,46,.17); }
+.welcome27 .report-shade { background: rgba(5,32,30,.62); }
+.welcome27 .report-panel {
+    background: #fff; color: #1c3533; border-radius: 22px;
+    font-size: 11.25pt;
+}
+.welcome27 .report-title {
+    font-size: 1.24em; font-weight: 650; margin: 16px 20px 0;
+}
+.welcome27 .report-panel .report-list button { color: #1c3533; }
+.welcome27 .report-panel .report-status { color: #526d66; }
+.welcome27 .report-panel .report-limited { color: #9e4223; }
+.welcome27 .report-panel button:disabled { color: #617871; }
+.welcome27 .report-panel .report-actions { padding: 12px 16px; }
 .welcome27 .card {
     background: #fff; border-radius: 28px;
     box-shadow: 0 25px 70px rgba(3,47,48,.27);
