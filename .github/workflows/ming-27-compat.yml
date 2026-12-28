@@ -140,6 +140,9 @@ jobs:
             ${{ runner.temp }}/frames/*.serial
             ${{ runner.temp }}/frames/passed.txt
             ${{ runner.temp }}/frames/compat*.png
+            ${{ runner.temp }}/frames/shutdown-start.png
+            ${{ runner.temp }}/frames/shutdown-panel.png
+            ${{ runner.temp }}/frames/shutdown-confirmation.png
             ${{ runner.temp }}/frames/input*.png
             ${{ runner.temp }}/frames/desktop*.png
             ${{ runner.temp }}/frames/live.png

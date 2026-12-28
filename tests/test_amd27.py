@@ -319,6 +319,50 @@ class AmdChecks(unittest.TestCase):
             self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
             self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
 
+    def test_continuous_video_clock_cannot_be_replaced_by_fixed_seek(self):
+        measured=guest.warmup_observation(('75','12000','5000','130','1'))
+        self.assertEqual(measured['callbacks'],75)
+        self.assertEqual(measured['media_clock_advance_ms'],5000)
+        for values in (('69','12000','5000','130','1'),('75','12000','0','130','1'),
+                       ('75','12000','5000','5','1')):
+            with self.assertRaises(ValueError): guest.warmup_observation(values)
+
+    def test_fixed_video_host_capture_advances_exactly_once_per_marker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            vm=Mock()
+            vm.out=Path(directory)
+            def capture(name):
+                path=vm.out/(name+'.png')
+                path.write_bytes(name.encode())
+                return path
+            vm.capture.side_effect=capture
+            markers=[b'MING_CPU_VIDEO_PLAYING']+[f'MING_CPU_VIDEO_SAMPLE_{i}'.encode() for i in range(3)]
+            with patch.object(probe,'observe_marker',side_effect=markers):
+                passed,_=probe.capture_fixed_video_samples(vm,1)
+            self.assertTrue(passed)
+            self.assertEqual([args.args[0] for args in vm.capture.call_args_list],
+                             ['compat-playing','compat-video','compat-motion-a','compat-motion-b'])
+            self.assertEqual([args.args for args in vm.key.call_args_list],[('n',)]*4)
+            receipt=json.loads((vm.out/'compat-video-observation.json').read_text())
+            self.assertEqual([sample['requested_ms'] for sample in receipt['samples']],[320,1520,2680])
+            self.assertEqual(receipt['continuous']['marker'],'MING_CPU_VIDEO_PLAYING')
+            vm.capture.reset_mock(side_effect=False)
+            vm.key.reset_mock()
+            with patch.object(probe,'observe_marker',side_effect=[markers[0],markers[1],b'MING_CPU_OBSERVED']):
+                passed,_=probe.capture_fixed_video_samples(vm,1)
+            self.assertFalse(passed)
+            self.assertEqual(vm.key.call_count,2)
+
+    def test_canvas_bands_reject_recorder_preview_occlusion(self):
+        from PIL import Image, ImageDraw
+        picture=Image.new('RGB',(1280,800))
+        draw=ImageDraw.Draw(picture)
+        for index,color in enumerate(playback_proof.CANVAS_COLORS):
+            draw.rectangle((index*1280//6,0,(index+1)*1280//6-1,799),fill=color)
+        self.assertTrue(playback_proof.canvas_bands(picture)['passed'])
+        draw.rectangle((170,55,1110,670),fill='white')
+        self.assertFalse(playback_proof.canvas_bands(picture)['passed'])
+
     def test_decoded_frames_must_be_colorful_and_change_on_screen(self):
         from PIL import Image, ImageDraw
         frames=[]

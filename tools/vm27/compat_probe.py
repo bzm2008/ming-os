@@ -59,6 +59,10 @@ AMD_MODELS = {
 QABIN='/usr/lib/ming-os/compat-check.py'
 RESULT='/home/mingtester/.cache/compat-seen.json'
 READY='/home/mingtester/.cache/compat-video-ready'
+VIDEO_PLAYING_MARKER='/home/mingtester/.cache/compat-video-playing'
+VIDEO_SAMPLE_MARKERS=tuple(f'/home/mingtester/.cache/compat-video-sample-{i}' for i in range(3))
+VIDEO_SAMPLE_MS=(320,1520,2680)
+VIDEO_SAMPLE_SCENES=('compat-video','compat-motion-a','compat-motion-b')
 RECORD_READY='/home/mingtester/.cache/compat-recorder-ready'
 EXPORT_READY='/home/mingtester/.cache/compat-recorder-exported'
 RECORD_SCRIPT='/usr/lib/ming-os/compat-recorder-check.py'
@@ -230,6 +234,11 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu 
                     and not g.exists(EXPORT_READY) and not g.is_symlink(EXPORT_READY), 'wrong recorder fixture scope')
             deploy(RECORD_SCRIPT,Path(__file__).with_name('compat_recorder_guest.py').read_text())
             tcg_arg += ' --record'
+            require(not g.exists(VIDEO_PLAYING_MARKER) and not g.is_symlink(VIDEO_PLAYING_MARKER),'previous playing marker')
+            signal(UNIT+'-video-playing',VIDEO_PLAYING_MARKER,'MING_CPU_VIDEO_PLAYING')
+            for index,path in enumerate(VIDEO_SAMPLE_MARKERS):
+                require(not g.exists(path) and not g.is_symlink(path),'previous video sample marker')
+                signal(UNIT+f'-video-sample-{index}',path,f'MING_CPU_VIDEO_SAMPLE_{index}')
             signal(UNIT+'-recording', RECORD_READY, 'MING_CPU_RECORDER_READY')
             signal(UNIT+'-export', EXPORT_READY, 'MING_CPU_EXPORT_READY')
         deploy('/etc/xdg/autostart/ming-compat-check.desktop',f'''[Desktop Entry]
@@ -243,16 +252,74 @@ Exec=/usr/bin/python3 -IB {QABIN}{tcg_arg}
             signal(UNIT+'-video', READY, 'MING_CPU_VIDEO_READY')
 
 
-def observe_marker(vm, markers, deadline):
+def move_guest_pointer(vm,x,y):
+    width,height=vm.size
+    require((width,height) in ((1280,800),(1024,768)) and 0<x<width and 0<y<height,
+            'unexpected disposable pointer coordinates')
+    vm.call('input-send-event',events=[dict(type='abs',data=dict(axis=axis,value=round(32767*pos/limit)))
+            for axis,pos,limit in (('x',x,width-1),('y',y,height-1))])
+
+
+def observe_marker(vm, markers, deadline, active_recording=False):
     serial=vm.work/'compat-hardware.serial'
+    next_activity=time.monotonic()+20
+    movement=0
     while time.monotonic()<deadline:
         vm.alive()
         data=serial.read_bytes()
         for marker in markers:
             if marker in data:
                 return marker
+        if active_recording and time.monotonic()>=next_activity:
+            # Simulate the test operator's activity during a long synthetic
+            # recording/export only. Leave the actual idle-lock policy intact.
+            move_guest_pointer(vm,20+20*(movement%2),20)
+            movement+=1
+            next_activity=time.monotonic()+20
         time.sleep(.2)
     return None
+
+
+def capture_fixed_video_samples(vm,first_deadline):
+    """Capture each predeclared, paused browser frame once before advancing it."""
+    import hashlib
+    started=time.monotonic()
+    entries=[]
+    done=b'MING_CPU_OBSERVED'
+    observed=None
+    continuous={}
+    try:
+        expected=b'MING_CPU_VIDEO_PLAYING'
+        observed=observe_marker(vm,(expected,done),first_deadline)
+        if observed!=expected:
+            return False,observed
+        continuous=dict(scene='compat-playing.png',marker=expected.decode(),
+                        marker_elapsed_ms=round(1000*(time.monotonic()-started)))
+        path=vm.capture('compat-playing')
+        continuous['capture_elapsed_ms']=round(1000*(time.monotonic()-started))
+        continuous['sha256']=hashlib.sha256(path.read_bytes()).hexdigest()
+        vm.key('n')
+        continuous['ack_elapsed_ms']=round(1000*(time.monotonic()-started))
+        for index,(scene,requested) in enumerate(zip(VIDEO_SAMPLE_SCENES,VIDEO_SAMPLE_MS)):
+            expected=f'MING_CPU_VIDEO_SAMPLE_{index}'.encode()
+            deadline=time.monotonic()+95
+            observed=observe_marker(vm,(expected,done),deadline)
+            if observed!=expected:
+                return False,observed
+            entry=dict(index=index,requested_ms=requested,scene=scene+'.png',
+                       marker=expected.decode(),marker_elapsed_ms=round(1000*(time.monotonic()-started)))
+            entries.append(entry)
+            path=vm.capture(scene)
+            entry['capture_elapsed_ms']=round(1000*(time.monotonic()-started))
+            entry['sha256']=hashlib.sha256(path.read_bytes()).hexdigest()
+            # The private local page advances only on this explicit key. Do
+            # not retry or wait for a more colorful or more different frame.
+            vm.key('n')
+            entry['ack_elapsed_ms']=round(1000*(time.monotonic()-started))
+        return True,observed
+    finally:
+        (vm.out/'compat-video-observation.json').write_text(json.dumps(dict(
+            method='paused-presented-fixed-times',continuous=continuous,samples=entries),indent=2))
 
 
 def save_shutdown(vm, phase, method, events, elapsed):
@@ -271,6 +338,68 @@ def preserve_gui_shutdown(vm,phase):
     timing=json.loads((vm.out/'shutdown-timing.json').read_bytes())
     require(timing['action']=='shutdown','wrong GUI power receipt')
     save_shutdown(vm,phase,'gui-power-menu',events,timing['seconds'])
+
+
+
+def restored_media_desktop(vm):
+    """Require a real, unoccluded desktop before the normal GUI power flow."""
+    from PIL import Image
+    from paint import change
+    from coordinates import layout
+    import qinglan_pixels as pixels
+    size=vm.size
+    w,h=size
+    with Image.open(vm.out/'desktop-again.png') as image:
+        require(image.size==size,'third login changed resolution before shutdown')
+        baseline=image.convert('RGB')
+    box=(round(w*248/1280),round(h*110/800),round(w*965/1280),round(h*620/800))
+    def interior(image):
+        return image.crop(box).convert('RGB').resize((182,129))
+    target=interior(baseline)
+    move_guest_pointer(vm,w-68,h-119)
+    until=time.monotonic()+70
+    stable=None
+    while time.monotonic()<until:
+        source=vm.work/'frame.ppm'
+        vm.call('screendump',filename=str(source))
+        with Image.open(source) as raw:
+            image=raw.convert('RGB')
+        if image.size!=size:
+            raise RuntimeError('unexpected display change after capture')
+        delta=change(interior(image),target)
+        desktop_ok=delta<2
+        if size==(1280,800):
+            plan=layout(vm)
+            desktop_ok=desktop_ok and pixels.desktop_icons(image) and pixels.dock_icons(
+                image,plan.center(0),plan.center(8),plan.icon)
+        if desktop_ok:
+            if stable is None:
+                stable=time.monotonic()
+            elif time.monotonic()-stable>=1.2:
+                image.save(vm.out/'compat-desktop-restored.png')
+                (vm.out/'compat-desktop-restored.json').write_text(json.dumps(dict(
+                    baseline='desktop-again.png',display=list(size),stable_seconds=round(time.monotonic()-stable,2),
+                    central_delta=round(delta,3),dock_icons_verified=size==(1280,800),passed=True)))
+                return
+        else:
+            stable=None
+        time.sleep(.4)
+    image.save(vm.out/'compat-desktop-restoration-failed.png')
+    raise RuntimeError('desktop did not recover after browser and recorder exit')
+
+
+def gui_shutdown_evidence(vm,phase):
+    """Retain this phase's actual GUI observations, even when shutdown fails."""
+    start=time.time_ns()
+    try:
+        normal_power(vm,'shutdown')
+        preserve_gui_shutdown(vm,phase)
+    finally:
+        for label in ('start','panel','confirmation'):
+            path=vm.out/f'shutdown-{label}.png'
+            if path.is_file() and path.stat().st_mtime_ns>=start:
+                with (vm.out/f'compat-{phase}-shutdown-{label}.png').open('xb') as target:
+                    target.write(path.read_bytes())
 
 
 def exercise(vm,secret):
@@ -294,8 +423,7 @@ def exercise(vm,secret):
     desktop_checks(vm,'compat-')
     from input_gui import pinyin
     pinyin(vm)
-    normal_power(vm,'shutdown')
-    preserve_gui_shutdown(vm,'installed')
+    gui_shutdown_evidence(vm,'installed')
     stage(vm)
     vm.boot('compat-hardware')
     signin(vm,secret,False)
@@ -306,32 +434,35 @@ def exercise(vm,secret):
     deadline=time.monotonic()+(570 if color_probe else (420 if amd else 150))
     ready=b'MING_CPU_VIDEO_READY'
     done=b'MING_CPU_OBSERVED'
-    marker=observe_marker(vm,(ready,done) if amd else (done,),deadline)
-    vm.capture('compat-video')
-    if amd and marker==ready:
-        if color_probe:
-            for label in ('compat-motion-a','compat-motion-b'):
-                time.sleep(.74)
-                vm.capture(label)
-        if recording:
+    if recording:
+        complete,marker=capture_fixed_video_samples(vm,deadline)
+        if complete:
             recorder_ready=b'MING_CPU_RECORDER_READY'
             marker=observe_marker(vm,(recorder_ready,done),time.monotonic()+180)
             if marker==recorder_ready:
                 vm.capture('compat-recorder-screen')
                 export_ready=b'MING_CPU_EXPORT_READY'
-                marker=observe_marker(vm,(export_ready,done),time.monotonic()+540)
+                marker=observe_marker(vm,(export_ready,done),time.monotonic()+540,active_recording=True)
                 if marker==export_ready:
                     vm.capture('compat-recorder-export')
                     marker=observe_marker(vm,(done,),time.monotonic()+35)
-        else:
-            marker=observe_marker(vm,(done,),deadline)
     else:
-        time.sleep(10)
+        marker=observe_marker(vm,(ready,done) if amd else (done,),deadline)
+        vm.capture('compat-video')
+        if amd and marker==ready:
+            if color_probe:
+                for label in ('compat-motion-a','compat-motion-b'):
+                    time.sleep(.74)
+                    vm.capture(label)
+            marker=observe_marker(vm,(done,),deadline)
+        else:
+            time.sleep(10)
     vm.capture('compat-after-video')
     size=vm.size
+    if recording and marker==done:
+        restored_media_desktop(vm)
     if size==(1280,800):
-        normal_power(vm,'shutdown')
-        preserve_gui_shutdown(vm,'compat-hardware')
+        gui_shutdown_evidence(vm,'compat-hardware')
     else:
         # A new video adapter can negotiate a different display. Never send
         # absolute clicks to an unrecognized geometry.

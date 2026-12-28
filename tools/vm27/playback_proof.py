@@ -9,6 +9,9 @@ from PIL import Image, ImageChops
 SOURCE='/usr/lib/ming-os/compat-bars.mp4'
 CONTROL='/home/mingtester/.cache/compat-guest-generated.mp4'
 SCENES=('compat-video','compat-motion-a','compat-motion-b')
+SAMPLE_MS=(320,1520,2680)
+GUEST_SAMPLE_RECEIPT='/home/mingtester/.cache/compat-video-samples.json'
+CANVAS_COLORS=((255,0,0),(0,255,0),(255,255,0),(0,0,255),(255,0,255),(0,255,255))
 
 
 def require(ok):
@@ -113,6 +116,47 @@ def make_reference(vm,g):
     (vm.out/'compat-reference.json').write_text(json.dumps(observation,indent=2))
 
 
+def fixed_sample_protocol(vm,g,row):
+    host=json.loads((vm.out/'compat-video-observation.json').read_bytes())
+    require(g.is_file(GUEST_SAMPLE_RECEIPT) and not g.is_symlink(GUEST_SAMPLE_RECEIPT)
+            and 0<g.filesize(GUEST_SAMPLE_RECEIPT)<2048)
+    guest=json.loads(g.read_file(GUEST_SAMPLE_RECEIPT))
+    require(host.get('method')==guest.get('method')=='paused-presented-fixed-times'
+            and len(host.get('samples',[]))==len(guest.get('samples',[]))==3)
+    continuous,warmup=guest['continuous'],guest['warmup']
+    for measurement in (continuous,warmup):
+        require(set(measurement)=={'callbacks','wall_elapsed_ms','media_clock_advance_ms','presented_frame_delta','loops'}
+                and all(type(value) is int for value in measurement.values())
+                and measurement['callbacks']>=70 and measurement['wall_elapsed_ms']>0
+                and measurement['media_clock_advance_ms']>=(measurement['callbacks']-1)*40-120
+                and measurement['presented_frame_delta']>=measurement['callbacks']-1 and measurement['loops']>=0)
+    require(all(warmup[key]>=continuous[key] for key in continuous) and warmup['callbacks']==row['frames_lower_bound'])
+    playing=host['continuous']
+    require(playing['scene']=='compat-playing.png' and playing['marker']=='MING_CPU_VIDEO_PLAYING'
+            and playing['sha256']==hashlib.sha256((vm.out/'compat-playing.png').read_bytes()).hexdigest())
+    marker,capture,ack=(playing[key] for key in ('marker_elapsed_ms','capture_elapsed_ms','ack_elapsed_ms'))
+    require(all(type(value) is int for value in (marker,capture,ack)) and 0<=marker<=capture<=ack
+            and capture-marker<=30000 and ack-capture<=30000)
+    with Image.open(vm.out/'compat-playing.png') as source:
+        require(source.size in ((1280,800),(1024,768)) and source.format=='PNG')
+        box=(308,267,972,613) if source.size==(1280,800) else (244,236,780,586)
+        continuous_screen=signature(source.convert('RGB').crop(box))
+    require(continuous_screen['colorful'])
+    previous=ack
+    for index,(requested,scene,observed,shown) in enumerate(zip(SAMPLE_MS,SCENES,host['samples'],guest['samples'])):
+        require(observed['index']==shown['index']==index and observed['requested_ms']==shown['requested_ms']==requested
+                and type(shown['media_ms']) is int and abs(shown['media_ms']-requested)<=80
+                and type(shown['playback_callbacks']) is int and shown['playback_callbacks']>=60
+                and shown['playback_callbacks']>=row.get('frames_lower_bound',0)
+                and observed['marker']==f'MING_CPU_VIDEO_SAMPLE_{index}' and observed['scene']==scene+'.png')
+        marker,capture,ack=(observed[key] for key in ('marker_elapsed_ms','capture_elapsed_ms','ack_elapsed_ms'))
+        require(all(type(value) is int for value in (marker,capture,ack)) and previous<=marker<=capture<=ack
+                and capture-marker<=30000 and ack-capture<=30000)
+        previous=ack
+        require(observed['sha256']==hashlib.sha256((vm.out/(scene+'.png')).read_bytes()).hexdigest())
+    return dict(passed=True,host=host,guest=guest,continuous_screen=continuous_screen)
+
+
 def observe(vm,g,row):
     proof=json.loads((vm.out/'compat-reference.json').read_text())
     require(g.checksum('sha256',SOURCE)==proof['sha256'] and proof['passed'])
@@ -127,7 +171,13 @@ def observe(vm,g,row):
             result['guest_control']=dict(passed=False,diagnostic='unreadable offline encoder control')
     if all((vm.out/(n+'.png')).is_file() for n in SCENES):
         result['screen']=screens(vm.out)
-    result['passed']=bool(result['screen'] and result['screen']['passed'] and row.get('independent_clip')
+    fixed=(vm.out/'compat-video-observation.json').is_file()
+    if fixed:
+        try:
+            result['sample_protocol']=fixed_sample_protocol(vm,g,row)
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError) as error:
+            result['sample_protocol']=dict(passed=False,error_type=type(error).__name__)
+    result['passed']=bool((not fixed or result['sample_protocol']['passed']) and result['screen'] and result['screen']['passed'] and row.get('independent_clip')
                           and row.get('reference_color_portable') and row.get('frames_lower_bound',0)>=60)
     (vm.out/'compat-color.json').write_text(json.dumps(result,indent=2))
     return result['passed']
@@ -171,9 +221,20 @@ def recorder_file(vm,g,guest_path,filename,expected,sample_name):
     return dict(proof, stream=info, positions_seconds=samples)
 
 
+def canvas_bands(image):
+    rgb=image.convert('RGB')
+    readings=[]
+    for y in (rgb.height//8,7*rgb.height//8):
+        for index,expected in enumerate(CANVAS_COLORS):
+            x=rgb.width*(2*index+1)//(2*len(CANVAS_COLORS))
+            actual=rgb.getpixel((x,y))
+            readings.append(all(abs(a-b)<=12 for a,b in zip(actual,expected)))
+    return dict(observations=len(readings),matches=sum(readings),passed=all(readings))
+
+
 def observe_recording(vm,g,row):
     """Verify the actual independent outputs of installed app recording and export."""
-    evidence=dict(passed=False)
+    evidence=dict(passed=False,gate='guest-receipt')
     output=vm.out/'compat-recorder.json'
     try:
         path=RECORDER_ROOT+'/report.json'
@@ -188,33 +249,47 @@ def observe_recording(vm,g,row):
                 and report.get('step')=='complete' and report.get('original_preserved') is True
                 and report.get('ui_export_confirmed') is True
                 and report.get('selector_misses')==1 and report.get('encoder_selection') in ('native','portable')
-                and report.get('canvas_changes',0)>=12 and row.get('recorder_exit_code')==0)
+                and report.get('canvas_changes',0)>=12 and row.get('recorder_exit_code')==0
+                and report.get('canvas_method')=='minimized-recorder-verified-root-pixels'
+                and report.get('verified_canvas_changes')==report['canvas_changes']
+                and type(report.get('canvas_start_delay_ms')) is int and 0<=report['canvas_start_delay_ms']<=3500
+                and type(report.get('canvas_dwell_ms')) is int and 24000<=report['canvas_dwell_ms']<=35000)
+        evidence['gate']='installed-source'
         require(set(report['installed_modules'])==set(MODULES))
         for name,digest in report['installed_modules'].items():
             module=PRODUCT+'/'+name
             require(g.is_file(module) and not g.is_symlink(module) and g.checksum('sha256',module)==digest)
+        evidence['gate']='timeline-ranges'
         sources=report['timeline_ranges']
         require(len(sources)==2 and all(len(pair)==2 and all(type(value) is int for value in pair) for pair in sources)
                 and sources[0][0]>=0 and sources[0][1]<sources[1][0]
-                and all(end-start==45 for start,end in sources) and report['timeline_frames']==90)
+                and all(end-start==45 for start,end in sources) and report['timeline_frames']==90
+                and sources[0][0]/30*1000>=report['canvas_start_delay_ms']+500)
+        evidence['gate']='recording-output'
         evidence['recording']=recorder_file(vm,g,RECORDER_ROOT+'/recording.mp4','actual-recording.mp4',report['recording_sha256'],'recording')
+        evidence['gate']='export-output'
         evidence['export']=recorder_file(vm,g,RECORDER_ROOT+'/export.mp4','actual-export.mp4',report['export_sha256'],'export')
         recording,export=evidence['recording'],evidence['export']
-        require(recording['stream']['seconds']>=6 and recording['stream']['audio_tracks']==0
-                and export['stream']['frames']==90 and export['stream']['width']==1280 and export['stream']['height']==720
-                and recording['passed'] and export['passed'] and recording['sha256']!=export['sha256'])
         # Read back an independently observed scanout image of the generated canvas.
+        evidence['gate']='actual-canvas-and-export-screen'
         path=vm.out/'compat-recorder-screen.png'
         with Image.open(path) as image:
             require(list(image.size)==report['display'] and image.format=='PNG')
             screen=image.convert('RGB')
         evidence['screen']=dict(signature(screen),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        evidence['canvas_bands']=canvas_bands(screen)
         export_screen=vm.out/'compat-recorder-export.png'
         with Image.open(export_screen) as image:
             require(list(image.size)==report['display'] and image.format=='PNG')
         evidence['export_screen_sha256']=hashlib.sha256(export_screen.read_bytes()).hexdigest()
-        require(evidence['screen']['colorful'] and evidence['export_screen_sha256']!=evidence['screen']['sha256'])
-        evidence['passed']=True
+        require(evidence['screen']['colorful'] and evidence['canvas_bands']['passed']
+                and evidence['export_screen_sha256']!=evidence['screen']['sha256'])
+        evidence['gate']='decoded-motion-and-format'
+        require(recording['stream']['seconds']>=6 and recording['stream']['audio_tracks']==0
+                and float(recording['positions_seconds'][0])*1000>=report['canvas_start_delay_ms']+500
+                and export['stream']['frames']==90 and export['stream']['width']==1280 and export['stream']['height']==720
+                and recording['passed'] and export['passed'] and recording['sha256']!=export['sha256'])
+        evidence.update(passed=True,gate='complete')
     except (OSError,KeyError,TypeError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
         evidence['error_type']=type(error).__name__
     output.write_text(json.dumps(evidence,indent=2))

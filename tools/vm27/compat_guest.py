@@ -12,6 +12,10 @@ import time
 HOME=Path('/home/mingtester')
 OUT=HOME/'.cache/compat-seen.json'
 READY=HOME/'.cache/compat-video-ready'
+PLAYING_MARKER=HOME/'.cache/compat-video-playing'
+SAMPLE_MARKERS=tuple(HOME/f'.cache/compat-video-sample-{i}' for i in range(3))
+SAMPLE_RECEIPT=HOME/'.cache/compat-video-samples.json'
+SAMPLE_MS=(320,1520,2680)
 DMI=Path('/sys/class/dmi/id')
 CPU_FLAGS = ('sse2', 'pni', 'cx16', 'lahf_lm', 'nx', 'ssse3', 'sse4a', 'sse4_1',
              'sse4_2', 'avx', 'avx2', 'fma', 'fma4', 'f16c', 'xop', 'tbm',
@@ -35,13 +39,85 @@ v.requestVideoFrameCallback(tick);
 </script></html>'''
 
 
+# First exercise at least 60 actual playback callbacks. Then seek the paused
+# test clip to three predeclared times. Await the matching presented video
+# frame, settle the compositor, and freeze until the host acknowledges it.
+# No image-dependent frame choice or timing guess is involved.
+SAMPLE_PAGE=PAGE.split('<script>')[0].replace('src="sample.mp4"','src="known.mp4"')+"""<script>
+const v=document.querySelector('video');
+const times=[320,1520,2680];
+let shown=0, last=-1, index=-1, held=false, clockProgress=0, wraps=0;
+let firstStamp=null, firstPresented=0, lastPresented=0, warmup=null;
+function metrics(){return [Math.round(performance.now()-firstStamp),Math.round(clockProgress*1000),
+                           lastPresented-firstPresented,wraps].join('-');}
+function title(suffix){document.title='MING720P-'+shown+'-'+suffix;}
+
+function holdFrame(i){
+  index=i; held=false;
+  v.pause(); title('SEEK-'+i);
+  let sought=false, presented=null, publishing=false;
+  function publish(){
+    if(!sought || presented===null || publishing)return;
+    publishing=true;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      held=true; title('WARM-'+warmup+'-SAMPLE-'+i+'-'+presented+'-READY');
+    }));
+  }
+  function confirm(t,m){
+    const ms=Math.round(m.mediaTime*1000);
+    if(v.videoWidth!==1280 || v.videoHeight!==720 || Math.abs(ms-times[i])>80){
+      v.requestVideoFrameCallback(confirm);return;
+    }
+    presented=ms; publish();
+  }
+  function seekTarget(){
+    v.addEventListener('seeked',()=>{sought=true;publish();},{once:true});
+    v.requestVideoFrameCallback(confirm);
+    v.currentTime=times[i]/1000;
+  }
+  // Guarantee a real seek even if warmup happens to stop exactly at the
+  // first fixed timestamp. This intermediate seek is never sampled.
+  if(Math.abs(v.currentTime-times[i]/1000)<0.002){
+    v.addEventListener('seeked',seekTarget,{once:true});
+    v.currentTime=times[i]/1000+0.24;
+  }else seekTarget();
+}
+function tick(t,m){
+  if(index!==-1)return;
+  if(v.videoWidth===1280 && v.videoHeight===720 && m.mediaTime!==last){
+    if(firstStamp===null){firstStamp=performance.now();firstPresented=m.presentedFrames;}
+    if(last>=0){
+      if(m.mediaTime>last)clockProgress+=m.mediaTime-last;
+      else{wraps++;clockProgress+=v.duration-last+m.mediaTime;}
+    }
+    last=m.mediaTime;lastPresented=m.presentedFrames;shown++;
+    if(shown>=70)title('LIVE-'+metrics()+'-READY');
+    else if(shown%10===0)title('OK');
+  }
+  if(index===-1)v.requestVideoFrameCallback(tick);
+}
+window.addEventListener('keydown',event=>{
+  if(event.key.toLowerCase()!=='n' || event.repeat)return;
+  if(index===-1 && shown>=70){
+    event.preventDefault();warmup=metrics();holdFrame(0);return;
+  }
+  if(!held)return;
+  event.preventDefault(); held=false;
+  if(index+1<times.length)holdFrame(index+1);
+  else title('SAMPLES-DONE');
+});
+v.requestVideoFrameCallback(tick);
+</script></html>"""
+
+
 def private_desktop():
     if sys.argv[1:] not in ([], ['--tcg'], ['--tcg', '--record']):
         return False
     if not (sys.flags.isolated and sys.platform=='linux' and os.getuid()==os.geteuid()==1000
             and Path.home()==HOME and HOME.resolve()==HOME and HOME.stat().st_uid==1000
             and (HOME/'.cache').resolve()==HOME/'.cache'
-            and not OUT.exists() and not READY.exists()):
+            and not OUT.exists() and not READY.exists()
+            and all(not path.exists() and not path.is_symlink() for path in (PLAYING_MARKER,*SAMPLE_MARKERS,SAMPLE_RECEIPT))):
         return False
     build=json.loads(Path('/etc/ming-os-build.json').read_bytes())
     return ((DMI/'product_name').read_text().strip()=='MingQACpu'
@@ -149,6 +225,89 @@ def close_video_window(child, result):
     result['browser_window_closed']=probe.returncode!=0
 
 
+
+def warmup_observation(values):
+    callbacks,wall,progress,presented,wraps=map(int,values)
+    if not (70<=callbacks<=100000 and wall>0 and progress>=(callbacks-1)*40-120
+            and presented>=callbacks-1 and wraps>=0):
+        raise ValueError('insufficient continuous video clock or frame progress')
+    return dict(callbacks=callbacks,wall_elapsed_ms=wall,media_clock_advance_ms=progress,
+                presented_frame_delta=presented,loops=wraps)
+
+
+def close_sampled_video_window(child,result):
+    windows=output('xdotool','search','--all','--onlyvisible','--pid',str(child.pid),
+                   '--name','^MING720P-').splitlines()
+    if len(windows)!=1 or not windows[0].isdigit():
+        raise ValueError('missing owned synthetic sample browser')
+    window=windows[0]
+    window_hex=hex(int(window))
+    if 'WM_DELETE_WINDOW' not in output('xprop','-id',window_hex,'WM_PROTOCOLS'):
+        raise ValueError('missing normal browser close protocol')
+    output('xdotool','windowactivate','--sync',window,timeout=15)
+    observations=[]
+    continuous=None
+    until=time.monotonic()+95
+    while time.monotonic()<until and child.poll() is None:
+        title=output('xdotool','getwindowname',window)
+        match=re.search(r'^MING720P-(\d+)-LIVE-(\d+)-(\d+)-(\d+)-(\d+)-READY(?:\s|$)',title)
+        if match:
+            continuous=warmup_observation(match.groups())
+            if output('xdotool','getactivewindow').strip()!=window:
+                raise ValueError('playback window is not the active owned browser')
+            with PLAYING_MARKER.open('x'):
+                pass
+            break
+        time.sleep(.18)
+    else:
+        raise RuntimeError('missing continuous playback observation')
+    warmup=None
+    for index,requested in enumerate(SAMPLE_MS):
+        until=time.monotonic()+95
+        while time.monotonic()<until and child.poll() is None:
+            title=output('xdotool','getwindowname',window)
+            match=re.search(r'^MING720P-(\d+)-WARM-(\d+)-(\d+)-(\d+)-(\d+)-SAMPLE-(\d+)-(\d+)-READY(?:\s|$)',title)
+            if match:
+                callback_metrics=warmup_observation(match.groups()[:5])
+                current,media_ms=map(int,match.groups()[5:])
+                if warmup is None:
+                    warmup=callback_metrics
+                if warmup!=callback_metrics:
+                    raise ValueError('playback changed during held sample sequence')
+                callbacks=warmup['callbacks']
+                if current==index:
+                    if callbacks<60 or abs(media_ms-requested)>80:
+                        raise ValueError('wrong presented video time')
+                    if output('xdotool','getactivewindow').strip()!=window:
+                        raise ValueError('sample window is not the active owned browser')
+                    observations.append(dict(index=index,requested_ms=requested,media_ms=media_ms,
+                                             playback_callbacks=callbacks))
+                    with SAMPLE_MARKERS[index].open('x'):
+                        pass
+                    break
+            time.sleep(.18)
+        else:
+            raise RuntimeError('timed out awaiting predeclared presented video sample')
+    # The last sample remains paused until the host explicitly acknowledges it.
+    until=time.monotonic()+95
+    while time.monotonic()<until and child.poll() is None:
+        if re.search(r'^MING720P-\d+-SAMPLES-DONE(?:\s|$)',output('xdotool','getwindowname',window)):
+            break
+        time.sleep(.18)
+    else:
+        raise RuntimeError('missing host acknowledgement of final video sample')
+    if any(warmup[key]<continuous[key] for key in continuous):
+        raise ValueError('continuous playback counters regressed')
+    result['frames_lower_bound']=warmup['callbacks']
+    with SAMPLE_RECEIPT.open('x') as stream:
+        json.dump(dict(method='paused-presented-fixed-times',continuous=continuous,warmup=warmup,samples=observations),stream)
+    output('wmctrl','-ic',window_hex)
+    result['browser_exit_code']=child.wait(timeout=35)
+    probe=subprocess.run(['xprop','-id',window_hex,'WM_CLASS'],stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,timeout=10)
+    result['browser_window_closed']=probe.returncode!=0
+
+
 def decode_color(clip,portable):
     args=['ffmpeg','-v','error','-nostdin','-threads','1']
     if portable:
@@ -231,7 +390,7 @@ def sample(result):
             result['reference_color_native']=decode_color(independent,False)
             result['control_color_portable']=decode_color(control,True)
             result['control_color_native']=decode_color(control,False)
-            page.write_text(PAGE.replace('src="sample.mp4"','src="known.mp4"'))
+            page.write_text(SAMPLE_PAGE if recording else PAGE.replace('src="sample.mp4"','src="known.mp4"'))
             result['independent_clip']=True
         profile=Path(tmp,'browser')
         profile.mkdir(mode=0o700)
@@ -244,9 +403,10 @@ def sample(result):
             while time.monotonic()-started<(180 if tcg else 65) and child.poll() is None:
                 # The first window need not exist immediately. Ask X11 only
                 # about our own synthetic title, without listing the desktop.
-                probe=subprocess.run(['xdotool','search','--onlyvisible','--name','MING720P-[0-9]+-OK',
+                pattern='MING720P-[0-9]+-(OK|LIVE|SEEK|WARM)' if recording else 'MING720P-[0-9]+-OK'
+                probe=subprocess.run(['xdotool','search','--onlyvisible','--name',pattern,
                                       'getwindowname','%@'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=6)
-                found=re.search(rb'MING720P-(\d+)-OK',probe.stdout)
+                found=re.search(rb'MING720P-(\d+)-(?:OK|LIVE|SEEK|WARM)' if recording else rb'MING720P-(\d+)-OK',probe.stdout)
                 if found:
                     seen=max(seen,int(found.group(1)))
                 if seen>=60:
@@ -256,7 +416,10 @@ def sample(result):
             result['browser_signal']=min(128,abs(child.poll() or 0))
             result['elapsed_ms']=int(1000*(time.monotonic()-started))
             if tcg and seen>=60 and child.poll() is None:
-                close_video_window(child,result)
+                if recording:
+                    close_sampled_video_window(child,result)
+                else:
+                    close_video_window(child,result)
             if recording:
                 if not (result.get('browser_window_closed') and result.get('browser_exit_code') == 0
                         and result.get('independent_clip') and result.get('cpu_family') == 21):

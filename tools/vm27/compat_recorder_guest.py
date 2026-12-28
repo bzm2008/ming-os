@@ -108,6 +108,9 @@ def exercise(report):
                 require(app.capture.state != 'error', 'recording failed')
             pump()
 
+    def marker_position(index):
+        return 20+(index*137)%(width-180),height//3+(index*67)%(height//3)
+
     def paint(index):
         for col, color in enumerate(COLORS):
             gc.change(foreground=color)
@@ -116,10 +119,30 @@ def exercise(report):
         # A large high-contrast marker moves through the actual X11 screen.
         # Its position changes even on slow instruction-level emulation.
         gc.change(foreground=0x000000 if index % 2 else 0xffffff)
-        x = 20 + (index*137) % (width-180)
-        y = height//3 + (index*67) % (height//3)
+        x,y=marker_position(index)
         canvas.fill_rectangle(gc, x, y, 150, 104)
         display_conn.sync()
+
+    def visible_canvas(index):
+        # Check actual desktop pixels, not the canvas's own X window buffer.
+        # Three fixed rows span the screen and include the region previously
+        # obscured by the recorder window. Check the painted marker as well.
+        root=screen.root
+        mx,my=marker_position(index)
+        marker=0x000000 if index%2 else 0xffffff
+        def pixel(data,offset):
+            return int.from_bytes(data[offset:offset+3],'little')
+        for y in (height//8,height//2,7*height//8):
+            reply=root.get_image(0,y,width,1,X.ZPixmap,0xffffffff)
+            if reply is None or len(reply.data)!=width*4:
+                return False
+            for col,color in enumerate(COLORS):
+                x=width*(2*col+1)//(2*len(COLORS))
+                expected=marker if mx<=x<mx+150 and my<=y<my+104 else color
+                if pixel(reply.data,4*x)!=expected:
+                    return False
+        reply=root.get_image(mx+75,my+52,1,1,X.ZPixmap,0xffffffff)
+        return reply is not None and len(reply.data)==4 and pixel(reply.data,0)==marker
 
     try:
         require(app.register(None) and not app.get_is_remote(), 'unexpected recorder session')
@@ -132,18 +155,26 @@ def exercise(report):
         # bypass a denied portal request.
         app.quality.set_selected(1)
         app.x11_fallback.set_active(True)
+        app.start_button.emit('clicked')
+        wait('recording', lambda: app.record_state() == 'recording' and app.capture.pipeline is not None, 65)
+        capture_started=time.monotonic()
+        source = app.capture.pipeline.get_by_name('ximagesrc0')
+        require(source is not None and app.capture.audio == 'none' and app.capture.profile.key == 'light'
+                and not app.x11_fallback.get_active(), 'unexpected capture source or profile')
+        report.update(quality='light', source='actual guest X11 ximagesrc', one_shot=True, audio='none')
+        # Start the product normally, then minimize its live-preview window
+        # as a user would and expose the test pattern. The previous fixture
+        # mapped behind the GTK window and accidentally recorded its preview.
+        app.window.minimize()
         canvas = screen.root.create_window(0, 0, width, height, 0, X.CopyFromParent,
                    X.InputOutput, X.CopyFromParent, background_pixel=COLORS[0], override_redirect=True)
         canvas.map()
         canvas.configure(stack_mode=X.Above)
         gc = canvas.create_gc(foreground=COLORS[0])
         paint(0)
-        app.start_button.emit('clicked')
-        wait('recording', lambda: app.record_state() == 'recording' and app.capture.pipeline is not None, 65)
-        source = app.capture.pipeline.get_by_name('ximagesrc0')
-        require(source is not None and app.capture.audio == 'none' and app.capture.profile.key == 'light'
-                and not app.x11_fallback.get_active(), 'unexpected capture source or profile')
-        report.update(quality='light', source='actual guest X11 ximagesrc', one_shot=True, audio='none')
+        wait('canvas-visible',lambda: visible_canvas(0),3.5)
+        report['canvas_start_delay_ms']=round(1000*(time.monotonic()-capture_started))
+        require(report['canvas_start_delay_ms']<=3500,'test canvas became visible too late for fixed sample positions')
         with READY.open('x'):
             pass
         report['step'] = 'moving-canvas'
@@ -152,11 +183,15 @@ def exercise(report):
         while time.monotonic() - begin < 24:
             require(app.record_state() == 'recording', 'capture interrupted')
             paint(phases)
+            wait('moving-canvas',lambda: visible_canvas(phases),2)
             phases += 1
             deadline = time.monotonic()+.60
             while time.monotonic() < deadline:
                 pump()
         report['canvas_changes'] = phases
+        report['verified_canvas_changes']=phases
+        report['canvas_method']='minimized-recorder-verified-root-pixels'
+        report['canvas_dwell_ms']=round(1000*(time.monotonic()-begin))
         require(phases >= 12, 'insufficient displayed motion')
         app.stop_button.emit('clicked')
         wait('recording-finalized', lambda: not app.is_busy() and app.last_result is not None
@@ -176,6 +211,8 @@ def exercise(report):
         require(clip.length >= 180, 'recording shorter than six seconds on timeline')
         first, second = clip.length//6, clip.length//2
         duration = 45
+        require(first/30*1000>=report['canvas_start_delay_ms']+500,
+                'fixed first edit range starts before the verified canvas')
         app.edit_result.emit('clicked')
         wait('timeline-ui', lambda: app.timeline_mode.get_active() and app.export_button.get_mapped(), 15)
         app.trim_in.set_value(first)
