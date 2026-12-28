@@ -124,6 +124,19 @@ def configure(vm,name,args):
         args.extend(['-accel','tcg,thread=single'])
     else:
         args[args.index('-machine')+1]='q35,accel='+accelerator
+    # Optional only for the isolated live session. Installed-system video
+    # and the two CPU feature profiles remain exactly the original ones.
+    guest_display=os.environ.get('MING_CPU_LIVE_DISPLAY','std')
+    require(guest_display in ('std','virtio-vga-gl'), 'unexpected guest display request')
+    if guest_display!='std':
+        require(vm.compat_check in ('amd-fx','amd-piledriver') and accelerator=='tcg'
+                and scheduler=='default' and os.geteuid()!=0 and os.environ.get('DISPLAY','').startswith(':')
+                and args[args.index('-vga')+1]=='std' and args[args.index('-display')+1]=='none',
+                'virgl requires an isolated unprivileged local display')
+        if name=='live':
+            args[args.index('-vga')+1]='none'
+            args[args.index('-display')+1]='gtk,gl=on,show-menubar=off,zoom-to-fit=off'
+            args.extend(['-device','virtio-vga-gl,id=minglivegpu,xres=1280,yres=800'])
     if name=='compat-hardware':
         args[args.index('-nic')+1]='user,restrict=yes,model=virtio-net-pci,ipv6=off'
         args[args.index('-vga')+1]=vga
@@ -134,7 +147,8 @@ def configure(vm,name,args):
                       accelerator_requested=accelerator, runner_cpu_vendor=host_vendor(),
                       tcg_scheduler=scheduler,
                       firmware=vm.firmware, memory_mib=vm.memory, cores=2,
-                      adapter=args[args.index('-vga')+1], network=args[args.index('-nic')+1])
+                      adapter=guest_display if name=='live' else args[args.index('-vga')+1],
+                      network=args[args.index('-nic')+1])
         (vm.out/f'compat-{name}-machine.json').write_text(json.dumps(report, indent=2))
 
 
@@ -242,6 +256,7 @@ def exercise(vm,secret):
                    runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
                    tcg_scheduler=os.environ.get('MING_CPU_SCHEDULER','default'),
                    live_boot='compatibility-graphics' if os.environ.get('MING_CPU_BOOT')=='graphics' else 'default',
+                   live_adapter=os.environ.get('MING_CPU_LIVE_DISPLAY','std'),
                    installed_boot='default',amd_graphics_hardware_tested=False, tcg_xsaveopt_added=bool(amd and 'xsaveopt=on' in cpu),
                    desktop_apps_observed=[
                        'files','store','recorder','papyrus','settings','search','mingtea'],

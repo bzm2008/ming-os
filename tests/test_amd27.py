@@ -130,6 +130,37 @@ class AmdChecks(unittest.TestCase):
                     self.assertEqual(args[args.index('-smp')+1],'2')
                     self.assertIn('tcg_scheduler',json.loads((Path(tmp)/('compat-'+phase+'-machine.json')).read_bytes()))
 
+    def test_offline_virgl_is_live_only_and_not_a_host_device(self):
+        base=['-machine','q35,accel=kvm','-cpu','host','-smp','4','-vga','std','-display','none','-nic','none']
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe,'lab_identity',return_value=BUILD), \
+                patch.object(probe,'host_vendor',return_value='GenuineIntel'), \
+                patch.dict(os.environ,{'MING_CPU_LIVE_DISPLAY':'virtio-vga-gl','DISPLAY':':99'}), \
+                patch.object(os,'geteuid',return_value=1001):
+            for name in ('amd-fx','amd-piledriver','amd-zen','core2'):
+                vm=SimpleNamespace(compat_check=name,memory=2048,firmware='bios',flags=[],
+                                   extended=False,metrics=False,out=Path(tmp))
+                if name not in ('amd-fx','amd-piledriver'):
+                    with self.assertRaises(RuntimeError):
+                        probe.configure(vm,'live',base[:])
+                    continue
+                for phase in ('live','installed','compat-hardware'):
+                    args=base[:]
+                    probe.configure(vm,phase,args)
+                    self.assertEqual(args[args.index('-cpu')+1],probe.AMD_MODELS[name].cpu)
+                    self.assertEqual(args[args.index('-smp')+1],'2')
+                    self.assertEqual(args[args.index('-machine')+1],'q35,accel=tcg')
+                    if phase=='live':
+                        self.assertIn('virtio-vga-gl,id=minglivegpu,xres=1280,yres=800',args)
+                        self.assertEqual(args[args.index('-nic')+1],'none')
+                    else:
+                        self.assertNotIn('virtio-vga-gl',' '.join(args))
+                        self.assertEqual(args[args.index('-vga')+1],'std' if phase=='installed' else probe.AMD_MODELS[name].adapter)
+                for bad in ('','host:12'):
+                    with patch.dict(os.environ,{'DISPLAY':bad}),self.assertRaises(RuntimeError):
+                        probe.configure(vm,'live',base[:])
+                with patch.object(os,'geteuid',return_value=0),self.assertRaises(RuntimeError):
+                    probe.configure(vm,'live',base[:])
+
     def test_cpu_observations_require_each_online_core(self):
         flags=['lm','nx','sse2','pni','sse4a','ssse3','cx16','lahf_lm']
         first=cpu_record(0,flags)

@@ -100,6 +100,10 @@ def select(vm,iso):
             try:
                 if screen.size!=(1280,800) or mode(screen,origin)!='clean':
                     return False
+                if getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver'):
+                    from live_startup_observer import failed
+                    if failed(screen):
+                        return False
                 label=ocr(screen,box(origin,(275,48,717,131)),lang='chi_sim',mode=11,scale=2)
                 caption=ocr(screen,box(origin,(758,521,915,574)),lang='chi_sim',mode=7,scale=4)
                 return '选择安装方式' in label and '选择安装位置' in caption

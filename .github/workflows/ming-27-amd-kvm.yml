@@ -160,6 +160,8 @@ jobs:
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/input*.png
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/desktop*.png
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/live.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/after-mode.png
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/partition.png
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/installed.png
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/finished.png
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/summary.png

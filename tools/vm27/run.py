@@ -651,6 +651,14 @@ def cold_boot(vm,secret,cycles):
 
 def exercise(vm,iso,cycles):
     vm.boot('live',iso)
+    if os.environ.get('MING_CPU_LIVE_DISPLAY','std')=='virtio-vga-gl':
+        from update_fixture import require
+        devices=vm.call('qom-list',path='/machine/peripheral')
+        require([d['type'] for d in devices if d['name']=='minglivegpu']==['child<virtio-vga-gl>']
+                and vm.call('query-kvm')['enabled'] is False and vm.compat_check in ('amd-fx','amd-piledriver')
+                and vm.proc.args[vm.proc.args.index('-nic')+1]=='none','live virtual GPU was not confirmed')
+        (vm.out/'compat-live-gpu.json').write_text(json.dumps(dict(device='virtio-vga-gl',
+                 phase='live',physical_gpu=False,isolated=True,verified_by='QMP')))
     recovery = os.environ.get('MING_CPU_BOOT') == 'graphics'
     if recovery:
         from graphics_probe import select_graphics, english

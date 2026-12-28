@@ -92,11 +92,11 @@ jobs:
           test "$(stat -c %s "$iso")" = "$bytes"
           # run.py independently checks the complete SHA-256 against build.json.
           printf 'CANDIDATE_SHA=%s\nCANDIDATE_DIGEST=%s\nCANDIDATE_BYTES=%s\n' "$sha" "$digest" "$bytes" >> "$GITHUB_ENV"
-      - name: Select the emulator only for the two explicit cross-version checks
+      - name: Select the emulator or live display only for explicit checks
         id: host
         run: |
           set -euo pipefail
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6)$ &&
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7)$ &&
                 "$GITHUB_EVENT_NAME" == push && '${{ matrix.accelerator }}' == tcg &&
                 '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]; then
             echo 'debian=true' >> "$GITHUB_OUTPUT"
@@ -129,6 +129,12 @@ jobs:
           set -euo pipefail
           test -c /dev/kvm
           suite=13
+          live_display=std
+          frontend=()
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry7' ]]; then
+            live_display=virtio-vga-gl
+            frontend=(xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp +extension GLX" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11)
+          fi
           if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry6' ]]; then
             suite=forky
           fi
@@ -137,7 +143,8 @@ jobs:
           FROM debian:${SUITE}
           RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
               qemu-system-x86 qemu-system-modules-spice qemu-utils seabios ovmf fdisk e2fsprogs \
-              python3-guestfs linux-image-amd64 python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
+              python3-guestfs linux-image-amd64 python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
+              qemu-system-gui libvirglrenderer1 xvfb xauth libgl1-mesa-dri libglx-mesa0 libegl-mesa0
           DOCKER
           version=$(docker run --rm --network=none --cap-drop=ALL ming-rc2-compat-debian qemu-system-x86_64 --version | sed -n '1p')
           echo "$version"
@@ -148,11 +155,11 @@ jobs:
           trap 'if test -d "$RUNNER_TEMP/emulator/frames"; then mv "$RUNNER_TEMP/emulator/frames" "$RUNNER_TEMP/frames"; fi' EXIT
           docker run --rm --network=none --device=/dev/kvm --cap-drop=ALL \
             --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
-            -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA -e CANDIDATE_DIGEST -e CANDIDATE_BYTES \
+            -e MING_CPU_LIVE_DISPLAY="$live_display" -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA -e CANDIDATE_DIGEST -e CANDIDATE_BYTES \
             -e GITHUB_REPOSITORY -e GITHUB_REF -e LIBGUESTFS_BACKEND=direct \
             -v "$PWD/tools/vm27:/src/tools/vm27:ro" -v "$PWD/desktop/shell:/src/desktop/shell:ro" \
             -v "$PWD/assets:/src/assets:ro" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/emulator:/reports" \
-            -w /src ming-rc2-compat-debian python3 -B tools/vm27/run.py /media /reports/frames '${{ matrix.firmware }}' \
+            -w /src ming-rc2-compat-debian "${frontend[@]}" python3 -B tools/vm27/run.py /media /reports/frames '${{ matrix.firmware }}' \
             --memory '${{ matrix.memory }}' --compat-check '${{ matrix.profile }}'
       - uses: actions/upload-artifact@v4
         if: always()

@@ -21,10 +21,22 @@ def matches(image, rect, expected):
     return hashlib.sha256(image.crop(rect).convert('RGB').tobytes()).hexdigest() == expected
 
 
+def failure_origin(image):
+    # The live wizard can be centered in the screen or above the Dock
+    # strut. Require both original pixel signatures and the same selected
+    # card; never use these points on an unknown or shifted page.
+    if image.size!=(1280,800):
+        return None
+    found=[]
+    for x,y in ((170,96),(170,58)):
+        if (matches(image,(x+277,y+485,x+523,y+509),ERROR) and
+                matches(image,(x+764,y+529,x+900,y+566),NEXT) and mode(image,(x,y))=='clean'):
+            found.append((x,y))
+    return found[0] if len(found)==1 else None
+
+
 def failed(image):
-    if image.size != (1280,800) or not matches(image,(447,581,693,605),ERROR):
-        return False
-    return matches(image,(934,625,1070,662),NEXT) and mode(image,(170,96)) == 'clean'
+    return failure_origin(image) is not None
 
 
 def diagnostic(vm, state):
@@ -85,9 +97,13 @@ def observe(vm):
         while time.monotonic()<end:
             time.sleep(2)
             im=frame(vm)
-            if failed(im):
+            point=failure_origin(im)
+            if point:
                 time.sleep(1)
-                if failed(frame(vm)):
+                if failure_origin(frame(vm))==point:
+                    require(list(point)==wizard['origin'],'unexpected change of wizard origin')
+                    state['confirmed_origin']=list(point)
+                    im.save(vm.out/('compat-failed-mode-'+str(attempt)+'.png'))
                     break
             elif '/dev/vda' in ocr(im,(80,54,1196,688),'eng',11,1):
                 note()
@@ -99,13 +115,13 @@ def observe(vm):
         note()
         if not attempt:
             time.sleep(18)
-            if not failed(frame(vm)):
+            if failure_origin(frame(vm))!=point:
                 return
             # This is the non-destructive "Choose installation location"
             # action on the same wizard. No target has been confirmed.
             state['retried']=True
             note()
-            vm.click(998,644)
+            vm.click(point[0]+828,point[1]+548)
             move(vm,1211,681)
         else:
             state['second_failure']=True
