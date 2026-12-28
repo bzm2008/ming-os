@@ -38,7 +38,7 @@ GUEST_FIELDS = frozenset(('phase cores amd_vendor cpu_family long_mode nx pni cx
                          'mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed '
                          'browser_exit_code efi memory_kib radeon_module_available amdgpu_module_available '
                          'radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded '
-                         'virtual_graphics_driver virgl_renderer flags_per_vcpu').split())
+                         'virtual_graphics_driver virgl_renderer native_1280x800 flags_per_vcpu').split())
 
 
 def require(ok, message):

@@ -39,7 +39,7 @@ def read_window(child):
     require(uid != 0 and Path('/.dockerenv').is_file()
             and re.fullmatch(':[0-9]{1,5}', os.environ.get('DISPLAY',''))
             and os.environ.get('GDK_BACKEND') == 'x11' and os.environ.get('LIBGL_ALWAYS_SOFTWARE') == '1'
-            and os.environ.get('MING_GL_ISOLATED') == '1', 'display is not isolated')
+            and os.environ.get('SDL_VIDEODRIVER')=='x11' and os.environ.get('MING_GL_ISOLATED') == '1', 'display is not isolated')
     process = Path('/proc', str(child.pid))
     require(child.poll() is None and process.stat().st_uid == uid
             and (process/'exe').resolve().name == 'qemu-system-x86_64'
@@ -49,7 +49,7 @@ def read_window(child):
     try:
         screen = conn.screen()
         root = screen.root
-        require((screen.width_in_pixels,screen.height_in_pixels,screen.root_depth)==(1600,1000,24),
+        require((screen.width_in_pixels,screen.height_in_pixels,screen.root_depth)==(1280,800,24),
                 'unexpected Xvfb screen')
         matches = []
         for item in root.query_tree().children:
@@ -69,7 +69,7 @@ def read_window(child):
             return None
         item,x,y,w,h=matches[0]
         # No WM is running on this private Xvfb. Prevent the dynamic
-        # virtio display from reducing its own mode with each GTK request.
+        # virtio display from following transient firmware sizes.
         # Resize the actual QEMU client, never scale captured pixels.
         if (x,y,w,h)!=(0,0,1280,800):
             item.configure(x=0,y=0,width=1280,height=800,border_width=0)

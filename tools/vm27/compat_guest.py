@@ -138,6 +138,12 @@ def sample(result):
     result['drm']=any(Path('/sys/class/drm').glob('card[0-9]'))
     result['compat']=('ming.graphics=compat' in Path('/proc/cmdline').read_text().split())
     graphics_inventory(result)
+    if tcg:
+        try:
+            result['native_1280x800']=bool(re.search(r'\bcurrent\s+1280\s+x\s+800\b',
+                  output('xrandr','--current',timeout=12)))
+        except (OSError,subprocess.SubprocessError):
+            result['native_1280x800']=False
     try:
         glx=output('glxinfo','-B',timeout=30 if tcg else 8).casefold()
         result['mesa_software']='llvmpipe' in glx or 'softpipe' in glx

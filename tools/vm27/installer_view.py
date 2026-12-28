@@ -55,10 +55,21 @@ def select(vm,iso):
             [d['name'] for d in media['drives'] if not d['readonly']]==['disposable.qcow2'],
             'unexpected writable media')
     time.sleep(1)
-    with Image.open(vm.capture('live')) as raw:
-        im=raw.convert('RGB')
-        origin=location(im)
+    end=time.monotonic()+(25 if getattr(vm,'virgl_phase',None)=='live' else 0)
+    while True:
+        with Image.open(vm.capture('live')) as raw:
+            im=raw.convert('RGB')
+        try:
+            origin=location(im)
+        except RuntimeError:
+            # A display mode change can arrive after the first text. Do
+            # not interact with a clipped or still-resizing installation.
+            if time.monotonic()>=end:
+                raise
+            time.sleep(1.2)
+            continue
         require(mode(im,origin)=='empty','installer default must not erase anything')
+        break
     x,y=origin
     for attempt in range(2):
         vm.click(x+495,y+364)

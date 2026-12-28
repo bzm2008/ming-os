@@ -20,7 +20,8 @@ assert b'llvmpipe' in renderer
 note('host-llvmpipe')
 cmd=['qemu-system-x86_64','-no-user-config','-machine','q35,accel=tcg','-cpu','Opteron_G4-v1,svm=off,fma4=off,xop=off,xsaveopt=on',
      '-smp','2','-m','384','-nic','none','-serial','none','-nodefaults','-no-reboot','-vga','none',
-     '-display','gtk,gl=on,show-menubar=off,zoom-to-fit=off','-device','virtio-vga-gl,id=minglivegpu,xres=1280,yres=800',
+     '-display',('sdl,gl=on,full-screen=on,window-close=off' if os.environ.get('MING_GL_ISOLATED')=='1'
+                 else 'gtk,gl=on,show-menubar=off,zoom-to-fit=off'),'-device','virtio-vga-gl,id=minglivegpu,xres=1280,yres=800',
      '-monitor','none','-qmp','stdio']
 p=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE)
 def q(command,**args):

@@ -188,9 +188,9 @@ class AmdChecks(unittest.TestCase):
                 profile=replace(probe.AMD_MODELS[name],adapter='virtio-vga-gl')
                 row=dict(observed(profile),adapter='virtio-vga-gl',first_boot_std=False,live_boot='default',
                          installed_boot='default',first_boot_adapter='virtio-vga-gl',live_adapter='virtio-vga-gl',
-                         virgl_renderer=True,render_node=True,virtual_graphics_driver=True)
+                         virgl_renderer=True,render_node=True,virtual_graphics_driver=True,native_1280x800=True)
                 probe.validate_amd(row,profile,2048,'bios')
-                for key,value in [('virgl_renderer',False),('first_boot_std',True),('live_boot','legacy-fpu'),
+                for key,value in [('native_1280x800',False),('virgl_renderer',False),('first_boot_std',True),('live_boot','legacy-fpu'),
                                    ('avx',False),('render_node',False),('drm',False),('installed_boot','legacy-fpu')]:
                     with self.subTest(key=key),self.assertRaises(RuntimeError):
                         probe.validate_amd({**row,key:value},profile,2048,'bios')
