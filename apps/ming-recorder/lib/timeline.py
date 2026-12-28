@@ -6,7 +6,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .encoder import OutputFile, video_stats
+from .encoder import OutputFile, video_stats, x264_tuning
 
 FPS = 30
 PROFILE = 'atsc_720p_30'
@@ -217,6 +217,7 @@ def encode_segment(source, clip, target, video, audio):
     args += ['-map', '0:v:0', '-map', '0:a:0' if audio else '1:a:0',
              '-t', duration, '-frames:v', str(clip.duration), '-vf', VIDEO_FILTER,
              '-pix_fmt', 'yuv420p', '-threads:v', '2', *video,
+             *(x264_tuning() if 'libx264' in video else ()),
              '-af', 'apad', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', str(target)]
     run_media(args, timeout=max(120, int(clip.duration / FPS * 10) + 60))
 

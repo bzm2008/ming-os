@@ -1,7 +1,72 @@
 import os
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
+
+
+PORTABLE_X264 = ('-x264-params', 'asm=0')
+
+
+def _cpu_info():
+    try:
+        return Path('/proc/cpuinfo').read_text(encoding='ascii', errors='replace')
+    except OSError:
+        return ''
+
+
+def _family_15h_avx(cpuinfo):
+    """Screen only the observed AMD AVX generation. Probe before any fallback."""
+    for unit in cpuinfo.strip().split('\n\n'):
+        data = dict((k.strip(), v.strip()) for k, sep, v in
+                    (line.partition(':') for line in unit.splitlines()) if sep)
+        flags = set(data.get('flags', '').split())
+        if (data.get('vendor_id') == 'AuthenticAMD' and data.get('cpu family') == '21'
+                and 'avx' in flags and 'avx2' not in flags):
+            return True
+    return False
+
+
+def _test_picture(tuning):
+    """Encode a generated color pattern, then check it with a scalar decoder.
+    This runs on the capture/export worker, never on real frames or files.
+    """
+    def run(arguments, payload=b''):
+        proc = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-filter_threads', '1', *arguments],
+                              input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              check=True, timeout=10)
+        return proc.stdout
+    packet = run(['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25',
+                  '-frames:v', '3', '-an', '-c:v', 'libx264', '-preset', 'ultrafast',
+                  '-threads:v', '2', '-pix_fmt', 'yuv420p', *tuning, '-f', 'h264', 'pipe:1'])
+    if not 0 < len(packet) < 4 * 1024 * 1024:
+        return False
+    data = run(['-cpuflags', '0', '-threads', '1', '-protocol_whitelist', 'pipe',
+                '-f', 'h264', '-i', 'pipe:0', '-frames:v', '1', '-an', '-vf', 'scale=96:54',
+                '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], packet)
+    if len(data) != 96 * 54 * 3:
+        return False
+    colors = zip(data[0::3], data[1::3], data[2::3])
+    hues = [0] * 8
+    for pixel in colors:
+        low, high = min(pixel), max(pixel)
+        if high - low >= 64:
+            hues[sum(1 << i for i, value in enumerate(pixel) if value * 2 >= low + high)] += 1
+    return sum(hues[1:7]) > 96 * 54 // 2 and sum(n >= 48 for n in hues[1:7]) >= 5
+
+
+@lru_cache(maxsize=1)
+def x264_tuning():
+    """Use the portable path only after an affected CPU fails color readback."""
+    if not _family_15h_avx(_cpu_info()):
+        return ()
+    for tuning in ((), PORTABLE_X264):
+        try:
+            if _test_picture(tuning):
+                return tuning
+        except (OSError, subprocess.SubprocessError):
+            continue
+    raise RuntimeError('视频编码自检未能保留测试图颜色。请检查 FFmpeg 组件，原文件已保留。')
 
 
 def recording_command(output, *, audio=True, variable_rate=False):
@@ -11,7 +76,7 @@ def recording_command(output, *, audio=True, variable_rate=False):
         '-i', 'pipe:0', '-map', '0:v:0',
         *(['-map', '0:a:0'] if audio else ['-an']),
         '-filter_threads', '1', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', *x264_tuning(),
         '-pix_fmt', 'yuv420p', '-threads:v', '2',
         *(['-c:a', 'aac', '-threads:a', '1', '-b:a', '128k'] if audio else []),
         *(['-fps_mode', 'vfr'] if variable_rate else []),
