@@ -1,8 +1,8 @@
 """Offline, disposable guest lab for a real one-shot GRUB slot transition.
 
 Only accepts a disk created in this run by vm27. Nothing mounts on the host.
-The original Preview does the actual staging. Its download service is not used
-or modified: the exact CI artifact is injected as an offline trusted input.
+The default lab stages the CI artifact directly. The dedicated public run
+feeds recorded production bytes to the installed Preview CLI instead.
 """
 import contextlib
 import hashlib
@@ -18,6 +18,7 @@ import time
 import guestfs
 from PIL import Image
 
+import public_client
 from candidate_identity import match
 from run import verified_iso, normal_power
 from update_gui import color
@@ -116,18 +117,19 @@ step=staged
 """
 
 
-def runner_guard():
+def runner_guard(public=False):
+    branch = "codex/qa-public-c04" if public else "codex/ming-os-27-rc3"
     from owner_probe import private_network
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
             and os.getenv("GITHUB_ACTIONS") == "true" and private_network()
             and os.getenv("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc3"
+            and os.getenv("GITHUB_REF") == "refs/heads/" + branch
             and Path("/dev/kvm").is_char_device() and os.getenv("LIBGUESTFS_BACKEND") == "direct")
 
 
 @contextlib.contextmanager
 def appliance(vm, *, readonly=False):
-    if (not runner_guard() or vm.proc.poll() != 0
+    if (not runner_guard(getattr(vm,"public_c04",False)) or vm.proc.poll() != 0
             or vm.work.parent != Path('/tmp') or not re.fullmatch(r'ming-legacy-[a-z0-9_]{8}',vm.work.name)
             or vm.work.resolve() != vm.work or vm.work.stat().st_uid != 0
             or vm.work.stat().st_mode & 0o777 != 0o700
@@ -311,6 +313,8 @@ def inspect(vm, name, layout, receipt):
         assert transaction['checksum']==receipt['iso_sha256']
         assert transaction['previous_slot']=='A' and transaction['target_slot']=='B'
         assert transaction['build_id']==receipt['build_id'] and transaction['version']==receipt['version']
+        if getattr(vm, 'public_c04', False):
+            public_client.audit(vm, g, name, parts['A'])
         g.umount_all()
         if name in ('pending','login-rejected','confirmed','persisted'):
             g.mount_ro(parts['B'],'/')
@@ -410,8 +414,9 @@ def readiness(vm):
     return report
 
 
-def run(vm,media):
-    if not runner_guard():
+def run(vm,media,*,public=False):
+    vm.public_c04 = public
+    if not runner_guard(public):
         raise RuntimeError('requires isolated RC3 GitHub runner')
     image=verified_iso(media)
     receipt=json.loads((media/'build.json').read_text())
@@ -433,18 +438,25 @@ def run(vm,media):
         g.write(root+'/account',('aaccept:'+password+':19872:19872:Aaccept:/home/aaccept:/bin/bash\n').encode())
         g.chmod(0o600,root+'/account')
         g.write(root+'/sample',DOC)
-        script=DRIVER.replace('@VERSION@',receipt['version']).replace('@BUILD@',receipt['build_id']).replace('@DIGEST@',receipt['iso_sha256'])
+        driver = DRIVER
+        if public:
+            public_client.prepare(g, media, 'A')
+            driver = public_client.driver(DRIVER)
+        script=driver.replace('@VERSION@',receipt['version']).replace('@BUILD@',receipt['build_id']).replace('@DIGEST@',receipt['iso_sha256'])
         g.write(root+'/test',script.encode())
         unit='/etc/systemd/system/ming-acceptance.service'
         g.write(unit,UNIT.encode())
         g.ln_s('../ming-acceptance.service','/etc/systemd/system/multi-user.target.wants/ming-acceptance.service')
-        dest='/home/.ming-ota/verified-media'
-        g.mkdir_p(dest)
-        g.chmod(0o700,'/home/.ming-ota')
-        g.chmod(0o700,dest)
-        g.upload(str(image),dest+'/next.iso')
-        g.chmod(0o600,dest+'/next.iso')
-        assert g.checksum('sha256',dest+'/next.iso')==receipt['iso_sha256']
+        if public:
+            public_client.preload(g, image, receipt)
+        else:
+            dest='/home/.ming-ota/verified-media'
+            g.mkdir_p(dest)
+            g.chmod(0o700,'/home/.ming-ota')
+            g.chmod(0o700,dest)
+            g.upload(str(image),dest+'/next.iso')
+            g.chmod(0o600,dest+'/next.iso')
+            assert g.checksum('sha256',dest+'/next.iso')==receipt['iso_sha256']
     vm.flags.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAUpgrade'])
     vm.boot('legacy-stage')
     try:
@@ -459,61 +471,13 @@ def run(vm,media):
             g.mount_ro(parts['A'],'/')
             if g.is_file(root+'/stage.log'):
                 log=g.read_file(root+'/stage.log').decode(errors='replace')
-                summaries=[row[:180] for row in log.splitlines() if row.startswith(('ming-ota-ab:', 'ming-ota-ab-stage:', 'unsquashfs:', 'grub-reboot:','FATAL ERROR:'))]
+                summaries=[row[:180] for row in log.splitlines() if row.startswith(('ming-ota-ab:', 'ming-ota-ab-stage:', 'unsquashfs:', 'grub-reboot:','FATAL ERROR:', '[ERROR] '))]
                 print('stage diagnostics',summaries[-3:],flush=True)
         raise RuntimeError('legacy staging not complete')
     staged=inspect(vm,'pending',parts,receipt)
     assert staged['state']=='pending' and staged['next']=='B'
-    staged_disk=vm.disk
-    clean_nvram=vm.work/'clean.nvram'
-    shutil.copyfile(vm.work/'nvram.fd',clean_nvram)
-    # An independent copy with an unresolved legacy auto-login setting
-    # must reject migration before LightDM or the account writer can run.
-    vm.disk=vm.work/'login.qcow2'
-    subprocess.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',staged_disk,vm.disk],check=True)
-    with appliance(vm) as (g,copy_parts):
-        assert parts==copy_parts
-        g.mount(copy_parts['A'],'/')
-        conf='/etc/lightdm/lightdm.conf.d/99-legacy-fixture.conf'
-        assert not g.exists(conf)
-        g.write(conf,b'[Seat:*]\nautologin-user=aaccept\n')
-    vm.boot('unsafe-login')
-    assert 'guest-reset' in wait_exit(vm,200)
-    login=inspect(vm,'login-rejected',parts,receipt)
-    assert login['state']=='rollback_required' and login['default']==login['next']=='A'
-    with appliance(vm,readonly=True) as (g,copy_parts):
-        g.mount_ro(copy_parts['B'],'/')
-        assert not g.exists('/etc/ming-update/account-migration.json')
-    shutil.copyfile(clean_nvram,vm.work/'nvram.fd')
-    vm.disk=vm.work/'failure.qcow2'
-    subprocess.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',staged_disk,vm.disk],check=True)
-    with appliance(vm) as (g,copy_parts):
-        assert parts==copy_parts
-        g.mount(copy_parts['B'],'/')
-        verify_target_root(g, receipt)
-        # Deliberately fail the build identity check in this disposable overlay only.
-        g.write('/etc/ming-os-build.json',b'{"build_id":"rehearsal-fault"}\n')
-    vm.boot('rejected')
-    try:
-        events=wait_exit(vm,200)
-    except subprocess.TimeoutExpired:
-        vm.capture('failed-boot-still-running')
-        raise
-    assert 'guest-reset' in events
-    rejected=inspect(vm,'rollback-requested',parts,receipt)
-    assert rejected['state']=='rollback_required' and rejected['default']=='A' and rejected['next']=='A'
-    with appliance(vm) as (g,copy_parts):
-        assert parts==copy_parts and vm.disk==vm.work/'failure.qcow2'
-        g.mount(parts['A'],'/')
-        g.write('/var/lib/ming-acceptance/return-check', RETURN_CHECK.encode())
-        g.write('/etc/systemd/system/ming-qa-return.service', RETURN_UNIT.encode())
-        g.ln_s('../ming-qa-return.service', '/etc/systemd/system/multi-user.target.wants/ming-qa-return.service')
-    vm.boot('recovered')
-    protected_return(vm)
-    back=inspect(vm,'rollback-complete',parts,receipt)
-    assert back['state']=='rolled_back' and back['default']=='A' and not back['next']
-    vm.disk=staged_disk
-    shutil.copyfile(clean_nvram,vm.work/'nvram.fd')
+    if not public:
+        fault_overlays(vm, parts, receipt)
     with appliance(vm) as (g,copy_parts):
         assert parts==copy_parts
         g.mount(copy_parts['B'],'/')
@@ -522,6 +486,9 @@ def run(vm,media):
         verify_target_root(g, receipt)
         observer = OBSERVER.replace('@VERSION@',receipt['version']).replace('@SOURCE@',receipt['source_commit'])
         observer = observer.replace('@BUILD@',receipt['build_id'])
+        if public:
+            public_client.prepare(g, media, 'B')
+            observer = observer.replace('observe_readiness &', 'observe_readiness &\n/bin/bash /var/lib/ming-public-qa/check &')
         g.write('/var/lib/ming-qa-check',observer.encode())
         g.chmod(0o700,'/var/lib/ming-qa-check')
         g.write('/etc/systemd/system/ming-lab-observer.service',OBSERVER_UNIT.encode())
@@ -583,4 +550,66 @@ def run(vm,media):
     no_welcome(vm,'confirmed-return')
     persisted=inspect(vm,'persisted',parts,receipt)
     assert result==persisted
+    if public:
+        for label in ('upgrade-desktop', 'confirmed-desktop'):
+            shutil.copyfile(vm.out/(label+'.png'), vm.out/('accepted-'+label+'.png'))
+        (vm.out/'passed.txt').write_text(
+            'Installed legacy preview, signed production HTTPS captures replayed offline, '
+            'verified R2 ISO cache, installed client apply A -> B, confirmed and rebooted, '
+            'two protected logins, no OOBE, two documents and preview preferences retained, '
+            'same-version check suppressed, higher-version route rejected.\n')
+        return
     (vm.out/'passed.txt').write_text('real preview install, unsafe login blocked, actual staging, rejected B, restored A, two logins without first-run, both profiles retained\n')
+
+
+def fault_overlays(vm, parts, receipt):
+    staged_disk=vm.disk
+    clean_nvram=vm.work/'clean.nvram'
+    shutil.copyfile(vm.work/'nvram.fd',clean_nvram)
+    # An independent copy with an unresolved legacy auto-login setting
+    # must reject migration before LightDM or the account writer can run.
+    vm.disk=vm.work/'login.qcow2'
+    subprocess.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',staged_disk,vm.disk],check=True)
+    with appliance(vm) as (g,copy_parts):
+        assert parts==copy_parts
+        g.mount(copy_parts['A'],'/')
+        conf='/etc/lightdm/lightdm.conf.d/99-legacy-fixture.conf'
+        assert not g.exists(conf)
+        g.write(conf,b'[Seat:*]\nautologin-user=aaccept\n')
+    vm.boot('unsafe-login')
+    assert 'guest-reset' in wait_exit(vm,200)
+    login=inspect(vm,'login-rejected',parts,receipt)
+    assert login['state']=='rollback_required' and login['default']==login['next']=='A'
+    with appliance(vm,readonly=True) as (g,copy_parts):
+        g.mount_ro(copy_parts['B'],'/')
+        assert not g.exists('/etc/ming-update/account-migration.json')
+    shutil.copyfile(clean_nvram,vm.work/'nvram.fd')
+    vm.disk=vm.work/'failure.qcow2'
+    subprocess.run(['qemu-img','create','-f','qcow2','-F','qcow2','-b',staged_disk,vm.disk],check=True)
+    with appliance(vm) as (g,copy_parts):
+        assert parts==copy_parts
+        g.mount(copy_parts['B'],'/')
+        verify_target_root(g, receipt)
+        # Deliberately fail the build identity check in this disposable overlay only.
+        g.write('/etc/ming-os-build.json',b'{"build_id":"rehearsal-fault"}\n')
+    vm.boot('rejected')
+    try:
+        events=wait_exit(vm,200)
+    except subprocess.TimeoutExpired:
+        vm.capture('failed-boot-still-running')
+        raise
+    assert 'guest-reset' in events
+    rejected=inspect(vm,'rollback-requested',parts,receipt)
+    assert rejected['state']=='rollback_required' and rejected['default']=='A' and rejected['next']=='A'
+    with appliance(vm) as (g,copy_parts):
+        assert parts==copy_parts and vm.disk==vm.work/'failure.qcow2'
+        g.mount(parts['A'],'/')
+        g.write('/var/lib/ming-acceptance/return-check', RETURN_CHECK.encode())
+        g.write('/etc/systemd/system/ming-qa-return.service', RETURN_UNIT.encode())
+        g.ln_s('../ming-qa-return.service', '/etc/systemd/system/multi-user.target.wants/ming-qa-return.service')
+    vm.boot('recovered')
+    protected_return(vm)
+    back=inspect(vm,'rollback-complete',parts,receipt)
+    assert back['state']=='rolled_back' and back['default']=='A' and not back['next']
+    vm.disk=staged_disk
+    shutil.copyfile(clean_nvram,vm.work/'nvram.fd')

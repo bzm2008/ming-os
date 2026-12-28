@@ -87,7 +87,12 @@ if __name__=='__main__':
     ap.add_argument('iso',type=Path)
     ap.add_argument('out',type=Path)
     ap.add_argument('--media',type=Path)
+    ap.add_argument('--public-c04', action='store_true')
     args=ap.parse_args()
+    if args.public_c04:
+        import transition
+        if not args.media or not transition.runner_guard(public=True):
+            ap.error('public C04 needs the dedicated isolated runner')
     args.out.mkdir(exist_ok=False)
     with tempfile.TemporaryDirectory(prefix='ming-legacy-',dir='/tmp') as tmp:
         vm=VM(Path(tmp),args.out,'uefi')
@@ -95,6 +100,6 @@ if __name__=='__main__':
             old_install(vm,args.iso)
             if args.media:
                 import transition
-                transition.run(vm,args.media)
+                transition.run(vm,args.media,public=args.public_c04)
         finally:
             vm.stop()

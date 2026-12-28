@@ -1,0 +1,60 @@
+name: Ming 27 public C04 legacy upgrade
+on:
+  push:
+    branches: [codex/qa-public-c04]
+    paths: ['.github/workflows/ming-27-public-c04.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  public-upgrade:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/qa-public-c04'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CANDIDATE_SHA: 840c035ac465630abb3e45ed395cd2292239c8bb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare KVM and isolated storage
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -yqq qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs \
+            python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim minisign python3-guestfs
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get install -yqq --no-install-recommends linux-image-virtual
+          fi
+      - name: Retrieve the small original audit only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download 52245909844 -n "ming27-inventory-$CANDIDATE_SHA" --dir "$RUNNER_TEMP/media"
+          cd "$RUNNER_TEMP/media"
+          echo 'ffaf4ce3851277abf1e64960fb69d580a9c7eb2010e9e859ee21a7b699599db6  build.json' | sha256sum -c -
+          jq -e '.run==52245909844' profile.json
+          test -z "$(find . -name '*.iso' -print -quit)"
+      - name: Verify public discovery, old GitHub release and new R2 object over HTTPS
+        timeout-minutes: 13
+        run: bash tools/vm27/public-fetch.sh
+      - name: Install, apply in old client and check again after confirmation on the same disk
+        run: |
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" CANDIDATE_SHA="$CANDIDATE_SHA" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 tools/vm27/legacy.py "$LEGACY_ISO" "$RUNNER_TEMP/legacy" --media "$RUNNER_TEMP/media" --public-c04
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-public-c04
+          path: |
+            ${{ runner.temp }}/discovery/
+            ${{ runner.temp }}/legacy/*.json
+            ${{ runner.temp }}/legacy/*.sha256
+            ${{ runner.temp }}/legacy/*.txt
+            ${{ runner.temp }}/legacy/old-finished.png
+            ${{ runner.temp }}/legacy/old-session.png
+            ${{ runner.temp }}/legacy/upgrade-login.png
+            ${{ runner.temp }}/legacy/accepted-*.png
+          retention-days: 7
