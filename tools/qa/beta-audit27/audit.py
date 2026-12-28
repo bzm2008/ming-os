@@ -570,6 +570,33 @@ def check_components(fs, source):
                 legacy_update_wrapper_present="usr/local/bin/ming-ota-run" in fs.entries)
 
 
+def notice_readback(fs, source):
+    relative = "tools/iso27-apps/third-party/"
+    raw = source_data(source, relative+"manifest.json")
+    require(fs.cat("usr/share/doc/ming-tea/supplemental-notices.json")==raw,"notice-index")
+    require(fs.cat("usr/share/doc/ming-tea/supplemental-notices.md")==source_data(source,relative+"README.md"),
+            "notice-instructions")
+    manifest = json.loads(raw)
+    review, count = [], 0
+    for package in manifest["packages"]:
+        rel = package["lock_path"]
+        require(rel.startswith("node_modules/") and ".." not in rel, "notice-path")
+        root = TEA+rel+"/"
+        installed = json.loads(fs.cat(root+"package.json"))
+        require(installed["name"]==package["name"] and installed["version"]==package["version"],
+                "notice-package")
+        if package["requires_review"]:
+            review.append(package["name"]+"@"+package["version"])
+        for record in package["files"]:
+            doc = source_data(source,relative+record["file"])
+            require(len(doc)==record["bytes"] and sha(doc)==record["sha256"] and
+                    fs.cat(root+record["destination"])==doc,"notice-payload")
+            count+=1
+    require(len(review)==manifest["counts"]["requires_review"] and count==21,"notice-coverage")
+    return dict(files=count,full_text=manifest["counts"]["full_license_text_provided"],
+                review=sorted(review),authorized=False)
+
+
 def inspect_electron(fs, source):
     package = json.loads(fs.cat(TEA+"app-editor/node_modules/electron/package.json"))
     source_lock = json.loads(source_data(source,"apps/ming-agent/app-editor/package-lock.json"))["packages"]
@@ -694,8 +721,13 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
         if npm is not None:
             records,count=npm
             dump(out/"npm-components.json",records)
+            if any(not entry['notice_present'] or not entry['license_declared'] for entry in records):
+                finding('npm-notices-incomplete')
             record("npm",dict(status="checked",result=dict(installed_instances=count,unique_metadata_records=len(records),
                    all_versions_match_lock=True,without_notice=sum(not r["notice_present"] for r in records))))
+        supplement=section("supplement",lambda:notice_readback(fs,source))
+        if supplement is not None:
+            record("supplement",dict(status="checked",result=supplement))
         electron=section("electron",lambda:inspect_electron(fs,source))
         if electron is not None:
             record("electron",dict(status="checked",result=electron))
@@ -704,7 +736,7 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
             record("music",dict(status="checked",result=music))
     except (AuditError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
         finding(str(error) if isinstance(error,AuditError) else "identity-or-root-readback-failed")
-    expected={"identity","boot","compressed-root","security","components","installed","local-repo","npm","electron","music"}
+    expected={"identity","boot","compressed-root","security","components","installed","local-repo","npm","electron","music","supplement"}
     report["passed"]=set(report["checks"])==expected and not report["findings"]
     dump(out/"audit.json",report)
     return 0 if report["passed"] else 1

@@ -54,8 +54,16 @@ if [[ $mode = desktop ]]; then
     node "$source/bin/write-update-config.mjs" "$agent/app-chat"
     cp -R "$source/app-editor/dist" "$agent/app-editor/"
     if [[ -n ${MING_IMAGE_NOTICE:-} ]]; then
+        # Dependency notices are supplied by the reviewed image build,
+        # verified against the actual installed paths after npm ci.
+        [[ $EUID != 0 && "$MING_IMAGE_NOTICE" == /tmp/ming-build/tools/iso27-apps/copyright ]]
+        supplement=/tmp/ming-build/tools/iso27-apps/third-party
+        python3 -IB "$supplement/install-notices.py" "$agent"
+        python3 -IB "$supplement/install-notices.py" "$agent" --check
         docs="$stage/data/usr/share/doc/$package"
         install -Dm644 "$MING_IMAGE_NOTICE" "$docs/copyright"
+        install -m644 "$supplement/manifest.json" "$docs/supplemental-notices.json"
+        install -m644 "$supplement/README.md" "$docs/supplemental-notices.md"
         # All bytes come from the exact verified archive and lockfile used
         # to build the shipped executable, editor bundle and icon font.
         tar -xJOf "$inputs/node-v22.19.0-linux-x64.tar.xz" node-v22.19.0-linux-x64/LICENSE >"$docs/LICENSE.node"

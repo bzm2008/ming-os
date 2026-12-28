@@ -23,6 +23,28 @@ for notice in copyright LICENSE.node LICENSE.monaco ThirdPartyNotices.monaco.txt
     test -s "/usr/share/doc/ming-tea/$notice"
 done
 test -s /usr/share/doc/ming-papyrus-workbench/copyright
+# Check every installed production dependency, including nested copies.
+python3 -IB - <<'NOTICES'
+import json
+from pathlib import Path
+import re
+tea = Path('/usr/lib/ming-tea')
+packages = json.loads((tea/'package-lock.json').read_bytes())['packages']
+seen = 0
+for rel, meta in packages.items():
+    directory = tea / rel
+    if not rel or not (directory/'package.json').is_file():
+        continue
+    assert rel.startswith('node_modules/') and directory.resolve() == directory
+    info = json.loads((directory/'package.json').read_bytes())
+    assert info['version'] == meta['version']
+    assert any(re.fullmatch(r'(?i)(?:licen[cs]e|notice|copying|unlicense)(?:[._-].*)?', p.name)
+               and p.is_file() and not p.is_symlink() and p.stat().st_size > 0
+               for p in directory.iterdir()), 'Missing license file for dependency ' + info['name']
+    seen += 1
+assert seen >= 180
+print('Verified dependency notices:', seen)
+NOTICES
 test -s /usr/share/ming-music/core/src/server/local/library.mjs
 test ! -e /usr/share/ming-music/test
 cmp /tmp/ming-build/apps/ming-music/LICENSE /usr/share/doc/ming-music/copyright

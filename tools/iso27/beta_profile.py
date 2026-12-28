@@ -32,6 +32,8 @@ MUST_MATCH = {
     'usr/local/lib/ming-os/ming-recorder/lib/encoder.py': 'apps/ming-recorder/lib/encoder.py',
     'usr/local/lib/ming-os/ming-recorder/lib/timeline.py': 'apps/ming-recorder/lib/timeline.py',
     'usr/share/doc/ming-os/copyright': 'LICENSE',
+    'usr/share/doc/ming-tea/supplemental-notices.json': 'tools/iso27-apps/third-party/manifest.json',
+    'usr/share/doc/ming-tea/supplemental-notices.md': 'tools/iso27-apps/third-party/README.md',
 }
 DOCS = (
     'ming-music/copyright', 'ming-music/NOTICE', 'ming-music/source.tar.xz',
@@ -130,7 +132,11 @@ def main(mode):
     require(json.loads(media.read_bytes()) == build, 'embedded build differs from locked input')
     audit = json.loads((out / 'audit.json').read_bytes())
     require(audit['ok'] and not audit['rootfs']['errors'], 'desktop validation failed')
-    provenance = dict(schema=1, embedded=build, run=int(os.environ['MING_BUILD_RUN']),
+    notices = json.loads((root/'usr/share/doc/ming-tea/supplemental-notices.json').read_bytes())
+    review = sorted(entry['name']+'@'+entry['version'] for entry in notices['packages']
+                    if entry['requires_review'])
+    require(len(review) == notices['counts']['requires_review'], 'unreported license review')
+    provenance = dict(schema=1, embedded=build, legal_review_complete=False, notice_review=review, run=int(os.environ['MING_BUILD_RUN']),
                       run_attempt=int(os.environ['MING_BUILD_ATTEMPT']),
                       source_date_epoch=int(os.environ['SOURCE_DATE_EPOCH']), base=BASE,
                       base_archive_sha256=sha(Path('/cache/base.tar.zst')),
