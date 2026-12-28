@@ -5,7 +5,10 @@ from PIL import Image
 
 assert __debug__ and os.geteuid()!=0 and os.environ['DISPLAY'].startswith(':')
 assert os.environ['GDK_BACKEND']=='x11' and os.environ['LIBGL_ALWAYS_SOFTWARE']=='1'
-assert Path('/report/control.json').is_file() and not Path('/dev/kvm').exists()
+report_root=Path('/report')
+assert (report_root.is_dir() and report_root.stat().st_uid==os.geteuid()
+        and set(x.name for x in report_root.iterdir())<={'control.json'}
+        and not Path('/dev/kvm').exists() and not Path('/media/build.json').exists())
 result=dict(guest_installed=False,iso=False,disks=0,network=False,production=False,steps=[])
 def note(phase):
     result['steps'].append(phase)
