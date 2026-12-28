@@ -1,1 +1,1 @@
-source regression 01 / exact RC3 product plus isolated VM harness
+source regression 04 / candidate TLS identity, GTK retry and isolated dependencies
