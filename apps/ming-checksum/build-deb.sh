@@ -25,5 +25,8 @@ chmod 755 "$stage/usr/bin/ming-checksum"
 install -m 644 app.py core.py "$stage/usr/share/ming-checksum/"
 install -m 644 ming-checksum.desktop "$stage/usr/share/applications/"
 install -m 644 ming-checksum.svg "$stage/usr/share/icons/hicolor/scalable/apps/"
+if [ -n "${MING_IMAGE_NOTICE:-}" ]; then
+    install -m 644 "$MING_IMAGE_NOTICE" "$stage/usr/share/doc/ming-checksum/copyright"
+fi
 install -m 644 README.md "$stage/usr/share/doc/ming-checksum/"
 dpkg-deb --root-owner-group --build "$stage" "$out/ming-checksum_0.1.0_all.deb"

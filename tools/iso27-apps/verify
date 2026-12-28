@@ -19,6 +19,10 @@ done
 test -x "$runtime/electron"
 test -s "$runtime/LICENSE"
 test -s "$runtime/LICENSES.chromium.html"
+for notice in copyright LICENSE.node LICENSE.monaco ThirdPartyNotices.monaco.txt LICENSE.esbuild; do
+    test -s "/usr/share/doc/ming-tea/$notice"
+done
+test -s /usr/share/doc/ming-papyrus-workbench/copyright
 test -s /usr/share/ming-music/core/src/server/local/library.mjs
 test ! -e /usr/share/ming-music/test
 cmp /tmp/ming-build/apps/ming-music/LICENSE /usr/share/doc/ming-music/copyright

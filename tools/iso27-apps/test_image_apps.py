@@ -23,7 +23,7 @@ class ImageApps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "inputs"
             version = STAGE.stage(TREE, output)
-            self.assertRegex(version, r"^26\.4\.7~ming27dev\.[a-f0-9]{12}$")
+            self.assertRegex(version, r"^26\.4\.7~ming27rc3\.[a-f0-9]{12}$")
             copied = {str(p.relative_to(output)) for p in output.rglob("*") if p.is_file()}
             self.assertEqual(set(inputs), copied)
             for location in ("apps/ming-agent", "apps/ming-agent/app-editor"):
@@ -40,8 +40,8 @@ class ImageApps(unittest.TestCase):
             builder = output / "apps/ming-agent/bin/package-linux.sh"
             subprocess.run(["bash", "-n", str(builder)], check=True)
             staged = builder.read_text()
-            self.assertIn("version: v + '-ming27dev.", staged)
-            self.assertIn('"${version}~ming27dev.', staged)
+            self.assertIn("version: v + '-ming27rc3.", staged)
+            self.assertIn('"${version}~ming27rc3.', staged)
             self.assertIn('if ! grep -Eq', staged)
             self.assertIn("npm ci --omit=dev --ignore-scripts", staged)
             self.assertEqual(2, staged.count("shasum -a 256 -c -"))

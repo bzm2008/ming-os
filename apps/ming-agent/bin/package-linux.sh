@@ -53,6 +53,18 @@ if [[ $mode = desktop ]]; then
     cp -p "$source/app-chat/ming-update.mjs" "$agent/app-chat/"
     node "$source/bin/write-update-config.mjs" "$agent/app-chat"
     cp -R "$source/app-editor/dist" "$agent/app-editor/"
+    if [[ -n ${MING_IMAGE_NOTICE:-} ]]; then
+        docs="$stage/data/usr/share/doc/$package"
+        install -Dm644 "$MING_IMAGE_NOTICE" "$docs/copyright"
+        # All bytes come from the exact verified archive and lockfile used
+        # to build the shipped executable, editor bundle and icon font.
+        tar -xJOf "$inputs/node-v22.19.0-linux-x64.tar.xz" node-v22.19.0-linux-x64/LICENSE >"$docs/LICENSE.node"
+        editor="$source/app-editor/node_modules"
+        install -m644 "$editor/monaco-editor/LICENSE" "$docs/LICENSE.monaco"
+        install -m644 "$editor/monaco-editor/ThirdPartyNotices.txt" "$docs/ThirdPartyNotices.monaco.txt"
+        install -m644 "$editor/esbuild/LICENSE.md" "$docs/LICENSE.esbuild"
+        test -s "$docs/LICENSE.node"
+    fi
     node --input-type=module -e "import fs from 'node:fs'; const [p,v] = process.argv.slice(1);
       const d = JSON.parse(fs.readFileSync(p)); fs.writeFileSync(p, JSON.stringify({...d, productName: 'Ming Tea', version: v}));" \
         "$agent/app-chat/package.json" "$version"

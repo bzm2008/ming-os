@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stage a minimal, non-release Debian userland. Never install on the host.
+# Stage into a private Debian userland. Never install on the host.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd -P)
 if [[ $# != 1 || $1 != /* || -e $1 || -L $1 ]]; then
@@ -11,7 +11,15 @@ stage=$(cd "$1" && pwd -P)
 root=$stage/root
 export PYTHONDONTWRITEBYTECODE=1
 cd "$repo"
-meson setup "$stage/build" desktop --prefix=/usr --libdir=lib -Dtests=true
+options=(-Dtests=true)
+if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate ]]; then
+    # Build tests as separate binaries, never install them. Keep the
+    # desktop optimized, with hardening and without embedded build paths.
+    options+=(--buildtype=release -Doptimization=2 -Db_ndebug=false -Dstrip=true)
+    export CFLAGS="-ffile-prefix-map=$repo=. -fstack-protector-strong -Wformat -Werror=format-security"
+    export LDFLAGS="-Wl,-z,relro,-z,now"
+fi
+meson setup "$stage/build" desktop --prefix=/usr --libdir=lib "${options[@]}"
 ninja -C "$stage/build" -k 0 -j 3
 meson install -C "$stage/build" --destdir "$root" --no-rebuild
 bin="$root/usr/local/bin"

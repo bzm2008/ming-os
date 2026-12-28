@@ -30,7 +30,7 @@ install -d -m700 -o nobody -g nogroup "$work/home"
 install -d -m755 -o nobody -g nogroup "$out"
 tea_version=$(python3 -I -B "$helpers/stage.py" "$tree" "$src")
 readonly tea_version
-[[ $tea_version =~ ^26\.4\.7~ming27dev\.[0-9a-f]{12}$ ]]
+[[ $tea_version =~ ^26\.4\.7~ming27rc3\.[0-9a-f]{12}$ ]]
 
 # Install runtime libraries from the existing signed Debian sources. No global
 # Node, npm, pip, developer toolchain or background AI session is installed.
@@ -66,6 +66,7 @@ runuser -u nobody -- env -i PATH="$work/runtime/bin:/usr/bin:/bin" HOME="$work/h
     LC_ALL=C.UTF-8 TMPDIR="$work/home" GOMAXPROCS=2 NODE_OPTIONS=--max-old-space-size=768 \
     npm_config_registry=https://registry.npmjs.org/ npm_config_strict_ssl=true \
     npm_config_ignore_scripts=true npm_config_maxsockets=4 npm_config_update_notifier=false \
+    MING_IMAGE_NOTICE="$helpers/copyright" SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(date +%s)}" \
     ELECTRON_SKIP_BINARY_DOWNLOAD=1 MING_OFFICE_PPTX_WHEEL="$inputs/$wheel" \
     MING_TEA_UPDATE_PUBLIC_KEY_FILE="$src/assets/trusted-keys/ming-tea-update-public.pem" \
     bash -euo pipefail -c '

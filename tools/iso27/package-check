@@ -4,6 +4,9 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
+if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate ]]; then
+    python3 -IB tools/iso27/beta_profile.py readback
+fi
 [[ $(cat "$root/etc/ming-version") == "$(cat tools/iso27/version)" ]]
 # Reject a stale copy in either the Settings library or the CLI used to connect.
 cmp assets/ming-device-control.py "$root/usr/local/bin/ming-device-control"
@@ -35,6 +38,11 @@ cmp apps/ming-music/ming/ming-music.svg "$root/usr/share/icons/hicolor/scalable/
 cmp apps/ming-music/ming/NOTICE "$root/usr/share/doc/ming-music/NOTICE"
 cmp apps/papyrus/workbench/documents.py "$root/usr/share/ming-papyrus/workbench/documents.py"
 cmp apps/papyrus/workbench/readback.py "$root/usr/share/ming-papyrus/workbench/readback.py"
+cmp desktop/greeter/lightdm27/ming-lightdm-greeter "$root/usr/libexec/ming-lightdm-greeter"
+cmp desktop/greeter/lightdm27/software_display.py "$root/usr/lib/ming-os/lightdm27/software_display.py"
+cmp tools/iso27/ming-live-install "$root/usr/local/sbin/ming-live-install"
+cmp apps/ming-recorder/lib/encoder.py "$root/usr/local/lib/ming-os/ming-recorder/lib/encoder.py"
+cmp apps/ming-recorder/lib/timeline.py "$root/usr/local/lib/ming-os/ming-recorder/lib/timeline.py"
 cmp apps/ming-recorder/lib/capture.py "$root/usr/local/lib/ming-os/ming-recorder/lib/capture.py"
 cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
 # Verify the active settings, lightweight task view and one-shot clients

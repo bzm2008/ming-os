@@ -3,9 +3,9 @@
 set -Eeuo pipefail
 [[ -f /.dockerenv && $PWD == /src && ! -e /target && -d /export ]]
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
 apt-get install -yqq --no-install-recommends debootstrap ca-certificates zstd
-debootstrap --variant=minbase --include=ca-certificates trixie /target https://deb.debian.org/debian
+debootstrap --force-check-gpg --variant=minbase --include=ca-certificates trixie /target https://deb.debian.org/debian
 cat > /target/etc/apt/sources.list <<'SOURCES'
 deb https://deb.debian.org/debian trixie main contrib non-free-firmware
 deb https://deb.debian.org/debian trixie-updates main contrib non-free-firmware
@@ -24,4 +24,5 @@ chroot /target apt-get clean
 chroot /target dpkg --audit
 umount /target/dev /target/sys /target/proc
 # Keep this cache private to the build job; never include it as ISO content.
-tar -C /target --numeric-owner -cf - . | zstd -T2 -2 -o /export/base.tar.zst
+tar -C /target --numeric-owner --sort=name -cf - . | zstd -T2 -2 -o /export/base.tar.zst
+sha256sum /export/base.tar.zst | sed 's@/export/@/cache/@' > /export/base.sha256

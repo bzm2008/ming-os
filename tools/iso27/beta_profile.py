@@ -1,0 +1,137 @@
+"""Issue only an embedded *format* receipt for a fresh, reviewed beta build.
+
+This is never a publication grant. No private key is an input, and a device
+still needs an authenticated, approved, independently signed manifest.
+"""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import time
+
+VERSION = '27.0.0-rc.3'
+PROFILE = 'beta-candidate'
+BASE = 'debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f'
+OTA = 'a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a'
+FORBIDDEN = (
+    'usr/lib/ming-os/metrics27', 'etc/xdg/autostart/ming-qa-metrics.desktop',
+    'etc/lightdm/lightdm.conf.d/99-ming-live.conf', 'etc/polkit-1/rules.d/47-ming-live.rules',
+    'usr/bin/agent-focus-fixture', 'usr/local/sbin/ming-qa', 'home/minglive',
+    'home/mingtester', 'root/.ssh', 'etc/xdg/autostart/ming-install.desktop',
+    'var/lib/systemd/random-seed', 'tmp/ming-build', 'usr/sbin/policy-rc.d',
+)
+MUST_MATCH = {
+    'usr/local/sbin/ming-beta-stage': 'system/ming-ai/ming-beta-stage',
+    'usr/local/sbin/ming-live-install': 'tools/iso27/ming-live-install',
+    'usr/libexec/ming-lightdm-greeter': 'desktop/greeter/lightdm27/ming-lightdm-greeter',
+    'usr/lib/ming-os/lightdm27/software_display.py': 'desktop/greeter/lightdm27/software_display.py',
+    'usr/local/lib/ming-os/ming-recorder/lib/encoder.py': 'apps/ming-recorder/lib/encoder.py',
+    'usr/local/lib/ming-os/ming-recorder/lib/timeline.py': 'apps/ming-recorder/lib/timeline.py',
+    'usr/share/doc/ming-os/copyright': 'LICENSE',
+}
+DOCS = (
+    'ming-music/copyright', 'ming-music/NOTICE', 'ming-music/source.tar.xz',
+    'ming-tea/copyright', 'ming-tea/LICENSE.node', 'ming-tea/LICENSE.monaco',
+    'ming-tea/ThirdPartyNotices.monaco.txt', 'ming-tea/LICENSE.esbuild',
+    'ming-recorder/copyright', 'ming-papyrus-workbench/copyright', 'ming-checksum/copyright',
+)
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def sha(path):
+    with path.open('rb') as src:
+        return hashlib.file_digest(src, 'sha256').hexdigest()
+
+
+def receipt(env):
+    commit = env['SOURCE_COMMIT']
+    require(re.fullmatch('[a-f0-9]{40}', commit) and env['MING_ISO_PROFILE'] == PROFILE
+            and env['MING_BUILD_BASE'] == BASE and env['MING_BUILD_REF'] == 'refs/heads/codex/ming-os-27-rc3'
+            and env['MING_BUILD_REPOSITORY'] == 'bzm2008/ming-os'
+            and re.fullmatch('[1-9][0-9]{5,16}', env['MING_BUILD_RUN'])
+            and re.fullmatch('[1-9][0-9]*', env['MING_BUILD_ATTEMPT']),
+            'unbound candidate build')
+    epoch = int(env['SOURCE_DATE_EPOCH'])
+    require(1700000000 <= epoch <= time.time() + 600, 'invalid commit time')
+    date = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(epoch))
+    return dict(build_id='2700-rc3-' + commit[:12] + '-' + date, version=VERSION, source_commit=commit,
+                profile=PROFILE, release_eligible=True, architecture='amd64', xiahai_included=False)
+
+
+def validate(root, src, build, mapping):
+    require((root / 'etc/ming-version').read_text().strip() == VERSION
+            and (src / 'tools/iso27/version').read_text().strip() == VERSION, 'wrong version')
+    require((root / 'etc/machine-id').read_bytes() == b'', 'persistent machine identity')
+    for name in FORBIDDEN:
+        require(not os.path.lexists(root / name), 'unexpected runtime path: ' + name)
+    for folder in ['etc/xdg/autostart', 'etc/systemd/system', 'usr/local/lib', 'usr/local/sbin', 'var/lib']:
+        require(not any((root / folder).glob('ming-qa*')), 'unexpected QA hook')
+    users = [line.split(':') for line in (root / 'etc/passwd').read_text().splitlines()]
+    require(not any(row[0] in ('minglive', 'mingtester') or 1000 <= int(row[2]) < 60000
+                    or (row[0] != 'root' and int(row[2]) == 0) for row in users),
+            'pre-existing login account')
+    root_hash, = [row.split(':')[1] for row in (root / 'etc/shadow').read_text().splitlines()
+                  if row.startswith('root:')]
+    require(root_hash.startswith(('!', '*')), 'expected locked root')
+    require(not any((root / 'etc/ssh').glob('ssh_host_*_key')), 'shared host identity')
+    for after, before in MUST_MATCH.items():
+        path = root / after
+        require(path.is_file() and not path.is_symlink() and sha(path) == sha(src / before),
+                'unmatched installed component: ' + after)
+    key = root / 'etc/ming-update/ota-release.minisign.pub'
+    require(not key.is_symlink() and sha(key) == OTA, 'unapproved updater key')
+    for path in DOCS:
+        require((root / 'usr/share/doc' / path).stat().st_size > 0, 'missing notices')
+    for name in ('LICENSE', 'LICENSES.chromium.html'):
+        require((root / 'usr/lib/ming-tea/app-editor/node_modules/electron/dist' / name).stat().st_size > 0,
+                'missing Electron notice')
+    require(mapping['commit'] == build['source_commit'] and len(mapping['sources']) >= 500
+            and not mapping['summary']['public_release_authorized'], 'unbound source inventory')
+    packages = {row['binary']:row for row in mapping['installed']}
+    require(packages['ming-recorder']['version'] == '27.0.0~rc3-1' and
+            packages['ming-tea']['version'].startswith('26.4.7~ming27rc3.') and
+            all(row['copyright_sha256'] for name, row in packages.items() if name.startswith('ming-')),
+            'native version or notice missing')
+    require(not set(packages).intersection({'cocomusic','linuxqq','wemeet','wechat','weixin',
+                                           'onlyoffice-desktopeditors','xfce4','xfce4-session','xfwm4'}),
+            'unexpected preinstalled package')
+    return {path: sha(root / path) for path in MUST_MATCH}
+
+
+def main(mode):
+    require(Path('/.dockerenv').is_file() and Path.cwd() == Path('/src') and
+            mode in ('issue', 'readback'), 'CI container required')
+    out = Path('/out')
+    root = Path('/target' if mode == 'issue' else '/package-check')
+    media = root / 'etc/ming-os-build.json'
+    inventory = out / 'sources/manifest.json'
+    build = receipt(os.environ)
+    files = validate(root, Path('/src'), build, json.loads(inventory.read_bytes()))
+    if mode == 'issue':
+        with media.open('x') as target:
+            json.dump(build, target, indent=2)
+            target.write('\n')
+        return
+    require(json.loads(media.read_bytes()) == build, 'embedded build differs from locked input')
+    audit = json.loads((out / 'audit.json').read_bytes())
+    require(audit['ok'] and not audit['rootfs']['errors'], 'desktop validation failed')
+    provenance = dict(schema=1, embedded=build, run=int(os.environ['MING_BUILD_RUN']),
+                      run_attempt=int(os.environ['MING_BUILD_ATTEMPT']),
+                      source_date_epoch=int(os.environ['SOURCE_DATE_EPOCH']), base=BASE,
+                      base_archive_sha256=sha(Path('/cache/base.tar.zst')),
+                      source_inventory_sha256=sha(inventory), verified_installed=files,
+                      ota_public_key_sha256=OTA, qa_hooks_installed=False,
+                      compressed_readback=True, ship_authorized=False, production_signed=False,
+                      byte_identical_rebuild_proven=False)
+    with (out / 'profile.json').open('x') as stream:
+        json.dump(provenance, stream, sort_keys=True, indent=2)
+
+
+if __name__ == '__main__':
+    main(sys.argv[1])

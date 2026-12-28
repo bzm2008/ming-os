@@ -35,12 +35,12 @@ def locked_dependencies(path):
 def versioned_builder(source, suffix):
     """Label this tree separately from public binaries without changing upstream files."""
     edits = [
-        ("'Ming Tea', version: v", f"'Ming Tea', version: v + '-ming27dev.{suffix}'"),
-        ('"$package" "$version" "$dependencies"', f'"$package" "${{version}}~ming27dev.{suffix}" "$dependencies"'),
+        ("'Ming Tea', version: v", f"'Ming Tea', version: v + '-ming27rc3.{suffix}'"),
+        ('"$package" "$version" "$dependencies"', f'"$package" "${{version}}~ming27rc3.{suffix}" "$dependencies"'),
     ]
     for old, new in edits:
         if source.count(old) != 1:
-            raise ValueError("Ming Tea build metadata changed, review development version handling")
+            raise ValueError("Ming Tea build metadata changed, review candidate version handling")
         source = source.replace(old, new)
     return source
 
@@ -66,7 +66,7 @@ def stage(tree, target):
     suffix = digest.hexdigest()[:12]
     builder = tea / "bin/package-linux.sh"
     builder.write_text(versioned_builder(builder.read_text(), suffix))
-    return f"{TEA_BASE}~ming27dev.{suffix}"
+    return f"{TEA_BASE}~ming27rc3.{suffix}"
 
 
 if __name__ == "__main__":

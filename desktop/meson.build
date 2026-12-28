@@ -8,7 +8,7 @@
 project(
   'ming-desktop',
   'c',
-  version: '27.0.0-dev',
+  version: '27.0.0-rc.3',
   license: 'GPL-3.0-or-later',
   meson_version: '>= 1.1.0',
   default_options: [

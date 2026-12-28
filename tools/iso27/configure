@@ -128,6 +128,13 @@ install -Dm644 assets/developer27/org.mingos.Developer1.conf /usr/share/dbus-1/s
 install -Dm644 assets/developer27/org.mingos.Developer1.service /usr/share/dbus-1/system-services/org.mingos.Developer1.service
 install -Dm644 assets/developer27/org.mingos.developer.policy /usr/share/polkit-1/actions/org.mingos.developer.policy
 install -Dm644 assets/developer27/ming-developer.service /usr/lib/systemd/system/ming-developer.service
+case "${MING_ISO_PROFILE:-vm-test}" in
+beta-candidate)
+    # No VM probes, synthetic account, first-login override or lab keys.
+    test "$MING_OS_VERSION" = 27.0.0-rc.3
+    install -Dm644 LICENSE /usr/share/doc/ming-os/copyright
+    ;;
+vm-test)
 # Only a laboratory VM explicitly marked in its DMI, with the synthetic test
 # account and the non-release profile, can run this one-shot local measurement.
 install -m755 iso27/metrics27 /usr/lib/ming-os/metrics27
@@ -139,6 +146,9 @@ OnlyShowIn=Ming;
 Exec=/usr/lib/ming-os/metrics27
 NoDisplay=true
 QA
+    ;;
+*) exit 64 ;;
+esac
 # The per-login scheduler now owns all user notifications. Do not race
 # the retired root timers or start an upgrade without user confirmation.
 systemctl disable ming-update-check.timer ming-update-boot-check.timer
@@ -153,6 +163,7 @@ bash modules/09_ai_services.sh
 install -m644 system/ming-ai/{ming_beta,ming_beta_manifest}.py /usr/lib/ming-os/
 install -m755 system/ming-ai/ming-beta-stage /usr/local/sbin/ming-beta-stage
 install -Dm644 system/ming-ai/org.mingos.beta-stage.policy /usr/share/polkit-1/actions/org.mingos.beta-stage.policy
+export MING_IMAGE_NOTICE=/tmp/ming-build/tools/iso27-apps/copyright
 sh apps/ming-checksum/build-deb.sh /tmp/ming-build/checksum-deb
 apt-get install -yqq --no-install-recommends /tmp/ming-build/checksum-deb/ming-checksum_0.1.0_all.deb
 repo=/usr/share/ming-os/packages

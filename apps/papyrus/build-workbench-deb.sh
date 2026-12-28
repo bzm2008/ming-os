@@ -51,6 +51,9 @@ install -m 0644 design-studio/static/* "$stage/usr/share/ming-papyrus/design-stu
 install -m 0644 workbench/*.py "$stage/usr/share/ming-papyrus/workbench/"
 install -m 0644 lib/*.py "$stage/usr/share/ming-papyrus/lib/"
 install -m 0644 papyrus-main.py "$stage/usr/share/ming-papyrus/"
+if [ -n "${MING_IMAGE_NOTICE:-}" ]; then
+    install -m 0644 "$MING_IMAGE_NOTICE" "$stage/usr/share/doc/ming-papyrus-workbench/copyright"
+fi
 install -m 0644 WORKBENCH.md "$stage/usr/share/doc/ming-papyrus-workbench/README.md"
 install -m 0644 SYSTEM-OTA.md "$stage/usr/share/doc/ming-papyrus-workbench/"
 install -Dm644 papyrus-workbench.svg "$stage/usr/share/icons/hicolor/scalable/apps/papyrus-workbench.svg"

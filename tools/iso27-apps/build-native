@@ -14,6 +14,7 @@ for app in "${apps[@]}"; do
     lib="$tree/usr/local/lib/ming-os/$app"
     bin="$tree/usr/local/bin"
     install -d -m755 "$tree/DEBIAN" "$lib" "$bin" "$tree/usr/share/applications"
+    install -Dm644 tools/iso27-apps/copyright "$tree/usr/share/doc/$app/copyright"
     deps='python3, python3-gi, gir1.2-gtk-4.0, librsvg2-common'
     for file in apps/"$app"/*.py; do
         [[ "$file" == */smoke.py || "$file" == */test_*.py ]] || install -m644 "$file" "$lib/"
