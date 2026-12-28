@@ -17,3 +17,9 @@ cp "/target$stage/lists/"*_InRelease /out/sources/
 chroot /target /usr/bin/python3 -IB - "$stage/lists" "$SOURCE_COMMIT" \
     <tools/iso27/source_map.py >/out/sources/manifest.json
 jq -c '.summary' /out/sources/manifest.json
+jq -e '.summary.missing_sources == 0 and .summary.missing_notices == 0' /out/sources/manifest.json >/dev/null
+# Read in the chroot to resolve Debian doc links in the guest namespace.
+jq -r '.installed[].binary' /out/sources/manifest.json | LC_ALL=C sort -u |
+    awk '/^[a-z0-9][a-z0-9+.-]+$/ {print "usr/share/doc/" $0 "/copyright"; next} {exit 2}' |
+    chroot /target tar --hard-dereference --dereference --no-recursion --numeric-owner \
+        --mtime="@$SOURCE_DATE_EPOCH" -cf - --verbatim-files-from -T - | gzip -n > /out/sources/notices.tar.gz

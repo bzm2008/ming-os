@@ -36,6 +36,7 @@ def verify_profile(folder, receipt):
             and audit['ship_authorized'] is False and audit['production_signed'] is False
             and audit['ota_public_key_sha256'] == KEY
             and audit['source_inventory_sha256'] == hashlib.sha256(inventory).hexdigest()
+            and audit['notice_archive_sha256'] == hashlib.sha256((folder/'sources/notices.tar.gz').read_bytes()).hexdigest()
             and json.loads(inventory)['commit'] == receipt['source_commit']
             and json.loads((folder/'index-check.json').read_bytes())['security_candidates'] == 0):
         raise ValueError('beta audit does not match the candidate')

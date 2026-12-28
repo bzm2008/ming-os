@@ -92,6 +92,7 @@ def validate(root, src, build, mapping):
         require((root / 'usr/lib/ming-tea/app-editor/node_modules/electron/dist' / name).stat().st_size > 0,
                 'missing Electron notice')
     require(mapping['commit'] == build['source_commit'] and len(mapping['sources']) >= 500
+            and not mapping['missing_notices'] and not mapping['missing_sources']
             and not mapping['summary']['public_release_authorized'], 'unbound source inventory')
     packages = {row['binary']:row for row in mapping['installed']}
     require(packages['ming-recorder']['version'] == '27.0.0~rc3-1' and
@@ -126,6 +127,7 @@ def main(mode):
                       source_date_epoch=int(os.environ['SOURCE_DATE_EPOCH']), base=BASE,
                       base_archive_sha256=sha(Path('/cache/base.tar.zst')),
                       source_inventory_sha256=sha(inventory), verified_installed=files,
+                      notice_archive_sha256=sha(out / 'sources/notices.tar.gz'),
                       ota_public_key_sha256=OTA, qa_hooks_installed=False,
                       compressed_readback=True, ship_authorized=False, production_signed=False,
                       byte_identical_rebuild_proven=False)

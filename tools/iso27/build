@@ -53,6 +53,13 @@ fi
 umount /target/dev /target/sys /target/proc
 mv "$stage" /used-inputs
 rm -f /target/usr/sbin/policy-rc.d /target/var/lib/dbus/machine-id /target/var/lib/systemd/random-seed
+# The Debian skeleton may create an empty root SSH directory. Only rmdir
+# on this disposable, freshly debootstrapped root is allowed. Neither a
+# linked directory nor one containing a file may be emptied or shipped.
+if [[ $MING_ISO_PROFILE == beta-candidate && -d /target/root/.ssh ]]; then
+    [[ ! -L /target/root && ! -L /target/root/.ssh ]]
+    rmdir -- /target/root/.ssh
+fi
 : >/target/etc/machine-id
 ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
