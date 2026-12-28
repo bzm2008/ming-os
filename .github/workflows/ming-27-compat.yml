@@ -96,7 +96,7 @@ jobs:
         id: host
         run: |
           set -euo pipefail
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7|10|12|13)$ &&
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7|10|12|13|14)$ &&
                 "$GITHUB_EVENT_NAME" == push && '${{ matrix.accelerator }}' == tcg &&
                 '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]; then
             echo 'debian=true' >> "$GITHUB_OUTPUT"
@@ -135,11 +135,11 @@ jobs:
           suite=13
           live_display=std
           guest_display=matrix
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry13' ]]; then
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(13|14)$ ]]; then
             guest_display=virgl
           fi
           frontend=()
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(7|10|12|13)$ ]]; then
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(7|10|12|13|14)$ ]]; then
             live_display=virtio-vga-gl
             frontend=(xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp +extension GLX" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11)
           fi

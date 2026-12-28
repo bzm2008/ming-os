@@ -163,6 +163,8 @@ class VM:
                     or name!=self.virgl_phase or args[args.index('-nic')+1]!=('none' if name!='compat-hardware'
                                   else 'user,restrict=yes,model=virtio-net-pci,ipv6=off')):
                 raise RuntimeError('unverified GL console or network mode')
+            from isolated_display import ready_window
+            ready_window(self.proc)
             (self.out/('compat-'+name+'-gpu.json')).write_text(json.dumps(dict(device='virtio-vga-gl',
                  phase=name,physical_gpu=False,isolated=True,verified_by='QMP')))
         disks = [d['inserted'] for d in self.call('query-block') if 'inserted' in d]

@@ -195,6 +195,19 @@ class AmdChecks(unittest.TestCase):
                     with self.subTest(key=key),self.assertRaises(RuntimeError):
                         probe.validate_amd({**row,key:value},profile,2048,'bios')
 
+    def test_physical_client_size_must_be_stable_before_input(self):
+        exact=SimpleNamespace(size=(1280,800))
+        small=SimpleNamespace(size=(810,326))
+        with patch.object(isolated_display,'read_window',side_effect=[small,None,exact,None,exact,exact]) as screen, \
+                patch.object(isolated_display.time,'sleep'):
+            isolated_display.ready_window(object())
+            self.assertEqual(screen.call_count,6)
+        with patch.object(isolated_display,'read_window',return_value=small), \
+                patch.object(isolated_display.time,'sleep'), \
+                patch.object(isolated_display.time,'monotonic',side_effect=[0,1,3,6,14]):
+            with self.assertRaises(RuntimeError):
+                isolated_display.ready_window(object())
+
     def test_gl_scanout_rejects_arbitrary_destinations(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp).resolve()

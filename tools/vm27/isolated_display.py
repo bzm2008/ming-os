@@ -57,19 +57,24 @@ def read_window(child):
                 if item.get_attributes().map_state!=X.IsViewable:
                     continue
                 geo = item.get_geometry()
-                if geo.width<520 or geo.height<280:
+                if geo.width<360 or geo.height<130:
                     continue
                 actor=item.get_full_property(conn.intern_atom('_NET_WM_PID'),Xatom.CARDINAL)
                 require(actor and list(actor.value)==[child.pid], 'foreign window on isolated screen')
                 at=root.translate_coords(item,0,0)
-                require(0<=at.x<=1600-geo.width and 0<=at.y<=1000-geo.height,
-                        'guest frame extends beyond display')
                 matches.append((item,at.x,at.y,geo.width,geo.height))
             except error.BadWindow:
                 continue
         if len(matches)!=1:
             return None
         item,x,y,w,h=matches[0]
+        # No WM is running on this private Xvfb. Prevent the dynamic
+        # virtio display from reducing its own mode with each GTK request.
+        # Resize the actual QEMU client, never scale captured pixels.
+        if (x,y,w,h)!=(0,0,1280,800):
+            item.configure(x=0,y=0,width=1280,height=800,border_width=0)
+            conn.sync()
+            return None
         # Read only the unscaled client, including the actual front buffer.
         # Guest input paths separately enforce display size and UI identity.
         capture=root.get_image(x,y,w,h,X.ZPixmap,0xffffffff)
@@ -80,6 +85,21 @@ def read_window(child):
         conn.close()
 
 
+def ready_window(child):
+    end=time.monotonic()+12
+    consecutive=0
+    while time.monotonic()<end:
+        visible=read_window(child)
+        if visible is not None and visible.size==(1280,800):
+            consecutive+=1
+            if consecutive>=2:
+                return
+        else:
+            consecutive=0
+        time.sleep(.24)
+    raise RuntimeError('QEMU client did not retain 1280x800 geometry')
+
+
 def present(vm, filename):
     phase=getattr(vm,'virgl_phase',None)
     require(phase in ('live','installed','compat-hardware') and vm.compat_check in ('amd-fx','amd-piledriver')
@@ -87,7 +107,7 @@ def present(vm, filename):
             and vm.disk==vm.work/'disposable.qcow2' and os.environ.get('GITHUB_ACTIONS')=='true',
             'unexpected isolated scanout state')
     dest=permitted_output(vm.work,filename)
-    deadline=time.monotonic()+5
+    deadline=time.monotonic()+12
     while time.monotonic()<deadline:
         image=read_window(vm.proc)
         if image is not None:
