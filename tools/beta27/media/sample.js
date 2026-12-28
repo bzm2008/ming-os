@@ -16,6 +16,21 @@ function area(el) {
 
 const v = [...document.querySelectorAll("video")].sort((a, b) => area(b) - area(a))[0];
 const result = {state: "missing"};
+// Classify a missing player without copying any page text, URL, response
+// body, network address, credential, images or audio into the test report.
+if (!local && !requestPlay && (!v || area(v) < 320 * 180)) {
+  const nav = performance.getEntriesByType("navigation")[0];
+  const resources = performance.getEntriesByType("resource");
+  Object.assign(result, {
+    document_complete: document.readyState === "complete",
+    http_status: Number(nav?.responseStatus || 0),
+    declared_scripts: document.scripts.length,
+    loaded_scripts: resources.filter(e => e.initiatorType === "script" && e.duration > 0).length,
+    large_iframes: [...document.querySelectorAll("iframe")].filter(el => area(el) >= 320 * 180).length,
+    video_elements: document.querySelectorAll("video").length,
+    visible_video_area: v ? Math.round(area(v)) : 0
+  });
+}
 // Only classify explicit, visible notices. A paused player or a footer copyright
 // statement alone says nothing about territorial or programme rights.
 function visibleNotice() {

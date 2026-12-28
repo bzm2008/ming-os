@@ -7,15 +7,34 @@ permissions:
   actions: read
   contents: read
 jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      channels: ${{ steps.scope.outputs.channels }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - id: scope
+        run: |
+          set -eu
+          case "$(sed -n '2p' tools/vm27/player-candidate)" in
+            '# cctv1-only '*) echo 'channels=["cctv1"]' >> "$GITHUB_OUTPUT" ;;
+            '# cctv13-only '*) echo 'channels=["cctv13"]' >> "$GITHUB_OUTPUT" ;;
+            ''|'# '*) echo 'channels=["cctv1","cctv13"]' >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
   player:
+    needs: select
     runs-on: ubuntu-24.04
     timeout-minutes: 59
     strategy:
       fail-fast: false
       matrix:
-        channel: [cctv1, cctv13]
+        channel: ${{ fromJSON(needs.select.outputs.channels) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: Fetch and authenticate the exact ISO
@@ -38,7 +57,7 @@ jobs:
             python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
           sudo env CI=true GITHUB_ACTIONS=true CANDIDATE_SHA="$CANDIDATE_SHA" /usr/bin/python3 \
             tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" bios --player-check "${{ matrix.channel }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: ming27-player-${{ matrix.channel }}

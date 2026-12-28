@@ -208,6 +208,13 @@ def advancing(a, b):
 
 def describe_player(s, report):
     report["state"] = s["state"]
+    if report["state"] == "missing":
+        for key in ("http_status","declared_scripts","loaded_scripts","large_iframes","video_elements","visible_video_area"):
+            value = s.get(key)
+            if type(value) is int and 0 <= value <= 16777216:
+                report[key] = value
+        if type(s.get("document_complete")) is bool:
+            report["document_complete"] = s["document_complete"]
     for key, choices in {
         "notice": ("region", "rights", "authorization", "browser", "unavailable", "prompt", "none"),
         "source": ("empty", "attached", "loading", "no_source"),

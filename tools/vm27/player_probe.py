@@ -106,7 +106,8 @@ def login(vm,secret):
     signal(vm,b'FINISHED',2210)
 
 
-METRICS=set(('status seconds width height frames dropped first_frame_ms tone_hits output_samples state notice '
+METRICS=set(('http_status declared_scripts loaded_scripts large_iframes video_elements visible_video_area document_complete '
+             'status seconds width height frames dropped first_frame_ms tone_hits output_samples state notice '
              'source center trigger activated controls muted track ready startup_frames hovered clicked_play '
              'clicked_unmute play_result first_progress_s live_start_s elapsed_s samples progressing_samples '
              'progress_s drop_pct stalls longest_stall_s live_timeline audio_track media_error').split())
