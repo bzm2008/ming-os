@@ -3,6 +3,8 @@
 import sys
 
 sys.path.insert(0, "/usr/lib/ming-os/lightdm27")
+from software_display import before_gtk
+before_gtk()
 from login27 import run
 
 if __name__ == "__main__":

@@ -15,4 +15,10 @@ flock -n 9
 /usr/local/sbin/ming-install-mode write --mode "$1"
 /usr/local/sbin/ming-installer-verify receipt --begin-attempt
 export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh QT_QPA_PLATFORM=xcb
+# Only the renderer changes. Keep the fixed binary, caller and installer
+# mode checks, authorized receipt and exclusive attempt lock above intact.
+if /usr/bin/python3 -IB /usr/lib/ming-os/lightdm27/software_display.py; then
+    export GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1
+    export QT_QUICK_BACKEND=software QT_OPENGL=software
+fi
 exec /usr/bin/calamares > /run/ming-installer/calamares.log 2>&1
