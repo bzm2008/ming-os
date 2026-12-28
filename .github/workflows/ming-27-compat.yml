@@ -96,7 +96,7 @@ jobs:
         id: host
         run: |
           set -euo pipefail
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7)$ &&
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7|10)$ &&
                 "$GITHUB_EVENT_NAME" == push && '${{ matrix.accelerator }}' == tcg &&
                 '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]; then
             echo 'debian=true' >> "$GITHUB_OUTPUT"
@@ -135,7 +135,7 @@ jobs:
           suite=13
           live_display=std
           frontend=()
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry7' ]]; then
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(7|10)$ ]]; then
             live_display=virtio-vga-gl
             frontend=(xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp +extension GLX" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11)
           fi
@@ -157,13 +157,22 @@ jobs:
           fi
           mkdir -m700 "$RUNNER_TEMP/emulator"
           trap 'if test -d "$RUNNER_TEMP/emulator/frames"; then mv "$RUNNER_TEMP/emulator/frames" "$RUNNER_TEMP/frames"; fi' EXIT
-          timeout --signal=INT --kill-after=35s 50m docker run --rm --network=none --device=/dev/kvm --cap-drop=ALL \
+          # With xvfb-run as PID 1, the no-media control timed out.
+          # Verify the supervised launcher before attaching
+          # the read-only ISO. Do not pass a host display or physical GPU.
+          if [[ "$live_display" == virtio-vga-gl ]]; then
+            timeout -k 10s 35s docker run --init --rm --network=none --cap-drop=ALL \
+              --user "$(id -u):$(id -g)" -e HOME=/tmp ming-rc2-compat-debian \
+              timeout -k 5s 24s "${frontend[@]}" /usr/bin/true
+            echo 'Supervised local display ready'
+          fi
+          timeout --signal=INT --kill-after=35s 50m docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
             --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
             -e MING_CPU_LIVE_DISPLAY="$live_display" -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA -e CANDIDATE_DIGEST -e CANDIDATE_BYTES \
             -e GITHUB_REPOSITORY -e GITHUB_REF -e LIBGUESTFS_BACKEND=direct \
             -v "$PWD/tools/vm27:/src/tools/vm27:ro" -v "$PWD/desktop/shell:/src/desktop/shell:ro" \
             -v "$PWD/assets:/src/assets:ro" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/emulator:/reports" \
-            -w /src ming-rc2-compat-debian "${frontend[@]}" python3 -B tools/vm27/run.py /media /reports/frames '${{ matrix.firmware }}' \
+            -w /src ming-rc2-compat-debian "${frontend[@]}" python3 -Bu tools/vm27/run.py /media /reports/frames '${{ matrix.firmware }}' \
             --memory '${{ matrix.memory }}' --compat-check '${{ matrix.profile }}'
       - uses: actions/upload-artifact@v4
         if: always()
