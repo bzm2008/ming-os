@@ -86,10 +86,14 @@ class ProbeTest(unittest.TestCase):
                 proof.document(content.getvalue(), edited=True)
 
     def test_format_prompt(self):
-        for label in ('使用 Word 2007–365 格式(_U)', 'Use Word 2010-365 Format',
+        for label in ('使用 Word 2010–365 文档 格式', '使用 Word 2010–365 文档 格式(_U)',
+                      '使用 Word 2007–365 格式(_U)', 'Use Word 2010-365 Format',
+                      'Use Word 2010–365 Document Format',
                       '使用 Microsoft Word 2007-365 格式'):
             self.assertTrue(proof.word_format_button(label))
-        for label in ('使用 ODF 格式','取消','保存','使用 Word 2007–365 格式并上传','Unknown'):
+        for label in ('使用 ODF 格式','取消','保存','使用 Word 2007–365 格式并上传','Unknown',
+                      '使用 Word 2010–365 文档 格式并上传','使用 Word 2010–365 模板格式',
+                      '使用 Word 2010–365 文档','使用 Word 2010–365 文档或 ODF 格式'):
             self.assertFalse(proof.word_format_button(label))
 
     def test_atspi_text_interface(self):
@@ -239,6 +243,12 @@ class ProbeTest(unittest.TestCase):
         report.update({k:True for k in proof.FLAGS})
         report.update({k:proof.digest(k.encode()) for k in proof.HASHES})
         proof.validate(report, sha)
+        prompt=['writer_modal_seen','writer_format_odf','writer_format_exact',
+                'writer_format_control','writer_format_checked','writer_format_accepted']
+        proof.validate({**report,'events':steps+prompt},sha)
+        for required in prompt[2:]:
+            with self.assertRaises(RuntimeError):
+                proof.validate({**report,'events':steps+[v for v in prompt if v!=required]},sha)
         missing = [k for k in report['events'] if k != 'tea_home'] + ['tea_home_missing']
         proof.validate({**report, 'events': missing}, sha)
         with self.assertRaises(RuntimeError):

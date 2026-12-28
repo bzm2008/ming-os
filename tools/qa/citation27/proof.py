@@ -347,11 +347,14 @@ def format_caption(caption):
 
 
 def word_format_button(caption, translated=()):
+    # The zh-CN Writer dialog on the RC2 media names the format itself
+    # “Word 2010–365 文档”. Only accept a full, affirmative label. The ODF
+    # action and the checkbox in the same dialog are never input targets.
     text = format_caption(caption)
     if text in {format_caption(t) for t in translated}:
         return True
-    return bool(re.fullmatch(r'(?:使用(?:Microsoft)?Word(?:2007|2010)-365格式|'
-                             r'Use(?:Microsoft)?Word(?:2007|2010)-365Format)', text))
+    return bool(re.fullmatch(r'(?:使用(?:Microsoft)?Word(?:2007|2010)-365(?:文档)?格式|'
+                             r'Use(?:Microsoft)?Word(?:2007|2010)-365(?:Document)?Format)', text))
 
 
 def validate(data, sha):
@@ -371,6 +374,9 @@ def validate(data, sha):
     check(type(data.get('line', 0)) == int and 0 <= data.get('line', 0) < 2000)
     check(data.get('interaction') in (None, 'atspi', 'keyboard', 'pointer'))
     if data['passed']:
+        if 'writer_modal_seen' in events and 'writer_format_odf' in events:
+            check({'writer_format_exact','writer_format_control',
+                   'writer_format_checked','writer_format_accepted'} <= set(events))
         check(data['phase'] == 'passed' and 'failure' not in data and 'line' not in data
               and all(key in events for key in ('preview_found', 'preview_pressed', 'transfer_found',
                   'review_verified', 'transfer_pressed', 'create_verified', 'write_verified', 'writer_saved'))

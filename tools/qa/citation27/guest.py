@@ -985,7 +985,8 @@ def translated_buttons():
             if value != 'Use %FORMATNAME Format':
                 mark('writer_format_translation')
             for name in ('Word 2007-365','Word 2010-365','Microsoft Word 2007-365',
-                         'Microsoft Word 2010-365','Office Open XML Text'):
+                         'Microsoft Word 2010-365','Office Open XML Text',
+                         'Word 2010–365 文档','Word 2007–365 文档'):
                 result.add(value.replace('%FORMATNAME', name))
     return result
 
