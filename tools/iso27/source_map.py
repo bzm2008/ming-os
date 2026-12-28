@@ -16,7 +16,7 @@ def installed(commit):
     fmt = '\t'.join('${' + v + '}' for v in (
         'Package', 'Version', 'Architecture', 'source:Package', 'source:Version', 'Section',
         'db:Status-Status')) + '\n'
-    data = subprocess.check_output(['dpkg-query', '-W', '-f=' + fmt], text=True)
+    data = subprocess.check_output(['dpkg-query', '-W', '-f=' + fmt], universal_newlines=True)
     rows = []
     for line in data.splitlines():
         package, version, arch, src, rev, section, status = line.split('\t')
@@ -83,7 +83,7 @@ def manifest(index, commit):
                   else 'https://deb.debian.org/debian')
         indices[path.name] = digest(path)
         with subprocess.Popen(['/usr/lib/apt/apt-helper', 'cat-file', path],
-                              stdout=subprocess.PIPE, text=True, errors='replace') as proc:
+                              stdout=subprocess.PIPE, universal_newlines=True, errors='replace') as proc:
             for record in sections(proc.stdout):
                 key = record['Package'], record['Version']
                 if key in keys and key not in objects:

@@ -120,7 +120,7 @@ class Store27NativeGtkTests(unittest.TestCase):
         Adw.init()
         if not hasattr(Adw, "Dialog"):
             self.skipTest("requires libadwaita 1.5+")
-        app = Adw.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        app = Adw.Application(application_id="os.ming.Tests.StoreDiscovery", flags=Gio.ApplicationFlags.NON_UNIQUE)
         app.register(None)
         provider = Gtk.CssProvider()
         provider.load_from_data(store.MING_MINT_CSS.encode("utf-8"))
