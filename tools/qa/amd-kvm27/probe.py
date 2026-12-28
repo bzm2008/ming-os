@@ -136,7 +136,15 @@ def qmp_accepted(text):
                 for msg in replies))
 
 
-def model_preflight(profile):
+def refused_extensions(text):
+    # No QEMU paths, output, host details or raw CPUID dumps are exported.
+    tokens=set(re.findall(r'CPUID\.[A-Za-z0-9.:_-]+\.([a-zA-Z0-9_-]+)\s+\[bit [0-9]+\]',text))
+    return sorted(tokens & {'avx','fma','xsave','f16c','sse4a','sse4_1','sse4_2','rdtscp',
+                    'fxsr-opt','misalignsse','osvw','monitor','x2apic','lahf-lm','3dnowprefetch',
+                    'mmxext','pdpe1gb','svm','abm','lbrv','nrip-save','topoext','npt','vme'})
+
+
+def model_preflight(profile, details=None):
     # CPUs remain paused. There is no disk, guest code, NIC or host device.
     commands = '\n'.join(json.dumps({'execute': name, 'id': key}) for name, key in (
         ('qmp_capabilities', 'capabilities'), ('query-kvm', 'accelerator'), ('quit', 'quit'))) + '\n'
@@ -145,9 +153,12 @@ def model_preflight(profile):
             ['qemu-system-x86_64', '-machine', 'q35,accel=kvm', '-cpu', model_argument(profile),
              '-m', '128', '-smp', '2', '-nodefaults', '-display', 'none', '-serial', 'none',
              '-monitor', 'none', '-nic', 'none', '-S', '-qmp', 'stdio'],
-            input=commands, universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=25)
+            input=commands, universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=25)
     except (OSError, subprocess.SubprocessError):
         return False
+    if details is not None:
+        details[profile]=dict(qemu_started=result.returncode == 0,query_kvm=qmp_accepted(result.stdout),
+                              rejected_flags=refused_extensions(result.stderr))
     return result.returncode == 0 and qmp_accepted(result.stdout)
 
 
@@ -155,10 +166,11 @@ def preflight():
     info = host_gate()
     if info['status'] != 'eligible':
         return info
+    details={}
     results = {profile: ('unavailable' if not info['model_native_flags'][profile] else
-                         'eligible' if model_preflight(profile) else 'unavailable')
+                         'eligible' if model_preflight(profile,details) else 'unavailable')
                for profile in MODELS}
-    return dict(info, model_preflight=results,
+    return dict(info, model_preflight=results, checks=details,
                 status='eligible' if 'eligible' in results.values() else 'unavailable',
                 reason='named-model-kvm-preflight')
 

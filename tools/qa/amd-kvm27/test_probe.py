@@ -52,6 +52,12 @@ class Checks(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(probe.host_observation(text)['status'], 'unavailable')
 
+    def test_refused_feature_names_are_strictly_filtered(self):
+        lines='host does not support CPUID.80000001H:ECX.osvw [bit 9]\nCPUID.7.0.ebx.private [bit 1]'
+        # A numeric code may contain a register separated by a colon.
+        self.assertEqual(probe.refused_extensions(lines),['osvw'])
+        self.assertEqual(probe.refused_extensions('paths, machine names, osvw, arbitrary diagnostic'),[])
+
     def test_kvm_preflight_requires_accelerator_enabled(self):
         self.assertTrue(probe.qmp_accepted(qmp()))
         for text in (qmp(False), 'garbage', '[]', qmp() + '\n{"error":{}}'):

@@ -12,7 +12,7 @@ concurrency:
 jobs:
   original-models:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           cmp -s tools/qa/amd-kvm27/request <(head -n1 tools/qa/amd-kvm27/checkpoint)
-          test "$(sed -n '2p' tools/qa/amd-kvm27/checkpoint)" = "original-isa-after-tcg-scheduler"
+          test "$(sed -n '2p' tools/qa/amd-kvm27/checkpoint)" = "stock-ubuntu26-after-debian11"
           test "$(wc -l <tools/qa/amd-kvm27/checkpoint)" -eq 2
           evidence="$RUNNER_TEMP/amd-kvm27-evidence"
           mkdir "$evidence"

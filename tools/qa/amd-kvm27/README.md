@@ -7,7 +7,7 @@
 | `amd-fx` | `Opteron_G4-v1,svm=off,fma4=off,xop=off,enforce=on` | BIOS | 4 GiB | QXL |
 | `amd-piledriver` | `Opteron_G5-v1,svm=off,fma4=off,xop=off,tbm=off,enforce=on` | UEFI | 2 GiB | std |
 
-两个配置各使用双核及一个全新 48 GiB 可销毁虚拟磁盘，同一标准 GitHub Hosted Ubuntu 24.04 runner 串行执行。宿主须报告 `AuthenticAMD` 和可识别的 AMD CPU 产品型号、所需原生 CPU flags、已有可读写字符设备 `/dev/kvm`。每个模型先暂停 CPU、无磁盘、无网进行 QEMU `enforce=on` 和 QMP `query-kvm` 检查。宿主或模型不可用会得到明确 `unavailable`，不重新选机器，也不修改宿主内核、QEMU、KVM 权限或安全保护。实际安装的每次启动仍要求 `query-kvm` 同时 `present=true` 和 `enabled=true`。
+两个配置各使用双核及一个全新 48 GiB 可销毁虚拟磁盘，同一标准 GitHub Hosted Ubuntu 26.04 runner 串行执行。宿主须报告 `AuthenticAMD` 和可识别的 AMD CPU 产品型号、所需原生 CPU flags、已有可读写字符设备 `/dev/kvm`。每个模型先暂停 CPU、无磁盘、无网进行 QEMU `enforce=on` 和 QMP `query-kvm` 检查。宿主或模型不可用会得到明确 `unavailable`，不重新选机器，也不修改宿主内核、QEMU、KVM 权限或安全保护。实际安装的每次启动仍要求 `query-kvm` 同时 `present=true` 和 `enabled=true`。
 
 正常 Live 安装、磁盘首次/第二次登录、应用 GUI/拼音输入、A/B 槽身份检查、虚拟 DHCP、合成无音频 720p 视频及正常关闭复用现有 vm27 工具；仅在一次性 VM 内安排附加只读观察器。第二次启动记录两个来宾 CPU 的限定 flags 列表，对照 AMD 家族、必要 CPU 功能和缺失的 XSAVEOPT/SVM/FMA4/XOP/TBM。原 guest fixture 的内部 `--tcg` 参数只用于较长的观察预算和正常浏览器退出流程，真实加速器始终由独立 QMP 检查确定。
 
@@ -15,7 +15,7 @@
 
 ## 受控触发
 
-仅限 `codex/ming-os-27-rc2` 分支。固定的 `request` 和定向复核的 `checkpoint` 首行必须完全相同。后者第二行须为 `original-isa-after-tcg-scheduler`，表示并行和单线程 TCG 均出现安装器退出后，独立对照具备所需指令的 AMD 宿主。每次仅一次宿主判定，未匹配不自动重试。request 内容须为一行四字段且与 `tools/vm27/compat-candidate` 固定身份完全一致。此实验不允许使用其他镜像：
+仅限 `codex/ming-os-27-rc2` 分支。固定的 `request` 和定向复核的 `checkpoint` 首行必须完全相同。后者第二行须为 `stock-ubuntu26-after-debian11`，表示在 Debian QEMU 11 和此前版本均出现安装器退出后，在不同的标准 Ubuntu 环境独立核对原始指令，保存模型拒绝原因的有限枚举。每次仅一次宿主判定，未匹配不自动重试。request 内容须为一行四字段且与 `tools/vm27/compat-candidate` 固定身份完全一致。此实验不允许使用其他镜像：
 
 ```
 52137395155 a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17 596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2 1859129344
