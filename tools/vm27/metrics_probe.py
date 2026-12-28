@@ -47,6 +47,41 @@ def installed_certificate(g):
                 locked_permissions=True)
 
 
+STAGING = '/var/lib/ming-update/ab-staging'
+SCRATCH = STAGING+'/ming-beta-transfer-v1.inflight.iso'
+NEIGHBORS = (STAGING+'/stable-control.iso', STAGING+'/beta-00000000.iso')
+MARKER = b'RC3 disposable boot-only scratch control. Not an ISO.\n'
+
+
+def stage_cleanup_control(g):
+    require(g.realpath('/var/lib') == '/var/lib', 'unexpected system data directory')
+    for path in ('/var/lib/ming-update', STAGING):
+        if not g.exists(path):
+            g.mkdir_mode(path, 0o700)
+        info = g.lstatns(path)
+        require(g.realpath(path)==path and stat.S_ISDIR(info['st_mode'])
+                and info['st_uid']==0 and not info['st_mode'] & 0o022,
+                'unsafe test directory')
+    require(not g.ls(STAGING), 'nonempty staging on first install')
+    for path in (SCRATCH,) + NEIGHBORS:
+        g.write(path, MARKER)
+        g.chmod(0o600,path)
+
+
+def read_cleanup_control(vm):
+    require(vm.extended and vm.metrics and vm.proc.poll()==0, 'expected stopped extended VM')
+    with appliance(vm,True) as (g,build):
+        require(build['version']==BETA and not g.exists(SCRATCH) and not g.is_symlink(SCRATCH),
+                'interrupted beta scratch was not reclaimed')
+        for path in NEIGHBORS:
+            require(g.is_file(path) and g.realpath(path)==path and g.read_file(path)==MARKER
+                    and g.lstatns(path)['st_mode'] & 0o7777 == 0o600,
+                    'unrelated ISO or legacy control was changed')
+        (vm.out/'boot-cleanup.json').write_text(json.dumps(dict(
+            beta_scratch_removed=True, adjacent_controls_preserved=2,
+            build_id=build['build_id'], synthetic_files=True)))
+
+
 def prepare(vm):
     build = identity(vm)
     if build['version'] != BETA:
@@ -62,6 +97,8 @@ def prepare(vm):
                 'test sampler unexpectedly shipped')
         expected = {k:v for k,v in build.items() if k not in ('iso_sha256', 'iso_size')}
         require(json.loads(g.read_file('/etc/ming-os-build.json')) == expected, 'different installed root')
+        if vm.extended:
+            stage_cleanup_control(g)
         observed = installed_certificate(g)
         (vm.out/'installed-tls.json').write_text(json.dumps(observed))
         script = source + 'EXPECTED = ' + repr(expected) + '\n' + LAUNCH

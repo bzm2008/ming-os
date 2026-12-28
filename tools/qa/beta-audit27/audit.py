@@ -60,6 +60,7 @@ MATCH = {
     "usr/lib/ming-os/ming-ota-bundle.py": "assets/ming-ota-bundle.py",
     "etc/ming-update/state-compat.json": "assets/ming-state-compat.json",
     "usr/libexec/ming-first-run": "assets/ming-first-run.py",
+    "usr/lib/tmpfiles.d/ming-beta-scratch.conf": "tools/iso27/ming-beta-scratch.conf",
     "usr/local/sbin/ming-beta-stage": "system/ming-ai/ming-beta-stage",
     "usr/lib/ming-os/ming_beta.py": "system/ming-ai/ming_beta.py",
     "usr/lib/ming-os/ming_beta_manifest.py": "system/ming-ai/ming_beta_manifest.py",
@@ -260,7 +261,7 @@ def installed_packages(fs, inventory, manifest):
     require(actual == declared and sorted((n,v) for n,v,_ in actual) == reported, "dpkg-inventory-differs")
     packages = {n:(v,a) for n,v,a in actual}
     require(LOCAL <= packages.keys() and "ming-tea" in packages
-            and packages["ming-recorder"][0] == "27.0.0~rc3-1"
+            and packages["ming-recorder"][0] == "27.0.0~rc3-2"
             and packages["ming-tea"][0].startswith("26.4.7~ming27rc3.")
             and not set(packages).intersection({"cocomusic","wechat","linuxqq","wemeet","weixin","onlyoffice-desktopeditors"}),
             "unexpected-package-set")

@@ -9,13 +9,36 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
+from contextlib import contextmanager
 
 sys.path.insert(0,"/usr/local/lib/ming-os")
 from ming_beta_manifest import Error, MAX_JSON, SHA, ReleasePolicy, file_stamp, local_version, matches, require
 
 PATH="/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 ROOT=Path("/var/lib/ming-update/ab-staging")
+
+
+# This single private name is reserved for a beta transaction. The holder of
+# /run/ming-beta-stage.lock is the only writer. Boot-time tmpfiles removes
+# only this scratch name after an abrupt power loss, never other ISO files.
+INFLIGHT = "ming-beta-transfer-v1.inflight.iso"
+
+
+@contextmanager
+def staging_image():
+    path = ROOT / INFLIGHT
+    # An exclusive create rejects pre-existing files and symlinks. No part
+    # of the cache path, download name or user input chooses this path.
+    def exclusive(target, flags):
+        return os.open(target, flags | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with open(path, "x+b", opener=exclusive) as image:
+        created = os.fstat(image.fileno())
+        try:
+            yield image
+        finally:
+            # Do not remove a replacement object on any error path.
+            if os.path.lexists(path) and os.path.samestat(created, path.lstat()):
+                path.unlink()
 
 
 def open_cache(uid):
@@ -59,7 +82,7 @@ def request(uid,folder,digest):
             and info.st_uid==info.st_gid==0 and stat.S_IMODE(info.st_mode)==0o700)
     require(shutil.disk_usage(ROOT).free>=doc["size"]+512*1024**2)
     fd=os.open("image.iso",flags,dir_fd=folder)
-    with os.fdopen(fd,"rb") as stream, tempfile.NamedTemporaryFile(dir=ROOT,prefix="beta-",suffix=".iso") as image:
+    with os.fdopen(fd,"rb") as stream, staging_image() as image:
         stamp=file_stamp(os.fstat(fd),uid)
         require(stamp[2]==doc["size"])
         os.fchmod(image.fileno(),0o600)

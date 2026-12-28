@@ -685,6 +685,9 @@ def cold_boot(vm,secret,cycles):
         time.sleep(70)
     # Later cycles exercise power during the first supervision interval.
     normal_power(vm,'shutdown')
+    if vm.metrics and vm.extended and json.loads((vm.out/'build.json').read_bytes())['version']=='27.0.0-rc.3':
+        from metrics_probe import read_cleanup_control
+        read_cleanup_control(vm)
     from slot_check import check
     check(vm)
     if list(vm.out.glob('shortcut-retry-*.png')):

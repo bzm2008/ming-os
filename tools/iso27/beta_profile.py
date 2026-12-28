@@ -16,6 +16,7 @@ PROFILE = 'beta-candidate'
 BASE = 'debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f'
 OTA = 'a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a'
 FORBIDDEN = (
+    'var/lib/ming-update/ab-staging/ming-beta-transfer-v1.inflight.iso',
     'etc/ssl/certs/ssl-cert-snakeoil.pem', 'etc/ssl/private/ssl-cert-snakeoil.key',
     'usr/lib/ming-os/metrics27', 'etc/xdg/autostart/ming-qa-metrics.desktop',
     'etc/lightdm/lightdm.conf.d/99-ming-live.conf', 'etc/polkit-1/rules.d/47-ming-live.rules',
@@ -25,6 +26,7 @@ FORBIDDEN = (
 )
 MUST_MATCH = {
     'usr/lib/systemd/system/ming-local-certificate.service': 'tools/iso27/ming-local-certificate.service',
+    'usr/lib/tmpfiles.d/ming-beta-scratch.conf': 'tools/iso27/ming-beta-scratch.conf',
     'usr/local/sbin/ming-beta-stage': 'system/ming-ai/ming-beta-stage',
     'usr/local/sbin/ming-live-install': 'tools/iso27/ming-live-install',
     'usr/libexec/ming-lightdm-greeter': 'desktop/greeter/lightdm27/ming-lightdm-greeter',
@@ -105,7 +107,7 @@ def validate(root, src, build, mapping):
             and not mapping['missing_notices'] and not mapping['missing_sources']
             and not mapping['summary']['public_release_authorized'], 'unbound source inventory')
     packages = {row['binary']:row for row in mapping['installed']}
-    require(packages['ming-recorder']['version'] == '27.0.0~rc3-1' and
+    require(packages['ming-recorder']['version'] == '27.0.0~rc3-2' and
             packages['ming-tea']['version'].startswith('26.4.7~ming27rc3.') and
             all(row['copyright_sha256'] for name, row in packages.items() if name.startswith('ming-')),
             'native version or notice missing')

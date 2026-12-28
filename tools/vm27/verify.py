@@ -196,6 +196,9 @@ def verify(media, evidence, supplemental=None):
                 require(report["locked_permissions"] is True and report["private_key_read"] is False
                         and re.fullmatch("[a-f0-9]{64}", report["public_key_sha256"]), group+" TLS")
                 tls[group] = report["public_key_sha256"]
+                cleanup=read(folder / "boot-cleanup.json")
+                require(cleanup==dict(beta_scratch_removed=True, adjacent_controls_preserved=2,
+                        build_id=receipt["build_id"], synthetic_files=True),group+" staging boundary")
             sample=read(folder/"idle-metrics.json")
             require(evaluate_idle(json.dumps(sample["counters"]).encode(),memory)==sample,group+" idle")
             result["machines"][group]={"pairs":pairs,"idle":sample,"extended_apps":sorted(apps),
@@ -215,6 +218,7 @@ def verify(media, evidence, supplemental=None):
     if require_tls:
         require(len(set(tls.values())) == len(tls) == 4, "reused default identity across fresh installs")
         result['first_boot_public_keys'] = tls
+        result['boot_scratch_controls'] = dict(machines=len(tls),beta_reclaimed=True,neighbors_per_vm=2)
     if supplemental is not None:
         require(all((media/name).is_file() for name in
                     ("verified.json","archive-proof.json","image-repository.json","index-check.json")),
