@@ -17,6 +17,8 @@ NEW = '0.1.0+lab1'
 APP = 'ming-checksum'
 ORIGINAL = '/usr/share/ming-os/packages/ming-checksum_0.1.0_all.deb'
 MARKER = '/usr/share/doc/ming-checksum/QA-upgrade'
+NOTICE = 'usr/share/doc/ming-checksum/copyright'
+NOTICE_SHA = '82b00c5444b04b61e0435b71249a73ade25cfc7689f6c57793fbf01ee3878a66'
 DOC = b'Ming OS 27 disposable GUI update check: 0.1.0+lab1\n'
 LAB = '/var/lib/ming-qa-update'
 LIST = '/etc/apt/sources.list.d/ming-qa-update.list'
@@ -151,6 +153,31 @@ def version(g):
     return re.search('^Version: (.*)$', item, re.M)[1]
 
 
+def copy_approved_payload(archive, payload):
+    # The original build now ships its package notice. Include exactly
+    # the reviewed file, without accepting any other executable or link.
+    remaining = {'usr/bin/ming-checksum', 'usr/share/ming-checksum/app.py',
+                 'usr/share/ming-checksum/core.py', 'usr/share/applications/ming-checksum.desktop',
+                 'usr/share/icons/hicolor/scalable/apps/ming-checksum.svg', 'usr/share/doc/ming-checksum/README.md', NOTICE}
+    with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+        for entry in files:
+            if entry.isdir():
+                continue
+            name = entry.name[2:] if entry.name.startswith('./') else entry.name
+            require(entry.isfile() and name in remaining, 'unexpected application payload')
+            remaining.remove(name)
+            out = payload/name
+            out.parent.mkdir(parents=True, exist_ok=True)
+            require(0 < entry.size <= 2*1024**2, 'unexpected member size')
+            value = files.extractfile(entry).read()
+            if name == NOTICE:
+                require(hashlib.sha256(value).hexdigest() == NOTICE_SHA and entry.mode & 0o7777 == 0o644,
+                        'unrecognized packaged license')
+            out.write_bytes(value)
+            out.chmod(entry.mode & 0o777)
+    require(not remaining, 'incomplete application payload')
+
+
 def repo(g, work):
     original = work/'original.deb'
     g.download(ORIGINAL, str(original))
@@ -164,22 +191,8 @@ def repo(g, work):
                 (b'Package: ming-checksum', b'Version: 0.1.0', b'Architecture: all')),
             'unexpected source package')
     (payload/'DEBIAN/control').write_bytes(control.replace(b'\nVersion: 0.1.0\n', b'\nVersion: 0.1.0+lab1\n'))
-    remaining = {'usr/bin/ming-checksum', 'usr/share/ming-checksum/app.py',
-                 'usr/share/ming-checksum/core.py', 'usr/share/applications/ming-checksum.desktop',
-                 'usr/share/icons/hicolor/scalable/apps/ming-checksum.svg', 'usr/share/doc/ming-checksum/README.md'}
     archive = subprocess.check_output(['dpkg-deb', '--fsys-tarfile', original], timeout=15)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as files:
-        for entry in files:
-            if entry.isdir():
-                continue
-            name = entry.name[2:] if entry.name.startswith('./') else entry.name
-            require(entry.isfile() and name in remaining, 'unexpected application payload')
-            remaining.remove(name)
-            out = payload/name
-            out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(files.extractfile(entry).read())
-            out.chmod(entry.mode & 0o777)
-    require(not remaining, 'incomplete application payload')
+    copy_approved_payload(archive, payload)
     (payload/MARKER[1:]).write_bytes(DOC)
     deb = directory/f'{APP}_{NEW}_all.deb'
     subprocess.run(['dpkg-deb', '--root-owner-group', '--build', payload, deb], check=True, timeout=30)
@@ -250,6 +263,8 @@ def prepare(vm):
                 for p in (LAB, LIST, UNIT, WANT, MARKER)), 'expected pristine installation')
         if g.is_file(CACHE+'summary-v1.json'):
             require(not json.loads(g.read_file(CACHE+'summary-v1.json'))['count'], 'pending updates at baseline')
+        require(g.realpath('/'+NOTICE) == '/'+NOTICE and g.checksum('sha256', '/'+NOTICE) == NOTICE_SHA,
+                'installed license readback mismatch')
         deb = repo(g, Path(temp))
         g.mkdir_mode(LAB, 0o755)
         g.mkdir_mode(LAB+'/repo', 0o755)
@@ -269,7 +284,7 @@ def prepare(vm):
         g.ln_s('../ming-qa-update.service', WANT)
         return dict(build_id=build['build_id'], package=APP, installed=OLD, candidate=NEW,
                     sha256=hashlib.sha256(deb.read_bytes()).hexdigest(),
-                    original_sha256=g.checksum('sha256', ORIGINAL),
+                    original_sha256=g.checksum('sha256', ORIGINAL), notice_sha256=NOTICE_SHA,
                     application_sha256=g.checksum('sha256', '/usr/share/ming-checksum/app.py'))
 
 
@@ -282,6 +297,8 @@ def inspect(vm, before):
                 'fixture identity mismatch')
         installed = version(g)
         require(installed == NEW and g.read_file(MARKER) == DOC, 'upgrade missing on disk')
+        require(g.realpath('/'+NOTICE) == '/'+NOTICE and g.checksum('sha256', '/'+NOTICE)
+                == before['notice_sha256'] == NOTICE_SHA, 'upgrade changed the license')
         require(re.search(rb'(?m)^Upgrade: ming-checksum(?::\w+)? \(0\.1\.0, 0\.1\.0\+lab1\)$',
                           g.read_file('/var/log/apt/history.log')), 'missing exact apt transaction')
         data = json.loads(g.read_file(CACHE+'summary-v1.json'))
