@@ -69,3 +69,9 @@ python3 -B -m unittest discover -s tests -p test_amd27.py -v
 - [AMD FX Family 15h 00h–0Fh 数据资料，49686](https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/datasheets/49686_15h_Mod_00h-0Fh_FX-Series_PDS.pdf) 第 4 页列出 Bulldozer 指令。另见 [Family 15h 10h–1Fh Athlon 产品资料，52422](https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/datasheets/52422_15h_Mod_10h-1Fh_Athlon_PDS.pdf) 第 4 页的 Piledriver 类指令。
 - AMD 自己发布的 [GDC 2017 Ryzen CPU Optimization](https://gpuopen.com/download/GDC2017-Optimizing-For-AMD-Ryzen.pdf) 第 12 页的历代扩展矩阵包含 Phenom II、Llano、Bobcat、Jaguar、Bulldozer、Piledriver、Steamroller、Excavator 与 Zen，可核对无 AVX、AVX、AVX2 的代际差异及 Bobcat 的 SSSE3。
 - [Debian 13 amd64-baseline-support 的官方说明](https://packages.debian.org/trixie/amd64-baseline-support) 对应 x86-64 psABI v1；[Debian trixie 发布信息](https://www.debian.org/releases/trixie/) 界定 i386 为 amd64 的兼容架构使用。
+
+### 临时启动选项对照
+
+两种 Family 15h 模拟器配置有独立的定向复核。仅当联调 04 光盘的固定 SHA-256、原菜单以及 Linux 与 initrd 参数行全部匹配时，在本次 Live 启动项末尾加入 `noxsave`。按两种固件分别复核原始参数和修改后的完整参数画面，保留截图与摘要，其他画面不能继续。这个 [Linux 内核启动选项](https://www.kernel.org/doc/html/latest/admin-guide/kernel-parameters.html) 在安装介质的本次会话中改用传统的浮点与 SSE 状态。不会改变光盘、安装器、授信机制、虚拟 CPU 型号或最终磁盘的启动参数。
+
+首次硬盘启动从空白测试盘的实际安装结果进入。第二次硬盘启动必须查明内核命令行无 `noxsave`、双核均有 AVX、XSAVE、XSAVEOPT，两代之间的 FMA/F16C 差异保持且均不提供 AVX2。桌面、应用、输入、隔离网络、合成视频和关机检查保持原有门槛。此测试独立于默认启动，不能给默认方式或实际 AMD 硬件背书。只用 GitHub Actions 的测试虚拟机，不改变用户机器。

@@ -255,7 +255,8 @@ def exercise(vm,secret):
                    executor='kvm-cpuid-mask' if kvm_enabled else 'tcg-isa-emulation',
                    runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
                    tcg_scheduler=os.environ.get('MING_CPU_SCHEDULER','default'),
-                   live_boot='compatibility-graphics' if os.environ.get('MING_CPU_BOOT')=='graphics' else 'default',
+                   live_boot={'graphics':'compatibility-graphics','legacy-fpu':'temporary-live-noxsave','normal':'default'}[
+                       os.environ.get('MING_CPU_BOOT','normal')],
                    live_adapter=os.environ.get('MING_CPU_LIVE_DISPLAY','std'),
                    installed_boot='default',amd_graphics_hardware_tested=False, tcg_xsaveopt_added=bool(amd and 'xsaveopt=on' in cpu),
                    desktop_apps_observed=[
@@ -265,6 +266,12 @@ def exercise(vm,secret):
     print('Profile measurements',row,flush=True)
     require(row['phase']=='done' and row['cores']==2 and row['sse2'], 'wrong CPU or phase')
     if amd:
+        if os.environ.get('MING_CPU_BOOT')=='legacy-fpu':
+            option=json.loads((vm.out/'live-cpu-option.json').read_text())
+            require(option['submitted'] and option['persistent'] is False and option['cpu_profile']==cpu
+                    and row['avx'] is True and row['xsave'] is True and row['xsaveopt'] is True
+                    and row['live_adapter']=='std' and row['installed_boot']=='default',
+                    'installed machine must restore its full virtual CPU features')
         validate_amd(row, amd, vm.memory, vm.firmware)
         require(row.get('browser_window_closed') is True and type(row.get('browser_exit_code')) is int
                 and row['browser_exit_code'] == 0,

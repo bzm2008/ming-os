@@ -108,6 +108,10 @@ jobs:
           if [[ '${{ matrix.accelerator }}' == kvm ]]; then test -c /dev/kvm; fi
           boot=normal
           scheduler=default
+          if [[ "$GITHUB_EVENT_NAME" == push && $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry8' ]]; then
+            [[ '${{ matrix.accelerator }}' == tcg && '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]
+            boot=legacy-fpu
+          fi
           if [[ "$GITHUB_EVENT_NAME" == push && $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry5' ]]; then
             [[ '${{ matrix.accelerator }}' == tcg && '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]
             scheduler=single
@@ -119,7 +123,7 @@ jobs:
           sudo apt-get -qq update
           sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-system-modules-spice qemu-utils ovmf fdisk e2fsprogs \
             python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
-          sudo env MING_CPU_BOOT="$boot" MING_CPU_SCHEDULER="$scheduler" CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+          sudo timeout --signal=INT --kill-after=40s 50m env MING_CPU_BOOT="$boot" MING_CPU_SCHEDULER="$scheduler" CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             CANDIDATE_SHA="$CANDIDATE_SHA" CANDIDATE_DIGEST="$CANDIDATE_DIGEST" CANDIDATE_BYTES="$CANDIDATE_BYTES" \
             LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B tools/vm27/run.py "$RUNNER_TEMP/media" \
             "$RUNNER_TEMP/frames" "${{ matrix.firmware }}" --memory "${{ matrix.memory }}" --compat-check "${{ matrix.profile }}"
@@ -139,7 +143,7 @@ jobs:
             suite=forky
           fi
           docker build --build-arg SUITE="$suite" -t ming-rc2-compat-debian - <<'DOCKER'
-          ARG SUITE
+          ARG SUITE=13
           FROM debian:${SUITE}
           RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
               qemu-system-x86 qemu-system-modules-spice qemu-utils seabios ovmf fdisk e2fsprogs \
@@ -153,7 +157,7 @@ jobs:
           fi
           mkdir -m700 "$RUNNER_TEMP/emulator"
           trap 'if test -d "$RUNNER_TEMP/emulator/frames"; then mv "$RUNNER_TEMP/emulator/frames" "$RUNNER_TEMP/frames"; fi' EXIT
-          docker run --rm --network=none --device=/dev/kvm --cap-drop=ALL \
+          timeout --signal=INT --kill-after=35s 50m docker run --rm --network=none --device=/dev/kvm --cap-drop=ALL \
             --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
             -e MING_CPU_LIVE_DISPLAY="$live_display" -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA -e CANDIDATE_DIGEST -e CANDIDATE_BYTES \
             -e GITHUB_REPOSITORY -e GITHUB_REF -e LIBGUESTFS_BACKEND=direct \
@@ -174,6 +178,9 @@ jobs:
             ${{ runner.temp }}/frames/input*.png
             ${{ runner.temp }}/frames/desktop*.png
             ${{ runner.temp }}/frames/live.png
+            ${{ runner.temp }}/frames/boot-*.png
+            ${{ runner.temp }}/emulator/frames/compat-*-machine.json
+            ${{ runner.temp }}/emulator/frames/compat-live*.json
             ${{ runner.temp }}/frames/graphics-selected.png
             ${{ runner.temp }}/frames/mode-*.png
             ${{ runner.temp }}/frames/after-mode.png

@@ -48,7 +48,7 @@ def private_desktop():
             and (DMI/'sys_vendor').read_text().strip()=='QEMU'
             and os.environ.get('XDG_CURRENT_DESKTOP')=='Ming'
             and Path('/etc/ming-ota-slot').read_text().strip()=='A'
-            and 'boot=live' not in Path('/proc/cmdline').read_text().split()
+            and not {'boot=live','noxsave'}.intersection(Path('/proc/cmdline').read_text().split())
             and build['release_eligible'] is False and build['profile']=='vm-test'
             and build['architecture']=='amd64'
             and (sys.argv[1:]!=['--tcg'] or build['version']=='27.0.0-rc.2'))

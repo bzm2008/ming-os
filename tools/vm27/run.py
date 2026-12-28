@@ -226,6 +226,9 @@ class VM:
         # Preserve the content assertions and the measured power-off budget.
         if getattr(self, "compat_check", None) in AMD_PROFILES:
             timeout = {'finished':2040,'partition':300}.get(name, min(timeout * 3, 960))
+        if (getattr(self,'compat_check',None) in ('amd-fx','amd-piledriver') and
+                name in ('live','partition','account','finished','greeter','greeter-again','installed')):
+            (self.out/'compat-wait.json').write_text(json.dumps({'last_wait':name,'timeout_seconds':timeout}))
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             time.sleep(interval)
@@ -659,7 +662,13 @@ def exercise(vm,iso,cycles):
                 and vm.proc.args[vm.proc.args.index('-nic')+1]=='none','live virtual GPU was not confirmed')
         (vm.out/'compat-live-gpu.json').write_text(json.dumps(dict(device='virtio-vga-gl',
                  phase='live',physical_gpu=False,isolated=True,verified_by='QMP')))
-    recovery = os.environ.get('MING_CPU_BOOT') == 'graphics'
+    mode=os.environ.get('MING_CPU_BOOT','normal')
+    if mode not in ('normal','graphics','legacy-fpu'):
+        raise ValueError('unknown temporary Live boot variant')
+    if mode=='legacy-fpu':
+        from grub_fpu_trial import once
+        once(vm)
+    recovery = mode == 'graphics'
     if recovery:
         from graphics_probe import select_graphics, english
         from update_fixture import require, identity
