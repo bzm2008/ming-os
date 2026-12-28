@@ -39,7 +39,7 @@ def main():
     stock=runpy.run_path(str(ref))['recording_command']
     proof=Path('/proof/moving.json')
     versions={pkg:subprocess.check_output(['dpkg-query','-W','-f=${Version}',pkg],timeout=8).decode()
-              for pkg in ('libx264-164','ffmpeg','libavcodec61','python3-mlt','qemu-user','gstreamer1.0-plugins-good')}
+              for pkg in ('libx264-164','ffmpeg','libavcodec61','libmlt-data','python3-mlt','qemu-user','gstreamer1.0-plugins-good')}
     report=dict(synthetic=True,real_screen=False,profile_detection_input='synthetic cpuinfo',
                 encoder_runtime='native and TCG user-mode FFmpeg, not a full operating system',
                 source=PATCH,media_modified=False,versions=versions,original=digest(ref),
