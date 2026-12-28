@@ -49,7 +49,7 @@ trap 'echo "MING_QA_UPDATE:$step" >/dev/ttyS0' EXIT
 [[ ! -e /run/live/medium && $(cat /etc/ming-ota-slot) == A ]]
 [[ $(findmnt -nro SOURCE -T /) == /dev/vda* && $(findmnt -nro SOURCE -T /home) == /dev/vda* ]]
 [[ -d /home/mingtester && $(id -u mingtester) -ge 1000 ]]
-jq -e '.profile=="vm-test" and .release_eligible==false and .build_id=="@BUILD@"' /etc/ming-os-build.json
+jq -e '.profile=="beta-candidate" and .release_eligible==true and .version=="27.0.0-rc.3" and .architecture=="amd64"  and .build_id=="@BUILD@"' /etc/ming-os-build.json
 mv pending started
 step=index
 apt-get -o Dir::Etc::sourcelist=sources.list.d/ming-qa-update.list \
@@ -78,10 +78,8 @@ def identity(vm):
             and vm.disk.stat().st_uid == os.geteuid(), 'expected private vm27 CI disk')
     build = json.loads((vm.out/'build.json').read_bytes())
     sha = os.environ.get('CANDIDATE_SHA', '')
-    require(re.fullmatch('[a-f0-9]{40}', sha) and build['source_commit'] == sha
-            and build['version'] in ('27.0.0-beta.2', '27.0.0-beta.3', '27.0.0-rc.1', '27.0.0-rc.2') and build['profile'] == 'vm-test'
-            and build['release_eligible'] is False and build['architecture'] == 'amd64'
-            and re.fullmatch('2700-'+build['version'].split('-')[1].replace('.', '')+'-'+sha[:12]+r'-[0-9]{8}T[0-9]{6}Z', build['build_id']),
+    from candidate_identity import match
+    require(match(build, sha) and build['version'] != '27.0.0-beta.1',
             'unexpected update lab build')
     return build
 
@@ -121,7 +119,8 @@ def appliance(vm, readonly):
                 receipt = json.loads(g.read_file('/etc/ming-os-build.json'))
                 require(all(receipt[k] == build[k] for k in
                             ('profile', 'source_commit', 'version', 'build_id', 'architecture'))
-                        and receipt['release_eligible'] is False
+                        and receipt['release_eligible'] is build['release_eligible']
+                        and receipt.get('xiahai_included') == build.get('xiahai_included')
                         and g.read_file('/etc/ming-version').strip().decode() == build['version'],
                         'installed system identity mismatch')
             g.umount_all()

@@ -66,6 +66,9 @@ def exercise(vm, secret):
     delta = change_mode(vm)
     live = task_card(vm, 'light', True)
     normal_power(vm,'reboot')
+    if vm.metrics:
+        from metrics_probe import prepare
+        prepare(vm)
     vm.boot('restarted')
     signin(vm, secret, False)
     time.sleep(70)

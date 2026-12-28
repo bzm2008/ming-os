@@ -80,7 +80,7 @@ def observe(vm):
     build=identity(vm)
     media=json.loads((vm.out/'live-media.json').read_text())
     wizard=json.loads((vm.out/'wizard.json').read_text())
-    require(build['version']=='27.0.0-rc.2' and media['phase']=='live'
+    require(build['version']=='27.0.0-rc.3' and media['phase']=='live'
             and media['network']=='none' and vm.disk==vm.work/'disposable.qcow2'
             and vm.work.parent==Path('/tmp') and len(media['drives'])==2
             and [d['name'] for d in media['drives'] if not d['readonly']]==['disposable.qcow2']

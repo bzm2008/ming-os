@@ -20,10 +20,12 @@ os.environ['OMP_THREAD_LIMIT'] = '1'
 def verified_iso(folder):
     receipt = json.loads((folder/'build.json').read_text())
     iso, = folder.glob('ming-os-27.0.0-*-amd64.iso')
-    if (not iso.is_file() or iso.is_symlink() or receipt['release_eligible'] is not False or
-            receipt['profile'] != 'vm-test' or receipt['iso_size'] != iso.stat().st_size or
-            receipt['source_commit'] != os.environ['CANDIDATE_SHA']):
+    from candidate_identity import match, verify_profile
+    if (not iso.is_file() or iso.is_symlink() or receipt['iso_size'] != iso.stat().st_size or
+            not match(receipt, os.environ['CANDIDATE_SHA']) or
+            iso.name != 'ming-os-' + receipt['version'] + '-amd64.iso'):
         raise ValueError('invalid test media identity')
+    verify_profile(folder, receipt)
     with iso.open('rb') as f:
         if hashlib.file_digest(f, 'sha256').hexdigest() != receipt['iso_sha256']:
             raise ValueError('media digest mismatch')
@@ -653,6 +655,9 @@ def cold_boot(vm,secret,cycles):
                 print('Failed to inspect stopped guest',type(error).__name__,flush=True)
         raise
     normal_power(vm,'reboot')
+    if vm.metrics:
+        from metrics_probe import prepare
+        prepare(vm)
     vm.boot('restarted')
     signin(vm,secret,False)
     if vm.metrics:
@@ -684,7 +689,7 @@ def exercise(vm,iso,cycles):
         from graphics_probe import select_graphics, english
         from update_fixture import require, identity
         require(getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver')
-                and identity(vm)['version']=='27.0.0-rc.2' and vm.call('query-kvm')['enabled'] is False,
+                and identity(vm)['version']=='27.0.0-rc.3' and vm.call('query-kvm')['enabled'] is False,
                 'unexpected recovery validation')
         select_graphics(vm,65)
     live_text=vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
@@ -700,7 +705,8 @@ def exercise(vm,iso,cycles):
     if iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
                               'ming-os-27.0.0-beta.3-amd64.iso',
                               'ming-os-27.0.0-rc.1-amd64.iso',
-                              'ming-os-27.0.0-rc.2-amd64.iso') and os.environ.get('CANDIDATE_SHA') not in earlier:
+                              'ming-os-27.0.0-rc.2-amd64.iso',
+                              'ming-os-27.0.0-rc.3-amd64.iso') and os.environ.get('CANDIDATE_SHA') not in earlier:
         from installer_view import select
         select(vm,iso)
     else:
