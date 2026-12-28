@@ -96,7 +96,7 @@ jobs:
         id: host
         run: |
           set -euo pipefail
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7|10|12|13|14|15)$ &&
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7|10|12|13|14|15|17)$ &&
                 "$GITHUB_EVENT_NAME" == push && '${{ matrix.accelerator }}' == tcg &&
                 '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]; then
             echo 'debian=true' >> "$GITHUB_OUTPUT"
@@ -140,11 +140,11 @@ jobs:
           suite=13
           live_display=std
           guest_display=matrix
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(13|14|15)$ ]]; then
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(13|14|15|17)$ ]]; then
             guest_display=virgl
           fi
           frontend=()
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(7|10|12|13|14|15)$ ]]; then
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(7|10|12|13|14|15|17)$ ]]; then
             live_display=virtio-vga-gl
             frontend=(xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp +extension GLX" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy)
           fi
@@ -178,6 +178,12 @@ jobs:
               "$RUNNER_TEMP/emulator/display.json"
             cp "$RUNNER_TEMP/emulator/display.json" "$RUNNER_TEMP/live-emulator.json"
             echo 'Diskless firmware frame verified in the selected emulator image'
+            # Exercise guestfs as the same non-root user BEFORE a lengthy
+            # install. Its tiny anonymous test drive has no filesystem.
+            timeout -k 10s 130s docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
+              --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+              -e HOME=/tmp -e LIBGUESTFS_BACKEND=direct ming-rc2-compat-debian python3 -IBu -c \
+              'import guestfs; g=guestfs.GuestFS(python_return_dict=True); g.set_network(False); g.add_drive_scratch(67108864); g.launch(); device,=g.list_devices(); assert g.blockdev_getsize64(device)==67108864; g.shutdown(); g.close(); print("Guestfs isolated scratch ready")'
           fi
           timeout --signal=INT --kill-after=35s 50m docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
             --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \

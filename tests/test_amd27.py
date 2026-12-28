@@ -212,7 +212,13 @@ class AmdChecks(unittest.TestCase):
     def test_gl_scanout_rejects_arbitrary_destinations(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp).resolve()
-            self.assertEqual(isolated_display.permitted_output(base,base/'frame.ppm'),base/'frame.ppm')
+            for name in ('frame.ppm','performance.ppm','check.ppm','interaction.ppm','observed.ppm'):
+                self.assertEqual(isolated_display.permitted_output(base,base/name),base/name)
+            (base/'observed.ppm').write_bytes(b'owned')
+            self.assertEqual(isolated_display.permitted_output(base,base/'observed.ppm'),base/'observed.ppm')
+            os.link(base/'observed.ppm',base/'another-name')
+            with self.assertRaises(RuntimeError):
+                isolated_display.permitted_output(base,base/'observed.ppm')
             for f in ('other.png','../frame.ppm','/proc/1/fd/0','/tmp/test.ppm'):
                 with self.assertRaises(RuntimeError):
                     isolated_display.permitted_output(base,base/f)

@@ -16,7 +16,7 @@ def require(value, reason):
 
 def permitted_output(work, filename):
     dest = Path(filename)
-    if dest.parent == work and dest.name in ('frame.ppm', 'performance.ppm', 'check.ppm', 'interaction.ppm'):
+    if dest.parent == work and dest.name in ('frame.ppm', 'performance.ppm', 'check.ppm', 'interaction.ppm', 'observed.ppm'):
         require(not dest.is_symlink() and dest.resolve() == dest and
                 (not dest.exists() or (dest.stat().st_uid == os.geteuid() and
                  stat.S_ISREG(dest.stat().st_mode) and dest.stat().st_nlink == 1)), 'unsafe frame location')
