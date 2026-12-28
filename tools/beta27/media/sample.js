@@ -70,7 +70,44 @@ if (local) {
   result.toneHits = Number(button.dataset.hits || 0);
   result.firstMs = Number(button.dataset.first ?? -1);
 }
-if (!v || area(v) < 320 * 180) return result;
+if (!v || area(v) < 320 * 180) {
+  if (local || requestPlay || !v || !v.paused || !["none", "prompt"].includes(result.notice)) return result;
+  // Some broadcasts mount the element behind a visible launch cover.
+  // Never start an invisible element; the only permitted action here is a
+  // WebDriver click on a visible, labelled, unobstructed player button.
+  const frame = v.closest("#player, .player, #video_flash, .video_flash, .video-js, [data-player]");
+  const rect = v.getBoundingClientRect();
+  Object.assign(result, {
+    video_has_layout: rect.width > 0 && rect.height > 0,
+    video_onscreen: rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight,
+    covered_player: Boolean(frame && area(frame) >= 320 * 180),
+    visible_play_action: false
+  });
+  if (!result.covered_player || v.error) return result;
+  const deny = /付费|充值|购买|会员|登录|登陆|验证|广告|版权|转播权|地区限制|授权|订阅|开通|协议|密码|扫码|sign[ -]?in|subscribe|purchase|payment|advertisement|restricted/i;
+  if (deny.test(frame.innerText || "")) return result;
+  const targets = [];
+  for (const el of frame.querySelectorAll('button, [role="button"]')) {
+    if (el === v || el.contains(v) || el.disabled || area(el) < 100 ||
+        el.closest('a, form, [aria-disabled="true"], [aria-hidden="true"], dialog, [role="dialog"], [inert]')) continue;
+    const labels = [el.getAttribute('aria-label'), el.getAttribute('title'), el.innerText]
+      .filter(Boolean).map(t => t.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    const label = /^(?:点击|单击|开始|继续|点击开始)?播放(?:直播|视频|本节目)?$|^(?:click to )?play(?: video)?$/i;
+    if (!labels.length || !labels.every(t => label.test(t))) continue;
+    if (deny.test([el.id,el.className,frame.id,frame.className].join(" "))) continue;
+    const r = el.getBoundingClientRect(), page = frame.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < page.left || x > page.right || y < page.top || y > page.bottom ||
+        !el.contains(document.elementFromPoint(x, y))) continue;
+    targets.push(el);
+  }
+  if (targets.length === 1) {
+    result.play = targets[0];
+    result.visible_play_action = true;
+    result.trigger = "label";
+  }
+  return result;
+}
 
 const q = v.getVideoPlaybackQuality();
 Object.assign(result, {

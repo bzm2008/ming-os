@@ -213,8 +213,9 @@ def describe_player(s, report):
             value = s.get(key)
             if type(value) is int and 0 <= value <= 16777216:
                 report[key] = value
-        if type(s.get("document_complete")) is bool:
-            report["document_complete"] = s["document_complete"]
+        for key in ("document_complete", "video_has_layout", "video_onscreen", "covered_player", "visible_play_action"):
+            if type(s.get(key)) is bool:
+                report[key] = s[key]
     for key, choices in {
         "notice": ("region", "rights", "authorization", "browser", "unavailable", "prompt", "none"),
         "source": ("empty", "attached", "loading", "no_source"),
