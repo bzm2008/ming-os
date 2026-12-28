@@ -1,0 +1,23 @@
+{
+  "parent": "a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17",
+  "patch_commit": "ffbe60e5d54df24dc7f21963fa5216f31d04a537",
+  "patch_sha256": "dc86960f9171b1f3226f24d1e0340b6cdc13b321297edce71176b85067f8fa09",
+  "files": {
+    "desktop/greeter/lightdm27/ming-lightdm-greeter": {
+      "before": "59df3d567510d59cb809ecc737c2b388372637b81df0cbf857b69345a0f5e988",
+      "after": "259a15a4087bda140d3d907f23058fc319918f3ea9b13898d6e396a9d3bbcb21"
+    },
+    "desktop/greeter/lightdm27/software_display.py": {
+      "before": null,
+      "after": "b6c2b9ab77309caa33c03e21ac56f7d43124fec4e52ad2d51cf0bc088c7e5444"
+    },
+    "desktop/greeter/lightdm27/tests/test_software_display.py": {
+      "before": null,
+      "after": "715d51eb4f6a418a313e132540a2cf0d71deacd391d8036f2931593cdcbad6b0"
+    },
+    "tools/iso27/ming-live-install": {
+      "before": "4c0484fe50a7c36647391262af3d9f0f5344e6794fc9c10329c1560d781a425e",
+      "after": "2b05cf7f50b911453444bf988f66161d0ad89ba71ae5a797c9f657bb07b95645"
+    }
+  }
+}
