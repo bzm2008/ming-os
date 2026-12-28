@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Bind four-field candidate identity to its successful RC2 ISO job
+      - name: Bind four-field candidate identity to its successful RC3 ISO job
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

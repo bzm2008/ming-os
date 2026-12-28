@@ -1,4 +1,4 @@
-"""Disposable RC2 user session. Exercise the installed Gtk controls, never vendor UI."""
+"""Disposable RC3 user session. Exercise the installed Gtk controls, never vendor UI."""
 import json
 import os
 from pathlib import Path

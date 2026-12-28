@@ -1,4 +1,4 @@
-name: Ming 27 RC2 offline Tinglan and CoCo
+name: Ming 27 RC3 offline Tinglan and CoCo
 on:
   push:
     branches: [codex/ming-os-27-rc3]
@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify RC2 image identity
+      - name: Verify RC3 image identity
         env:
           GH_TOKEN: ${{ github.token }}
           QA_MODE: ${{ needs.plan.outputs.mode }}

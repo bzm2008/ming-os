@@ -314,7 +314,7 @@ def exercise_workspace(vm, secret):
 
 def main(folder, memory):
     import run
-    require(ci_only(), 'RC2 GitHub KVM isolated runner only')
+    require(ci_only(), 'RC3 GitHub KVM isolated runner only')
     media = folder / 'media'
     output = folder / 'workspace-report'
     require(media.resolve() == media and (media / 'build.json').is_file()

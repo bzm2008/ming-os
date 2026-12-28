@@ -384,7 +384,7 @@ def exercise_typing(vm, secret):
 
 def main(folder, memory):
     import run
-    require(ci_only(),'RC2 GitHub KVM isolated runner only')
+    require(ci_only(),'RC3 GitHub KVM isolated runner only')
     media,output = folder/'media',folder/'typing-report'
     require(media.resolve() == media and (media/'build.json').is_file() and not (media/'build.json').is_symlink()
             and not PIN.is_symlink() and output.resolve() == output and output.is_dir(),'invalid local input')
