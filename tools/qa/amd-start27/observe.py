@@ -12,9 +12,9 @@ import time
 SRC=Path(__file__).resolve().parents[3]
 PIN='a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17'
 SHA='596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2'
-STAGES=('launch','policy','mode','receipt','version','calamares','exit')
+STAGES=('launch','policy','mode','receipt','version','calamares','standard','glx','softglx','softpipe','softwareqt','softresult','exit')
 TAGS=('fatal','qt','modules','dbus','display','partition','denied','illegal','config','warning','storage','oserror',
-      'kernel_signal','loader','libc','libqt','icudata','libstd','opengl','libcalamares','graphics','no_log')
+      'kernel_signal','loader','libc','libqt','icudata','libstd','opengl','libcalamares','graphics','no_log','llvm','mesa','softgl','llvmpipe','softpipe')
 
 
 def require(ok):
@@ -47,13 +47,12 @@ printf 'MINGLAB_STAGE=launch/0;\n' >/dev/ttyS0
     block=r'''phase=calamares
 printf 'MINGLAB_STAGE=calamares/0;' >/dev/ttyS0
 set +e
-# A distinct comparison using only normal software UI settings on the lab
-# copy. The original ISO, kernel, authorization and CPU model stay fixed.
-export QT_QUICK_BACKEND=software QT_OPENGL=software LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=softpipe
-/usr/bin/calamares --version >/dev/null 2>&1
-printf 'MINGLAB_STAGE=version/%d;' "$?" >/dev/ttyS0
+# The unmodified launch runs first (no --version, no renderer variables).
+# Only a repeatable early crash permits the offline render comparison.
+ulimit -c 0
 /usr/bin/calamares > /run/ming-installer/calamares.log 2>&1
 status=$?
+printf 'MINGLAB_STAGE=standard/%d;' "$status" >/dev/ttyS0
 phase=exit
 log=/run/ming-installer/calamares.log
 if [[ -f $log && ! -L $log ]]; then
@@ -81,6 +80,7 @@ classify() {
         *libQt*) family=libqt ;;
         *libicu*) family=icudata ;;
         *libstdc++*) family=libstd ;;
+        *libLLVM*) family=llvm ;;
         *libGL*|*libEGL*|*swrast*|*libgallium*) family=opengl ;;
         *libcalamares*) family=libcalamares ;;
         *libxcb*|*libX11*) family=graphics ;;
@@ -90,7 +90,27 @@ classify() {
 }
 while IFS= read -r row; do
     case "$row" in *calamares*segfault*|*calamares*trap*) classify "$row" ;; esac
-done < <(journalctl -b -k -o cat --no-pager --quiet 2>/dev/null)
+done < <(dmesg --notime 2>/dev/null)
+if [[ $status == 139 ]]; then
+    for driver in llvmpipe softpipe; do
+        if [[ $driver == llvmpipe ]]; then stage=glx; else stage=softglx; fi
+        info=$(GALLIUM_DRIVER="$driver" timeout 25s /usr/bin/glxinfo -B 2>/dev/null)
+        printf 'MINGLAB_STAGE=%s/%d;' "$stage" "$?" >/dev/ttyS0
+        if grep -qi "renderer.*$driver" <<<"$info"; then
+            printf 'MINGLAB_TAG=%s;' "$driver" >/dev/ttyS0
+        fi
+        unset info
+    done
+    printf 'MINGLAB_STAGE=softpipe/0;' >/dev/ttyS0
+    GALLIUM_DRIVER=softpipe /usr/bin/calamares > /run/ming-installer/calamares.soft.log 2>&1
+    status=$?
+    printf 'MINGLAB_STAGE=softresult/%d;' "$status" >/dev/ttyS0
+    if [[ $status == 139 ]]; then
+        printf 'MINGLAB_STAGE=softwareqt/0;' >/dev/ttyS0
+        QT_QUICK_BACKEND=software /usr/bin/calamares > /run/ming-installer/calamares.qt.log 2>&1
+        status=$?
+    fi
+fi
 exit "$status"'''
     return source.replace(command,block)
 
@@ -130,7 +150,7 @@ def observe(work,profile):
         derived=hashlib.file_digest(f,'sha256').hexdigest()
     require(derived!=SHA)
     record=dict(profile=profile,original=SHA,diagnostic_sha256=derived,acceptance=False,
-                selected_destination=False,network=False,installer_observed=False,software_ui=True)
+                selected_destination=False,network=False,installer_observed=False,renderer_comparison=True)
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as name:
         lab=Path(name)
         out=lab/'private'
@@ -154,14 +174,16 @@ def observe(work,profile):
             require(mode(frame(vm),origin)=='clean')
             vm.click(x+828,y+548)  # Launch only. No disk choice, next steps or account fields.
             record['requested']=True
-            end=time.monotonic()+115
+            end=time.monotonic()+206
             while time.monotonic()<end:
                 time.sleep(2)
                 row=summary((lab/'live.serial').read_bytes())
                 record.update(row)
-                if any(phase=='exit' or code!=0 for phase,code in row['stages']):break
+                if any(phase=='exit' for phase,code in row['stages']):break
                 if '/dev/vda' in ocr(frame(vm),(80,54,1196,688),'eng',11,1):
                     record['installer_observed']=True
+                    record['observed_stage']=next((label for label,code in reversed(row['stages'])
+                              if label in ('calamares','softpipe','softwareqt')), 'unknown')
                     break
         finally:
             vm.stop()
