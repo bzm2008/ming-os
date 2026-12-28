@@ -73,6 +73,7 @@ EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found
           'sentinel_bus_owner', 'writer_candidate', 'writer_runtime', 'writer_home',
           'writer_home_rejected', 'writer_profile', 'writer_identity', 'writer_copy')
 EVENTS += ('writer_format_visual_pair','writer_format_ambiguous','writer_format_hover_confirmed')
+EVENTS += ('watch_transition','watch_unknown','watch_complete_nul')
 EVENTS += ('watch_bound_input','watch_reordered','watch_complete_flat','watch_profile_pending','watch_actor_verified')
 EVENTS += ('watch_ready','watch_candidate','watch_timeout','watch_error','watch_exact',
            'watch_home','watch_wrong_home','watch_missed_argv','watch_memfd','watch_pidfd',
@@ -172,6 +173,11 @@ def observed_start(raw,home,private_input):
         form = 'watch_reordered'
     elif command == 'tea_argv_flat':
         form = 'watch_complete_flat'
+    elif command == 'tea_argv' and home == 'missing':
+        # All three original arguments were read. The next kernel read
+        # saw a cleared HOME block. Require the anonymous input and a
+        # later same-UID SingletonLock like the two normalized variants.
+        form = 'watch_complete_nul'
     else:
         return ()
     return ('watch_bound_input',form,'watch_home' if home=='verified' else 'watch_profile_pending')
@@ -179,11 +185,13 @@ def observed_start(raw,home,private_input):
 
 def launch_proven(events):
     seq=set(events)
+    if 'watch_complete_nul' in seq and 'watch_profile_pending' not in seq:
+        return False
     if 'watch_exact' in seq or 'tea_argv' in seq:
         return {'watch_exact','tea_argv','watch_home'}<=seq and not seq.intersection(
-            {'watch_reordered','watch_bound_input','watch_complete_flat','watch_profile_pending'})
+            {'watch_reordered','watch_bound_input','watch_complete_flat','watch_complete_nul','watch_profile_pending'})
     return ({'watch_bound_input','watch_memfd','watch_actor_verified','tea_lock','tea_state'}<=seq
-            and len(seq.intersection({'watch_reordered','watch_complete_flat'}))==1
+            and len(seq.intersection({'watch_reordered','watch_complete_flat','watch_complete_nul'}))==1
             and len(seq.intersection({'watch_home','watch_profile_pending'}))==1
             and not seq.intersection({'tea_home_rejected','watch_wrong_home','watch_missed_argv'}))
 

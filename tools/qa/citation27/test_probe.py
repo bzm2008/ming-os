@@ -229,6 +229,20 @@ class ProbeTest(unittest.TestCase):
         for value in (exe,b'Ming Tea',b'electron',raw+b' --extra',b' '.join((b'other',flag,app))):
             self.assertFalse(proof.observed_start(value,'verified',True))
 
+    def test_initial_vector_with_environment_change_needs_private_binding(self):
+        vector=b'\0'.join(proof.ELECTRON_ARGV)+b'\0'
+        seen=proof.observed_start(vector,'missing',True)
+        self.assertEqual(seen,('watch_bound_input','watch_complete_nul','watch_profile_pending'))
+        needed=['watch_memfd','watch_actor_verified','tea_lock','tea_state']+list(seen)
+        self.assertTrue(proof.launch_proven(needed))
+        for tag in needed:
+            self.assertFalse(proof.launch_proven([v for v in needed if v!=tag]))
+        for tag in ('watch_reordered','watch_home','watch_wrong_home','watch_exact'):
+            self.assertFalse(proof.launch_proven(needed+[tag]))
+        self.assertFalse(proof.observed_start(vector,'rejected',True))
+        self.assertFalse(proof.observed_start(vector,'missing',False))
+        self.assertFalse(proof.observed_start(vector+b'--extra\0','missing',True))
+
     def test_reject_partial(self):
         sha = 'f'*40
         steps = ('installed_pins empty_profiles browser_profile toolbar_pointer '

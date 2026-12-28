@@ -477,6 +477,30 @@ class TeaLaunch:
                             except OSError:
                                 pass
                             original = observed_start(raw,home,channel)
+                            # Electron may clear the original environment block
+                            # between reading argv and HOME. Never retry an
+                            # extra argument, a contradictory user directory,
+                            # an unknown title, or another actor. Only re-read
+                            # a blank transitional snapshot on the same pidfd.
+                            if (not original and channel and home != 'rejected'
+                                    and not raw.rstrip(b'\0')):
+                                self.events.append('watch_transition')
+                                for _ in range(6):
+                                    self.cancel.wait(.002)
+                                    if (select.select([fd], [], [], 0)[0] or start_tick(proc) != born
+                                            or os.readlink(proc/'exe') != str(ELECTRON)
+                                            or os.readlink(stdin) != '/memfd:ming-citation (deleted)'
+                                            or not os.path.samestat(prop,stdin.stat())):
+                                        self.events.append('watch_replaced')
+                                        break
+                                    raw = (proc/'cmdline').read_bytes()
+                                    home = session_home((proc/'environ').read_bytes())
+                                    if raw.rstrip(b'\0') or home == 'rejected':
+                                        original = observed_start(raw,home,True)
+                                        break
+                            if not original:
+                                reason = runtime_title(raw)
+                                self.events.append(reason if reason in EVENTS else 'watch_unknown')
                             del raw
                         except BaseException:
                             os.close(fd)
@@ -494,7 +518,12 @@ class TeaLaunch:
                         return
                     self.events.extend(original)
                     return
-                self.cancel.wait(.0005)
+                # During the click and the native-host start, avoid a timer
+                # slice that can span all of Electron's original argv lifetime.
+                if time.monotonic() < end - 6.5:
+                    os.sched_yield()
+                else:
+                    self.cancel.wait(.0005)
             self.events.append('watch_timeout')
         except Exception:
             self.events.append('watch_error')
@@ -506,7 +535,7 @@ class TeaLaunch:
             mark(event)
         check(('watch_home' in self.events or
                {'watch_bound_input','watch_memfd','watch_profile_pending'}<=set(self.events))
-              and 'watch_error' not in self.events)
+              and not {'watch_error','watch_replaced'}.intersection(self.events))
         self.verify(self.pid)
 
     def verify(self, pid):
