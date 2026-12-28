@@ -1,0 +1,78 @@
+name: Ming 27 independent beta media inventory
+on:
+  push:
+    branches: [codex/ming-os-27-rc3]
+    paths: ['tools/qa/beta-audit27/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate the exact candidate pin
+        id: pin
+        run: |
+          set -euo pipefail
+          read -r run sha digest bytes extra < tools/qa/beta-audit27/request
+          [[ -z "$extra" && $(wc -l < tools/qa/beta-audit27/request) == 1 ]]
+          [[ "$run" =~ ^[1-9][0-9]{5,16}$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          printf 'run=%s\nsha=%s\ndigest=%s\nbytes=%s\n' "$run" "$sha" "$digest" "$bytes" >> "$GITHUB_OUTPUT"
+      - name: Fetch exact candidate build and its successful image-job evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ steps.pin.outputs.run }}
+          SOURCE_SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e --arg sha "$SOURCE_SHA" '
+            select(.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+                   .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml")
+            | {id, head_sha, head_branch, path, repository: .head_repository.full_name}' > "$RUNNER_TEMP/beta-audit-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs" | jq -e '
+            [.jobs[] | select(.name=="image" and .conclusion=="success")] | select(length==1)
+            | .[0] | {id, name, conclusion}' > "$RUNNER_TEMP/beta-audit-job.json"
+          gh run download "$SOURCE_RUN" -n "ming27-beta-$SOURCE_SHA" --dir "$RUNNER_TEMP/beta-audit-media"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ steps.pin.outputs.sha }}
+          path: beta-audit-source
+          persist-credentials: false
+      - name: Prepare host-only file readers
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends xorriso squashfs-tools mtools gpgv dpkg python3
+          test "$(git -C beta-audit-source rev-parse HEAD)" = '${{ steps.pin.outputs.sha }}'
+          mkdir -m700 "$RUNNER_TEMP/beta-audit-private" "$RUNNER_TEMP/beta-audit-report"
+      - name: Inspect ISO and packages as a non-root, networkless reader
+        env:
+          SOURCE_RUN: ${{ steps.pin.outputs.run }}
+          SOURCE_SHA: ${{ steps.pin.outputs.sha }}
+          SOURCE_DIGEST: ${{ steps.pin.outputs.digest }}
+          SOURCE_BYTES: ${{ steps.pin.outputs.bytes }}
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups --no-new-privs \
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C TZ=UTC HOME="$RUNNER_TEMP/beta-audit-private" \
+            GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            timeout -k 10s 25m /usr/bin/python3 -IB tools/qa/beta-audit27/audit.py \
+            "$RUNNER_TEMP/beta-audit-media" "$PWD/beta-audit-source" "$RUNNER_TEMP/beta-audit-private" \
+            "$RUNNER_TEMP/beta-audit-report" "$RUNNER_TEMP/beta-audit-run.json" "$RUNNER_TEMP/beta-audit-job.json" \
+            "$SOURCE_RUN" "$SOURCE_SHA" "$SOURCE_DIGEST" "$SOURCE_BYTES"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-beta-independent-audit
+          path: |
+            ${{ runner.temp }}/beta-audit-report/audit.json
+            ${{ runner.temp }}/beta-audit-report/installed-packages.json
+            ${{ runner.temp }}/beta-audit-report/local-packages.json
+            ${{ runner.temp }}/beta-audit-report/npm-components.json
+          if-no-files-found: error
+          retention-days: 7
