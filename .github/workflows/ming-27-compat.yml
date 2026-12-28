@@ -96,7 +96,7 @@ jobs:
         id: host
         run: |
           set -euo pipefail
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) == "d04 fullretry3" &&
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6)$ &&
                 "$GITHUB_EVENT_NAME" == push && '${{ matrix.accelerator }}' == tcg &&
                 '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]; then
             echo 'debian=true' >> "$GITHUB_OUTPUT"
@@ -128,12 +128,22 @@ jobs:
         run: |
           set -euo pipefail
           test -c /dev/kvm
-          docker build -t ming-rc2-compat-debian - <<'DOCKER'
-          FROM debian:13
+          suite=13
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry6' ]]; then
+            suite=forky
+          fi
+          docker build --build-arg SUITE="$suite" -t ming-rc2-compat-debian - <<'DOCKER'
+          ARG SUITE
+          FROM debian:${SUITE}
           RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
               qemu-system-x86 qemu-system-modules-spice qemu-utils seabios ovmf fdisk e2fsprogs \
               python3-guestfs linux-image-amd64 python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
           DOCKER
+          version=$(docker run --rm --network=none --cap-drop=ALL ming-rc2-compat-debian qemu-system-x86_64 --version | sed -n '1p')
+          echo "$version"
+          if [[ "$suite" == forky ]]; then
+            [[ "$version" == 'QEMU emulator version 11.'* ]]
+          fi
           mkdir -m700 "$RUNNER_TEMP/emulator"
           trap 'if test -d "$RUNNER_TEMP/emulator/frames"; then mv "$RUNNER_TEMP/emulator/frames" "$RUNNER_TEMP/frames"; fi' EXIT
           docker run --rm --network=none --device=/dev/kvm --cap-drop=ALL \
