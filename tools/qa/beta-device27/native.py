@@ -9,6 +9,8 @@ import sys
 import time
 from unittest.mock import patch
 
+RUN, SOURCE, DIGEST, SIZE = Path("/lab/qa/request").read_text().split()
+
 assert Path("/.dockerenv").is_file() and os.geteuid()!=0 and set(os.listdir("/sys/class/net"))=={"lo"}
 assert Path.home()==Path("/home/betatest") and os.environ["DISPLAY"].startswith(":")
 ROOT=Path("/lab")
@@ -68,8 +70,8 @@ def gui():
 
     snap("unpaired")
     with patch.object(beta,"paired",return_value=True):
-        window.beta.receive("check",{"status":"available","version":"27.0.0-beta.9","size":1<<30,
-            "checksum":"a"*64,"ready":False,"downloaded":10737418})
+        window.beta.receive("check",{"status":"available","version":"27.0.0-rc.3","size":int(SIZE),
+            "checksum":DIGEST,"ready":False,"downloaded":10737418})
         snap("simulated-ready")
         window.beta.download=True
         window.beta.refresh()
@@ -86,6 +88,7 @@ if __name__=="__main__":
     cases=gui()
     report={"scope":"Debian 13 isolated session, real Secret Service, simulated GUI states",
             "separate_records":True,"clear_only_beta":True,"screens":cases,"external_requests":False,
-            "installation":False,"ok":True}
+            "installation":False,"ok":True,"simulation":True,
+            "source_run":RUN,"source":SOURCE,"candidate_bytes":int(SIZE),"candidate_sha256":DIGEST}
     (OUT/"report.json").write_text(json.dumps(report,indent=2))
     print(json.dumps(report))

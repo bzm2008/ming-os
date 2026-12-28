@@ -1,9 +1,16 @@
 #!/bin/bash
 set -euo pipefail
-[[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os && ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-rc2 ]]
+[[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os && ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-rc3 ]]
 test -d "$RUNNER_TEMP"
+read -r source_run source_commit source_sha source_bytes extra < tools/qa/beta-device27/request
+[[ -z $extra && $source_run =~ ^[0-9]+$ && $source_commit =~ ^[a-f0-9]{40}$ &&
+   $source_sha =~ ^[a-f0-9]{64}$ && $source_bytes =~ ^[1-9][0-9]{8,9}$ ]]
+# The GUI state is synthetic. The broker and GTK modules must be the exact
+# ones that went into the media the approval exercise is associated with.
+git fetch --no-tags --no-recurse-submodules --depth=1 origin "$source_commit"
+git diff --exit-code "$source_commit" HEAD -- apps/ming-updates system/ming-ai assets/ming-ota-ab-stage.sh
 timeout -k 10s 300s docker build -t ming-beta-device - <<'IMAGE'
-FROM debian:13
+FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
 RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq --no-install-recommends install \
   python3-gi python3-aiohttp python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1 fonts-noto-cjk adwaita-icon-theme librsvg2-common xauth xvfb \
   dbus-x11 gnome-keyring libsecret-tools jq minisign imagemagick && useradd -m -s /bin/bash betatest
