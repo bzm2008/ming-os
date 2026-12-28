@@ -360,6 +360,13 @@ def command_status(args):
     print(json.dumps(current_status(args.layout), ensure_ascii=True))
 
 
+def current_boot_id():
+    value = pathlib.Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    if not re.fullmatch("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", value):
+        raise ContractError("invalid boot identity")
+    return value
+
+
 def command_begin(args):
     status = current_status(args.layout)
     if args.target != status["inactive_slot"]:
@@ -368,6 +375,9 @@ def command_begin(args):
         _load_regular(args.layout), status["active_slot"], args.target,
         args.version, args.checksum, args.build_id,
     )
+    # During later upgrades the health timer is already running on A.
+    # Preserve the pending transaction until the machine actually reboots.
+    transaction["staged_boot_id"] = current_boot_id()
     _write_atomic(args.transaction, transaction)
     print(json.dumps(transaction, ensure_ascii=True))
 
@@ -375,6 +385,12 @@ def command_begin(args):
 def command_observe(args):
     status = current_status(args.layout)
     transaction = _load_regular(args.transaction)
+    if (transaction.get("status") == "pending"
+            and status["active_slot"] == transaction.get("previous_slot")
+            and transaction.get("staged_boot_id") and transaction["staged_boot_id"] == current_boot_id()):
+        # A timer tick in the staging session is not a return from GRUB.
+        print(json.dumps(transaction, ensure_ascii=True))
+        return
     current_build_id = args.build_id
     if not current_build_id:
         try:
