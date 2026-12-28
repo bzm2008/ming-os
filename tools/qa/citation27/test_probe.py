@@ -264,7 +264,7 @@ class ProbeTest(unittest.TestCase):
                  'writer_focus writer_title writer_typed writer_marker writer_save_requested '
                  'writer_new_bytes writer_content_valid writer_reopened writer_styles '
                  'writer_save_icon writer_save_hover writer_save_verified writer_save_pointer '
-                 'writer_original_verified writer_saved_stable writer_post_save_frame writer_checked_disk').split()
+                 'writer_original_verified writer_saved_stable writer_popup_closed writer_stable_window writer_post_save_frame writer_checked_disk').split()
         for op in ('create','write'):
             steps.extend(op+'_'+tag for tag in ('identity','focused','frame','scope','deny','allow',
                          'buttons_visible','labels_drawn','window_coords','hover','stable','pressed','closed'))
@@ -296,7 +296,7 @@ class ProbeTest(unittest.TestCase):
         for event in ('writer_save_icon','writer_save_hover','writer_save_pointer','writer_marker','writer_new_bytes','writer_original_verified','writer_styles',
                       'create_hover','write_deny','write_stable','create_frame','write_window_coords',
                       'watch_ready','watch_exact','watch_home','watch_epoch','watch_pidfd',
-                      'watch_continuity','tea_argv','tea_lock','tea_action_rechecked'):
+                      'watch_continuity','tea_argv','tea_lock','tea_action_rechecked','writer_stable_window','writer_popup_closed'):
             with self.assertRaises(RuntimeError):
                 proof.validate({**report,'events':[k for k in steps if k != event]},sha)
         for event in ('tea_argv_rejected','tea_title_unknown','tea_title_extra','watch_error',

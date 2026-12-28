@@ -1203,6 +1203,7 @@ def edit(tea):
             mark('writer_identity')
             return foreground(wid,pid)
     pair = wait(writer, 42)
+    born = start_tick(Path('/proc',str(pair[1])))
     mark('writer_window')
     time.sleep(1.7)
     work, = folder.glob('*/Cedar · 副本.docx')
@@ -1265,7 +1266,37 @@ def edit(tea):
     mark('writer_checked_disk')
     REPORT.update(protected_copy_changed=True, original_unchanged=True, edited=digest(raw))
     mark('writer_saved')
-    wait(lambda: x('getactivewindow') == pair[0], 6)
+    # The WM can return to the previous app when the transient closes.
+    # Re-select only the very same ordinary-user Writer and the same
+    # visible Cedar window. Do not send input while a modal is showing.
+    def original_editor():
+        proc = Path('/proc',str(pair[1]))
+        check(start_tick(proc)==born and proc.stat().st_uid==os.getuid() and
+              (proc/'exe').resolve(strict=True)==Path('/usr/lib/libreoffice/program/soffice.bin'))
+        if pair[0] not in windows('Cedar') or pid_of(pair[0])!=pair[1]:
+            return None
+        for item,label,role in items(pair[1]):
+            if role not in (Atspi.Role.ALERT,Atspi.Role.DIALOG,Atspi.Role.PUSH_BUTTON):
+                continue
+            if role==Atspi.Role.PUSH_BUTTON and not word_format_button(label,translated):
+                continue
+            state=item.get_state_set()
+            if (state.contains(Atspi.StateType.SHOWING) and
+                    (role!=Atspi.Role.ALERT or state.contains(Atspi.StateType.MODAL))):
+                mark('writer_popup_pending')
+                return None
+        mark('writer_popup_closed')
+        if x('getactivewindow')!=pair[0]:
+            mark('writer_focus_restore')
+            check(foreground(*pair)==pair)
+            time.sleep(.32)
+        if not focused_frame(pair,'writer'):
+            return None
+        writer_focused(pair)
+        return True
+    wait(original_editor, 12)
+    check(digest(work.read_bytes())==REPORT['edited'] and
+          digest(DEST.read_bytes())==digest(original.read_bytes())==REPORT['document'])
     mark('writer_stable_window')
     writer_snapshot(pair,'writer_post_save_frame')
     key(pair,'ctrl+w')

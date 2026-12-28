@@ -84,7 +84,7 @@ EVENTS += ('watch_ready','watch_candidate','watch_timeout','watch_error','watch_
            'tea_title_rewrite','tea_screenshot','tea_wait_ocr','chooser_typed','chooser_gone',
            'chooser_still_open','sentinel_create_audited','sentinel_write_audited',
            'writer_save_requested','writer_format_dialog','writer_format_accepted','writer_saved_copy',
-           'writer_stable_window','tea_action_rechecked')
+           'writer_stable_window','writer_focus_restore','writer_popup_pending','writer_popup_closed','tea_action_rechecked')
 EVENTS += ('writer_ready','writer_focus','writer_selection','writer_title','writer_title_missing',
            'writer_typed','writer_marker','writer_marker_missing','writer_initial_frame',
            'writer_unmodified','writer_new_bytes','writer_partial_zip','writer_xml_incomplete',
@@ -457,7 +457,7 @@ def validate(data, sha):
               and all(key in events for key in ('writer_focus','writer_title','writer_typed',
                   'writer_marker','writer_save_requested','writer_new_bytes','writer_content_valid',
                   'writer_reopened','writer_styles','writer_original_verified','writer_saved_stable',
-                  'writer_post_save_frame','writer_checked_disk','writer_save_icon',
+                  'writer_post_save_frame','writer_stable_window','writer_popup_closed','writer_checked_disk','writer_save_icon',
                   'writer_save_hover','writer_save_verified','writer_save_pointer'))
               and not any(evt.startswith('pin_mismatch_') for evt in events)
               and all(op+'_'+tag in events for op in ('create','write') for tag in
