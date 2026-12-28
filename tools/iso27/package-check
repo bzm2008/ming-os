@@ -30,6 +30,7 @@ cmp system/ming-ai/org.mingos.beta-stage.policy "$root/usr/share/polkit-1/action
 cmp apps/ming-updates/beta.py "$root/usr/local/lib/ming-os/ming-updates/beta.py"
 cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installer"
 cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
+cmp assets/ming-store.py "$root/usr/local/bin/ming-store"
 # Check both the bytes in the package and the exact allowed app resource.
 cmp apps/ming-agent/app-chat/assets/tea-hills.svg "$root/usr/lib/ming-tea/app-chat/assets/tea-hills.svg"
 grep -Fq "['/assets/tea-hills.svg', 'image/svg+xml']" "$root/usr/lib/ming-tea/app-chat/main.mjs"

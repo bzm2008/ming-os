@@ -240,6 +240,7 @@ window.ming-store headerbar { background: @surface; }
 .ming-store-card-actions { margin-top: 8px; }
 .ming-store-card button { min-height: 30px; border-radius: 11px; }
 .ming-store-card button.suggested-action { background: @accent; color: white; }
+.ming-store-message-list { background: transparent; }
 .ming-store-message { min-height: 62px; padding: 12px 14px; margin-bottom: 8px; }
 .ming-store-message-loading { border-left-color: @accent; background: alpha(@accent_soft, .48); }
 .ming-store-message-empty { border-left-color: alpha(@muted, .55); background: alpha(@surface_soft, .70); }
@@ -2295,7 +2296,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         row.add_css_class("ming-store-message")
         if tone in ("loading", "empty", "error", "warning", "success"):
             row.add_css_class("ming-store-message-" + tone)
-        page.append(row)
+        # Adw.ActionRow inherits Gtk.ListBoxRow. Keyboard focus and button
+        # activation rely on a real list parent even in a single-message card.
+        group = page.get_last_child()
+        if not isinstance(group, Gtk.ListBox) or not group.has_css_class("ming-store-message-list"):
+            group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            group.add_css_class("ming-store-message-list")
+            page.append(group)
+        group.append(row)
         return row
 
     def load_page_async(loader, renderer, empty_title, empty_subtitle):
@@ -2389,12 +2397,22 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button.set_sensitive(button.store_action is not None)
         return False
 
+    download_refresh = {"source": 0}
+
+    def render_download_changes():
+        download_refresh["source"] = 0
+        if not jobs.closed and current_page["name"] == "downloads":
+            show_downloads()
+        return GLib.SOURCE_REMOVE
+
     def job_changed():
         count = sum(not job.get("result") for job in jobs.jobs)
         count_label.set_text(str(count))
         count_label.set_visible(bool(count))
-        if current_page["name"] == "downloads":
-            show_downloads()
+        # A retry click is still executing on the old row. Coalesce state
+        # changes and let the worker start before rebuilding its controls.
+        if current_page["name"] == "downloads" and not download_refresh["source"] and not jobs.closed:
+            download_refresh["source"] = GLib.idle_add(render_download_changes)
 
     jobs = StoreJobs(controller, GLib.idle_add, job_changed, GLib.timeout_add_seconds)
 
@@ -3501,6 +3519,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         page_generation["value"] += 1
         current_page["name"] = "closed"
         jobs.closed = True
+        if download_refresh["source"]:
+            GLib.source_remove(download_refresh["source"])
+            download_refresh["source"] = 0
         for job in list(jobs.jobs):
             if job["state"] in ("queued", "paused"):
                 jobs.cancel(job)

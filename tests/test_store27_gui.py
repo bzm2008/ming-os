@@ -120,7 +120,7 @@ class Store27NativeGtkTests(unittest.TestCase):
         Adw.init()
         if not hasattr(Adw, "Dialog"):
             self.skipTest("requires libadwaita 1.5+")
-        app = Adw.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+        app = Adw.Application(application_id="os.ming.Tests.StoreDiscovery", flags=Gio.ApplicationFlags.NON_UNIQUE)
         app.register(None)
         provider = Gtk.CssProvider()
         provider.load_from_data(store.MING_MINT_CSS.encode("utf-8"))
@@ -201,8 +201,16 @@ class Store27NativeGtkTests(unittest.TestCase):
         next(item for item in widgets() if isinstance(item, Gtk.Button)
              and item.get_tooltip_text() == "下载管理").emit("clicked")
         wait(lambda: "测试授权取消" in labels())
-        next(item for item in widgets() if isinstance(item, Gtk.Button)
-             and item.get_label() == "重试" and item.get_mapped()).emit("clicked")
+        cards = named("ming-store-message")
+        self.assertTrue(cards)
+        self.assertTrue(all(isinstance(item.get_parent(), Gtk.ListBox) for item in cards))
+        retry = next(item for item in widgets() if isinstance(item, Gtk.Button)
+                     and item.get_label() == "重试" and item.get_mapped())
+        retry.emit("clicked")
+        # The active control must survive its own callback. Even a second
+        # immediate click cannot submit another authorization.
+        self.assertIs(retry.get_root(), window)
+        retry.emit("clicked")
         wait(lambda: "测试事务完成" in labels())
         self.assertEqual([("install", "debian-apt", "vlc")] * 2, events)
 
