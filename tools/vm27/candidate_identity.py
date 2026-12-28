@@ -31,7 +31,9 @@ def verify_profile(folder, receipt):
     folder = Path(folder)
     audit = json.loads((folder/'profile.json').read_bytes())
     inventory = (folder/'sources/manifest.json').read_bytes()
-    if not (audit['embedded'] == {k: v for k, v in receipt.items() if k not in ('iso_sha256','iso_size')}
+    if not (audit.get('default_tls_pair_embedded') is False
+            and audit.get('machine_identity') == 'first-installed-boot'
+            and audit['embedded'] == {k: v for k, v in receipt.items() if k not in ('iso_sha256','iso_size')}
             and audit['compressed_readback'] is True and audit['qa_hooks_installed'] is False
             and audit['ship_authorized'] is False and audit['production_signed'] is False
             and audit['ota_public_key_sha256'] == KEY

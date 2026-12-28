@@ -133,6 +133,9 @@ beta-candidate)
     # No VM probes, synthetic account, first-login override or lab keys.
     test "$MING_OS_VERSION" = 27.0.0-rc.3
     install -Dm644 LICENSE /usr/share/doc/ming-os/copyright
+    test -x /usr/sbin/make-ssl-cert
+    install -Dm644 iso27/ming-local-certificate.service /usr/lib/systemd/system/ming-local-certificate.service
+    systemctl enable ming-local-certificate.service
     ;;
 vm-test)
 # Only a laboratory VM explicitly marked in its DMI, with the synthetic test

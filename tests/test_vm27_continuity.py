@@ -174,6 +174,7 @@ def test_identity_is_pinned_to_the_actual_channel(qa, tmp_path, monkeypatch, ver
         (source / "notices.tar.gz").write_bytes(notices)
         profile = dict(embedded={k: v for k, v in receipt.items() if k not in ("iso_size", "iso_sha256")},
                        compressed_readback=True, qa_hooks_installed=False, ship_authorized=False,
+                       default_tls_pair_embedded=False, machine_identity="first-installed-boot",
                        production_signed=False, ota_public_key_sha256=KEY,
                        source_inventory_sha256=hashlib.sha256(inventory).hexdigest(),
                        notice_archive_sha256=hashlib.sha256(notices).hexdigest())

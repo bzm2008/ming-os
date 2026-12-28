@@ -74,3 +74,53 @@ def test_health_timer_before_and_after_a_real_reboot(state, boot, expected, monk
     ab.command_observe(SimpleNamespace(layout='fixture', transaction='fixture', build_id='local', health='healthy'))
     assert json.loads(capsys.readouterr().out)['status'] == expected
     assert len(writes) == (expected != 'pending')
+
+
+identity = module('media_identity', 'tools/iso27/media_identity.py')
+
+
+def test_no_external_root_or_unsafe_certificate_remove(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    monkeypatch.chdir(root)
+    with pytest.raises(ValueError):
+        identity.sanitize()
+    key, cert = root / identity.KEY, root / identity.CERT
+    for path in (key, cert):
+        path.parent.mkdir(mode=0o750, parents=True)
+    assert identity.generated(root) == []
+    key.write_bytes(b'placeholder')
+    key.chmod(0o640)
+    with pytest.raises(ValueError):
+        identity.generated(root)
+    cert.write_bytes(b'public fixture')
+    link = cert.parent/'aaaaaaaa.0'
+    link.symlink_to(cert.name)
+    unrelated = cert.parent/'bbbbbbbb.1'
+    unrelated.symlink_to('other-public.pem')
+    assert identity.generated(root) == [link, key, cert]
+    key.chmod(0o666)
+    with pytest.raises(ValueError):
+        identity.generated(root)
+    key.chmod(0o600)
+    other = root/'unrelated'
+    other.hardlink_to(key)
+    with pytest.raises(ValueError):
+        identity.generated(root)
+    assert key.exists() and link.is_symlink() and other.exists() and unrelated.is_symlink()
+
+
+def test_no_certificate_alias_or_outside_link(tmp_path):
+    root = tmp_path.resolve()
+    key, cert = root / identity.KEY, root / identity.CERT
+    for path in (key, cert):
+        path.parent.mkdir(mode=0o750, parents=True)
+    key.symlink_to(root / 'not-a-key')
+    cert.write_bytes(b'not a real certificate')
+    with pytest.raises(ValueError):
+        identity.generated(root)
+    unit = (ROOT/'tools/iso27'/identity.UNIT).read_text()
+    for item in ('ConditionKernelCommandLine=!boot=live','--no-overwrite generate-default-snakeoil',
+                 'PrivateNetwork=yes','UMask=0077','NoNewPrivileges=yes'):
+        assert item in unit
+    for name in (identity.KEY,identity.CERT):
+        assert 'ConditionPathExists=!/'+name in unit and 'test ! -L /'+name in unit

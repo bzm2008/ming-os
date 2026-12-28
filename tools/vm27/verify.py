@@ -158,6 +158,9 @@ def check_timing(folder):
 def verify(media, evidence, supplemental=None):
     receipt,iso,package=verify_media(media)
     result={"build":receipt,"package":package,"power_seconds":{},"machines":{}}
+    tls = {}
+    require_tls = receipt['version'] == '27.0.0-rc.3' and read(media / "profile.json").get(
+        "default_tls_pair_embedded") is False
     for firmware in ("bios","uefi"):
         for memory in (2048,4096):
             group=firmware+"-"+str(memory)
@@ -188,6 +191,11 @@ def verify(media, evidence, supplemental=None):
                 require(read(folder/"external-sampler.json")==dict(phase="after-initial-reboot",
                         included_in_iso=False,build_id=receipt["build_id"],first_install_instrumented=False),
                         "missing isolated sampler provenance")
+            if require_tls:
+                report = read(folder / "installed-tls.json")
+                require(report["locked_permissions"] is True and report["private_key_read"] is False
+                        and re.fullmatch("[a-f0-9]{64}", report["public_key_sha256"]), group+" TLS")
+                tls[group] = report["public_key_sha256"]
             sample=read(folder/"idle-metrics.json")
             require(evaluate_idle(json.dumps(sample["counters"]).encode(),memory)==sample,group+" idle")
             result["machines"][group]={"pairs":pairs,"idle":sample,"extended_apps":sorted(apps),
@@ -204,6 +212,9 @@ def verify(media, evidence, supplemental=None):
                             picture(current,action+"-confirmation")
                     seconds,previous=check_action(current,action,previous)
                     result["power_seconds"].setdefault(group+"_"+action,[]).append(seconds)
+    if require_tls:
+        require(len(set(tls.values())) == len(tls) == 4, "reused default identity across fresh installs")
+        result['first_boot_public_keys'] = tls
     if supplemental is not None:
         require(all((media/name).is_file() for name in
                     ("verified.json","archive-proof.json","image-repository.json","index-check.json")),

@@ -47,6 +47,7 @@ chroot /target bash /tmp/ming-build/tools/iso27-apps/install
 bash tools/iso27/local-repo
 if [[ $MING_ISO_PROFILE == beta-candidate ]]; then
     bash tools/iso27/source-map
+    python3 -IB tools/iso27/media_identity.py
     chroot /target dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > /out/versions.tsv
     dpkg-query -W > /out/build-tools.txt
 fi

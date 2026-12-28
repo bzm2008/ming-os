@@ -15,7 +15,7 @@ options=(-Dtests=true)
 if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate ]]; then
     # Build tests as separate binaries, never install them. Keep the
     # desktop optimized, with hardening and without embedded build paths.
-    options+=(--buildtype=release -Doptimization=2 -Db_ndebug=false -Dstrip=true)
+    options+=(-Doptimization=2 -Ddebug=false -Db_ndebug=false -Dstrip=true)
     export CFLAGS="-ffile-prefix-map=$repo=. -fstack-protector-strong -Wformat -Werror=format-security"
     export LDFLAGS="-Wl,-z,relro,-z,now"
 fi

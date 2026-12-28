@@ -1,6 +1,9 @@
 """Attach an external idle sampler only after an unmodified first login and restart."""
+import hashlib
 import json
 import os
+import stat
+import subprocess
 from pathlib import Path
 
 from candidate_identity import BETA
@@ -23,6 +26,27 @@ if __name__ == '__main__':
 '''
 
 
+def installed_certificate(g):
+    # The key is never read. Verify metadata and a public key from the
+    # public certificate, whose per-machine uniqueness is checked separately.
+    key = '/etc/ssl/private/ssl-cert-snakeoil.key'
+    cert = '/etc/ssl/certs/ssl-cert-snakeoil.pem'
+    for filename in (key, cert):
+        require(g.is_file(filename) and g.realpath(filename) == filename,
+                'missing bootstrap certificate or unsafe path')
+        info = g.lstatns(filename)
+        require(stat.S_ISREG(info['st_mode']) and info['st_uid'] == 0 and info['st_nlink'] == 1
+                and 0 < info['st_size'] < 65536, 'unexpected certificate metadata')
+        if filename == key:
+            require(stat.S_IMODE(info['st_mode']) in (0o600, 0o640),
+                    'local key readable by unauthorized users')
+    public = subprocess.check_output(['openssl', 'x509', '-noout', '-pubkey'],
+                                     input=g.read_file(cert), timeout=10)
+    require(public.startswith(b'-----BEGIN PUBLIC KEY-----'), 'missing certificate public key')
+    return dict(public_key_sha256=hashlib.sha256(public).hexdigest(), private_key_read=False,
+                locked_permissions=True)
+
+
 def prepare(vm):
     build = identity(vm)
     if build['version'] != BETA:
@@ -38,6 +62,8 @@ def prepare(vm):
                 'test sampler unexpectedly shipped')
         expected = {k:v for k,v in build.items() if k not in ('iso_sha256', 'iso_size')}
         require(json.loads(g.read_file('/etc/ming-os-build.json')) == expected, 'different installed root')
+        observed = installed_certificate(g)
+        (vm.out/'installed-tls.json').write_text(json.dumps(observed))
         script = source + 'EXPECTED = ' + repr(expected) + '\n' + LAUNCH
         compile(script, PAYLOAD, 'exec')
         g.write(PAYLOAD, script.encode())

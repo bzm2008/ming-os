@@ -16,6 +16,7 @@ PROFILE = 'beta-candidate'
 BASE = 'debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f'
 OTA = 'a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a'
 FORBIDDEN = (
+    'etc/ssl/certs/ssl-cert-snakeoil.pem', 'etc/ssl/private/ssl-cert-snakeoil.key',
     'usr/lib/ming-os/metrics27', 'etc/xdg/autostart/ming-qa-metrics.desktop',
     'etc/lightdm/lightdm.conf.d/99-ming-live.conf', 'etc/polkit-1/rules.d/47-ming-live.rules',
     'usr/bin/agent-focus-fixture', 'usr/local/sbin/ming-qa', 'home/minglive',
@@ -23,6 +24,7 @@ FORBIDDEN = (
     'var/lib/systemd/random-seed', 'tmp/ming-build', 'usr/sbin/policy-rc.d',
 )
 MUST_MATCH = {
+    'usr/lib/systemd/system/ming-local-certificate.service': 'tools/iso27/ming-local-certificate.service',
     'usr/local/sbin/ming-beta-stage': 'system/ming-ai/ming-beta-stage',
     'usr/local/sbin/ming-live-install': 'tools/iso27/ming-live-install',
     'usr/libexec/ming-lightdm-greeter': 'desktop/greeter/lightdm27/ming-lightdm-greeter',
@@ -72,6 +74,12 @@ def validate(root, src, build, mapping):
         require(not os.path.lexists(root / name), 'unexpected runtime path: ' + name)
     for folder in ['etc/xdg/autostart', 'etc/systemd/system', 'usr/local/lib', 'usr/local/sbin', 'var/lib']:
         require(not any((root / folder).glob('ming-qa*')), 'unexpected QA hook')
+    private = root / 'etc/ssl/private'
+    require(private.resolve() == private and not any(private.iterdir()), 'image must contain no SSL private keys')
+    require(not any(link.is_symlink() and os.readlink(link).endswith('ssl-cert-snakeoil.pem')
+                    for link in (root / 'etc/ssl/certs').iterdir()), 'dangling generated certificate link')
+    require((root / 'etc/systemd/system/multi-user.target.wants/ming-local-certificate.service').is_symlink(),
+            'missing first-boot certificate provisioning')
     users = [line.split(':') for line in (root / 'etc/passwd').read_text().splitlines()]
     require(not any(row[0] in ('minglive', 'mingtester') or 1000 <= int(row[2]) < 60000
                     or (row[0] != 'root' and int(row[2]) == 0) for row in users),
@@ -130,6 +138,7 @@ def main(mode):
                       notice_archive_sha256=sha(out / 'sources/notices.tar.gz'),
                       ota_public_key_sha256=OTA, qa_hooks_installed=False,
                       compressed_readback=True, ship_authorized=False, production_signed=False,
+                      default_tls_pair_embedded=False, machine_identity='first-installed-boot',
                       byte_identical_rebuild_proven=False)
     with (out / 'profile.json').open('x') as stream:
         json.dump(provenance, stream, sort_keys=True, indent=2)

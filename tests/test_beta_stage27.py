@@ -61,7 +61,8 @@ class BetaStageTests(unittest.TestCase):
         info = gate.identity(RECEIPT, PIN)
         embedded = {k: v for k, v in RECEIPT.items() if k not in ("iso_size", "iso_sha256")}
         profile = dict(run=int(info["run"]), embedded=embedded, ota_public_key_sha256=gate.KEY_SHA,
-                       qa_hooks_installed=False, compressed_readback=True,
+                       qa_hooks_installed=False, compressed_readback=True, default_tls_pair_embedded=False,
+                       machine_identity='first-installed-boot',
                        ship_authorized=False, production_signed=False)
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()
@@ -76,7 +77,7 @@ class BetaStageTests(unittest.TestCase):
             gate.provenance(root, info)
             for key, invalid in dict(run=1, embedded=dict(embedded, source_commit="0"*40),
                                      ota_public_key_sha256="0"*64, qa_hooks_installed=True,
-                                     notice_archive_sha256="0"*64,
+                                     notice_archive_sha256="0"*64, default_tls_pair_embedded=True,
                                      compressed_readback=False, production_signed=True, ship_authorized=True).items():
                 (root/"profile.json").write_text(json.dumps(dict(profile, **{key: invalid})))
                 self.assertRaises(ValueError, gate.provenance, root, info)
