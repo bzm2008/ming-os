@@ -46,6 +46,18 @@ try:
                 break
     assert 'frame' in result
     note('firmware-frame')
+    if os.environ.get('MING_GL_ISOLATED')=='1':
+        import sys
+        sys.path.insert(0,'/console')
+        from isolated_display import read_window
+        for _ in range(15):
+            frame=read_window(p)
+            if frame is not None and frame.convert('L').getextrema()[1]>80:
+                result['isolated_display']=frame.size
+                break
+            time.sleep(.4)
+        assert 'isolated_display' in result
+        note('isolated-window')
 finally:
     p.terminate()
     try:p.wait(timeout=5)

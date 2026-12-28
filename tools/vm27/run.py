@@ -55,6 +55,7 @@ class VM:
         if self.proc and self.proc.poll() is None:
             raise RuntimeError('VM is already running')
         self.terminal_events = []
+        self.virgl_phase = None
         self.monitor.unlink(missing_ok=True)
         net = getattr(self,'online_check',False) and name == 'installed' and iso is None
         player = name=='playing' and getattr(self,'player_check',None) in ('cctv1','cctv13')
@@ -155,6 +156,15 @@ class VM:
         self.stream = self.sock.makefile('rwb')
         assert 'QMP' in json.loads(self.stream.readline())
         self.call('qmp_capabilities')
+        if self.virgl_phase is not None:
+            devices=self.call('qom-list',path='/machine/peripheral')
+            if ([d['type'] for d in devices if d['name']=='minglivegpu']!=['child<virtio-vga-gl>'] or
+                    self.call('query-kvm')['enabled'] is not False or self.compat_check not in ('amd-fx','amd-piledriver')
+                    or name!=self.virgl_phase or args[args.index('-nic')+1]!=('none' if name!='compat-hardware'
+                                  else 'user,restrict=yes,model=virtio-net-pci,ipv6=off')):
+                raise RuntimeError('unverified GL console or network mode')
+            (self.out/('compat-'+name+'-gpu.json')).write_text(json.dumps(dict(device='virtio-vga-gl',
+                 phase=name,physical_gpu=False,isolated=True,verified_by='QMP')))
         disks = [d['inserted'] for d in self.call('query-block') if 'inserted' in d]
         disks = [d for d in disks if not d['file'].endswith('.fd')]
         if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']+['raw']*extra):
@@ -180,6 +190,10 @@ class VM:
             if data.get('event') in ('SHUTDOWN','RESET'):
                 self.terminal_events.append(data)
             if 'error' in data:
+                if (command=='screendump' and getattr(self,'virgl_phase',None) and
+                        data['error']=={'class':'GenericError','desc':'no surface'}):
+                    from isolated_display import present
+                    return present(self,args['filename'])
                 raise RuntimeError(data['error'])
             if 'return' in data:
                 return data['return']
@@ -654,14 +668,6 @@ def cold_boot(vm,secret,cycles):
 
 def exercise(vm,iso,cycles):
     vm.boot('live',iso)
-    if os.environ.get('MING_CPU_LIVE_DISPLAY','std')=='virtio-vga-gl':
-        from update_fixture import require
-        devices=vm.call('qom-list',path='/machine/peripheral')
-        require([d['type'] for d in devices if d['name']=='minglivegpu']==['child<virtio-vga-gl>']
-                and vm.call('query-kvm')['enabled'] is False and vm.compat_check in ('amd-fx','amd-piledriver')
-                and vm.proc.args[vm.proc.args.index('-nic')+1]=='none','live virtual GPU was not confirmed')
-        (vm.out/'compat-live-gpu.json').write_text(json.dumps(dict(device='virtio-vga-gl',
-                 phase='live',physical_gpu=False,isolated=True,verified_by='QMP')))
     mode=os.environ.get('MING_CPU_BOOT','normal')
     if mode not in ('normal','graphics','legacy-fpu'):
         raise ValueError('unknown temporary Live boot variant')

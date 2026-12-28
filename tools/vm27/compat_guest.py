@@ -141,6 +141,7 @@ def sample(result):
     try:
         glx=output('glxinfo','-B',timeout=30 if tcg else 8).casefold()
         result['mesa_software']='llvmpipe' in glx or 'softpipe' in glx
+        result['virgl_renderer']=any('renderer' in line and 'virgl' in line for line in glx.splitlines())
     except (OSError,subprocess.SubprocessError):
         result['mesa_software']=False
     result['phase']='synthetic_media'
