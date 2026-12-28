@@ -22,17 +22,17 @@ finally:
 class VendorSession(unittest.TestCase):
     def setUp(self):
         self.build = dict(source_commit="a"*40, iso_sha256="b"*64, iso_size=1800000000,
-                          version="27.0.0-rc.2", architecture="amd64", profile="vm-test",
-                          release_eligible=False, build_id="2700-rc2-aaaaaaaaaaaa-20261227T101112Z")
+                          version="27.0.0-rc.3", architecture="amd64", profile="beta-candidate",
+                          release_eligible=True, build_id="2700-rc3-aaaaaaaaaaaa-20261227T101112Z")
         self.pin = "12345678901 " + "a"*40 + " " + "b"*64 + " 1800000000\n"
 
-    def test_exact_rc2_media_only(self):
+    def test_exact_rc3_media_only(self):
         result = host.candidate(self.pin, self.build, "a"*40, "qq")
         self.assertFalse(result["passed"])
         self.assertEqual("linuxqq", result["package"])
         for change in ({"source_commit": "c"*40}, {"version": "27.0.0-rc.1"}, {"architecture": "arm64"},
                        {"iso_size": 1}, {"iso_sha256": "0"*64}, {"profile": "release"},
-                       {"build_id": "other"}, {"release_eligible": True}):
+                       {"build_id": "other"}, {"release_eligible": False}):
             with self.assertRaises(RuntimeError):
                 host.candidate(self.pin, dict(self.build, **change), "a"*40, "qq")
         for bad in (self.pin.strip().rsplit(" ", 1)[0], self.pin + "another", self.pin.replace(" ", "\t")):

@@ -4,6 +4,7 @@ import json
 from PIL import Image
 from update_gui import ocr
 import os
+import re
 import time
 
 from run import AMD_PROFILES, normal_power
@@ -25,8 +26,14 @@ def exercise(vm):
 
 def pinyin(vm):
     """Commit a real Chinese query on the original offline desktop."""
+    build = identity(vm)
+    require(build["version"] == "27.0.0-rc.3" and build["profile"] == "beta-candidate"
+            and build["release_eligible"] is True and build["architecture"] == "amd64"
+            and re.fullmatch("[0-9a-f]{40}", build["source_commit"])
+            and re.fullmatch("2700-rc3-"+build["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            "incorrect input candidate")
     uefi = (vm.firmware == "uefi" and vm.compat_check in AMD_PROFILES and not vm.input_check
-            and os.environ.get("CI") == "true" and identity(vm)["version"] == "27.0.0-rc.2"
+            and os.environ.get("CI") == "true"
             and vm.flags == ["-drive", "if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd",
                              "-drive", f"if=pflash,format=raw,unit=1,file={vm.work/'nvram.fd'}"])
     require(vm.size==(1280,800) and ((vm.firmware=='bios' and not vm.flags) or uefi) and

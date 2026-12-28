@@ -17,8 +17,8 @@ SHA = 'a' * 40
 HASH = 'b' * 64
 PIN = '52120384906 ' + SHA + ' ' + HASH + ' 1852088320\n'
 BUILD = dict(source_commit=SHA,iso_sha256=HASH,iso_size=1852088320,
-             architecture='amd64',version='27.0.0-rc.2',profile='vm-test',release_eligible=False,
-             build_id='2700-rc2-'+SHA[:12]+'-20261227T120000Z')
+             architecture='amd64',version='27.0.0-rc.3',profile='beta-candidate',release_eligible=True,
+             build_id='2700-rc3-'+SHA[:12]+'-20261227T120000Z')
 
 
 def result():
@@ -46,7 +46,7 @@ class IdentityTests(unittest.TestCase):
                 self.assertEqual(report['network'],'none')
                 self.assertFalse(report['passed'])
                 self.assertFalse(report['production_component_overlay'])
-                for field,bad in (('profile','release'),('release_eligible',True),('iso_size',100),
+                for field,bad in (('profile','release'),('release_eligible',False),('iso_size',100),
                                   ('source_commit','c'*40),('version','27.0.0-rc.1'),('architecture','arm64')):
                     with self.assertRaises(RuntimeError):
                         probe.candidate(PIN,dict(BUILD,**{field:bad}),SHA,memory)

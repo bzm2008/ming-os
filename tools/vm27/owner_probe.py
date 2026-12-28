@@ -21,7 +21,7 @@ from update_gui import color, ocr
 HERE = Path(__file__).resolve().parent
 PIN = HERE/"owner-candidate"
 DMI = "type=1,manufacturer=QEMU,product=MingQAOwner"
-VERSION = "27.0.0-rc.2"
+VERSION = "27.0.0-rc.3"
 SIZE = 1280, 800
 ORDER = ("session", "initial-denied", "cancel", "cancelled", "open", "open-approved",
          "separate-denied", "unknown-denied", "verify", "firewall", "closed-denied",
@@ -53,7 +53,7 @@ def ci_only():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
             and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc2"
+            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc3"
             and Path("/dev/kvm").is_char_device() and private_network())
 
 
@@ -62,9 +62,9 @@ def candidate(pin, build, sha):
     number, commit, digest = pin.split()
     require(build["source_commit"] == sha == commit and build["iso_sha256"] == digest
             and type(build["iso_size"]) is int and build["iso_size"] > 0
-            and build["version"] == VERSION and build["profile"] == "vm-test"
-            and build["architecture"] == "amd64" and build["release_eligible"] is False
-            and re.fullmatch("2700-rc2-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            and build["version"] == VERSION and build["profile"] == "beta-candidate"
+            and build["architecture"] == "amd64" and build["release_eligible"] is True
+            and re.fullmatch("2700-rc3-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
             "candidate mismatch")
     return dict(schema=1, iso_run=number, source_commit=sha, iso_sha256=digest, build_id=build["build_id"],
                 version=VERSION, iso_size=build["iso_size"], memory_mib=4096, architecture="amd64",

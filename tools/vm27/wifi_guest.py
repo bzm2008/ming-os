@@ -49,8 +49,10 @@ def identify():
           and not Path('/run/live/medium').exists() and not EVENTS.exists()
           and Path('/etc/ming-ota-slot').read_text().strip() == 'A')
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    check(receipt['profile'] == 'vm-test' and receipt['release_eligible'] is False
-          and receipt['version'] == '27.0.0-rc.2' and receipt['architecture'] == 'amd64'
+    check(receipt['profile'] == 'beta-candidate' and receipt['release_eligible'] is True
+          and receipt['version'] == '27.0.0-rc.3' and receipt['architecture'] == 'amd64'
+          and re.fullmatch('[0-9a-f]{40}',receipt['source_commit'])
+          and re.fullmatch('2700-rc3-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
           and receipt['build_id'] == (LAB/'pending').read_text()
           and Path('/home/mingtester').is_dir() and int(command('id', '-u', 'mingtester')) >= 1000)
     for mount in ('/', '/home'):

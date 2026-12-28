@@ -11,7 +11,7 @@ const build = JSON.parse(read('/etc/ming-os-build.json'));
 const user = os.userInfo();
 // Refuse before writing even diagnostics unless this is the fresh dedicated
 // VM test user's private fixture. No user profile is opened by this process.
-if (build.version !== '27.0.0-rc.2' || build.profile !== 'vm-test' || build.release_eligible !== false ||
+if (build.version !== '27.0.0-rc.3' || build.profile !== 'beta-candidate' || build.release_eligible !== true ||
     build.architecture !== 'amd64' || !/^[0-9a-f]{40}$/.test(build.source_commit) ||
     uid < 1000 || uid >= 60000 || process.geteuid() !== uid || user.username !== 'mingtester' ||
     user.homedir !== '/home/mingtester' || process.env.HOME !== user.homedir ||

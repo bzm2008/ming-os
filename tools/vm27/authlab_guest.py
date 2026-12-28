@@ -60,10 +60,10 @@ def identity(build):
         require(os.stat("/proc/1/ns/"+ns).st_ino != os.stat("/proc/self/ns/"+ns).st_ino)
     safe_mounts(Path("/proc/self/mountinfo").read_text().splitlines())
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    require(receipt["version"] == "27.0.0-rc.2" and receipt["profile"] == "vm-test"
-            and receipt["architecture"] == "amd64" and receipt["release_eligible"] is False
+    require(receipt["version"] == "27.0.0-rc.3" and receipt["profile"] == "beta-candidate"
+            and receipt["architecture"] == "amd64" and receipt["release_eligible"] is True
             and receipt["build_id"] == build and re.fullmatch(r"[0-9a-f]{40}", receipt["source_commit"])
-            and re.fullmatch("2700-rc2-"+receipt["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z", build))
+            and re.fullmatch("2700-rc3-"+receipt["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z", build))
     require(not any(Path("/home").iterdir()) and not Path("/run/dbus/system_bus_socket").exists())
     for name in ("passwd", "shadow", "group", "gshadow"):
         require(not os.path.lexists("/etc/"+name))

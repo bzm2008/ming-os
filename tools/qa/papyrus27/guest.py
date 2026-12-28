@@ -47,7 +47,8 @@ def guard(source):
             and set(os.listdir("/sys/class/net")) == {"lo"} and os.environ.get("DISPLAY")
             and re.fullmatch("[0-9a-f]{40}", source))
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    require(receipt["profile"] == "vm-test" and receipt["release_eligible"] is False
+    require(receipt["profile"] == "beta-candidate" and receipt["release_eligible"] is True
+            and receipt["version"] == "27.0.0-rc.3"
             and receipt["architecture"] == "amd64" and receipt["source_commit"] == source)
     OUT.mkdir(mode=0o700)
     REPORT.update(source_commit=source, offline=True, memory_kib=memory("MemTotal"),

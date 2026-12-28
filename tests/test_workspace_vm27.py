@@ -17,8 +17,8 @@ SHA = 'a' * 40
 HASH = 'b' * 64
 PIN = '52120384906 ' + SHA + ' ' + HASH + ' 1852088320\n'
 BUILD = dict(source_commit=SHA, iso_sha256=HASH, iso_size=1852088320,
-             architecture='amd64', version='27.0.0-rc.2', profile='vm-test', release_eligible=False,
-             build_id='2700-rc2-' + SHA[:12] + '-20261227T120000Z')
+             architecture='amd64', version='27.0.0-rc.3', profile='beta-candidate', release_eligible=True,
+             build_id='2700-rc3-' + SHA[:12] + '-20261227T120000Z')
 
 
 @pytest.mark.parametrize('memory', [2048, 4096])
@@ -27,7 +27,7 @@ def test_candidate(memory):
     assert result['memory_mib'] == memory and not result['passed']
     assert result['network'] == 'none' and not result['production_component_overlay']
     for key, value in (('iso_size', 1), ('iso_sha256', 'z'*64), ('source_commit', 'c'*40),
-                       ('profile', 'release'), ('release_eligible', True), ('version', '27.0.0-rc.1'),
+                       ('profile', 'release'), ('release_eligible', False), ('version', '27.0.0-rc.1'),
                        ('architecture', 'arm64'), ('build_id', 'other')):
         with pytest.raises(RuntimeError):
             probe.candidate(PIN, dict(BUILD, **{key: value}), SHA, memory)

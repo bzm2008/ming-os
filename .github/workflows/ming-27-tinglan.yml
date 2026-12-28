@@ -1,14 +1,14 @@
 name: Ming 27 RC2 offline Tinglan and CoCo
 on:
   push:
-    branches: [codex/ming-os-27-rc2]
+    branches: [codex/ming-os-27-rc3]
     paths: ['tools/vm27/tinglan-candidate', 'tools/vm27/tinglan-mode', 'tools/vm27/tinglan-checkpoint']
 permissions:
   contents: read
   actions: read
 jobs:
   plan:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -59,12 +59,12 @@ jobs:
           test "$(cat tools/vm27/tinglan-mode)" = "$QA_MODE"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
             .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
-            .head_branch=="codex/ming-os-27-rc2" and .path==".github/workflows/ming-27-iso.yml"'
+            .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e 'any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
           jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
             .iso_sha256==$hash and .iso_size==$size and .source_commit==$sha and
-            .version=="27.0.0-rc.2" and .architecture=="amd64" and .profile=="vm-test" and .release_eligible==false' \
+            .version=="27.0.0-rc.3" and .architecture=="amd64" and .profile=="beta-candidate" and .release_eligible==true' \
             "$RUNNER_TEMP/media/build.json"
           printf 'CANDIDATE_SHA=%s\n' "$sha" >> "$GITHUB_ENV"
       - name: Fetch the fixed GPL upstream DEB only for comparison jobs

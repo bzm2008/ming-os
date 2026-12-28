@@ -20,7 +20,7 @@ RUNNER = Path('/home/runner/work/_temp')
 LAB = RUNNER / 'boot-lab'
 REPO = LAB / 'repo'
 DEPLOY = LAB / 'deploy'
-VERSIONS = {'alpha': '27.0.0-alpha.4', 'beta': '27.0.0-rc.2'}
+VERSIONS = {'alpha': '27.0.0-alpha.4', 'beta': '27.0.0-rc.3'}
 BUILD_KEYS = ('version', 'architecture', 'source_commit', 'profile', 'build_id',
               'release_eligible', 'xiahai_included')
 
@@ -63,7 +63,9 @@ def inspect_image(name, version):
                 for p in (receipt, image)), 'Expected one regular ISO and build.json')
     data = json.loads(receipt.read_bytes())
     require(data['version'] == version and data['architecture'] == 'amd64' and
-            data['profile'] == 'vm-test' and data['release_eligible'] is False and
+            ((version == '27.0.0-alpha.4' and data['profile'] == 'vm-test' and data['release_eligible'] is False)
+                 or (version == '27.0.0-rc.3' and data['profile'] == 'beta-candidate'
+                     and data['release_eligible'] is True and data['xiahai_included'] is False)) and
             data['xiahai_included'] is False and re.fullmatch('[0-9a-f]{40}', data['source_commit']),
             'Unexpected build identity')
     label = version.split('-')[1].replace('.', '')

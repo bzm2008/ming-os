@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -36,7 +37,11 @@ def main():
             or sys.argv[1:] not in (['pre','suspend'],['post','suspend'])):
         return
     receipt=json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    if receipt.get('profile')!='vm-test' or receipt.get('version')!='27.0.0-rc.2' or receipt.get('release_eligible') is not False:
+    if (receipt.get('profile')!='beta-candidate' or receipt.get('version')!='27.0.0-rc.3'
+            or receipt.get('release_eligible') is not True or receipt.get('architecture')!='amd64'
+            or not re.fullmatch('[0-9a-f]{40}',receipt.get('source_commit',''))
+            or not re.fullmatch('2700-rc3-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',
+                                receipt.get('build_id',''))):
         return
     profile=Path('/run/systemd/sleep.conf.d/30-ming-virtual-standby.conf')
     if not profile.is_file() or profile.read_text()!='[Sleep]\nMemorySleepMode=s2idle\n':

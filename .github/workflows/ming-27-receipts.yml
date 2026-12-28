@@ -1,7 +1,7 @@
 name: Ming 27 independent media and VM readback
 on:
   push:
-    branches: [codex/ming-os-27-rc2]
+    branches: [codex/ming-os-27-rc3]
     paths: ['tools/vm27/review-candidate', 'tools/vm27/review-checkpoint']
 permissions:
   actions: read
@@ -24,7 +24,7 @@ jobs:
           mkdir "$RUNNER_TEMP/proof"
           for id in "$run" "$matrix"; do
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e --arg repo "$GITHUB_REPOSITORY" \
-              '.head_repository.full_name==$repo and .head_branch=="codex/ming-os-27-rc2" and
+              '.head_repository.full_name==$repo and .head_branch=="codex/ming-os-27-rc3" and
                (.path==".github/workflows/ming-27-iso.yml" or .path==".github/workflows/ming-27-vm.yml")'
           done
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
@@ -32,13 +32,13 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e 'any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$matrix/jobs" | jq -e \
             '[.jobs[]|select((.name|test("vm \\((bios|uefi), (2048|4096)\\)$")) and .conclusion=="success")]|length==4'
-          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
           gh run download "$matrix" -p 'ming27-vm-*' --dir "$RUNNER_TEMP/matrix"
           cd "$RUNNER_TEMP/media"
           jq -e --arg sha "$sha" --arg digest "$digest" \
-            '.source_commit==$sha and .iso_sha256==$digest and (.profile=="vm-test") and (.release_eligible==false)' build.json
+            '.source_commit==$sha and .iso_sha256==$digest and (.version=="27.0.0-rc.3") and (.profile=="beta-candidate") and (.release_eligible==true)' build.json
           sha256sum --check --strict SHA256SUMS
-          cp build.json SHA256SUMS index-check.json boot.txt package-check.json audit.json packages.txt "$RUNNER_TEMP/proof/"
+          cp build.json SHA256SUMS profile.json live.sha256 index-check.json boot.txt package-check.json audit.json packages.txt "$RUNNER_TEMP/proof/"
           cd "$GITHUB_WORKSPACE"
           python3 -IB tools/vm27/verify.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/matrix" >"$RUNNER_TEMP/proof/review.json"
           python3 -IB - "$RUNNER_TEMP" "$run" "$matrix" <<'PY'

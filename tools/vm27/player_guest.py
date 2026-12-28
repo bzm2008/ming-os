@@ -31,8 +31,11 @@ def installed_guest():
             or Path("/etc/ming-ota-slot").read_text().strip() != "A"):
         return False
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    return (receipt.get("profile") == "vm-test" and receipt.get("release_eligible") is False
-            and receipt.get("version") == "27.0.0-rc.2")
+    return (receipt.get("profile") == "beta-candidate" and receipt.get("release_eligible") is True
+            and receipt.get("version") == "27.0.0-rc.3" and receipt.get("architecture") == "amd64"
+            and re.fullmatch("[0-9a-f]{40}",receipt.get("source_commit",""))
+            and re.fullmatch("2700-rc3-"+receipt["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",
+                             receipt.get("build_id","")) is not None)
 
 
 def ming_x11(runtime):

@@ -91,8 +91,8 @@ class Timing(unittest.TestCase):
                          drives=[dict(name='disposable.qcow2', type='qcow2', readonly=False)])
             for phase in ('live', 'installed', 'performance'):
                 write(phase+'-media.json', dict(media, phase=phase))
-            build = dict(version='27.0.0-rc.2', source_commit=sha, iso_sha256=digest,
-                         build_id='test-fixture', profile='vm-test', release_eligible=False,
+            build = dict(version='27.0.0-rc.3', source_commit=sha, iso_sha256=digest,
+                         build_id='2700-rc3-'+sha[:12]+'-20261228T120000Z', profile='beta-candidate', release_eligible=True,
                          architecture='amd64')
             write('build.json', build)
             write('shutdown-events.json', [dict(event='SHUTDOWN', data=dict(guest=True, reason='guest-shutdown'))])
@@ -109,6 +109,14 @@ class Timing(unittest.TestCase):
                         diagnostics={})
             write('candidate-latency.json', data)
             self.assertEqual(verifier.verify(base, sha, digest, 2048)['verdict'], 'unresolved')
+            for change in (dict(profile='vm-test'), dict(release_eligible=False),
+                           dict(release_eligible=1), dict(version='27.0.0-rc.2'),
+                           dict(architecture='arm64'), dict(build_id='2700-rc3-'+'a'*12+'-20261228T120000Z')):
+                write('build.json', dict(build, **change))
+                write('candidate-latency.json', dict(data, **change))
+                self.assertRaises(RuntimeError, verifier.verify, base, sha, digest, 2048)
+            write('build.json', build)
+            write('candidate-latency.json', data)
             self.assertRaises(RuntimeError, verifier.verify, base, sha, digest, 4096)
             data['latency_verdict'] = 'pass'
             write('candidate-latency.json', data)
@@ -133,7 +141,9 @@ class Timing(unittest.TestCase):
                          drives=[dict(name='disposable.qcow2', type='qcow2', readonly=False)])
             for name in ('performance', 'live'):
                 (base/f'{name}-media.json').write_text(json.dumps(dict(media, phase=name)))
-            build = dict(version='27.0.0-rc.2', iso_sha256='a'*64)
+            build = dict(version='27.0.0-rc.3', iso_sha256='a'*64, profile='beta-candidate',
+                         release_eligible=True, architecture='amd64', source_commit='c'*40,
+                         build_id='2700-rc3-'+'c'*12+'-20261228T120000Z')
             with patch.object(perf, 'identity', return_value=build), patch.dict(
                     os.environ, CI='true', MING_QA_CANDIDATE_MIB='4096', CANDIDATE_DIGEST='a'*64):
                 self.assertRaises(RuntimeError, perf.check_vm, vm, 'performance')

@@ -1,4 +1,4 @@
-"""Pinned RC2 offline KVM comparison. Export fixed measurements and synthetic app frames only."""
+"""Pinned RC3 offline KVM comparison. Export fixed measurements and synthetic app frames only."""
 import hashlib
 import json
 import math
@@ -19,7 +19,7 @@ from update_fixture import appliance, identity, require
 HERE = Path(__file__).resolve().parent
 PIN = HERE / 'tinglan-candidate'
 MODE = HERE / 'tinglan-mode'
-BRANCH = 'refs/heads/codex/ming-os-27-rc2'
+BRANCH = 'refs/heads/codex/ming-os-27-rc3'
 SMBIOS = 'type=1,manufacturer=QEMU,product=MingQATinglan'
 ENTRY = '/etc/xdg/autostart/ming-qa-tinglan.desktop'
 SOURCE = '/usr/share/doc/ming-music/source.tar.xz'
@@ -27,7 +27,6 @@ PROBE_HASHES = {
     'probe.cjs': '2b32fc2171e20dea11363d84b2e08a865b7b539dcb003eca01d9959feb7d2f09',
     'signal.cjs': '7d81b403c3796557929eed41271ef25b8b119fe9789e8425f4446eab9a421d79',
 }
-PINNED_TEST_COMMIT = 'a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17'
 PICTURES = ('library', 'dark', 'large-text', 'narrow')
 EVENTS = ('done',)
 TOP_FLAGS = ('offline', 'native_installed', 'original_absent_before', 'original_profile_unchanged_by_tinglan',
@@ -50,15 +49,19 @@ def ci_only():
 
 
 def candidate(media, memory, mode, scenario):
-    run_id, sha, digest, size = PIN.read_text().split()
+    pin = PIN.read_text()
+    require(re.fullmatch(r'[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}\n?', pin),
+            'invalid four-field candidate pin')
+    run_id, sha, digest, size = pin.split()
     build = json.loads((media / 'build.json').read_bytes())
     require(memory in (2048, 4096) and mode == MODE.read_text().strip() in ('short', 'hour')
             and scenario in guest.SCENARIOS and (scenario == 'pair') == (mode == 'short')
             and run_id.isdecimal() and re.fullmatch('[a-f0-9]{64}', digest)
             and re.fullmatch('[a-f0-9]{40}', sha) and sha == os.environ['CANDIDATE_SHA']
-            and sha == PINNED_TEST_COMMIT and build['source_commit'] == sha and build['iso_sha256'] == digest
-            and build['iso_size'] == int(size) and build['architecture'] == 'amd64'
-            and build['version'] == '27.0.0-rc.2' and build['release_eligible'] is False and build['profile'] == 'vm-test',
+            and build['source_commit'] == sha and build['iso_sha256'] == digest
+            and type(build['iso_size']) is int and build['iso_size'] == int(size) and build['architecture'] == 'amd64'
+            and build['version'] == '27.0.0-rc.3' and build['release_eligible'] is True and build['profile'] == 'beta-candidate'
+            and re.fullmatch('2700-rc3-'+sha[:12]+r'-[0-9]{8}T[0-9]{6}Z',build['build_id']),
             'candidate identity mismatch')
     return dict(schema=1, run_id=run_id, source_commit=sha, iso_sha256=digest, iso_size=int(size),
                 memory_mib=memory, mode=mode, scenario=scenario, version=build['version'], firmware='bios',
@@ -452,7 +455,7 @@ def main(root, memory, mode, scenario):
     if scenario in ('pair', 'coco'):
         coco_guest.verify_deb(deb)
     iso = run.verified_iso(media)
-    require(iso.name == 'ming-os-27.0.0-rc.2-amd64.iso', 'wrong filename')
+    require(iso.name == 'ming-os-27.0.0-rc.3-amd64.iso', 'wrong filename')
     with tempfile.TemporaryDirectory(prefix='ming27-', dir='/tmp') as directory:
         work = Path(directory)
         out = work / 'private'

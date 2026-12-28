@@ -30,7 +30,11 @@ def check_vm(vm, phase):
     fields = PIN.read_text().split()
     require(len(fields) == 3 and re.fullmatch("[0-9]+", fields[0])
             and fields[1:] == [build["source_commit"], build["iso_sha256"]]
-            and build["version"] == "27.0.0-rc.2", "incorrect layout candidate")
+            and re.fullmatch("[0-9a-f]{40}",fields[1]) and re.fullmatch("[0-9a-f]{64}",fields[2])
+            and build["version"] == "27.0.0-rc.3" and build["profile"] == "beta-candidate"
+            and build["release_eligible"] is True and build["architecture"] == "amd64"
+            and re.fullmatch("2700-rc3-" + fields[1][:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            "incorrect layout candidate")
     require(phase in ("installed", "setup-resume", "restarted") and os.environ.get("CI") == "true"
             and vm.layout_check and not any((vm.metrics, vm.extended, vm.flags))
             and (phase == "restarted" or vm.size == SIZE) and vm.memory == 2048 and vm.firmware == "bios",

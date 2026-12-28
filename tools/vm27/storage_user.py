@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import pwd
 import stat
@@ -45,8 +46,14 @@ def identify():
     check({item.name for item in Path("/sys/class/net").iterdir()} == {"lo"})
     check(not Path("/run/live/medium").exists() and "boot=live" not in Path("/proc/cmdline").read_text())
     build = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    check(build["profile"] == "vm-test" and build["release_eligible"] is False
-          and build["version"] == "27.0.0-rc.2" and build["architecture"] == "amd64")
+    fixture = Path("/usr/lib/ming-os/qa-fixture.json")
+    check(fixture.resolve(strict=True) == fixture and fixture.is_file()
+          and fixture.stat().st_uid == 0 and not fixture.stat().st_mode & 0o022)
+    fixed = json.loads(fixture.read_bytes())
+    check(build["build_id"] == fixed["build"] and build["profile"] == "beta-candidate" and build["release_eligible"] is True
+          and build["version"] == "27.0.0-rc.3" and build["architecture"] == "amd64"
+          and re.fullmatch("[0-9a-f]{40}",build["source_commit"])
+          and re.fullmatch("2700-rc3-"+build["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",build["build_id"]))
     for folder in (HOME / ".config/ming-os", DATA):
         check(folder.resolve() == folder)
     os.umask(0o077)

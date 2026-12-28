@@ -14,24 +14,34 @@ import tinglan_probe as probe
 
 
 class ComparisonGates(unittest.TestCase):
-    def test_four_field_pin_and_rc2_identity(self):
-        run, sha, digest, size = probe.PIN.read_text().split()
-        self.assertEqual(sha, probe.PINNED_TEST_COMMIT)
+    def test_four_field_pin_and_rc3_identity(self):
+        run, sha, digest, size = '52129373411', 'a'*40, 'b'*64, '1859129344'
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'CANDIDATE_SHA': sha}):
             media = Path(folder)
+            pin = media / 'pin'
+            pin.write_text(' '.join((run,sha,digest,size)))
             build = dict(source_commit=sha, iso_sha256=digest, iso_size=int(size), architecture='amd64',
-                         version='27.0.0-rc.2', profile='vm-test', release_eligible=False)
+                         version='27.0.0-rc.3', profile='beta-candidate', release_eligible=True,
+                         build_id='2700-rc3-'+sha[:12]+'-20261228T120000Z')
             (media / 'build.json').write_text(json.dumps(build))
             mode = probe.MODE.read_text().strip()
             scenario = 'pair' if mode == 'short' else 'tinglan'
-            result = probe.candidate(media, 2048, mode, scenario)
-            self.assertEqual(result['run_id'], run)
-            self.assertFalse(result['passed'])
-            self.assertFalse(result['production_component_overlay'])
-            self.assertEqual(result['network'], 'none')
-            (media / 'build.json').write_text(json.dumps(dict(build, release_eligible=True)))
-            with self.assertRaises(RuntimeError):
-                probe.candidate(media, 2048, mode, scenario)
+            with patch.object(probe, 'PIN', pin):
+                result = probe.candidate(media, 2048, mode, scenario)
+                self.assertEqual(result['run_id'], run)
+                self.assertFalse(result['passed'])
+                self.assertFalse(result['production_component_overlay'])
+                self.assertEqual(result['network'], 'none')
+                for change in (dict(release_eligible=False), dict(release_eligible=1),
+                               dict(profile='vm-test'), dict(version='27.0.0-rc.2'),
+                               dict(build_id='2700-rc3-'+'c'*12+'-20261228T120000Z'),
+                               dict(source_commit='c'*40)):
+                    (media / 'build.json').write_text(json.dumps(dict(build, **change)))
+                    with self.assertRaises(RuntimeError):
+                        probe.candidate(media, 2048, mode, scenario)
+                (media / 'build.json').write_text(json.dumps(build))
+                with patch.dict(os.environ, {'CANDIDATE_SHA': 'c'*40}), self.assertRaises(RuntimeError):
+                    probe.candidate(media, 2048, mode, scenario)
 
     def test_native_requires_cycles_audio_and_profile(self):
         record = dict(status='passed', opens=20, exits=20, desktop=True, renderer_restricted=True,

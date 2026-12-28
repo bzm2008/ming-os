@@ -1,14 +1,14 @@
 name: Ming 27 installed HTTPS citation to editable Papyrus
 on:
   push:
-    branches: [codex/ming-os-27-rc2]
+    branches: [codex/ming-os-27-rc3]
     paths: ['tools/qa/citation27/checkpoint']
 permissions:
   contents: read
   actions: read
 jobs:
   citation:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -26,16 +26,17 @@ jobs:
           [[ -f "$pin" && ! -L "$pin" && $(awk 'END {print NR}' "$pin") == 1 ]]
           [[ $(cat "$pin") =~ ^[1-9][0-9]{5,15}\ [0-9a-f]{40}\ [0-9a-f]{64}\ [1-9][0-9]{8,9}$ ]]
           read -r run sha digest bytes <<< "$(cat "$pin")"
-          [[ "$sha" == a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17 ]]
+          read -r trial batch reviewed < tools/qa/citation27/checkpoint
+          [[ "$sha" == "$reviewed" && -n "$trial" && -n "$batch" ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
-            .head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .head_repository.full_name==$repo
+            .head_sha==$sha and .head_branch=="codex/ming-os-27-rc3" and .head_repository.full_name==$repo
             and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
             any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
           jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
-            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$size and .version=="27.0.0-rc.2"
-            and .architecture=="amd64" and .profile=="vm-test" and .release_eligible==false' \
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$size and .version=="27.0.0-rc.3"
+            and .architecture=="amd64" and .profile=="beta-candidate" and .release_eligible==true' \
             "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Prepare the disposable KVM runner

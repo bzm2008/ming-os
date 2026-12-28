@@ -1,4 +1,4 @@
-"""Offline, disposable Beta 2 desktop endurance run, driven only through QMP."""
+"""Offline, disposable RC3 desktop endurance run, driven only through QMP."""
 import json
 import hashlib
 import math
@@ -35,10 +35,15 @@ LABELS = dict(menu='常用应用|最近使用|全部应用|电源',
 
 def check_vm(vm, phase, *, candidate_latency=False):
     build = identity(vm)
+    require(build['profile'] == 'beta-candidate' and build['release_eligible'] is True
+            and build['version'] == '27.0.0-rc.3' and build['architecture'] == 'amd64'
+            and re.fullmatch('[0-9a-f]{40}', build['source_commit'])
+            and re.fullmatch('2700-rc3-'+build['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',
+                             build['build_id']), 'incorrect performance candidate')
     memory = 2048
     if candidate_latency:
         require(os.getenv('MING_QA_CANDIDATE_MIB') in ('2048', '4096')
-                and vm.performance_check == 'short' and build['version'] == '27.0.0-rc.2'
+                and vm.performance_check == 'short' and build['version'] == '27.0.0-rc.3'
                 and build['iso_sha256'] == os.environ.get('CANDIDATE_DIGEST'),
                 'expected isolated candidate latency test')
         memory = int(os.environ['MING_QA_CANDIDATE_MIB'])

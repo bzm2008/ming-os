@@ -101,7 +101,9 @@ def inspect(vm):
 
 
 def main(folder):
-    check(lab.ci_only() and os.environ['CANDIDATE_SHA'] == 'a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17')
+    trial, batch, reviewed = (HERE / 'checkpoint').read_text().split()
+    check(trial and batch and lab.ci_only() and os.environ['CANDIDATE_SHA'] == reviewed
+          and reviewed == (HERE.parents[1] / 'vm27/workspace-candidate').read_text().split()[1])
     # These hooks exist only inside this harness process. Product files, the
     # installation path, event sequence, identity and deadlines are unchanged.
     lab.SOURCES.update({'papyrus.py': HERE/'preflight.py', 'workflow.py': HERE/'guest.py',

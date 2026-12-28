@@ -1,4 +1,4 @@
-"""RC2 installed workspace acceptance on dedicated, offline KVM disks."""
+"""RC3 installed workspace acceptance on dedicated, offline KVM disks."""
 import hashlib
 import io
 import json
@@ -20,7 +20,7 @@ from update_fixture import appliance, identity, require
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PIN = HERE / 'workspace-candidate'
-VERSION = '27.0.0-rc.2'
+VERSION = '27.0.0-rc.3'
 DMI = 'type=1,manufacturer=QEMU,product=' + guest.DMI
 ENTRY = '/etc/xdg/autostart/ming-qa-workspace.desktop'
 UNIT = '/etc/systemd/system/ming-qa-workspace-relay.service'
@@ -48,8 +48,8 @@ def candidate(pin, build, sha, memory):
     require(commit == sha == build['source_commit'] and digest == build['iso_sha256']
             and type(build['iso_size']) is int and build['iso_size'] == int(size)
             and build['version'] == VERSION and build['architecture'] == 'amd64'
-            and build['profile'] == 'vm-test' and build['release_eligible'] is False
-            and re.fullmatch('2700-rc2-' + commit[:12] + r'-[0-9]{8}T[0-9]{6}Z', build['build_id']),
+            and build['profile'] == 'beta-candidate' and build['release_eligible'] is True
+            and re.fullmatch('2700-rc3-' + commit[:12] + r'-[0-9]{8}T[0-9]{6}Z', build['build_id']),
             'candidate mismatch')
     return dict(schema=1, iso_run=run_id, source_commit=commit, iso_sha256=digest, iso_size=int(size),
                 build_id=build['build_id'], version=VERSION, architecture='amd64', firmware='bios',

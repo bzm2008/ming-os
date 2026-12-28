@@ -6,6 +6,7 @@ baseline. This script never contacts an external service or changes the host.
 import datetime
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import struct
@@ -60,8 +61,11 @@ def main():
     validate(os.geteuid()==0 and (DMI/'sys_vendor').read_text().strip()=='QEMU'
              and (DMI/'product_name').read_text().strip()=='MingQAControls')
     build=json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    validate(build['profile']=='vm-test' and build['version']=='27.0.0-rc.2' and
-             build['release_eligible'] is False and not Path('/run/live/medium').exists()
+    validate(build['profile']=='beta-candidate' and build['version']=='27.0.0-rc.3' and
+             build['release_eligible'] is True and build['architecture']=='amd64'
+             and re.fullmatch('[0-9a-f]{40}',build['source_commit'])
+             and re.fullmatch('2700-rc3-'+build['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',build['build_id'])
+             and not Path('/run/live/medium').exists()
              and Path('/etc/ming-ota-slot').read_text().strip()=='A' and not RECORD.exists()
              and set(os.listdir('/sys/class/net'))=={'lo'})
     phase='initial'

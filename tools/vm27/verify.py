@@ -76,13 +76,19 @@ def check_action(folder, action, previous):
 def verify_media(media):
     receipt = read(media / "build.json")
     version=receipt["version"]
-    require(version in {"27.0.0-beta.2","27.0.0-beta.3","27.0.0-rc.1","27.0.0-rc.2"}, "unsupported lab version")
+    require(version in {"27.0.0-beta.2","27.0.0-beta.3","27.0.0-rc.1","27.0.0-rc.2","27.0.0-rc.3"}, "unsupported lab version")
     channel=version.split("-")[1].replace(".", "")
     iso = media/f"ming-os-{version}-amd64.iso"
     with iso.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    require(receipt["profile"] == "vm-test"
-            and receipt["release_eligible"] is False and receipt["iso_sha256"] == digest
+    if version == '27.0.0-rc.3':
+        guard=runpy.run_path(str(Path(__file__).with_name('candidate_identity.py')))
+        require(guard['match'](receipt,receipt['source_commit']), "bad candidate identity")
+        guard['verify_profile'](media,receipt)
+    else:
+        require(receipt["profile"] == "vm-test" and receipt["release_eligible"] is False,
+                "old media is lab-only")
+    require(receipt["iso_sha256"] == digest
             and receipt["iso_size"] == iso.stat().st_size and receipt["architecture"]=="amd64"
             and re.fullmatch("[0-9a-f]{40}",receipt["source_commit"])
             and re.fullmatch("2700-"+channel+"-"+receipt["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",
@@ -122,7 +128,7 @@ def verify_media(media):
         require(inventory['receipt']==receipt and len(inventory['files'])>=180 and
                 all(path in inventory['files'] for path in inventory['source_paths']), 'ISO inventory')
         repo=read(media/'image-repository.json')
-        if version == '27.0.0-rc.2':
+        if version in ('27.0.0-rc.2','27.0.0-rc.3'):
             require(len(repo)==13 and 'ming-music' in repo, 'missing music or changed package count')
         else:
             require(len(repo)==12,'independent package count')
@@ -178,6 +184,10 @@ def verify(media, evidence, supplemental=None):
                 require(item["seen"] is True and item["trigger"]=="shortcut" and item["attempts"]==1
                         and 0<item["observed_after_seconds"]<30,key)
                 picture(folder,"app-"+key)
+            if receipt["version"] == "27.0.0-rc.3":
+                require(read(folder/"external-sampler.json")==dict(phase="after-initial-reboot",
+                        included_in_iso=False,build_id=receipt["build_id"],first_install_instrumented=False),
+                        "missing isolated sampler provenance")
             sample=read(folder/"idle-metrics.json")
             require(evaluate_idle(json.dumps(sample["counters"]).encode(),memory)==sample,group+" idle")
             result["machines"][group]={"pairs":pairs,"idle":sample,"extended_apps":sorted(apps),
@@ -200,7 +210,7 @@ def verify(media, evidence, supplemental=None):
                 "missing final image evidence")
         archive=read(media/"archive-proof.json")
         require(archive["source_commit"]==receipt["source_commit"]
-                and archive["name"]=="ming27-test-"+receipt["source_commit"]
+                and archive["name"]==("ming27-beta-" if receipt["version"]=="27.0.0-rc.3" else "ming27-test-")+receipt["source_commit"]
                 and archive["size"]>receipt["iso_size"]
                 and re.fullmatch("[a-f0-9]{64}",archive["sha256"]),"archive identity")
         inventory=read(media/"verified.json")

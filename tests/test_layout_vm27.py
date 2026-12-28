@@ -138,7 +138,7 @@ def test_workflow_exports_only_audited_artifacts():
     assert "paths: ['tools/vm27/layout-candidate', 'tools/vm27/layout-checkpoint']" in workflow
     assert "bios --memory 2048 --layout-check" in workflow
     assert ".iso_sha256==$hash" in workflow and ".source_commit==$sha" in workflow
-    assert 'and .profile=="vm-test"' in workflow
+    assert 'and .profile=="beta-candidate"' in workflow
     artifacts = workflow.split("actions/upload-artifact@v4")[1]
     assert "layout-verified-*.png" in artifacts
     assert not any(term in artifacts for term in ("frames/*.png", "serial", "greeter", "account",

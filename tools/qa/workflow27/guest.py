@@ -50,8 +50,8 @@ def guard(sha):
           and OUT.parent.resolve(strict=True) == OUT.parent and OUT.parent.stat().st_uid == os.getuid()
           and not Path('/run/live/medium').exists() and 'boot=live' not in Path('/proc/cmdline').read_text().split())
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    check(build['source_commit'] == sha and build['release_eligible'] is False
-          and build['profile'] == 'vm-test' and build['architecture'] == 'amd64')
+    check(build['source_commit'] == sha and build['release_eligible'] is True
+          and build['version'] == '27.0.0-rc.3' and build['profile'] == 'beta-candidate' and build['architecture'] == 'amd64')
     OUT.mkdir(mode=0o700)
     REPORT.update(source_commit=sha, product=product, ordinary_offline_before=True)
 

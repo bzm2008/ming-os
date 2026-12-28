@@ -1,4 +1,4 @@
-"""RC2 typing and clipboard checks in freshly installed, disconnected KVM guests."""
+"""RC3 typing and clipboard checks in freshly installed, disconnected KVM guests."""
 import hashlib
 import io
 import json
@@ -20,7 +20,7 @@ from workspace_probe import candidate, read, screenshot, verify_oobe
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 PIN = HERE / 'typing-candidate'
-VERSION = '27.0.0-rc.2'
+VERSION = '27.0.0-rc.3'
 DMI = 'type=1,manufacturer=QEMU,product=' + guest.DMI
 ENTRY = '/etc/xdg/autostart/ming-qa-typing.desktop'
 UNIT = '/etc/systemd/system/ming-qa-typing-relay.service'

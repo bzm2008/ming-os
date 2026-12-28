@@ -63,7 +63,9 @@ def inspect_image(folder, version):
     image = images[0]
     data = json.loads(receipt.read_text())
     require(data['version'] == version and data['architecture'] == 'amd64'
-            and data['profile'] == 'vm-test' and data['release_eligible'] is False
+            and ((version == '27.0.0-alpha.4' and data['profile'] == 'vm-test' and data['release_eligible'] is False)
+                 or (version == '27.0.0-rc.3' and data['profile'] == 'beta-candidate'
+                     and data['release_eligible'] is True and data['xiahai_included'] is False))
             and re.fullmatch('[a-f0-9]{40}', data['source_commit']), 'Unexpected build identity')
     require(image.stat().st_size == data['iso_size'] and sha256(image) == data['iso_sha256'],
             'ISO does not match build.json')
@@ -370,7 +372,7 @@ def main():
         os.chdir(dirname)
         try:
             images = [inspect_image(folder, version) for folder, version in
-                      zip(folders, ['27.0.0-alpha.4', '27.0.0-rc.2'])]
+                      zip(folders, ['27.0.0-alpha.4', '27.0.0-rc.3'])]
             result = evaluate(tmp, images, signer)
         finally:
             for home in (signer, verify):

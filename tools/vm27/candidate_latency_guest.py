@@ -271,7 +271,7 @@ def diagnostics():
 
 def main():
     # Reuse all checks including Linux isolated mode, non-root mingtester,
-    # MingQAPerformance DMI, loopback only, installed slot A and vm-test build.
+    # MingQAPerformance DMI, loopback only, installed slot A and beta-candidate build.
     if (not runpy.run_path(GUARD)['permitted'](candidate_latency=True) or REPORT.exists() or PROOF.exists()):
         return
     os.umask(0o077)

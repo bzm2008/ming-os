@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 
 from fixture import EXCLUDED, QUOTE, SOURCE, TITLE
 
-# Fixed RC2 source a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17. Launchers are the
+# Byte-identical to the reviewed RC2 program files. Launchers are the
 # literal LAUNCH / WRAPPER heredocs of the two candidate packaging scripts.
 PINNED = {
     '/usr/lib/mozilla/native-messaging-hosts/os.ming.browser.json':

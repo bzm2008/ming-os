@@ -1,14 +1,14 @@
 name: Ming 27 official DEB desktop sessions
 on:
   push:
-    branches: [codex/ming-os-27-rc2]
+    branches: [codex/ming-os-27-rc3]
     paths: ['tools/vm27/vendor-candidate', 'tools/vm27/vendor-checkpoint']
 permissions:
   contents: read
   actions: read
 jobs:
   scope:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -26,7 +26,7 @@ jobs:
           fi
   vendor-session:
     needs: scope
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
     strategy:
       fail-fast: false
       matrix:
@@ -51,17 +51,17 @@ jobs:
           read -r run sha digest size <<< "$(cat "$pin")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
             .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
-            .head_branch=="codex/ming-os-27-rc2" and .path==".github/workflows/ming-27-iso.yml"'
+            .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
             any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
-          for file in build.json audit.json ming-os-27.0.0-rc.2-amd64.iso; do
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json ming-os-27.0.0-rc.3-amd64.iso; do
             test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
           done
           jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$size" '
             .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
-            .architecture=="amd64" and .version=="27.0.0-rc.2" and .profile=="vm-test" and
-            .release_eligible==false' "$RUNNER_TEMP/media/build.json"
+            .architecture=="amd64" and .version=="27.0.0-rc.3" and .profile=="beta-candidate" and
+            .release_eligible==true' "$RUNNER_TEMP/media/build.json"
           jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4

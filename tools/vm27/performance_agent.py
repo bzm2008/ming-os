@@ -1,4 +1,4 @@
-"""Numeric counters for a single offline, installed Beta 2 QA session only."""
+"""Numeric counters for a single offline, installed RC3 QA session only."""
 import json
 import os
 from pathlib import Path
@@ -27,9 +27,11 @@ def permitted(*, candidate_latency=False):
             or LOG.parent.resolve(strict=True) != LOG.parent or LOG.parent.stat().st_uid != uid):
         return False
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    return (build.get('profile') == 'vm-test' and build.get('release_eligible') is False
-            and build.get('architecture') == 'amd64' and build.get('version') ==
-            '27.0.0-rc.2')
+    return (build.get('profile') == 'beta-candidate' and build.get('release_eligible') is True
+            and build.get('architecture') == 'amd64' and build.get('version') == '27.0.0-rc.3'
+            and re.fullmatch('[0-9a-f]{40}', build.get('source_commit',''))
+            and re.fullmatch('2700-rc3-'+build['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',
+                             build.get('build_id','')) is not None)
 
 
 def counters():

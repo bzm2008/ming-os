@@ -25,8 +25,10 @@ def verify(folder, sha, digest, memory):
     require(build['source_commit'] == result['source_commit'] == sha and
             build['iso_sha256'] == result['iso_sha256'] == digest and
             build['build_id'] == result['build_id'] and
-            build['version'] == '27.0.0-rc.2' and build['architecture'] == 'amd64' and
-            build['profile'] == 'vm-test' and build['release_eligible'] is False and
+            re.fullmatch('2700-rc3-'+sha[:12]+r'-[0-9]{8}T[0-9]{6}Z', build['build_id']) and
+            re.fullmatch(r'[a-f0-9]{40}', sha) and re.fullmatch(r'[a-f0-9]{64}', digest) and
+            build['version'] == '27.0.0-rc.3' and build['architecture'] == 'amd64' and
+            build['profile'] == 'beta-candidate' and build['release_eligible'] is True and
             result['memory_mib'] == memory and result['schema'] == 3, 'mismatched candidate')
     for phase in ('live', 'installed', 'performance'):
         media = read(folder, phase + '-media.json')

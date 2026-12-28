@@ -48,10 +48,10 @@ def identity(sha):
           and Path('/etc/ming-ota-slot').read_text().strip() == 'A'
           and re.fullmatch('[0-9a-f]{40}', sha))
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    check(build['source_commit'] == sha and build['version'] == '27.0.0-rc.2'
-          and build['profile'] == 'vm-test' and build['architecture'] == 'amd64'
-          and build['release_eligible'] is False
-          and re.fullmatch('2700-rc2-' + sha[:12] + r'-[0-9]{8}T[0-9]{6}Z', build['build_id']))
+    check(build['source_commit'] == sha and build['version'] == '27.0.0-rc.3'
+          and build['profile'] == 'beta-candidate' and build['architecture'] == 'amd64'
+          and build['release_eligible'] is True
+          and re.fullmatch('2700-rc3-' + sha[:12] + r'-[0-9]{8}T[0-9]{6}Z', build['build_id']))
     for path in (PROGRAM, ROOT / 'typing.py', ROOT / 'gtk.py', ROOT / 'electron.cjs', ROOT / 'browser.html', ROOT / 'panel.py'):
         check(path.resolve(strict=True) == path and path.is_file() and path.stat().st_uid == 0
               and not path.stat().st_mode & 0o022)

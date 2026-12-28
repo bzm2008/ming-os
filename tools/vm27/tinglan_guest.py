@@ -1,4 +1,4 @@
-"""Unprivileged, offline RC2 music-comparison probe in a disposable login."""
+"""Unprivileged, offline RC3 music-comparison probe in a disposable login."""
 import configparser
 import hashlib
 import json
@@ -54,9 +54,10 @@ def guarded(mode, scenario, source, relay=False):
             and Path('/etc/ming-ota-slot').read_text().strip() == 'A'
             and set(os.listdir('/sys/class/net')) == {'lo'})
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    require(receipt['profile'] == 'vm-test' and receipt['release_eligible'] is False
+    require(receipt['profile'] == 'beta-candidate' and receipt['release_eligible'] is True
             and receipt['architecture'] == 'amd64' and receipt['source_commit'] == source
-            and receipt['version'] == '27.0.0-rc.2' and re.fullmatch('[a-f0-9]{40}', source))
+            and receipt['version'] == '27.0.0-rc.3' and re.fullmatch('[a-f0-9]{40}', source)
+            and re.fullmatch('2700-rc3-'+source[:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id']))
     if not relay:
         require(os.environ.get('XDG_CURRENT_DESKTOP') == 'Ming' and not os.environ.get('WAYLAND_DISPLAY')
                 and re.fullmatch(r':[0-9]+(?:[.][0-9]+)?', os.environ.get('DISPLAY', ''))

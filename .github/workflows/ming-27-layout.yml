@@ -1,7 +1,7 @@
 name: Ming 27 offline first-login and Dock VM
 on:
   push:
-    branches: [codex/ming-os-27-rc2]
+    branches: [codex/ming-os-27-rc3]
     paths: ['tools/vm27/layout-candidate', 'tools/vm27/layout-checkpoint']
 permissions:
   contents: read
@@ -24,14 +24,14 @@ jobs:
           read -r run sha digest rest <<< "$(cat "$pin")"
           [[ -z "$rest" && "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" \
-            '.head_sha==$sha and .head_branch=="codex/ming-os-27-rc2" and .head_repository.full_name==$repo
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-rc3" and .head_repository.full_name==$repo
              and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/media"
+          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
           jq -e --arg hash "$digest" --arg sha "$sha" \
-            '.iso_sha256==$hash and .source_commit==$sha and .profile=="vm-test" and
-             .version=="27.0.0-rc.2" and .architecture=="amd64" and .release_eligible==false' \
+            '.iso_sha256==$hash and .source_commit==$sha and .profile=="beta-candidate" and
+             .version=="27.0.0-rc.3" and .architecture=="amd64" and .release_eligible==true' \
             "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Install offline in a new 2 GiB KVM guest and drive the actual user interface

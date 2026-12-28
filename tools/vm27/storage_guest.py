@@ -62,7 +62,10 @@ def exercise():
     require(phase in ('joined', 'absent', 'returned') and set(os.listdir('/sys/class/net')) == {'lo'})
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     fixed = json.loads(DATA.read_bytes())
-    require(receipt['profile'] == 'vm-test' and receipt['release_eligible'] is False
+    require(receipt['profile'] == 'beta-candidate' and receipt['release_eligible'] is True
+            and receipt['version'] == '27.0.0-rc.3' and receipt['architecture'] == 'amd64'
+            and re.fullmatch('[0-9a-f]{40}',receipt['source_commit'])
+            and re.fullmatch('2700-rc3-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
             and receipt['build_id'] == fixed['build'] and not Path('/run/live/medium').exists()
             and Path('/etc/ming-ota-slot').read_text().strip() == 'A')
     user = pwd.getpwnam('mingtester')

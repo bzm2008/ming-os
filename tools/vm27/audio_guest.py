@@ -1,6 +1,7 @@
 """Unprivileged level and hotkey checks on the disposable HDA/null-output VM."""
 import json
 import os
+import re
 from pathlib import Path
 import runpy
 import subprocess
@@ -22,8 +23,11 @@ def main():
     require((dmi/'product_name').read_text().strip()=='MingQAControls'
             and (dmi/'sys_vendor').read_text().strip()=='QEMU' and os.getuid()>=1000
             and Path.home()==home and home.stat().st_uid==os.getuid()
-            and os.environ.get('XDG_CURRENT_DESKTOP')=='Ming' and receipt['profile']=='vm-test'
-            and not Path('/run/live/medium').exists() and receipt['release_eligible'] is False
+            and os.environ.get('XDG_CURRENT_DESKTOP')=='Ming' and receipt['profile']=='beta-candidate'
+            and not Path('/run/live/medium').exists() and receipt['release_eligible'] is True
+            and receipt['version']=='27.0.0-rc.3' and receipt['architecture']=='amd64'
+            and re.fullmatch('[0-9a-f]{40}',receipt['source_commit'])
+            and re.fullmatch('2700-rc3-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
             and not (set(os.listdir('/sys/class/net'))-{'lo','clocklab0'}))
     os.umask(0o077)
     result={'passed':False}

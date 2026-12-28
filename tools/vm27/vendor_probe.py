@@ -1,4 +1,4 @@
-"""Exact RC2 candidate, disposable disk and one approved direct DEB per CI job."""
+"""Exact RC3 candidate, disposable disk and one approved direct DEB per CI job."""
 import ipaddress
 import json
 import os
@@ -18,7 +18,7 @@ from update_fixture import appliance, identity, require
 HERE = Path(__file__).resolve().parent
 PIN = HERE / "vendor-candidate"
 DMI = "type=1,manufacturer=QEMU,product=MingQAVendor"
-VERSION = "27.0.0-rc.2"
+VERSION = "27.0.0-rc.3"
 PHASE = "vendor-session"
 FILES = {guest.STORE: "ming-store.py", guest.HELPER: "ming-store-control.py",
          "/usr/local/lib/ming-os/ming-store-core.py": "ming-store-core.py",
@@ -29,7 +29,7 @@ def ci_only():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
             and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc2"
+            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc3"
             and Path("/dev/kvm").is_char_device())
 
 
@@ -38,14 +38,14 @@ def candidate(pin, build, sha, app):
     number, commit, digest, size = pin.split()
     require(app in guest.APPS and build["source_commit"] == sha == commit and build["iso_sha256"] == digest
             and type(build["iso_size"]) is int and build["iso_size"] == int(size)
-            and build["version"] == VERSION and build["profile"] == "vm-test"
-            and build["architecture"] == "amd64" and build["release_eligible"] is False
-            and re.fullmatch("2700-rc2-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            and build["version"] == VERSION and build["profile"] == "beta-candidate"
+            and build["architecture"] == "amd64" and build["release_eligible"] is True
+            and re.fullmatch("2700-rc3-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
             "candidate")
     package, _, version, desktop, checksum, origins = guest.APPS[app]
     return dict(schema=1, app=app, package=package, package_version=version, desktop=desktop,
                 package_sha256=checksum, iso_run=number, source_commit=sha, iso_sha256=digest,
-                build_id=build["build_id"], version=VERSION, iso_size=int(size), profile="vm-test",
+                build_id=build["build_id"], version=VERSION, iso_size=int(size), profile="beta-candidate",
                 architecture="amd64", memory_mib=4096, disk_gib=48, stage="candidate", events=[],
                 gui="installed GTK controls", origins=origins, egress="restricted HTTPS only during install",
                 real_accounts=False, vendor_agreement_accepted=False, passed=False)

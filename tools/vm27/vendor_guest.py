@@ -70,10 +70,10 @@ def identity(build, app):
             and Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingQAVendor"
             and not Path("/run/live").exists() and Path("/etc/ming-ota-slot").read_text().strip() == "A")
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    require(receipt["build_id"] == build and receipt["version"] == "27.0.0-rc.2"
-            and receipt["profile"] == "vm-test" and receipt["architecture"] == "amd64"
-            and receipt["release_eligible"] is False
-            and re.fullmatch("2700-rc2-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
+    require(receipt["build_id"] == build and receipt["version"] == "27.0.0-rc.3"
+            and receipt["profile"] == "beta-candidate" and receipt["architecture"] == "amd64"
+            and receipt["release_eligible"] is True and re.fullmatch("[0-9a-f]{40}", receipt["source_commit"])
+            and re.fullmatch("2700-rc3-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
             "bad-receipt")
 
 
