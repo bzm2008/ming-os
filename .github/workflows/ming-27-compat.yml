@@ -108,7 +108,7 @@ jobs:
           if [[ '${{ matrix.accelerator }}' == kvm ]]; then test -c /dev/kvm; fi
           boot=normal
           scheduler=default
-          if [[ "$GITHUB_EVENT_NAME" == push && $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(8|9)$ ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(8|9|11)$ ]]; then
             [[ '${{ matrix.accelerator }}' == tcg && '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]
             boot=legacy-fpu
           fi
