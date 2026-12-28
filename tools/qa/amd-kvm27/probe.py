@@ -234,7 +234,9 @@ def run_guest(media, out, profile, host_file):
             qmp = self.call('query-kvm')
             require(qmp == {'enabled': True, 'present': True}, 'unexpected runtime accelerator')
             write(out / f'compat-{name}-machine.json', dict(base, phase=name, query_kvm=qmp,
-                  cpu_validation='enforce=on', adapter=amd.adapter if name == 'compat-hardware' else 'std'))
+                  cpu_validation='enforce=on', adapter=amd.adapter if name == 'compat-hardware' else 'std',
+                  network=self.proc.args[self.proc.args.index('-nic') + 1], build_id=build['build_id'],
+                  cpu_argument=self.proc.args[self.proc.args.index('-cpu') + 1]))
 
     def stage(vm):
         # Same isolated guest fixture and DMI/Build guards as the ordinary
@@ -309,7 +311,10 @@ Exec=/usr/bin/python3 -IB {wrapper} --tcg\n''')
                       build_id=build['build_id'], qemu_version=subprocess.check_output(
                           ['qemu-system-x86_64', '--version'], universal_newlines=True, timeout=10).splitlines()[0],
                       desktop_apps_observed=['files', 'store', 'recorder', 'papyrus', 'settings', 'search', 'mingtea'],
-                      installed_slot_identity_verified=True, normal_guest_shutdown=True, accepted=False)
+                      installed_slot_identity_verified=True, normal_guest_shutdown=True, accepted=False,
+                      private_network=True, first_boot_std=True, live_boot='default', installed_boot='default',
+                      accelerator_confirmed_all_boots=True, physical_hardware_tested=False,
+                      desktop_input_action='pinyin committed and opened Network Settings')
         write(out / 'compat.json', report)
         require(row.get('phase') == 'done' and row.get('cores') == 2 and row.get('sse2') is True,
                 'guest observation incomplete')

@@ -2,7 +2,7 @@ name: Ming 27 AMD-host original model KVM experiment
 on:
   push:
     branches: [codex/ming-os-27-rc2]
-    paths: ['tools/qa/amd-kvm27/request']
+    paths: ['tools/qa/amd-kvm27/request', 'tools/qa/amd-kvm27/checkpoint']
 permissions:
   actions: read
   contents: read
@@ -22,6 +22,9 @@ jobs:
         id: host
         run: |
           set -euo pipefail
+          cmp -s tools/qa/amd-kvm27/request <(head -n1 tools/qa/amd-kvm27/checkpoint)
+          test "$(sed -n '2p' tools/qa/amd-kvm27/checkpoint)" = "original-isa-after-tcg-scheduler"
+          test "$(wc -l <tools/qa/amd-kvm27/checkpoint)" -eq 2
           evidence="$RUNNER_TEMP/amd-kvm27-evidence"
           mkdir "$evidence"
           sudo env CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
@@ -148,6 +151,8 @@ jobs:
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-machine.json
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-media.json
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/input-proof.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/wizard.json
+            ${{ runner.temp }}/amd-kvm27-evidence/amd-*/compat-live-startup.json
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-timing.json
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/*-events.json
             ${{ runner.temp }}/amd-kvm27-evidence/amd-*/passed.txt

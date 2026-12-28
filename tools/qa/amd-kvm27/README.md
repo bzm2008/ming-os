@@ -15,7 +15,7 @@
 
 ## 受控触发
 
-唯一触发路径为 `codex/ming-os-27-rc2` 分支的 `tools/qa/amd-kvm27/request` 修改。协调者审核后才创建该文件，内容须为一行四字段且与 `tools/vm27/compat-candidate` 固定身份完全一致。此实验不允许使用其他镜像：
+仅限 `codex/ming-os-27-rc2` 分支。固定的 `request` 和定向复核的 `checkpoint` 首行必须完全相同。后者第二行须为 `original-isa-after-tcg-scheduler`，表示并行和单线程 TCG 均出现安装器退出后，独立对照具备所需指令的 AMD 宿主。每次仅一次宿主判定，未匹配不自动重试。request 内容须为一行四字段且与 `tools/vm27/compat-candidate` 固定身份完全一致。此实验不允许使用其他镜像：
 
 ```
 52137395155 a7f9e8b49d0be2a2066ae8d1f707f8657c6efc17 596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2 1859129344
