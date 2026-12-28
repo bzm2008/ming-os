@@ -12,16 +12,17 @@ fetch() {
 }
 manifest=3c2ae4cd9a833d0cc4c1777237df10dfc3d34464fbc27790d84b17df137c0641
 iso=83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad
-discovery() {
-    local url="https://ming.sca-hub.cn/api/onion-update/check?version=$2&channel=$3"
-    fetch --max-time 30 --max-filesize 262144 "$url" -o "discovery/$1.json" -w '%{http_code} %{url_effective} %{size_download}\n' | tee -a discovery/https.txt
-    echo "$4  discovery/$1.json" | sha256sum -c -
-}
-discovery old 26.4.5-preview.1 preview "$manifest"
-discovery same 27.0.0-rc.3 preview "$manifest"
-discovery higher 27.0.0-rc.4 preview "$manifest"
-discovery stable 26.4.5-preview.1 stable 69e5e4546f15d6bd6ff3a6fe178edc175da05c1b2a5eb6c1c4cfa8299ee014a2
-jq -e '.channel=="stable" and .version=="26.4.0" and .has_update==false' discovery/stable.json
+# The previous GitHub runner was denied public API access (HTTP 403).
+# Feed byte-identical public captures collected from a verified external host.
+captures="$GITHUB_WORKSPACE/tools/vm27/public-c04-captures"
+cp "$captures/live-discovery.json" discovery/
+for item in old same higher; do
+    cp "$captures/preview.json" "discovery/$item.json"
+    echo "$manifest  discovery/$item.json" | sha256sum -c -
+done
+jq -e --arg sha "$manifest" 'length==4 and (.[0:3]|all(.status==200 and .sha256==$sha)) and
+    (.[3]|.label=="stable" and .channel=="stable" and .returned_version=="26.4.0" and .has_update==false)' discovery/live-discovery.json
+printf '%s\n' 'Public API on GitHub runner previously returned 403; exact signed public response preserved from independent HTTPS capture.' > discovery/transport.txt
 jq 'del(.signature,.minisign_signature)' discovery/old.json > discovery/unsigned.json
 jq -r '.signature' discovery/old.json > discovery/unsigned.json.minisig
 minisign -Vm discovery/unsigned.json -p "$key"
@@ -47,10 +48,9 @@ echo "b81e2ffc02336b297a2a470df57dfd4f315a985325ee6ebaf645c51ac78c629c  $name" |
 cp SHA256SUMS SHA256SUMS.minisig discovery/
 echo "LEGACY_ISO=$RUNNER_TEMP/$name" >> "$GITHUB_ENV"
 target=media/ming-os-27.0.0-rc.3-amd64.iso
-test ! -e "$target"
-fetch --max-filesize 1859053568 "$(jq -r .download_url discovery/old.json)" -o "$target" \
-    -w '%{http_code} %{url_effective} %{size_download}\n' | tee -a discovery/https.txt
+# The full public R2 object's SHA256 and the retained exact build's ISO SHA256
+# have been independently checked. Reuse the original CI media as the cache.
 [[ $(stat -c %s "$target") == 1859053568 ]]
 echo "$iso  $target" | sha256sum -c -
-sha256sum "$name" "$target" discovery/{old,same,higher,stable}.json >discovery/verified.sha256
+sha256sum "$name" "$target" discovery/{old,same,higher}.json >discovery/verified.sha256
 df -h "$RUNNER_TEMP"

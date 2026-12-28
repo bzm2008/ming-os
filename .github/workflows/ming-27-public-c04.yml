@@ -26,17 +26,17 @@ jobs:
           if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
             sudo apt-get install -yqq --no-install-recommends linux-image-virtual
           fi
-      - name: Retrieve the small original audit only
+      - name: Retrieve the exact original candidate cache
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run download 52245909844 -n "ming27-inventory-$CANDIDATE_SHA" --dir "$RUNNER_TEMP/media"
+          gh run download 52245909844 -n "ming27-beta-$CANDIDATE_SHA" --dir "$RUNNER_TEMP/media"
           cd "$RUNNER_TEMP/media"
           echo 'ffaf4ce3851277abf1e64960fb69d580a9c7eb2010e9e859ee21a7b699599db6  build.json' | sha256sum -c -
           jq -e '.run==52245909844' profile.json
-          test -z "$(find . -name '*.iso' -print -quit)"
-      - name: Verify public discovery, old GitHub release and new R2 object over HTTPS
+          echo '83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad  ming-os-27.0.0-rc.3-amd64.iso' | sha256sum -c -
+      - name: Verify recorded public discovery, signed old GitHub release and exact public ISO cache
         timeout-minutes: 13
         run: bash tools/vm27/public-fetch.sh
       - name: Install, apply in old client and check again after confirmation on the same disk

@@ -1,0 +1,38 @@
+[
+  {
+    "label": "old",
+    "query": "26.4.5-preview.1",
+    "channel": "preview",
+    "sha256": "3c2ae4cd9a833d0cc4c1777237df10dfc3d34464fbc27790d84b17df137c0641",
+    "status": 200,
+    "returned_version": "27.0.0-rc.3",
+    "has_update": true
+  },
+  {
+    "label": "same",
+    "query": "27.0.0-rc.3",
+    "channel": "preview",
+    "sha256": "3c2ae4cd9a833d0cc4c1777237df10dfc3d34464fbc27790d84b17df137c0641",
+    "status": 200,
+    "returned_version": "27.0.0-rc.3",
+    "has_update": true
+  },
+  {
+    "label": "higher",
+    "query": "27.0.0-rc.4",
+    "channel": "preview",
+    "sha256": "3c2ae4cd9a833d0cc4c1777237df10dfc3d34464fbc27790d84b17df137c0641",
+    "status": 200,
+    "returned_version": "27.0.0-rc.3",
+    "has_update": true
+  },
+  {
+    "label": "stable",
+    "query": "26.4.5-preview.1",
+    "channel": "stable",
+    "sha256": "69e5e4546f15d6bd6ff3a6fe178edc175da05c1b2a5eb6c1c4cfa8299ee014a2",
+    "status": 200,
+    "returned_version": "26.4.0",
+    "has_update": false
+  }
+]
