@@ -39,7 +39,7 @@ jobs:
       - name: Verify recorded public discovery, signed old GitHub release and exact public ISO cache
         timeout-minutes: 13
         run: bash tools/vm27/public-fetch.sh
-      - name: Install, apply in old client and check again after confirmation on the same disk
+      - name: Install on a 64 GiB disposable disk, apply and check after confirmation
         run: |
           sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true \
             GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" CANDIDATE_SHA="$CANDIDATE_SHA" LIBGUESTFS_BACKEND=direct \

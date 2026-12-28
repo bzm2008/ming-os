@@ -142,7 +142,7 @@ def appliance(vm, *, readonly=False):
         assert disk.stat().st_uid == os.geteuid() == 0
         info = json.loads(subprocess.check_output(
             ['qemu-img','info','-f','qcow2','--output=json',disk],timeout=15))
-        assert info['format']=='qcow2' and info['virtual-size']==48*1024**3
+        assert info['format']=='qcow2' and info['virtual-size']==(64 if getattr(vm,'public_c04',False) else 48)*1024**3
         assert not info.get('snapshots') and not info['format-specific']['data'].get('data-file')
         assert info.get('backing-filename') == (None if disk == base else str(base))
     g=guestfs.GuestFS(python_return_dict=True)
@@ -152,7 +152,7 @@ def appliance(vm, *, readonly=False):
     g.launch()
     try:
         disks=g.list_devices()
-        if len(disks)!=1 or g.blockdev_getsize64(disks[0])!=48*1024**3:
+        if len(disks)!=1 or g.blockdev_getsize64(disks[0])!=(64 if getattr(vm,'public_c04',False) else 48)*1024**3:
             raise RuntimeError('unexpected lab volume')
         mapping={}
         for dev in g.list_partitions():

@@ -39,10 +39,10 @@ def old_install(vm,iso):
     vm.key('spc')
     time.sleep(5)
     vm.capture('old-selected')
-    disk=vm.wait('old-partition',r'/dev/vda|48[.,]00GiB|抹除磁盘|引导加载程序',40)
-    assert re.search('48[.,]00|/dev/vda',disk)
+    disk=vm.wait('old-partition',rf'/dev/vda|{vm.disk_gib}[.,]00GiB|抹除磁盘|引导加载程序',40)
+    assert re.search(rf'{vm.disk_gib}[.,]00|/dev/vda',disk)
     # This preview maximizes Calamares. Only one blank target and its automatically selected layout.
-    assert 'vda' in disk.lower() and '48' in disk and vm.size==(1280,800)
+    assert 'vda' in disk.lower() and str(vm.disk_gib) in disk and vm.size==(1280,800)
     time.sleep(2)
     with Image.open(vm.capture('old-layout')) as image:
         next_button=preview_button(image)
@@ -95,7 +95,7 @@ if __name__=='__main__':
             ap.error('public C04 needs the dedicated isolated runner')
     args.out.mkdir(exist_ok=False)
     with tempfile.TemporaryDirectory(prefix='ming-legacy-',dir='/tmp') as tmp:
-        vm=VM(Path(tmp),args.out,'uefi')
+        vm=VM(Path(tmp),args.out,'uefi',disk_gib=64 if args.public_c04 else 48)
         try:
             old_install(vm,args.iso)
             if args.media:

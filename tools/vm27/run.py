@@ -36,14 +36,15 @@ AMD_PROFILES = ('amd-k8','amd-k10','amd-bobcat','amd-fx','amd-piledriver','amd-z
 
 
 class VM:
-    def __init__(self, work, evidence, firmware, memory=4096):
+    def __init__(self, work, evidence, firmware, memory=4096, *, disk_gib=48):
         self.memory = memory
+        self.disk_gib = disk_gib
         self.work, self.out, self.firmware = work, evidence, firmware
         self.disk = work/'disposable.qcow2'
         self.proc = None
         self.seq = 0
         self.monitor = work/'qmp'
-        subprocess.run(['qemu-img','create','-f','qcow2',str(self.disk),'48G'],check=True)
+        subprocess.run(['qemu-img','create','-f','qcow2',str(self.disk),f'{disk_gib}G'],check=True)
         self.flags = []
         if firmware == 'uefi':
             ovmf = Path('/usr/share/OVMF')
