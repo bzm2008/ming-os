@@ -108,6 +108,9 @@ def login(vm,secret):
 
 METRICS=set(('video_has_layout video_onscreen covered_player visible_play_action '
              'http_status declared_scripts loaded_scripts large_iframes video_elements visible_video_area document_complete '
+             'document_loading document_interactive external_script_count media_element_error '
+             'cover_images cover_canvases cover_controls cover_center_inside cover_dialog cover_visible_text '
+             'cover_busy cover_sensitive_notice '
              'status seconds width height frames dropped first_frame_ms tone_hits output_samples state notice '
              'source center trigger activated controls muted track ready startup_frames hovered clicked_play '
              'clicked_unmute play_result first_progress_s live_start_s elapsed_s samples progressing_samples '

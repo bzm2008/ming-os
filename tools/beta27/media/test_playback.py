@@ -73,6 +73,28 @@ class PlaybackTests(unittest.TestCase):
         self.assertFalse(screen.clicks or screen.hovers or screen.requests)
         self.assertLessEqual(screen.now, 60)
 
+    def test_visible_surface_counters_do_not_authorize_playback(self):
+        data, screen = simulate(lambda _: dict(
+            state="missing", element=None, covered_player=True, video_has_layout=False,
+            visible_play_action=False, document_loading=True, document_interactive=False,
+            cover_busy=True, cover_center_inside=True, cover_sensitive_notice=False,
+            media_element_error=False, cover_canvases=1, cover_images=0, cover_controls=2,
+            external_script_count=41, raw_label="private control name", response_url="not retained"))
+        self.assertEqual(data["status"], "no_visible_player")
+        self.assertFalse(screen.clicks or screen.hovers or screen.requests)
+        self.assertTrue(data["cover_busy"] and data["document_loading"])
+        self.assertFalse(data["visible_play_action"])
+        self.assertEqual(data["cover_canvases"], 1)
+        self.assertNotIn("private control name", json.dumps(data))
+        self.assertNotIn("not retained", json.dumps(data))
+
+    def test_non_numeric_cover_diagnostics_are_not_forwarded(self):
+        report = {}
+        playback.describe_player(dict(state="missing", cover_controls="control text",
+                                      document_loading="loading", cover_images=True, cover_canvases=-1,
+                                      source="unknown label", cover_busy=123, arbitrary="private"), report)
+        self.assertEqual(report, {"state": "missing"})
+
     def test_explicit_restriction_must_stop_before_interaction(self):
         for notice in ("rights", "region", "authorization", "browser", "unavailable"):
             data, screen = simulate(lambda t: dict(state="notice", notice=notice,

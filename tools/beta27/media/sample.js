@@ -23,6 +23,9 @@ if (!local && !requestPlay && (!v || area(v) < 320 * 180)) {
   const resources = performance.getEntriesByType("resource");
   Object.assign(result, {
     document_complete: document.readyState === "complete",
+    document_loading: document.readyState === "loading",
+    document_interactive: document.readyState === "interactive",
+    external_script_count: document.querySelectorAll("script[src]").length,
     http_status: Number(nav?.responseStatus || 0),
     declared_scripts: document.scripts.length,
     loaded_scripts: resources.filter(e => e.initiatorType === "script" && e.duration > 0).length,
@@ -47,6 +50,20 @@ function visibleNotice() {
         r.right < 0 || r.left > innerWidth || !area(node.parentElement)) continue;
     if (box && (r.bottom < box.top || r.top > box.bottom || r.right < box.left || r.left > box.right)) continue;
     fragments.push(node.nodeValue.trim());
+  }
+  // Include visible accessibility notices on the cover. Never retain the
+  // attributes, inspect a resource address or look into another document.
+  if (!box && v) {
+    const shell = v.closest("#player, .player, #video_flash, .video_flash, .video-js, [data-player]");
+    if (shell && area(shell) >= 320 * 180) {
+      for (const el of [shell, ...shell.querySelectorAll("img[alt], [aria-label], [title]")]) {
+        if (area(el) < 100 || el.closest('form, [aria-hidden="true"], [inert]')) continue;
+        for (const name of ["aria-label", "title", "alt"]) {
+          const label = el.getAttribute(name);
+          if (label && label.trim()) fragments.push(" " + label.trim().slice(0, 180) + " ");
+        }
+      }
+    }
   }
   const text = fragments.join("").replace(/\s+/g, " ");
   const rules = [
@@ -83,9 +100,32 @@ if (!v || area(v) < 320 * 180) {
     covered_player: Boolean(frame && area(frame) >= 320 * 180),
     visible_play_action: false
   });
-  if (!result.covered_player || v.error) return result;
+  // A normal successful player still requires large, visible, advancing
+  // frames. These observations alone can never mark a broadcast as passing.
+  result.ready = v.readyState;
+  result.source = ["empty", "attached", "loading", "no_source"][v.networkState];
+  result.media_element_error = Boolean(v.error);
+  if (!result.covered_player) return result;
+  const view = frame.getBoundingClientRect();
+  const top = document.elementFromPoint(
+    (Math.max(view.left, 0) + Math.min(view.right, innerWidth)) / 2,
+    (Math.max(view.top, 0) + Math.min(view.bottom, innerHeight)) / 2
+  );
+  const count = (selector, limit) =>
+    [...frame.querySelectorAll(selector)].filter(el => area(el) >= limit).length;
+  result.cover_images = count("img", 320 * 180);
+  result.cover_canvases = count("canvas", 320 * 180);
+  result.cover_controls = count('button,[role="button"]', 100);
+  result.cover_center_inside = Boolean(top && frame.contains(top));
+  result.cover_dialog = [...document.querySelectorAll('dialog[open], [aria-modal="true"]')]
+    .some(el => area(el) >= 100);
+  result.cover_visible_text = Boolean((frame.innerText || "").trim());
+  result.cover_busy = Boolean(frame.getAttribute("aria-busy") === "true" ||
+    count('[aria-busy="true"],[role="progressbar"]', 20));
+  if (v.error) return result;
   const deny = /付费|充值|购买|会员|登录|登陆|验证|广告|版权|转播权|地区限制|授权|订阅|开通|协议|密码|扫码|sign[ -]?in|subscribe|purchase|payment|advertisement|restricted/i;
-  if (deny.test(frame.innerText || "")) return result;
+  result.cover_sensitive_notice = deny.test(frame.innerText || "");
+  if (result.cover_sensitive_notice) return result;
   const targets = [];
   for (const el of frame.querySelectorAll('button, [role="button"]')) {
     if (el === v || el.contains(v) || el.disabled || area(el) < 100 ||

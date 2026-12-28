@@ -56,6 +56,34 @@ function probe(text, control, request=false) {
   video.readyState = video.networkState = 0;
   assert.equal((await probe("", null, true)).attempt, "not_ready");
   assert.equal(plays, 1);
+  // No direct playback request, no source URL and no plaintext labels on a cover.
+  const badge = {...visible, getAttribute: key => key === "aria-label" ? "因版权限制无法播放" : null};
+  const frame = {...visible, getAttribute: () => null,
+    querySelectorAll: selector => selector.startsWith("img[alt]") ? [badge] : []};
+  context.performance = {getEntriesByType: () => []};
+  const testCovered = () => {
+    const doc = context.document;
+    doc.scripts = [];
+    doc.readyState = "interactive";
+    doc.querySelectorAll = selector => selector === "video" ? [video] : [];
+    doc.createTreeWalker = () => ({nextNode: () => null});
+    return vm.runInContext("(function(){" + source + "})(false,null)", context);
+  };
+  video.closest = selector => selector.startsWith("#player") ? frame : null;
+  video.getBoundingClientRect = () => ({...rect,width:0,height:0,right:0,bottom:0});
+  video.paused = true;
+  const restricted = testCovered();
+  assert.equal(restricted.state, "notice");
+  assert.equal(restricted.notice, "rights");
+  assert.equal(restricted.play, undefined);
+  badge.getAttribute = key => key === "aria-label" ? "private test label" : null;
+  const counter = testCovered();
+  assert.equal(counter.state, "missing");
+  assert.equal(counter.document_interactive, true);
+  assert.equal(counter.covered_player, true);
+  assert.equal(counter.play, undefined);
+  assert(!JSON.stringify(counter).includes("private test label"));
+  assert.equal(plays, 1);
   context.location.origin = "https://example.invalid";
   assert.equal(probe("").state, "wrong_page");
   console.log("sample.js checks passed");
