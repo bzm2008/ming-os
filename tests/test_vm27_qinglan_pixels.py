@@ -51,6 +51,26 @@ def test_settings_needs_gear_title_and_wide_field(vision, offset, dark):
         coordinates.settings_origin(frame)
 
 
+def test_gl_gear_requires_full_outline_title_and_search(vision):
+    coordinates, ql = vision
+    image = settings_frame(72, 16, False)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((106, 48, 115, 57), fill='#586f84')
+    for y, width in enumerate((4, 6, 8, 8, 8, 8, 6, 4)):
+        draw.line((111-width//2, 49+y, 110+width//2, 49+y), fill='#17a9aa')
+    assert coordinates.settings_origin(image, require_gear=True) == (72, 16)
+    assert ql.compact_gear_core(image, (107,49,115,57), 52)
+    shifted = image.copy()
+    # Same count and same bounds, but a different contour is rejected.
+    shifted.putpixel((109,49), (88,111,132))
+    shifted.putpixel((107,49), (23,169,170))
+    assert ql.settings_header(shifted) is None
+    for box in ((98,38,123,45),(139,42,221,67),(398,30,711,75)):
+        damaged = image.copy()
+        ImageDraw.Draw(damaged).rectangle(box, fill='red')
+        assert ql.settings_header(damaged) is None
+
+
 def test_legacy_badge_is_not_an_rc_gear(vision):
     coordinates, _ = vision
     image = Image.new("RGB", (1280, 800))

@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from run import signin,desktop_checks,normal_power
 from update_fixture import appliance, identity, require
 
@@ -33,6 +33,9 @@ AMD_FLAGS = ('ssse3', 'sse4a', 'sse4_1', 'sse4_2', 'avx', 'avx2',
 # QEMU 8.2 named models. TCG can execute the tested ISA on either an Intel or
 # AMD host. Nested virtualization is deliberately off; TCG does not implement
 # FMA4/XOP/TBM, so those extensions are explicitly excluded from the FX models.
+# QEMU issue 4750 prevents the unmodified TCG G4/G5 CPU from starting Linux.
+# Mark the extra XSAVEOPT bit and require guest readback. These two profiles
+# are instruction subsets, not evidence for the original G4/G5 model.
 AMD_MODELS = {
     'amd-k8': AmdProfile('Opteron_G2-v1,svm=off', 'std', 15,
                          (False, False, False, False, False, False, False, False, False),
@@ -43,10 +46,10 @@ AMD_MODELS = {
     'amd-bobcat': AmdProfile('phenom-v1,svm=off,ssse3=on', 'std', 16,
                              (True, True, False, False, False, False, False, False, True),
                              'Bobcat-like ISA subset on a K10 CPU model'),
-    'amd-fx': AmdProfile('Opteron_G4-v1,svm=off,fma4=off,xop=off', 'qxl', 21,
+    'amd-fx': AmdProfile('Opteron_G4-v1,svm=off,fma4=off,xop=off,xsaveopt=on', 'qxl', 21,
                          (True, True, True, True, True, False, False, False, True),
                          'Family 15h Bulldozer/FX general ISA subset'),
-    'amd-piledriver': AmdProfile('Opteron_G5-v1,svm=off,fma4=off,xop=off,tbm=off', 'std', 21,
+    'amd-piledriver': AmdProfile('Opteron_G5-v1,svm=off,fma4=off,xop=off,tbm=off,xsaveopt=on', 'std', 21,
                                  (True, True, True, True, True, False, True, True, True),
                                  'Piledriver/Trinity/Vishera general ISA subset'),
     'amd-zen': AmdProfile('EPYC-v1,svm=off', 'virtio', 23,
@@ -110,17 +113,49 @@ def configure(vm,name,args):
             'wrong CPU lab state')
     args[args.index('-smp')+1]='2'
     args[args.index('-cpu')+1]=cpu
-    args[args.index('-machine')+1]='q35,accel='+accelerator
+    scheduler = os.environ.get('MING_CPU_SCHEDULER', 'default')
+    require(scheduler in ('default','single'), 'unknown scheduling mode')
+    if scheduler=='single':
+        require(amd and vm.compat_check in ('amd-fx','amd-piledriver')
+                and accelerator=='tcg' and '-accel' not in args, 'invalid TCG scheduler override')
+        # Preserve both guest CPUs and every model flag. Limit only the
+        # execution of translated blocks to a single QEMU thread.
+        args[args.index('-machine')+1]='q35'
+        args.extend(['-accel','tcg,thread=single'])
+    else:
+        args[args.index('-machine')+1]='q35,accel='+accelerator
+    # Keep the original VGA profile separate from two opt-in comparisons.
+    # A virtual GL adapter on every boot is never reported as standard VGA.
+    guest_display=os.environ.get('MING_CPU_LIVE_DISPLAY','std')
+    require(guest_display in ('std','virtio-vga-gl'), 'unexpected guest display request')
+    follow=os.environ.get('MING_CPU_GUEST_DISPLAY','matrix')
+    require(follow in ('matrix','virgl') and (follow=='matrix' or
+            (guest_display=='virtio-vga-gl' and os.environ.get('MING_CPU_BOOT','normal')=='normal')),
+            'unsupported full-boot GL experiment')
+    vm.virgl_phase=None
+    if guest_display!='std':
+        require(vm.compat_check in ('amd-fx','amd-piledriver') and accelerator=='tcg'
+                and scheduler=='default' and os.geteuid()!=0 and os.environ.get('DISPLAY','').startswith(':')
+                and args[args.index('-vga')+1]=='std' and args[args.index('-display')+1]=='none',
+                'virgl requires an isolated unprivileged local display')
+        if name=='live' or follow=='virgl':
+            vm.virgl_phase=name
+            args[args.index('-vga')+1]='none'
+            args[args.index('-display')+1]='sdl,gl=on,full-screen=on,window-close=off'
+            args.extend(['-device','virtio-vga-gl,id=minglivegpu,xres=1280,yres=800'])
     if name=='compat-hardware':
         args[args.index('-nic')+1]='user,restrict=yes,model=virtio-net-pci,ipv6=off'
-        args[args.index('-vga')+1]=vga
+        if not vm.virgl_phase:
+            args[args.index('-vga')+1]=vga
         args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQACpu'])
     if build['version'] == '27.0.0-rc.2':
         report = dict(source_commit=build['source_commit'], build_id=build['build_id'],
                       iso_sha256=build['iso_sha256'], cpu_profile=cpu,
                       accelerator_requested=accelerator, runner_cpu_vendor=host_vendor(),
+                      tcg_scheduler=scheduler,
                       firmware=vm.firmware, memory_mib=vm.memory, cores=2,
-                      adapter=args[args.index('-vga')+1], network=args[args.index('-nic')+1])
+                      adapter=guest_display if vm.virgl_phase else args[args.index('-vga')+1],
+                      network=args[args.index('-nic')+1])
         (vm.out/f'compat-{name}-machine.json').write_text(json.dumps(report, indent=2))
 
 
@@ -149,6 +184,11 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu 
                    '/etc/systemd/system/multi-user.target.wants/'+Path(unit).name+'.path')
         require(not g.exists(RESULT) and not g.exists(READY),'previous probe')
         deploy(QABIN,Path(__file__).with_name('compat_guest.py').read_text())
+        if os.environ.get('MING_CPU_VIDEO')=='reference':
+            require(os.environ.get('MING_CPU_GUEST_DISPLAY')=='virgl' and vm.compat_check in
+                    ('amd-fx','amd-piledriver'),'wrong playback comparison')
+            from playback_proof import make_reference
+            make_reference(vm,g)
         tcg_arg = ' --tcg' if vm.compat_check in AMD_MODELS else ''
         deploy('/etc/xdg/autostart/ming-compat-check.desktop',f'''[Desktop Entry]
 Type=Application
@@ -176,6 +216,11 @@ def observe_marker(vm, markers, deadline):
 def exercise(vm,secret):
     build=lab_identity(vm)
     amd=AMD_MODELS.get(vm.compat_check)
+    persistent_gl=os.environ.get('MING_CPU_GUEST_DISPLAY','matrix')=='virgl'
+    if persistent_gl:
+        require(vm.compat_check in ('amd-fx','amd-piledriver') and
+                vm.virgl_phase=='installed','wrong installed GPU profile')
+        amd=replace(amd,adapter='virtio-vga-gl')
     if amd:
         cpu,display=amd.cpu,amd.adapter
         expected_kvm=False
@@ -192,12 +237,17 @@ def exercise(vm,secret):
     signin(vm,secret,False)
     kvm_enabled=vm.call('query-kvm')['enabled']
     require(kvm_enabled is expected_kvm,'wrong hardware guest accelerator')
-    deadline=time.monotonic()+(420 if amd else 150)
+    color_probe=os.environ.get('MING_CPU_VIDEO')=='reference'
+    deadline=time.monotonic()+(570 if color_probe else (420 if amd else 150))
     ready=b'MING_CPU_VIDEO_READY'
     done=b'MING_CPU_OBSERVED'
     marker=observe_marker(vm,(ready,done) if amd else (done,),deadline)
     vm.capture('compat-video')
     if amd and marker==ready:
+        if color_probe:
+            for label in ('compat-motion-a','compat-motion-b'):
+                time.sleep(.74)
+                vm.capture(label)
         marker=observe_marker(vm,(done,),deadline)
     else:
         time.sleep(10)
@@ -214,11 +264,15 @@ def exercise(vm,secret):
     with appliance(vm,True) as (g,_):
         require(g.is_file(RESULT) and not g.is_symlink(RESULT) and g.filesize(RESULT)<2048,'unexpected record')
         row=json.loads(g.read_file(RESULT))
-    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver'.split())
+        if color_probe:
+            from playback_proof import observe
+            picture_ok=observe(vm,g,row)
+    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virtio_gpu_bound virgl_renderer native_1280x800 independent_clip control_color_portable control_color_native reference_color_portable reference_color_native'.split())
             and all(type(v) in (bool,int) for k,v in row.items() if k!='phase')
             and row.get('phase') in 'session cpu network graphics synthetic_media firefox done'.split(),'unexpected probe data')
     row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
-    row.update(cpu_profile=cpu,adapter=display,display=list(size),private_network=True,first_boot_std=True)
+    row.update(cpu_profile=cpu,adapter=display,display=list(size),private_network=True,first_boot_std=not persistent_gl,
+               first_boot_adapter='virtio-vga-gl' if persistent_gl else 'std')
     if amd or build['version'] == '27.0.0-rc.2':
         row.update(profile=vm.compat_check, firmware=vm.firmware, memory_mib=vm.memory,
                    source_commit=build['source_commit'], build_id=build['build_id'],
@@ -226,13 +280,29 @@ def exercise(vm,secret):
                        ['qemu-system-x86_64','--version'],universal_newlines=True,timeout=10).splitlines()[0],
                    executor='kvm-cpuid-mask' if kvm_enabled else 'tcg-isa-emulation',
                    runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
-                   amd_graphics_hardware_tested=False, desktop_apps_observed=[
+                   tcg_scheduler=os.environ.get('MING_CPU_SCHEDULER','default'),
+                   live_boot={'graphics':'compatibility-graphics','legacy-fpu':'temporary-live-noxsave','normal':'default'}[
+                       os.environ.get('MING_CPU_BOOT','normal')],
+                   live_adapter=os.environ.get('MING_CPU_LIVE_DISPLAY','std'),
+                   installed_boot='default',amd_graphics_hardware_tested=False, tcg_xsaveopt_added=bool(amd and 'xsaveopt=on' in cpu),
+                   desktop_apps_observed=[
                        'files','store','recorder','papyrus','settings','search','mingtea'],
                    desktop_input_action='pinyin committed and opened Network Settings')
     (vm.out/'compat.json').write_text(json.dumps(row,indent=2))
     print('Profile measurements',row,flush=True)
     require(row['phase']=='done' and row['cores']==2 and row['sse2'], 'wrong CPU or phase')
     if amd:
+        if os.environ.get('MING_CPU_BOOT')=='legacy-fpu':
+            option=json.loads((vm.out/'live-cpu-option.json').read_text())
+            require(option['submitted'] and option['persistent'] is False and option['cpu_profile']==cpu
+                    and row['avx'] is True and row['xsave'] is True and row['xsaveopt'] is True
+                    and row['live_adapter']=='std' and row['installed_boot']=='default',
+                    'installed machine must restore its full virtual CPU features')
+        if persistent_gl:
+            for phase in ('live','installed','compat-hardware'):
+                receipt=json.loads((vm.out/('compat-'+phase+'-gpu.json')).read_text())
+                require(receipt==dict(device='virtio-vga-gl',phase=phase,physical_gpu=False,
+                        isolated=True,verified_by='QMP'), 'incomplete virtual GPU readback')
         validate_amd(row, amd, vm.memory, vm.firmware)
         require(row.get('browser_window_closed') is True and type(row.get('browser_exit_code')) is int
                 and row['browser_exit_code'] == 0,
@@ -241,6 +311,9 @@ def exercise(vm,secret):
         require((row['sse4_2'],row['avx'],row['avx2'])==(sse,avx,avx2),'wrong CPU capabilities')
     require(row.get('private_dhcp') and row['ime'] and row['browser_signal']==0
             and row['frames_lower_bound']>=60,'no DHCP, IME or local 720p playback')
+    if color_probe:
+        require(picture_ok and row['independent_clip'] and row['reference_color_portable'],
+                'no independently verified moving color video on the real guest display')
     (vm.out/'passed.txt').write_text('Isolated two-core CPU and graphics profile passed.\n')
 
 
@@ -250,6 +323,9 @@ def validate_amd(row, profile, memory, firmware):
             and row.get('cx16') is True and row.get('lahf_lm') is True
             and all(row.get(flag) is expected for flag, expected in zip(AMD_FLAGS, profile.features)),
             'wrong observed AMD instruction capabilities')
+    if 'xsaveopt=on' in profile.cpu:
+        require(row.get('xsave') is True and row.get('xsaveopt') is True,
+                'TCG compatibility extension not observed on every CPU')
     require(all(row.get(flag) is False for flag in ('fma4', 'xop', 'tbm')),
             'unexpected unsupported AMD extension')
     require(row.get('efi') is (firmware == 'uefi') and type(row.get('memory_kib')) is int
@@ -258,6 +334,12 @@ def validate_amd(row, profile, memory, firmware):
     require(all(row.get(item) is True for item in ('radeon_module_available', 'amdgpu_module_available',
                                                     'radeon_firmware_present', 'amdgpu_firmware_present')),
             'missing Radeon or AMDGPU module/firmware inventory')
+    if profile.adapter=='virtio-vga-gl':
+        require(row.get('adapter')=='virtio-vga-gl' and not row['first_boot_std']
+                and row.get('live_boot')==row.get('installed_boot')=='default'
+                and all(row.get(k)=='virtio-vga-gl' for k in ('first_boot_adapter','live_adapter'))
+                and all(row.get(k) is True for k in ('drm','render_node','virtual_graphics_driver','virtio_gpu_bound','virgl_renderer','native_1280x800')),
+                'expected guest VirGL rendering on all three virtual boots')
     if profile.adapter == 'std':
         require(all(row.get(item) is True for item in ('cairo', 'mesa_software', 'drm')),
                 'standard VGA software rendering not observed')

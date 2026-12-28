@@ -1,5 +1,6 @@
 """Offline checks for the RC2 AMD laboratory; no VM or host device is started."""
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -14,6 +15,9 @@ sys.path.insert(0,str(ROOT/'tools/vm27'))
 try:
     import compat_guest as guest
     import compat_probe as probe
+    import playback_proof
+    import isolated_display
+    import compat_login_failure
 finally:
     sys.path.pop(0)
 
@@ -37,6 +41,7 @@ def cpu_record(number, flags, family=16, vendor='AuthenticAMD'):
 def observed(profile, memory=2048, firmware='bios'):
     flags=dict(zip(probe.AMD_FLAGS, profile.features))
     return dict(flags, amd_vendor=True, cpu_family=profile.family, long_mode=True,
+                xsave=flags['avx'],xsaveopt='xsaveopt=on' in profile.cpu,
                 nx=True, pni=True, cx16=True, lahf_lm=True, fma4=False, xop=False, tbm=False,
                 cores=2, sse2=True, efi=firmware=='uefi', memory_kib=memory*1024-131072,
                 cairo=True, mesa_software=True, drm=True, radeon_module_available=True,
@@ -107,6 +112,176 @@ class AmdChecks(unittest.TestCase):
             self.assertIn('q35,accel=kvm',legacy)
             self.assertIn('core2duo',legacy)
 
+    def test_tcg_single_thread_keeps_dual_guest_identity(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe,'lab_identity',return_value=BUILD), \
+                patch.object(probe,'host_vendor',return_value='GenuineIntel'), \
+                patch.dict(os.environ,{'MING_CPU_SCHEDULER':'single'}):
+            base=['-machine','q35,accel=kvm','-cpu','host','-smp','4','-vga','std','-nic','none']
+            for name in ('amd-fx','amd-piledriver','amd-zen','core2'):
+                vm=SimpleNamespace(compat_check=name,memory=2048,firmware='bios',flags=[],
+                                   extended=False,metrics=False,out=Path(tmp))
+                if name not in ('amd-fx','amd-piledriver'):
+                    with self.assertRaises(RuntimeError):
+                        probe.configure(vm,'live',base[:])
+                    continue
+                for phase in ('live','installed','compat-hardware'):
+                    args=base[:]
+                    probe.configure(vm,phase,args)
+                    self.assertEqual(args[args.index('-machine')+1],'q35')
+                    self.assertEqual(args[args.index('-accel')+1],'tcg,thread=single')
+                    self.assertEqual(args[args.index('-cpu')+1],probe.AMD_MODELS[name].cpu)
+                    self.assertEqual(args[args.index('-smp')+1],'2')
+                    self.assertIn('tcg_scheduler',json.loads((Path(tmp)/('compat-'+phase+'-machine.json')).read_bytes()))
+
+    def test_offline_virgl_is_live_only_and_not_a_host_device(self):
+        base=['-machine','q35,accel=kvm','-cpu','host','-smp','4','-vga','std','-display','none','-nic','none']
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe,'lab_identity',return_value=BUILD), \
+                patch.object(probe,'host_vendor',return_value='GenuineIntel'), \
+                patch.dict(os.environ,{'MING_CPU_LIVE_DISPLAY':'virtio-vga-gl','DISPLAY':':99'}), \
+                patch.object(os,'geteuid',return_value=1001):
+            for name in ('amd-fx','amd-piledriver','amd-zen','core2'):
+                vm=SimpleNamespace(compat_check=name,memory=2048,firmware='bios',flags=[],
+                                   extended=False,metrics=False,out=Path(tmp))
+                if name not in ('amd-fx','amd-piledriver'):
+                    with self.assertRaises(RuntimeError):
+                        probe.configure(vm,'live',base[:])
+                    continue
+                for phase in ('live','installed','compat-hardware'):
+                    args=base[:]
+                    probe.configure(vm,phase,args)
+                    self.assertEqual(args[args.index('-cpu')+1],probe.AMD_MODELS[name].cpu)
+                    self.assertEqual(args[args.index('-smp')+1],'2')
+                    self.assertEqual(args[args.index('-machine')+1],'q35,accel=tcg')
+                    if phase=='live':
+                        self.assertIn('virtio-vga-gl,id=minglivegpu,xres=1280,yres=800',args)
+                        self.assertEqual(args[args.index('-nic')+1],'none')
+                    else:
+                        self.assertNotIn('virtio-vga-gl',' '.join(args))
+                        self.assertEqual(args[args.index('-vga')+1],'std' if phase=='installed' else probe.AMD_MODELS[name].adapter)
+                for bad in ('','host:12'):
+                    with patch.dict(os.environ,{'DISPLAY':bad}),self.assertRaises(RuntimeError):
+                        probe.configure(vm,'live',base[:])
+                with patch.object(os,'geteuid',return_value=0),self.assertRaises(RuntimeError):
+                    probe.configure(vm,'live',base[:])
+
+    def test_virtual_gpu_on_all_boots_is_never_standard_vga(self):
+        from dataclasses import replace
+        env={'MING_CPU_LIVE_DISPLAY':'virtio-vga-gl','MING_CPU_GUEST_DISPLAY':'virgl','DISPLAY':':99'}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe,'lab_identity',return_value=BUILD), \
+                patch.object(probe,'host_vendor',return_value='GenuineIntel'), patch.dict(os.environ,env), \
+                patch.object(os,'geteuid',return_value=1001):
+            for name in ('amd-fx','amd-piledriver'):
+                vm=SimpleNamespace(compat_check=name,memory=2048,firmware='bios',flags=[],
+                                   extended=False,metrics=False,out=Path(tmp))
+                base=['-machine','q35,accel=kvm','-cpu','host','-smp','4','-vga','std','-display','none','-nic','none']
+                for phase in ('live','installed','compat-hardware'):
+                    args=base[:]
+                    probe.configure(vm,phase,args)
+                    self.assertEqual(vm.virgl_phase,phase)
+                    self.assertEqual(args[args.index('-cpu')+1],probe.AMD_MODELS[name].cpu)
+                    self.assertIn('virtio-vga-gl,id=minglivegpu,xres=1280,yres=800',args)
+                    self.assertEqual(args[args.index('-vga')+1],'none')
+                    self.assertEqual(args[args.index('-nic')+1], 'user,restrict=yes,model=virtio-net-pci,ipv6=off'
+                                     if phase=='compat-hardware' else 'none')
+                    report=json.loads((Path(tmp)/('compat-'+phase+'-machine.json')).read_text())
+                    self.assertEqual(report['adapter'],'virtio-vga-gl')
+                with patch.dict(os.environ,{'MING_CPU_BOOT':'legacy-fpu'}),self.assertRaises(RuntimeError):
+                    probe.configure(vm,'installed',base[:])
+                profile=replace(probe.AMD_MODELS[name],adapter='virtio-vga-gl')
+                row=dict(observed(profile),adapter='virtio-vga-gl',first_boot_std=False,live_boot='default',
+                         installed_boot='default',first_boot_adapter='virtio-vga-gl',live_adapter='virtio-vga-gl',
+                         virgl_renderer=True,render_node=True,virtual_graphics_driver=True,native_1280x800=True,
+                         virtio_gpu_bound=True)
+                probe.validate_amd(row,profile,2048,'bios')
+                for key,value in [('virtio_gpu_bound',False),('native_1280x800',False),('virgl_renderer',False),('first_boot_std',True),('live_boot','legacy-fpu'),
+                                   ('avx',False),('render_node',False),('drm',False),('installed_boot','legacy-fpu')]:
+                    with self.subTest(key=key),self.assertRaises(RuntimeError):
+                        probe.validate_amd({**row,key:value},profile,2048,'bios')
+
+    def test_physical_client_size_must_be_stable_before_input(self):
+        exact=SimpleNamespace(size=(1280,800))
+        small=SimpleNamespace(size=(810,326))
+        with patch.object(isolated_display,'read_window',side_effect=[small,None,exact,None,exact,exact]) as screen, \
+                patch.object(isolated_display.time,'sleep'):
+            isolated_display.ready_window(object())
+            self.assertEqual(screen.call_count,6)
+        with patch.object(isolated_display,'read_window',return_value=small), \
+                patch.object(isolated_display.time,'sleep'), \
+                patch.object(isolated_display.time,'monotonic',side_effect=[0,1,3,6,14]):
+            with self.assertRaises(RuntimeError):
+                isolated_display.ready_window(object())
+
+    def test_gl_scanout_rejects_arbitrary_destinations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp).resolve()
+            for name in ('frame.ppm','performance.ppm','check.ppm','interaction.ppm','observed.ppm'):
+                self.assertEqual(isolated_display.permitted_output(base,base/name),base/name)
+            (base/'observed.ppm').write_bytes(b'owned')
+            self.assertEqual(isolated_display.permitted_output(base,base/'observed.ppm'),base/'observed.ppm')
+            os.link(base/'observed.ppm',base/'another-name')
+            with self.assertRaises(RuntimeError):
+                isolated_display.permitted_output(base,base/'observed.ppm')
+            for f in ('other.png','../frame.ppm','/proc/1/fd/0','/tmp/test.ppm'):
+                with self.assertRaises(RuntimeError):
+                    isolated_display.permitted_output(base,base/f)
+            (base/'check.ppm').symlink_to(base/'frame.ppm')
+            with self.assertRaises(RuntimeError):
+                isolated_display.permitted_output(base,base/'check.ppm')
+
+    def test_login_failure_exports_enum_labels_only(self):
+        labels=compat_login_failure.classify('A synthetic field /placeholder, lightdm greeter exited with signal 11 in libgallium.so')
+        self.assertEqual(labels,['graphics','greeter_exit','login_service','signal'])
+        self.assertEqual(compat_login_failure.classify('placeholder path /home/example or any inserted text'),[])
+        with patch.dict(os.environ,{'MING_PRELOGIN_EVIDENCE':'0'}),self.assertRaises(RuntimeError):
+            compat_login_failure.before_first_input(object())
+
+    def test_gpu_requires_matching_driver_under_this_card(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for item in ('card0','card1','pci','other','drivers/virtio-pci','drivers/virtio_gpu','drivers/virtio_blk'):
+                (root/item).mkdir(parents=True)
+            for name,card in (('pci','card0'),('other','card1')):
+                parent=root/name
+                (root/card/'device').symlink_to(parent)
+                (parent/'driver').symlink_to(root/'drivers/virtio-pci')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            gpu=root/'pci/virtio12'
+            gpu.mkdir()
+            (gpu/'device').write_text('0x0010\n')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            (gpu/'driver').symlink_to(root/'drivers/virtio_blk')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            (gpu/'driver').unlink()
+            (gpu/'driver').symlink_to(root/'drivers/virtio_gpu')
+            self.assertTrue(guest.virtio_gpu_bound(root/'card0'))
+            self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
+            (root/'other/virtio12').symlink_to(gpu)
+            self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
+            (root/'card1/device').unlink()
+            (root/'card1/device').symlink_to(gpu)
+            self.assertTrue(guest.virtio_gpu_bound(root/'card1'))
+            (gpu/'device').write_text('0x0002\n')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
+
+    def test_decoded_frames_must_be_colorful_and_change_on_screen(self):
+        from PIL import Image, ImageDraw
+        frames=[]
+        for offset in (16,70,119):
+            picture=Image.new('RGB',(180,96))
+            draw=ImageDraw.Draw(picture)
+            for col,color in enumerate(('red','lime','yellow','blue','magenta','cyan')):
+                draw.rectangle((col*30,0,col*30+29,95),fill=color)
+            draw.rectangle((offset,20,offset+12,44),fill='black')
+            frames.append(picture)
+        gray=Image.new('RGB',(180,96),(130,130,130))
+        self.assertTrue(playback_proof.sequence(frames)['passed'])
+        self.assertFalse(playback_proof.sequence([frames[0]]*3)['passed'])
+        self.assertFalse(playback_proof.sequence([gray,frames[1],frames[2]])['passed'])
+        self.assertFalse(playback_proof.signature(Image.new('RGB',(180,96),'red'))['colorful'])
+        with self.assertRaises(RuntimeError):
+            playback_proof.sequence(frames[:2])
+
     def test_cpu_observations_require_each_online_core(self):
         flags=['lm','nx','sse2','pni','sse4a','ssse3','cx16','lahf_lm']
         first=cpu_record(0,flags)
@@ -135,6 +310,15 @@ class AmdChecks(unittest.TestCase):
             if profile.adapter=='std':
                 with self.assertRaises(RuntimeError):
                     probe.validate_amd(dict(good,mesa_software=False),profile,2048,'bios')
+
+    def test_only_two_emulated_models_require_the_extra_state_instruction(self):
+        models = {name for name,p in probe.AMD_MODELS.items() if 'xsaveopt=on' in p.cpu}
+        self.assertEqual(models,{'amd-fx','amd-piledriver'})
+        for model in models:
+            profile=probe.AMD_MODELS[model]
+            for flag in ('xsave','xsaveopt'):
+                with self.subTest(model=model,flag=flag), self.assertRaises(RuntimeError):
+                    probe.validate_amd(dict(observed(profile),**{flag:False}),profile,2048,'bios')
 
     def test_normal_browser_close_is_scoped_to_owned_window(self):
         child=Mock(pid=91)

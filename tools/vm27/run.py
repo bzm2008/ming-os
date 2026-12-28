@@ -55,6 +55,7 @@ class VM:
         if self.proc and self.proc.poll() is None:
             raise RuntimeError('VM is already running')
         self.terminal_events = []
+        self.virgl_phase = None
         self.monitor.unlink(missing_ok=True)
         net = getattr(self,'online_check',False) and name == 'installed' and iso is None
         player = name=='playing' and getattr(self,'player_check',None) in ('cctv1','cctv13')
@@ -155,6 +156,17 @@ class VM:
         self.stream = self.sock.makefile('rwb')
         assert 'QMP' in json.loads(self.stream.readline())
         self.call('qmp_capabilities')
+        if self.virgl_phase is not None:
+            devices=self.call('qom-list',path='/machine/peripheral')
+            if ([d['type'] for d in devices if d['name']=='minglivegpu']!=['child<virtio-vga-gl>'] or
+                    self.call('query-kvm')['enabled'] is not False or self.compat_check not in ('amd-fx','amd-piledriver')
+                    or name!=self.virgl_phase or args[args.index('-nic')+1]!=('none' if name!='compat-hardware'
+                                  else 'user,restrict=yes,model=virtio-net-pci,ipv6=off')):
+                raise RuntimeError('unverified GL console or network mode')
+            from isolated_display import ready_window
+            ready_window(self.proc)
+            (self.out/('compat-'+name+'-gpu.json')).write_text(json.dumps(dict(device='virtio-vga-gl',
+                 phase=name,physical_gpu=False,isolated=True,verified_by='QMP')))
         disks = [d['inserted'] for d in self.call('query-block') if 'inserted' in d]
         disks = [d for d in disks if not d['file'].endswith('.fd')]
         if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']+['raw']*extra):
@@ -180,6 +192,10 @@ class VM:
             if data.get('event') in ('SHUTDOWN','RESET'):
                 self.terminal_events.append(data)
             if 'error' in data:
+                if (command=='screendump' and getattr(self,'virgl_phase',None) and
+                        data['error']=={'class':'GenericError','desc':'no surface'}):
+                    from isolated_display import present
+                    return present(self,args['filename'])
                 raise RuntimeError(data['error'])
             if 'return' in data:
                 return data['return']
@@ -225,7 +241,10 @@ class VM:
         # Instruction-level emulation takes longer than hardware virtualization.
         # Preserve the content assertions and the measured power-off budget.
         if getattr(self, "compat_check", None) in AMD_PROFILES:
-            timeout = 2040 if name == "finished" else min(timeout * 3, 960)
+            timeout = {'finished':2040,'partition':300}.get(name, min(timeout * 3, 960))
+        if (getattr(self,'compat_check',None) in ('amd-fx','amd-piledriver') and
+                name in ('live','partition','account','finished','greeter','greeter-again','installed')):
+            (self.out/'compat-wait.json').write_text(json.dumps({'last_wait':name,'timeout_seconds':timeout}))
         deadline=time.monotonic()+timeout
         while time.monotonic()<deadline:
             time.sleep(interval)
@@ -244,6 +263,9 @@ class VM:
                 raise RuntimeError('Calamares reported failure')
             if name=='finished' and re.search('输入密码.*解锁|密码不正确.*重试',text):
                 raise RuntimeError('unexpected idle lock on the unattended live installer')
+        if name=='greeter' and os.environ.get('MING_PRELOGIN_EVIDENCE')=='1':
+            from compat_login_failure import before_first_input
+            before_first_input(self)
         raise RuntimeError('timed out at '+name)
 
     def stop(self):
@@ -294,6 +316,10 @@ def ready_after_close(vm, step):
     import qinglan_pixels as pixels
     from paint import change
     from performance_beta2 import frame
+    from interaction_gui import move
+    # A pointer over the just-closed Settings icon masks its gear. Park it on
+    # the wallpaper without a click before confirming all four pinned icons.
+    move(vm, 1211, 681)
     plan = layout(vm)
     def area(image):
         return image.crop((248, 110, 965, 620)).convert("RGB").resize((182, 129))
@@ -314,6 +340,9 @@ def ready_after_close(vm, step):
         else:
             stable = None
         time.sleep(.28)
+    state = dict(after=step, delta=round(delta,3), icons=pixels.desktop_icons(im),
+                 dock=pixels.dock_icons(im,plan.center(0),plan.center(8),plan.icon))
+    (vm.out/"compat-restoration.json").write_text(json.dumps(state))
     raise RuntimeError("desktop or pinned Dock did not settle after "+step)
 
 
@@ -644,7 +673,26 @@ def cold_boot(vm,secret,cycles):
 
 def exercise(vm,iso,cycles):
     vm.boot('live',iso)
-    vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
+    mode=os.environ.get('MING_CPU_BOOT','normal')
+    if mode not in ('normal','graphics','legacy-fpu'):
+        raise ValueError('unknown temporary Live boot variant')
+    if mode=='legacy-fpu':
+        from grub_fpu_trial import once
+        once(vm)
+    recovery = mode == 'graphics'
+    if recovery:
+        from graphics_probe import select_graphics, english
+        from update_fixture import require, identity
+        require(getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver')
+                and identity(vm)['version']=='27.0.0-rc.2' and vm.call('query-kvm')['enabled'] is False,
+                'unexpected recovery validation')
+        select_graphics(vm,65)
+    live_text=vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
+    if recovery:
+        require('cairo' in live_text.casefold() or 'cairo' in english(vm.out/'live.png'),
+                'missing explicit live graphics mode confirmation')
+        (vm.out/'compat-graphics-boot.json').write_text(json.dumps(
+            dict(live='grub-compatibility',software_renderer='cairo',installed='default')))
     if vm.size != (1280,800):
         raise RuntimeError('unexpected Live display size')
     # The immutable previous media uses a different installer layout.
@@ -683,6 +731,9 @@ def exercise(vm,iso,cycles):
             vm.key('spc')
     time.sleep(4)
     vm.capture('after-mode')
+    if getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver'):
+        from live_startup_observer import observe
+        observe(vm)
     disk=vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|抹除磁盘',30)
     if not re.search(r'48[.,]00|/dev/vda',disk) or vm.size!=(1280,800):
         raise RuntimeError('no verified blank 48 GiB device in Calamares')

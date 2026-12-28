@@ -104,6 +104,24 @@ class ComparisonGates(unittest.TestCase):
         self.assertEqual(result['states'][-1], 'other')
         self.assertFalse(result['confirmed'])
 
+    def test_unpublished_client_list_never_counts_as_a_window(self):
+        import subprocess
+        process=Mock(pid=27)
+        process.poll.return_value = None
+        state={}
+        failure=subprocess.CalledProcessError(1, ['wmctrl','-lpGx'])
+        with patch.object(guest, 'window', side_effect=[failure, None, '0x102']), \
+                patch.object(guest.time,'sleep'), patch.object(guest.time,'monotonic',side_effect=[1,2,3,4]):
+            self.assertEqual(guest.await_window(process,0,state),'0x102')
+        self.assertTrue(state['pending_client_list'])
+        self.assertEqual(state['first_window_ms'],4000)
+        process.poll.return_value=1
+        with self.assertRaises(RuntimeError):
+            guest.await_window(process,0,{})
+        with self.assertRaises(RuntimeError):
+            probe.verify_guest(dict(stage='failed', mode='hour', scenario='tinglan',
+                             tinglan=dict(status='cycles',failure_type='/arbitrary/path')),'hour','tinglan')
+
     def test_guest_report_exports_no_paths_or_arbitrary_text(self):
         data = dict(stage='done', mode='short', scenario='pair', offline=True,
                     tinglan=dict(status='audio', opens=20), ui=dict(checks=['ready']), coexistence={})

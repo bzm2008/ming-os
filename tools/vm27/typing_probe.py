@@ -1,9 +1,11 @@
 """RC2 typing and clipboard checks in freshly installed, disconnected KVM guests."""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -25,7 +27,7 @@ UNIT = '/etc/systemd/system/ming-qa-typing-relay.service'
 LINK = '/etc/systemd/system/multi-user.target.wants/ming-qa-typing-relay.service'
 QA = ROOT / 'tools/qa/typing27'
 SOURCES = {'typing_guest.py': HERE / 'typing_guest.py',
-           **{name: QA / name for name in ('typing.py','gtk.py','electron.cjs','browser.html')}}
+           **{name: QA / name for name in ('typing.py','gtk.py','electron.cjs','browser.html','panel.py')}}
 PROOFS = {'gtk.png':('gtk_sha256','MINGTYPINGGTK'),
           'electron.png':('electron_sha256','MINGTYPINGELECTRON'),
           'browser.png':('browser_sha256','MINGTYPINGFIREFOX'),
@@ -64,12 +66,15 @@ PHASES = ('services','engine_service','gtk_context','electron_preflight','electr
           'clipboard_clear_current_paste','clipboard_disable_overlay','clipboard_disable_button','clipboard_disable_readback',
           'clipboard_disabled_copy','clipboard_disabled_overlay','clipboard_reenable_button','clipboard_reenable_readback',
           'clipboard_final_disable_button','clipboard_final_disable_readback','passed')
+EMPTY_OBSERVATIONS = ('clipboard_clear_observation','clipboard_reopen_observation','clipboard_reenable_observation')
+DISABLE_OBSERVATIONS = ('clipboard_disable_observation','clipboard_disabled_reopen_observation','clipboard_final_disable_observation')
+LABEL_METHODS = ('ocr_target','accessibility','ocr_full','absent','unavailable')
 BUTTON_METHOD_FIELDS = ('clipboard_clear_button_method','clipboard_disable_button_method',
                         'clipboard_reenable_button_method','clipboard_final_disable_button_method')
 ENUMS = {
     'browser_completion': ('passed','failed'),
     'browser_failure_phase': tuple(phase for phase in PHASES if phase.startswith('browser_')),
-    **{field:('ocr_exact','ocr_scaled') for field in BUTTON_METHOD_FIELDS},
+    **{field:('ocr_exact','ocr_scaled') for field in (*BUTTON_METHOD_FIELDS,'clipboard_clear_retry_method')},
     'engine_state': ('no_context','closed','active','other','unavailable'),
     'engine_status_exit': ('zero','nonzero','unavailable'),
     'engine_before_context': ('no_context','closed','active','other','unavailable'),
@@ -206,7 +211,7 @@ def validated(raw, sha, memory):
               'clipboard_control_error','browser_failure_type')
     hashes = tuple(field for field,_marker in PROOFS.values())
     optional_hashes = ('clipboard_failed_sha256',)
-    require(type(raw) is dict and set(raw) <= set(common + hashes + optional_hashes + FLAGS + diagnostics + FORMAT_FIELDS) | set(ENUMS)
+    require(type(raw) is dict and set(raw) <= set(common + hashes + optional_hashes + FLAGS + diagnostics + FORMAT_FIELDS + EMPTY_OBSERVATIONS + DISABLE_OBSERVATIONS) | set(ENUMS)
             and type(raw.get('schema')) is int and raw['schema'] == 1 and type(raw.get('passed')) is bool
             and raw.get('source_commit') == sha and raw.get('product') == guest.DMI
             and raw.get('phase') in PHASES, 'invalid guest report')
@@ -234,6 +239,22 @@ def validated(raw, sha, memory):
                 require(not plain,'invalid missing plain format diagnostic')
             else:
                 require(not value['known'] and value['unknown'] == 0,'invalid format error diagnostic')
+    for field in EMPTY_OBSERVATIONS:
+        if field in raw:
+            value = raw[field]
+            require(type(value) is dict and set(value) == {'label_method','markers','markers_observed'}
+                    and type(value['markers_observed']) is bool
+                    and type(value['label_method']) is str and value['label_method'] in LABEL_METHODS
+                    and type(value['markers']) is list and len(value['markers']) <= 4
+                    and all(type(item) is str and item in ('cedar','frost','maple','after') for item in value['markers'])
+                    and value['markers'] == sorted(set(value['markers'])),
+                    'invalid empty history observation')
+    for field in DISABLE_OBSERVATIONS:
+        if field in raw:
+            value = raw[field]
+            require(type(value) is dict and set(value) == {'heading','enable'}
+                    and all(type(item) is str and item in LABEL_METHODS for item in value.values()),
+                    'invalid disabled history observation')
     for field in hashes + optional_hashes:
         require(field not in raw or (type(raw[field]) is str and re.fullmatch('[a-f0-9]{64}',raw[field])),
                 'invalid evidence hash')
@@ -263,9 +284,30 @@ def validated(raw, sha, memory):
                 and raw['clipboard_password_formats'] in (raw['clipboard_first_formats'],raw['clipboard_second_formats'])
                 and raw['clipboard_marked_formats']['state'] == 'extra_targets'
                 and 'private_fixture' in raw['clipboard_marked_formats']['known']
+                and all(field in raw and raw[field]['label_method'] not in ('absent','unavailable')
+                        and raw[field]['markers_observed'] is True and raw[field]['markers'] == []
+                        for field in EMPTY_OBSERVATIONS)
+                and all(field in raw and all(value not in ('absent','unavailable') for value in raw[field].values())
+                        for field in DISABLE_OBSERVATIONS)
                 and 'clipboard_failed_sha256' not in raw,
                 'incomplete successful report')
     return raw
+
+
+def panel_screenshot(g,path,digest):
+    from PIL import Image
+    raw = read(g,path,8*1024**2)
+    require(hashlib.sha256(raw).hexdigest() == digest,'clipboard screenshot hash mismatch')
+    with Image.open(io.BytesIO(raw)) as im:
+        require(im.format == 'PNG' and im.size == (540,800),'unexpected clipboard screenshot geometry')
+        im.load()
+        clean = im.convert('RGB')
+    bounds = runpy.run_path(str(QA / 'panel.py'))['panel_bounds'](clean)
+    # The validated card alone leaves the disposable guest; no wallpaper,
+    # underlying application, metadata or full-screen failure image.
+    result = io.BytesIO()
+    clean.crop(bounds).save(result,format='PNG')
+    return result.getvalue()
 
 
 def inspect(vm):
@@ -290,15 +332,17 @@ def inspect(vm):
                     if field not in raw or not all(raw.get(flag) is True for flag in PROOF_FLAGS[name]):
                         continue
                     try:
-                        image = screenshot(g,path+'/'+name,raw[field],marker,Path(temp))
+                        if name in ('clear.png','disabled.png'):
+                            image = panel_screenshot(g,path+'/'+name,raw[field])
+                        else:
+                            image = screenshot(g,path+'/'+name,raw[field],marker,Path(temp))
                         (vm.report_path.parent / name).write_bytes(image)
                         images[name] = hashlib.sha256(image).hexdigest()
                     except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as error:
                         errors[name] = type(error).__name__
                 if 'clipboard_failed_sha256' in raw:
                     try:
-                        image = screenshot(g,path+'/clipboard_failed.png',
-                                           raw['clipboard_failed_sha256'],'SUPERV',Path(temp))
+                        image = panel_screenshot(g,path+'/clipboard_failed.png',raw['clipboard_failed_sha256'])
                         (vm.report_path.parent / 'clipboard-failure.png').write_bytes(image)
                         state['diagnostic_image'] = dict(sha256=hashlib.sha256(image).hexdigest(),
                                                          purpose='failed clipboard observation')

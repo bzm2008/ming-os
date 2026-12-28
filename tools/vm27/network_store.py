@@ -13,13 +13,13 @@ from pathlib import Path
 from PIL import Image
 
 
-def verified_request(image, bar, origin):
+def prompt_checks(image, bar, origin):
     # Pixel references from the blank RC2 FileZilla challenge. These identify
     # the policy, disposable user, entry label and selected package, separately.
     from download_gui import matches
     from update_gui import auth_bar, color
     if not bar or not 233 <= bar[2]-bar[0] <= 261 or auth_bar(image,focused=True,narrow=True)!=bar:
-        return False
+        return {"active_frame":False}
     x=origin[0]
     y=origin[1]
     left,_,right,_=bar
@@ -27,33 +27,44 @@ def verified_request(image, bar, origin):
         ((left+17,289,left+228,311),'494f913cd8859a8870e8aad146ebac6e39d2530ab7b9b9055909554d4026ffd0'),
         ((left+75,320,left+150,345),'fb61a120134af485c3d5b1babdfdd62b8d6deed59174faba60a8b27d725c2db7'),
         ((left+19,358,left+59,386),'a5e3aad6ea38fffceb9eedac97edcee2bbc11dabf98a888f79eb91a882e6c5d6'),
-        ((x+221,y+87,x+302,y+112),'a9cfb87ad1699a0edcbf9e82261187bd801b0de493ceeed93ee427cf0c1a8d87'))
-    return (all(matches(image,box,ref) for box,ref in regions)
-            and color(image,(left+80,357,right-31,386),(255,255,255))[1] >= (right-left-111)*29-50)
+        # Preserve every FileZilla glyph (y+93..107). Exclude the unrelated
+        # animated panel edge on y+111 which changes as the prompt opens.
+        ((x+222,y+87,x+301,y+110),'94b4b8232d4dcf81fe533aa9f02b0cdc54a3ba4d9e9202250409c3316289213d'))
+    checks={key:matches(image,box,ref) for key,(box,ref) in zip(
+            ("policy","user","label","package"),regions)}
+    checks["active_frame"]=True
+    checks["entry_focus"]=color(image,(left+63,353,right-16,392),(53,132,228),0)[1]>=680
+    checks["empty"]=color(image,(left+80,357,right-31,386),(255,255,255))[1] >= (right-left-111)*29-50
+    return checks
+
+
+def verified_request(image,bar,origin):
+    return all(prompt_checks(image,bar,origin).values())
 
 
 def authenticate(vm, secret, origin):
     from performance_beta2 import frame
     from update_gui import wait_for_prompt
     # A full-screen OCR of the translucent panel is sensitive to the store
-    # text behind it. Verify the four immutable labels and the active frame.
-    image,bar=wait_for_prompt(vm,50,narrow=True)
+    # text behind it. Require two settled observations of all four immutable
+    # labels, the focused frame, the active input outline and an empty field.
+    # The native agent focuses the entry itself. Do not issue a second click.
+    _,bar=wait_for_prompt(vm,50,narrow=True)
     vm.call('input-send-event',events=[
         {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
-    deadline=time.monotonic()+6
-    while not verified_request(image,bar,origin):
-        if time.monotonic()>deadline:
-            raise RuntimeError('FileZilla request, focused user or empty field did not match')
-        time.sleep(.35)
-        image=frame(vm)
-    vm.click(644,365)
-    # VNC/QMP captures also contain the I-beam. Park it OFF the entry
-    # before doing the second strict action/user/blank-field check.
-    vm.call('input-send-event',events=[
-        {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
-    time.sleep(.5)
-    if not verified_request(frame(vm),bar,origin):
-        raise RuntimeError('Store authorization changed before input')
+    end=time.monotonic()+10
+    seen=0
+    checks={}
+    while time.monotonic()<end:
+        time.sleep(.42)
+        checks=prompt_checks(frame(vm),bar,origin)
+        seen=seen+1 if all(checks.values()) else 0
+        if seen==2:
+            break
+    if seen!=2:
+        failed=','.join(k for k,v in checks.items() if not v) or 'not-stable'
+        raise RuntimeError('Withholding one-shot store authorization: '+failed)
+    print("Verified FileZilla action, owner and empty focused authorization twice",flush=True)
     for ch in secret:
         vm.key(ch)
     vm.click((bar[0]+bar[2]-1)//2+75,441)

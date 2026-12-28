@@ -116,10 +116,25 @@ def light_lite(image):
     return True
 
 
+def compact_gear_core(image, bounds, count):
+    """Check the complete 8x8 center painted by the GL renderer, not a smaller generic blob."""
+    x, y, right, bottom = bounds
+    if (right-x, bottom-y, count) != (8, 8, 52):
+        return False
+    # D04 on the 1280x800 virtual display (52214426904). The same
+    # full-size seven-feature icon, label, field, and page checks follow.
+    rows = ('00111100', '01111110', '11111111', '11111111',
+            '11111111', '11111111', '01111110', '00111100')
+    sample = image.crop(bounds).convert('RGB')
+    return all((max(abs(a-b) for a,b in zip(sample.getpixel((u,v)),(23,169,170))) <= 8) == (bit=='1')
+               for v,row in enumerate(rows) for u,bit in enumerate(row))
+
+
 def settings_header(image):
     """Locate the wide 100% layout from its 34px gear, title and search field."""
     bounds, count = color(image, (0, 0, 220, 140), (23, 169, 170), 8)
-    if not (56 <= count <= 81 and 8 <= bounds[2]-bounds[0] <= 11 and 8 <= bounds[3]-bounds[1] <= 11):
+    original = (56 <= count <= 81 and 8 <= bounds[2]-bounds[0] <= 11 and 8 <= bounds[3]-bounds[1] <= 11)
+    if not original and not compact_gear_core(image,bounds,count):
         return None
     cx, cy = center(bounds)
     if not glyph(image, "gear", (cx, cy), 34):

@@ -1,0 +1,160 @@
+diff --git a/apps/ming-recorder/lib/encoder.py b/apps/ming-recorder/lib/encoder.py
+index 2ceec2241b978489da466dee6e44842198949aa5..8f6592134e7de27397ec22fa02b1bb7d7e0433f3 100644
+--- a/apps/ming-recorder/lib/encoder.py
++++ b/apps/ming-recorder/lib/encoder.py
+@@ -3,0 +4 @@ import tempfile
++from functools import lru_cache
+@@ -6,0 +8,64 @@ from pathlib import Path
++PORTABLE_X264 = ('-x264-params', 'asm=0')
++
++
++def _cpu_info():
++    try:
++        return Path('/proc/cpuinfo').read_text(encoding='ascii', errors='replace')
++    except OSError:
++        return ''
++
++
++def _family_15h_avx(cpuinfo):
++    """Screen only the observed AMD AVX generation. Probe before any fallback."""
++    for unit in cpuinfo.strip().split('\n\n'):
++        data = dict((k.strip(), v.strip()) for k, sep, v in
++                    (line.partition(':') for line in unit.splitlines()) if sep)
++        flags = set(data.get('flags', '').split())
++        if (data.get('vendor_id') == 'AuthenticAMD' and data.get('cpu family') == '21'
++                and 'avx' in flags and 'avx2' not in flags):
++            return True
++    return False
++
++
++def _test_picture(tuning):
++    """Encode a generated color pattern, then check it with a scalar decoder.
++    This runs on the capture/export worker, never on real frames or files.
++    """
++    def run(arguments, payload=b''):
++        proc = subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-filter_threads', '1', *arguments],
++                              input=payload, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
++                              check=True, timeout=10)
++        return proc.stdout
++    packet = run(['-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25',
++                  '-frames:v', '3', '-an', '-c:v', 'libx264', '-preset', 'ultrafast',
++                  '-threads:v', '2', '-pix_fmt', 'yuv420p', *tuning, '-f', 'h264', 'pipe:1'])
++    if not 0 < len(packet) < 4 * 1024 * 1024:
++        return False
++    data = run(['-cpuflags', '0', '-threads', '1', '-protocol_whitelist', 'pipe',
++                '-f', 'h264', '-i', 'pipe:0', '-frames:v', '1', '-an', '-vf', 'scale=96:54',
++                '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'], packet)
++    if len(data) != 96 * 54 * 3:
++        return False
++    colors = zip(data[0::3], data[1::3], data[2::3])
++    hues = [0] * 8
++    for pixel in colors:
++        low, high = min(pixel), max(pixel)
++        if high - low >= 64:
++            hues[sum(1 << i for i, value in enumerate(pixel) if value * 2 >= low + high)] += 1
++    return sum(hues[1:7]) > 96 * 54 // 2 and sum(n >= 48 for n in hues[1:7]) >= 5
++
++
++@lru_cache(maxsize=1)
++def x264_tuning():
++    """Use the portable path only after an affected CPU fails color readback."""
++    if not _family_15h_avx(_cpu_info()):
++        return ()
++    for tuning in ((), PORTABLE_X264):
++        try:
++            if _test_picture(tuning):
++                return tuning
++        except (OSError, subprocess.SubprocessError):
++            continue
++    raise RuntimeError('视频编码自检未能保留测试图颜色。请检查 FFmpeg 组件，原文件已保留。')
++
++
+@@ -14 +79 @@ def recording_command(output, *, audio=True, variable_rate=False):
+-        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20',
++        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '20', *x264_tuning(),
+diff --git a/apps/ming-recorder/lib/timeline.py b/apps/ming-recorder/lib/timeline.py
+index e388f1850c499042c3121818419bfa787548724d..bcac15c93022be1f3446a8a87b884b6c5327cecc 100644
+--- a/apps/ming-recorder/lib/timeline.py
++++ b/apps/ming-recorder/lib/timeline.py
+@@ -9 +9 @@ from pathlib import Path
+-from .encoder import OutputFile, video_stats
++from .encoder import OutputFile, video_stats, x264_tuning
+@@ -219,0 +220 @@ def encode_segment(source, clip, target, video, audio):
++             *(x264_tuning() if 'libx264' in video else ()),
+diff --git a/tests/test_ming_recorder_color.py b/tests/test_ming_recorder_color.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..688da642f700e7c378ddf070fead7b7bccf9eb3b
+--- /dev/null
++++ b/tests/test_ming_recorder_color.py
+@@ -0,0 +1,71 @@
++"""No screen, audio, video files or hardware required."""
++from pathlib import Path
++import subprocess
++import sys
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++ROOT = Path(__file__).resolve().parents[1]
++sys.path.insert(0, str(ROOT/'apps/ming-recorder'))
++from lib import encoder, timeline
++
++TARGET = 'processor: 0\nvendor_id: AuthenticAMD\ncpu family: 21\nflags: lm sse4a avx fma f16c\n'
++
++
++@pytest.fixture(autouse=True)
++def clean():
++    encoder.x264_tuning.cache_clear()
++    yield
++    encoder.x264_tuning.cache_clear()
++
++
++@pytest.mark.parametrize('other', ['', TARGET.replace('AMD','Other'), TARGET.replace('21','23'),
++                                   TARGET.replace('avx','sse2'), TARGET.replace('avx','avx avx2')])
++def test_unaffected_processors_do_not_run_a_probe(other):
++    with patch.object(encoder,'_cpu_info',return_value=other), patch.object(encoder,'_test_picture') as trial:
++        assert encoder.x264_tuning() == ()
++        trial.assert_not_called()
++
++
++def test_passing_encoder_is_unchanged_and_cached():
++    with patch.object(encoder,'_cpu_info',return_value=TARGET), patch.object(encoder,'_test_picture',return_value=True) as trial:
++        assert encoder.x264_tuning() == ()
++        assert encoder.x264_tuning() == ()
++        trial.assert_called_once_with(())
++
++
++def test_failed_color_readback_uses_one_verified_choice_for_record_and_export():
++    with patch.object(encoder,'_cpu_info',return_value=TARGET), patch.object(encoder,'_test_picture',side_effect=[False,True]) as trial:
++        command = encoder.recording_command('test.mp4',audio=False,variable_rate=True)
++        assert command[command.index('-x264-params')+1]=='asm=0'
++        with patch.object(timeline,'run_media') as capture:
++            for suffix in ('.mp4','.webm'):
++                timeline.encode_segment('input',SimpleNamespace(start=0,duration=45),'target',
++                                        timeline.EXPORT_SETTINGS[suffix][1],False)
++                args=capture.call_args[0][0]
++                assert ('asm=0' in args)==(suffix=='.mp4')
++        assert trial.call_count==2
++
++
++def test_both_modes_fail_without_publishing_any_output(tmp_path):
++    path=tmp_path/'original.mp4'
++    path.write_bytes(b'original')
++    with patch.object(encoder,'_cpu_info',return_value=TARGET), patch.object(encoder,'_test_picture',side_effect=subprocess.TimeoutExpired('ffmpeg',10)):
++        with pytest.raises(RuntimeError,match='原文件已保留'):
++            with encoder.OutputFile(path) as output:
++                encoder.recording_command(output.path)
++    assert path.read_bytes()==b'original' and list(tmp_path.iterdir())==[path]
++
++
++def test_picture_uses_synthetic_input_and_refuses_gray_or_incomplete_bytes():
++    pattern = bytes.fromhex('ff0000 00ff00 ffff00 0000ff ff00ff 00ffff') * (96*54//6)
++    for data,ok in [(b'a',False),(b'\x80\x80\x80'*(96*54),False),(b'\x00\xff\x00'*(96*54),False),
++                    (pattern,True)]:
++        with patch.object(encoder.subprocess,'run',side_effect=[SimpleNamespace(stdout=b'packet'),SimpleNamespace(stdout=data)]) as run:
++            assert encoder._test_picture(encoder.PORTABLE_X264) is ok
++            one,two=run.call_args_list
++            assert one[0][0][-1]=='pipe:1' and 'asm=0' in one[0][0] and one[1]['input']==b''
++            assert two[1]['input']==b'packet' and '-cpuflags' in two[0][0]
++            assert all(c[1]['timeout']==10 for c in run.call_args_list)

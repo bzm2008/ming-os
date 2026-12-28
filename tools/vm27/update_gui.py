@@ -228,6 +228,24 @@ def wait_for_prompt(vm, seconds, *, narrow=False):
     raise RuntimeError('expected authorization frame did not appear')
 
 
+def active_empty_entry(image, bar):
+    # Match the focused entry outline separately. Its two-pixel top edge
+    # at y=355 is blue, not part of the white input area. Never accept
+    # glyphs as empty; only the single-column insertion caret may blink.
+    if not bar or auth_bar(image,focused=True)!=bar:
+        return False
+    left,_,right,_=bar
+    a,b=left+65,right-20
+    bounds,count=color(image,(a-1,353,b+1,392),(53,132,228),0)
+    if bounds!=(a,355,b,389) or count<4*(b-a)+48:
+        return False
+    for x1,x2 in ((a+5,a+15),(a+16,b-5)):
+        if color(image,(x1,357,x2,387),(255,255,255),0)[1]!=(x2-x1)*30:
+            return False
+    caret=image.crop((a+15,357,a+16,387)).convert('RGB')
+    return all(caret.getpixel((0,y)) in ((255,255,255),(46,52,54)) for y in range(caret.height))
+
+
 def authenticate(vm, secret):
     # Do not type until the empty, centered lxpolkit dialog has the expected
     # guest identity and pkexec command. This helper uses the generic policy.
@@ -252,19 +270,14 @@ def authenticate(vm, secret):
         require('mingtester' in user.lower() and 'ming-app-update' in command.lower()
                 and 'ming-checksum' in command.lower() and 'upgrade' in command.lower(),
                 'unexpected account or authorization request')
-        _, white = color(im, (600, 355, 680, 375), (255, 255, 255))
-        _, content = color(im, (left+88, 362, left+248, 383), (255, 255, 255))
-        require(white > 1480 and content > 3320, 'password field not empty')
-    vm.click(644, 365)
+        require(active_empty_entry(im,bar), 'unverified active empty password field')
     from performance_beta2 import frame
-    vm.call('input-send-event',events=[
-        {'type':'abs','data':{'axis':axis,'value':512}} for axis in ('x','y')])
-    time.sleep(.5)
-    # Recheck active window and the same, still empty challenge after the click.
+    time.sleep(.45)
+    # Both captures must show the same challenge and a clear active field.
+    # No keyboard or mouse input may be sent to a second prompt.
     active=frame(vm)
-    require(auth_bar(active,focused=True)==bar
-            and not ImageChops.difference(im_challenge,active.crop((left+4,274,right-4,345)).convert('RGB')).getbbox()
-            and color(active,(left+88,362,left+248,383),(255,255,255))[1]>3320,
+    require(active_empty_entry(active,bar)
+            and not ImageChops.difference(im_challenge,active.crop((left+4,274,right-4,345)).convert('RGB')).getbbox(),
             'unconfirmed active update authorization')
     for char in secret:
         vm.key(char)

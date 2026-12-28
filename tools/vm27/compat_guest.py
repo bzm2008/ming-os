@@ -15,7 +15,7 @@ READY=HOME/'.cache/compat-video-ready'
 DMI=Path('/sys/class/dmi/id')
 CPU_FLAGS = ('sse2', 'pni', 'cx16', 'lahf_lm', 'nx', 'ssse3', 'sse4a', 'sse4_1',
              'sse4_2', 'avx', 'avx2', 'fma', 'fma4', 'f16c', 'xop', 'tbm',
-             'popcnt', 'bmi1', 'bmi2', 'aes', 'xsave')
+             'popcnt', 'bmi1', 'bmi2', 'aes', 'xsave', 'xsaveopt')
 # The title is generated only by decoded frames on a local, synthetic clip.
 PAGE='''<!doctype html><html lang="zh"><meta charset="utf-8"><title>准备 720p</title>
 <style>body{background:#182c2c;color:white;font:20px sans-serif;text-align:center}
@@ -48,7 +48,7 @@ def private_desktop():
             and (DMI/'sys_vendor').read_text().strip()=='QEMU'
             and os.environ.get('XDG_CURRENT_DESKTOP')=='Ming'
             and Path('/etc/ming-ota-slot').read_text().strip()=='A'
-            and 'boot=live' not in Path('/proc/cmdline').read_text().split()
+            and not {'boot=live','noxsave'}.intersection(Path('/proc/cmdline').read_text().split())
             and build['release_eligible'] is False and build['profile']=='vm-test'
             and build['architecture']=='amd64'
             and (sys.argv[1:]!=['--tcg'] or build['version']=='27.0.0-rc.2'))
@@ -77,6 +77,38 @@ def cpu_observations(content):
     return result
 
 
+def virtio_gpu_bound(card):
+    """Follow only this DRM card to an actual bound VirtIO GPU.
+
+    Linux virtgpu registers DRM with the VirtIO device's parent, which
+    on PCI exposes the transport driver. A PCI transport, a different
+    VirtIO device or a loaded module alone is not a GPU observation.
+    """
+    try:
+        parent=(card/'device').resolve(strict=True)
+        if not (parent/'driver').is_symlink():
+            return False
+        driver=(parent/'driver').resolve(strict=True).name
+        if driver=='virtio_gpu':
+            candidates=[parent]
+        elif driver in ('virtio-pci','virtio_pci'):
+            candidates=parent.glob('virtio[0-9]*')
+        else:
+            return False
+        for child in candidates:
+            if not re.fullmatch(r'virtio[0-9]+',child.name):
+                continue
+            if child.is_symlink() or (child!=parent and child.resolve(strict=True).parent!=parent):
+                continue
+            link=child/'driver'
+            if (link.is_symlink() and link.resolve(strict=True).name=='virtio_gpu'
+                    and (child/'device').read_text().strip().lower()=='0x0010'):
+                return True
+    except (OSError,RuntimeError,UnicodeError):
+        return False
+    return False
+
+
 def graphics_inventory(result):
     # Availability of kernel modules and installed firmware is useful evidence
     # for later hardware testing. It does not show that a Radeon device works.
@@ -86,9 +118,12 @@ def graphics_inventory(result):
         result[driver+'_firmware_present']=any(path.is_file() for path in
                                               Path('/lib/firmware',driver).glob('*'))
         result[driver+'_loaded']=Path('/sys/module',driver).is_dir()
-    adapters=Path('/sys/class/drm').glob('card[0-9]')
-    result['virtual_graphics_driver']=any((card/'device/driver').is_symlink() and
-            (card/'device/driver').resolve().name in ('bochs','bochs-drm','virtio_gpu','qxl','simple-framebuffer')
+    adapters=[card for card in Path('/sys/class/drm').glob('card[0-9]*')
+              if re.fullmatch(r'card[0-9]+',card.name)]
+    gpu=any(virtio_gpu_bound(card) for card in adapters)
+    result['virtio_gpu_bound']=gpu
+    result['virtual_graphics_driver']=gpu or any((card/'device/driver').is_symlink() and
+            (card/'device/driver').resolve().name in ('bochs','bochs-drm','qxl','simple-framebuffer')
             for card in adapters)
 
 
@@ -111,6 +146,22 @@ def close_video_window(child, result):
     probe=subprocess.run(['xprop','-id',window,'WM_CLASS'],stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL,timeout=10)
     result['browser_window_closed']=probe.returncode!=0
+
+
+def decode_color(clip,portable):
+    args=['ffmpeg','-v','error','-nostdin','-threads','1']
+    if portable:
+        args+=['-cpuflags','0']
+    try:
+        raw=subprocess.check_output(args+['-protocol_whitelist','file,pipe','-f','mov','-i',str(clip),
+            '-an','-frames:v','1','-vf','scale=96:54','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],
+            stderr=subprocess.DEVNULL,timeout=35)
+    except (OSError,subprocess.SubprocessError):
+        return False
+    if len(raw)!=96*54*3:
+        return False
+    rgb=zip(raw[0::3],raw[1::3],raw[2::3])
+    return sum(max(pixel)-min(pixel)>=64 for pixel in rgb)>96*54//2
 
 
 def sample(result):
@@ -138,9 +189,16 @@ def sample(result):
     result['drm']=any(Path('/sys/class/drm').glob('card[0-9]'))
     result['compat']=('ming.graphics=compat' in Path('/proc/cmdline').read_text().split())
     graphics_inventory(result)
+    if tcg:
+        try:
+            result['native_1280x800']=bool(re.search(r'\bcurrent\s+1280\s+x\s+800\b',
+                  output('xrandr','--current',timeout=12)))
+        except (OSError,subprocess.SubprocessError):
+            result['native_1280x800']=False
     try:
         glx=output('glxinfo','-B',timeout=30 if tcg else 8).casefold()
         result['mesa_software']='llvmpipe' in glx or 'softpipe' in glx
+        result['virgl_renderer']=any('renderer' in line and 'virgl' in line for line in glx.splitlines())
     except (OSError,subprocess.SubprocessError):
         result['mesa_software']=False
     result['phase']='synthetic_media'
@@ -151,6 +209,28 @@ def sample(result):
         output('ffmpeg','-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=1280x720:rate=25',
                '-frames:v','100','-c:v','libx264','-preset','ultrafast','-threads','2',
                '-pix_fmt','yuv420p','-movflags','faststart',str(page.with_name('sample.mp4')),timeout=150 if tcg else 45)
+        control=page.with_name('sample.mp4')
+        reference=Path('/usr/lib/ming-os/compat-bars.mp4')
+        if tcg and reference.exists():
+            if (reference.is_symlink() or not reference.is_file() or reference.stat().st_uid!=0
+                    or reference.stat().st_mode&0o222 or not 32<reference.stat().st_size<8*1024**2):
+                raise ValueError('unexpected independent video')
+            if not 32<control.stat().st_size<8*1024**2:
+                raise ValueError('unexpected native video')
+            # Keep the ordinary, guest-encoded control for isolated pixel
+            # analysis after shutdown. The second input is the known-color
+            # reference from the external encoder, on the same local page.
+            saved=HOME/'.cache/compat-guest-generated.mp4'
+            with saved.open('xb') as output_file:
+                output_file.write(control.read_bytes())
+            independent=page.with_name('known.mp4')
+            independent.write_bytes(reference.read_bytes())
+            result['reference_color_portable']=decode_color(independent,True)
+            result['reference_color_native']=decode_color(independent,False)
+            result['control_color_portable']=decode_color(control,True)
+            result['control_color_native']=decode_color(control,False)
+            page.write_text(PAGE.replace('src="sample.mp4"','src="known.mp4"'))
+            result['independent_clip']=True
         profile=Path(tmp,'browser')
         profile.mkdir(mode=0o700)
         result['phase']='firefox'

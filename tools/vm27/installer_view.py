@@ -55,10 +55,21 @@ def select(vm,iso):
             [d['name'] for d in media['drives'] if not d['readonly']]==['disposable.qcow2'],
             'unexpected writable media')
     time.sleep(1)
-    with Image.open(vm.capture('live')) as raw:
-        im=raw.convert('RGB')
-        origin=location(im)
+    end=time.monotonic()+(25 if getattr(vm,'virgl_phase',None)=='live' else 0)
+    while True:
+        with Image.open(vm.capture('live')) as raw:
+            im=raw.convert('RGB')
+        try:
+            origin=location(im)
+        except RuntimeError:
+            # A display mode change can arrive after the first text. Do
+            # not interact with a clipped or still-resizing installation.
+            if time.monotonic()>=end:
+                raise
+            time.sleep(1.2)
+            continue
         require(mode(im,origin)=='empty','installer default must not erase anything')
+        break
     x,y=origin
     for attempt in range(2):
         vm.click(x+495,y+364)
@@ -87,6 +98,33 @@ def select(vm,iso):
     (vm.out/'wizard.json').write_text(json.dumps(dict(origin=origin,default='empty',
         chosen=result,attempts=attempt+1,blank_disk_only=True)))
     vm.click(x+828,y+548)
+    if emulation:
+        # A load-heavy TCG session may still be rendering or miss the first
+        # button event. A second attempt is permitted only on the exact same
+        # mode page with the clean card and its non-destructive Next button.
+        from interaction_gui import move
+        move(vm,1211,681)
+        time.sleep(6)
+        def unchanged():
+            with Image.open(vm.capture('after-mode')) as image:
+                screen=image.convert('RGB')
+            try:
+                if screen.size!=(1280,800) or mode(screen,origin)!='clean':
+                    return False
+                if getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver'):
+                    from live_startup_observer import failed
+                    if failed(screen):
+                        return False
+                label=ocr(screen,box(origin,(275,48,717,131)),lang='chi_sim',mode=11,scale=2)
+                caption=ocr(screen,box(origin,(758,521,915,574)),lang='chi_sim',mode=7,scale=4)
+                return '选择安装方式' in label and '选择安装位置' in caption
+            except RuntimeError:
+                return False
+        if unchanged():
+            time.sleep(2)
+            if unchanged():
+                vm.click(x+828,y+548)
+                print('Confirmed same unadvanced mode page before a second Next',flush=True)
 
 
 def field_origin(vm):
