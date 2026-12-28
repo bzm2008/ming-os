@@ -189,9 +189,10 @@ class AmdChecks(unittest.TestCase):
                 profile=replace(probe.AMD_MODELS[name],adapter='virtio-vga-gl')
                 row=dict(observed(profile),adapter='virtio-vga-gl',first_boot_std=False,live_boot='default',
                          installed_boot='default',first_boot_adapter='virtio-vga-gl',live_adapter='virtio-vga-gl',
-                         virgl_renderer=True,render_node=True,virtual_graphics_driver=True,native_1280x800=True)
+                         virgl_renderer=True,render_node=True,virtual_graphics_driver=True,native_1280x800=True,
+                         virtio_gpu_bound=True)
                 probe.validate_amd(row,profile,2048,'bios')
-                for key,value in [('native_1280x800',False),('virgl_renderer',False),('first_boot_std',True),('live_boot','legacy-fpu'),
+                for key,value in [('virtio_gpu_bound',False),('native_1280x800',False),('virgl_renderer',False),('first_boot_std',True),('live_boot','legacy-fpu'),
                                    ('avx',False),('render_node',False),('drm',False),('installed_boot','legacy-fpu')]:
                     with self.subTest(key=key),self.assertRaises(RuntimeError):
                         probe.validate_amd({**row,key:value},profile,2048,'bios')
@@ -232,6 +233,35 @@ class AmdChecks(unittest.TestCase):
         self.assertEqual(compat_login_failure.classify('placeholder path /home/example or any inserted text'),[])
         with patch.dict(os.environ,{'MING_PRELOGIN_EVIDENCE':'0'}),self.assertRaises(RuntimeError):
             compat_login_failure.before_first_input(object())
+
+    def test_gpu_requires_matching_driver_under_this_card(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            for item in ('card0','card1','pci','other','drivers/virtio-pci','drivers/virtio_gpu','drivers/virtio_blk'):
+                (root/item).mkdir(parents=True)
+            for name,card in (('pci','card0'),('other','card1')):
+                parent=root/name
+                (root/card/'device').symlink_to(parent)
+                (parent/'driver').symlink_to(root/'drivers/virtio-pci')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            gpu=root/'pci/virtio12'
+            gpu.mkdir()
+            (gpu/'device').write_text('0x0010\n')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            (gpu/'driver').symlink_to(root/'drivers/virtio_blk')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            (gpu/'driver').unlink()
+            (gpu/'driver').symlink_to(root/'drivers/virtio_gpu')
+            self.assertTrue(guest.virtio_gpu_bound(root/'card0'))
+            self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
+            (root/'other/virtio12').symlink_to(gpu)
+            self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
+            (root/'card1/device').unlink()
+            (root/'card1/device').symlink_to(gpu)
+            self.assertTrue(guest.virtio_gpu_bound(root/'card1'))
+            (gpu/'device').write_text('0x0002\n')
+            self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
+            self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
 
     def test_cpu_observations_require_each_online_core(self):
         flags=['lm','nx','sse2','pni','sse4a','ssse3','cx16','lahf_lm']

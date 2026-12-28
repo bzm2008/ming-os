@@ -254,7 +254,7 @@ def exercise(vm,secret):
     with appliance(vm,True) as (g,_):
         require(g.is_file(RESULT) and not g.is_symlink(RESULT) and g.filesize(RESULT)<2048,'unexpected record')
         row=json.loads(g.read_file(RESULT))
-    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virgl_renderer native_1280x800'.split())
+    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virtio_gpu_bound virgl_renderer native_1280x800'.split())
             and all(type(v) in (bool,int) for k,v in row.items() if k!='phase')
             and row.get('phase') in 'session cpu network graphics synthetic_media firefox done'.split(),'unexpected probe data')
     row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
@@ -322,7 +322,7 @@ def validate_amd(row, profile, memory, firmware):
         require(row.get('adapter')=='virtio-vga-gl' and not row['first_boot_std']
                 and row.get('live_boot')==row.get('installed_boot')=='default'
                 and all(row.get(k)=='virtio-vga-gl' for k in ('first_boot_adapter','live_adapter'))
-                and all(row.get(k) is True for k in ('drm','render_node','virtual_graphics_driver','virgl_renderer','native_1280x800')),
+                and all(row.get(k) is True for k in ('drm','render_node','virtual_graphics_driver','virtio_gpu_bound','virgl_renderer','native_1280x800')),
                 'expected guest VirGL rendering on all three virtual boots')
     if profile.adapter == 'std':
         require(all(row.get(item) is True for item in ('cairo', 'mesa_software', 'drm')),

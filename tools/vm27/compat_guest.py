@@ -77,6 +77,38 @@ def cpu_observations(content):
     return result
 
 
+def virtio_gpu_bound(card):
+    """Follow only this DRM card to an actual bound VirtIO GPU.
+
+    Linux virtgpu registers DRM with the VirtIO device's parent, which
+    on PCI exposes the transport driver. A PCI transport, a different
+    VirtIO device or a loaded module alone is not a GPU observation.
+    """
+    try:
+        parent=(card/'device').resolve(strict=True)
+        if not (parent/'driver').is_symlink():
+            return False
+        driver=(parent/'driver').resolve(strict=True).name
+        if driver=='virtio_gpu':
+            candidates=[parent]
+        elif driver in ('virtio-pci','virtio_pci'):
+            candidates=parent.glob('virtio[0-9]*')
+        else:
+            return False
+        for child in candidates:
+            if not re.fullmatch(r'virtio[0-9]+',child.name):
+                continue
+            if child.is_symlink() or (child!=parent and child.resolve(strict=True).parent!=parent):
+                continue
+            link=child/'driver'
+            if (link.is_symlink() and link.resolve(strict=True).name=='virtio_gpu'
+                    and (child/'device').read_text().strip().lower()=='0x0010'):
+                return True
+    except (OSError,RuntimeError,UnicodeError):
+        return False
+    return False
+
+
 def graphics_inventory(result):
     # Availability of kernel modules and installed firmware is useful evidence
     # for later hardware testing. It does not show that a Radeon device works.
@@ -86,9 +118,12 @@ def graphics_inventory(result):
         result[driver+'_firmware_present']=any(path.is_file() for path in
                                               Path('/lib/firmware',driver).glob('*'))
         result[driver+'_loaded']=Path('/sys/module',driver).is_dir()
-    adapters=Path('/sys/class/drm').glob('card[0-9]')
-    result['virtual_graphics_driver']=any((card/'device/driver').is_symlink() and
-            (card/'device/driver').resolve().name in ('bochs','bochs-drm','virtio_gpu','qxl','simple-framebuffer')
+    adapters=[card for card in Path('/sys/class/drm').glob('card[0-9]*')
+              if re.fullmatch(r'card[0-9]+',card.name)]
+    gpu=any(virtio_gpu_bound(card) for card in adapters)
+    result['virtio_gpu_bound']=gpu
+    result['virtual_graphics_driver']=gpu or any((card/'device/driver').is_symlink() and
+            (card/'device/driver').resolve().name in ('bochs','bochs-drm','qxl','simple-framebuffer')
             for card in adapters)
 
 

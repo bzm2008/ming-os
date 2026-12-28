@@ -81,3 +81,9 @@ python3 -B -m unittest discover -s tests -p test_amd27.py -v
 两组 CPU 型号、内存、固件和指令要求不变，使用原版光盘菜单与默认内核参数。独立验证三个阶段都挂载 VirtIO GL 的虚拟机，要求每次启动核对设备和网络、在来宾内读回真实 VirGL、DRM 与渲染节点，以及中文输入、七个应用、网络、视频、正常关闭和关机。没有宿主物理 GPU 直通，宿主在独立 Xvfb 中使用 llvmpipe。只记录该虚拟硬件组合的结果，不能给标准 VGA、QXL 的失败项或实体机授予通过。
 
 QEMU 在 GL 扫描输出模式可能无法从普通显示缓冲区截图。仅当 QMP 明确返回 no surface 时，在独占的无外部网络测试容器里提取同一非特权 QEMU 的实际 X11 客户区。检查显示器尺寸、进程归属、窗口唯一性与未缩放画面；安装账户和密码输入仍只在临时内存或测试私有目录校验，不导出输入内容。
+
+### 驱动证据
+
+在 [Linux 6.12 virtgpu](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/virtio/virtgpu_drv.c) 中，DRM 以虚拟设备的父设备注册。探针从本张 DRM 卡出发，检查直接驱动或其 PCI 传输设备下的实际子设备。要求子设备的驱动符号链接解析为 `virtio_gpu`，且按 [VirtIO 设备号定义](https://github.com/torvalds/linux/blob/v6.12/include/uapi/linux/virtio_ids.h) 实测设备号为 16。单独加载了模块、存在其他卡或 PCI 传输功能均不够，还要确认 VirGL、原生分辨率、渲染节点、设备呈现和播放结果。仅输出布尔信号。
+
+[原始运行](https://github.com/bzm2008/ming-os/actions/runs/52216504950) 两个任务均到达检测结束。直接驱动名称检查不支持这条父子设备关系，均判失败。新运行独立取证，不回填旧记录。
