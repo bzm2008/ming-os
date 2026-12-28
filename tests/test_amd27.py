@@ -16,6 +16,7 @@ try:
     import compat_guest as guest
     import compat_probe as probe
     import isolated_display
+    import compat_login_failure
 finally:
     sys.path.pop(0)
 
@@ -218,6 +219,13 @@ class AmdChecks(unittest.TestCase):
             (base/'check.ppm').symlink_to(base/'frame.ppm')
             with self.assertRaises(RuntimeError):
                 isolated_display.permitted_output(base,base/'check.ppm')
+
+    def test_login_failure_exports_enum_labels_only(self):
+        labels=compat_login_failure.classify('A synthetic field /placeholder, lightdm greeter exited with signal 11 in libgallium.so')
+        self.assertEqual(labels,['graphics','greeter_exit','login_service','signal'])
+        self.assertEqual(compat_login_failure.classify('placeholder path /home/example or any inserted text'),[])
+        with patch.dict(os.environ,{'MING_PRELOGIN_EVIDENCE':'0'}),self.assertRaises(RuntimeError):
+            compat_login_failure.before_first_input(object())
 
     def test_cpu_observations_require_each_online_core(self):
         flags=['lm','nx','sse2','pni','sse4a','ssse3','cx16','lahf_lm']

@@ -1,4 +1,3 @@
 retest
-d04 fullretry15
-amd-piledriver-uefi-2048
+d04 fullretry16
 amd-fx-bios-4096

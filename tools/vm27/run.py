@@ -263,6 +263,9 @@ class VM:
                 raise RuntimeError('Calamares reported failure')
             if name=='finished' and re.search('输入密码.*解锁|密码不正确.*重试',text):
                 raise RuntimeError('unexpected idle lock on the unattended live installer')
+        if name=='greeter' and os.environ.get('MING_PRELOGIN_EVIDENCE')=='1':
+            from compat_login_failure import before_first_input
+            before_first_input(self)
         raise RuntimeError('timed out at '+name)
 
     def stop(self):
