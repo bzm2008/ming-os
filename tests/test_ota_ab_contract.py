@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -11,12 +12,12 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 AB_PATH = ROOT / "assets" / "ming-ota-ab.py"
 STAGE_PATH = ROOT / "assets" / "ming-ota-ab-stage.sh"
 OTA = ROOT / "modules" / "06_ota_update.sh"
-GIT_BASH = pathlib.Path(r"C:\Program Files\Git\bin\bash.exe")
+GIT_BASH = pathlib.Path("/bin/bash") if sys.platform == "linux" else pathlib.Path(r"C:\Program Files\Git\bin\bash.exe")
 
 
 def git_path(path):
     value = str(path.resolve()).replace("\\", "/")
-    return "/%s%s" % (value[0].lower(), value[2:])
+    return value if sys.platform == "linux" else "/%s%s" % (value[0].lower(), value[2:])
 
 
 def generated_cli_prefix():
