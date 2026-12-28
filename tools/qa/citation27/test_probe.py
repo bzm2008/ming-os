@@ -96,6 +96,14 @@ class ProbeTest(unittest.TestCase):
                       '使用 Word 2010–365 文档','使用 Word 2010–365 文档或 ODF 格式'):
             self.assertFalse(proof.word_format_button(label))
 
+    def test_no_ambiguous_default_on_another_window(self):
+        from PIL import Image
+        # Correct-looking geometry alone must never authorize a click.
+        for size in ((520,220),(1278,695),(1280,800),(1920,1080)):
+            for shade in ('white','black'):
+                image=Image.new('RGB',size,shade)
+                self.assertIsNone(proof.writer_format_pair(image,[(781,428),(411,193)]))
+
     def test_atspi_text_interface(self):
         # Some GI bindings resolve Accessible.get_text to the no-argument
         # interface accessor instead of the Text.get_text(start, end) method.
@@ -246,6 +254,11 @@ class ProbeTest(unittest.TestCase):
         prompt=['writer_modal_seen','writer_format_odf','writer_format_exact',
                 'writer_format_control','writer_format_checked','writer_format_accepted']
         proof.validate({**report,'events':steps+prompt},sha)
+        visual=['writer_format_ambiguous','writer_format_visual_pair','writer_format_hover_confirmed']
+        proof.validate({**report,'events':steps+prompt+visual},sha)
+        for required in visual[1:]:
+            with self.assertRaises(RuntimeError):
+                proof.validate({**report,'events':steps+prompt+[v for v in visual if v!=required]},sha)
         for required in prompt[2:]:
             with self.assertRaises(RuntimeError):
                 proof.validate({**report,'events':steps+[v for v in prompt if v!=required]},sha)

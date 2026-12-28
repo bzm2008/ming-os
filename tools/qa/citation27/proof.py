@@ -72,6 +72,7 @@ EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found
           'chooser_native', 'chooser_portal', 'sentinel_candidate', 'sentinel_executable',
           'sentinel_bus_owner', 'writer_candidate', 'writer_runtime', 'writer_home',
           'writer_home_rejected', 'writer_profile', 'writer_identity', 'writer_copy')
+EVENTS += ('writer_format_visual_pair','writer_format_ambiguous','writer_format_hover_confirmed')
 EVENTS += ('watch_bound_input','watch_reordered','watch_complete_flat','watch_profile_pending','watch_actor_verified')
 EVENTS += ('watch_ready','watch_candidate','watch_timeout','watch_error','watch_exact',
            'watch_home','watch_wrong_home','watch_missed_argv','watch_memfd','watch_pidfd',
@@ -357,6 +358,52 @@ def word_format_button(caption, translated=()):
                              r'Use(?:Microsoft)?Word(?:2007|2010)-365(?:Document)?Format)', text))
 
 
+def writer_format_pair(image, centers=(), previous=None):
+    """Disambiguate a dialog drawn *inside* Writer, never a system approval.
+
+    The WINDOW origin reported by AT-SPI can belong to the embedded modal
+    while SCREEN belongs to the full Writer client. In the RC2 zh-CN
+    fixture the header and both labels have the following monochrome
+    signatures, independently confirmed in runs 52151036482/52193939779.
+    Require one translated button pair, never assume the default response.
+    """
+    from PIL import ImageChops
+    if not (520 <= image.width <= 1280 and 220 <= image.height <= 800):
+        return None
+    gray=image.convert('L')
+    mask=gray.point([255 if i < 145 else 0 for i in range(256)])
+    # The native warning is horizontally centered in its own top-level
+    # client or inside the editor. Search y rather than assuming a desktop
+    # position. Hover feedback may change only the affirmative button fill.
+    matches=[]
+    for x in range(image.width//2-99,image.width//2-90):
+        for y in range(image.height-195):
+            if mask.getpixel((x+5,y+5))==0 and mask.getpixel((x+12,y+11))==0:
+                continue
+            if digest(mask.crop((x,y,x+102,y+24)).tobytes())!='5520723a5efd63226a92a15d224e6b26b52394759bd2d6f09ada96c79dcf2f12':
+                continue
+            if digest(mask.crop((x+13,y+166,x+107,y+187)).tobytes())!='d0a411ad1aecb8142b5ea8aa916a3780b562dc2706fb616a737598818c762b5d':
+                continue
+            rect=(x+145,y+166,x+331,y+187)
+            word=mask.crop(rect)
+            # Inside the button, left of the characters. The cursor cannot
+            # cover a glyph when we check the same two labels after hover.
+            point=(x+139,y+176)
+            if not any(abs(cx-(x+237))<=8 and abs(cy-(y+176))<=8 for cx,cy in centers):
+                continue
+            if previous is None:
+                if digest(word.tobytes())!='0bd90c1476592642b23ee537b57a58fea051f5f76a846dff29f76133663f6a72':
+                    continue
+            else:
+                if point!=previous[0] or word.size!=previous[1].size:
+                    continue
+                changed=ImageChops.difference(word,previous[1]).histogram()[255]
+                if changed>42 or not 560<=word.histogram()[255]<=652:
+                    continue
+            matches.append((point,word))
+    return matches[0] if len(matches)==1 else None
+
+
 def validate(data, sha):
     check(type(data) == dict and set(data) <= {'schema', 'passed', 'source_commit', 'product', 'phase',
           'failure', 'line', 'interaction', 'events', *FLAGS, *HASHES}
@@ -374,6 +421,8 @@ def validate(data, sha):
     check(type(data.get('line', 0)) == int and 0 <= data.get('line', 0) < 2000)
     check(data.get('interaction') in (None, 'atspi', 'keyboard', 'pointer'))
     if data['passed']:
+        if 'writer_format_ambiguous' in events:
+            check({'writer_format_visual_pair','writer_format_hover_confirmed'}<=set(events))
         if 'writer_modal_seen' in events and 'writer_format_odf' in events:
             check({'writer_format_exact','writer_format_control',
                    'writer_format_checked','writer_format_accepted'} <= set(events))

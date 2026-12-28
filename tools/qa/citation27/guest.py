@@ -25,7 +25,7 @@ import workspace_guest
 import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
-from proof import (observed_start, EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
+from proof import (writer_format_pair, observed_start, EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
                    approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home, word_format_button, writer_save_icon, reopen_work)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
@@ -1027,7 +1027,9 @@ def keep_docx(pair, active_window, translated):
     mark('writer_format_dialog')
     mark('writer_format_control')
     node = controls[0]
+    verified_pair = None
     def position(pointer=None):
+        nonlocal verified_pair
         active(modal)
         if not word_format_button(node.get_name(), translated):
             return
@@ -1049,7 +1051,18 @@ def keep_docx(pair, active_window, translated):
                     candidates.add((x0+width//2,y0+height//2))
             except GLib.Error:
                 pass
-        if len(candidates) != 1:
+        if verified_pair is not None or len(candidates)>1:
+            mark('writer_format_ambiguous')
+            if 'writer_format_odf' not in REPORT['events'] or 'writer_modal_seen' not in REPORT['events']:
+                return
+            target=writer_format_pair(image,candidates,verified_pair)
+            if target is None:
+                mark('writer_format_no_geometry')
+                return
+            mark('writer_format_hover_confirmed' if verified_pair is not None else 'writer_format_visual_pair')
+            verified_pair=target
+            return target[0]
+        if not candidates:
             mark('writer_format_no_geometry')
             return
         return candidates.pop()
