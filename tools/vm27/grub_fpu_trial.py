@@ -25,7 +25,22 @@ def expected(frame,firmware,option):
     if frame.size!=size:
         return False
     flags=frame.crop(box).convert('L').point([0]*90+[255]*166)
-    return hashlib.sha256(flags.tobytes()).hexdigest()==(done if option else initial)
+    if hashlib.sha256(flags.tobytes()).hexdigest()==(done if option else initial):
+        return True
+    if firmware!='uefi':
+        return False
+    # Some OVMF builds center a legacy GRUB text grid in the same
+    # 1280x800 framebuffer. Its unchanged kernel line wraps after zh_C.
+    # The whole kernel/initrd region except the insertion and blinking
+    # cursor must still match 52207803551. The argument glyphs are the
+    # exact same cells captured from the wide UEFI reference.
+    mask=frame.convert('L').point([0]*90+[255]*166)
+    preserved=((256,218,1024,237),(256,237,312,256),(376,237,1024,256),(256,256,1024,275))
+    fixed=hashlib.sha256(b''.join(mask.crop(r).tobytes() for r in preserved)).hexdigest()
+    patch=hashlib.sha256(mask.crop((312,237,376,256)).tobytes()).hexdigest()
+    return (fixed=='ac4f93fdbb509c3efdb9f8fbcdded117845bb4f8000ac9f4afa2791b1f8dbe6e' and
+            patch==('4f5e2b04f8115ac9066df057adf141e36a9add6b4d767b3f0bb5552ce13b476e' if option else
+                    '97d364e2d3d35f030a038c41bbadc42d0c15fa8d79ba569987e19fddb2e80f9a'))
 
 
 def stable(vm, changed):
