@@ -2,7 +2,7 @@ name: Ming 27 independent beta media inventory
 on:
   push:
     branches: [codex/ming-os-27-rc3]
-    paths: ['tools/qa/beta-audit27/request']
+    paths: ['tools/qa/beta-audit27/request', 'tools/qa/beta-audit27/checkpoint']
 permissions:
   actions: read
   contents: read
@@ -58,8 +58,10 @@ jobs:
           SOURCE_BYTES: ${{ steps.pin.outputs.bytes }}
         run: |
           set -euo pipefail
+          original_ns=$(stat -Lc '%i' /proc/self/ns/net)
+          [[ "$original_ns" =~ ^[1-9][0-9]+$ ]]
           sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups --no-new-privs \
-            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C TZ=UTC HOME="$RUNNER_TEMP/beta-audit-private" \
+            env -i MING_ORIGINAL_NETNS="$original_ns" PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C TZ=UTC HOME="$RUNNER_TEMP/beta-audit-private" \
             GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             timeout -k 10s 25m /usr/bin/python3 -IB tools/qa/beta-audit27/audit.py \
             "$RUNNER_TEMP/beta-audit-media" "$PWD/beta-audit-source" "$RUNNER_TEMP/beta-audit-private" \

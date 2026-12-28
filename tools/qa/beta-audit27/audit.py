@@ -594,7 +594,9 @@ def boundary(work, out):
     require(sys.platform=="linux" and os.getuid()==os.geteuid()!=0 and os.getenv("GITHUB_ACTIONS")=="true"
             and os.getenv("GITHUB_REPOSITORY")==REPO and os.getenv("GITHUB_REF")=="refs/heads/"+BRANCH
             and socket.if_nameindex()==[(1,"lo")]
-            and os.stat("/proc/self/ns/net").st_ino!=os.stat("/proc/1/ns/net").st_ino,"nonroot-isolation-required")
+            and re.fullmatch(r"[1-9][0-9]{1,19}",os.getenv("MING_ORIGINAL_NETNS",""))
+            and os.stat("/proc/self/ns/net").st_ino!=int(os.environ["MING_ORIGINAL_NETNS"]),
+            "nonroot-isolation-required")
     for path in (work,out):
         require(path.is_dir() and path.resolve()==path and path.stat().st_uid==os.getuid()
                 and stat.S_IMODE(path.stat().st_mode)==0o700 and not list(path.iterdir()),"private-empty-directory")
@@ -713,5 +715,9 @@ if __name__=="__main__":
         raise SystemExit("invalid audit arguments")
     try:
         raise SystemExit(main(*sys.argv[1:]))
-    except (AuditError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
-        raise SystemExit("audit boundary or input rejected") from None
+    except (AuditError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+        trace = exc.__traceback__
+        while trace.tb_next:
+            trace = trace.tb_next
+        # Do not expose untrusted filenames, command output or key material.
+        raise SystemExit("audit refused: %s, line %d" % (type(exc).__name__, trace.tb_lineno)) from None

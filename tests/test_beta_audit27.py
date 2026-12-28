@@ -126,7 +126,8 @@ def test_workflow_only_exports_fixed_filtered_reports():
     assert "tools/qa/beta-audit27/request" in workflow and "workflow_dispatch" not in workflow
     assert "ming27-beta-$SOURCE_SHA" in workflow and "--no-new-privs" in workflow
     assert "sudo unshare --net -- setpriv" in workflow and "persist-credentials: false" in workflow
-    export=workflow.split("actions/upload-artifact@v4",1)[1]
+    assert "MING_ORIGINAL_NETNS" in workflow and "stat -Lc" in workflow
+    export=workflow.split("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",1)[1]
     assert all("beta-audit-report/"+name in export for name in
                ("audit.json","installed-packages.json","local-packages.json","npm-components.json"))
     assert all(word not in export for word in (".iso","beta-audit-private","beta-audit-media","/*.json","*.pem"))
