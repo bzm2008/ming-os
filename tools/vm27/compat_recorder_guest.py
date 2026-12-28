@@ -6,18 +6,23 @@ No private display, host files, audio or network content is involved.
 """
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import traceback
 
 HOME = Path('/home/mingtester')
 FIXTURE = HOME / '.cache/compat-recorder'
 READY = HOME / '.cache/compat-recorder-ready'
 EXPORTED = HOME / '.cache/compat-recorder-exported'
+EXPORT_FAILED = HOME / '.cache/compat-recorder-export-failed'
+EXPORT_DIAGNOSTICS = 'export-observation.json'
 PRODUCT = Path('/usr/local/lib/ming-os/ming-recorder')
 MODULES = ('main.py', 'lib/capture.py', 'lib/encoder.py', 'lib/timeline.py')
 COLORS = (0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff)
@@ -37,6 +42,7 @@ def locked_fixture():
             and FIXTURE.parent.resolve() == FIXTURE.parent and not FIXTURE.exists()
             and not FIXTURE.is_symlink() and not READY.exists() and not READY.is_symlink()
             and not EXPORTED.exists() and not EXPORTED.is_symlink()
+            and not EXPORT_FAILED.exists() and not EXPORT_FAILED.is_symlink()
             and Path('/sys/class/dmi/id/product_name').read_text().strip() == 'MingQACpu'
             and Path('/sys/class/dmi/id/sys_vendor').read_text().strip() == 'QEMU'
             and Path('/etc/ming-ota-slot').read_text().strip() == 'A'
@@ -67,6 +73,289 @@ def copy_recording(source, report):
         shutil.copyfileobj(original, stream)
     report['recording_sha256'] = digest(source)
     require(digest(saved) == report['recording_sha256'], 'recording copy mismatch')
+
+
+
+# Diagnose the installed app without modifying its callbacks, encoder or files.
+# Only these finite code labels and numbers may leave the throwaway guest.
+ERROR_LABELS=(
+    ('frame-count-mismatch',('导出视频的帧数与时间线不一致',)),
+    ('codec-mismatch',('未生成指定的视频编码',)),
+    ('media-timeout',('媒体处理超时','timed out','time out')),
+    ('mlt-profile',('mlt profile unavailable',)),
+    ('mlt-source',('mlt could not open','source length changed')),
+    ('empty-output',('output file is empty','no readable video stream')),
+    ('missing-path',('no such file','not found','invalid local source')),
+    ('permission',('permission denied','operation not permitted')),
+    ('output-exists',('file exists','already exists')),
+    ('no-space',('no space left','disk full')),
+    ('illegal-instruction',('illegal instruction','sigill','signal 4')),
+    ('decoder',('error while decoding','invalid nal','error submitting packet','invalid data found')),
+    ('encoder',('error while opening encoder','error initializing output stream','could not open codec','error initializing encoder')),
+    ('filter',('failed to configure output pad','error reinitializing filters','failed to inject frame','error applying filters')),
+    ('audio',('audio device','audio filter','audio stream')),
+    ('probe-exit',('ffprobe',)),
+    ('media-command-exit',('returned non-zero exit status',)),
+)
+TRACE_FUNCTIONS={
+    'lib/timeline.py':{'export','producer','run_media','encode_segment','has_audio'},
+    'lib/encoder.py':{'video_stats','x264_tuning','publish','_test_picture','__enter__','__exit__'},
+    'main.py':{'work','export_to','export_complete','show_error'},
+}
+EXCEPTION_TYPES={'RuntimeError','ValueError','OSError','FileNotFoundError','FileExistsError','PermissionError',
+                 'CalledProcessError','TimeoutExpired','TypeError','MemoryError','OverflowError','AttributeError'}
+
+
+def error_label(detail):
+    detail=str(detail).casefold()
+    for label,patterns in ERROR_LABELS:
+        if any(pattern in detail for pattern in patterns):
+            return label
+    return 'other-product-error'
+
+
+def source_location(frame):
+    filename=frame.f_code.co_filename
+    prefix=str(PRODUCT)+'/'
+    if not filename.startswith(prefix):
+        return None
+    relative=filename[len(prefix):]
+    function=frame.f_code.co_name
+    if function not in TRACE_FUNCTIONS.get(relative,()):
+        return None
+    return dict(module=relative,function=function,line=frame.f_lineno)
+
+
+class ExportWarningObserver(logging.Handler):
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.codes=[]
+
+    def emit(self,record):
+        try:
+            message=record.getMessage()
+            if message.startswith('视频导出失败。请检查输出位置与源文件。') and len(self.codes)<16:
+                self.codes.append(error_label(message))
+        except (TypeError,ValueError):
+            pass
+
+
+def path_measurement(path):
+    try:
+        info=path.lstat()
+        if path.is_symlink() or not path.is_file() or info.st_uid!=os.getuid():
+            return dict(state='unsafe',bytes=0)
+        size=info.st_size
+        return dict(state='regular' if size else 'empty',bytes=size)
+    except FileNotFoundError:
+        return dict(state='missing',bytes=0)
+    except OSError:
+        return dict(state='unsafe',bytes=0)
+
+
+def file_progress(destination):
+    staging=[]
+    for path in FIXTURE.glob('.ming-edit-*'):
+        try:
+            if path.is_dir() and not path.is_symlink() and path.stat().st_uid==os.getuid():
+                staging.append(path)
+        except FileNotFoundError:
+            continue
+    temporaries=[path for path in FIXTURE.glob('.ming-recorder-*') if path.suffix=='.mp4']
+    result=dict(destination=path_measurement(destination),staging_dirs=len(staging),temporary_outputs=len(temporaries),
+                segment0={'state':'missing','bytes':0},segment1={'state':'missing','bytes':0},
+                manifest={'state':'missing','bytes':0},temporary={'state':'missing','bytes':0})
+    if len(staging)==1:
+        result.update(segment0=path_measurement(staging[0]/'clip-0000.mkv'),
+                      segment1=path_measurement(staging[0]/'clip-0001.mkv'),
+                      manifest=path_measurement(staging[0]/'clips.ffconcat'))
+    if len(temporaries)==1:
+        result['temporary']=path_measurement(temporaries[0])
+    return result
+
+
+def process_stage(name,args):
+    if name=='ffprobe':
+        if '-count_packets' in args:
+            return 'output-packet-count'
+        if 'stream=index' in args:
+            return 'source-audio-probe'
+        if 'stream=codec_name,nb_frames,duration' in args:
+            return 'output-video-stats'
+        return 'other-probe'
+    if args and Path(args[-1]).name in ('clip-0000.mkv','clip-0001.mkv'):
+        return 'segment-0' if Path(args[-1]).name=='clip-0000.mkv' else 'segment-1'
+    if 'concat' in args:
+        return 'concat'
+    if any(value.startswith('testsrc2=') for value in args):
+        return 'encoder-probe'
+    return 'other-encoder'
+
+
+def media_children():
+    # Do not enumerate unrelated user processes. These are only our own
+    # recorder worker threads' direct children, normally FFmpeg or ffprobe.
+    ids=set()
+    for children in Path('/proc/self/task').glob('*/children'):
+        try:
+            ids.update(int(number) for number in children.read_text().split() if number.isdigit())
+        except OSError:
+            continue
+    observations=[]
+    for pid in sorted(ids):
+        proc=Path('/proc')/str(pid)
+        try:
+            if proc.stat().st_uid!=os.getuid():
+                continue
+            name=(proc/'comm').read_text().strip()
+            if name not in ('ffmpeg','ffprobe') or (proc/'exe').resolve()!=Path('/usr/bin')/name:
+                continue
+            args=(proc/'cmdline').read_bytes().decode(errors='replace').rstrip('\0').split('\0')
+            fields=(proc/'stat').read_text().rsplit(')',1)[1].split()
+            state=fields[0] if fields[0] in ('R','S','D','Z','T','I') else 'other'
+            observations.append(dict(stage=process_stage(name,args),state=state,
+                                     cpu_ticks=int(fields[11])+int(fields[12])))
+        except (OSError,ValueError,IndexError):
+            continue
+    return sorted(observations,key=lambda row:(row['stage'],row['state']))
+
+
+def worker_locations():
+    locations=[]
+    for tid,frame in sys._current_frames().items():
+        if tid==threading.get_ident():
+            continue
+        while frame is not None:
+            location=source_location(frame)
+            if location is not None:
+                locations.append(location)
+                break
+            frame=frame.f_back
+    return sorted(locations,key=lambda row:(row['module'],row['function'],row['line']))
+
+
+def export_ui(app):
+    message=app.message.get_text()
+    if message.startswith('正在导出视频'):
+        return 'exporting'
+    if message.startswith('已导出视频：'):
+        return 'confirmed'
+    if message.startswith('视频导出失败。'):
+        return 'product-error'
+    if message.startswith('请等待当前任务完成。'):
+        return 'busy-rejected'
+    if message.startswith('请使用 .mp4 或 .webm'):
+        return 'format-rejected'
+    return 'other'
+
+
+def observe_export(app,destination,pump,report,seconds=315):
+    """Observe normal export_to and its real completion callback, even on error."""
+    require(destination.parent==FIXTURE and not destination.exists() and not destination.is_symlink(),
+            'unexpected export destination')
+    start=time.monotonic()
+    root=logging.getLogger()
+    observer=ExportWarningObserver()
+    root.addHandler(observer)
+    trace_errors=[]
+    prior_trace=getattr(threading,'gettrace',lambda:None)()
+    # Observe exceptions within exact installed source frames, without replacing
+    # product functions or changing their return values. Normal FFmpeg work and
+    # native MLT calls are untouched. Record only code locations and enums.
+    def trace_call(frame,event,arg):
+        if event!='call' or source_location(frame) is None:
+            return None
+        frame.f_trace_lines=False
+        return trace_exception
+    def trace_exception(frame,event,arg):
+        if event=='exception' and len(trace_errors)<32:
+            try:
+                exception_type,exception,_=arg
+                typ=exception_type.__name__
+                trace_errors.append(dict(source_location(frame),
+                    exception_type=typ if typ in EXCEPTION_TYPES else 'other',error_code=error_label(exception)))
+            except (TypeError,ValueError):
+                pass
+        return trace_exception
+    threading.settrace(trace_call)
+    samples=[]
+    trace_path=FIXTURE/EXPORT_DIAGNOSTICS
+    next_sample=0
+    previous=None
+    outcome='running'
+    def note(force=False):
+        nonlocal next_sample,previous
+        elapsed=round(1000*(time.monotonic()-start))
+        row=dict(elapsed_ms=elapsed,ui=export_ui(app),exporting=bool(app.exporting),
+                 modal_windows=sum(1 for window in app.get_windows() if window.get_modal() and window.get_visible()),
+                 workers=worker_locations(),children=media_children(),files=file_progress(destination))
+        state=(row['ui'],row['exporting'],row['modal_windows'],tuple((item['module'],item['function'],item['line']) for item in row['workers']),
+               tuple(item['stage'] for item in row['children']),
+               tuple((key,value['state']) for key,value in row['files'].items() if isinstance(value,dict)))
+        if force or state!=previous or elapsed>=next_sample:
+            if len(samples)<128:
+                samples.append(row)
+            previous=state
+            next_sample=elapsed+5000
+            payload=dict(version=1,outcome=outcome,samples=samples,warning_codes=observer.codes,trace_errors=trace_errors,
+                         truncated=len(samples)>=128,synthetic=True,budget_seconds=seconds)
+            temporary=trace_path.with_suffix('.tmp')
+            with temporary.open('w') as stream:
+                json.dump(payload,stream,separators=(',',':'))
+            os.replace(temporary,trace_path)
+    try:
+        report['step']='export-start'
+        note(force=True)
+        app.export_to(destination)
+        report['step']='exported'
+        note(force=True)
+        deadline=start+seconds
+        while app.exporting and time.monotonic()<deadline:
+            pump()
+            note()
+        pump()
+        status=export_ui(app)
+        if app.exporting:
+            outcome='worker-still-active-timeout'
+        elif status=='confirmed' and path_measurement(destination)['state']=='regular':
+            outcome='confirmed'
+        elif status=='product-error':
+            outcome='product-error'
+        elif status in ('busy-rejected','format-rejected'):
+            outcome=status
+        elif status=='confirmed':
+            outcome='confirmed-output-missing'
+        else:
+            outcome='completion-unobserved'
+        report['export_outcome']=outcome
+        report['export_elapsed_ms']=round(1000*(time.monotonic()-start))
+        if observer.codes:
+            report['export_error_code']=observer.codes[-1]
+        if outcome!='confirmed':
+            with EXPORT_FAILED.open('x'):
+                pass
+            # Retain one actual safe UI screenshot of this failed export
+            # before cleanup. No dialog dismissal or additional action.
+            until=time.monotonic()+8
+            while time.monotonic()<until:
+                pump()
+            raise RuntimeError('recorder export did not complete successfully')
+    finally:
+        try:
+            note(force=True)
+        finally:
+            root.removeHandler(observer)
+            threading.settrace(prior_trace)
+
+
+def cadence_ranges(length):
+    require(type(length) is int and length>=180,'recording shorter than six seconds on timeline')
+    first=(length//6)|1
+    second=(length//2)&~1
+    duration=45
+    require(first%2==1 and second%2==0 and first+duration<second and second+duration<=length,
+            'invalid odd/even cadence test ranges')
+    return first,second,duration
 
 
 def exercise(report):
@@ -208,9 +497,10 @@ def exercise(report):
         app.window.present()
         clip = app.timeline.clips[0]
         # Two non-adjacent ranges of the actual recorded moving canvas.
-        require(clip.length >= 180, 'recording shorter than six seconds on timeline')
-        first, second = clip.length//6, clip.length//2
-        duration = 45
+        # Fixed positions derived from the recorded length, deliberately
+        # covering both 15fps source cadence phases on the 30fps timeline.
+        # The odd start formerly exposed a 44/45 frame export defect.
+        first,second,duration=cadence_ranges(clip.length)
         require(first/30*1000>=report['canvas_start_delay_ms']+500,
                 'fixed first edit range starts before the verified canvas')
         app.edit_result.emit('clicked')
@@ -225,11 +515,18 @@ def exercise(report):
         app.edit_buttons[-1].emit('clicked')
         report['timeline_ranges'] = [[part.start, part.end] for part in app.timeline.clips]
         report['timeline_frames'] = app.timeline.duration
+        report['timeline_start_parity']=['odd','even']
         require(report['timeline_ranges'] == [[first,first+duration],[second,second+duration]],
                 'timeline UI did not preserve the selected edit ranges')
         destination = FIXTURE / 'export.mp4'
-        app.export_to(destination)
-        wait('exported', lambda: not app.exporting and destination.is_file(), 315)
+        try:
+            observe_export(app,destination,pump,report)
+        finally:
+            report['original_preserved']=recording.is_file() and digest(recording)==report['recording_sha256']
+            info=encoder.x264_tuning.cache_info()
+            if info.currsize==1:
+                report['encoder_selection']='portable' if encoder.x264_tuning()==encoder.PORTABLE_X264 else 'native'
+                report['selector_misses']=info.misses
         require(destination.stat().st_uid == os.getuid() and not destination.is_symlink()
                 and 32 < destination.stat().st_size < 32*1024**2
                 and digest(recording) == report['recording_sha256'], 'export or preservation failed')
@@ -268,7 +565,10 @@ def main():
     try:
         exercise(report)
     except Exception as error:
-        report['error_type'] = type(error).__name__
+        name=type(error).__name__
+        report['error_type']=name if name in EXCEPTION_TYPES else 'other'
+        own=[frame.lineno for frame in traceback.extract_tb(error.__traceback__) if frame.filename==__file__]
+        report['failure_line']=own[-1] if own else -1
         if isinstance(error, subprocess.CalledProcessError):
             report['exit_code'] = error.returncode
     finally:

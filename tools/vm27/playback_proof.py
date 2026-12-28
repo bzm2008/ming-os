@@ -232,28 +232,112 @@ def canvas_bands(image):
     return dict(observations=len(readings),matches=sum(readings),passed=all(readings))
 
 
+def export_diagnostic(vm,g):
+    """Export a bounded enum-only trace, never commands, paths or error text."""
+    from compat_recorder_guest import TRACE_FUNCTIONS,EXCEPTION_TYPES,ERROR_LABELS
+    path=RECORDER_ROOT+'/export-observation.json'
+    require(g.is_file(path) and not g.is_symlink(path) and 0<g.filesize(path)<256*1024)
+    trace=json.loads(g.read_file(path))
+    error_codes={label for label,_ in ERROR_LABELS}|{'other-product-error'}
+    outcomes={'running','confirmed','product-error','worker-still-active-timeout','busy-rejected',
+              'format-rejected','confirmed-output-missing','completion-unobserved'}
+    states={'exporting','confirmed','product-error','busy-rejected','format-rejected','other'}
+    stages={'output-packet-count','source-audio-probe','output-video-stats','other-probe',
+            'segment-0','segment-1','concat','encoder-probe','other-encoder'}
+    require(set(trace)=={'version','outcome','samples','warning_codes','trace_errors','truncated','synthetic','budget_seconds'}
+            and trace['version']==1 and trace['outcome'] in outcomes and trace['synthetic'] is True
+            and trace['budget_seconds']==315 and type(trace['truncated']) is bool
+            and 0<len(trace['samples'])<=128 and len(trace['warning_codes'])<=16
+            and all(code in error_codes for code in trace['warning_codes']) and len(trace['trace_errors'])<=32)
+    def location(item,exception=False):
+        fields={'module','function','line'}|({'exception_type','error_code'} if exception else set())
+        require(set(item)==fields and item['module'] in TRACE_FUNCTIONS
+                and item['function'] in TRACE_FUNCTIONS[item['module']] and type(item['line']) is int
+                and 0<item['line']<=10000)
+        if exception:
+            require(item['exception_type'] in EXCEPTION_TYPES|{'other'} and item['error_code'] in error_codes)
+    for item in trace['trace_errors']:
+        location(item,True)
+    previous=-1
+    for sample in trace['samples']:
+        require(set(sample)=={'elapsed_ms','ui','exporting','modal_windows','workers','children','files'}
+                and type(sample['elapsed_ms']) is int and previous<=sample['elapsed_ms']<=350000
+                and sample['ui'] in states and type(sample['exporting']) is bool
+                and type(sample['modal_windows']) is int and 0<=sample['modal_windows']<=8
+                and len(sample['workers'])<=16 and len(sample['children'])<=16)
+        previous=sample['elapsed_ms']
+        for item in sample['workers']:
+            location(item)
+        for child in sample['children']:
+            require(set(child)=={'stage','state','cpu_ticks'} and child['stage'] in stages
+                    and child['state'] in ('R','S','D','Z','T','I','other')
+                    and type(child['cpu_ticks']) is int and 0<=child['cpu_ticks']<=10**9)
+        files=sample['files']
+        require(set(files)=={'destination','staging_dirs','temporary_outputs','segment0','segment1','manifest','temporary'}
+                and all(type(files[key]) is int and 0<=files[key]<=8 for key in ('staging_dirs','temporary_outputs')))
+        for key in ('destination','segment0','segment1','manifest','temporary'):
+            item=files[key]
+            require(set(item)=={'state','bytes'} and item['state'] in ('missing','empty','regular','unsafe')
+                    and type(item['bytes']) is int and 0<=item['bytes']<=128*1024**2)
+    (vm.out/'compat-recorder-export-observation.json').write_text(json.dumps(trace,indent=2))
+    return dict(outcome=trace['outcome'],observations=len(trace['samples']),warning_codes=trace['warning_codes'],
+                trace_errors=trace['trace_errors'],truncated=trace['truncated'],last=trace['samples'][-1])
+
+
 def observe_recording(vm,g,row):
-    """Verify the actual independent outputs of installed app recording and export."""
+    """Always preserve completed synthetic recording evidence, even if export fails."""
     evidence=dict(passed=False,gate='guest-receipt')
     output=vm.out/'compat-recorder.json'
     try:
+        try:
+            evidence['export_observation']=export_diagnostic(vm,g)
+        except (OSError,ValueError,TypeError,KeyError,RuntimeError):
+            evidence['export_observation_error']='missing-or-invalid'
         path=RECORDER_ROOT+'/report.json'
         require(g.is_file(path) and not g.is_symlink(path) and 32<g.filesize(path)<4096)
         report=json.loads(g.read_file(path))
         evidence['guest']=report
         build=json.loads((vm.out/'build.json').read_bytes())
-        require(report.get('passed') is True and report.get('synthetic') is True
-                and report.get('real_guest_screen') is True and report.get('build_id')==build['build_id']
-                and report.get('source')=='actual guest X11 ximagesrc' and report.get('quality')=='light'
-                and report.get('audio')=='none' and report.get('one_shot') is True
+        require(report.get('synthetic') is True and report.get('real_guest_screen') is True
+                and report.get('build_id')==build['build_id'])
+        # These are safe generated frames from the private X11 test. Preserve
+        # available independent diagnostics before requiring overall success.
+        screen_path=vm.out/'compat-recorder-screen.png'
+        if screen_path.is_file():
+            with Image.open(screen_path) as image:
+                require(list(image.size)==report['display'] and image.format=='PNG')
+                screen=image.convert('RGB')
+            evidence['screen']=dict(signature(screen),sha256=hashlib.sha256(screen_path.read_bytes()).hexdigest())
+            evidence['canvas_bands']=canvas_bands(screen)
+        for name in ('export','export-failed'):
+            screen_path=vm.out/f'compat-recorder-{name}.png'
+            if screen_path.is_file():
+                with Image.open(screen_path) as image:
+                    require(list(image.size)==report['display'] and image.format=='PNG')
+                evidence[name.replace('-','_')+'_screen_sha256']=hashlib.sha256(screen_path.read_bytes()).hexdigest()
+        if report.get('source')=='actual guest X11 ximagesrc' and report.get('canvas_method')=='minimized-recorder-verified-root-pixels':
+            for name in ('recording','export'):
+                stamp=report.get(name+'_sha256','')
+                if isinstance(stamp,str) and len(stamp)==64 and all(c in '0123456789abcdef' for c in stamp):
+                    try:
+                        evidence[name]=recorder_file(vm,g,RECORDER_ROOT+'/'+name+'.mp4','actual-'+name+'.mp4',stamp,name)
+                    except (OSError,ValueError,TypeError,KeyError,RuntimeError,subprocess.SubprocessError) as error:
+                        evidence[name+'_readback_error']=type(error).__name__
+        require(report.get('passed') is True and report.get('source')=='actual guest X11 ximagesrc'
+                and report.get('quality')=='light' and report.get('audio')=='none' and report.get('one_shot') is True
                 and report.get('step')=='complete' and report.get('original_preserved') is True
-                and report.get('ui_export_confirmed') is True
+                and report.get('ui_export_confirmed') is True and report.get('export_outcome')=='confirmed'
                 and report.get('selector_misses')==1 and report.get('encoder_selection') in ('native','portable')
                 and report.get('canvas_changes',0)>=12 and row.get('recorder_exit_code')==0
                 and report.get('canvas_method')=='minimized-recorder-verified-root-pixels'
                 and report.get('verified_canvas_changes')==report['canvas_changes']
                 and type(report.get('canvas_start_delay_ms')) is int and 0<=report['canvas_start_delay_ms']<=3500
                 and type(report.get('canvas_dwell_ms')) is int and 24000<=report['canvas_dwell_ms']<=35000)
+        evidence['gate']='export-completion'
+        observed=evidence['export_observation']
+        require(observed['outcome']=='confirmed' and observed['truncated'] is False and not observed['warning_codes']
+                and observed['last']['exporting'] is False and observed['last']['ui']=='confirmed'
+                and observed['last']['files']['destination']['state']=='regular')
         evidence['gate']='installed-source'
         require(set(report['installed_modules'])==set(MODULES))
         for name,digest in report['installed_modules'].items():
@@ -264,27 +348,13 @@ def observe_recording(vm,g,row):
         require(len(sources)==2 and all(len(pair)==2 and all(type(value) is int for value in pair) for pair in sources)
                 and sources[0][0]>=0 and sources[0][1]<sources[1][0]
                 and all(end-start==45 for start,end in sources) and report['timeline_frames']==90
-                and sources[0][0]/30*1000>=report['canvas_start_delay_ms']+500)
-        evidence['gate']='recording-output'
-        evidence['recording']=recorder_file(vm,g,RECORDER_ROOT+'/recording.mp4','actual-recording.mp4',report['recording_sha256'],'recording')
-        evidence['gate']='export-output'
-        evidence['export']=recorder_file(vm,g,RECORDER_ROOT+'/export.mp4','actual-export.mp4',report['export_sha256'],'export')
-        recording,export=evidence['recording'],evidence['export']
-        # Read back an independently observed scanout image of the generated canvas.
+                and sources[0][0]/30*1000>=report['canvas_start_delay_ms']+500
+                and sources[0][0]%2==1 and sources[1][0]%2==0 and report['timeline_start_parity']==['odd','even'])
         evidence['gate']='actual-canvas-and-export-screen'
-        path=vm.out/'compat-recorder-screen.png'
-        with Image.open(path) as image:
-            require(list(image.size)==report['display'] and image.format=='PNG')
-            screen=image.convert('RGB')
-        evidence['screen']=dict(signature(screen),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
-        evidence['canvas_bands']=canvas_bands(screen)
-        export_screen=vm.out/'compat-recorder-export.png'
-        with Image.open(export_screen) as image:
-            require(list(image.size)==report['display'] and image.format=='PNG')
-        evidence['export_screen_sha256']=hashlib.sha256(export_screen.read_bytes()).hexdigest()
         require(evidence['screen']['colorful'] and evidence['canvas_bands']['passed']
                 and evidence['export_screen_sha256']!=evidence['screen']['sha256'])
         evidence['gate']='decoded-motion-and-format'
+        recording,export=evidence['recording'],evidence['export']
         require(recording['stream']['seconds']>=6 and recording['stream']['audio_tracks']==0
                 and float(recording['positions_seconds'][0])*1000>=report['canvas_start_delay_ms']+500
                 and export['stream']['frames']==90 and export['stream']['width']==1280 and export['stream']['height']==720

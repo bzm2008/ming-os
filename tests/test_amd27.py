@@ -19,6 +19,7 @@ try:
     import isolated_display
     import compat_login_failure
     import compat_signals
+    import compat_recorder_guest as recorder_guest
 finally:
     sys.path.pop(0)
 
@@ -318,6 +319,65 @@ class AmdChecks(unittest.TestCase):
             (gpu/'device').write_text('0x0002\n')
             self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
             self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
+
+    def test_cadence_ranges_cover_odd_and_even_exactly(self):
+        for length in range(180,800):
+            first,second,duration=recorder_guest.cadence_ranges(length)
+            self.assertEqual(first%2,1)
+            self.assertEqual(second%2,0)
+            self.assertEqual(duration,45)
+            self.assertLess(first+duration,second)
+            self.assertLessEqual(second+duration,length)
+
+    def test_export_failure_callback_exits_and_records_only_fixed_labels(self):
+        import itertools
+        import logging
+        with tempfile.TemporaryDirectory() as directory:
+            fixture=Path(directory)
+            destination=fixture/'export.mp4'
+            app=Mock()
+            app.exporting=False
+            app.get_windows.return_value=[]
+            app.message.get_text.return_value='准备导出'
+            def fail(_):
+                app.exporting=False
+                app.message.get_text.return_value='视频导出失败。请检查输出位置与源文件。'
+                logging.warning('%s %s',app.message.get_text.return_value,
+                                '导出视频的帧数与时间线不一致。 /synthetic/private-label')
+            app.export_to.side_effect=fail
+            report={}
+            with patch.object(recorder_guest,'FIXTURE',fixture), \
+                    patch.object(recorder_guest,'EXPORT_FAILED',fixture/'failed'), \
+                    patch.object(recorder_guest.time,'monotonic',side_effect=itertools.count()):
+                with self.assertRaises(RuntimeError):
+                    recorder_guest.observe_export(app,destination,lambda:None,report)
+            self.assertEqual(report['export_outcome'],'product-error')
+            self.assertEqual(report['export_error_code'],'frame-count-mismatch')
+            self.assertLess(report['export_elapsed_ms'],315000)
+            trace_path=fixture/recorder_guest.EXPORT_DIAGNOSTICS
+            raw=trace_path.read_bytes()
+            self.assertNotIn(b'/synthetic/private-label',raw)
+            diagnostic=json.loads(raw)
+            self.assertEqual(diagnostic['warning_codes'],['frame-count-mismatch'])
+            self.assertEqual(diagnostic['samples'][-1]['files']['destination']['state'],'missing')
+            g=Mock()
+            g.is_file.return_value=True
+            g.is_symlink.return_value=False
+            g.filesize.return_value=len(raw)
+            g.read_file.return_value=raw
+            vm=SimpleNamespace(out=fixture)
+            host=playback_proof.export_diagnostic(vm,g)
+            self.assertEqual(host['outcome'],'product-error')
+            self.assertEqual(host['warning_codes'],['frame-count-mismatch'])
+            self.assertTrue((fixture/'failed').exists())
+
+    def test_recorder_child_stage_is_classified_without_command_export(self):
+        stage=recorder_guest.process_stage
+        self.assertEqual(stage('ffmpeg',['ffmpeg','-i','/private/input','/tmp/x/clip-0000.mkv']),'segment-0')
+        self.assertEqual(stage('ffmpeg',['ffmpeg','-i','/private/input','/tmp/x/clip-0001.mkv']),'segment-1')
+        self.assertEqual(stage('ffmpeg',['ffmpeg','-f','concat','/private/output']),'concat')
+        self.assertEqual(stage('ffprobe',['ffprobe','-count_packets','/private/output']),'output-packet-count')
+        self.assertEqual(recorder_guest.error_label('导出视频的帧数与时间线不一致。'),'frame-count-mismatch')
 
     def test_continuous_video_clock_cannot_be_replaced_by_fixed_seek(self):
         measured=guest.warmup_observation(('75','12000','5000','130','1'))

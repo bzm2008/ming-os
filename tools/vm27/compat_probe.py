@@ -65,6 +65,7 @@ VIDEO_SAMPLE_MS=(320,1520,2680)
 VIDEO_SAMPLE_SCENES=('compat-video','compat-motion-a','compat-motion-b')
 RECORD_READY='/home/mingtester/.cache/compat-recorder-ready'
 EXPORT_READY='/home/mingtester/.cache/compat-recorder-exported'
+EXPORT_FAILED='/home/mingtester/.cache/compat-recorder-export-failed'
 RECORD_SCRIPT='/usr/lib/ming-os/compat-recorder-check.py'
 FAMILY21=('amd-fx','amd-piledriver')
 UNIT='/etc/systemd/system/ming-cpu-observe'
@@ -231,7 +232,8 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu 
         if recording:
             require(build['version']=='27.0.0-rc.3' and vm.compat_check in FAMILY21
                     and not g.exists(RECORD_READY) and not g.is_symlink(RECORD_READY)
-                    and not g.exists(EXPORT_READY) and not g.is_symlink(EXPORT_READY), 'wrong recorder fixture scope')
+                    and not g.exists(EXPORT_READY) and not g.is_symlink(EXPORT_READY)
+                    and not g.exists(EXPORT_FAILED) and not g.is_symlink(EXPORT_FAILED), 'wrong recorder fixture scope')
             deploy(RECORD_SCRIPT,Path(__file__).with_name('compat_recorder_guest.py').read_text())
             tcg_arg += ' --record'
             require(not g.exists(VIDEO_PLAYING_MARKER) and not g.is_symlink(VIDEO_PLAYING_MARKER),'previous playing marker')
@@ -241,6 +243,7 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu 
                 signal(UNIT+f'-video-sample-{index}',path,f'MING_CPU_VIDEO_SAMPLE_{index}')
             signal(UNIT+'-recording', RECORD_READY, 'MING_CPU_RECORDER_READY')
             signal(UNIT+'-export', EXPORT_READY, 'MING_CPU_EXPORT_READY')
+            signal(UNIT+'-export-failed',EXPORT_FAILED,'MING_CPU_EXPORT_FAILED')
         deploy('/etc/xdg/autostart/ming-compat-check.desktop',f'''[Desktop Entry]
 Type=Application
 OnlyShowIn=Ming;
@@ -442,9 +445,10 @@ def exercise(vm,secret):
             if marker==recorder_ready:
                 vm.capture('compat-recorder-screen')
                 export_ready=b'MING_CPU_EXPORT_READY'
-                marker=observe_marker(vm,(export_ready,done),time.monotonic()+540,active_recording=True)
-                if marker==export_ready:
-                    vm.capture('compat-recorder-export')
+                export_failed=b'MING_CPU_EXPORT_FAILED'
+                marker=observe_marker(vm,(export_ready,export_failed,done),time.monotonic()+540,active_recording=True)
+                if marker in (export_ready,export_failed):
+                    vm.capture('compat-recorder-export' if marker==export_ready else 'compat-recorder-export-failed')
                     marker=observe_marker(vm,(done,),time.monotonic()+35)
     else:
         marker=observe_marker(vm,(ready,done) if amd else (done,),deadline)
