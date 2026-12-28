@@ -1,5 +1,6 @@
 """Offline checks for the RC2 AMD laboratory; no VM or host device is started."""
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -107,6 +108,27 @@ class AmdChecks(unittest.TestCase):
             probe.configure(vm,'compat-hardware',legacy)
             self.assertIn('q35,accel=kvm',legacy)
             self.assertIn('core2duo',legacy)
+
+    def test_tcg_single_thread_keeps_dual_guest_identity(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(probe,'lab_identity',return_value=BUILD), \
+                patch.object(probe,'host_vendor',return_value='GenuineIntel'), \
+                patch.dict(os.environ,{'MING_CPU_SCHEDULER':'single'}):
+            base=['-machine','q35,accel=kvm','-cpu','host','-smp','4','-vga','std','-nic','none']
+            for name in ('amd-fx','amd-piledriver','amd-zen','core2'):
+                vm=SimpleNamespace(compat_check=name,memory=2048,firmware='bios',flags=[],
+                                   extended=False,metrics=False,out=Path(tmp))
+                if name not in ('amd-fx','amd-piledriver'):
+                    with self.assertRaises(RuntimeError):
+                        probe.configure(vm,'live',base[:])
+                    continue
+                for phase in ('live','installed','compat-hardware'):
+                    args=base[:]
+                    probe.configure(vm,phase,args)
+                    self.assertEqual(args[args.index('-machine')+1],'q35')
+                    self.assertEqual(args[args.index('-accel')+1],'tcg,thread=single')
+                    self.assertEqual(args[args.index('-cpu')+1],probe.AMD_MODELS[name].cpu)
+                    self.assertEqual(args[args.index('-smp')+1],'2')
+                    self.assertIn('tcg_scheduler',json.loads((Path(tmp)/('compat-'+phase+'-machine.json')).read_bytes()))
 
     def test_cpu_observations_require_each_online_core(self):
         flags=['lm','nx','sse2','pni','sse4a','ssse3','cx16','lahf_lm']

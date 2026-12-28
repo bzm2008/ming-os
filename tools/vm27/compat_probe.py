@@ -113,7 +113,17 @@ def configure(vm,name,args):
             'wrong CPU lab state')
     args[args.index('-smp')+1]='2'
     args[args.index('-cpu')+1]=cpu
-    args[args.index('-machine')+1]='q35,accel='+accelerator
+    scheduler = os.environ.get('MING_CPU_SCHEDULER', 'default')
+    require(scheduler in ('default','single'), 'unknown scheduling mode')
+    if scheduler=='single':
+        require(amd and vm.compat_check in ('amd-fx','amd-piledriver')
+                and accelerator=='tcg' and '-accel' not in args, 'invalid TCG scheduler override')
+        # Preserve both guest CPUs and every model flag. Limit only the
+        # execution of translated blocks to a single QEMU thread.
+        args[args.index('-machine')+1]='q35'
+        args.extend(['-accel','tcg,thread=single'])
+    else:
+        args[args.index('-machine')+1]='q35,accel='+accelerator
     if name=='compat-hardware':
         args[args.index('-nic')+1]='user,restrict=yes,model=virtio-net-pci,ipv6=off'
         args[args.index('-vga')+1]=vga
@@ -122,6 +132,7 @@ def configure(vm,name,args):
         report = dict(source_commit=build['source_commit'], build_id=build['build_id'],
                       iso_sha256=build['iso_sha256'], cpu_profile=cpu,
                       accelerator_requested=accelerator, runner_cpu_vendor=host_vendor(),
+                      tcg_scheduler=scheduler,
                       firmware=vm.firmware, memory_mib=vm.memory, cores=2,
                       adapter=args[args.index('-vga')+1], network=args[args.index('-nic')+1])
         (vm.out/f'compat-{name}-machine.json').write_text(json.dumps(report, indent=2))
@@ -229,6 +240,7 @@ def exercise(vm,secret):
                        ['qemu-system-x86_64','--version'],universal_newlines=True,timeout=10).splitlines()[0],
                    executor='kvm-cpuid-mask' if kvm_enabled else 'tcg-isa-emulation',
                    runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
+                   tcg_scheduler=os.environ.get('MING_CPU_SCHEDULER','default'),
                    live_boot='compatibility-graphics' if os.environ.get('MING_CPU_BOOT')=='graphics' else 'default',
                    installed_boot='default',amd_graphics_hardware_tested=False, tcg_xsaveopt_added=bool(amd and 'xsaveopt=on' in cpu),
                    desktop_apps_observed=[
