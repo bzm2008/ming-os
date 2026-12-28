@@ -184,7 +184,7 @@ EXPORT_SETTINGS = {
     '.webm': ('vp9', ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '4',
                       '-b:v', '2500k', '-lag-in-frames', '0', '-g', '60'], ['-c:a', 'libopus']),
 }
-VIDEO_FILTER = ('fps=30,scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+VIDEO_FILTER = ('scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,'
                 'pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1')
 
 
@@ -207,18 +207,27 @@ def has_audio(path):
 
 
 def encode_segment(source, clip, target, video, audio):
-    start = f'{clip.start / FPS:.6f}'
+    # Leave a bounded decode lead-in. With a 15 Hz source an odd frame
+    # on the 30 Hz timeline can lie halfway between two input timestamps.
+    # Seeking directly there discards the frame still on screen, which
+    # previously made FFmpeg deliver one fewer frame for that segment.
+    seek_seconds = max(0, clip.start // FPS - 1)
+    trim_frames = clip.start - seek_seconds * FPS
+    video_filter = (f'fps={FPS}:start_time=0,trim=start_frame={trim_frames},'
+                    f'setpts=PTS-STARTPTS,{VIDEO_FILTER}')
+    audio_filter = (f'atrim=start={trim_frames / FPS:.9f},'
+                    f'asetpts=PTS-{trim_frames}/({FPS}*TB),apad') if audio else 'apad'
     duration = f'{clip.duration / FPS:.6f}'
     args = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
-            '-filter_threads', '2', '-threads', '2', '-ss', start,
+            '-filter_threads', '2', '-threads', '2', '-ss', str(seek_seconds),
             '-protocol_whitelist', 'file', '-i', str(source)]
     if not audio:
         args += ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
     args += ['-map', '0:v:0', '-map', '0:a:0' if audio else '1:a:0',
-             '-t', duration, '-frames:v', str(clip.duration), '-vf', VIDEO_FILTER,
+             '-t', duration, '-frames:v', str(clip.duration), '-vf', video_filter,
              '-pix_fmt', 'yuv420p', '-threads:v', '2', *video,
              *(x264_tuning() if 'libx264' in video else ()),
-             '-af', 'apad', '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', str(target)]
+             '-af', audio_filter, '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', str(target)]
     run_media(args, timeout=max(120, int(clip.duration / FPS * 10) + 60))
 
 
