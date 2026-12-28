@@ -129,7 +129,8 @@ if __name__ == "__main__":
     assert __debug__ and sys.platform == "linux"
     assert Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingQAPrevious"
     assert Path("/sys/class/dmi/id/sys_vendor").read_text().strip() == "QEMU"
-    assert not Path("/run/live/medium").exists()
+    assert not Path("/run/live/medium").exists() and "boot=live" not in Path("/proc/cmdline").read_text().split()
+    assert set(os.listdir("/sys/class/net")) == {"lo"}
     if sys.argv[1] == "watch":
         observe_oobe()
     else:

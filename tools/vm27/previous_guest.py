@@ -1,5 +1,6 @@
 """Offline QA only. Run shipped staging, health checks, apps and GRUB in the VM."""
 from pathlib import Path
+import re
 
 from continuity_guest import DOC
 
@@ -17,6 +18,8 @@ slot=$(cat /etc/ming-ota-slot)
 [[ $(ming-ota-ab status | jq -er .active_slot) == "$slot" ]]
 [[ $(jq -er .build_id /etc/ming-os-build.json) == '@CURRENT@' ]]
 jq -e '.profile=="vm-test" and .release_eligible==false' /etc/ming-os-build.json >/dev/null
+jq -e --arg sha '@SOURCE@' --arg version '@VERSION@' '.source_commit==$sha and .version==$version and .architecture=="amd64"' /etc/ming-os-build.json >/dev/null
+[[ $(ls /sys/class/net | sort) == lo ]]
 cd /var/lib/ming-previous
 """
 STAGE = COMMON + r"""
@@ -55,12 +58,12 @@ else
     fi
     echo PREVIOUS_STAGE_FAILURE_$reason >/dev/ttyS0
     case "$(cat /etc/ming-version):@NEW_VERSION@" in
-        27.0.0-beta.3:27.0.0-rc.1|27.0.0-beta.3:27.0.0-rc.2|27.0.0-rc.1:27.0.0-rc.2) ;;
+        27.0.0-beta.3:27.0.0-rc.1|27.0.0-beta.3:27.0.0-rc.2|27.0.0-rc.1:27.0.0-rc.2|27.0.0-beta.3:27.0.0-rc.3|27.0.0-rc.1:27.0.0-rc.3) ;;
         *) exit 4 ;;
     esac
-    [[ -f expect-refusal && $rc == 2 && $reason == STATE ]]
-    grep -Fxq 'ming-ota-ab-stage: 无法确认账户和个人资料可安全升级及回滚，原系统未更改' stage-error
-    [[ ! -e /home/.ming-ota/ab-transaction.json ]]
+    [[ -f expect-refusal && $rc == 2 && $reason == STATE ]] || exit 4
+    grep -Fxq 'ming-ota-ab-stage: 无法确认账户和个人资料可安全升级及回滚，原系统未更改' stage-error || exit 4
+    [[ ! -e /home/.ming-ota/ab-transaction.json ]] || exit 4
     echo PREVIOUS_PREFLIGHT_REFUSED >/dev/ttyS0
 fi
 """
@@ -135,14 +138,47 @@ exec /usr/bin/python3 -IB continuity.py watch >/dev/ttyS0
 """
 
 
-def install(g, receipt, slot, target=None):
+def receipt_profile(receipt, slot):
     assert slot in ("A", "B")
+    version, sha = receipt["version"], receipt["source_commit"]
+    historical = ("27.0.0-beta.1", "27.0.0-beta.2", "27.0.0-beta.3", "27.0.0-rc.1", "27.0.0-rc.2")
+    if version == "27.0.0-rc.3":
+        assert slot == "B" and receipt.get("xiahai_included", False) is False
+        profile, eligible = "beta-candidate", True
+    else:
+        assert version in historical
+        profile, eligible = "vm-test", False
+    channel = version.split("-")[1].replace(".", "")
+    assert re.fullmatch("[a-f0-9]{40}", sha)
+    assert re.fullmatch(f"2700-{channel}-{sha[:12]}-" + r"[0-9]{8}T[0-9]{6}Z", receipt["build_id"])
+    assert receipt.get("profile", profile) == profile and receipt.get("release_eligible", eligible) is eligible
+    assert receipt.get("architecture", "amd64") == "amd64"
+    return profile
+
+
+def install(g, receipt, slot, target=None):
+    profile = receipt_profile(receipt, slot)
     staging = target is not None
     task = "stage" if staging else "observe"
     script = STAGE if staging else OBSERVE
+    # Keep the original RC2 observer contract; the independent signed OTA
+    # test may have already specialized it to the exact RC3 B-slot profile.
+    historical_guard = '.profile=="vm-test" and .release_eligible==false'
+    beta_guard = '.profile=="beta-candidate" and .release_eligible==true'
+    if profile == "beta-candidate":
+        assert script.count(historical_guard) + script.count(beta_guard) == 1
+        script = script.replace(historical_guard, beta_guard)
+        script = script.replace(beta_guard, beta_guard + ' and .xiahai_included==false')
+    else:
+        assert script.count(historical_guard) == 1 and beta_guard not in script
     script = script.replace("@CURRENT@", receipt["build_id"]).replace("@VERSION@", receipt["version"])
+    script = script.replace("@SOURCE@", receipt["source_commit"])
     if staging:
         assert slot == "A"
+        from continuity_checks import BASELINES, baselines
+        assert receipt["version"] in {BASELINES[key][0] for key in baselines(target["version"])}
+        receipt_profile(target, "B")
+        assert re.fullmatch("[a-f0-9]{64}", target["iso_sha256"])
         script = script.replace("@NEW_VERSION@", target["version"])
         script = script.replace("@TARGET@", target["build_id"]).replace("@SHA256@", target["iso_sha256"])
         g.write(ROOT + "/pending", b"yes")

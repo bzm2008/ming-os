@@ -26,7 +26,7 @@ def baselines(version):
         return ["beta1", "beta2"]
     if version == "27.0.0-rc.1":
         return ["beta1", "beta2", "beta3"]
-    if version == "27.0.0-rc.2":
+    if version in ("27.0.0-rc.2", "27.0.0-rc.3"):
         return ["beta1", "beta2", "beta3", "rc1"]
     raise ValueError("unsupported destination for previous-image rehearsal")
 

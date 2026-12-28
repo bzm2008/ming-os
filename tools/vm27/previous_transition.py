@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from PIL import Image
 from continuity_checks import (BASELINES, FAULT_FILES, baselines, compare_edits, first_run_proof,
                                incompatible_fixture, session_evidence, stage_events, verify_home)
+from candidate_identity import match
 import previous_guest as guest
 import run
 from update_gui import color
@@ -45,7 +46,7 @@ ENTRY = "Ming OS 高级启动>Ming OS slot "
 
 def target_version():
     version = (Path(__file__).resolve().parents[1] / "iso27/version").read_text().strip()
-    assert version in ("27.0.0-beta.3", "27.0.0-rc.1", "27.0.0-rc.2")
+    assert version in ("27.0.0-beta.3", "27.0.0-rc.1", "27.0.0-rc.2", "27.0.0-rc.3")
     return version
 
 
@@ -59,7 +60,7 @@ def media(folder, pin, version):
     iso = run.verified_iso(folder)
     receipt = json.loads((folder / "build.json").read_text())
     channel = version.split("-")[1].replace(".", "")
-    assert receipt["version"] == version and receipt["architecture"] == "amd64"
+    assert receipt["version"] == version and match(receipt, commit)
     assert iso.name == f"ming-os-{version}-amd64.iso" and receipt["iso_sha256"] == digest
     assert re.fullmatch(f"2700-{channel}-{commit[:12]}-" + r"[0-9]{8}T[0-9]{6}Z", receipt["build_id"])
     identity = {key: receipt[key] for key in ("version", "source_commit", "build_id", "iso_sha256")}
@@ -156,7 +157,8 @@ def appliance(vm, old, *, readonly=True):
 def verify_root(g, receipt, slot):
     build = json.loads(g.read_file(IDENTITY))
     assert all(build[k] == receipt[k] for k in ("version", "source_commit", "build_id"))
-    assert build["release_eligible"] is False and build["profile"] == "vm-test"
+    assert match(build, receipt["source_commit"])
+    assert slot in ("A", "B") and (build["version"] != "27.0.0-rc.3" or slot == "B")
     assert g.read_file("/etc/ming-version").strip().decode() == receipt["version"]
     assert g.read_file("/etc/ming-ota-slot").strip().decode() == slot
 
@@ -270,7 +272,9 @@ def refusal_state(g, parts, kind):
 def refuse_before_write(vm, old, new, kind, before, record):
     """Inject only into a dedicated overlay on a stopped, private QA disk."""
     assert (old["version"], new["version"]) in {
-        ("27.0.0-beta.3","27.0.0-rc.1"), ("27.0.0-beta.3","27.0.0-rc.2"), ("27.0.0-rc.1","27.0.0-rc.2")}
+        ("27.0.0-beta.3","27.0.0-rc.1"), ("27.0.0-beta.3","27.0.0-rc.2"),
+        ("27.0.0-rc.1","27.0.0-rc.2"), ("27.0.0-beta.3","27.0.0-rc.3"),
+        ("27.0.0-rc.1","27.0.0-rc.3")}
     assert kind in FAULT_FILES and vm.disk == vm.work / "disposable.qcow2"
     check_disk(vm)
     phase = "preflight-" + kind
@@ -544,8 +548,14 @@ def rehearse(vm, old, image, new, record):
 
 
 def main():
-    if not __debug__ or sys.platform != "linux" or os.geteuid() != 0 or os.getenv("GITHUB_ACTIONS") != "true":
-        raise SystemExit("requires an isolated GitHub Linux runner with checks enabled")
+    from owner_probe import private_network
+    if not (__debug__ and sys.platform == "linux" and os.geteuid() == 0
+            and os.getenv("GITHUB_ACTIONS") == "true" and private_network()
+            and os.getenv("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+            and os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc3"
+            and Path("/dev/kvm").is_char_device() and os.getenv("LIBGUESTFS_BACKEND") == "direct"):
+        raise SystemExit("requires an isolated RC3 GitHub Linux runner with checks enabled")
+    assert target_version() == "27.0.0-rc.3"
     folder = Path(sys.argv[1])
     assert folder.resolve() == folder == Path("/home/runner/work/_temp")
     out = folder / "previous"

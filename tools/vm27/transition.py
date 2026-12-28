@@ -13,10 +13,12 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import time
 import guestfs
 from PIL import Image
 
+from candidate_identity import match
 from run import verified_iso, normal_power
 from update_gui import color
 
@@ -114,13 +116,33 @@ step=staged
 """
 
 
+def runner_guard():
+    from owner_probe import private_network
+    return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
+            and os.getenv("GITHUB_ACTIONS") == "true" and private_network()
+            and os.getenv("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+            and os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc3"
+            and Path("/dev/kvm").is_char_device() and os.getenv("LIBGUESTFS_BACKEND") == "direct")
+
+
 @contextlib.contextmanager
 def appliance(vm, *, readonly=False):
-    if (os.getenv('GITHUB_ACTIONS') != 'true' or vm.proc.poll() is None
-            or vm.work.parent!=Path('/tmp') or not vm.work.name.startswith('ming-legacy-')
-            or vm.disk.parent!=vm.work or not vm.disk.is_file() or vm.disk.is_symlink()
-            or vm.disk.name not in ('disposable.qcow2','failure.qcow2','login.qcow2')):
+    if (not runner_guard() or vm.proc.poll() != 0
+            or vm.work.parent != Path('/tmp') or not re.fullmatch(r'ming-legacy-[a-z0-9_]{8}',vm.work.name)
+            or vm.work.resolve() != vm.work or vm.work.stat().st_uid != 0
+            or vm.work.stat().st_mode & 0o777 != 0o700
+            or vm.disk.name not in ('disposable.qcow2','failure.qcow2','login.qcow2')
+            or vm.disk.parent != vm.work):
         raise RuntimeError('expected private stopped guest')
+    base = vm.work/'disposable.qcow2'
+    for disk in {base, vm.disk}:
+        assert disk.is_file() and not disk.is_symlink() and disk.stat().st_nlink == 1
+        assert disk.stat().st_uid == os.geteuid() == 0
+        info = json.loads(subprocess.check_output(
+            ['qemu-img','info','-f','qcow2','--output=json',disk],timeout=15))
+        assert info['format']=='qcow2' and info['virtual-size']==48*1024**3
+        assert not info.get('snapshots') and not info['format-specific']['data'].get('data-file')
+        assert info.get('backing-filename') == (None if disk == base else str(base))
     g=guestfs.GuestFS(python_return_dict=True)
     g.set_backend('direct')
     g.set_network(False)
@@ -259,6 +281,14 @@ def protected_return(vm):
     assert (vm.work/'recovered.serial').read_bytes().count(b'MING_RETURN_VERIFIED') == 1
 
 
+def verify_target_root(g, receipt):
+    build = json.loads(g.read_file('/etc/ming-os-build.json'))
+    assert receipt['version'] == '27.0.0-rc.3' and match(build, receipt['source_commit'])
+    assert all(build[key] == receipt[key] for key in ('version','source_commit','build_id','profile','architecture'))
+    assert g.read_file('/etc/ming-version').strip().decode() == receipt['version']
+    assert g.read_file('/etc/ming-ota-slot').strip() == b'B'
+
+
 def inspect(vm, name, layout, receipt):
     with appliance(vm,readonly=True) as (g,parts):
         assert parts==layout
@@ -280,8 +310,12 @@ def inspect(vm, name, layout, receipt):
             assert b'oobe: launched' not in xlog
         assert transaction['checksum']==receipt['iso_sha256']
         assert transaction['previous_slot']=='A' and transaction['target_slot']=='B'
-        assert transaction['build_id']==receipt['build_id']
+        assert transaction['build_id']==receipt['build_id'] and transaction['version']==receipt['version']
         g.umount_all()
+        if name in ('pending','login-rejected','confirmed','persisted'):
+            g.mount_ro(parts['B'],'/')
+            verify_target_root(g, receipt)
+            g.umount_all()
         if name == 'rollback-complete':
             g.mount_ro(parts['A'],'/')
             users = {b'aaccept', b'user'}
@@ -312,6 +346,12 @@ def inspect(vm, name, layout, receipt):
 OBSERVER = r"""#!/bin/bash
 set -u
 [[ $(cat /sys/class/dmi/id/product_name) == MingQAUpgrade && $(cat /etc/ming-ota-slot) == B ]] || exit 10
+[[ $(cat /sys/class/dmi/id/sys_vendor) == QEMU && ! -e /run/live/medium && $(ls /sys/class/net) == lo ]] || exit 10
+[[ $(cat /etc/ming-version) == '@VERSION@' ]] || exit 10
+jq -e --arg sha '@SOURCE@' --arg build '@BUILD@' --arg version '@VERSION@' '
+    .source_commit==$sha and .version==$version and .build_id==$build and .architecture=="amd64" and
+    .profile=="beta-candidate" and .release_eligible==true and .xiahai_included==false
+' /etc/ming-os-build.json >/dev/null || exit 10
 yesno(){ if "$@" >/dev/null 2>&1; then printf 1; else printf 0; fi; }
 observe_readiness() {
 for ((n=0; n<24; n++)); do
@@ -371,12 +411,12 @@ def readiness(vm):
 
 
 def run(vm,media):
+    if not runner_guard():
+        raise RuntimeError('requires isolated RC3 GitHub runner')
     image=verified_iso(media)
     receipt=json.loads((media/'build.json').read_text())
+    assert receipt['version']=='27.0.0-rc.3' and match(receipt, os.environ['CANDIDATE_SHA'])
     shutil.copyfile(media/'build.json',vm.out/'build.json')
-    assert receipt['version']=='27.0.0-rc.2' and receipt['profile']=='vm-test'
-    assert receipt['architecture']=='amd64' and receipt['release_eligible'] is False
-    assert re.fullmatch(r'2700-rc2-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
     shutdown_old(vm)
     password=secrets.token_hex(12)
     print('Preparing disposable slot fixture',flush=True)
@@ -450,7 +490,7 @@ def run(vm,media):
     with appliance(vm) as (g,copy_parts):
         assert parts==copy_parts
         g.mount(copy_parts['B'],'/')
-        assert json.loads(g.read_file('/etc/ming-os-build.json'))['build_id']==receipt['build_id']
+        verify_target_root(g, receipt)
         # Deliberately fail the build identity check in this disposable overlay only.
         g.write('/etc/ming-os-build.json',b'{"build_id":"rehearsal-fault"}\n')
     vm.boot('rejected')
@@ -479,7 +519,10 @@ def run(vm,media):
         g.mount(copy_parts['B'],'/')
         assert not g.exists('/var/lib/ming-qa-check')
         g.write('/var/lib/ming-qa-watch.py',Path(__file__).with_name('continuity_guest.py').read_bytes())
-        g.write('/var/lib/ming-qa-check',OBSERVER.encode())
+        verify_target_root(g, receipt)
+        observer = OBSERVER.replace('@VERSION@',receipt['version']).replace('@SOURCE@',receipt['source_commit'])
+        observer = observer.replace('@BUILD@',receipt['build_id'])
+        g.write('/var/lib/ming-qa-check',observer.encode())
         g.chmod(0o700,'/var/lib/ming-qa-check')
         g.write('/etc/systemd/system/ming-lab-observer.service',OBSERVER_UNIT.encode())
         g.ln_s('../ming-lab-observer.service','/etc/systemd/system/multi-user.target.wants/ming-lab-observer.service')

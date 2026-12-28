@@ -149,7 +149,7 @@ def test_original_media_and_guest_commands(qa):
                ("force-rollback", "observe-boot", "grub-set-default", "ming-ota-ab begin"))
 
 
-@pytest.mark.parametrize("version,channel", [("27.0.0-beta.3", "beta3"), ("27.0.0-rc.1", "rc1"), ("27.0.0-rc.2", "rc2")])
+@pytest.mark.parametrize("version,channel", [("27.0.0-beta.3", "beta3"), ("27.0.0-rc.1", "rc1"), ("27.0.0-rc.2", "rc2"), ("27.0.0-rc.3", "rc3")])
 def test_identity_is_pinned_to_the_actual_channel(qa, tmp_path, monkeypatch, version, channel):
     pytest.importorskip("PIL")
     import previous_transition as transition
@@ -163,11 +163,33 @@ def test_identity_is_pinned_to_the_actual_channel(qa, tmp_path, monkeypatch, ver
     receipt = dict(version=version, architecture="amd64", source_commit=sha, iso_sha256=digest,
                    profile="vm-test", release_eligible=False, iso_size=iso.stat().st_size,
                    build_id=f"2700-{channel}-{sha[:12]}-20261227T060000Z")
+    if channel == "rc3":
+        from candidate_identity import KEY
+        receipt.update(profile="beta-candidate", release_eligible=True, xiahai_included=False)
+        source = folder / "sources"
+        source.mkdir()
+        inventory = json.dumps({"commit": sha}).encode()
+        (source / "manifest.json").write_bytes(inventory)
+        notices = b"synthetic notice archive fixture"
+        (source / "notices.tar.gz").write_bytes(notices)
+        profile = dict(embedded={k: v for k, v in receipt.items() if k not in ("iso_size", "iso_sha256")},
+                       compressed_readback=True, qa_hooks_installed=False, ship_authorized=False,
+                       production_signed=False, ota_public_key_sha256=KEY,
+                       source_inventory_sha256=hashlib.sha256(inventory).hexdigest(),
+                       notice_archive_sha256=hashlib.sha256(notices).hexdigest())
+        (folder / "profile.json").write_text(json.dumps(profile))
+        (folder / "index-check.json").write_text(json.dumps({"security_candidates": 0}))
     (folder / "build.json").write_text(json.dumps(receipt))
     assert transition.media(folder, pin, version)[0] == iso
+    if channel == "rc3":
+        for change in ({"profile": "vm-test", "release_eligible": False},
+                       {"xiahai_included": True}, {"release_eligible": 1}):
+            (folder / "build.json").write_text(json.dumps(dict(receipt, **change)))
+            with pytest.raises((ValueError, AssertionError)):
+                transition.media(folder, pin, version)
     receipt["build_id"] = receipt["build_id"].replace(channel, "beta2")
     (folder / "build.json").write_text(json.dumps(receipt))
-    with pytest.raises(AssertionError):
+    with pytest.raises((AssertionError, ValueError)):
         transition.media(folder, pin, version)
 
 
@@ -228,6 +250,7 @@ def test_beta3_is_an_immutable_source_only_for_rc(qa):
     assert checks.baselines("27.0.0-beta.3") == ["beta1", "beta2"]
     assert checks.baselines("27.0.0-rc.1") == ["beta1", "beta2", "beta3"]
     assert checks.baselines("27.0.0-rc.2") == ["beta1","beta2","beta3","rc1"]
+    assert checks.baselines("27.0.0-rc.3") == ["beta1","beta2","beta3","rc1"]
     assert checks.BASELINES["rc1"][1].endswith("96ae6b7820f3ed0ccf5aca77d4b7d180c7e48235c47f196a246de22cb6fc2376")
     assert checks.BASELINES["beta3"] == (
         "27.0.0-beta.3", "52089195496 986965b22738498f8c5b7f82781796ea990840be "
@@ -275,11 +298,14 @@ def test_failure_report_has_no_raw_guest_data(qa):
     assert checks.stage_events(data) == ["STAGING", "STAGE_FAILURE_LOGIN", "WATCH_END"]
 
 
+@pytest.mark.parametrize("source,target", [
+    ("27.0.0-beta.3","27.0.0-rc.1"), ("27.0.0-beta.3","27.0.0-rc.3"), ("27.0.0-rc.1","27.0.0-rc.3")
+])
 @pytest.mark.parametrize("rc,reason,expected", [
     (2, "state", True), (1, "state", False), (2, "group", False),
     (2, "other", False), (2, "partial", False), (0, "state", False),
 ])
-def test_only_exact_stage_rejection_can_pass(qa, tmp_path, rc, reason, expected):
+def test_only_exact_stage_rejection_can_pass(qa, tmp_path, rc, reason, expected, source, target):
     import previous_guest
 
     _, checks = qa
@@ -288,7 +314,7 @@ def test_only_exact_stage_rejection_can_pass(qa, tmp_path, rc, reason, expected)
     start = "if /usr/local/sbin/ming-ota-ab-stage"
     code = previous_guest.STAGE[previous_guest.STAGE.index(start):]
     code = code.replace(start, "if fake_stage").replace(">/dev/ttyS0", "")
-    code = code.replace("$(cat /etc/ming-version)", "27.0.0-beta.3").replace("@NEW_VERSION@", "27.0.0-rc.1")
+    code = code.replace("$(cat /etc/ming-version)", source).replace("@NEW_VERSION@", target)
     code = code.replace("/home/.ming-ota/ab-transaction.json", "./transaction")
     (tmp_path / "expect-refusal").touch()
     messages = {
@@ -419,3 +445,55 @@ def test_refusal_readback_checks_every_inactive_block_and_boot_record(qa, profil
     disk.sentinel = b"replaced"
     with pytest.raises(AssertionError):
         snapshot(disk)
+
+
+def test_rc3_observer_keeps_historical_profile_and_binds_new_media(qa, monkeypatch):
+    import previous_guest as previous
+
+    sha = "a" * 40
+    def media(version, profile, eligible):
+        channel = version.split("-")[1].replace(".", "")
+        return dict(version=version, source_commit=sha, build_id=f"2700-{channel}-{sha[:12]}-20261228T090102Z",
+                    profile=profile, release_eligible=eligible, architecture="amd64", xiahai_included=False,
+                    iso_sha256="b"*64)
+
+    class Guest:
+        def __init__(self):
+            self.files = {}
+
+        def exists(self, path):
+            return path in self.files
+
+        def write(self, path, data):
+            self.files[path] = data
+
+        def ln_s(self, source, destination):
+            assert not self.exists(destination)
+            self.files[destination] = source
+
+    rc2 = media("27.0.0-rc.2", "vm-test", False)
+    rc3 = media("27.0.0-rc.3", "beta-candidate", True)
+    old = Guest()
+    previous.install(old, rc2, "A")
+    historical = old.files[previous.ROOT + "/observe"].decode()
+    assert '.profile=="vm-test" and .release_eligible==false' in historical
+    assert "2700-rc2-" in historical and sha in historical
+    newer = Guest()
+    previous.install(newer, rc3, "B")
+    current = newer.files[previous.ROOT + "/observe"].decode()
+    assert '.profile=="beta-candidate" and .release_eligible==true and .xiahai_included==false' in current
+    assert '.profile=="vm-test"' not in current and "2700-rc3-" in current and sha in current
+    subprocess.run(["bash", "-n"], input=current, universal_newlines=True, check=True, timeout=5)
+    # The independently authenticated RC2→RC3 suite specializes OBSERVE first.
+    monkeypatch.setattr(previous, "OBSERVE", previous.OBSERVE.replace(
+        '.profile=="vm-test" and .release_eligible==false', '.profile=="beta-candidate" and .release_eligible==true'))
+    already_specialized = Guest()
+    previous.install(already_specialized, rc3, "B")
+    assert already_specialized.files[previous.ROOT + "/observe"].decode() == current
+    for invalid, slot in ((rc3, "A"), (dict(rc3, release_eligible=False), "B"),
+                          (dict(rc3, source_commit="c"*40), "B"),
+                          (dict(rc2, profile="beta-candidate"), "A")):
+        rejected = Guest()
+        with pytest.raises(AssertionError):
+            previous.install(rejected, invalid, slot)
+        assert rejected.files == {}

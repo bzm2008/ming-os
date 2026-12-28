@@ -1,7 +1,7 @@
 name: Ming 27 offline upgrade and same-disk continuity
 on:
   push:
-    branches: [codex/ming-os-27-rc2]
+    branches: [codex/ming-os-27-rc3]
     paths: ['tools/vm27/previous-candidate']
   workflow_dispatch:
     inputs:
@@ -14,7 +14,7 @@ permissions:
   actions: read
 jobs:
   targets:
-    if: github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: github.ref == 'refs/heads/codex/ming-os-27-rc3'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -30,6 +30,7 @@ jobs:
           from pathlib import Path
           from continuity_checks import baselines
           version = Path("tools/iso27/version").read_text().strip()
+          assert version == "27.0.0-rc.3"
           all_sources = baselines(version)
           mode = Path("tools/vm27/previous-candidate").read_text().splitlines()[1:]
           assert mode in ([], ["diagnostic"])
@@ -37,7 +38,7 @@ jobs:
           PY
   previous:
     needs: targets
-    if: github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: github.ref == 'refs/heads/codex/ming-os-27-rc3'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -58,10 +59,10 @@ jobs:
         run: |
           set -euo pipefail
           fetch_iso() {
-            local run sha digest branch
+            local run sha digest branch artifact
             case "$1" in
-              baseline) branch=codex/ming-os-27-dev ;;
-              candidate) branch=codex/ming-os-27-rc2 ;;
+              baseline) branch=codex/ming-os-27-dev; artifact=ming27-test ;;
+              candidate) branch=codex/ming-os-27-rc3; artifact=ming27-beta ;;
               *) exit 2 ;;
             esac
             read -r run sha digest <<< "$2"
@@ -70,9 +71,21 @@ jobs:
               '.head_sha==$sha and .head_branch==$branch and .head_repository.full_name=="bzm2008/ming-os" and .path==".github/workflows/ming-27-iso.yml"'
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
               'any(.jobs[]; .name=="image" and .conclusion=="success")'
-            gh run download "$run" -n "ming27-test-$sha" --dir "$RUNNER_TEMP/$1"
-            jq -e --arg sha "$sha" --arg hash "$digest" \
-              '.source_commit==$sha and .iso_sha256==$hash' "$RUNNER_TEMP/$1/build.json"
+            gh run download "$run" -n "$artifact-$sha" --dir "$RUNNER_TEMP/$1"
+            if [[ "$1" == candidate ]]; then
+              jq -e --arg sha "$sha" --arg hash "$digest" '
+                .source_commit==$sha and .iso_sha256==$hash and .version=="27.0.0-rc.3" and
+                .architecture=="amd64" and .profile=="beta-candidate" and .release_eligible==true and
+                .xiahai_included==false and (.build_id|test("^2700-rc3-"+($sha|.[0:12])+"-[0-9]{8}T[0-9]{6}Z$"))
+              ' "$RUNNER_TEMP/$1/build.json"
+            else
+              local version
+              version=$(PYTHONPATH=tools/vm27 python3 -B -c 'import os, continuity_checks as t; print(t.BASELINES[os.environ["BASELINE"]][0])')
+              jq -e --arg sha "$sha" --arg hash "$digest" --arg version "$version" '
+                .source_commit==$sha and .iso_sha256==$hash and .version==$version and
+                .architecture=="amd64" and .profile=="vm-test" and .release_eligible==false
+              ' "$RUNNER_TEMP/$1/build.json"
+            fi
           }
           baseline_pin=$(PYTHONPATH=tools/vm27 python3 -B -c 'import os, continuity_checks as t; print(t.BASELINES[os.environ["BASELINE"]][1])')
           candidate_pin=${REQUESTED_CANDIDATE:-$(head -n1 tools/vm27/previous-candidate)}
@@ -91,7 +104,8 @@ jobs:
       - name: Verify automatic failure recovery and an authenticated A-B-A-B on one shared home
         run: |
           sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct \
-            BASELINE="$BASELINE" CANDIDATE="$CANDIDATE" /usr/bin/python3 -B tools/vm27/previous_transition.py "$RUNNER_TEMP"
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" BASELINE="$BASELINE" CANDIDATE="$CANDIDATE" \
+            /usr/bin/python3 -B tools/vm27/previous_transition.py "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
