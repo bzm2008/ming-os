@@ -36,7 +36,7 @@ v.requestVideoFrameCallback(tick);
 
 
 def private_desktop():
-    if sys.argv[1:] not in ([], ['--tcg']):
+    if sys.argv[1:] not in ([], ['--tcg'], ['--tcg', '--record']):
         return False
     if not (sys.flags.isolated and sys.platform=='linux' and os.getuid()==os.geteuid()==1000
             and Path.home()==HOME and HOME.resolve()==HOME and HOME.stat().st_uid==1000
@@ -49,9 +49,10 @@ def private_desktop():
             and os.environ.get('XDG_CURRENT_DESKTOP')=='Ming'
             and Path('/etc/ming-ota-slot').read_text().strip()=='A'
             and not {'boot=live','noxsave'}.intersection(Path('/proc/cmdline').read_text().split())
-            and build['release_eligible'] is False and build['profile']=='vm-test'
             and build['architecture']=='amd64'
-            and (sys.argv[1:]!=['--tcg'] or build['version']=='27.0.0-rc.2'))
+            and ((build['version']=='27.0.0-rc.2' and build['release_eligible'] is False and build['profile']=='vm-test'
+                  and '--record' not in sys.argv[1:]) or
+                 (build['version']=='27.0.0-rc.3' and build['release_eligible'] is True and build['profile']=='beta-candidate')))
 
 
 def output(*args,timeout=10):
@@ -165,7 +166,8 @@ def decode_color(clip,portable):
 
 
 def sample(result):
-    tcg = sys.argv[1:] == ['--tcg']
+    tcg = '--tcg' in sys.argv[1:]
+    recording = '--record' in sys.argv[1:]
     result['phase']='cpu'
     result.update(cpu_observations(Path('/proc/cpuinfo').read_text()))
     result['efi']=Path('/sys/firmware/efi').is_dir()
@@ -255,6 +257,16 @@ def sample(result):
             result['elapsed_ms']=int(1000*(time.monotonic()-started))
             if tcg and seen>=60 and child.poll() is None:
                 close_video_window(child,result)
+            if recording:
+                if not (result.get('browser_window_closed') and result.get('browser_exit_code') == 0
+                        and result.get('independent_clip') and result.get('cpu_family') == 21):
+                    raise RuntimeError('recording requires prior completed independent playback')
+                result['phase']='recorder'
+                child_record = subprocess.run(['/usr/bin/python3', '-IB', '/usr/lib/ming-os/compat-recorder-check.py'],
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=530)
+                result['recorder_exit_code'] = child_record.returncode
+                if child_record.returncode != 0:
+                    raise RuntimeError('recorder regression failed')
             result['phase']='done'
             write(result)
             if not tcg:

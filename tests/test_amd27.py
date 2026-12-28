@@ -18,6 +18,7 @@ try:
     import playback_proof
     import isolated_display
     import compat_login_failure
+    import compat_signals
 finally:
     sys.path.pop(0)
 
@@ -69,7 +70,17 @@ class AmdChecks(unittest.TestCase):
         short=matrix('short')['include']
         full=matrix('full')['include']
         self.assertEqual(len(short),2)
-        self.assertEqual(len(full),12)
+        self.assertEqual(len(full),15)
+        family=matrix('family21')['include']
+        baseline=matrix('baseline')['include']
+        self.assertEqual(len(family),5)
+        self.assertEqual(len(baseline),10)
+        self.assertEqual(set(entry['id'] for entry in family+baseline),set(entry['id'] for entry in full))
+        self.assertEqual({(entry['profile'],entry['display']) for entry in family},
+                         {('amd-fx','matrix'),('amd-fx','std'),('amd-fx','virgl'),
+                          ('amd-piledriver','matrix'),('amd-piledriver','virgl')})
+        for entry in full:
+            self.assertEqual(matrix(entry['id'])['include'],[entry])
         self.assertTrue(all(row in full for row in short))
         self.assertEqual({row['profile'] for row in full if row['accelerator']=='tcg'},set(probe.AMD_MODELS))
         self.assertEqual({row['profile'] for row in full if row['accelerator']=='kvm'},set(probe.MODELS))
@@ -77,6 +88,50 @@ class AmdChecks(unittest.TestCase):
                          {(firmware,memory) for firmware in ('bios','uefi') for memory in (2048,4096)})
         with self.assertRaises(ValueError):
             matrix('unexpected')
+
+    def test_exact_rc3_binding_requires_beta_profile(self):
+        build=dict(BUILD,version='27.0.0-rc.3',profile='beta-candidate',release_eligible=True,
+                   xiahai_included=False,build_id='2700-rc3-'+SHA[:12]+'-20261228T120000Z')
+        env=dict(ENV,GITHUB_REF='refs/heads/codex/ming-os-27-rc3')
+        probe.check_rc3(build,env)
+        for key,value in (('profile','vm-test'),('release_eligible',False),('release_eligible',1),
+                          ('xiahai_included',True),('xiahai_included',0),('iso_size',str(SIZE)),
+                          ('source_commit','f'*40),('iso_sha256','f'*64),('version','27.0.0-rc.2')):
+            with self.subTest(key=key,value=value),self.assertRaises(RuntimeError):
+                probe.check_rc3(dict(build,**{key:value}),env)
+        with self.assertRaises(RuntimeError):
+            probe.check_rc3(build,ENV)
+
+    def test_rc3_family21_requires_all_media_checks_and_default_boot(self):
+        build=dict(BUILD,version='27.0.0-rc.3',profile='beta-candidate',release_eligible=True,
+                   xiahai_included=False,build_id='2700-rc3-'+SHA[:12]+'-20261228T120000Z')
+        env={'MING_CPU_BOOT':'normal','MING_CPU_SCHEDULER':'default','MING_CPU_LIVE_DISPLAY':'std',
+             'MING_CPU_GUEST_DISPLAY':'std','MING_CPU_CAPTURE':'1','MING_CPU_VIDEO':'reference'}
+        args=['-machine','q35,accel=kvm','-cpu','host','-smp','4','-vga','std','-display','none','-nic','none']
+        with tempfile.TemporaryDirectory() as tmp,patch.object(probe,'lab_identity',return_value=build), \
+                patch.object(probe,'host_vendor',return_value='GenuineIntel'),patch.dict(os.environ,env):
+            vm=SimpleNamespace(compat_check='amd-fx',memory=4096,firmware='bios',flags=[],
+                               extended=False,metrics=False,out=Path(tmp))
+            for phase in ('live','installed','compat-hardware'):
+                argv=args[:]
+                probe.configure(vm,phase,argv)
+                self.assertEqual(argv[argv.index('-vga')+1],'std')
+                self.assertEqual(argv[argv.index('-cpu')+1],probe.AMD_MODELS['amd-fx'].cpu)
+            for key,value in (('MING_CPU_BOOT','legacy-fpu'),('MING_CPU_SCHEDULER','single'),
+                              ('MING_CPU_CAPTURE','0'),('MING_CPU_VIDEO','normal')):
+                with self.subTest(key=key),patch.dict(os.environ,{key:value}),self.assertRaises(RuntimeError):
+                    probe.configure(vm,'live',args[:])
+
+    def test_sigill_observation_is_concrete(self):
+        for entry in ({'MESSAGE':'traps: ffmpeg invalid opcode ip:123'},
+                      {'MESSAGE':'Process 123 terminated by SIGILL'},
+                      {'MESSAGE':'child exited status=4/ILL'},
+                      {'COREDUMP_SIGNAL':'4'}, {'EXIT_STATUS':'4','EXIT_CODE':'dumped'},
+                      {'MESSAGE':list(b'Illegal instruction')}):
+            self.assertTrue(compat_signals.signal_count(entry))
+        for entry in ({'MESSAGE':'Capture completed'}, {'COREDUMP_SIGNAL':'11'},
+                      {'EXIT_STATUS':'4','EXIT_CODE':'exited'}, {'MESSAGE':'instruction dispatch'}):
+            self.assertFalse(compat_signals.signal_count(entry))
 
     def test_actual_profile_command_and_restricted_network(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(probe,'lab_identity',return_value=BUILD), \

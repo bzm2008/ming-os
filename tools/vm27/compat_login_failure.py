@@ -1,4 +1,4 @@
-"""Classify a failed pre-login boot of a disposable RC2 guest. No raw log export."""
+"""Classify a failed pre-login boot of a disposable RC3 guest. No raw log export."""
 import json
 import os
 from pathlib import Path
@@ -9,7 +9,6 @@ import tempfile
 from PIL import Image
 from update_fixture import appliance, identity, require
 
-SHA='596f7840321e04a463871c62c1b099bab5bf4feff35291be9152a9e26f1cebe2'
 MARKERS={
     'login_service':r'lightdm|light display manager',
     'login_started':r'started .*light display manager|starting greeter session',
@@ -44,18 +43,21 @@ def before_first_input(vm):
     require(os.environ.get('MING_PRELOGIN_EVIDENCE')=='1' and
             vm.compat_check in ('amd-fx','amd-piledriver') and
             os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and
-            os.environ.get('GITHUB_REF')=='refs/heads/codex/ming-os-27-rc2' and
+            os.environ.get('GITHUB_REF')=='refs/heads/codex/ming-os-27-rc3' and
             vm.proc.poll() is None and vm.work.parent==Path('/tmp') and
             vm.disk==vm.work/'disposable.qcow2','wrong pre-login scope')
     build=identity(vm)
     context=json.loads((vm.out/'installed-media.json').read_bytes())
     elapsed=json.loads((vm.out/'compat-wait.json').read_bytes())
-    require(build['iso_sha256']==SHA and build['profile']=='vm-test' and not build['release_eligible']
+    digest=os.environ.get('CANDIDATE_DIGEST','')
+    require(re.fullmatch('[0-9a-f]{64}',digest) and build['iso_sha256']==digest
+            and build['profile']=='beta-candidate' and build['release_eligible'] is True
+            and build['version']=='27.0.0-rc.3' and str(build['iso_size'])==os.environ.get('CANDIDATE_BYTES')
             and context['phase']=='installed' and context['network']=='none'
             and context['drives']==[dict(name='disposable.qcow2',type='qcow2',readonly=False)]
             and elapsed['last_wait']=='greeter' and not (vm.out/'input-proof.json').exists()
             and (vm.out/'finished.png').is_file(), 'wrong pre-login media')
-    evidence=dict(profile=vm.compat_check,media=SHA,installation_completed=True,observed_login=False,
+    evidence=dict(profile=vm.compat_check,media=digest,installation_completed=True,observed_login=False,
                   acceptance=False,prelogin_timeout=elapsed['timeout_seconds'],diagnostic='prelogin-readonly',
                   credentials_entered_since_disk_boot=False,public_service=False)
     file=vm.out/'compat-login-failure.json'

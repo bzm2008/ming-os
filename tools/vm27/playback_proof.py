@@ -56,20 +56,25 @@ def sequence(images):
 def screens(ROOT):
     images=[]
     stamps={}
+    size=None
     for name in SCENES:
         path=Path(ROOT)/(name+'.png')
         stamps[path.name]=hashlib.sha256(path.read_bytes()).hexdigest()
         with Image.open(path) as im:
-            require(im.size==(1280,800) and im.format=='PNG')
-            images.append(im.convert('RGB').crop((308,267,972,613)))
+            require(im.size in ((1280,800),(1024,768)) and im.format=='PNG'
+                    and (size is None or im.size==size))
+            size=im.size
+            # Same interior playback area in both actual browser geometries.
+            box=(308,267,972,613) if size==(1280,800) else (244,236,780,586)
+            images.append(im.convert('RGB').crop(box))
     return dict(sequence(images),sha256=stamps)
 
 
-def file_sample(path):
-    require(path.is_file() and not path.is_symlink() and 32<path.stat().st_size<8*1024**2)
+def file_sample(path, positions=('0.32','1.52','2.68'), limit=8*1024**2):
+    require(path.is_file() and not path.is_symlink() and 32<path.stat().st_size<limit)
     # Use the host's portable decoder, short fixed media input and no network.
     frames=[]
-    for sec in ('0.32','1.52','2.68'):
+    for sec in positions:
         data=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-cpuflags','0','-threads','1',
             '-protocol_whitelist','file,pipe','-f','mov','-ss',sec,'-i',str(path),'-an','-frames:v','1',
             '-vf','scale=160:90','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],
@@ -114,3 +119,90 @@ def observe(vm,g,row):
                           and row.get('reference_color_portable') and row.get('frames_lower_bound',0)>=60)
     (vm.out/'compat-color.json').write_text(json.dumps(result,indent=2))
     return result['passed']
+
+
+RECORDER_ROOT='/home/mingtester/.cache/compat-recorder'
+PRODUCT='/usr/local/lib/ming-os/ming-recorder'
+MODULES=('main.py','lib/capture.py','lib/encoder.py','lib/timeline.py')
+
+
+def media_info(path):
+    raw=subprocess.check_output(['ffprobe','-v','error','-protocol_whitelist','file',
+        '-f','mov','-show_entries','stream=codec_type,codec_name,width,height,nb_frames,duration',
+        '-of','json',str(path)],timeout=20,stderr=subprocess.DEVNULL)
+    streams=json.loads(raw)['streams']
+    videos=[stream for stream in streams if stream['codec_type']=='video']
+    audio=[stream for stream in streams if stream['codec_type']=='audio']
+    require(len(videos)==1 and len(audio)+1==len(streams) and len(audio)<=1)
+    stream=videos[0]
+    require(stream['codec_name']=='h264')
+    seconds=float(stream['duration'])
+    count=int(stream['nb_frames'])
+    width,height=int(stream['width']),int(stream['height'])
+    require(2.5<=seconds<=60 and 8<=count<=1800 and 320<=width<=1280 and 240<=height<=800)
+    return dict(codec=stream['codec_name'], width=width, height=height,
+                seconds=seconds, frames=count, audio_tracks=len(audio))
+
+
+def recorder_file(vm,g,guest_path,filename,expected):
+    require(g.is_file(guest_path) and not g.is_symlink(guest_path)
+            and 32<g.filesize(guest_path)<32*1024**2
+            and g.checksum('sha256',guest_path)==expected)
+    clip=vm.work/filename
+    require(not clip.exists())
+    g.download(guest_path,str(clip))
+    info=media_info(clip)
+    samples=tuple(f'{info["seconds"]*fraction:.3f}' for fraction in (.18,.46,.74))
+    proof=file_sample(clip,positions=samples,limit=32*1024**2)
+    require(proof['sha256']==expected)
+    return dict(proof, stream=info, positions_seconds=samples)
+
+
+def observe_recording(vm,g,row):
+    """Verify the actual independent outputs of installed app recording and export."""
+    evidence=dict(passed=False)
+    output=vm.out/'compat-recorder.json'
+    try:
+        path=RECORDER_ROOT+'/report.json'
+        require(g.is_file(path) and not g.is_symlink(path) and 32<g.filesize(path)<4096)
+        report=json.loads(g.read_file(path))
+        evidence['guest']=report
+        build=json.loads((vm.out/'build.json').read_bytes())
+        require(report.get('passed') is True and report.get('synthetic') is True
+                and report.get('real_guest_screen') is True and report.get('build_id')==build['build_id']
+                and report.get('source')=='actual guest X11 ximagesrc' and report.get('quality')=='light'
+                and report.get('audio')=='none' and report.get('one_shot') is True
+                and report.get('step')=='complete' and report.get('original_preserved') is True
+                and report.get('ui_export_confirmed') is True
+                and report.get('selector_misses')==1 and report.get('encoder_selection') in ('native','portable')
+                and report.get('canvas_changes',0)>=12 and row.get('recorder_exit_code')==0)
+        require(set(report['installed_modules'])==set(MODULES))
+        for name,digest in report['installed_modules'].items():
+            module=PRODUCT+'/'+name
+            require(g.is_file(module) and not g.is_symlink(module) and g.checksum('sha256',module)==digest)
+        sources=report['timeline_ranges']
+        require(len(sources)==2 and all(len(pair)==2 and all(type(value) is int for value in pair) for pair in sources)
+                and sources[0][0]>=0 and sources[0][1]<sources[1][0]
+                and all(end-start==45 for start,end in sources) and report['timeline_frames']==90)
+        evidence['recording']=recorder_file(vm,g,RECORDER_ROOT+'/recording.mp4','actual-recording.mp4',report['recording_sha256'])
+        evidence['export']=recorder_file(vm,g,RECORDER_ROOT+'/export.mp4','actual-export.mp4',report['export_sha256'])
+        recording,export=evidence['recording'],evidence['export']
+        require(recording['stream']['seconds']>=6 and recording['stream']['audio_tracks']==0
+                and export['stream']['frames']==90 and export['stream']['width']==1280 and export['stream']['height']==720
+                and recording['passed'] and export['passed'] and recording['sha256']!=export['sha256'])
+        # Read back an independently observed scanout image of the generated canvas.
+        path=vm.out/'compat-recorder-screen.png'
+        with Image.open(path) as image:
+            require(list(image.size)==report['display'] and image.format=='PNG')
+            screen=image.convert('RGB')
+        evidence['screen']=dict(signature(screen),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        export_screen=vm.out/'compat-recorder-export.png'
+        with Image.open(export_screen) as image:
+            require(list(image.size)==report['display'] and image.format=='PNG')
+        evidence['export_screen_sha256']=hashlib.sha256(export_screen.read_bytes()).hexdigest()
+        require(evidence['screen']['colorful'] and evidence['export_screen_sha256']!=evidence['screen']['sha256'])
+        evidence['passed']=True
+    except (OSError,KeyError,TypeError,ValueError,RuntimeError,subprocess.SubprocessError) as error:
+        evidence['error_type']=type(error).__name__
+    output.write_text(json.dumps(evidence,indent=2))
+    return evidence['passed']

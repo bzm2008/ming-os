@@ -59,6 +59,10 @@ AMD_MODELS = {
 QABIN='/usr/lib/ming-os/compat-check.py'
 RESULT='/home/mingtester/.cache/compat-seen.json'
 READY='/home/mingtester/.cache/compat-video-ready'
+RECORD_READY='/home/mingtester/.cache/compat-recorder-ready'
+EXPORT_READY='/home/mingtester/.cache/compat-recorder-exported'
+RECORD_SCRIPT='/usr/lib/ming-os/compat-recorder-check.py'
+FAMILY21=('amd-fx','amd-piledriver')
 UNIT='/etc/systemd/system/ming-cpu-observe'
 
 
@@ -84,9 +88,30 @@ def check_rc2(build, env):
                              build.get('build_id', '')), 'wrong RC2 image receipt')
 
 
+def check_rc3(build, env):
+    """Only the pinned internal beta candidate in the dedicated CI branch."""
+    sha = env.get('CANDIDATE_SHA', '')
+    digest = env.get('CANDIDATE_DIGEST', '')
+    size = env.get('CANDIDATE_BYTES', '')
+    require(env.get('CI') == env.get('GITHUB_ACTIONS') == 'true'
+            and env.get('GITHUB_REPOSITORY') == 'bzm2008/ming-os'
+            and env.get('GITHUB_REF') == 'refs/heads/codex/ming-os-27-rc3'
+            and re.fullmatch(r'[a-f0-9]{40}', sha) and re.fullmatch(r'[a-f0-9]{64}', digest)
+            and re.fullmatch(r'[1-9][0-9]{8,9}', size), 'invalid RC3 candidate binding')
+    require(build.get('version') == '27.0.0-rc.3' and build.get('architecture') == 'amd64'
+            and build.get('profile') == 'beta-candidate' and build.get('release_eligible') is True
+            and build.get('xiahai_included') is False and build.get('source_commit') == sha
+            and build.get('iso_sha256') == digest and type(build.get('iso_size')) is int
+            and build['iso_size'] == int(size)
+            and re.fullmatch(r'2700-rc3-'+sha[:12]+r'-[0-9]{8}T[0-9]{6}Z', build.get('build_id', '')),
+            'wrong RC3 image receipt')
+
+
 def lab_identity(vm):
     build = identity(vm)
-    if vm.compat_check in AMD_MODELS or build['version'] == '27.0.0-rc.2':
+    if build['version'] == '27.0.0-rc.3':
+        check_rc3(build, os.environ)
+    elif vm.compat_check in AMD_MODELS or build['version'] == '27.0.0-rc.2':
         check_rc2(build, os.environ)
     return build
 
@@ -129,9 +154,17 @@ def configure(vm,name,args):
     guest_display=os.environ.get('MING_CPU_LIVE_DISPLAY','std')
     require(guest_display in ('std','virtio-vga-gl'), 'unexpected guest display request')
     follow=os.environ.get('MING_CPU_GUEST_DISPLAY','matrix')
-    require(follow in ('matrix','virgl') and (follow=='matrix' or
-            (guest_display=='virtio-vga-gl' and os.environ.get('MING_CPU_BOOT','normal')=='normal')),
-            'unsupported full-boot GL experiment')
+    require(follow in ('matrix','std','virgl') and (follow=='matrix' or vm.compat_check in FAMILY21)
+            and (follow!='virgl' or guest_display=='virtio-vga-gl')
+            and (follow!='std' or guest_display=='std')
+            and (follow=='matrix' or os.environ.get('MING_CPU_BOOT','normal')=='normal'),
+            'unsupported full-boot display experiment')
+    if build['version'] == '27.0.0-rc.3':
+        require(scheduler=='default' and os.environ.get('MING_CPU_BOOT','normal')=='normal'
+                and (guest_display=='std' or follow=='virgl')
+                and (os.environ.get('MING_CPU_CAPTURE')=='1') == (vm.compat_check in FAMILY21)
+                and (os.environ.get('MING_CPU_VIDEO')=='reference') == (vm.compat_check in FAMILY21),
+                'RC3 requires the default boot and full Family 15h media checks')
     vm.virgl_phase=None
     if guest_display!='std':
         require(vm.compat_check in ('amd-fx','amd-piledriver') and accelerator=='tcg'
@@ -146,9 +179,9 @@ def configure(vm,name,args):
     if name=='compat-hardware':
         args[args.index('-nic')+1]='user,restrict=yes,model=virtio-net-pci,ipv6=off'
         if not vm.virgl_phase:
-            args[args.index('-vga')+1]=vga
+            args[args.index('-vga')+1]='std' if follow=='std' else vga
         args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQACpu'])
-    if build['version'] == '27.0.0-rc.2':
+    if build['version'] in ('27.0.0-rc.2','27.0.0-rc.3'):
         report = dict(source_commit=build['source_commit'], build_id=build['build_id'],
                       iso_sha256=build['iso_sha256'], cpu_profile=cpu,
                       accelerator_requested=accelerator, runner_cpu_vendor=host_vendor(),
@@ -160,7 +193,8 @@ def configure(vm,name,args):
 
 
 def stage(vm):
-    lab_identity(vm)
+    build=lab_identity(vm)
+    recording=os.environ.get('MING_CPU_CAPTURE')=='1'
     with appliance(vm,False) as (g,_):
         def deploy(name,content):
             require(not g.exists(name) and not g.is_symlink(name),'lab fixture collision')
@@ -185,11 +219,19 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu 
         require(not g.exists(RESULT) and not g.exists(READY),'previous probe')
         deploy(QABIN,Path(__file__).with_name('compat_guest.py').read_text())
         if os.environ.get('MING_CPU_VIDEO')=='reference':
-            require(os.environ.get('MING_CPU_GUEST_DISPLAY')=='virgl' and vm.compat_check in
-                    ('amd-fx','amd-piledriver'),'wrong playback comparison')
+            require(vm.compat_check in FAMILY21 and (build['version']=='27.0.0-rc.3' or
+                    os.environ.get('MING_CPU_GUEST_DISPLAY')=='virgl'),'wrong playback comparison')
             from playback_proof import make_reference
             make_reference(vm,g)
         tcg_arg = ' --tcg' if vm.compat_check in AMD_MODELS else ''
+        if recording:
+            require(build['version']=='27.0.0-rc.3' and vm.compat_check in FAMILY21
+                    and not g.exists(RECORD_READY) and not g.is_symlink(RECORD_READY)
+                    and not g.exists(EXPORT_READY) and not g.is_symlink(EXPORT_READY), 'wrong recorder fixture scope')
+            deploy(RECORD_SCRIPT,Path(__file__).with_name('compat_recorder_guest.py').read_text())
+            tcg_arg += ' --record'
+            signal(UNIT+'-recording', RECORD_READY, 'MING_CPU_RECORDER_READY')
+            signal(UNIT+'-export', EXPORT_READY, 'MING_CPU_EXPORT_READY')
         deploy('/etc/xdg/autostart/ming-compat-check.desktop',f'''[Desktop Entry]
 Type=Application
 OnlyShowIn=Ming;
@@ -221,6 +263,9 @@ def exercise(vm,secret):
         require(vm.compat_check in ('amd-fx','amd-piledriver') and
                 vm.virgl_phase=='installed','wrong installed GPU profile')
         amd=replace(amd,adapter='virtio-vga-gl')
+    elif os.environ.get('MING_CPU_GUEST_DISPLAY')=='std':
+        require(vm.compat_check in FAMILY21,'unexpected standard VGA override')
+        amd=replace(amd,adapter='std')
     if amd:
         cpu,display=amd.cpu,amd.adapter
         expected_kvm=False
@@ -238,6 +283,7 @@ def exercise(vm,secret):
     kvm_enabled=vm.call('query-kvm')['enabled']
     require(kvm_enabled is expected_kvm,'wrong hardware guest accelerator')
     color_probe=os.environ.get('MING_CPU_VIDEO')=='reference'
+    recording=os.environ.get('MING_CPU_CAPTURE')=='1'
     deadline=time.monotonic()+(570 if color_probe else (420 if amd else 150))
     ready=b'MING_CPU_VIDEO_READY'
     done=b'MING_CPU_OBSERVED'
@@ -248,7 +294,18 @@ def exercise(vm,secret):
             for label in ('compat-motion-a','compat-motion-b'):
                 time.sleep(.74)
                 vm.capture(label)
-        marker=observe_marker(vm,(done,),deadline)
+        if recording:
+            recorder_ready=b'MING_CPU_RECORDER_READY'
+            marker=observe_marker(vm,(recorder_ready,done),time.monotonic()+180)
+            if marker==recorder_ready:
+                vm.capture('compat-recorder-screen')
+                export_ready=b'MING_CPU_EXPORT_READY'
+                marker=observe_marker(vm,(export_ready,done),time.monotonic()+540)
+                if marker==export_ready:
+                    vm.capture('compat-recorder-export')
+                    marker=observe_marker(vm,(done,),time.monotonic()+35)
+        else:
+            marker=observe_marker(vm,(done,),deadline)
     else:
         time.sleep(10)
     vm.capture('compat-after-video')
@@ -267,13 +324,19 @@ def exercise(vm,secret):
         if color_probe:
             from playback_proof import observe
             picture_ok=observe(vm,g,row)
-    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virtio_gpu_bound virgl_renderer native_1280x800 independent_clip control_color_portable control_color_native reference_color_portable reference_color_native'.split())
+        if recording:
+            from playback_proof import observe_recording
+            recording_ok=observe_recording(vm,g,row)
+        if build['version']=='27.0.0-rc.3':
+            from compat_signals import observe_signals
+            signals_ok=observe_signals(vm,g)
+    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virtio_gpu_bound virgl_renderer native_1280x800 independent_clip control_color_portable control_color_native reference_color_portable reference_color_native recorder_exit_code'.split())
             and all(type(v) in (bool,int) for k,v in row.items() if k!='phase')
-            and row.get('phase') in 'session cpu network graphics synthetic_media firefox done'.split(),'unexpected probe data')
+            and row.get('phase') in 'session cpu network graphics synthetic_media firefox recorder done'.split(),'unexpected probe data')
     row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
     row.update(cpu_profile=cpu,adapter=display,display=list(size),private_network=True,first_boot_std=not persistent_gl,
                first_boot_adapter='virtio-vga-gl' if persistent_gl else 'std')
-    if amd or build['version'] == '27.0.0-rc.2':
+    if amd or build['version'] in ('27.0.0-rc.2','27.0.0-rc.3'):
         row.update(profile=vm.compat_check, firmware=vm.firmware, memory_mib=vm.memory,
                    source_commit=build['source_commit'], build_id=build['build_id'],
                    iso_sha256=build['iso_sha256'], qemu_version=subprocess.check_output(
@@ -314,6 +377,15 @@ def exercise(vm,secret):
     if color_probe:
         require(picture_ok and row['independent_clip'] and row['reference_color_portable'],
                 'no independently verified moving color video on the real guest display')
+    if recording:
+        require(recording_ok and row.get('recorder_exit_code')==0, 'actual recorder or export color/motion failed')
+    if build['version']=='27.0.0-rc.3':
+        require(signals_ok and row.get('live_boot')==row.get('installed_boot')=='default'
+                and not row.get('compat'), 'illegal instruction or nondefault boot observed')
+        if vm.compat_check in FAMILY21:
+            startup=json.loads((vm.out/'compat-live-startup.json').read_bytes())
+            require(startup.get('explicit_failure') is False and startup.get('retried') is False,
+                    'default installer did not start without retry')
     (vm.out/'passed.txt').write_text('Isolated two-core CPU and graphics profile passed.\n')
 
 
