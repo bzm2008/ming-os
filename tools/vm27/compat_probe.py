@@ -229,7 +229,8 @@ def exercise(vm,secret):
                        ['qemu-system-x86_64','--version'],universal_newlines=True,timeout=10).splitlines()[0],
                    executor='kvm-cpuid-mask' if kvm_enabled else 'tcg-isa-emulation',
                    runner_cpu_vendor=host_vendor(), physical_hardware_tested=False,
-                   amd_graphics_hardware_tested=False, tcg_xsaveopt_added=bool(amd and 'xsaveopt=on' in cpu),
+                   live_boot='compatibility-graphics' if os.environ.get('MING_CPU_BOOT')=='graphics' else 'default',
+                   installed_boot='default',amd_graphics_hardware_tested=False, tcg_xsaveopt_added=bool(amd and 'xsaveopt=on' in cpu),
                    desktop_apps_observed=[
                        'files','store','recorder','papyrus','settings','search','mingtea'],
                    desktop_input_action='pinyin committed and opened Network Settings')

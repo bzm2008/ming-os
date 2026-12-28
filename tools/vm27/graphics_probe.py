@@ -20,16 +20,11 @@ def english(path):
         stderr=subprocess.DEVNULL,timeout=8,universal_newlines=True)).lower()
 
 
-def probe(vm,iso):
-    identity(vm)
-    vm.boot('graphics',iso)
-    receipt=json.loads((vm.out/'graphics-media.json').read_text())
-    require(receipt['network']=='none' and vm.memory==2048
-            and len(receipt['drives'])==2,'expected offline live CD')
+def select_graphics(vm, timeout=26):
     start=time.monotonic()
     # The bootloader menu is textual. Restrict input to the time when the
     # matching menu is visible, before the kernel or the installer has started.
-    while time.monotonic()-start<26:
+    while time.monotonic()-start<timeout:
         frame=vm.capture('graphics-menu')
         text=english(frame)
         if 'compatib' in text and ('install' in text or 'graphics' in text):
@@ -41,6 +36,15 @@ def probe(vm,iso):
     time.sleep(.3)
     vm.capture('graphics-selected')
     vm.key('ret')
+
+
+def probe(vm,iso):
+    identity(vm)
+    vm.boot('graphics',iso)
+    receipt=json.loads((vm.out/'graphics-media.json').read_text())
+    require(receipt['network']=='none' and vm.memory==2048
+            and len(receipt['drives'])==2,'expected offline live CD')
+    select_graphics(vm)
     result=vm.wait('graphics-desktop','选择安装方式|选择安装位置|继续试用|当前不会写入磁盘',150,2)
     time.sleep(1.8)
     frame=vm.capture('graphics-installer')

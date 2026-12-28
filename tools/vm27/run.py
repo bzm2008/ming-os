@@ -651,7 +651,20 @@ def cold_boot(vm,secret,cycles):
 
 def exercise(vm,iso,cycles):
     vm.boot('live',iso)
-    vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
+    recovery = os.environ.get('MING_CPU_BOOT') == 'graphics'
+    if recovery:
+        from graphics_probe import select_graphics, english
+        from update_fixture import require, identity
+        require(getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver')
+                and identity(vm)['version']=='27.0.0-rc.2' and vm.call('query-kvm')['enabled'] is False,
+                'unexpected recovery validation')
+        select_graphics(vm,65)
+    live_text=vm.wait('live','选择安装方式|继续试用|选择安装位置|未分配空间',120)
+    if recovery:
+        require('cairo' in live_text.casefold() or 'cairo' in english(vm.out/'live.png'),
+                'missing explicit live graphics mode confirmation')
+        (vm.out/'compat-graphics-boot.json').write_text(json.dumps(
+            dict(live='grub-compatibility',software_renderer='cairo',installed='default')))
     if vm.size != (1280,800):
         raise RuntimeError('unexpected Live display size')
     # The immutable previous media uses a different installer layout.
