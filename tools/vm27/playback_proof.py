@@ -70,18 +70,30 @@ def screens(ROOT):
     return dict(sequence(images),sha256=stamps)
 
 
-def file_sample(path, positions=('0.32','1.52','2.68'), limit=8*1024**2):
+def file_sample(path, positions=('0.32','1.52','2.68'), limit=8*1024**2, sample_prefix=None):
     require(path.is_file() and not path.is_symlink() and 32<path.stat().st_size<limit)
     # Use the host's portable decoder, short fixed media input and no network.
     frames=[]
-    for sec in positions:
+    sample_digests={}
+    for index, sec in enumerate(positions):
         data=subprocess.check_output(['ffmpeg','-nostdin','-v','error','-cpuflags','0','-threads','1',
             '-protocol_whitelist','file,pipe','-f','mov','-ss',sec,'-i',str(path),'-an','-frames:v','1',
             '-vf','scale=160:90','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],
             timeout=20,stderr=subprocess.DEVNULL)
         require(len(data)==160*90*3)
-        frames.append(Image.frombytes('RGB',(160,90),data))
-    return dict(sequence(frames),bytes=path.stat().st_size,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+        frame=Image.frombytes('RGB',(160,90),data)
+        frames.append(frame)
+        if sample_prefix is not None:
+            sample=sample_prefix.with_name(sample_prefix.name+f'-{index}.png')
+            # These are the exact portable-decoded samples used for metrics.
+            # Only generated test clips reach this QA evidence path.
+            with sample.open('xb') as output:
+                frame.save(output,format='PNG')
+            sample_digests[sample.name]=hashlib.sha256(sample.read_bytes()).hexdigest()
+    result=dict(sequence(frames),bytes=path.stat().st_size,sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+    if sample_prefix is not None:
+        result['sample_sha256']=sample_digests
+    return result
 
 
 def make_reference(vm,g):
@@ -93,7 +105,7 @@ def make_reference(vm,g):
     subprocess.run(['ffmpeg','-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=1280x720:rate=25',
         '-frames:v','100','-an','-c:v','libx264','-x264-params','asm=0','-preset','ultrafast','-threads','2',
         '-pix_fmt','yuv420p','-movflags','faststart',str(clip)],check=True,timeout=45)
-    observation=file_sample(clip)
+    observation=file_sample(clip,sample_prefix=vm.out/'compat-reference-sample')
     require(observation['passed'])
     g.upload(str(clip),SOURCE)
     g.chmod(0o444,SOURCE)
@@ -144,7 +156,7 @@ def media_info(path):
                 seconds=seconds, frames=count, audio_tracks=len(audio))
 
 
-def recorder_file(vm,g,guest_path,filename,expected):
+def recorder_file(vm,g,guest_path,filename,expected,sample_name):
     require(g.is_file(guest_path) and not g.is_symlink(guest_path)
             and 32<g.filesize(guest_path)<32*1024**2
             and g.checksum('sha256',guest_path)==expected)
@@ -153,7 +165,8 @@ def recorder_file(vm,g,guest_path,filename,expected):
     g.download(guest_path,str(clip))
     info=media_info(clip)
     samples=tuple(f'{info["seconds"]*fraction:.3f}' for fraction in (.18,.46,.74))
-    proof=file_sample(clip,positions=samples,limit=32*1024**2)
+    proof=file_sample(clip,positions=samples,limit=32*1024**2,
+                      sample_prefix=vm.out/f'compat-{sample_name}-sample')
     require(proof['sha256']==expected)
     return dict(proof, stream=info, positions_seconds=samples)
 
@@ -184,8 +197,8 @@ def observe_recording(vm,g,row):
         require(len(sources)==2 and all(len(pair)==2 and all(type(value) is int for value in pair) for pair in sources)
                 and sources[0][0]>=0 and sources[0][1]<sources[1][0]
                 and all(end-start==45 for start,end in sources) and report['timeline_frames']==90)
-        evidence['recording']=recorder_file(vm,g,RECORDER_ROOT+'/recording.mp4','actual-recording.mp4',report['recording_sha256'])
-        evidence['export']=recorder_file(vm,g,RECORDER_ROOT+'/export.mp4','actual-export.mp4',report['export_sha256'])
+        evidence['recording']=recorder_file(vm,g,RECORDER_ROOT+'/recording.mp4','actual-recording.mp4',report['recording_sha256'],'recording')
+        evidence['export']=recorder_file(vm,g,RECORDER_ROOT+'/export.mp4','actual-export.mp4',report['export_sha256'],'export')
         recording,export=evidence['recording'],evidence['export']
         require(recording['stream']['seconds']>=6 and recording['stream']['audio_tracks']==0
                 and export['stream']['frames']==90 and export['stream']['width']==1280 and export['stream']['height']==720

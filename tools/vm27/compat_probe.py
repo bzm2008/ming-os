@@ -255,6 +255,24 @@ def observe_marker(vm, markers, deadline):
     return None
 
 
+def save_shutdown(vm, phase, method, events, elapsed):
+    """Preserve each installed boot's own shutdown receipt before the next boot."""
+    require(phase in ('installed','compat-hardware') and vm.proc.returncode==0
+            and any(event.get('event')=='SHUTDOWN' and
+                    event.get('data')==dict(guest=True,reason='guest-shutdown') for event in events),
+            'missing clean guest shutdown for '+phase)
+    output=vm.out/f'compat-{phase}-shutdown.json'
+    with output.open('x') as stream:
+        json.dump(dict(phase=phase,method=method,returncode=0,seconds=elapsed,events=events),stream,indent=2)
+
+
+def preserve_gui_shutdown(vm,phase):
+    events=json.loads((vm.out/'shutdown-events.json').read_bytes())
+    timing=json.loads((vm.out/'shutdown-timing.json').read_bytes())
+    require(timing['action']=='shutdown','wrong GUI power receipt')
+    save_shutdown(vm,phase,'gui-power-menu',events,timing['seconds'])
+
+
 def exercise(vm,secret):
     build=lab_identity(vm)
     amd=AMD_MODELS.get(vm.compat_check)
@@ -277,6 +295,7 @@ def exercise(vm,secret):
     from input_gui import pinyin
     pinyin(vm)
     normal_power(vm,'shutdown')
+    preserve_gui_shutdown(vm,'installed')
     stage(vm)
     vm.boot('compat-hardware')
     signin(vm,secret,False)
@@ -312,11 +331,21 @@ def exercise(vm,secret):
     size=vm.size
     if size==(1280,800):
         normal_power(vm,'shutdown')
+        preserve_gui_shutdown(vm,'compat-hardware')
     else:
         # A new video adapter can negotiate a different display. Never send
         # absolute clicks to an unrecognized geometry.
+        start=time.monotonic()
         vm.call('system_powerdown')
         require(vm.proc.wait(timeout=120)==0,'ACPI shutdown failed')
+        events=list(vm.terminal_events)
+        for line in vm.stream:
+            event=json.loads(line)
+            if event.get('event') in ('SHUTDOWN','RESET'):
+                events.append(event)
+        from run import finish_power_monitor
+        finish_power_monitor(vm,'shutdown',events)
+        save_shutdown(vm,'compat-hardware','acpi-system-powerdown',events,round(time.monotonic()-start,2))
     require(marker==done,'no probe response')
     with appliance(vm,True) as (g,_):
         require(g.is_file(RESULT) and not g.is_symlink(RESULT) and g.filesize(RESULT)<2048,'unexpected record')

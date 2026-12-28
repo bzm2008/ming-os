@@ -158,6 +158,18 @@ class VM:
         self.stream = self.sock.makefile('rwb')
         assert 'QMP' in json.loads(self.stream.readline())
         self.call('qmp_capabilities')
+        if getattr(self, 'compat_check', None):
+            path = self.out/f'compat-{name}-machine.json'
+            machine = json.loads(path.read_bytes())
+            query = self.call('query-kvm')
+            actual = {key:query[key] for key in ('enabled', 'present')}
+            machine['query_kvm'] = actual
+            path.write_text(json.dumps(machine, indent=2))
+            if (machine['accelerator_requested'] not in ('tcg', 'kvm') or
+                    any(type(v) is not bool for v in actual.values()) or
+                    actual['enabled'] != (machine['accelerator_requested'] == 'kvm') or
+                    (actual['enabled'] and not actual['present'])):
+                raise RuntimeError('QEMU accelerator differs from requested mode')
         if self.virgl_phase is not None:
             devices=self.call('qom-list',path='/machine/peripheral')
             if ([d['type'] for d in devices if d['name']=='minglivegpu']!=['child<virtio-vga-gl>'] or
@@ -553,8 +565,17 @@ def cold_boot(vm,secret,cycles):
             vm.key('ret')
     else:
         raise RuntimeError('live shutdown exceeded 144 seconds')
-    vm.stream.close()
-    vm.sock.close()
+    if getattr(vm, 'compat_check', None):
+        events = list(vm.terminal_events)
+        for line in vm.stream:
+            event = json.loads(line)
+            if event.get('event') in ('SHUTDOWN', 'RESET'):
+                events.append(event)
+        (vm.out/'compat-live-shutdown-events.json').write_text(json.dumps(events, indent=2))
+        finish_power_monitor(vm, 'shutdown', events)
+    else:
+        vm.stream.close()
+        vm.sock.close()
     vm.boot('installed')
     signin(vm,secret,True)
     if getattr(vm, "vendor_check", False):
