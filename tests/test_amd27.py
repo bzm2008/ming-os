@@ -15,6 +15,7 @@ sys.path.insert(0,str(ROOT/'tools/vm27'))
 try:
     import compat_guest as guest
     import compat_probe as probe
+    import playback_proof
     import isolated_display
     import compat_login_failure
 finally:
@@ -262,6 +263,24 @@ class AmdChecks(unittest.TestCase):
             (gpu/'device').write_text('0x0002\n')
             self.assertFalse(guest.virtio_gpu_bound(root/'card0'))
             self.assertFalse(guest.virtio_gpu_bound(root/'card1'))
+
+    def test_decoded_frames_must_be_colorful_and_change_on_screen(self):
+        from PIL import Image, ImageDraw
+        frames=[]
+        for offset in (16,70,119):
+            picture=Image.new('RGB',(180,96))
+            draw=ImageDraw.Draw(picture)
+            for col,color in enumerate(('red','lime','yellow','blue','magenta','cyan')):
+                draw.rectangle((col*30,0,col*30+29,95),fill=color)
+            draw.rectangle((offset,20,offset+12,44),fill='black')
+            frames.append(picture)
+        gray=Image.new('RGB',(180,96),(130,130,130))
+        self.assertTrue(playback_proof.sequence(frames)['passed'])
+        self.assertFalse(playback_proof.sequence([frames[0]]*3)['passed'])
+        self.assertFalse(playback_proof.sequence([gray,frames[1],frames[2]])['passed'])
+        self.assertFalse(playback_proof.signature(Image.new('RGB',(180,96),'red'))['colorful'])
+        with self.assertRaises(RuntimeError):
+            playback_proof.sequence(frames[:2])
 
     def test_cpu_observations_require_each_online_core(self):
         flags=['lm','nx','sse2','pni','sse4a','ssse3','cx16','lahf_lm']

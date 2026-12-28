@@ -148,6 +148,22 @@ def close_video_window(child, result):
     result['browser_window_closed']=probe.returncode!=0
 
 
+def decode_color(clip,portable):
+    args=['ffmpeg','-v','error','-nostdin','-threads','1']
+    if portable:
+        args+=['-cpuflags','0']
+    try:
+        raw=subprocess.check_output(args+['-protocol_whitelist','file,pipe','-f','mov','-i',str(clip),
+            '-an','-frames:v','1','-vf','scale=96:54','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],
+            stderr=subprocess.DEVNULL,timeout=35)
+    except (OSError,subprocess.SubprocessError):
+        return False
+    if len(raw)!=96*54*3:
+        return False
+    rgb=zip(raw[0::3],raw[1::3],raw[2::3])
+    return sum(max(pixel)-min(pixel)>=64 for pixel in rgb)>96*54//2
+
+
 def sample(result):
     tcg = sys.argv[1:] == ['--tcg']
     result['phase']='cpu'
@@ -193,6 +209,28 @@ def sample(result):
         output('ffmpeg','-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=1280x720:rate=25',
                '-frames:v','100','-c:v','libx264','-preset','ultrafast','-threads','2',
                '-pix_fmt','yuv420p','-movflags','faststart',str(page.with_name('sample.mp4')),timeout=150 if tcg else 45)
+        control=page.with_name('sample.mp4')
+        reference=Path('/usr/lib/ming-os/compat-bars.mp4')
+        if tcg and reference.exists():
+            if (reference.is_symlink() or not reference.is_file() or reference.stat().st_uid!=0
+                    or reference.stat().st_mode&0o222 or not 32<reference.stat().st_size<8*1024**2):
+                raise ValueError('unexpected independent video')
+            if not 32<control.stat().st_size<8*1024**2:
+                raise ValueError('unexpected native video')
+            # Keep the ordinary, guest-encoded control for isolated pixel
+            # analysis after shutdown. The second input is the known-color
+            # reference from the external encoder, on the same local page.
+            saved=HOME/'.cache/compat-guest-generated.mp4'
+            with saved.open('xb') as output_file:
+                output_file.write(control.read_bytes())
+            independent=page.with_name('known.mp4')
+            independent.write_bytes(reference.read_bytes())
+            result['reference_color_portable']=decode_color(independent,True)
+            result['reference_color_native']=decode_color(independent,False)
+            result['control_color_portable']=decode_color(control,True)
+            result['control_color_native']=decode_color(control,False)
+            page.write_text(PAGE.replace('src="sample.mp4"','src="known.mp4"'))
+            result['independent_clip']=True
         profile=Path(tmp,'browser')
         profile.mkdir(mode=0o700)
         result['phase']='firefox'

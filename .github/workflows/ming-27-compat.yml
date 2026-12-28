@@ -96,7 +96,7 @@ jobs:
         id: host
         run: |
           set -euo pipefail
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7|10|12|13|14|15|17|18|19)$ &&
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(3|6|7|10|12|13|14|15|17|18|19|20)$ &&
                 "$GITHUB_EVENT_NAME" == push && '${{ matrix.accelerator }}' == tcg &&
                 '${{ matrix.profile }}' =~ ^amd-(fx|piledriver)$ ]]; then
             echo 'debian=true' >> "$GITHUB_OUTPUT"
@@ -140,11 +140,15 @@ jobs:
           suite=13
           live_display=std
           guest_display=matrix
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(13|14|15|17|18|19)$ ]]; then
+          video=normal
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) == 'd04 fullretry20' ]]; then
+            video=reference
+          fi
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(13|14|15|17|18|19|20)$ ]]; then
             guest_display=virgl
           fi
           frontend=()
-          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(7|10|12|13|14|15|17|18|19)$ ]]; then
+          if [[ $(sed -n '2p' tools/vm27/compat-checkpoint) =~ ^d04\ fullretry(7|10|12|13|14|15|17|18|19|20)$ ]]; then
             live_display=virtio-vga-gl
             frontend=(xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp +extension GLX" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy)
           fi
@@ -157,7 +161,7 @@ jobs:
           RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
               qemu-system-x86 qemu-system-modules-spice qemu-utils seabios ovmf fdisk e2fsprogs \
               python3-guestfs linux-image-amd64 python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
-              qemu-system-gui python3-xlib libvirglrenderer1 xvfb xauth mesa-utils libegl1 libgl1 libglx0 libsdl2-2.0-0 libgles2 libgl1-mesa-dri libglx-mesa0 libegl-mesa0
+              qemu-system-gui python3-xlib ffmpeg libvirglrenderer1 xvfb xauth mesa-utils libegl1 libgl1 libglx0 libsdl2-2.0-0 libgles2 libgl1-mesa-dri libglx-mesa0 libegl-mesa0
           DOCKER
           version=$(docker run --rm --network=none --cap-drop=ALL ming-rc2-compat-debian qemu-system-x86_64 --version | sed -n '1p')
           echo "$version"
@@ -187,7 +191,7 @@ jobs:
           fi
           timeout --signal=INT --kill-after=35s 50m docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
             --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
-            -e MING_GL_ISOLATED=1 -e MING_CPU_GUEST_DISPLAY="$guest_display" -e MING_CPU_LIVE_DISPLAY="$live_display" -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA -e CANDIDATE_DIGEST -e CANDIDATE_BYTES \
+            -e MING_GL_ISOLATED=1 -e MING_CPU_VIDEO="$video" -e MING_CPU_GUEST_DISPLAY="$guest_display" -e MING_CPU_LIVE_DISPLAY="$live_display" -e HOME=/tmp -e CI=true -e GITHUB_ACTIONS=true -e CANDIDATE_SHA -e CANDIDATE_DIGEST -e CANDIDATE_BYTES \
             -e GITHUB_REPOSITORY -e GITHUB_REF -e LIBGUESTFS_BACKEND=direct \
             -v "$PWD/tools/vm27:/src/tools/vm27:ro" -v "$PWD/desktop/shell:/src/desktop/shell:ro" \
             -v "$PWD/assets:/src/assets:ro" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/emulator:/reports" \

@@ -184,6 +184,11 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu 
                    '/etc/systemd/system/multi-user.target.wants/'+Path(unit).name+'.path')
         require(not g.exists(RESULT) and not g.exists(READY),'previous probe')
         deploy(QABIN,Path(__file__).with_name('compat_guest.py').read_text())
+        if os.environ.get('MING_CPU_VIDEO')=='reference':
+            require(os.environ.get('MING_CPU_GUEST_DISPLAY')=='virgl' and vm.compat_check in
+                    ('amd-fx','amd-piledriver'),'wrong playback comparison')
+            from playback_proof import make_reference
+            make_reference(vm,g)
         tcg_arg = ' --tcg' if vm.compat_check in AMD_MODELS else ''
         deploy('/etc/xdg/autostart/ming-compat-check.desktop',f'''[Desktop Entry]
 Type=Application
@@ -232,12 +237,17 @@ def exercise(vm,secret):
     signin(vm,secret,False)
     kvm_enabled=vm.call('query-kvm')['enabled']
     require(kvm_enabled is expected_kvm,'wrong hardware guest accelerator')
-    deadline=time.monotonic()+(420 if amd else 150)
+    color_probe=os.environ.get('MING_CPU_VIDEO')=='reference'
+    deadline=time.monotonic()+(570 if color_probe else (420 if amd else 150))
     ready=b'MING_CPU_VIDEO_READY'
     done=b'MING_CPU_OBSERVED'
     marker=observe_marker(vm,(ready,done) if amd else (done,),deadline)
     vm.capture('compat-video')
     if amd and marker==ready:
+        if color_probe:
+            for label in ('compat-motion-a','compat-motion-b'):
+                time.sleep(.74)
+                vm.capture(label)
         marker=observe_marker(vm,(done,),deadline)
     else:
         time.sleep(10)
@@ -254,7 +264,10 @@ def exercise(vm,secret):
     with appliance(vm,True) as (g,_):
         require(g.is_file(RESULT) and not g.is_symlink(RESULT) and g.filesize(RESULT)<2048,'unexpected record')
         row=json.loads(g.read_file(RESULT))
-    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virtio_gpu_bound virgl_renderer native_1280x800'.split())
+        if color_probe:
+            from playback_proof import observe
+            picture_ok=observe(vm,g,row)
+    require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virtio_gpu_bound virgl_renderer native_1280x800 independent_clip control_color_portable control_color_native reference_color_portable reference_color_native'.split())
             and all(type(v) in (bool,int) for k,v in row.items() if k!='phase')
             and row.get('phase') in 'session cpu network graphics synthetic_media firefox done'.split(),'unexpected probe data')
     row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
@@ -298,6 +311,9 @@ def exercise(vm,secret):
         require((row['sse4_2'],row['avx'],row['avx2'])==(sse,avx,avx2),'wrong CPU capabilities')
     require(row.get('private_dhcp') and row['ime'] and row['browser_signal']==0
             and row['frames_lower_bound']>=60,'no DHCP, IME or local 720p playback')
+    if color_probe:
+        require(picture_ok and row['independent_clip'] and row['reference_color_portable'],
+                'no independently verified moving color video on the real guest display')
     (vm.out/'passed.txt').write_text('Isolated two-core CPU and graphics profile passed.\n')
 
 
