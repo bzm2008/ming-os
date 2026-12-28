@@ -1,0 +1,23 @@
+#!/bin/bash
+# Only in the disposable RC2 guest. A read-only file bind disappears at shutdown.
+set -Eeuo pipefail
+[[ $EUID == 0 && $(cat /sys/class/dmi/id/product_name) == MingQAPrevious ]]
+[[ $(cat /sys/class/dmi/id/sys_vendor) == QEMU && ! -e /run/live/medium ]]
+[[ $(ls /sys/class/net) == lo && $(cat /etc/ming-ota-slot) == A ]]
+for path in / /boot /home; do
+    [[ $(findmnt -nro SOURCE -T "$path") =~ ^/dev/vda[0-9]+$ ]]
+done
+jq -e '.profile=="vm-test" and .release_eligible==false and .version=="27.0.0-rc.2"
+  and .build_id=="2700-rc2-a7f9e8b49d0b-20261227T163042Z"' /etc/ming-os-build.json >/dev/null
+cd /usr/local/lib/ming-beta-qa
+case "$(cat armed)" in
+    first) [[ ! -e /home/.ming-ota/ab-transaction.json ]] ;;
+    retry) jq -e '.status=="rolled_back" and .boot_target=="A"' /home/.ming-ota/ab-transaction.json >/dev/null ;;
+    *) exit 1 ;;
+esac
+key=/etc/ming-update/ota-release.minisign.pub
+[[ $(sha256sum "$key" | cut -d' ' -f1) == a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a ]]
+[[ -f test.pub && ! -L test.pub && $(stat -c %u:%g:%a test.pub) == 0:0:644 ]]
+mount -o bind,ro "$PWD/test.pub" "$key"
+cmp "$key" test.pub
+echo BETA_ARMED >/dev/ttyS0
