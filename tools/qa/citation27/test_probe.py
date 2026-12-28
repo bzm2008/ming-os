@@ -243,6 +243,14 @@ class ProbeTest(unittest.TestCase):
         self.assertFalse(proof.observed_start(vector,'missing',False))
         self.assertFalse(proof.observed_start(vector+b'--extra\0','missing',True))
 
+    def test_only_confirmed_pointer_inside_editor_modal(self):
+        self.assertTrue(proof.writer_popup_rect((683,428),(372,235,534,224)))
+        self.assertTrue(proof.writer_popup_rect((683,428),(371,207,536,252)))
+        for bounds in ((0,0,1278,695),(372,235,534,200),(372,224,534,224),
+                       (385,235,534,224),(-30,235,534,224)):
+            self.assertFalse(proof.writer_popup_rect((683,428),bounds))
+        self.assertFalse(proof.writer_popup_rect((602,428),(372,235,534,224)))
+
     def test_reject_partial(self):
         sha = 'f'*40
         steps = ('installed_pins empty_profiles browser_profile toolbar_pointer '
@@ -270,6 +278,11 @@ class ProbeTest(unittest.TestCase):
         proof.validate({**report,'events':steps+prompt},sha)
         visual=['writer_format_ambiguous','writer_format_visual_pair','writer_format_hover_confirmed']
         proof.validate({**report,'events':steps+prompt+visual},sha)
+        popup=['writer_popup_verified','writer_popup_pid','writer_popup_owner','writer_popup_shape']
+        proof.validate({**report,'events':steps+prompt+visual+popup},sha)
+        for item in popup[1:]+visual[1:]:
+            with self.assertRaises(RuntimeError):
+                proof.validate({**report,'events':[v for v in steps+prompt+visual+popup if v!=item]},sha)
         for required in visual[1:]:
             with self.assertRaises(RuntimeError):
                 proof.validate({**report,'events':steps+prompt+[v for v in visual if v!=required]},sha)

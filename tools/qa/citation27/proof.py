@@ -72,6 +72,8 @@ EVENTS = ('toolbar_pressed', 'preview_found', 'preview_pressed', 'transfer_found
           'chooser_native', 'chooser_portal', 'sentinel_candidate', 'sentinel_executable',
           'sentinel_bus_owner', 'writer_candidate', 'writer_runtime', 'writer_home',
           'writer_home_rejected', 'writer_profile', 'writer_identity', 'writer_copy')
+EVENTS += ('writer_popup_pid','writer_popup_owner','writer_popup_shape','writer_popup_verified',
+           'writer_popup_absent','writer_pointer_moved','writer_popup_type','writer_popup_client')
 EVENTS += ('writer_format_visual_pair','writer_format_ambiguous','writer_format_hover_confirmed')
 EVENTS += ('watch_transition','watch_unknown','watch_complete_nul')
 EVENTS += ('watch_bound_input','watch_reordered','watch_complete_flat','watch_profile_pending','watch_actor_verified')
@@ -366,6 +368,17 @@ def word_format_button(caption, translated=()):
                              r'Use(?:Microsoft)?Word(?:2007|2010)-365(?:Document)?Format)', text))
 
 
+def writer_popup_rect(pointer, rect):
+    # Geometry is expressed relative to the verified Editor, independent
+    # of its desktop origin. The title and both captions still have to be
+    # re-observed on the pixels *after* the pointer reaches this client.
+    x,y=pointer
+    ox,oy,width,height=rect
+    return (530<=width<=540 and 220<=height<=256
+            and abs(x-ox-311)<=4 and abs(oy+height-y-31)<=4
+            and ox>=0 and oy>=0)
+
+
 def writer_format_pair(image, centers=(), previous=None):
     """Disambiguate a dialog drawn *inside* Writer, never a system approval.
 
@@ -429,6 +442,10 @@ def validate(data, sha):
     check(type(data.get('line', 0)) == int and 0 <= data.get('line', 0) < 2000)
     check(data.get('interaction') in (None, 'atspi', 'keyboard', 'pointer'))
     if data['passed']:
+        if 'writer_popup_verified' in events:
+            check({'writer_popup_pid','writer_popup_owner','writer_popup_shape',
+                   'writer_format_visual_pair','writer_format_hover_confirmed',
+                   'writer_format_checked','writer_format_accepted'}<=set(events))
         if 'writer_format_ambiguous' in events:
             check({'writer_format_visual_pair','writer_format_hover_confirmed'}<=set(events))
         if 'writer_modal_seen' in events and 'writer_format_odf' in events:

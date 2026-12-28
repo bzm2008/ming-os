@@ -25,7 +25,7 @@ import workspace_guest
 import base
 from base import HOME, OUT, REPORT, ELECTRON, QUIET, wait, output, phase
 from fixture import QUOTE, URL, SOURCE, TITLE, SEED, fixture
-from proof import (writer_format_pair, observed_start, EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
+from proof import (writer_popup_rect, writer_format_pair, observed_start, EDIT, EVENTS, FAILURES, PINNED, accessible_text, check, citation_command,
                    approval_target, digest, document, locate, painted, permitted_title, runtime_title, session_home, word_format_button, writer_save_icon, reopen_work)
 
 SENTINEL = '/usr/local/lib/ming-os/ming-sentinel'
@@ -664,6 +664,45 @@ def choose(tea):
     mark('chooser_still_open' if chooser[0] in windows('用 Papyrus 保存为新文档') else 'chooser_gone')
 
 
+def owned_format_popup(connection, path, pair, pointer, origin):
+    # Writer can leave keyboard focus on the editor while the pointer
+    # enters a *separate* managed transient, not an X child of the editor.
+    # Only accept that specific popup after the two-caption pixel proof.
+    from Xlib import X, Xatom
+    if not {'writer_format_visual_pair','writer_same_window','writer_modal_seen',
+            'writer_format_odf','writer_format_exact'}<=set(REPORT['events']):
+        return False
+    root=connection.screen().root
+    tiling=root.get_full_property(connection.intern_atom('_NET_CLIENT_LIST'), Xatom.WINDOW)
+    managed=set(tiling.value) if tiling else set()
+    hits=[]
+    for node in path:
+        if node.id not in managed or node.get_attributes().map_state != X.IsViewable:
+            continue
+        mark('writer_popup_client')
+        owner=node.get_full_property(connection.intern_atom('_NET_WM_PID'),Xatom.CARDINAL)
+        if not owner or list(owner.value)!=[pair[1]]:
+            return False
+        mark('writer_popup_pid')
+        transient=node.get_full_property(Xatom.WM_TRANSIENT_FOR,Xatom.WINDOW)
+        if not transient or list(transient.value)!=[int(pair[0])]:
+            return False
+        mark('writer_popup_owner')
+        coords=root.translate_coords(node,0,0)
+        size=node.get_geometry()
+        rect=coords.x-origin[0],coords.y-origin[1],size.width,size.height
+        if not writer_popup_rect(pointer,rect):
+            return False
+        mark('writer_popup_shape')
+        hits.append(node)
+    if len(hits)!=1:
+        mark('writer_popup_absent')
+        return False
+    active(pair)
+    mark('writer_popup_verified')
+    return True
+
+
 def focused_frame(pair, expected, pointer=None):
     # Read the final composited client rectangle, never a full desktop or
     # a GTK foreign-window backing store which may still be all black.
@@ -700,6 +739,7 @@ def focused_frame(pair, expected, pointer=None):
             return None
         if pointer is not None:
             current = root
+            path = []
             for _ in range(12):
                 if current.id == wid:
                     break
@@ -707,8 +747,15 @@ def focused_frame(pair, expected, pointer=None):
                 if not getattr(child,'id',0):
                     break
                 current = child
+                path.append(child)
             loc = win.query_pointer()
-            if current.id != wid or (loc.win_x,loc.win_y) != pointer:
+            if (loc.win_x,loc.win_y) != pointer:
+                if expected=='writerformat':
+                    mark('writer_pointer_moved')
+                mark(expected+'_obscured')
+                return None
+            if current.id != wid and not (expected=='writerformat' and
+                    owned_format_popup(connection,path,pair,pointer,(left,top))):
                 mark(expected+'_obscured')
                 return None
             mark(expected+'_hover')
