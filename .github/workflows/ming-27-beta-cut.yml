@@ -53,7 +53,7 @@ jobs:
         run: |
           set -eo pipefail
           /usr/bin/python3 -B -m unittest discover -s tests -p 'test_beta_cut*.py' -v 2>&1 | tee "$RUNNER_TEMP/cut-guards.log"
-          grep -Eq '^Ran 8 tests' "$RUNNER_TEMP/cut-guards.log"
+          grep -Eq '^Ran 9 tests' "$RUNNER_TEMP/cut-guards.log"
           grep -Fxq OK "$RUNNER_TEMP/cut-guards.log"
       - name: Cut power during B extraction, verify old A and re-stage on the same disk
         run: |

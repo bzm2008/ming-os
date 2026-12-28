@@ -128,21 +128,50 @@ def select(vm,iso):
                 print('Confirmed same unadvanced mode page before a second Next',flush=True)
 
 
+def name_box(im):
+    rect, n = color(im, (295,68,533,160), (38,112,158), 5)
+    x, y, r, b = rect
+    require(im.size == (1280,800) and n > 280 and 185 <= r-x <= 210 and 19 <= b-y <= 32,
+            "full name did not receive focus")
+    return rect
+
+
+def confirmed_name(im, rect):
+    import hashlib
+    x, y, r, b = rect
+    pixels = im.convert("RGB").crop((x+3,y+4,x+69,y+20))
+    verified = (hashlib.sha256(pixels.tobytes()).hexdigest() ==
+                "4a97815ff340086cf8694b59d7cebf4c45d72e799055b66d0df4bee11827e855"
+                or "mingtester" in ocr(im,(x+1,y+1,r-1,b-1),lang="eng",mode=7,scale=3).lower())
+    return verified and all(color(im, (x+200,y+d-7,x+240,y+d+33),
+                                  (39,174,96),8)[1] > 160 for d in (0,61,122))
+
+
 def field_origin(vm):
-    # Only the empty form and the synthetic name are allowed on disk.
-    with Image.open(vm.out/"account-name.png") as im:
-        rect,n=color(im,(295,68,533,160),(38,112,158),5)
-        x,y,r,b=rect
-        require(n>280 and 185<=r-x<=210 and 19<=b-y<=32, "full name did not receive focus")
-        import hashlib
-        name_pixels=im.convert("RGB").crop((x+3,y+4,x+69,y+20))
-        require(hashlib.sha256(name_pixels.tobytes()).hexdigest()=="4a97815ff340086cf8694b59d7cebf4c45d72e799055b66d0df4bee11827e855"
-                or "mingtester" in ocr(im,(x+1,y+1,r-1,b-1),lang="eng",mode=7,scale=3).lower(),
-                "synthetic account name not confirmed")
-        for delta in (0,61,122):
-            require(color(im,(x+200,y+delta-7,x+240,y+delta+33),(39,174,96),8)[1]>160,
-                    "invalid local account fields")
-    return x,y+183
+    # TCG can leave the last character unpainted. Never advance to a password
+    # until the actual synthetic name and all three positive marks are observed.
+    frame = vm.out / "account-name.png"
+    retry = False
+    for readback in range(10):
+        with Image.open(frame) as im:
+            box = name_box(im)
+            if confirmed_name(im, box):
+                (vm.out/'fixture-name-check.json').write_text(json.dumps({
+                    'observations':readback+1, 'reentered':retry, 'fields_checked':3,
+                    'before_password':True, 'verified':True}))
+                return box[0], box[1]+183
+        if readback == 4:
+            # Focus is still on the verified full-name field. Replace only
+            # this test name before any credential exists on the form.
+            vm.key('ctrl+a')
+            for letter in 'mingtester':
+                vm.key(letter)
+                time.sleep(.15)
+            retry = True
+        if readback < 9:
+            time.sleep(.9)
+            frame = vm.capture('fixture-name-readback')
+    raise RuntimeError("synthetic account name or generated field checks not confirmed")
 
 
 def confirm_entry(vm,origin,index):

@@ -113,3 +113,24 @@ class CutHostTests(unittest.TestCase):
         self.assertIn('vm.sock.getpeername() == str(vm.monitor)', code)
         self.assertIn('vm.phase == "stage"', code)
         self.assertIn('vm.disk == vm.work/"disposable.qcow2"', code)
+
+
+    def test_post_quit_reset_requires_success_and_no_guest_shutdown(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        def machine(status, already, unread):
+            stream = Mock()
+            stream.readline.side_effect = unread
+            return SimpleNamespace(proc=SimpleNamespace(returncode=status),
+                                   stream=stream,sock=Mock(),terminal_events=already)
+        event = {"event":"SHUTDOWN","data":{"guest":False,"reason":"host-qmp-quit"}}
+        fixture = machine(0, [event], [ConnectionResetError()])
+        result = self.cut.finish_cut_monitor(fixture)
+        self.assertTrue(result["reset_after_confirmed_exit"])
+        self.assertEqual(result["host_shutdown_events"], 1)
+        self.assertRaises(AssertionError, self.cut.finish_cut_monitor,
+                          machine(1, [], [ConnectionResetError()]))
+        self.assertRaises(AssertionError, self.cut.finish_cut_monitor,
+                          machine(0, [], [b'{"event":"SHUTDOWN","data":{"guest":true}}', ConnectionResetError()]))
+        self.assertRaises(TimeoutError, self.cut.finish_cut_monitor,
+                          machine(0, [], [TimeoutError()]))

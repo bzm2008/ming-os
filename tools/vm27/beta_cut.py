@@ -129,6 +129,39 @@ def proof(raw):
     return dict(zip(("extractor_write_bytes", "new_B_sectors", "B_allocated_bytes", "B_inodes"), progress))
 
 
+def finish_cut_monitor(vm):
+    """A confirmed QMP quit may reset the transport after QEMU exits.
+
+    Retain every complete event received before EOF/reset. Never accept a
+    guest-initiated shutdown or stall in place of a confirmed host cut.
+    """
+    assert vm.proc.returncode == 0
+    terminal = list(vm.terminal_events)
+    reset = False
+    try:
+        while True:
+            try:
+                raw = vm.stream.readline()
+            except ConnectionResetError:
+                reset = True
+                break
+            if not raw:
+                break
+            terminal.append(json.loads(raw))
+    finally:
+        vm.stream.close()
+        vm.sock.close()
+    observed = 0
+    for event in terminal:
+        if event.get("event") in ("SHUTDOWN", "RESET"):
+            assert event["event"] == "SHUTDOWN" and event["data"]["guest"] is False
+            assert event["data"]["reason"] == "host-qmp-quit"
+            observed += 1
+    assert observed <= 1
+    return {"reset_after_confirmed_exit": reset, "host_shutdown_events": observed,
+            "quit_acknowledged": True, "exit_code": vm.proc.returncode}
+
+
 def stop_guest(vm, serial):
     # Check all authorities before pausing. Only QMP on this runner's
     # freshly created client connection can act. No pid lookup or host signals.
@@ -149,15 +182,9 @@ def stop_guest(vm, serial):
     # closes its own image normally; host storage failure is not simulated.
     vm.call("quit")
     assert vm.proc.wait(timeout=30) == 0
-    terminal = vm.terminal_events + [json.loads(line) for line in vm.stream]
-    vm.stream.close()
-    vm.sock.close()
-    for event in terminal:
-        if event.get("event") in ("SHUTDOWN", "RESET"):
-            assert event["event"] == "SHUTDOWN" and event["data"]["guest"] is False
-            assert event["data"]["reason"] == "host-qmp-quit"
+    transport = finish_cut_monitor(vm)
     assert proof(serial.read_bytes()) == measured
-    return dict(measured, operation="QMP stop, paused, quit", guest_shutdown=False,
+    return dict(measured, transport=transport, operation="QMP stop, paused, quit", guest_shutdown=False,
                 guest_ram_discarded=True, host_storage_failure=False, extractor_parent_checked=True)
 
 
