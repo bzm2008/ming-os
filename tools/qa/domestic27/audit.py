@@ -182,12 +182,16 @@ def inspect_deb(path):
     require(len(fields) == 3 and fields[2] == "amd64" and SAFE_ID.fullmatch(fields[0]) and fields[1],
             "DEB package or architecture mismatch")
     identities = []
+    footprint = 0
     # List and read the relevant small desktop files directly from the tar
     # stream, without unpacking the vendor payload or executing maintainer scripts.
     with subprocess.Popen(["timeout", "120s", "dpkg-deb", "--fsys-tarfile", str(path)], stdout=subprocess.PIPE) as process:
         try:
             with tarfile.open(fileobj=process.stdout, mode="r|") as archive:
                 for entry in archive:
+                    require(0 <= entry.size <= 8 * 1024**3, "Unexpected archive entry length")
+                    footprint += max(1, (entry.size + 4095) // 4096)*4096
+                    require(footprint < 8 * 1024**3, "Unpacked data exceeds bounds")
                     parts = PurePosixPath(entry.name).parts
                     if len(parts) != 4 or parts[:3] != ("usr", "share", "applications"):
                         continue
@@ -208,9 +212,12 @@ def inspect_deb(path):
     require(identities, "No visible desktop application in the DEB payload")
     size = subprocess.check_output(["dpkg-deb", "--field", str(path), "Installed-Size"],
                                    timeout=20, universal_newlines=True).strip()
-    require(size.isdigit() and 0 < int(size) < 8 * 1024**2, "Missing or invalid Installed-Size")
+    # For a missing field, estimate blocks from the exact, digest-verified
+    # package stream. The UI must identify this as an estimate.
+    require(not size or (size.isdigit() and 0 < int(size) < 8 * 1024**2), "Invalid Installed-Size")
     return {"package": fields[0], "version": fields[1], "architecture": fields[2], "desktop_entries": identities,
-            "installed_bytes": int(size)*1024}
+            "installed_bytes": int(size)*1024 if size else footprint,
+            "size_source": "Installed-Size" if size else "estimated-4k-blocks"}
 
 
 def appimage_offset(path):

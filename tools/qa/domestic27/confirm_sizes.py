@@ -26,7 +26,7 @@ def confirm(key, item, proof):
                 and '--no-sandbox' not in proof['exec'] and '--disable-seccomp' not in proof['exec'],
                 'unverified installed identity')
         return dict(package=meta['package'], version=meta['version'], installed_bytes=meta['installed_bytes'],
-                    desktop=entry['id'], download=receipt, prior_evidence=proof['digest'])
+                    desktop=entry['id'], download=receipt, prior_evidence=proof['digest'], size_source=meta['size_source'])
 
 
 def main():

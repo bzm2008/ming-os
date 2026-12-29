@@ -2,7 +2,7 @@ name: Ming 27 publisher installed size and desktop identity
 on:
   push:
     branches: [codex/ming-os-27-release]
-    paths: ['tools/qa/domestic27/deb-identities.json', 'tools/qa/domestic27/confirm_sizes.py']
+    paths: ['tools/qa/domestic27/deb-identities.json', 'tools/qa/domestic27/confirm_sizes.py', 'tools/qa/domestic27/size-request']
 permissions:
   contents: read
 jobs:
@@ -15,10 +15,8 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - group: A
-            applications: switchhosts tiny-rdm rubick picgo yank-note
-          - group: B
-            applications: openlist-desktop motrix marktext drawio-desktop
+          - group: C
+            applications: tiny-rdm
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
