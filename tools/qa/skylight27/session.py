@@ -40,7 +40,7 @@ def serve():
                 if path == ming_sca.MODEL_API + "/usage":
                     yield b'{"mode":"free"}'
                     return
-                assert path == ming_sca.MODEL_API + "/chat/completions"
+                assert path == ming_sca.DESKTOP_CHAT
                 data = kwargs["json"]
                 assert data["model"] == "free"
                 prompt = data["messages"][0]["content"]
@@ -55,7 +55,8 @@ def serve():
                         Path("closed").touch()
                         raise
                 yield b'data: [DONE]\n\n'
-        yield SimpleNamespace(status=200, content=Content(), content_type=(
+        headers = {"X-Scallion-Billing-Source": "free", "X-Request-ID": kwargs["headers"].get("Idempotency-Key")}
+        yield SimpleNamespace(status=200, headers=headers, content=Content(), content_type=(
             "text/event-stream" if (kwargs.get("json") or {}).get("stream") else "application/json"))
 
     original = ming_sca.ScaBroker
@@ -139,6 +140,6 @@ if __name__ == "__main__":
             subprocess.run(["/usr/bin/dbus-run-session", "--", *PYTHON, str(HERE), "check"],
                            cwd=folder, env=env, check=True, timeout=45)
     else:
-        assert Path.cwd() == Path(os.environ["MING_QA_SESSION"]) == Path.home()
+        assert Path(os.environ["XDG_RUNTIME_DIR"]) == Path(os.environ["MING_QA_SESSION"]) == Path.home()
         assert "DBUS_SESSION_BUS_ADDRESS" in os.environ
         {"serve":serve,"check":check}[sys.argv[1]]()

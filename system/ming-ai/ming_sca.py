@@ -28,6 +28,7 @@ ORIGIN = "https://sca-hub.cn"
 DEVICE = "/api/ming-agent/auth/device"
 COMPAT_DEVICE = "/api/ming-tea/auth/device"
 MODEL_API = "/api/dev-api/software-auto/v1"
+DESKTOP_CHAT = MODEL_API + "/ming-os/chat/completions"
 SPEECH_API = "/api/ming-agent/auth/speech/transcribe"
 SPEECH_MODEL = "XingChenAGI/XingChenGSR-V1.0"
 SPEECH_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/wav"}
@@ -69,6 +70,8 @@ MESSAGES = {
     "expired": "SCA 登录已过期，请重新登录。",
     "denied": "SCA 拒绝了此请求。",
     "quota": "SCA 额度或频率已达上限。",
+    "chat_unavailable": "站点暂未提供桌面聊天。不会切换至其他收费接口。",
+    "text_only": "系统 AI 目前只支持纯文字，请去掉截图、文件和工具结果后重试。",
     "billing_blocked": "当前无法确认仅使用套餐或免费次数，未使用按量余额。",
     "search_balance_empty": "没有可用的赠送搜索次数，按次搜索余额不足。请在 SCA 查看搜索额度和余额。",
     "credit_balance_empty": "按量余额为 0，请先充值或选择 Free 模型。",
@@ -540,6 +543,8 @@ class ScaBroker:
             self.runner = web.ServerRunner(server, shutdown_timeout=0.1, access_log=None)
             self.client = aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=MAX_CONNECTIONS, force_close=True),
                                                 cookie_jar=aiohttp.DummyCookieJar(), trust_env=True,
+                                                json_serialize=lambda value: json.dumps(
+                                                    value, ensure_ascii=False, separators=(",", ":"), allow_nan=False),
                                                 auto_decompress=False, read_bufsize=512 * 1024)
             # aiohttp treats every GET as replayable. A successful device poll consumes the approval.
             self.client._retry_connection = False
@@ -1043,30 +1048,69 @@ class ScaBroker:
             await self.replace_session(None)
         return web.json_response({"loggedIn": False}, headers={"Cache-Control": "no-store"})
 
-    async def desktop_route(self, token, payload):
-        """Never authorize a charge from cached metadata, a model name or JWT claims."""
+    async def desktop_payload(self, token, payload, request_id):
+        """Build only the reviewed text contract. Never include tools, images or wallet hints."""
+        messages = []
+        for item in payload["messages"]:
+            if not isinstance(item, dict) or item.get("role") not in ("user", "assistant", "system"):
+                raise BrokerError("text_only", 400)
+            content = item.get("content")
+            if isinstance(content, list) and all(
+                    isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+                    for part in content):
+                content = "\n".join(part["text"] for part in content)
+            if not isinstance(content, str) or not content.strip() or item.get("tool_calls"):
+                raise BrokerError("text_only", 400)
+            messages.append({"role": item["role"], "content": content})
+        if not messages:
+            raise BrokerError("bad_request", 400)
+        if len(messages) > 64 or len(json.dumps(messages, ensure_ascii=False, separators=(",", ":")).encode()) > 131072:
+            raise BrokerError("too_large", 413)
+        limit = payload.get("max_tokens", payload.get("max_completion_tokens", 1024))
+        if type(limit) is not int or limit < 1:
+            raise BrokerError("bad_request", 400)
         usage = await self.upstream_json("GET", MODEL_API + "/usage", token=token, timeout=6)
         mode = usage.get("mode")
         if mode == "free":
             if usage.get("exhausted") is True:
                 raise BrokerError("quota", 429)
-            # The legacy JWT endpoint rejects "free" for accounts with a tier or
-            # balance, even if eligibility changes between these two requests.
             model = "free"
         elif mode == "paid":
-            # The current JWT route can bill the wallet after Auto quota runs
-            # out. No client-side estimate can prevent a concurrent overage.
-            raise BrokerError("billing_blocked", 403)
+            model = "auto"
         elif mode == "payg":
             raise BrokerError("billing_blocked", 403)
         else:
             raise BrokerError("server", 502)
-        payload["model"] = model
-        for key in ("auto_preference", "billing_mode", "mode", "tier", "plan",
-                    "allow_free_models", "routing_mode", "routingMode", "provider", "user"):
-            payload.pop(key, None)
-        payload["metadata"] = {"request_id": payload["metadata"]["request_id"]}
-        return MODEL_API + "/chat/completions"
+        return {"model": model, "messages": messages, "stream": payload.get("stream", False),
+                "max_tokens": min(limit, 4096), "metadata": {"request_id": request_id}}
+
+    async def desktop_status(self, response, token, model, request_id):
+        if response.status == 404:
+            raise BrokerError("chat_unavailable", 404)
+        if response.status == 409:
+            # Never resend content. Fetch only the new entitlement and invalidate
+            # old UI metadata even when the refresh itself is unavailable.
+            self.metadata = None
+            try:
+                await self.upstream_json("GET", MODEL_API + "/usage", token=token, timeout=6)
+            except (BrokerError, aiohttp.ClientError, OSError, asyncio.TimeoutError):
+                pass
+            raise BrokerError("conflict", 409)
+        if response.status == 402:
+            raise BrokerError("quota", 402)
+        if response.status == 403 and not response.headers.get("WWW-Authenticate"):
+            try:
+                data = await load_json(response.content, MAX_ACCOUNT)
+                if isinstance(data.get("error"), dict) and data["error"].get("code") == "payg_not_allowed":
+                    raise BrokerError("billing_blocked", 403)
+            except ValueError:
+                pass
+        await self.check_status(response, token)
+        accepted = ("free",) if model == "free" else ("included_auto", "package")
+        billing = response.headers.get("X-Scallion-Billing-Source")
+        if response.headers.get("X-Request-ID") != request_id or billing not in accepted:
+            raise BrokerError("server", 502)
+        return billing
 
     async def chat(self, request):
         if self.active_models >= MAX_MODELS:
@@ -1088,7 +1132,8 @@ class ScaBroker:
 
             token, _ = await self.credentials(request)
             if self.desktop:
-                route = await self.desktop_route(token, payload)
+                route = DESKTOP_CHAT
+                payload = await self.desktop_payload(token, payload, request_id)
             else:
                 route = MODEL_API + "/chat/completions"
                 cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
@@ -1102,7 +1147,11 @@ class ScaBroker:
             headers = {"X-Request-ID": request_id, "Cache-Control": "no-store"}
             async with self.upstream("POST", route, token=token, payload=payload,
                                      request_id=request_id, stream=stream, timeout=CHAT_TIMEOUT) as response:
-                await self.check_status(response, token)
+                if self.desktop:
+                    headers["X-Scallion-Billing-Source"] = await self.desktop_status(
+                        response, token, payload["model"], request_id)
+                else:
+                    await self.check_status(response, token)
                 if stream:
                     if response.content_type != "text/event-stream":
                         raise BrokerError("server", 502)

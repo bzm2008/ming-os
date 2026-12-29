@@ -122,11 +122,23 @@ registerHooks({
 })
 const {default:devApi} = await import(new URL('routes/devApi.js',site))
 const {papyrusDeviceRoutes} = await import(new URL('routes/papyrus.js',site))
-const {generateToken} = await import(new URL('middleware/auth.js',site))
+const {generateToken,authenticateToken} = await import(new URL('middleware/auth.js',site))
 const app=express()
 app.use(express.json({limit:'2mb'}))
 app.use('/api/ming-agent/auth',papyrusDeviceRoutes(dal,{store,client:'ming-agent',
   authorizePath:'/device/authorize',verificationOrigin:'https://sca-hub.cn'}))
+// Synthetic structured-answer companion for the pre-contract site checkout.
+// No old chat route. The real included-budget controller is tested separately.
+app.post('/api/dev-api/software-auto/v1/ming-os/chat/completions',authenticateToken,async(req,res)=>{
+  if (mode!=='free'||req.body.model!=='free') return res.sendStatus(404)
+  res.set('X-Scallion-Billing-Source','free')
+  res.set('X-Request-ID',req.get('Idempotency-Key'))
+  const answer=await model(req.body)
+  if (!answer.stream) return res.json(answer.payload)
+  res.type('text/event-stream')
+  for await (const chunk of answer.stream) res.write(chunk)
+  res.end()
+})
 app.use('/api/dev-api',devApi(dal))
 const server=app.listen(0,'127.0.0.1')
 await new Promise(resolve=>server.once('listening',resolve))
