@@ -728,6 +728,10 @@ class CatalogProvider(Provider):
                     or not isinstance(desktop_ids, list) or len(desktop_ids) != 1
                     or not re.fullmatch(r"[A-Za-z0-9_.+-]+\.desktop", str(desktop_ids[0]))):
                 raise InvalidCatalog("文件打开入口缺少受支持的应用或文档类型。")
+            patterns = item.get("file_patterns", [])
+            if (not isinstance(patterns, list) or not all(isinstance(pattern, str)
+                    and re.fullmatch(r"\*\.[A-Za-z0-9]+", pattern) for pattern in patterns)):
+                raise InvalidCatalog("文件打开入口的扩展名无效。")
         if self.source_id == "debian-apt" and identity_type != "apt-repository-signature":
             raise InvalidCatalog("APT 软件必须使用仓库签名身份。")
         if self.source_id == "vendor-official" and identity_type != "sha256":

@@ -150,7 +150,10 @@ class MingStoreCatalogTests(unittest.TestCase):
         item = provider.get("mupdf")
         self.assertEqual("open-file", item["launch_mode"])
         self.assertEqual(["application/pdf"], item["file_mime_types"])
-        for change in ({"file_mime_types": []}, {"file_mime_types": ["invalid"]},
+        self.assertEqual(["application/pdf"], provider.get("pdf-presenter-console")["file_mime_types"])
+        self.assertIn("image/png", provider.get("feh")["file_mime_types"])
+        self.assertEqual(["*.wav"], provider.get("transcriber")["file_patterns"])
+        for change in ({"file_patterns": ["*.wav;invalid"]}, {"file_mime_types": []}, {"file_mime_types": ["invalid"]},
                        {"desktop_ids": []}, {"launch_mode": "execute"}):
             with self.assertRaises(self.core.InvalidCatalog):
                 provider._validate_item(dict(item, **change))

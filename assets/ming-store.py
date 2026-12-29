@@ -2573,11 +2573,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def open_app(_button, app, item=None):
         if item and item.get("launch_mode") == "open-file":
-            dialog = Gtk.FileDialog(title="选择要打开的本地文档")
+            dialog = Gtk.FileDialog(title="选择要打开的本地文件")
             allowed = Gtk.FileFilter()
-            allowed.set_name("支持的文档")
+            allowed.set_name("支持的文件")
             for mime in item["file_mime_types"]:
                 allowed.add_mime_type(mime)
+            for pattern in item.get("file_patterns", []):
+                allowed.add_pattern(pattern)
             filters = Gio.ListStore.new(Gtk.FileFilter)
             filters.append(allowed)
             dialog.set_filters(filters)
@@ -2588,7 +2590,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 except GLib.Error:
                     return
                 if not selected.get_path():
-                    add_message("无法打开文件", "请选择本机的文档。", "error")
+                    add_message("无法打开文件", "请选择本机的文件。", "error")
                     return
                 try:
                     app.launch([selected], None)
