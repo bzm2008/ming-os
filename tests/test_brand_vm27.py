@@ -15,6 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "tools/qa/brands27"
 with patch.object(sys, "path", sys.path.copy()), patch.dict(sys.modules):
+    sys.modules.pop("vm_evidence", None)
     sys.modules.pop("vm_guest", None)
     sys.modules.pop("vm_scope", None)
     runner = runpy.run_path(str(HERE / "vm_run.py"))
@@ -247,6 +248,50 @@ class BrandVM(unittest.TestCase):
                     guest.approved_catalog(plan)
             core["_approved_brand"] = lambda _: False
             self.assertIsNone(guest.approved_catalog(plan))
+
+    def test_diagnostic_journal_and_apt_are_fixed_categories(self):
+        evidence = runner["evidence"]
+        plan = dict(package="wps-office", old=dict(version="1"))
+        record = dict(provider="local-deb", action="install", app_id="wps-office", version="1",
+                      state="installed_without_launcher", message="SECRET")
+        logs = dict(apt=b"wps-office post-installation script subprocess returned error exit status 1 SECRET",
+                    dpkg=b"time status unpacked wps-office:amd64 1\ntime status half-configured wps-office:amd64 1",
+                    installer=b"launcher verification failed for wps-office\nSECRET",
+                    journal=json.dumps(record).encode())
+        report = evidence.summarize(logs, plan)
+        self.assertNotIn("SECRET", json.dumps(report))
+        self.assertEqual(report["dpkg_states"], ["unpacked", "half-configured"])
+        self.assertEqual(report["installer_signals"], ["launcher"])
+        self.assertEqual(report["apt_signals"], ["postinst-failed"])
+        self.assertEqual(report["store_results"][0]["state"], "installed_without_launcher")
+        logs["journal"] = json.dumps(dict(record, state="SECRET")).encode()
+        logs["installer"] = b"desktop refresh failed for wps-office: desktop_database, icon_cache"
+        report = evidence.summarize(logs, plan)
+        self.assertNotIn("SECRET", json.dumps(report))
+        self.assertEqual(report["refresh_failures"], ["desktop_database", "icon_cache"])
+        self.assertEqual(report["installer_signals"], ["refresh"])
+
+    def test_dpkg_partial_classification(self):
+        classify = runner["evidence"].package_status
+        for state in ("installed", "half-installed", "unpacked", "half-configured", "triggers-pending"):
+            raw = ("Package: fixture\nStatus: install ok " + state + "\nVersion: 2\nArchitecture: amd64").encode()
+            self.assertEqual(classify(raw, "fixture", "2"), dict(state=state, healthy=True,
+                             amd64=True, version_matches=True))
+        self.assertEqual(classify(raw, "other", "1"), {"state":"absent"})
+        self.assertEqual(classify(raw+b"\n\n"+raw, "fixture", "2"), {"state":"ambiguous"})
+
+    def test_no_untrusted_static_text_or_rotated_log(self):
+        evidence = runner["evidence"]
+        signals = evidence.script_categories(b"# curl\nchmod 0700 fixture\nexit 1\n")
+        self.assertEqual(signals["permissions"], [2])
+        self.assertEqual(signals["network-command"], [])
+        pin = dict(maintainers={"preinst":{}})
+        self.assertTrue(evidence.checked_static({"preinst":signals}, pin))
+        with self.assertRaises(ValueError):
+            evidence.checked_static({"preinst":dict(signals, raw=[1])},pin)
+        with patch.object(evidence, "private_read", return_value=b"old-new"):
+            self.assertEqual(evidence.appended(None, {"apt":(3,hashlib.sha256(b"old").digest())},"apt"),b"-new")
+            self.assertIsNone(evidence.appended(None, {"apt":(3,hashlib.sha256(b"bad").digest())},"apt"))
 
     def test_signed_cache(self):
         deps = runner["DEPS"]

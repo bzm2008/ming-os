@@ -75,6 +75,8 @@ jobs:
             assets/ming-package-installer.py
             assets/ming_apt_plan.py
             assets/ming_install_review.py
+            assets/ming_market27.py
+            assets/ming_wps_handoff.py
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json

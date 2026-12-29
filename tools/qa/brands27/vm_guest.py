@@ -21,6 +21,8 @@ ORIGINAL_RESULT = base.result
 CACHE = base.HOME / ".cache/ming-os/store/local-deb"
 APPROVAL = Path("/usr/local/lib/ming-os/ming_apt_plan.py")
 BRANDS = {"workbuddy", "dingtalk", "wps"}
+REFUSALS = ("missing", "conflict", "dpkg_broken", "identity", "protected", "untrusted", "architecture",
+            "unavailable", "timeout", "remove", "busy", "held", "upgrade", "invalid_target")
 
 
 def configure():
@@ -28,7 +30,11 @@ def configure():
     base.PHASES = ("old", "retry", "reopen", "remove")
     base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed",
                     "package-state", "package-audit", "staging-residue", "wrong-stage")
-    base.FLAGS += ("relay_active", "mount_active", "staging_clean", "cached_stage", "approval_exact", "request_digest", "uid_verified",
+    base.FLAGS += tuple("preview_" + k for k in REFUSALS)
+    base.FLAGS += ("ui_plan_matches", "ui_retry", "ui_reread", "ui_warning", "ui_done",
+                   "ui_offline", "ui_disk_short", "ui_launcher_warning", "ui_refresh_warning",
+                   "ui_changed", "ui_dependency_failure", "ui_auth_failure", "ui_review_rejected",
+                   "relay_active", "mount_active", "staging_clean", "cached_stage", "approval_exact", "request_digest", "uid_verified",
                    "state_matches", "auto_window", "runtime_stage_clean", "cache_stage_clean",
                    "helper_setuid_root", "helper_root_owned", "process_started_early", "preview_matches",
                    "exit_after_extended_wait", "descendant_unsafe", "removal_entry_verified",
@@ -175,9 +181,14 @@ def preflight(data, plan, phase):
         data["apt_only_target"] = True
     if not plan["legacy"] and not removing:
         receipt = runpy.run_path(str(APPROVAL))["preview"](file, pkg, version, local=True)
+        if receipt.get("code") in REFUSALS:
+            data["preview_" + receipt["code"]] = True
         data["preview_matches"] = bool(receipt.get("ok")) and plan_matches(receipt, plan)
         require(data["preview_matches"], "preview")
         plan["approval"] = hashlib.sha256((receipt["digest"] + ":" + str(receipt["download_bytes"])).encode("ascii")).hexdigest()
+        policy = runpy.run_path(str(APPROVAL.with_name("ming_install_review.py")))
+        plan["summary"] = policy["summary"](receipt)
+        plan["details"] = policy["detail_lines"](receipt)
         data["approval_exact"] = True
 
 
@@ -334,17 +345,66 @@ def launch(data, plan):
     raise RuntimeError("no-window")
 
 
+def visible_result(main):
+    tags = base.ui["labels"](main)
+    text = "\n".join(tags)
+    return dict(ui_done=bool(base.ui["button"](main, "完成")),
+                ui_retry=bool(base.ui["button"](main, "重试安装")),
+                ui_reread=bool(base.ui["button"](main, "重新读取")),
+                ui_review_rejected=bool(base.ui["button"](main, "重新检查")),
+                ui_launcher_warning="没有可验证的图形启动器" in text,
+                ui_refresh_warning="桌面刷新失败" in text,
+                ui_offline=any(v in text for v in ("需要联网下载", "依赖包下载未完成")),
+                ui_disk_short="空间不足" in text or "没有足够的临时空间" in text,
+                ui_changed="已变化" in text, ui_dependency_failure="无法满足软件包依赖" in text,
+                ui_auth_failure="授权被取消" in text or "授权未完成" in text)
+
+
 class Session(base.Session):
+    def review(self, main):
+        widget = super().review(main)
+        if base.plan["legacy"] or base.phase == "remove":
+            return widget
+        result = visible_result(main)
+        if result["ui_review_rejected"] or result["ui_reread"]:
+            base.data.update(result)
+            raise RuntimeError("preview")
+        if not widget:
+            return None
+        labels = base.ui["labels"](main)
+        require("依赖检查" in labels and base.plan["summary"] in labels, "preview")
+        if base.plan["details"]:
+            details = [w for w in base.ui["mapped"](main) if isinstance(w, base.Gtk.Expander)
+                       and w.get_label() == "查看依赖明细" and w.is_sensitive()]
+            require(len(details) == 1, "preview")
+            if not details[0].get_expanded():
+                details[0].set_expanded(True)
+                return None
+            if base.plan["details"] not in base.ui["labels"](details[0]):
+                return None
+        base.data["ui_plan_matches"] = True
+        return widget
+
     def readback(self, main, age):
         # Capture the distinct checks only after the Store result, never
         # during authentication or while the installer is still mutating.
         if age >= 2.9 and not base.owner["focused_agent"]():
-            if not base.journal(base.plan, base.phase):
+            if not main:
                 return
-            # The result journal may be visible just before the worker's
-            # finally block releases the staging file. Wait for GTK too.
-            done = ("已卸载", "安装") if base.phase == "remove" else ("软件已安装。", "完成")
-            if not main or done[0] not in base.ui["labels"](main) or not base.ui["button"](main, done[1]):
+            if base.phase != "remove":
+                observation = visible_result(main)
+                if not any(observation[k] for k in ("ui_done", "ui_reread", "ui_retry")):
+                    return
+                base.data.update(observation)
+                staging(base.data)
+                base.data["audit_clean"] = not base.check["run"]("dpkg", "--audit")
+                base.data["marker_retained"] = base.marker()
+                if not observation["ui_done"] or "软件已安装。" not in base.ui["labels"](main):
+                    base.data["ui_warning"] = observation["ui_done"]
+                    raise RuntimeError("install-failed")
+            elif "已卸载" not in base.ui["labels"](main) or not base.ui["button"](main, "安装"):
+                return
+            if not base.journal(base.plan, base.phase):
                 return
             data, plan = base.data, base.plan
             data.update(store_journal=True, authenticated=True)

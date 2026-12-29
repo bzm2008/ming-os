@@ -14,6 +14,7 @@ ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(ROOT / "tools/vm27")]
 import domestic_probe as lab
 import vm_guest
+import vm_evidence as evidence
 import vm_scope as scope
 from update_fixture import appliance, require
 
@@ -86,7 +87,18 @@ def protected(vm, g):
                 if g.is_file(path):
                     files[path] = g.checksum("sha256", path)
     if not vm.plan["legacy"]:
-        for name in ("ming_apt_plan.py", "ming_install_review.py"):
+        offline = "/usr/local/lib/ming-os/apt-file-methods"
+        require(g.realpath(offline) == offline and set(g.ls(offline)) == {"file", "copy"}
+                and g.statns(offline)["st_uid"] == 0 and not g.statns(offline)["st_mode"] & 0o022,
+                "unexpected transport")
+        for name in ("file", "copy"):
+            method = "/usr/lib/apt/methods/" + name
+            link = offline + "/" + name
+            require(g.is_symlink(link) and g.readlink(link) == method and g.is_file(method)
+                    and g.statns(method)["st_uid"] == 0 and g.statns(method)["st_mode"] & 0o111,
+                    "invalid offline method")
+            files[method] = g.checksum("sha256", method)
+        for name in ("ming_apt_plan.py", "ming_install_review.py", "ming_market27.py", "ming_wps_handoff.py"):
             path = "/usr/local/lib/ming-os/" + name
             require(g.is_file(path) and g.realpath(path) == path and g.statns(path)["st_uid"] == 0
                     and g.read_file(path) == (vm.source / "assets" / name).read_bytes(), "preview identity")
@@ -107,6 +119,7 @@ def prepare(vm):
         require(g.read_file(path) == body and g.statns(path)["st_uid"] == 0, "fixture readback")
         vm.protected = protected(vm, g)
         vm.snapshot = changes(g)
+        vm.logs = evidence.snapshot(g)
         vm.baseline = DEPS["inventory"](g.read_file(DPKG))
         apps = json.loads(g.read_file(guest.CATALOG))["applications"]
         vm.report["store_removal_supported"] = sum(guest.reviewed_removal_entry(app, vm.plan) for app in apps) == 1
@@ -147,7 +160,9 @@ def inspect(vm, phase, complete):
         row["guest"] = data = lab.checked(json.loads(g.read_file(path)))
         row["policy_unchanged"] = protected(vm, g) == vm.protected
         row["unchanged_package_files"] = changes(g) == vm.snapshot
-        current = DEPS["inventory"](g.read_file(DPKG))
+        raw = g.read_file(DPKG)
+        row["disk_evidence"] = evidence.diagnose(g, vm.logs, plan, raw)
+        current = DEPS["inventory"](raw)
         row["installed_on_disk"] = current.get(plan["package"]) == [plan["old"]["version"], "amd64"]
         row["installed_set_sha256"] = DEPS["fingerprint"](current)
         row["uu_setuid_helper"] = bool(g.is_file("/opt/uuyc/libexec/fusermount3")
@@ -157,7 +172,10 @@ def inspect(vm, phase, complete):
         if vm.cache:
             lab.verify_indexes(g, vm.report["dependency_cache"])
         verified = installation_delta(row, vm.baseline, plan, phase, current)
+        save(vm, phase + "-disk-evidence")
         require(row["policy_unchanged"] and verified, "system changed")
+        if not plan["legacy"] and complete:
+            require(row["disk_evidence"]["root_staging_left"] == 0, "root staging residue")
         if row["success_journal"] and not row["transaction_marked"]:
             row["readback_incomplete"] = True
         require(data["outcome"] == ("done" if complete else row.get("failure")), "mismatched outcome")
@@ -186,7 +204,7 @@ def inspect(vm, phase, complete):
             count = len(plan.get("dependencies", []))
             require(data["request_digest"] and data["uid_verified"] and data["state_matches"]
                     and not data["process_started_early"] and data["staging_clean"]
-                    and (plan["legacy"] or data["approval_exact"] and data["preview_matches"]
+                    and (plan["legacy"] or data["approval_exact"] and data["preview_matches"] and data["ui_plan_matches"]
                          and (plan["old"]["size"] <= 96 * 1024**2 or data["cached_stage"]))
                     and data["apt_actions"] == 2 * (1 + count) and data["apt_only_target"] is (not count)
                     and (not count or data["cache_verified"] and data["dependency_plan_exact"]
@@ -318,6 +336,8 @@ def main(folder, app):
     plan = scope.plan(app, folder / "packet", sha)
     medium = folder / "brand.iso"
     require(medium.resolve() == medium and medium.is_file() and medium.stat().st_nlink == 1, "input medium")
+    report["maintainer_signal_lines"] = evidence.checked_static(plan["old"]["payload"]["control_signals"], scope.PINS[app])
+    report["wps_web_transfer_tested"] = False
     report.update(app=app, publisher_object=scope.PINS[app], original_audit=scope.AUDIT, attempt=request["attempt"],
                   qa_source=os.environ["GITHUB_SHA"], media_sha256=scope.digest(medium),
                   install_entry="ming-store --local-deb", updates_verified=False, installation_verified=False,

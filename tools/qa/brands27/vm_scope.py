@@ -111,6 +111,8 @@ def inspect(app):
     require(package.resolve() == package and package.is_file() and package.stat().st_size == pin["bytes"]
             and digest(package) == pin["sha256"])
     payload = launch_files(package, pin)
+    audit = runpy.run_path(str(HERE / "vm_evidence.py"))
+    payload["control_signals"] = audit["control_audit"](package, pin)
     with (folder / "launcher.json").open("x") as f:
         json.dump(payload, f)
 
