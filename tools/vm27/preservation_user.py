@@ -6,6 +6,7 @@ from pathlib import Path
 import pwd
 import runpy
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -126,6 +127,27 @@ def legacy(home, phase):
             db.close()
 
 
+SETTINGS_ENTRY = Path("/usr/local/bin/ming-settings")
+SETTINGS_MODULE = "ming_preservation_settings"
+
+
+def installed_settings():
+    # PyGObject derives registered GType names from Python module names.
+    # runpy's default <run_path> contains forbidden characters. Use the
+    # shipped script with a legal name that does not trigger its main loop.
+    path = SETTINGS_ENTRY
+    info = path.lstat()
+    assert (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+            and info.st_mode & 0o001 and path.resolve(strict=True) == path)
+    print("PRESERVE_SETTINGS_ENTRY", flush=True)
+    settings = runpy.run_path(str(path), run_name=SETTINGS_MODULE)
+    for name in ("MingSettings", "MingSettingsApp"):
+        assert settings[name].__module__ == SETTINGS_MODULE
+        assert settings[name].__gtype__.name.startswith(SETTINGS_MODULE + "+" + name)
+    print("PRESERVE_SETTINGS_TYPES", flush=True)
+    return settings
+
+
 def native(home, phase, from_xfce):
     from journal import Journal, data_path
     from ming_shell import desktop_grid, dock_model, dock_settings27, layout27, oobe_launch
@@ -135,7 +157,7 @@ def native(home, phase, from_xfce):
     edited = phase in ("upgraded", "returned", "persisted")
     if not from_xfce:
         assert oobe_launch.read_settings()["oobe"]["completed"] is True
-    settings = runpy.run_path("/usr/local/bin/ming-settings")
+    settings = installed_settings()
     if phase == "seed":
         settings["save_native_appearance"]("--wallpaper", str(home / SOURCE))
         dock_settings27.write_dnd(True)
@@ -158,6 +180,8 @@ def native(home, phase, from_xfce):
             assert image.size == (640, 400) and image.getpixel((36, 75)) == (33, 88, 91)
     else:
         assert settings["native_appearance"]()["wallpaper"] == str(home / SOURCE)
+
+    print("PRESERVE_BACKGROUND_READ", flush=True)
 
     def read_back(index):
         data = oobe_launch.read_settings()
@@ -197,6 +221,7 @@ def native(home, phase, from_xfce):
     finally:
         db.db.close()
 
+    print("PRESERVE_JOURNAL_DOCK_READ", flush=True)
     if edited:
         assert settings["native_appearance"]().get("wallpaper_fit", oobe_launch.read_settings()["appearance"]["wallpaper_fit"]) == "contain"
     if phase in ("upgraded", "persisted"):
@@ -229,7 +254,9 @@ def main():
     assert baseline in ("preview1", "c04")
     os.umask(0o027)
     sys.path[:0] = ["/usr/local/lib/ming-os/ming-tools", "/usr/lib/ming-os", "/usr/local/lib/ming-os", "/usr/local/bin"]
+    os.chdir(home)  # The root-owned observer directory is intentionally inaccessible.
     portable(home, phase)
+    print("PRESERVE_PORTABLE_READ", flush=True)
     if baseline == "preview1" and phase not in ("upgraded", "persisted"):
         legacy(home, phase)
     else:
@@ -239,8 +266,18 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:
+    except Exception as exc:
+        # No exception text, environment, account, user data or raw traceback.
         import traceback
-        locations = [item.lineno for item in traceback.extract_tb(sys.exc_info()[-1]) if item.filename == "<stdin>"]
-        print("PRESERVE_USER_FAILURE_" + "_".join(map(str, locations)), flush=True)
+        frames = traceback.extract_tb(exc.__traceback__)
+        locations = [item.lineno for item in frames if item.filename == "<stdin>"]
+        kind = type(exc).__name__
+        if kind not in ("AssertionError", "ImportError", "ModuleNotFoundError", "PermissionError",
+                        "FileNotFoundError", "OSError", "TimeoutError", "ValueError", "TypeError",
+                        "RuntimeError", "KeyError", "IndexError", "AttributeError", "CalledProcessError"):
+            kind = "other"
+        for item in frames:
+            if item.filename == str(SETTINGS_ENTRY):
+                print("PRESERVE_SETTINGS_LINE_" + str(item.lineno), flush=True)
+        print("PRESERVE_USER_FAILURE_" + kind + "_" + "_".join(map(str, locations)), flush=True)
         raise
