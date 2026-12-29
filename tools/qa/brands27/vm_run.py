@@ -15,6 +15,7 @@ ROOT = HERE.parents[2]
 sys.path[:0] = [str(HERE), str(ROOT / "tools/vm27")]
 import domestic_probe as lab
 import vm_guest
+import install_diagnosis as wps_diag
 import vm_evidence as evidence
 import vm_scope as scope
 from update_fixture import appliance, require
@@ -167,6 +168,8 @@ def prepare(vm):
         vm.protected = protected(vm, g)
         vm.snapshot = changes(g)
         vm.logs = evidence.snapshot(g)
+        if vm.plan["app"] == "wps" and not vm.plan["legacy"]:
+            vm.wps_before = wps_diag.snapshot(g)
         vm.baseline = DEPS["inventory"](g.read_file(DPKG))
         apps = json.loads(g.read_file(guest.CATALOG))["applications"]
         vm.report["store_removal_supported"] = sum(guest.reviewed_removal_entry(app, vm.plan) for app in apps) == 1
@@ -216,6 +219,8 @@ def inspect(vm, phase, complete):
         row["unchanged_package_files"] = changes(g) == vm.snapshot
         raw = g.read_file(DPKG)
         row["disk_evidence"] = evidence.diagnose(g, vm.logs, plan, raw)
+        if phase == "old" and plan["app"] == "wps" and not plan["legacy"]:
+            row["wps_diagnosis"] = wps_diag.diagnose(g, vm.wps_before, plan, row, raw)
         current = DEPS["inventory"](raw)
         row["installed_on_disk"] = current.get(plan["package"]) == [plan["old"]["version"], "amd64"]
         row["installed_set_sha256"] = DEPS["fingerprint"](current)
