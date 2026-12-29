@@ -1,4 +1,4 @@
-"""Immutable VM inputs from official DEB inspection 52536611558. No online resolver here."""
+"""Pinned VM inputs only. Never resolve online or admit a changed publisher object here."""
 import hashlib
 import json
 import os
@@ -13,7 +13,11 @@ HERE = Path(__file__).resolve().parent
 PINS = json.loads((HERE / "vm-pins.json").read_text())
 TARGETS = {"wps": ("libglu1-mesa",),
            "uuyc": ("apparmor", "libxres1", "qttranslations5-l10n", "libwebkit2gtk-4.1-0")}
-LIVE_BRANDS = {"workbuddy", "wps", "dingtalk"}
+LIVE_BRANDS = {"workbuddy", "wps", "dingtalk", "feishu"}
+PINS["feishu"] = json.loads((HERE / "feishu-pin.json").read_bytes())
+# Review 52551471994, exact control scripts and launcher inventory. Allows
+# offline evidence gathering only. Store admission is always held.
+FEISHU_REVIEW = "bf7bcc1ac5f43ff76135a895f2c3eaf22a115a01aaf2c503796f33d3091cd09f"
 AUDIT = 52536611558
 OLD = "7a61e33e72b58fd8adb76d7c06f7e83a70c770f2"
 IMAGE = ("52533652684 " + OLD + " 3251d6d0bbd55bb543e6fe45442a131e152cf1d148424929fdb504330f86e094 1872930816")
@@ -33,11 +37,14 @@ def request(path):
         return obj
     require(type(obj) is dict and set(obj) == {"brands", "image", "attempt"})
     brands = obj["brands"]
-    require(type(brands) is list and 1 <= len(brands) <= 3 and all(v in LIVE_BRANDS and v in PINS for v in brands)
+    require(type(brands) is list and 1 <= len(brands) <= len(LIVE_BRANDS) and all(v in LIVE_BRANDS and v in PINS for v in brands)
             and len(set(brands)) == len(brands) and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
     require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", obj["image"]))
     if "52533652684" == obj["image"].split()[0] or OLD == obj["image"].split()[1]:
         require(obj["image"] == IMAGE)
+    if "feishu" in brands:
+        require(FEISHU_REVIEW and int(obj["image"].split()[0]) > 52546966744,
+                "new candidate and completed static assessment required")
     return obj
 
 
@@ -112,10 +119,21 @@ def inspect(app):
     folder = Path("/packet")
     package = folder / "official.deb"
     require(os.geteuid() != 0 and Path("/.dockerenv").exists() and set(os.listdir("/sys/class/net")) == {"lo"})
-    pin = verified(app, json.loads((folder / "report.json").read_bytes()))
+    report = json.loads((folder / "report.json").read_bytes())
+    if app == "feishu":
+        check = runpy.run_path(str(HERE / "vm_feishu.py"))
+        pin = check["verify"](report)
+    else:
+        pin = verified(app, report)
     require(package.resolve() == package and package.is_file() and package.stat().st_size == pin["bytes"]
             and digest(package) == pin["sha256"])
-    payload = launch_files(package, pin)
+    if app == "feishu":
+        require(FEISHU_REVIEW, "missing static review")
+        check["inspect"]()
+        evaluation = json.loads((folder / "static.json").read_bytes())
+        payload = check["admit"](evaluation, FEISHU_REVIEW)
+    else:
+        payload = launch_files(package, pin)
     audit = runpy.run_path(str(HERE / "vm_evidence.py"))
     payload["control_signals"] = audit["control_audit"](package, pin)
     with (folder / "launcher.json").open("x") as f:
@@ -125,7 +143,12 @@ def inspect(app):
 def plan(app, folder, sha):
     require(app in LIVE_BRANDS, "static review only")
     report = json.loads((folder / "report.json").read_bytes())
-    pin = verified(app, report)
+    if app == "feishu":
+        check = runpy.run_path(str(HERE / "vm_feishu.py"))
+        pin = check["verify"](report)
+        require(FEISHU_REVIEW and sha != OLD, "static review only")
+    else:
+        pin = verified(app, report)
     require(report["source"] == os.environ["GITHUB_SHA"])
     file = folder / "official.deb"
     require(file.is_file() and file.resolve() == file and file.stat().st_size == pin["bytes"]
@@ -134,6 +157,12 @@ def plan(app, folder, sha):
     require(payload["desktop"]["sha256"] == pin["desktop_sha256"])
     obj = dict(app=app, package=pin["package"], desktop=pin["desktop"], command=pin["command"],
                executable=pin["command"].split()[0], legacy=sha == OLD)
+    if app == "feishu":
+        evaluation = json.loads((folder / "static.json").read_bytes())
+        expected = check["admit"](evaluation, FEISHU_REVIEW)
+        require(evaluation["host"] == pin["host"] and payload.keys() == set(expected) | {"control_signals"}
+                and all(payload[k] == v for k,v in expected.items()))
+        obj.update(origin_host=pin["host"], project_pin_checked=True)
     obj["old"] = obj["new"] = dict(version=pin["version"], size=pin["bytes"], sha256=pin["sha256"], payload=payload)
     return obj
 

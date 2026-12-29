@@ -18,9 +18,11 @@ HOSTS = ("lf26-ug-sign.feishucdn.com", "lf9-ug-sign.feishucdn.com")
 PIN = json.loads((HERE / "feishu-pin.json").read_bytes())
 ENTRY = "/usr/bin/bytedance-feishu-stable"
 MAIN = "/opt/bytedance/feishu/feishu"
+PLUGIN = "/opt/bytedance/feishu/libdeploy_alchemy_plugin.so"
+WRAPPER = "/opt/bytedance/feishu/bytedance-feishu"
 DESKTOP = "/usr/share/applications/bytedance-feishu.desktop"
 CANDIDATES = (ENTRY, MAIN, DESKTOP, "/opt/bytedance/feishu/feishu.sh",
-              "/opt/bytedance/feishu/bytedance-feishu", "/opt/bytedance/feishu/bytedance-feishu-stable",
+              WRAPPER, "/opt/bytedance/feishu/bytedance-feishu-stable",
               "/opt/bytedance/feishu/chrome-sandbox", "/opt/bytedance/feishu/feishu-bin")
 FLAGS = {
     "repo": rb"sources[.]list|[.]sources\b|apt-key|apt-config|signed-by|keyrings|trusted[.]gpg|gpg|add-apt-repository",
@@ -73,7 +75,7 @@ def control(package):
     return result
 
 
-def payload(stream):
+def payload(stream, extra=None):
     selected = {}
     protected = special = 0
     with tarfile.open(fileobj=stream, mode="r|") as archive:
@@ -83,6 +85,15 @@ def payload(stream):
                 protected += 1
             if item.isfile() and item.mode & 0o6000:
                 special += 1
+            if path == PLUGIN and extra is not None:
+                require("plugin" not in extra and item.isfile() and item.uid == item.gid == 0
+                        and not item.mode & 0o7022 and 0 < item.size <= 512*1024**2)
+                with archive.extractfile(item) as plugin:
+                    require(plugin.read(4) == b"\x7fELF")
+                    checksum = hashlib.sha256(b"\x7fELF")
+                    for chunk in iter(lambda: plugin.read(1024**2), b""):
+                        checksum.update(chunk)
+                extra["plugin"] = dict(bytes=item.size, sha256=checksum.hexdigest(), mode=oct(item.mode))
             if path not in CANDIDATES:
                 continue
             require(path not in selected and item.uid == item.gid == 0)
@@ -112,6 +123,50 @@ def verify(report):
     return scope.verified("feishu", report, dict(PIN, host=report["host"]))
 
 
+def audit_digest(record):
+    reviewed = {"control":record["control"], "payload":record["payload"]}
+    return hashlib.sha256(json.dumps(reviewed, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def admit(record, reviewed_digest):
+    # A digest of the sealed static inventory is required in addition to the
+    # DEB pin. It is a QA scope decision only, never a Store approval.
+    require(re.fullmatch("[0-9a-f]{64}", reviewed_digest or "") and audit_digest(record) == reviewed_digest)
+    require(record["app"] == "feishu" and record["host"] in HOSTS and record["beta"] is True
+            and record["project_sha256"] == PIN["sha256"] and record["bytes"] == PIN["bytes"]
+            and record["project_pin_checked"] is True and record["version"] == PIN["version"]
+            and record["publisher_sha256"] is None and record["publisher_digest_checked"] is False
+            and record["primary_signature_verified"] is False and record["static_only"] is True
+            and record["installed"] is record["launched"] is record["approved"] is False)
+    payload = record["payload"]
+    require(payload["special_files"] == payload["protected_entries"] == 0)
+    require(record["control"].keys() == PIN["maintainers"].keys())
+    for key, script in record["control"].items():
+        # The pinned postinst contains one desktop owner adjustment. Allow
+        # no other privileged commands and never accept a changed body.
+        privilege = script["lines"].get("privilege", [])
+        require(script["sha256"] == PIN["maintainers"][key]["sha256"]
+                and (not privilege or (key == "postinst" and privilege == [179]))
+                and not set(script["lines"]) & {"repo","network","autostart","safety"})
+    files = payload["selected"]
+    require(files[DESKTOP]["sha256"] == PIN["desktop_sha256"])
+    require(files[ENTRY]["kind"] == "link" and files[ENTRY]["target"] == WRAPPER
+            and files[MAIN]["kind"] == "elf" and files[MAIN]["mode"] == "0o755"
+            and files[MAIN]["sha256"] == "39820825af2af2c79f9bae94cb33d4dc3285e590725945def51ca349fdb6e3c5")
+    item = files[WRAPPER]
+    require(item["kind"] in ("elf", "script") and item["mode"] == "0o755"
+            and not set(item.get("lines", {})) & {"repo","privilege","network","autostart","safety"})
+    plugin = record.get("deployment_plugin")
+    if plugin is not None:
+        require(type(plugin) is dict and set(plugin) == {"bytes","sha256","mode"}
+                and type(plugin["bytes"]) is int and 0 < plugin["bytes"] <= 512*1024**2
+                and re.fullmatch("[a-f0-9]{64}", plugin["sha256"]) and plugin["mode"] in ("0o644","0o755"))
+    return {"deployment_plugin":plugin, "desktop":{"path":DESKTOP,"regular":True,"sha256":PIN["desktop_sha256"]},
+            "program":{"path":WRAPPER,"regular":True,"sha256":item["sha256"],
+                       "wrapper":item["kind"] == "script","unsafe":False},
+            "main":{"path":MAIN,"regular":True,"sha256":files[MAIN]["sha256"]}}
+
+
 def inspect():
     packet = Path("/packet")
     package = packet / "official.deb"
@@ -121,15 +176,16 @@ def inspect():
     require(package.resolve() == package and package.is_file() and package.stat().st_size == pin["bytes"]
             and scope.digest(package) == pin["sha256"])
     checks = control(package)
+    extra = {}
     with subprocess.Popen(["timeout", "180s", "dpkg-deb", "--fsys-tarfile", str(package)],
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        files = payload(proc.stdout)
+        files = payload(proc.stdout, extra)
         require(proc.wait(timeout=10) == 0)
     evidence = dict(app="feishu", beta=True, static_only=True, first_run=52549340116,
                     host=pin["host"], project_sha256=pin["sha256"], bytes=pin["bytes"],
                     version=pin["version"], project_pin_checked=True, publisher_digest_checked=False,
                     publisher_sha256=None, primary_signature_verified=False, control=checks, payload=files,
-                    installed=False, launched=False, approved=False)
+                    deployment_plugin=extra.get("plugin"), installed=False, launched=False, approved=False)
     with (packet / "static.json").open("x") as f:
         json.dump(evidence, f, indent=2)
 

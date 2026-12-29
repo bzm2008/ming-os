@@ -1,4 +1,5 @@
 """One pinned DEB per fresh, networkless KVM. No production endpoints or guest text export."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -75,6 +76,41 @@ def changes(g):
              "/var/log/ming-package-installer.log", str(guest.JOURNAL))}
 
 
+def sensitive_inventory(g):
+    # Never export account records, file names or hashes. These comparisons
+    # apply only to the one freshly installed synthetic guest.
+    groups = {
+        "accounts": ("/etc/passwd", "/etc/group", "/etc/shadow", "/etc/gshadow"),
+        "sources": ("/etc/apt/sources.list", "/etc/apt/sources.list.d", "/etc/apt/apt.conf.d",
+                    "/etc/apt/preferences.d", "/etc/apt/apt.conf"),
+        "keyrings": ("/usr/share/keyrings", "/etc/apt/keyrings", "/etc/apt/trusted.gpg.d", "/etc/apt/trusted.gpg"),
+        "policy": ("/etc/sudoers", "/etc/sudoers.d", "/etc/polkit-1", "/usr/share/polkit-1", "/etc/pam.d"),
+        "startup": ("/etc/xdg/autostart", "/etc/cron.d", "/usr/lib/systemd/system", "/usr/lib/systemd/user",
+                    "/etc/systemd/system", "/etc/systemd/user", "/home/mingtester/.config/autostart",
+                    "/home/mingtester/.config/systemd/user")}
+    result = {}
+    for label, roots in groups.items():
+        snapshot = {}
+        for root in roots:
+            paths = [root]
+            if g.is_dir(root) and not g.is_symlink(root) and g.realpath(root) == root:
+                paths.extend(root + "/" + subpath for subpath in g.find(root))
+            require(len(paths) < 6000, "inventory limit")
+            for path in paths:
+                if not g.exists(path) and not g.is_symlink(path):
+                    continue
+                info = g.lstatns(path)
+                state = [info[k] for k in ("st_uid","st_gid","st_mode")]
+                if g.is_symlink(path):
+                    state.append(g.readlink(path))
+                elif g.is_file(path):
+                    require(0 <= info["st_size"] <= 32*1024**2, "inventory size")
+                    state.append(g.checksum("sha256", path))
+                snapshot[path] = state
+        result[label] = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).digest()
+    return result
+
+
 def protected(vm, g):
     files = lab.host_files(vm, g)
     for item in ("/etc/apt/sources.list.d/ming-debian.list", "/etc/apt/ming27/auto-main.list",
@@ -117,6 +153,11 @@ def prepare(vm):
         g.write(path, body)
         g.chmod(0o644, path)
         require(g.read_file(path) == body and g.statns(path)["st_uid"] == 0, "fixture readback")
+        if vm.plan["app"] == "feishu":
+            vm.before_sensitive = sensitive_inventory(g)
+            for path in (vm.plan["executable"], "/etc/alternatives/bytedance-feishu-stable",
+                         "/opt/bytedance/feishu", "/var/log/bytedance-feishu-installer"):
+                require(not g.exists(path) and not g.is_symlink(path), "existing alias")
         vm.protected = protected(vm, g)
         vm.snapshot = changes(g)
         vm.logs = evidence.snapshot(g)
@@ -158,6 +199,13 @@ def inspect(vm, phase, complete):
         require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 8192
                 and g.statns(path)["st_uid"] == g.statns(str(guest.HOME))["st_uid"], "guest evidence")
         row["guest"] = data = lab.checked(json.loads(g.read_file(path)))
+        if plan["app"] == "feishu":
+            now = sensitive_inventory(g)
+            row["sensitive_changes"] = {k: now[k] != v for k,v in vm.before_sensitive.items()}
+            row["deployment"] = evidence.deployment(g, plan["old"]["payload"]["deployment_plugin"])
+            if any(row["sensitive_changes"].values()) or row["deployment"]["release_hold"]:
+                vm.report["release_hold"] = True
+            save(vm, phase + "-deployment-observed")
         row["policy_unchanged"] = protected(vm, g) == vm.protected
         row["unchanged_package_files"] = changes(g) == vm.snapshot
         raw = g.read_file(DPKG)
@@ -173,7 +221,11 @@ def inspect(vm, phase, complete):
             lab.verify_indexes(g, vm.report["dependency_cache"])
         verified = installation_delta(row, vm.baseline, plan, phase, current)
         save(vm, phase + "-disk-evidence")
-        require(row["policy_unchanged"] and verified, "system changed")
+        require(row["policy_unchanged"] and verified and not any(row.get("sensitive_changes", {}).values()), "system changed")
+        if plan["app"] == "feishu" and phase != "remove" and row["installed_on_disk"]:
+            deployment = row["deployment"]
+            require(deployment["shipped"] == deployment["present"]
+                    and (not deployment["present"] or deployment["file_verified"]), "unexpected deployment plugin")
         if not plan["legacy"] and complete:
             require(row["disk_evidence"]["root_staging_left"] == 0, "root staging residue")
         if row["success_journal"] and not row["transaction_marked"]:
@@ -211,6 +263,8 @@ def inspect(vm, phase, complete):
                          and data["cache_count"] == count), "authorized package set")
             row["install_verified"] = True
             vm.report.update(installation_verified=True, installed_at_mib=vm.memory)
+        if plan["app"] == "feishu" and complete:
+            require(data["alias_verified"], "publisher alias mismatch")
         row["window_verified"] = bool(complete and window_evidence(data))
         row["renderer_verified"] = renderer_evidence(data)
         row["normal_exit_verified"] = (row["window_verified"] and data.get("window_closed") is True
@@ -314,7 +368,7 @@ def exercise(vm, secret):
                      normal_exit_verified=all(p["normal_exit_verified"] for p in phases),
                      renderer_verified=all(p["renderer_verified"] for p in phases),
                      uninstall_verified=vm.report["remove"]["verified"])
-    vm.report["passed"] = install == "old" and all(vm.report[k] for k in (
+    vm.report["passed"] = install == "old" and not vm.report.get("release_hold") and all(vm.report[k] for k in (
         "installation_verified", "reopened_after_cold_boot", "normal_exit_verified", "renderer_verified", "uninstall_verified"))
     save(vm, "verified" if vm.report["passed"] else "partial")
 
@@ -337,8 +391,14 @@ def main(folder, app):
     medium = folder / "brand.iso"
     require(medium.resolve() == medium and medium.is_file() and medium.stat().st_nlink == 1, "input medium")
     report["maintainer_signal_lines"] = evidence.checked_static(plan["old"]["payload"]["control_signals"], scope.PINS[app])
+    if app == "feishu":
+        report.update(beta=True, project_pin_checked=True, publisher_sha256=None,
+                      publisher_digest_checked=False, download_host=plan["origin_host"],
+                      control_payload_review=scope.FEISHU_REVIEW, release_hold=True, static_review_run=52551471994,
+                      review_scope="isolated side-effect observation only",
+                      deployment_plugin=plan["old"]["payload"]["deployment_plugin"])
     report["wps_web_transfer_tested"] = False
-    report.update(app=app, publisher_object=scope.PINS[app], original_audit=scope.AUDIT, attempt=request["attempt"],
+    report.update(app=app, publisher_object=scope.PINS[app], original_audit=52549340116 if app == "feishu" else scope.AUDIT, attempt=request["attempt"],
                   qa_source=os.environ["GITHUB_SHA"], media_sha256=scope.digest(medium),
                   install_entry="ming-store --local-deb", updates_verified=False, installation_verified=False,
                   uninstall_verified=False, reopened_after_cold_boot=False, real_accounts=False, agreement_accepted=False,

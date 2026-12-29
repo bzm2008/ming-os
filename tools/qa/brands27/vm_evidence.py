@@ -213,3 +213,34 @@ def diagnose(g, baseline, plan, raw_status):
         out["desktop_layout"] = opt_desktop(g, plan)
     out["root_staging_left"] = sum(n.startswith("ming-install-") for n in g.ls("/var/tmp"))
     return out
+
+
+def deploy_signals(raw):
+    # Only the installer's fixed step vocabulary. Never read deploy.log.
+    return {key: token in raw for key, token in {
+        "attempted": b"command_start step=alchemy_plugin_deploy command=alchemy_deploy",
+        "completed": b"command_end step=alchemy_plugin_deploy command=alchemy_deploy status=0",
+        "skipped_missing": b"reason=alchemy_plugin_missing",
+        "timed_out": b"reason=deploy_timed_out", "failed": b"reason=deploy_failed",
+        "desktop_copy": b"command=copy_desktop_entry", "client_termination": b"command=kill_running_client",
+        "install_error": b"event=install_end result=failure"}.items()}
+
+
+def deployment(g, plugin):
+    path = "/opt/bytedance/feishu/libdeploy_alchemy_plugin.so"
+    checked = False
+    if g.is_file(path):
+        meta = g.statns(path)
+        checked = bool(plugin and g.realpath(path) == path and meta["st_uid"] == meta["st_gid"] == 0
+                       and meta["st_size"] == plugin["bytes"] and not meta["st_mode"] & 0o7022
+                       and oct(meta["st_mode"] & 0o7777) == plugin["mode"]
+                       and g.checksum("sha256", path) == plugin["sha256"])
+    log = "/var/log/bytedance-feishu-installer/install.log"
+    data = dict(shipped=plugin is not None, present=bool(g.is_file(path)), file_verified=checked,
+                audit_available=False, release_hold=True)
+    if g.is_file(log) and g.realpath(log) == log:
+        info = g.statns(log)
+        if info["st_uid"] == 0 and info["st_nlink"] == 1 and 0 < info["st_size"] <= 256*1024:
+            data.update(deploy_signals(g.read_file(log)))
+            data["audit_available"] = True
+    return data

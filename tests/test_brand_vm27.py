@@ -105,6 +105,22 @@ class BrandVM(unittest.TestCase):
             with self.assertRaises(ValueError):
                 scope.plan("codebuddy", None, scope.OLD)
 
+    def test_feishu_only_for_new_image_and_deployment_redaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "request"
+            old = dict(brands=["feishu"], image=scope.IMAGE, attempt=1)
+            path.write_text(json.dumps(old))
+            with self.assertRaises(ValueError):
+                scope.request(path)
+            new = dict(old, image="52560000000 " + "7"*40 + " " + "1"*64 + " 1900000000")
+            path.write_text(json.dumps(new))
+            self.assertEqual(scope.request(path), new)
+        signals = runner["evidence"].deploy_signals(
+            b"event=command_start step=alchemy_plugin_deploy command=alchemy_deploy PRIVATE\nreason=deploy_timed_out")
+        self.assertTrue(signals["attempted"] and signals["timed_out"])
+        self.assertFalse(signals["completed"])
+        self.assertNotIn("PRIVATE",json.dumps(signals))
+
     def test_feishu_exact_hosts_and_no_publisher_hash_claim(self):
         pin = feishu["PIN"]
         fields = {"Package": pin["package"], "Version": pin["version"], "Architecture": "amd64"}
@@ -121,6 +137,51 @@ class BrandVM(unittest.TestCase):
                 feishu["verify"](dict(report, **change))
         result = feishu["signals"](b"apt-config shell SECRET\n chmod 4755 example\n# not exported")
         self.assertEqual(result, {"repo":[1], "chmod":[2]})
+
+    def test_ide_both_versions_held(self):
+        hold = json.loads((HERE / "ide-hold.json").read_bytes())
+        self.assertEqual(hold["package"],"codebuddy-cn")
+        self.assertEqual(hold["admission"], "deny-apt-trust-mutation")
+        self.assertEqual(hold["maintainer_sha256"]["postinst"],
+                         "59967330957edd432c9e3aa0aff0c2b3abeffec83fa4bd368d9fe1bf5e168a74")
+        self.assertEqual([p["version"] for p in hold["releases"]], ["5.0.1","5.1.0"])
+        for row in hold["releases"]:
+            self.assertNotIn(row["selector"], scope.LIVE_BRANDS)
+            self.assertNotIn(row["selector"], guest.BRANDS)
+            with self.assertRaises(ValueError):
+                scope.plan(row["selector"], None, "0"*40)
+
+    def test_feishu_dynamic_admission_requires_exact_reviewed_inventory(self):
+        pin = feishu["PIN"]
+        entries = {feishu["DESKTOP"]:dict(sha256=pin["desktop_sha256"]),
+                   feishu["ENTRY"]:dict(kind="link",target=feishu["WRAPPER"]),
+                   feishu["WRAPPER"]:dict(kind="script",mode="0o755",sha256="8"*64),
+                   feishu["MAIN"]:dict(kind="elf",mode="0o755",
+                            sha256="39820825af2af2c79f9bae94cb33d4dc3285e590725945def51ca349fdb6e3c5")}
+        controls = {k:dict(sha256=v["sha256"],lines={}) for k,v in pin["maintainers"].items()}
+        report = dict(app="feishu",host=pin["host"],static_only=True,version=pin["version"],
+                      project_sha256=pin["sha256"],bytes=pin["bytes"],project_pin_checked=True,beta=True,
+                      publisher_sha256=None,publisher_digest_checked=False,primary_signature_verified=False,
+                      installed=False,launched=False,approved=False,control=controls,
+                      payload=dict(selected=entries,protected_entries=0,special_files=0))
+        digest = feishu["audit_digest"](report)
+        admit = feishu["admit"]
+        with self.assertRaises(ValueError):
+            admit(report,None)
+        self.assertEqual(admit(report,digest)["program"]["path"],feishu["WRAPPER"])
+        for bad in (dict(special_files=1),dict(protected_entries=1)):
+            with patch.dict(report["payload"],bad), self.assertRaises(ValueError):
+                admit(report,feishu["audit_digest"](report))
+        with patch.dict(entries[feishu["ENTRY"]],target="/tmp/other"), self.assertRaises(ValueError):
+            admit(report,feishu["audit_digest"](report))
+        with patch.dict(entries[feishu["WRAPPER"]],lines={"safety":[2]}), self.assertRaises(ValueError):
+            admit(report,feishu["audit_digest"](report))
+        with patch.dict(controls["postinst"],lines={"privilege":[180]}), self.assertRaises(ValueError):
+            admit(report,feishu["audit_digest"](report))
+        with patch.dict(controls["postinst"],lines={"repo":[3]}), self.assertRaises(ValueError):
+            admit(report,feishu["audit_digest"](report))
+        with patch.dict(controls["postinst"],lines={"symlink":[4]}), self.assertRaises(ValueError):
+            admit(report,digest)
 
     def test_pinned_evidence(self):
         for app, pin in scope.PINS.items():

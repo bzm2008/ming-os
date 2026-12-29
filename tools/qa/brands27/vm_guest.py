@@ -20,7 +20,7 @@ ORIGINAL_MATCH = base.matching_request
 ORIGINAL_RESULT = base.result
 CACHE = base.HOME / ".cache/ming-os/store/local-deb"
 APPROVAL = Path("/usr/local/lib/ming-os/ming_apt_plan.py")
-BRANDS = {"workbuddy", "dingtalk", "wps"}
+BRANDS = {"workbuddy", "dingtalk", "wps", "feishu"}
 REFUSALS = ("missing", "conflict", "dpkg_broken", "identity", "protected", "untrusted", "architecture",
             "unavailable", "timeout", "remove", "busy", "held", "upgrade", "invalid_target")
 
@@ -30,6 +30,7 @@ def configure():
     base.PHASES = ("old", "retry", "reopen", "remove")
     base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed",
                     "package-state", "package-audit", "staging-residue", "wrong-stage")
+    base.FLAGS += ("alias_verified", "libgcc_s1_installed", "libgcc1_provided", "pulse_tools_installed")
     base.FLAGS += tuple("preview_" + k for k in REFUSALS)
     base.FLAGS += ("ui_plan_matches", "ui_retry", "ui_reread", "ui_warning", "ui_done",
                    "ui_offline", "ui_disk_short", "ui_launcher_warning", "ui_refresh_warning",
@@ -143,6 +144,12 @@ def preflight(data, plan, phase):
                 if phase != "old" else dict(installed=False))
     require(check["package_state"](pkg) == expected and not check["run"]("dpkg", "--audit")
             and not base.owner["focused_agent"](), "not-clean")
+    if plan["app"] == "feishu":
+        require(not plan["legacy"] and plan.get("project_pin_checked") is True, "identity")
+        data["libgcc_s1_installed"] = check["package_state"]("libgcc-s1")["installed"]
+        data["pulse_tools_installed"] = check["package_state"]("pulseaudio-utils")["installed"]
+        provides = check["run"]("dpkg-query", "-W", "-f=${Provides}", "libgcc-s1", allowed=(0, 1))
+        data["libgcc1_provided"] = any(row.strip().split(" ")[0] == "libgcc1" for row in provides.split(","))
     data["unplanned_process"] = bool(check["vendor_processes"](plan["app"]))
     require(not data["unplanned_process"], "auto-started")
     staging(data)
@@ -211,6 +218,11 @@ def entry(plan, owned, data):
             and program.lstat().st_uid == 0 and os.access(program, os.X_OK)
             and secure(program.resolve(), owned, package)
             and base.payload_matches(program.resolve(), payload["program"]), "binary-owner")
+    if plan["app"] == "feishu":
+        main = Path("/opt/bytedance/feishu/feishu")
+        require(program.is_symlink() and os.readlink(program) == "/opt/bytedance/feishu/bytedance-feishu"
+                and secure(main, owned, package) and base.payload_matches(main, payload["main"]), "binary-path")
+        data["alias_verified"] = True
     data["launcher_wrapper"] = payload["program"]["wrapper"]
     require(not payload["program"]["unsafe"], "wrapper")
     info = base.Gio.DesktopAppInfo.new(plan["desktop"])
