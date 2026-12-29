@@ -39,8 +39,12 @@ PHASES = ('joined','cut','absent','returned')
 
 def checked(vm, phase):
     build = identity(vm)
+    firmware_ok = ((vm.firmware == 'bios' and not vm.flags) or
+                   (vm.firmware == 'uefi' and vm.flags == [
+                       '-drive', 'if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
+                       '-drive', f"if=pflash,format=raw,unit=1,file={vm.work/'nvram.fd'}"]))
     require(os.environ.get('CI')=='true' and vm.storage_check and not vm.metrics and not vm.extended
-            and phase in (*PHASES,'setup') and vm.firmware=='bios' and not vm.flags
+            and phase in (*PHASES,'setup') and firmware_ok
             and not any([vm.online_check,vm.usb_check,vm.wifi_check,vm.update_check,vm.interaction_check])
             and vm.memory==4096, 'unexpected storage setup')
     return build
@@ -139,8 +143,12 @@ OnlyShowIn=Ming;
         (vm.out/'storage-coverage.json').write_text(json.dumps(dict(
             source=build['source_commit'], required=vm.storage_browser,
             checks=['firefox_portal', 'photo_export', 'scratch_encode', 'directory_binding',
-                    'synthetic_hibr_header'], legacy_skipped=not vm.storage_browser), indent=2))
+                    'synthetic_hibr_header','two_ntfs_variants','bitlocker_signature','appimage_payload'], legacy_skipped=not vm.storage_browser), indent=2))
         if vm.storage_browser:
+            from storage_app_probe import fixture_files
+            require(g.is_file('/usr/local/lib/ming-os/ming_appimage_storage.py') and
+                    g.is_file('/usr/local/bin/ming-appimage-installer'), 'missing installed AppImage service')
+            paths.update(fixture_files(vm.work))
             paths['/usr/lib/ming-os/storage-browser.py'] = Path(__file__).with_name('storage_browser.py').read_bytes()
         else:
             (vm.out/'storage-firefox.json').write_text(json.dumps({'tested':False, 'reason':'older_image'}))
@@ -216,6 +224,43 @@ def browser_evidence(vm, g):
     (vm.out/'storage-firefox.json').write_text(json.dumps(dict(report, tested=True), indent=2))
 
 
+def check_applications(phase, row):
+    checks = {'joined': ('app_noexec_refused',), 'absent': ('app_offline_refused',),
+              'returned': ('app_confirmed', 'app_no_home_copy', 'app_watermark_refused', 'app_upgraded',
+                           'app_reconnected', 'app_rollback', 'app_uninstall', 'app_preferences_preserved')}
+    require(all(row.get(key) is True for key in checks[phase]), 'incomplete application evidence')
+    if phase == 'returned':
+        require(all(re.fullmatch(r'[0-9a-f]{64}',row[key]) for key in (
+                'app_uuid_sha256','app_source_sha256','app_v1_sha256','app_v2_sha256'))
+                and row['app_v1_sha256'] != row['app_v2_sha256']
+                and row['app_disk_dev'] != row['app_home_dev']
+                and row['app_free_delta'] >= row['app_bytes_allocated'] > 0
+                and row['app_bytes_released'] >= row['app_bytes_allocated'], 'unproven volume payload')
+
+
+def verify_mounted_app(vm, row):
+    """Export only validated synthetic data from the offline test owner."""
+    with appliance(vm, True) as (g, build):
+        require(build == identity(vm), 'media changed after reconnect')
+        path = '/home/mingtester/.ming-qa-storage/appimage-mount.json'
+        require(g.is_file(path) and g.realpath(path) == path and 0 < g.filesize(path) < 1200,
+                'missing synthetic mount evidence')
+        observed = json.loads(g.read_file(path))
+        pinned = json.loads(g.read_file(CONFIG))
+    require(re.fullmatch(r'/dev/sd[a-z]+', observed['source'])
+            and hashlib.sha256(observed['source'].encode()).hexdigest() == row['app_source_sha256']
+            and hashlib.sha256(pinned['data'].encode()).hexdigest() == row['app_uuid_sha256'],
+            'application mount evidence mismatch')
+    root = Path('/mnt/cut/Library/.ming-appimages') / row['app_v1_sha256']
+    expected = dict(mount='/mnt/cut', source=observed['source'], uuid=pinned['data'], device=row['app_disk_dev'],
+                    installed=str(root/(row['app_v1_sha256']+'.AppImage')),
+                    upgraded=str(root/(row['app_v2_sha256']+'.AppImage')))
+    require(observed == expected, 'application data was not bound to the permitted volume')
+    (vm.out/'storage-application-mount.json').write_text(json.dumps(
+        dict(expected, fixture_only=True, raw_external_storage=False, install_delta=row['app_free_delta'],
+             uninstall_delta=row['app_bytes_released'], firmware=vm.firmware), indent=2))
+
+
 def exercise(vm, secret):
     check = checked(vm,'setup')
     normal_power(vm,'shutdown')
@@ -256,11 +301,18 @@ def exercise(vm, secret):
         else:
             raise RuntimeError('missing storage result '+phase)
         if phase == 'cut':
+            if record:
+                error = json.loads(record[1])
+                if error.get('passed') is False:
+                    (vm.out/'storage-cut-failure.json').write_text(json.dumps(
+                        {key: value for key,value in error.items() if type(value) is int}, indent=2))
             require(b'midwrite' in logged and vm.proc.poll() is not None, 'power loss not exercised')
             continue
         item = json.loads(record[1])
         (vm.out/('storage-'+phase+'.json')).write_text(json.dumps(item,indent=2))
         require(item['phase']==phase and item.get('passed') is True, 'guest storage test failed '+phase)
+        if vm.storage_browser:
+            check_applications(phase,item)
         print('Verified storage phase',phase,flush=True)
         results[phase]=item
         if phase == 'joined':
@@ -310,6 +362,8 @@ def exercise(vm, secret):
             require(vm.proc.wait(timeout=100)==0, 'guest did not shut down')
             vm.stream.close()
             vm.sock.close()
+        if vm.storage_browser and phase == 'returned':
+            verify_mounted_app(vm, item)
         verify_windows(vm, phase)
     require(len({r['source_sha256'] for r in results.values()})==1,'changed document')
     require(checked(vm,'setup')==check,'identity changed')

@@ -107,7 +107,7 @@ class VM:
                 '-device', 'virtio-blk-pci,drive=installed,serial=MingSystem' + order]
         if probe_disks:
             from storage_probe import windows_arguments, windows_count
-            if nic != 'none' or bool(iso) != (name == 'live') or self.firmware != 'bios':
+            if nic != 'none' or bool(iso) != (name == 'live') or self.firmware not in ('bios', 'uefi'):
                 raise ValueError('unexpected multi-disk fixture environment')
             args.extend(windows_arguments(self))
             extra = windows_count(self)
@@ -815,6 +815,9 @@ def exercise(vm,iso,cycles):
         from installer_view import historical_loader
         historical_loader(vm, target)
         return
+    if getattr(vm, 'storage_check', False):
+        from installer_view import check_loader_target
+        check_loader_target(vm, target)
     vm.click(1009,632)
     form=vm.wait('account',r'姓名|名字|登录名|密码|全名|password|[Uu]sername',15)
     if not re.search(r'密码|password',form,re.I):
@@ -885,6 +888,11 @@ def exercise(vm,iso,cycles):
         raise RuntimeError('summary not reached; review the unfilled form')
     if target not in summary or gib not in disk:
         raise RuntimeError('target not confirmed in summary')
+    if getattr(vm, 'storage_check', False):
+        unexpected = [node for node in re.findall(r'/dev/(?:[sv]d[a-z]+|nvme[0-9]+n[0-9]+)', summary)
+                      if node != target]
+        if unexpected:
+            raise RuntimeError('installation summary includes an unselected disk')
     vm.capture('summary')
     print('Confirmed installer summary on the single empty virtual disk',flush=True)
     vm.click(1010,632)

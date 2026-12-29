@@ -61,7 +61,14 @@ def mount_extra(uid, target, user, phase, external, expected_size):
     directory = Path('/mnt') / target
     require(not directory.exists())
     directory.mkdir()
-    subprocess.run(['mount', '-t', 'ext4', '-o', 'nodev,nosuid,noexec', str(disk),
+    # Only this UUID/size/ancestry-checked private data image on two boots can run the
+    # benign AppImage fixtures. The external disk and first mount always stay noexec.
+    probe = Path('/usr/lib/ming-os/storage-app-probe.py')
+    allow = (not external and phase in ('cut','returned') and probe.is_file()
+             and probe.resolve(strict=True) == probe and probe.stat().st_uid == 0
+             and not probe.stat().st_mode & 0o022)
+    options = 'nodev,nosuid,exec' if allow else 'nodev,nosuid,noexec'
+    subprocess.run(['mount', '-t', 'ext4', '-o', options, str(disk),
                     str(directory)], timeout=20, check=True)
     require(directory.stat().st_dev == disk.stat().st_rdev)
     if phase == 'joined':
@@ -110,6 +117,12 @@ def exercise():
         if phase == 'cut':
             with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as writer:
                 line = writer.stdout.readline(3072)
+                if line.lstrip().startswith(b'{'):
+                    failed = json.loads(line)
+                    require(failed.get('passed') is False and type(failed.get('failed_line')) is int)
+                    emit(dict(phase=phase,passed=False,failed_line=failed['failed_line'],
+                              probe_line=int(failed.get('probe_line',0))))
+                    return
                 require(line.strip() == b'MIDWRITE')
                 mark('midwrite')
                 writer.wait(timeout=50)

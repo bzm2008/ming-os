@@ -119,7 +119,7 @@ def guard(phase):
     source = link.resolve(strict=True)
     check(re.fullmatch("/dev/(sd|vd)[a-z]+", str(source)))
     mounted = subprocess.check_output(["/usr/bin/findmnt", "-rn", "--target", str(root),
-                                      "-o", "SOURCE,FSTYPE,TARGET"], text=True, timeout=4)
+                                      "-o", "SOURCE,FSTYPE,TARGET"], universal_newlines=True, timeout=4)
     check(mounted.strip().split() == [str(source), "ext4", str(root.parent)])
     return root, uuid, str(source)
 

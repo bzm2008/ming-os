@@ -346,6 +346,7 @@ def joined(storage, backup):
     archive = backup.preview("backup", migrated, DATA)
     check(len(archive.entries) == 1 and not archive.skipped and backup.execute(archive).is_file())
     measured = automatic(routes)
+    measured.update(check_user_app("joined"))
     interrupt_copy(storage)
     return current, dict(**measured, usb_rejected=True, duplicate_rejected=True, cross_device=True,
                          kept_both=True, pending_after_exit=True, copy_sha256=record.digest,
@@ -425,6 +426,16 @@ def returned(storage, backup):
                          restored_files=len(restore.entries))
 
 
+def check_user_app(phase):
+    import runpy
+    probe = Path('/usr/lib/ming-os/storage-app-probe.py')
+    if not probe.is_file():
+        check(not (LIB / 'ming_appimage_storage.py').exists())
+        return {}
+    check(probe.resolve(strict=True) == probe and not probe.stat().st_uid and not probe.stat().st_mode & 0o022)
+    return runpy.run_path(str(probe), run_name='ming_storage_app_qa')['exercise'](phase)
+
+
 def main():
     phases = {"joined": joined, "cut": cut, "absent": absent, "returned": returned}
     phase = sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in phases else "invalid"
@@ -435,20 +446,24 @@ def main():
         storage, backup = installed()
         devices = topology(phase)
         check_mounts(storage, phase)
+        application = check_user_app(phase) if phase != "joined" else {}
         current, fields = phases[phase](storage, backup)
+        fields.update(application)
         result = dict(phase=phase, passed=True, eligible=len(current.eligible),
                       offline=current.offline, capacity_unique=True, **devices, **fields)
     except Exception as exc:
         # Report the failing guest check without disclosing exception values,
         # host paths, device identifiers or user data to the serial collector.
-        line = 0
+        line = probe_line = 0
         trace = exc.__traceback__
         while trace:
             code = trace.tb_frame.f_code
             if code.co_filename == __file__ and code.co_name not in ("check", "rejected"):
                 line = trace.tb_lineno
+            if code.co_filename.endswith("/storage-app-probe.py") and code.co_name != "check":
+                probe_line = trace.tb_lineno
             trace = trace.tb_next
-        print(json.dumps(dict(phase=phase, passed=False, failed_line=line), separators=(",", ":")))
+        print(json.dumps(dict(phase=phase, passed=False, failed_line=line, probe_line=probe_line), separators=(",", ":")))
         return 1
     print(json.dumps(result, separators=(",", ":")))
     return 0
