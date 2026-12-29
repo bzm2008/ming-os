@@ -288,3 +288,34 @@ test('provider cancellation and close tear down the original Unix request; an in
     await waitForClose;
     assert.equal(hit, 3);
   });
+
+test('desktop provider binds every turn to the starting account without passing its token', async t => {
+  const revision = 'a'.repeat(64);
+  const seen = [];
+  const {connect} = await fixture(t, (req, res) => {
+    assert.equal(req.headers.authorization, undefined);
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/account') {
+      res.end(JSON.stringify({loggedIn:true, mode:'free', revision, token:'never-project'}));
+      return;
+    }
+    seen.push(req.headers['x-ming-revision']);
+    assert.equal(req.headers['x-ming-app'], 'ming-tea');
+    req.resume();
+    res.end(JSON.stringify({choices:[]}));
+  });
+  const account = await createScaAccount({connect}).getAccount();
+  assert.equal(account.revision, revision);
+  assert.equal(account.token, undefined);
+  await assert.rejects(startScaProvider({connect,revision:'invalid'}), {code:'conflict'});
+  const service = await startScaProvider({connect, revision:account.revision});
+  t.after(()=>service.close());
+  for (const index of [1,2]) {
+    const response = await fetch(service.baseUrl + '/chat/completions', {
+      method:'POST', headers:{Authorization:'Bearer '+service.apiKey, 'X-Ming-Revision':'b'.repeat(64)},
+      body:JSON.stringify({model:'auto', messages:[{role:'user',content:String(index)}]}),
+    });
+    assert.deepEqual(await response.json(), {choices:[]});
+  }
+  assert.deepEqual(seen,[revision,revision]);
+});

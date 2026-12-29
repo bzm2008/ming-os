@@ -1193,3 +1193,42 @@ def test_ruoheng_account_bridge_routes_text_and_cancels_only_the_disconnected_ho
                 await asyncio.to_thread(core.chat, "合成页面", {})
             assert not core._owner_streams
     asyncio.run(run())
+
+
+def test_desktop_logout_fences_content_before_keyring_clear_finishes():
+    async def run():
+        blocked = asyncio.Event()
+        release = asyncio.Event()
+        sending = asyncio.Event()
+        sent = []
+
+        async def upstream(request):
+            if request.path.endswith("/usage"):
+                sending.set()
+                await release.wait()
+                return web.json_response({"mode": "free"})
+            sent.append(request.path)
+            return web.json_response({"choices": []})
+
+        async with fixture(upstream) as (broker, client, ring):
+            ring.entry = {"token": token(time.time()+300)}
+            broker.desktop = True
+            async def clear():
+                blocked.set()
+                await release.wait()
+                ring.entry = None
+            ring.clear = clear
+            chat = "/v1/chat/completions"
+            body = {"model": "auto", "messages": [{"role": "user", "content": "合成"}]}
+            active = asyncio.create_task(document(client, "POST", chat, json=body))
+            await asyncio.wait_for(sending.wait(), 2)
+            exiting = asyncio.create_task(document(client, "POST", "/logout"))
+            await asyncio.wait_for(blocked.wait(), 2)
+            with pytest.raises(aiohttp.ClientConnectionError):
+                await asyncio.wait_for(active, 2)
+            assert (await document(client, "POST", chat, json=body))[0] == 409
+            release.set()
+            assert (await asyncio.wait_for(exiting, 2))[0] == 200
+            assert (await document(client, "POST", chat, json=body))[0] == 401
+            assert sent == []
+    asyncio.run(run())

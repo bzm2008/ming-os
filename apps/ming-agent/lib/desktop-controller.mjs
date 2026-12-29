@@ -560,11 +560,13 @@ export class DesktopController extends EventEmitter {
       // Resolve once at execution time, including scheduled and relayed runs.
       // Keep the persisted Auto intent across plan changes and queue retries.
       const policy = modelPolicy(JSON.parse(run.model_policy ?? '{}'), run.model_id ?? 'auto');
-      if (this.#account && Object.values(policy).some(row => row.model === 'auto')) {
-        const automatic = accountModelId(await this.#account());
+      const account = await this.#account?.();
+      if (account && Object.values(policy).some(row => row.model === 'auto')) {
+        const automatic = accountModelId(account);
         for (const row of Object.values(policy)) if (row.model === 'auto') row.model = automatic;
       }
-      provider = await startScaProvider();
+      // Keep every tool turn in this worker on the same local login revision.
+      provider = await startScaProvider({revision: account?.revision});
       signal.throwIfAborted();
       const env = {...process.env, MING_AGENT_DESKTOP_SESSION: run.sessionId, MING_AGENT_DESKTOP_RUN: run.id,
         MING_SCA_SESSION_URL: provider.baseUrl, MING_SCA_SESSION_KEY: provider.apiKey,

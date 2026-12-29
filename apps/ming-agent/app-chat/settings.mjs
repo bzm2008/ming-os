@@ -193,8 +193,14 @@ export function mountSettings({ api, getAccount, getSessionId, openAccount, useE
     const {policy} = await api.getModel(session);
     const mode = account.mode ?? account.plan?.key;
     const free = mode === 'free' || (!mode && account.models?.some(item => item.id === 'free') && !account.models.some(item => item.id === 'auto'));
-    const models = [{id: 'auto', name: free ? 'Free（默认）' : 'Auto'}, ...(account.models ?? []).filter(item => item.id !== 'auto')];
-    root.append(element('p', 'settings-description', free ? '主模型、子代理和孙代理默认使用 Free 模型集。可单独选择按量付费模型。' : 'Auto 优先用 DeepSeek 处理日常任务，复杂任务会增加思考。更改从下一条消息生效。'));
+    const managed = account.systemManaged === true;
+    const models = [{id: 'auto', name: free ? 'Free（默认）' : 'Auto'},
+      ...(managed ? [] : (account.models ?? []).filter(item => item.id !== 'auto'))];
+    const description = managed ?
+      (mode === 'payg' ? '当前账户只有按量余额。系统 AI 不会自动使用余额。' :
+        '系统按服务器确认的资格选择模型。免费账户使用 Free，有效套餐使用 Auto。不自动扣按量余额。') :
+      (free ? '主模型、子代理和孙代理默认使用 Free 模型集。可单独选择按量付费模型。' : 'Auto 优先用 DeepSeek 处理日常任务，复杂任务会增加思考。更改从下一条消息生效。');
+    root.append(element('p', 'settings-description', description));
     const roles = [['main', '主模型', '按任务难度选择'], ['child', '子代理', '由主模型分派'], ['grandchild', '孙代理', '由子代理分派']];
     const strengths = [['auto', 'Auto'], ['low', '低'], ['medium', '中'], ['high', '高']];
     const fields = element('fieldset', 'model-fields');
@@ -242,12 +248,14 @@ export function mountSettings({ api, getAccount, getSessionId, openAccount, useE
       row.append(element('small', 'settings-hint', model.selectedOptions[0]?.dataset.price || ''));
       fields.append(row);
     }
-    const reset = button('dialog-action', '全部恢复 Auto', () => {
+    const reset = button('dialog-action', managed ? '恢复系统选择' : '全部恢复 Auto', () => {
       const defaults = Object.fromEntries(roles.map(([level]) => [level, {model: 'auto', effort: 'auto'}]));
       void save(defaults, reset);
     });
     fields.append(reset);
-    root.append(fields, element('p', 'settings-hint', '手动选择优先。部分模型只支持开关思考，或使用模型默认强度。'));
+    root.append(fields, element('p', 'settings-hint', managed ?
+      '如旧对话指定的模型不可用，可恢复系统选择。此操作也会重置思考强度。' :
+      '手动选择优先。部分模型只支持开关思考，或使用模型默认强度。'));
     return root;
   }
 
