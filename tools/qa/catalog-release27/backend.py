@@ -171,6 +171,41 @@ def check_readback(item, metadata, operation):
     return state
 
 
+def dpkg_inventory():
+    rows = command(['dpkg-query', '-W', '-f=${db:Status-Abbrev}\t${Package}\t${Architecture}\t${Version}\n']).stdout
+    result = {}
+    for line in rows.splitlines():
+        fields = line.split('\t')
+        if len(fields) == 4 and len(fields[0]) >= 2 and fields[0][1] == 'i':
+            result[(fields[1], fields[2])] = fields[3]
+    return result
+
+
+def inventory_digest(inventory):
+    rows = sorted((name, architecture, version) for (name, architecture), version in inventory.items())
+    return hashlib.sha256(json.dumps(rows, separators=(',', ':')).encode()).hexdigest()
+
+
+def verify_inventory(before, report, *, remove_package=None):
+    after = dpkg_inventory()
+    removed = sorted(key for key in before if key not in after)
+    changed = [key for key in before if key in after and before[key] != after[key]]
+    downgraded = [key for key in changed if command([
+        'dpkg', '--compare-versions', after[key], 'lt', before[key],
+    ], check=False).returncode == 0]
+    report['dpkg_inventory'] = {'before_sha256': inventory_digest(before), 'after_sha256': inventory_digest(after),
+                                'before_count': len(before), 'after_count': len(after),
+                                'added_count': len(set(after) - set(before)),
+                                'removed_packages': [name for name, _ in removed],
+                                'downgraded_packages': [name for name, _ in downgraded],
+                                'changed_versions': [{'package': name, 'architecture': arch,
+                                                      'before': before[(name, arch)], 'after': after[(name, arch)]}
+                                                     for name, arch in changed]}
+    allowed = set() if remove_package is None else {key for key in before if key[0] == remove_package}
+    require(not downgraded and set(removed) == allowed,
+            'package operation changed installed package inventory through an unexpected removal or downgrade')
+
+
 def history_preflight(target):
     """Read the real solver plan before the old package's authorized install."""
     result = command(['apt-get', '-s', '--no-remove', '--no-install-recommends',
@@ -193,6 +228,33 @@ def history_preflight(target):
                                         message)))[:40]
     return {'exit_code': result.returncode, 'planned_installs': installs, 'planned_downgrades': downgrades,
             'planned_removals': removals, 'solver_dependency_names': dependencies}
+
+
+def verified_history_plan(plan):
+    """Inspect every actual solver target against the signed APT indices."""
+    cache = apt.Cache()
+    packages = []
+    try:
+        for row in plan['planned_installs']:
+            name = row['package']
+            package = cache[name] if name in cache else cache[name.split(':', 1)[0]]
+            version = next((value for value in package.versions if value.version == row['version']), None)
+            require(version is not None, 'planned historical dependency unavailable in APT indices')
+            origins = [entry for entry in version.origins if entry.archive != 'now']
+            require(origins and all(entry.trusted is True and entry.origin == 'Debian'
+                    and entry.label in {'Debian', 'Debian-Security'} and entry.component == 'main'
+                    and entry.codename in {'trixie', 'trixie-updates', 'trixie-security'} for entry in origins),
+                    'historical dependency plan contains an unverified source')
+            historical = all(entry.site == 'snapshot.debian.org' for entry in origins)
+            require(not historical or not row['previous_version'],
+                    'historical dependency would replace an already-installed package')
+            checksum = version.record['SHA256']
+            require(re.fullmatch('[0-9a-f]{64}', checksum), 'historical dependency lacks signed-index SHA256')
+            packages.append(dict(row, sha256=checksum, source_package=version.source_name,
+                                 architecture=version.architecture, historical_only=historical))
+        return packages
+    finally:
+        cache.close()
 
 
 def history_prepare(item, report):
@@ -270,9 +332,25 @@ def history_prepare(item, report):
                         and resolved.record['SHA256'] == companion['sha256'], 'companion signed package differs from pin')
         finally:
             cache.close()
-    report['history_preflight'] = history_preflight(package + '=' + historical['version'])
-    require(report['history_preflight']['exit_code'] == 0 and not report['history_preflight']['planned_downgrades']
-            and not report['history_preflight']['planned_removals'], 'historical install dependency plan is unsafe or unavailable')
+    plan = history_preflight(package + '=' + historical['version'])
+    report['history_preflight_strict'] = plan
+    if (plan['exit_code'] != 0 and not plan['planned_downgrades'] and not plan['planned_removals']
+            and plan['solver_dependency_names']):
+        # A dependency absent from today's archive may have existed under a
+        # different ABI package name in this very same authenticated snapshot.
+        # Priority 1 permits only a solver-required older package that can
+        # coexist with the current base; current trixie remains preferred.
+        previous = HISTORY_PIN.read_text()
+        require(previous.count('Pin-Priority: -1') == 1, 'unexpected historical source priority')
+        HISTORY_PIN.write_text(previous.replace('Pin-Priority: -1', 'Pin-Priority: 1'))
+        report['historical_dependency_policy'] = 'same-signed-snapshot-coexistence'
+        plan = history_preflight(package + '=' + historical['version'])
+    else:
+        report['historical_dependency_policy'] = 'target-and-exact-companions-only'
+    report['history_preflight'] = plan
+    require(plan['exit_code'] == 0 and not plan['planned_downgrades'] and not plan['planned_removals'],
+            'historical install dependency plan is unsafe or unavailable')
+    report['history_signed_plan'] = verified_history_plan(plan)
 
 
 def install(item, report):
@@ -293,6 +371,7 @@ def install(item, report):
         require(history.get('passed') and history['history_status'] == 'verified-older-candidate'
                 and history['historical_candidate'] == metadata, 'historical candidate changed after review')
         report['historic_install'] = True
+    initial_inventory = dpkg_inventory()
     status_digest = sha256(Path('/var/lib/dpkg/status'))
     report['wrong_version_rejection'] = transaction(package, 'install', '0~ming-qa-invalid')
     report['preflight_preserved_dpkg'] = sha256(Path('/var/lib/dpkg/status')) == status_digest
@@ -304,9 +383,22 @@ def install(item, report):
             'real Store download pause did not preserve the package database')
     report['transaction'] = transaction(package, 'install', metadata['version'])
     report['readback'] = check_readback(item, metadata, report['transaction'])
+    verify_inventory(initial_inventory, report)
     report['download'] = archive(package, metadata)
     require(report['download']['matches_signed_index'] and 'downloading' in report['transaction']['phases'],
             'the real Store download did not leave a matching signed-index archive and progress')
+    if report.get('historic_install'):
+        after = dpkg_inventory()
+        evidence = []
+        for row in history['history_signed_plan']:
+            name = row['package'].split(':', 1)[0]
+            require(after.get((name, row['architecture'])) == row['version'],
+                    'actual historical package plan does not match installed dependency versions')
+            if row['historical_only']:
+                proof = archive(name, row)
+                require(proof['matches_signed_index'], 'historical dependency archive did not match signed index')
+                evidence.append({'package': name, 'version': row['version'], 'sha256': proof['sha256']})
+        report['historical_dependency_archives'] = evidence
     report['desktop'] = owned_desktop(item).name
     copyright_path = Path('/usr/share/doc') / package / 'copyright'
     require(copyright_path.is_file() and copyright_path.stat().st_size > 0, 'package copyright record missing')
@@ -325,6 +417,7 @@ def update(item, report):
     before = provider().installed_state(package)
     require(before['installed'], 'update needs initial installed state')
     report['previous_version'] = before['version']
+    initial_inventory = dpkg_inventory()
     if HISTORY_SOURCE.exists() or HISTORY_PIN.exists():
         require(HISTORY_SOURCE.is_file() and HISTORY_PIN.is_file()
                 and HISTORY_SOURCE.resolve() == HISTORY_SOURCE and HISTORY_PIN.resolve() == HISTORY_PIN,
@@ -350,11 +443,15 @@ def update(item, report):
         report['same_version_rejection'] = transaction(package, 'update', metadata['version'])
         require(report['same_version_rejection']['state'] == 'candidate_not_newer'
                 and before == provider().installed_state(package), 'same version update was not safely rejected')
+        verify_inventory(initial_inventory, report)
+        require(report['dpkg_inventory']['before_sha256'] == report['dpkg_inventory']['after_sha256'],
+                'refresh and rejected same candidate unexpectedly changed package inventory')
         return
     require(command(['dpkg', '--compare-versions', metadata['version'], 'gt', before['version']],
                     check=False).returncode == 0, 'candidate would be a downgrade')
     report['transaction'] = transaction(package, 'update', metadata['version'])
     report['readback'] = check_readback(item, metadata, report['transaction'])
+    verify_inventory(initial_inventory, report)
     report['download'] = archive(package, metadata)
     require(report['download']['matches_signed_index'], 'updated archive did not match signed package metadata')
     report['desktop'] = owned_desktop(item).name
@@ -373,8 +470,10 @@ def remove(item, report):
     desktop = owned_desktop(item)
     fixture = HOME / '.local/share/ming-catalog-qa-user-data'
     expected = json.loads((EVIDENCE / 'install.json').read_text())['user_data_sha256']
+    initial_inventory = dpkg_inventory()
     report['transaction'] = transaction(package, 'remove', timeout=180)
     report['readback'] = provider().installed_state(package)
+    verify_inventory(initial_inventory, report, remove_package=package)
     report['desktop_removed'] = not desktop.exists()
     report['user_data_preserved'] = fixture.is_file() and sha256(fixture) == expected
     require(report['transaction']['ok'] and report['transaction']['exit_code'] == 0
