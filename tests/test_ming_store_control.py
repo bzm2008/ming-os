@@ -127,6 +127,23 @@ class MingStoreControlTests(unittest.TestCase):
                 control._secure_artifact_dir("a" * 32)
         self.assertIn(caught.exception.state, {"runtime_missing", "runtime_untrusted"})
 
+    def test_curated_debian_update_rejects_same_or_lower_candidate_before_mutation(self):
+        control = self.make_control(lambda command, timeout=300: (1, "", ""))
+        request = self.request("update")
+        request.app_id = "cherrytree"
+        item = {"package_name": "cherrytree", "origin": "debian-main"}
+        control._provider = lambda _request: types.SimpleNamespace(
+            get=lambda _app_id: item,
+            resolve=lambda _app_id: dict(item, resolved_version="3.0.21", apt_target="cherrytree=3.0.21"),
+        )
+        control._installed = lambda _package: {"installed": True, "version": "4.0", "architecture": "amd64"}
+        control._apt_install = mock.Mock()
+        self.prepare(control, request, pathlib.Path("unused"))
+        with self.assertRaises(self.control_module.StoreControlError) as caught:
+            control.execute("update", request.request_id)
+        self.assertEqual("candidate_not_newer", caught.exception.state)
+        control._apt_install.assert_not_called()
+
     def test_install_rejects_architecture_mismatch_after_apt_readback(self):
         control = self.make_control(lambda command, timeout=300: (0, "", ""))
         request = self.request()
