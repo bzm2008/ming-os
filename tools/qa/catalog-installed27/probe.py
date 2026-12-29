@@ -117,7 +117,8 @@ def prepare(vm):
             require(not g.exists(path) and not g.is_symlink(path), 'existing fixture')
         g.mkdir(str(guest.ROOT))
         g.chmod(0o755, str(guest.ROOT))
-        sources = [HERE / 'guest.py', HERE / 'selection.py'] + [REPO / 'tools/vm27' / filename for filename in
+        sources = [HERE / 'guest.py', HERE / 'selection.py', HERE / 'window_probe.py',
+                   HERE.parent / 'catalog-release27/process_identity.py'] + [REPO / 'tools/vm27' / filename for filename in
                    ('owner_guest.py', 'domestic_guest.py', 'vendor_guest.py')] + [REPO / 'tools/qa/vendor27' / filename for filename in
                    ('fixture_user.py', 'check_session.py')]
         for source in sources:
@@ -257,15 +258,31 @@ def host_readback(vm, phase, completed):
             if data.get('detail_verified') is True:
                 read_screenshot(vm, g, phase + '-detail', data['detail_sha256'])
                 row['guest']['detail_sha256'] = data['detail_sha256']
-            for label in ('first-window', 'reopened') if phase == 'install' else ('cold-reopened',):
+            labels = ('first-window', 'reopened') if phase == 'install' else ('cold-reopened',)
+            if 'launch_failure' in data:
+                failure = data['launch_failure']
+                require(failure.get('label') in labels and failure.get('reason') in ('window', 'normal-exit'), 'launch diagnostic')
+                counts = ('owned_processes', 'new_mapped_windows', 'owned_mapped_windows',
+                          'owned_primary_windows', 'xresource_owned_windows')
+                require(all(type(failure.get(name)) is int and 0 <= failure[name] < 1000 for name in counts), 'launch counts')
+                row['guest']['launch_failure'] = {key: failure[key] for key in (*counts, 'label', 'reason')}
+                if 'screenshot_sha256' in failure:
+                    read_screenshot(vm, g, failure['label'] + '-failure', failure['screenshot_sha256'])
+                    row['guest']['launch_failure']['screenshot_sha256'] = failure['screenshot_sha256']
+            for label in labels:
                 if label not in data:
                     continue
                 value = data[label]
                 require(value['visible'] is True and type(value['normal_exit']) is bool and type(value['window_ms']) is int
-                        and 0 < value['window_ms'] < 65000 and len(value['size']) == 2
+                        and 0 < value['window_ms'] < 65000 and value['attribution'] in ('x-resource-client', 'window-pid')
+                        and len(value['size']) == 2
                         and all(type(x) is int and 100 <= x <= 4096 for x in value['size']), 'window record')
                 read_screenshot(vm, g, label, value['screenshot_sha256'])
                 row['guest'][label] = value
+        if phase == 'install':
+            vm.report['installed_by_actual_store_ui'] = (row['exact_installed_set'] and row.get('root_journal_confirmed') is True
+                    and row['target_installed'] and row.get('guest', {}).get('authenticated') is True
+                    and row['guest'].get('store_journal') is True and row['guest'].get('package_readback') is True)
         if completed:
             flags = ('plan_exact', 'detail_verified', 'authenticated', 'store_journal', 'package_readback', 'marker_retained')
             labels = ('first-window', 'reopened') if phase == 'install' else ('cold-reopened',)
@@ -299,8 +316,6 @@ def exercise(vm, secret):
         vm.stream.close()
         vm.sock.close()
         host_readback(vm, phase, completed)
-        if phase == 'install':
-            vm.report['installed_by_actual_store_ui'] = vm.report[phase]['passed'] is True
         save(vm, phase + '-readback')
         if not completed:
             return

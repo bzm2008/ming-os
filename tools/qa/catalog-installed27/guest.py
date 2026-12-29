@@ -165,32 +165,63 @@ def capture(label):
     return hashlib.sha256(target.read_bytes()).hexdigest()
 
 
-def launch(button, label):
-    package = plan['app']
-    desktop = Path('/usr/share/applications') / plan['desktop']
-    owned = set(check['run']('dpkg-query', '-L', package).splitlines())
-    info = Gio.DesktopAppInfo.new_from_filename(str(desktop))
-    require(info and info.should_show() and desktop.resolve() == desktop and str(desktop) in owned
-            and desktop.stat().st_uid == 0 and not desktop.stat().st_mode & 0o022
-            and not check['vendor_processes'](package) and not owner['focused_agent'](), 'entry')
-    ui['activate'](button)
-    # Observe an actual attributable visible window and normal WM close. No
-    # app input, agreement acceptance, fake launcher, or forced termination.
-    started = time.monotonic()
-    sample = driver['wait_for'](lambda: driver['window'](package, owned), 40)
-    require(sample is not None, 'window')
-    pid, wid, size = sample
-    time.sleep(4)
-    require(sample == driver['window'](package, owned) and not owner['focused_agent'](), 'window')
-    check['run']('wmctrl', '-ia', wid)
-    screenshot_sha256 = capture(label)
-    window_ms = int((time.monotonic() - started) * 1000)
-    check['run']('wmctrl', '-ic', wid)
-    closed = driver['wait_for'](lambda: not check['vendor_processes'](package), 15)
-    data[label] = dict(visible=True, size=size, normal_exit=bool(closed), window_ms=window_ms,
-                       screenshot_sha256=screenshot_sha256)
-    require(closed, 'normal-exit')
-    mark(label)
+class Launch:
+    """Allow GTK's real button animation, idle handlers and Gio launch to run."""
+    def __init__(self, button, label):
+        package = plan['app']
+        desktop = Path('/usr/share/applications') / plan['desktop']
+        owned = set(check['run']('dpkg-query', '-L', package).splitlines())
+        info = Gio.DesktopAppInfo.new_from_filename(str(desktop))
+        require(info and info.should_show() and desktop.resolve() == desktop and str(desktop) in owned
+                and desktop.stat().st_uid == 0 and not desktop.stat().st_mode & 0o022
+                and not owner['focused_agent'](), 'entry')
+        self.probe = WindowProbe(owned)
+        require(not self.probe.processes(), 'entry')
+        self.label, self.started = label, time.monotonic()
+        self.stable = None
+        self.closing = False
+        self.window_record = None
+        self.counts = {}
+        ui['activate'](button)
+
+    def fail(self, reason):
+        data['launch_failure'] = dict(self.counts, label=self.label, reason=reason)
+        if not owner['focused_agent']():
+            data['launch_failure']['screenshot_sha256'] = capture(self.label + '-failure')
+        self.probe.close()
+        raise RuntimeError(reason)
+
+    def step(self):
+        observed, self.counts = self.probe.sample()
+        if owner['focused_agent']():
+            self.fail('window')
+        now = time.monotonic()
+        if self.closing:
+            if not self.probe.processes() and not self.counts['owned_mapped_windows']:
+                data[self.label] = dict(self.window_record, normal_exit=True)
+                self.probe.close()
+                mark(self.label)
+                return True
+            if now - self.closing > 15:
+                data[self.label] = dict(self.window_record, normal_exit=False)
+                self.fail('normal-exit')
+            return False
+        if now - self.started > 40:
+            self.fail('window')
+        if observed != self.stable:
+            self.stable = observed
+            self.stable_since = now
+        if observed is None or now - self.stable_since < 4:
+            return False
+        pid, wid, size, method = observed
+        check['run']('wmctrl', '-ia', hex(wid))
+        if check['run']('xdotool', 'getactivewindow') != str(wid):
+            return False
+        self.window_record = dict(visible=True, size=list(size), window_ms=int((self.stable_since-self.started)*1000),
+                                  attribution=method, screenshot_sha256=capture(self.label))
+        check['run']('wmctrl', '-ic', hex(wid))
+        self.closing = time.monotonic()
+        return False
 
 
 def finish(code):
@@ -222,6 +253,8 @@ class Session:
         self.search = False
         self.detail = False
         self.raised = 0
+        self.launcher = None
+        self.pending_launch = None
 
     def detail_button(self, main):
         if not self.search:
@@ -284,16 +317,39 @@ class Session:
         data.update(authenticated=True, store_journal=True, package_readback=True, marker_retained=True)
         mark('transaction')
         if phase == 'install':
-            launch(ui['button'](main, '打开'), 'first-window')
-            launch(ui['button'](main, '打开'), 'reopened')
+            self.schedule_launch('first-window')
         else:
             require(not (Path('/usr/share/applications') / plan['desktop']).exists(), 'readback')
-        finish('done')
+            finish('done')
+
+    def schedule_launch(self, label):
+        self.step, self.started, self.reason = 'launch', time.monotonic(), 'window'
+        self.pending_launch = label
+        self.launcher = None
+
+    def advance_launch(self, main):
+        if self.launcher is None:
+            if main and not main.is_active() and not owner['focused_agent']():
+                main.present()
+            if main and main.is_active():
+                self.launcher = Launch(ui['button'](main, '打开'), self.pending_launch)
+                self.started = time.monotonic()
+            return
+        if not self.launcher.step():
+            return
+        label = self.pending_launch
+        self.launcher = None
+        if label == 'first-window':
+            self.schedule_launch('reopened')
+        elif label == 'reopened':
+            finish('done')
+        else:
+            self.step, self.started, self.reason = 'remove-ready', time.monotonic(), 'detail-timeout'
 
     def tick(self):
         try:
             age = time.monotonic() - self.started
-            require(age < (255 if self.step == 'transaction' else 55), self.reason)
+            require(age < (255 if self.step == 'transaction' else 65), self.reason)
             main = next((w for w in Gtk.Window.list_toplevels() if w.get_mapped()
                          and isinstance(w, Adw.ApplicationWindow)), None)
             if self.step == 'detail':
@@ -306,9 +362,20 @@ class Session:
                     data['detail_sha256'] = capture(phase + '-detail')
                     mark('detail')
                     if phase == 'remove':
-                        launch(ui['button'](main, '打开'), 'cold-reopened')
-                    self.step, self.started, self.reason = 'prompt', time.monotonic(), 'request'
-                    ui['activate'](button)
+                        self.schedule_launch('cold-reopened')
+                    else:
+                        self.step, self.started, self.reason = 'prompt', time.monotonic(), 'request'
+                        ui['activate'](button)
+            elif self.step == 'launch':
+                self.advance_launch(main)
+            elif self.step == 'remove-ready':
+                if main and not main.is_active() and not owner['focused_agent']():
+                    main.present()
+                if main and main.is_active():
+                    button = self.detail_button(main)
+                    if button:
+                        self.step, self.started, self.reason = 'prompt', time.monotonic(), 'request'
+                        ui['activate'](button)
             elif self.step == 'prompt':
                 self.challenge(age)
             else:
@@ -332,6 +399,7 @@ if __name__ == '__main__':
         gi.require_version('Adw', '1')
         gi.require_version('Atspi', '2.0')
         from gi.repository import Gtk, Adw, Gio, GLib, Atspi
+        from window_probe import WindowProbe
         owner = runpy.run_path(str(ROOT / 'owner_guest.py'))
         driver = runpy.run_path(str(ROOT / 'fixture_user.py'))
         check = driver['CHECK']

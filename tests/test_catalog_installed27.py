@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('installed_catalog_selection', ROOT / 'tools/qa/catalog-installed27/selection.py')
@@ -24,6 +25,38 @@ class InstalledCatalogTests(unittest.TestCase):
                 request.write_text(json.dumps(changed))
                 with self.assertRaises(RuntimeError):
                     select.selection(request)
+
+    def test_open_button_runs_on_later_event_loop_ticks(self):
+        path = ROOT / 'tools/qa/catalog-installed27/guest.py'
+        guest_spec = importlib.util.spec_from_file_location('catalog_installed_guest', path)
+        guest = importlib.util.module_from_spec(guest_spec)
+        guest_spec.loader.exec_module(guest)
+        events = []
+
+        class Main:
+            def is_active(self):
+                return True
+
+        class Launch:
+            def __init__(self, button, label):
+                self.label = label
+                events.append(('click', label))
+
+            def step(self):
+                events.append(('observe', self.label))
+                return True
+
+        session = guest.Session.__new__(guest.Session)
+        with patch.object(guest, 'ui', {'button': lambda main, label: object()}, create=True),                 patch.object(guest, 'Launch', Launch), patch.object(guest, 'finish', lambda state: events.append(('finish', state))):
+            session.schedule_launch('first-window')
+            session.advance_launch(Main())
+            self.assertEqual(events, [('click', 'first-window')])
+            session.advance_launch(Main())
+            self.assertEqual(events[-1], ('observe', 'first-window'))
+            session.advance_launch(Main())
+            self.assertEqual(events[-1], ('click', 'reopened'))
+            session.advance_launch(Main())
+            self.assertEqual(events[-2:], [('observe', 'reopened'), ('finish', 'done')])
 
     def test_source_identity_requires_curated_enabled_package(self):
         catalog = json.loads((ROOT / 'assets/ming-store-catalog/debian-apt.json').read_text())
