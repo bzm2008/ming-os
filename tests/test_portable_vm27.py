@@ -177,3 +177,94 @@ class Acceptance(unittest.TestCase):
             driver.step()
         self.assertEqual(checked, ["old", "new"])
         self.assertEqual(events, list(guest.PHASES["new"][2:]))
+
+    def test_launch_required_evidence_and_strict_failure_fields(self):
+        complete = {k: True for k in guest.REQUIRED}
+        complete.update(application_pid=4567, single_arg=True, samples=17)
+        self.assertTrue(guest.verified_launch(complete, 4567))
+        self.assertFalse(guest.verified_launch(complete, 4568))
+        for key in guest.REQUIRED:
+            self.assertFalse(guest.verified_launch(dict(complete, **{key: False}), 4567))
+        for bad in (dict(args="unsafe"), dict(application_pid=True), dict(same_start=1),
+                    dict(samples=2**16), dict(exit_signal=-1), dict(single_arg="abc")):
+            with self.assertRaises(RuntimeError):
+                guest.verified_launch(dict(complete, **bad), 4567)
+
+    def test_window_timeout_is_not_inferred_to_be_an_exit(self):
+        data = {}
+        for key, reason in (
+            (None, "no-click"), ("clicked", "no-process-observed"), ("manager_seen", "no-window"),
+            ("executable_seen", "no-window-pid"), ("x11_pid", "not-viewable"),
+            ("x11_visible", "undersized"), ("x11_bounds", "unstable-window"),
+            ("stable_identity", "not-painted")):
+            if key:
+                data[key] = True
+            self.assertEqual(guest.failure_code(data), reason)
+        self.assertEqual(guest.failure_code(dict(clicked=True, container_seen=True, process_lost=True)),
+                         "process-lost")
+        self.assertEqual(guest.exit_fields(127 << 8), {"exit_observed": True, "exit_code": 127})
+        self.assertEqual(guest.exit_fields(11), {"exit_observed": True, "exit_signal": 11})
+
+    def test_kernel_identity_and_digest_before_a_window_exists(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = Path(tmp) / "3456"
+            proc.mkdir()
+            body = b"synthetic-fake-elf"
+            (proc / "exe").write_bytes(body)
+            values = ["S", "234"] + ["0"] * 48
+            values[19] = "789"
+            (proc / "stat").write_text("3456 (synthetic (demo)) " + " ".join(values))
+            self.assertEqual(guest.process_stat(proc), (789, 234, False, 0))
+            info = (proc / "exe").stat()
+            obj = guest.Launch.__new__(guest.Launch)
+            obj.stage = "old"
+            obj.container = Path("/synthetic/pinned.AppImage")
+            obj.data, obj.checked = {}, {}
+            (proc / "environ").write_bytes(b"APPIMAGE=/synthetic/pinned.AppImage\0SECRET=never-export\0")
+            with patch.object(guest, "hash_file", lambda p: hashlib.sha256(p.read_bytes()).hexdigest()), \
+                    patch.object(guest, "pair", self.plan, create=True):
+                self.assertFalse(obj.probe_elf(proc, 789, info))
+                self.plan["old"]["executable_sha256"] = hashlib.sha256(body).hexdigest()
+                obj.checked.clear()
+                self.assertFalse(obj.probe_elf(proc, 123, info))
+                self.assertTrue(obj.probe_elf(proc, 789, info))
+                self.assertEqual(obj.data["application_pid"], 3456)
+                self.assertNotIn("never-export", json.dumps(guest.report_fields(obj.data)))
+                self.assertFalse(guest.verified_launch(obj.data, 3456))
+
+    def test_painted_requires_both_tones_inside_content_bounds(self):
+        inner = NS(width=760, height=532)
+        image = NS(size=(800, 600))
+        image.crop = lambda rect: NS(convert=lambda _: inner if rect == (20, 50, 780, 582) else None)
+        for dark, light, expected in ((0, 10000, False), (10000, 0, False), (50, 500, False), (500, 500, True)):
+            inner.histogram = lambda: [dark] + [0] * 254 + [light]
+            self.assertEqual(guest.painted(image), expected)
+
+    def test_fallback_only_when_stopped_and_never_converts_original_failure(self):
+        for stopped in (False, True):
+            launch = NS(data={"clicked": True, "manager_seen": True, "process_lost": True},
+                        stopped=lambda: stopped, finished=False)
+            with patch.multiple(guest, create=True, phase="old", base=NS(data={})), \
+                    patch.object(guest, "desktop_control") as control:
+                driver = guest.Driver()
+                driver.launch = launch
+                driver.go("window", "no-window", -1)
+                with self.assertRaisesRegex(RuntimeError, "process-lost"):
+                    driver.step()
+                self.assertEqual(control.call_count, int(stopped))
+                self.assertTrue(launch.finished)
+                self.assertFalse(guest.verified_launch(launch.data, 123))
+
+    def test_control_is_ineligible_on_host_and_errors_are_not_exported(self):
+        with self.assertRaises(RuntimeError):
+            guest.desktop_control(None, {})
+        raw = (b"/home/private-user/library: error while loading shared libraries: "
+               b"libsecret-1.so.0: cannot open shared object file https://test.invalid/?secret=redact")
+        fields = guest.control_fields(guest.classify(raw))
+        self.assertEqual(fields, {"loader": True, "loader_libsecret-1": True})
+        self.assertNotIn("redact", json.dumps(fields))
+        self.assertEqual(guest.classify(b"Flutter error: Failed to create GL context"), {"graphics": True, "flutter": True})
+        for invalid in ({"stderr": "secret"}, {"exit_signal": -1}, {"loader": "yes"}, {"loader_unknown": True}):
+            with self.assertRaises(RuntimeError):
+                guest.control_fields(invalid)

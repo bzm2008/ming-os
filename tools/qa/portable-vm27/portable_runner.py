@@ -157,6 +157,10 @@ def diagnostics(vm, phase):
             return
         fields = json.loads(g.read_file(path))
         evidence = vm.report[phase]
+        if phase in ("old", "reopen") and "launch" in fields:
+            evidence["launch"] = guest.report_fields(fields["launch"])
+            if fields.get("control"):
+                evidence["failure_only_desktop_control"] = guest.control_fields(fields["control"])
         for flag in ("fuse_accessible", "observed_fuse", "observed_readonly"):
             if type(fields.get(flag)) is bool:
                 evidence[flag] = fields[flag]
@@ -174,6 +178,8 @@ def receipt(g, vm, phase):
             "incomplete")
     if phase in ("old", "reopen"):
         wants_fuse = vm.plan["mode"] == "fuse"
+        launch = fields.pop("launch")
+        require(guest.verified_launch(launch, fields["pid"]), "launch-identity")
         require(fields.pop("observed_fuse") is fields.pop("observed_readonly") is wants_fuse
                 and fields.pop("observed_root_mode") == fields["root_mode"]
                 and fields.pop("runtime_verified") is fields.pop("offline") is fields.pop("executable_verified") is True
@@ -185,7 +191,7 @@ def receipt(g, vm, phase):
                 and 0 <= fields["root_mode"] <= 0o7777 and (vm.plan["mode"] != "extract"
                 or not fields["root_mode"] & 0o077), "launch-evidence")
         stage = "old" if phase == "old" else "new"
-        return dict(**fields, offline=True, executable_sha256=vm.plan[stage]["executable_sha256"],
+        return dict(**fields, launch=launch, offline=True, executable_sha256=vm.plan[stage]["executable_sha256"],
                     verified_runtime=vm.plan["mode"], exited=True)
     require(not fields, "unknown-field")
     return {}
