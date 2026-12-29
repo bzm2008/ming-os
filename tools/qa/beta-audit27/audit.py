@@ -652,7 +652,7 @@ def boundary(work, out):
                 and stat.S_IMODE(path.stat().st_mode)==0o700 and not list(path.iterdir()),"private-empty-directory")
 
 
-def proven_media(media, run_info, job_info, run, commit, digest, size):
+def proven_media(media, run_info, job_info, run, commit, digest, size, *, boot_required=False):
     pin_receipt(json.loads((media/"build.json").read_bytes()),run,commit,digest,size)
     receipt=json.loads((media/"build.json").read_bytes())
     proof=json.loads(run_info.read_bytes())
@@ -670,6 +670,13 @@ def proven_media(media, run_info, job_info, run, commit, digest, size):
             and json.loads(manifest)["commit"]==commit
             and json.loads((media/"index-check.json").read_bytes())["security_candidates"]==0
             and json.loads((media/"audit.json").read_bytes())["rootfs"]["errors"]==[],"candidate-profile-provenance")
+    # Historical media predates this supplement. New inputs must carry both
+    # the record and its profile binding, or neither can be treated as valid.
+    boot_sources=media/"sources/boot-payloads.json"
+    if boot_required or "boot_payloads_sha256" in profile or boot_sources.exists():
+        require(boot_sources.is_file() and not boot_sources.is_symlink()
+                and profile.get("boot_payloads_sha256")==file_sha(boot_sources)
+                and json.loads(boot_sources.read_bytes())["commit"]==commit,"boot-source-inventory")
     iso=media/("ming-os-"+RELEASE+"-amd64.iso")
     require(iso.is_file() and not iso.is_symlink() and iso.stat().st_size==int(size) and file_sha(iso)==digest,
             "candidate-iso-bytes")
@@ -702,7 +709,12 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
             finding(name+"-failed")
         return None
     try:
-        iso,receipt,manifest=proven_media(media,runproof,jobproof,run,commit,digest,size)
+        boot_required=b"boot_payloads_sha256" in (source/"tools/iso27/beta_profile.py").read_bytes()
+        iso,receipt,manifest=proven_media(media,runproof,jobproof,run,commit,digest,size,
+                                          boot_required=boot_required)
+        if boot_required:
+            record("boot-source-inventory",dict(status="checked",source_archive_verified=False,
+                   sha256=file_sha(media/"sources/boot-payloads.json")))
         record("identity",dict(build_id=receipt["build_id"],version=RELEASE,profile=receipt["profile"],
                                source_commit=commit,iso_sha256=digest,iso_size=int(size)))
         boot=section("boot",lambda:inspect_boot(iso,work,media))

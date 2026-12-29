@@ -50,3 +50,23 @@ and linux source versions. Include matching notices and corresponding
 source objects, and compare the EFI files and kernel from the actual ISO
 and installed ESP to the signed packages. Do not claim verified boot of
 the initramfs or filesystem based only on this chain.
+
+## Corresponding source receipt (release builds)
+
+The original installed-package manifest and notice archive keep their old
+shape. New release builds add `sources/boot-payloads.json`, bound separately
+in `profile.json`. Resolve the **exact** unsigned build input from Debian's
+authenticated Build-Depends or Build-Depends-Arch and check that the source
+produces that binary. This covers the signed kernel, shim, shim helpers
+and signed GRUB when installed. A build-time EFI file copied without an
+installed package needs additional explicit provenance before shipping.
+Keep the wrapper notices and underlying copyright files with the sources.
+
+Run `python3 tools/qa/secure-boot27/source_receipt.py MEDIA` on the verified
+inventory to list all relevant objects. Merge the separate `extra_sources`
+into the private source pool, retaining the original Debian paths. Then run
+`python3 tools/qa/secure-boot27/source_receipt.py MEDIA --verify MAIN.tar EXTRA.tar`
+(or one combined uncompressed tar). It streams the matching regular members
+without extraction, rejects missing, altered or repeated objects, and never
+authorizes a public release. This only verifies the boot subset. Existing
+checks of the remaining source packages and notices are still required.
