@@ -55,7 +55,7 @@ ACCOUNT_KEYRING_WAIT = 1.5
 SERVICE_ROUTES = {
     "/v1/chat/completions": ("chat", ("ming-tea", "papyrus", "ming-search", "ming-media-assist", "ming-reader", "ming-tools",
                                       "ming-browser", "ming-music")),
-    "/search": ("search", ("ming-browser",)),
+    "/search": ("search", ("ming-browser", "ming-tea")),
     "/speech/transcribe": ("speech", ("ming-tea", "ming-media-assist")),
     "/im/session": ("im", ("ming-tea",)),
     "/im/connect-session": ("im", ("ming-tea",)),
@@ -430,6 +430,9 @@ class ServicePreferences:
         except (OSError, ValueError, BrokerError, RecursionError) as error:
             raise BrokerError("preferences", 503) from error
         # The pre-existing explicit send actions remain available by default.
+        # Unlabelled Tea search used to share the browser switch. Keep a
+        # previous denial when splitting these permissions on upgrade.
+        value.setdefault("ming-tea.search", value.get("ming-browser.search", True))
         return {name: value.get(name, True) for name in sorted(CAPABILITIES)}
 
     def update(self, name, allowed):
@@ -510,6 +513,7 @@ class ScaBroker:
         self.account_requests = {}
         self.account_generation = 0
         self.changing_session = False
+        self.search_prompt = asyncio.Lock()
         self.metadata = None
         self.metadata_until = 0
         self.runner = None
@@ -885,6 +889,31 @@ class ScaBroker:
             raise BrokerError("server", 502)
         return web.json_response({"text": text.strip(), "model": SPEECH_MODEL}, headers={"Cache-Control": "no-store"})
 
+    async def confirm_search(self, username, app, query):
+        # Query and display name travel through stdin only. A caller-provided
+        # label can never grant this permission. Require a fresh local action.
+        title = "铭荼资讯" if app == "ming-tea" else "若蘅"
+        safe = lambda text: "".join(c if c.isprintable() else "�" for c in text)
+        detail = (f"{title}申请联网搜索一次。\n账户：{safe(username or '当前账户')}\n\n"
+                  "Scallion 会保存搜索词和结果。搜索与桌面聊天分开计费。"
+                  "赠送次数用完后，继续本次搜索可能从账户余额按次扣费。\n\n"
+                  f"本次搜索词\n{safe(query)}")
+        try:
+            process = await asyncio.create_subprocess_exec(
+                "/usr/bin/zenity", "--text-info", "--title=Ming 账户 · 单次联网搜索",
+                "--width=530", "--height=360", "--checkbox=我同意本次搜索可能按次扣费",
+                "--ok-label=搜索一次", "--cancel-label=取消",
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            try:
+                await asyncio.wait_for(process.communicate(detail.encode()), 35)
+                return process.returncode == 0
+            finally:
+                if process.returncode is None:
+                    process.kill()
+                    await process.wait()
+        except (OSError, asyncio.TimeoutError):
+            return False
+
     async def search(self, request):
         try:
             async with asyncio.timeout(8):
@@ -900,7 +929,17 @@ class ScaBroker:
         except (ValueError, RecursionError) as error:
             raise BrokerError("bad_request", 400) from error
 
-        token, _ = await self.credentials(request)
+        if self.desktop and request.headers.get("X-Ming-Search-Intent") != "manual":
+            raise BrokerError("denied", 403)
+        token, username = await self.credentials(request)
+        if self.desktop:
+            if self.search_prompt.locked():
+                raise BrokerError("busy", 503)
+            async with self.search_prompt:
+                if not await self.confirm_search(username, request.headers.get("X-Ming-App"), search_request["query"]):
+                    raise BrokerError("denied", 403)
+                if (await self.credentials(request))[0] != token:
+                    raise BrokerError("conflict", 409)
         self.metadata_until = 0
         async with self.upstream("POST", "/api/ai-assistant/search", token=token, payload=search_request,
                                  timeout=SEARCH_TIMEOUT) as response:

@@ -119,12 +119,13 @@ export function createBrokerConnection({ runtimeDir: configuredRuntimeDir, activ
 
 export const connectBroker = createBrokerConnection();
 
-export function brokerHttpRequest(socket, { method, path, body, signal, contentType = 'application/json', revision }) {
+export function brokerHttpRequest(socket, { method, path, body, signal, contentType = 'application/json', revision, manualSearch }) {
   return new Promise((resolve, reject) => {
     const req = http.request({
       createConnection: () => socket, signal, method, path,
       headers: {
         Host: 'localhost', Connection: 'close',
+        ...(manualSearch && path === '/search' ? {'X-Ming-App':'ming-tea', 'X-Ming-Search-Intent':'manual'} : {}),
         ...(revision ? {'X-Ming-App': 'ming-tea', 'X-Ming-Revision': revision} : {}),
         ...(body ? { 'Content-Type': contentType, 'Content-Length': body.length } : {}),
       },
@@ -134,13 +135,13 @@ export function brokerHttpRequest(socket, { method, path, body, signal, contentT
   });
 }
 
-async function requestJson(connect, method, path, payload, timeout, contentType, externalSignal, revision) {
+async function requestJson(connect, method, path, payload, timeout, contentType, externalSignal, revision, manualSearch) {
   const timeoutSignal = AbortSignal.timeout(timeout);
   const signal = externalSignal ? AbortSignal.any([externalSignal, timeoutSignal]) : timeoutSignal;
   const socket = await connect(signal);
   try {
     const body = Buffer.isBuffer(payload) ? payload : payload ? Buffer.from(JSON.stringify(payload)) : undefined;
-    const response = await brokerHttpRequest(socket, { method, path, body, signal, contentType, revision });
+    const response = await brokerHttpRequest(socket, { method, path, body, signal, contentType, revision, manualSearch });
     const chunks = [];
     let size = 0;
     for await (const chunk of response) {
@@ -270,11 +271,11 @@ export function createScaAccount({ connect = connectBroker } = {}) {
     async logout() {
       await requestJson(connect, 'POST', '/logout', undefined, 62000);
     },
-    async searchWeb({query, topic, depth}, {signal} = {}) {
+    async searchWeb({query, topic, depth}, {signal, manualSearch, revision} = {}) {
       if (!text(query, 2000) || !query.trim() || !text(topic, 80) || !topic.trim() ||
           !text(depth, 32) || !depth.trim()) throw new ScaError('bad_request');
       const value = await requestJson(connect, 'POST', '/search',
-        {query: query.trim(), topic: topic.trim(), depth: depth.trim()}, 50_000, undefined, signal);
+        {query: query.trim(), topic: topic.trim(), depth: depth.trim()}, manualSearch ? 90_000 : 50_000, undefined, signal, revision, manualSearch);
       if (!Array.isArray(value.results) || value.results.length > 10 ||
           !text(value.topic, 80) || !text(value.depth, 32)) throw new ScaError('server');
       const results = value.results.map(item => {

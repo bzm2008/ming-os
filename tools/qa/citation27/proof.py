@@ -7,17 +7,17 @@ from xml.etree import ElementTree
 
 from fixture import EXCLUDED, QUOTE, SOURCE, TITLE
 
-# Byte-identical to the reviewed RC2 program files. Launchers are the
+# Program files pinned to the reviewed desktop sources. Launchers are the
 # literal LAUNCH / WRAPPER heredocs of the two candidate packaging scripts.
 PINNED = {
     '/usr/lib/mozilla/native-messaging-hosts/os.ming.browser.json':
         'ca66c66fd5606b1324cec06a42036b79542b483728c381b5348ef1765e94e394',
     '/usr/lib/ming-os/ming-browser-host':
-        '05831aa41a7f02689180b14b9c793ccefeae019d8ababfafd97ff989280d9b0a',
+        'bab91f02b5bb1301610bc5b2e6fd23cb526ca7d4a79704416b803b394179d7af',
     '/usr/bin/ming-tea':
         '094c82cbc0305b358ae66dc24433cfef734f35d0240957d3c782d2e6059624fa',
     '/usr/lib/ming-tea/app-chat/main.mjs':
-        '5eefa439f0016080732af35b6c3764cd96ea10c72aa49c07adce1bc2dbea9602',
+        'd4f6621a5cca71e88a4b1921b6a3b5224f9dea31cf9d3e244dd63edefdf180e6',
     '/usr/lib/ming-tea/app-chat/workflow-view.mjs':
         '3430400ab6f0dc5f7562d0b58bbad0f61d22a7208cae6c39a7a12d8328801690',
     '/usr/lib/ming-tea/lib/workflow.mjs':

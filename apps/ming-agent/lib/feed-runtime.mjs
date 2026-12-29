@@ -14,11 +14,11 @@ export function requestsCurrentNews(prompt) {
   return typeof prompt === 'string' && /最新|近期|最近|当前|实时|时事|current|recent|latest|breaking|news\s+(?:updates?|brief|digest|today)|current\s+events/iu.test(prompt);
 }
 
-export async function generateFeedEdition({prompt, recentTitles = [], signal}, {connect = connectBroker, search} = {}) {
+export async function generateFeedEdition({prompt, recentTitles = [], signal}, {connect = connectBroker, search, revision} = {}) {
   const timeout = AbortSignal.timeout(130_000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const searchWeb = search ?? createScaAccount({connect}).searchWeb;
-  const research = await searchWeb({query: prompt + ' 最新新闻', topic: 'news', depth: 'advanced'}, {signal: requestSignal});
+  const research = await searchWeb({query: prompt + ' 最新新闻', topic: 'news', depth: 'advanced'}, {signal: requestSignal, ...(revision ? {manualSearch:true, revision} : {})});
   const researchItems = (Array.isArray(research?.results) ? research.results : []).flatMap(result => {
     if (typeof result?.title !== 'string' || typeof result?.url !== 'string') return [];
     try {
@@ -41,7 +41,7 @@ export async function generateFeedEdition({prompt, recentTitles = [], signal}, {
       {role: 'system', content: newsSystemPrompt},
       {role: 'user', content: JSON.stringify(userContext)},
     ]}));
-    const response = await brokerHttpRequest(socket, {method: 'POST', path: '/v1/chat/completions', body: payload, signal: requestSignal});
+    const response = await brokerHttpRequest(socket, {method: 'POST', path: '/v1/chat/completions', body: payload, signal: requestSignal, revision});
     const chunks = [];
     let size = 0;
     for await (const chunk of response) {

@@ -6,7 +6,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { desktopDirectory } from '../lib/state.mjs';
-import { createFeedRuntime } from '../lib/feed-runtime.mjs';
+import { createFeedRuntime, generateFeedEdition } from '../lib/feed-runtime.mjs';
 import { DesktopImRelay } from '../lib/im-relay.mjs';
 import { fileURLToPath } from 'node:url';
 import { DesktopController } from '../lib/desktop-controller.mjs';
@@ -132,7 +132,13 @@ let feed = createNewsFeed(systemManagedAccount ? signedOutFeedDirectory : deskto
 
 function createNewsFeed(directory, scheduleDaily = true) {
   mkdirSync(directory, {recursive: true, mode: 0o700});
-  const next = createFeedRuntime({directory, scheduleDaily});
+  // A scheduled edition must never start a potentially metered website search.
+  const next = createFeedRuntime({directory, scheduleDaily: scheduleDaily && !systemManagedAccount,
+    ...(systemManagedAccount ? {generate: async options => {
+      const {revision} = await getAccountState();
+      if (!revision) throw new Error('请在 Ming 账户登录后手动生成资讯。');
+      return generateFeedEdition(options, {revision});
+    }} : {})});
   next.on('changed', detail => {
     if (feed === next) notify('ming-chat:workspace-changed', detail);
   });
