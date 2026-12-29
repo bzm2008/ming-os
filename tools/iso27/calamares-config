@@ -81,11 +81,14 @@ Rectangle {
 EOF
 cat >settings.conf <<'EOF'
 ---
-modules-search: [ local, /usr/lib/calamares/modules ]
+modules-search: [ /usr/local/lib/ming-os/calamares, local, /usr/lib/calamares/modules ]
 instances:
 - id: ming-login
   module: ming-login-preflight
   config: ming-login.conf
+- id: ming-boot-check
+  module: ming-boot-preflight
+  config: ming-boot-check.conf
 - id: ming-verify
   module: ming-installer-target-receipt
   config: ming-verify.conf
@@ -125,6 +128,7 @@ sequence:
   - hwclock
   - initramfs
   - shellprocess@ming-target
+  - ming-boot-preflight@ming-boot-check
   - bootloader
   - umount
 - show:
@@ -140,6 +144,25 @@ lightdm:
 DM
 echo '---' > modules/ming-verify.conf
 echo '---' > modules/ming-login.conf
+echo '---' > modules/ming-boot-check.conf
+bootcheck=/usr/lib/x86_64-linux-gnu/calamares/modules/ming-boot-preflight
+install -Dm644 /tmp/ming-build/iso27/drive-policy.py /usr/lib/ming-os/drive-policy.py
+install -d "$bootcheck"
+cat > "$bootcheck/main.py" <<'BOOTCHECK'
+import runpy
+
+
+def run():
+    policy = runpy.run_path("/usr/lib/ming-os/drive-policy.py", run_name="ming_disk_policy")
+    return policy["run"]()
+BOOTCHECK
+cat > "$bootcheck/module.desc" <<'BOOTDESC'
+---
+type: "job"
+name: "ming-boot-preflight"
+interface: "python"
+script: "main.py"
+BOOTDESC
 preflight=/usr/lib/x86_64-linux-gnu/calamares/modules/ming-login-preflight
 install -Dm644 /tmp/ming-build/iso27/login-preflight.py "$preflight/main.py"
 cat > "$preflight/module.desc" <<'PREFLIGHT'

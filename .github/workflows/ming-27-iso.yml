@@ -29,6 +29,12 @@ jobs:
           git archive HEAD | tar -C "$RUNNER_TEMP/media27" -xf -
           docker pull "$MING_BUILD_BASE"
           df -h "$RUNNER_TEMP"
+      - name: Build the guided partition module from verified matching Debian sources
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --security-opt=no-new-privileges -w /src -e SOURCE_DATE_EPOCH \
+            -v "$RUNNER_TEMP/media27/tools/iso27:/src/tools/iso27:ro" \
+            -v "$RUNNER_TEMP/iso27:/out" "$MING_BUILD_BASE" bash tools/iso27/build-partition-module
       - name: Authenticate a fresh Debian root without a cross-run cache
         run: |
           docker run --rm --privileged -w /src -v "$RUNNER_TEMP/media27:/src:ro" \

@@ -44,6 +44,7 @@ cp /etc/resolv.conf /target/etc/resolv.conf
 chroot /target apt-get -o Acquire::Retries=3 update -o APT::Update::Error-Mode=any -qq
 chroot /target apt-get -o Acquire::Retries=3 -yqq --no-install-recommends full-upgrade
 chroot /target bash /tmp/ming-build/iso27/configure
+bash tools/iso27/stage-partition-module
 python3 -IB tools/qa/calamares_zh27.py /target
 cp /target/etc/ming-release /target/etc/os-release.new
 mv -f /target/etc/os-release.new /target/etc/os-release

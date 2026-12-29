@@ -30,7 +30,16 @@ mods = '/usr/lib/x86_64-linux-gnu/calamares/modules/ming-installer-target-receip
 write(mods+'main.py',heredoc(desktop,'TARGETRECEIPTPY'))
 write(mods+'module.desc',heredoc(desktop,'TARGETRECEIPTDESC'))
 write('/usr/lib/ming-os/sfdisk-live',heredoc(base,'SFDISKWRAPPER'),True)
-write('/usr/local/sbin/ming-fix-partition-types',heredoc(base,'MINGFIXPARTTYPES'),True)
+partition_types = heredoc(base, "MINGFIXPARTTYPES")
+# A duplicate or missing label on the selected disk must never let a global
+# by-partlabel match cause a write to another attached Ming installation.
+anchor = '    disk="$(part_disk "${part}")"\n'
+if partition_types.count(anchor) != 1:
+    raise ValueError("installer partition identity guard requires review")
+partition_types = partition_types.replace(anchor, anchor +
+    '    /usr/bin/python3 -IB /usr/lib/ming-os/drive-policy.py "$disk" || '
+    'fail_partition_types "partition outside the selected system disk"\n')
+write('/usr/local/sbin/ming-fix-partition-types', partition_types, True)
 for key, filename in [('DIAGUPLOAD','bin/ming-diagnostic-upload'),
                       ('DIAGBUNDLE','bin/ming-diagnostic-bundle')]:
     write('/usr/local/'+filename,heredoc(base,key),True)

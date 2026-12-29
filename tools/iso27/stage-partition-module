@@ -1,0 +1,24 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ -f /.dockerenv && $PWD == /src && -f /target/tmp/ming-build/iso27/.building ]]
+test "$(chroot /target dpkg-query -W -f='${Version}' calamares)" = 3.3.14-1
+if [[ ! -e /out/partition ]]; then
+    # Standalone reproducibility outside the split CI image steps.
+    bash tools/iso27/build-partition-module
+fi
+( cd /out/partition; sha256sum -c --strict SHA256SUMS )
+cmp tools/iso27/partition-policy.py /out/partition/partition-policy.py
+cmp tools/iso27/build-partition-module /out/partition/build-partition-module
+lib=libcalamares_viewmodule_partition.so
+stock=/usr/lib/x86_64-linux-gnu/calamares/modules/partition
+location=/usr/local/lib/ming-os/calamares/partition
+test -f "/target$stock/$lib"
+test ! -e "/target$location"
+grep -Fq "$lib" "/target$stock/module.desc"
+install -Dm644 "/target$stock/module.desc" "/target$location/module.desc"
+install -m644 "/out/partition/$lib" "/target$location/"
+install -d /target/usr/share/doc/ming-guided-partition
+install -m644 /out/partition/{upstream.sha256,build-partition-module,partition-policy.py,copyright,SHA256SUMS} \
+    /target/usr/share/doc/ming-guided-partition/
+chroot /target ldd "$location/$lib" > /out/partition/target-dependencies.txt
+if grep -q 'not found' /out/partition/target-dependencies.txt; then exit 68; fi
