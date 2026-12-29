@@ -256,8 +256,13 @@ class Handoff(unittest.TestCase):
 
     def test_timed_out_session_ends_only_its_own_process_group(self):
         self.files = {}
-        with patch.object(wps.time, "monotonic", side_effect=[1, 1, 3]):
+        # Do not replace the process-wide monotonic clock used by GTK,
+        # subprocess and the test runner. Expire only after browser startup.
+        timer = SimpleNamespace(monotonic=lambda: 3 if self.launch.called else 1, sleep=self.sleep)
+        with patch.object(wps, "time", timer):
             self.refused("timeout", wps.download, timeout=1)
+        self.launch.assert_called_once()
+        self.read.assert_not_called()
         self.stop.assert_called_once_with(self.browser.pid, signal.SIGTERM)
 
     def test_disk_full_before_browser_or_during_write(self):

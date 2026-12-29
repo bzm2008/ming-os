@@ -512,8 +512,9 @@ def process(pid, wid, stage, start, info):
     require(proc.stat().st_uid == os.getuid() and process_stat(proc)[0] == start
             and ui.command("xdotool", "getwindowpid", wid) == str(pid)
             and "IsViewable" in ui.command("xwininfo", "-id", wid), "unsafe-process")
-    wm_pids = {int(parts[2]) for line in ui.command("wmctrl", "-lp").splitlines()
-               if len(parts := line.split()) >= 3 and re.fullmatch("0x[0-9a-fA-F]+", parts[0])
+    lines = (line.split() for line in ui.command("wmctrl", "-lp").splitlines())
+    wm_pids = {int(parts[2]) for parts in lines
+               if len(parts) >= 3 and re.fullmatch("0x[0-9a-fA-F]+", parts[0])
                and int(parts[0], 16) == int(wid, 16) and parts[2].isdigit() and int(parts[2]) > 0}
     info["wmctrl_pid"] = wm_pids == {pid}
     require(not wm_pids or wm_pids == {pid}, "pid-changed")
