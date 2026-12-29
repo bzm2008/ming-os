@@ -17,6 +17,16 @@ from daily_guest import base,local,require,quiet
 
 ENTRY=base.ROOT/"guest_tx.py"
 STEPS={}
+PAGE_FLAGS={
+    "desk_loading":"正在读取",
+    "desk_timeout":"页面加载超时",
+    "desk_unavailable":"页面暂不可用",
+    "desk_center":"统一更新中心",
+    "desk_partial":"部分软件未能检查更新",
+    "desk_no_update":"本机目录未发现新版本",
+    "desk_slow":"来源响应较慢",
+    "desk_empty":"来源暂不可用",
+}
 
 
 def configure(mode):
@@ -34,7 +44,10 @@ def configure(mode):
     base.FLAGS+=("app_absent","no_capture_device","ancestors_verified","aliases_verified","cancelled","declined_no_write",
                  "install_clicked","cached_consent","cost_exact","fresh_without_deb","relaunch_closed",
                  "rx_covers_object","profile_observed","closed_after_grace")
-    base.COUNTS+=("residual_processes","guest_rx_mib","cache_resolved")
+    base.ERRORS+=("no-product","page-timeout","page-unavailable","home-busy")
+    base.FLAGS+=tuple(PAGE_FLAGS)+("desk_home_ready","desk_home_loading","desk_row_selected",
+                                   "desk_title_seen","desk_result_seen","desk_meta_seen")
+    base.COUNTS+=("residual_processes","guest_rx_mib","cache_resolved","desk_cards")
 
 
 def guarded(build,app):
@@ -258,6 +271,21 @@ def dialog_exact(dialog,plan):
             and bool(plan["expected_details"]) and plan["mode"]=="fresh")
 
 
+def page_state(labels,plan,data):
+    # Never retain raw application text, error details, filenames or queries.
+    for key,value in PAGE_FLAGS.items():
+        if value in labels:
+            data[key]=True
+    if tx.TITLES[plan["app"]] in labels:
+        data["desk_title_seen"]=True
+    if any(v.startswith("搜索结果 · ") for v in labels):
+        data["desk_result_seen"]=True
+    if plan["package"]+" · "+plan["new"]["version"]+" · 厂商官方" in labels:
+        data["desk_meta_seen"]=True
+    require("页面加载超时" not in labels,"page-timeout")
+    require("页面暂不可用" not in labels,"page-unavailable")
+
+
 class Session(daily.Session):
     def review(self,main):
         if base.phase in ("old","remove"):
@@ -265,7 +293,15 @@ class Session(daily.Session):
         quiet()
         ui,plan=base.ui,base.plan
         fresh=plan["mode"]=="fresh"
+        labels=ui["labels"](main)
         if not self.search:
+            # Do not start a full index load while the home preview still
+            # owns the catalog lock. Both waits retain their existing bounds.
+            if "正在读取软件目录" in labels:
+                base.data["desk_home_loading"]=True
+                self.reason="home-busy"
+                return None
+            base.data["desk_home_ready"]="浏览软件目录" in labels
             if fresh:
                 boxes=[w for w in ui["mapped"](main) if isinstance(w,base.Gtk.SearchEntry)]
                 require(len(boxes)==1,"no-product")
@@ -276,11 +312,14 @@ class Session(daily.Session):
                 if len(rows)!=1:
                     return None
                 rows[0].get_parent().select_row(rows[0])
+                base.data["desk_row_selected"]=bool(rows[0].is_selected())
             self.search=True
+            self.start=time.monotonic()
             self.reason="no-card"
             if base.phase=="new":
                 base.mark("search" if fresh else "updates")
             return None
+        page_state(labels,plan,base.data)
         if fresh:
             buttons=[w for w in ui["mapped"](main) if isinstance(w,base.Gtk.Button)
                      and w.has_css_class("store-shortcut") and tx.TITLES[plan["app"]] in ui["labels"](w)
@@ -297,11 +336,12 @@ class Session(daily.Session):
                     and item.get("download_url")==plan["url"]
                     and item.get("download_size")==plan["new"]["size"],"wrong-card")
         else:
-            if "其他已安装软件" not in ui["labels"](main):
+            if "其他已安装软件" not in labels:
                 return None
             base.data["updates_page"]=True
-            cards=[w for w in ui["mapped"](main) if w.has_css_class("ming-store-app-card")
-                   and daily.card_matches(ui["labels"](w),plan)]
+            visible=[w for w in ui["mapped"](main) if w.has_css_class("ming-store-app-card")]
+            base.data["desk_cards"]=len(visible)
+            cards=[w for w in visible if daily.card_matches(ui["labels"](w),plan)]
             if not cards:
                 return None
         require(len(cards)==1 and not base.owner["session"](self.bus)[1],"wrong-card")

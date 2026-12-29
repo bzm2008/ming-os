@@ -147,6 +147,22 @@ class DesktopStore(unittest.TestCase):
         g.lstatns.return_value["st_mode"] |= 0o020
         self.assertFalse(host["parents"](g,case))
 
+    def test_page_diagnostics_never_record_untrusted_labels(self):
+        guest.configure("upgrade")
+        case=plan()
+        data=dict(outcome="done")
+        guest.page_state(["正在读取","PRIVATE"],case,data)
+        guest.page_state(["统一更新中心","其他已安装软件","部分软件未能检查更新",
+                          tx.TITLES[case["app"]],"ink-note · 0.2.23 · 厂商官方"],case,data)
+        self.assertTrue(all(data[key] for key in ("desk_loading","desk_center","desk_partial",
+                                                  "desk_title_seen","desk_meta_seen")))
+        for label,error in (("页面加载超时","page-timeout"),("页面暂不可用","page-unavailable")):
+            with self.assertRaisesRegex(RuntimeError,error):
+                guest.page_state([label,"PRIVATE"],case,data)
+            self.assertIn(error,base.ERRORS)
+        self.assertTrue(data["desk_timeout"] and data["desk_unavailable"])
+        self.assertNotIn("PRIVATE",json.dumps(lab.lab.checked(data)))
+
     def test_each_cached_candidate_receives_all_authenticated_origins(self):
         # Use the actual store origin generator, resolver and trust checks.
         # Simulate only the apt cache, filesystem archives and source text.
