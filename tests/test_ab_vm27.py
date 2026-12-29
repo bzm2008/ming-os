@@ -1,9 +1,15 @@
 """Contracts for the offline benchmark, without any VM, user session, device or account access."""
 import ast
+import contextlib
+import hashlib
+import io
 import json
 from pathlib import Path
 import sys
+import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, patch
 
 from PIL import Image, ImageDraw
 
@@ -99,6 +105,82 @@ class ApplicationBenchmark(unittest.TestCase):
                     dict(b, iso_sha256='baseline'), dict(b, source_commit='baseline')):
             with self.assertRaises(ValueError):
                 compare.compare(a, bad)
+
+    def test_readback_reencodes_and_distinguishes_missing_response(self):
+        from PIL.PngImagePlugin import PngInfo
+        frame = Image.new('RGB', (400, 250), 'white')
+        ImageDraw.Draw(frame).rectangle((33, 79, 204, 138), fill='navy')
+        info = PngInfo()
+        info.add_text('private', 'must not be relayed')
+        encoded = io.BytesIO()
+        frame.save(encoded, format='PNG', pnginfo=info)
+        disk = Mock()
+        disk.realpath.side_effect = lambda path: path
+        disk.is_file.return_value = True
+        disk.is_symlink.return_value = False
+        record = dict(initial=[2000000, 990000, 0, 2000, 500, 30, 700000, 33, 0],
+                      final=[2000000, 980000, 0, 4000, 900, 32, 710000, 45, 0],
+                      elapsed_ms=98534, start_services={}, end_services={}, apps={})
+        for name in guest.PRIMARY:
+            record['apps'][name] = [closed(screenshot=1, scroll_px=45), closed(scroll_px=45)]
+        record['apps']['search'][0]['search_m'] = 0
+
+        def contents(path):
+            if path.endswith('/settings.json'):
+                return b'{"oobe":{"completed":true}}'
+            if path.endswith('/report'):
+                return json.dumps(record).encode()
+            if path.endswith('.png'):
+                return encoded.getvalue()
+            raise AssertionError('unexpected path')
+
+        disk.read_file.side_effect = contents
+        disk.filesize.side_effect = lambda path: len(contents(path))
+        with tempfile.TemporaryDirectory() as scratch, patch.object(
+                probe, 'appliance', side_effect=lambda vm, ro: contextlib.nullcontext((disk, {}))):
+            vm = SimpleNamespace(ab_check='pilot', memory=2048, evidence=Path(scratch),
+                                 report=dict(completed=True, clean_shutdown=True))
+            probe.inspect(vm)
+            self.assertTrue(vm.report['launch_passed'])
+            self.assertFalse(vm.report['response_coverage'])
+            self.assertEqual(vm.report['response_unresolved'], ['search'])
+            png = vm.evidence / 'search.png'
+            self.assertNotIn(b'must not be relayed', png.read_bytes())
+            self.assertEqual(vm.report['results']['apps']['search'][0]['png_sha256'],
+                             hashlib.sha256(png.read_bytes()).hexdigest())
+            record['apps']['browser'] = [dict(stage='window', error='unexpected output')]
+            probe.inspect(vm)
+            self.assertFalse(vm.report['launch_passed'])
+            self.assertEqual(vm.report['unverified_launch'], ['browser'])
+            self.assertNotIn('unexpected output', json.dumps(vm.report))
+            vm.memory = 4096
+            with self.assertRaises(RuntimeError):
+                probe.inspect(vm)
+
+    def test_idle_and_services(self):
+        data = dict(initial=[2048000, 1024000, 0, 8000, 2000, 32, 900000, 500, 0],
+                    idle=[2048000, 1000000, 0, 16000, 2800, 32, 901000, 504, 0], idle_ms=20005)
+        self.assertEqual(compare.idle(data)['busy_pct'], 10)
+        with self.assertRaises(ValueError):
+            compare.idle(dict(data, idle_ms=4000))
+        a = dict(service_fields=['cpu_ms', 'pss_kib', 'processes'],
+                 results=dict(idle_services={'ming-wm': [10, 5000, 1], 'ming-shell': [50, 30000, 1]}))
+        b = dict(results=dict(idle_services={'ming-shell': [22, 23000, 1]}))
+        result = compare.session(a, b)['idle_services']
+        self.assertEqual(result['not_seen_on_both'], ['ming-wm'])
+        self.assertEqual(result['delta']['ming-shell']['pss_kib'], -7000)
+
+    def test_report_inventory_is_bounded(self):
+        self.assertEqual(len(set(guest.PRIMARY + guest.OTHER)), 30)
+        self.assertEqual(sum(guest.attempts(name, 'full') for name in guest.PRIMARY + guest.OTHER), 57)
+        data = dict(apps={}, start_services={'ming-shell': [10, 12000, 1]},
+                    xdg=dict(declared=8, eligible=5, missing_or_invalid=0, reviewed={'ming-polkit': 1}))
+        self.assertEqual(probe.validated(data, 'full'), data)
+        for bad in (dict(data, start_services={'private': [10, 5, 1]}),
+                    dict(data, xdg=dict(data['xdg'], reviewed={'unknown': 1})),
+                    dict(data, quiet=[[9]*10], endurance=[])):
+            with self.assertRaises(RuntimeError):
+                probe.validated(bad, 'full')
 
     def test_hour_continuity_and_growth(self):
         rows = [[36000*i, 2000000, 1200000, 1000, i*4000, i*250, 40, 150000, 800, 1] for i in range(1, 101)]
