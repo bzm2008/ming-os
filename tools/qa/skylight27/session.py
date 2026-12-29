@@ -26,6 +26,7 @@ NAME = "os.ming.AI1"
 def serve():
     sys.path.insert(0, str(AI))
     import ming_sca
+    os.chdir(Path.home())
 
     class Keyring:
         async def lookup(self):
@@ -72,7 +73,9 @@ def stream(prompt):
         def read():
             assert select.select([host.stdout], [], [], 7)[0], "native host reply deadline"
             return json.loads(host.stdout.readline())
-        assert read() == {"type": "delta", "text": "fixture-answer", "seq": 1}
+        first = read()
+        assert first == {"type": "delta", "text": "fixture-answer", "seq": 1}, (
+            "first native event", first.get("type"), first.get("code"))
         if prompt != "wait":
             assert read() == {"type": "done", "delta_count": 1, "char_count": len("fixture-answer")}
         host.stdin.close()
@@ -93,13 +96,12 @@ def check():
     assert not bus.name_has_owner(NAME)
     leaks = []
     watch = bus.add_signal_receiver(lambda *values: leaks.append(True), dbus_interface=NAME)
-    service = subprocess.Popen([*PYTHON, str(HERE), "serve"])
+    # The native host requests StartServiceByName, which needs an activation
+    # record in the private bus, not only a process holding the name.
+    daemon = dbus.Interface(bus.get_object("org.freedesktop.DBus", "/org/freedesktop/DBus"), "org.freedesktop.DBus")
+    assert NAME in daemon.ListActivatableNames()
+    bus.start_service_by_name(NAME)
     try:
-        for _ in range(100):
-            if bus.name_has_owner(NAME):
-                break
-            assert service.poll() is None
-            time.sleep(.05)
         assert bus.name_has_owner(NAME)
         proxy = dbus.Interface(bus.get_object(NAME, "/os/ming/AI1", introspect=False), NAME)
         assert proxy.Chat("test", {}, signature="sa{sv}", timeout=6) == "fixture-answer"
@@ -117,8 +119,7 @@ def check():
         print(json.dumps(dict(legacy_chat=True, stream=True, private=True, cancellation=True, fixture_only=True)))
     finally:
         watch.remove()
-        service.terminate()
-        service.wait(timeout=3)
+        # dbus-run-session owns the activated service and closes its bus.
         bus.close()
 
 
@@ -129,6 +130,12 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
             env = dict(HOME=folder, PATH="/usr/bin:/bin", XDG_RUNTIME_DIR=folder, XDG_CONFIG_HOME=folder+"/config",
                        XDG_DATA_HOME=folder+"/data", LANG="C.UTF-8", MING_QA_SESSION=folder)
+            services = Path(env["XDG_DATA_HOME"]) / "dbus-1/services"
+            services.mkdir(parents=True, mode=0o700)
+            import shlex
+            command = shlex.join([*PYTHON, str(HERE), "serve"])
+            (services / (NAME + ".service")).write_text(
+                f"[D-BUS Service]\nName={NAME}\nExec={command}\n", encoding="utf-8")
             subprocess.run(["/usr/bin/dbus-run-session", "--", *PYTHON, str(HERE), "check"],
                            cwd=folder, env=env, check=True, timeout=45)
     else:
