@@ -20,18 +20,24 @@ ORIGINAL_MATCH = base.matching_request
 ORIGINAL_RESULT = base.result
 CACHE = base.HOME / ".cache/ming-os/store/local-deb"
 APPROVAL = Path("/usr/local/lib/ming-os/ming_apt_plan.py")
-BRANDS = {"workbuddy", "dingtalk", "wps", "uuyc"}
+BRANDS = {"workbuddy", "dingtalk", "wps"}
 
 
 def configure():
     # Extend only the QA fixture. No modifications to the Store, desktop or policy.
     base.PHASES = ("old", "retry", "reopen", "remove")
-    base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed")
+    base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed",
+                    "package-state", "package-audit", "staging-residue", "wrong-stage")
     base.FLAGS += ("relay_active", "mount_active", "staging_clean", "cached_stage", "approval_exact", "request_digest", "uid_verified",
-                   "service_active", "socket_active", "service_enabled", "socket_enabled",
+                   "state_matches", "auto_window", "runtime_stage_clean", "cache_stage_clean",
+                   "helper_setuid_root", "helper_root_owned", "process_started_early", "preview_matches",
+                   "exit_after_extended_wait", "descendant_unsafe", "removal_entry_verified",
                    "window_closed", "launcher_wrapper", "observed_runtime_error",
                    "unplanned_process", "owner_executable", "sandbox_observed")
     base.COUNTS += ("runtime_free_mib", "disk_free_mib", "helper_modes",
+                    "renderer_comm", "renderer_flattened", "renderer_zygotes", "renderer_gpu", "renderer_utility",
+                    "descendants_without_exe", "descendants_unreadable", "hidden_renderers", "hidden_nnp",
+                    "hidden_filtered", "hidden_comm", "hidden_unknown", "auto_process_count", "remaining_at_nine",
                     "webkit_count", "webkit_filtered", "webkit_nnp", "close_remaining")
     base.ELECTRON = {"workbuddy"}
     base.WEBKIT = BRANDS - base.ELECTRON
@@ -69,19 +75,50 @@ def matching_request(plan, phase):
     location = (path, stamp(path))
     if "approved_file" not in plan:
         require(base.verify_file(path, plan["old"]) and location[1] == stamp(path), "file-changed")
+        if not plan["legacy"] and plan["old"]["size"] > 96 * 1024**2:
+            require(path.parent == CACHE, "wrong-stage")
         plan["approved_file"] = location
         base.data.update(request_digest=True, cached_stage=path.parent == CACHE, uid_verified=True)
     require(plan["approved_file"] == location, "file-changed")
     return True
 
 
-def services():
-    if base.plan["app"] != "uuyc":
-        return
-    for kind in ("service", "socket"):
-        for attr in ("active", "enabled"):
-            value = base.check["run"]("systemctl", "is-" + attr, "uuyc." + kind, allowed=(0, 1, 3, 4))
-            base.data[kind + "_" + attr] = value in ("active", "enabled", "enabled-runtime")
+def staging(data):
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming-os/store/local-deb"
+    for key, directory in (("runtime_stage_clean", runtime), ("cache_stage_clean", CACHE)):
+        data[key] = not os.path.lexists(directory) or (directory.is_dir() and directory.resolve() == directory
+                    and directory.stat().st_uid == os.getuid() and not directory.stat().st_mode & 0o077
+                    and not any(p.name.endswith(".deb") for p in directory.iterdir()))
+    data["staging_clean"] = data["runtime_stage_clean"] and data["cache_stage_clean"]
+
+
+def approved_catalog(plan):
+    # Consult the exact installed provider. Some release builds bind a raw
+    # website-only entry to a digest only after the publisher review passes.
+    if plan["legacy"] or plan["app"] not in ("workbuddy", "dingtalk"):
+        return None
+    core = runpy.run_path("/usr/local/lib/ming-os/ming-store-core.py")
+    if not core.get("_approved_brand", lambda _: False)(plan["app"]):
+        return None
+    item = core["VendorOfficialProvider"]().get(plan["app"])
+    require(core["matches_brand_deb"](plan["app"], item) and base.reviewed_removal_entry(item, plan)
+            and not item.get("requires_remote_service_consent") and item["download_size"] == plan["old"]["size"]
+            and item["desktop_sha256"] == plan["old"]["payload"]["desktop"]["sha256"], "bad-catalog")
+    return item
+
+
+def plan_matches(receipt, plan):
+    primary = receipt["primary"]
+    rows = {r["package"]: r for r in plan.get("dependencies", [])}
+    return (receipt["ok"] is True and receipt["download_bytes"] == 0 and receipt["needs_network"] is False
+            and primary["name"] == plan["package"] and primary["architecture"] == "amd64"
+            and primary["version"] == plan["old"]["version"] and primary["sha256"] == plan["old"]["sha256"]
+            and primary["archive_bytes"] == plan["old"]["size"]
+            and len(receipt["dependencies"]) == len(rows)
+            and {r["name"] for r in receipt["dependencies"]} == set(rows)
+            and all(r["cached"] is True and all(r[k] == rows[r["name"]][k]
+                    for k in ("version", "sha256", "architecture")) for r in receipt["dependencies"])
+            and bool(re.fullmatch("[a-f0-9]{64}", receipt["digest"])))
 
 
 def preflight(data, plan, phase):
@@ -102,14 +139,20 @@ def preflight(data, plan, phase):
             and not base.owner["focused_agent"](), "not-clean")
     data["unplanned_process"] = bool(check["vendor_processes"](plan["app"]))
     require(not data["unplanned_process"], "auto-started")
+    staging(data)
+    require(data["staging_clean"], "staging-residue")
     if phase == "reopen":
+        data["removal_entry_verified"] = bool(approved_catalog(plan))
         return
     removing = phase == "remove"
     if removing:
         selected = [i for i in json.loads(Path(base.CATALOG).read_bytes())["applications"]
                     if i["app_id"] == plan["app"]]
-        require(len(selected) == 1 and base.reviewed_removal_entry(selected[0], plan), "bad-catalog")
-        plan["name"] = selected[0]["name"]
+        require(len(selected) == 1, "bad-catalog")
+        item = approved_catalog(plan) or selected[0]
+        require(base.reviewed_removal_entry(item, plan), "bad-catalog")
+        data["removal_entry_verified"] = True
+        plan["name"] = item["name"]
         data["catalog_hit"] = True
     rows = [] if removing else plan.get("dependencies", [])
     if rows:
@@ -132,9 +175,8 @@ def preflight(data, plan, phase):
         data["apt_only_target"] = True
     if not plan["legacy"] and not removing:
         receipt = runpy.run_path(str(APPROVAL))["preview"](file, pkg, version, local=True)
-        require(receipt["ok"] and receipt["download_bytes"] == 0 and not receipt["needs_network"]
-                and receipt["primary"]["sha256"] == plan["old"]["sha256"]
-                and re.fullmatch("[a-f0-9]{64}", receipt["digest"]), "preview")
+        data["preview_matches"] = bool(receipt.get("ok")) and plan_matches(receipt, plan)
+        require(data["preview_matches"], "preview")
         plan["approval"] = hashlib.sha256((receipt["digest"] + ":" + str(receipt["download_bytes"])).encode("ascii")).hexdigest()
         data["approval_exact"] = True
 
@@ -167,7 +209,57 @@ def entry(plan, owned, data):
             and not base.diagnostics["unsafe_flags"](info.get_commandline().encode()), "desktop-command")
     data.update(entry_verified=True, helper_modes=sum(bool(Path(p).stat().st_mode & 0o6000)
                 for p in owned if Path(p).is_file() and not Path(p).is_symlink()))
+    helper = program.parent / "chrome-sandbox"
+    if str(helper) in owned and helper.is_file() and helper.resolve() == helper:
+        mode = helper.stat()
+        data.update(helper_root_owned=mode.st_uid == mode.st_gid == 0,
+                    helper_setuid_root=mode.st_uid == 0 and bool(mode.st_mode & 0o4000))
     return info
+
+
+def descendant_restrictions(pids):
+    # An unreadable /proc/PID/exe is a diagnostic, never proof of package
+    # ownership. Do not request privileges or export command lines or PIDs.
+    out = dict(descendants_without_exe=0, descendants_unreadable=0, hidden_renderers=0,
+               hidden_filtered=0, hidden_nnp=0, hidden_comm=0, hidden_unknown=0, descendant_unsafe=False)
+    seen = set(pids)
+    pending = set(pids)
+    for _ in range(6):
+        children = set()
+        for pid in pending:
+            for path in Path(f"/proc/{pid}/task").glob("*/children"):
+                try:
+                    children.update(map(int, path.read_text().split()))
+                except OSError:
+                    continue
+        pending = children - seen
+        seen.update(pending)
+        require(len(seen) <= 512, "process")
+        if not pending:
+            break
+        for pid in pending:
+            root = Path("/proc") / str(pid)
+            try:
+                status = dict(line.split(":", 1) for line in (root / "status").read_text().splitlines() if ":" in line)
+                if set(status["Uid"].split()) != {str(os.getuid())} or status["State"].strip().startswith("Z"):
+                    continue
+                try:
+                    os.readlink(root / "exe")
+                    continue
+                except PermissionError:
+                    out["descendants_without_exe"] += 1
+                args = (root / "cmdline").read_bytes()
+                out["descendant_unsafe"] |= bool(base.diagnostics["unsafe_flags"](args))
+                out["hidden_comm"] += int(status["Name"].strip().lower() == "crrenderermain")
+                if b"--type=renderer" in re.split(rb"[\x00 \t]+", args):
+                    out["hidden_renderers"] += 1
+                    out["hidden_filtered"] += int(status.get("Seccomp", "").strip() == "2")
+                    out["hidden_nnp"] += int(status.get("NoNewPrivs", "").strip() == "1")
+                else:
+                    out["hidden_unknown"] += 1
+            except (OSError, UnicodeError, KeyError):
+                out["descendants_unreadable"] += 1
+    return out
 
 
 def renderer(data, pids):
@@ -175,10 +267,16 @@ def renderer(data, pids):
     counters = info["process_diagnostics"]
     data.update(renderer_count=info["renderer_count"], filtered=counters["filtered"],
                 no_new_privs=counters["no_new_privs"], renderer_unreadable=counters["unreadable"])
-    web = base.status_counts(pids, "uuyc")  # descendant WebKitGTK helpers, even outside the vendor tree
+    data.update(renderer_comm=counters["renderer_comm"], renderer_flattened=counters["flattened"],
+                renderer_zygotes=counters["zygote"], renderer_utility=counters["utility"],
+                renderer_gpu=counters["gpu"])
+    data.update(descendant_restrictions(pids))
+    require(not data["descendant_unsafe"], "sandbox-disabled")
+    web = base.status_counts(pids, "wps")  # descendant WebKitGTK helpers, even outside the vendor tree
     data.update(webkit_count=web["renderer_count"], webkit_filtered=web["filtered"], webkit_nnp=web["no_new_privs"])
     data["sandbox_observed"] = bool(info["renderer_count"] or web["renderer_count"])
     data["renderer_restricted"] = bool(data["sandbox_observed"] and not counters["disabled"]
+        and not data["descendants_without_exe"] and not data["descendants_unreadable"]
         and not counters["unreadable"] and counters["renderer_comm"] <= info["renderer_count"]
         and (not info["renderer_count"] or info["renderer_restricted"])
         and (not web["renderer_count"] or web["renderer_restricted"]))
@@ -186,10 +284,8 @@ def renderer(data, pids):
 
 def launch(data, plan):
     app = plan["app"]
-    services()
-    data["staging_clean"] = not any(list(p.glob("*.deb")) for p in (
-        Path(os.environ["XDG_RUNTIME_DIR"]) / "ming-os/store/local-deb", CACHE))
-    require(data["staging_clean"], "state")
+    staging(data)
+    require(data["staging_clean"], "staging-residue")
     owned = set(base.check["run"]("dpkg-query", "-L", plan["package"]).splitlines())
     info = entry(plan, owned, data)
     require(not base.owner["focused_agent"]() and not base.check["vendor_processes"](app), "auto-started")
@@ -227,6 +323,10 @@ def launch(data, plan):
         # WM_DELETE_WINDOW only. Never click a login, agreement or confirmation.
         base.check["run"]("wmctrl", "-i", "-c", wid)
         data["exited_after_close"] = bool(base.driver["wait_for"](lambda: not base.check["vendor_processes"](app), 9))
+        data["remaining_at_nine"] = len(base.check["vendor_processes"](app))
+        if data["remaining_at_nine"]:
+            data["exit_after_extended_wait"] = bool(base.driver["wait_for"](
+                lambda: not base.check["vendor_processes"](app), 11))
         data["window_closed"] = base.driver["window"](app, owned) is None
         data["close_remaining"] = len(base.check["vendor_processes"](app))
         base.mark("launched")
@@ -236,8 +336,32 @@ def launch(data, plan):
 
 class Session(base.Session):
     def readback(self, main, age):
-        if age > 2.9 and not base.owner["focused_agent"]() and "service_active" not in base.data:
-            services()
+        # Capture the distinct checks only after the Store result, never
+        # during authentication or while the installer is still mutating.
+        if age >= 2.9 and not base.owner["focused_agent"]():
+            if not base.journal(base.plan, base.phase):
+                return
+            # The result journal may be visible just before the worker's
+            # finally block releases the staging file. Wait for GTK too.
+            done = ("已卸载", "安装") if base.phase == "remove" else ("软件已安装。", "完成")
+            if not main or done[0] not in base.ui["labels"](main) or not base.ui["button"](main, done[1]):
+                return
+            data, plan = base.data, base.plan
+            data.update(store_journal=True, authenticated=True)
+            staging(data)
+            expected = (dict(installed=False) if base.phase == "remove" else
+                        dict(installed=True, architecture="amd64", version=plan["old"]["version"]))
+            data["state_matches"] = base.check["package_state"](plan["package"]) == expected
+            data["audit_clean"] = not base.check["run"]("dpkg", "--audit")
+            processes = base.check["vendor_processes"](plan["app"])
+            data.update(process_started_early=bool(processes), auto_process_count=len(processes))
+            if processes:
+                owned = set(base.check["run"]("dpkg-query", "-L", plan["package"]).splitlines())
+                data["auto_window"] = bool(base.driver["window"](plan["app"], owned))
+            require(data["state_matches"], "package-state")
+            require(data["audit_clean"], "package-audit")
+            require(data["staging_clean"], "staging-residue")
+            require(not processes, "auto-started")
         super().readback(main, age)
 
     def challenge(self, age):

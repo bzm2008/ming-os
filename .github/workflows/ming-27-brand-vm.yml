@@ -127,7 +127,7 @@ jobs:
           done
           genisoimage -quiet -r -V MINGDOM27 -o "$RUNNER_TEMP/brand.iso" -graft-points "old.deb=$RUNNER_TEMP/packet/official.deb"
       - name: Prefetch only missing dependencies from the ISO's signed Debian indexes
-        if: matrix.brand == 'uuyc' || matrix.brand == 'wps'
+        if: matrix.brand == 'wps'
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
         run: |

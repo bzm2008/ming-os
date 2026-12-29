@@ -61,6 +61,8 @@ def window_evidence(data):
 
 def renderer_evidence(data):
     return (data.get("sandbox_observed") is True and data.get("renderer_restricted") is True
+            and data.get("descendants_without_exe") == data.get("descendants_unreadable") == 0
+            and data.get("descendant_unsafe") is False
             and data.get("renderer_unreadable") == 0 and data.get("renderer_count") == data.get("filtered")
             == data.get("no_new_privs") and data.get("webkit_count") == data.get("webkit_filtered")
             == data.get("webkit_nnp") and data.get("renderer_count", 0) + data.get("webkit_count", 0) > 0)
@@ -111,6 +113,31 @@ def prepare(vm):
         vm.report["baseline_sha256"] = DEPS["fingerprint"](vm.baseline)
 
 
+def installed_sets(baseline, plan):
+    dependencies = dict(baseline)
+    dependencies.update({r["package"]: [r["version"], r["architecture"]] for r in plan.get("dependencies", [])})
+    return dependencies, {**dependencies, plan["package"]: [plan["old"]["version"], "amd64"]}
+
+
+def installation_delta(row, baseline, plan, phase, current):
+    # A successful Store journal may be followed by a failed desktop readback.
+    # Compare both states. A matching set never substitutes for a transaction.
+    dependencies, target = installed_sets(baseline, plan)
+    authorized = row.get("submitted") is True and "authorization" in row["events"]
+    result = row["guest"]
+    marked = "transaction" in row["events"]
+    journal = authorized and result.get("store_journal") is True and result.get("authenticated") is True
+    committed = marked or journal
+    expected = (dependencies if committed else target) if phase == "remove" else (
+        target if committed or phase == "reopen" else baseline)
+    row.update(authorization_seen=authorized, transaction_marked=marked, success_journal=journal,
+               planned_install_set_exact=current == target, unchanged_installed_set=current == baseline,
+               expected_installed_set=current == expected, unexpected_packages=len(current.keys()-target.keys()),
+               missing_planned_packages=len(target.keys()-current.keys()),
+               changed_versions=sum(current[k] != target[k] for k in current.keys() & target.keys()))
+    return current == expected and (not marked or authorized)
+
+
 def inspect(vm, phase, complete):
     row, plan = vm.report[phase], vm.plan
     with appliance(vm, True) as (g, _):
@@ -127,15 +154,12 @@ def inspect(vm, phase, complete):
                                       and g.statns("/opt/uuyc/libexec/fusermount3")["st_mode"] & 0o4000)
         row["added_packages"] = len(set(current) - set(vm.baseline))
         row["modified_packages"] = sum(v != current.get(k) for k, v in vm.baseline.items())
-        expected = dict(vm.baseline)
         if vm.cache:
             lab.verify_indexes(g, vm.report["dependency_cache"])
-        if phase in ("remove", "reopen") or "transaction" in row["events"]:
-            expected.update({r["package"]: [r["version"], r["architecture"]] for r in plan.get("dependencies", [])})
-            if phase != "remove" or not complete:
-                expected[plan["package"]] = [plan["old"]["version"], "amd64"]
-        row["expected_installed_set"] = current == expected
-        require(row["policy_unchanged"] and current == expected, "system changed")
+        verified = installation_delta(row, vm.baseline, plan, phase, current)
+        require(row["policy_unchanged"] and verified, "system changed")
+        if row["success_journal"] and not row["transaction_marked"]:
+            row["readback_incomplete"] = True
         require(data["outcome"] == ("done" if complete else row.get("failure")), "mismatched outcome")
         if not complete and "transaction" not in row["events"]:
             return
@@ -160,7 +184,10 @@ def inspect(vm, phase, complete):
             suffix = (" install " + plan["package"] + ":amd64 <none> " + plan["old"]["version"]).encode()
             require(sum(line.endswith(suffix) for line in g.read_file(log).splitlines()) == 1, "install action")
             count = len(plan.get("dependencies", []))
-            require(data["request_digest"] and data["uid_verified"] and (plan["legacy"] or data["approval_exact"])
+            require(data["request_digest"] and data["uid_verified"] and data["state_matches"]
+                    and not data["process_started_early"] and data["staging_clean"]
+                    and (plan["legacy"] or data["approval_exact"] and data["preview_matches"]
+                         and (plan["old"]["size"] <= 96 * 1024**2 or data["cached_stage"]))
                     and data["apt_actions"] == 2 * (1 + count) and data["apt_only_target"] is (not count)
                     and (not count or data["cache_verified"] and data["dependency_plan_exact"]
                          and data["cache_count"] == count), "authorized package set")
@@ -219,7 +246,8 @@ def exercise(vm, secret):
                 continue
             install = phase
             vm.memory = RETRY_MIB
-        if phase == "remove" and not vm.report["store_removal_supported"]:
+        if (phase == "remove" and not vm.report["store_removal_supported"]
+                and not vm.report["reopen"].get("guest", {}).get("removal_entry_verified")):
             vm.report["remove"] = {"verified": False, "reason": "no-reviewed-catalog-action"}
             break
         vm.report[phase] = row = dict(events=[], memory_mib=vm.memory, available_mib=available_mib())
@@ -256,6 +284,7 @@ def exercise(vm, secret):
         save(vm, phase + "-readback")
         inspect(vm, phase, complete)
         if phase == "remove" and complete:
+            require(row["guest"]["removal_entry_verified"], "unverified removal")
             lab.inspect(vm, phase, complete)
             row["verified"] = bool(row["disk_readback"] and row["root_journal_confirmed"])
         save(vm, phase + "-checked")

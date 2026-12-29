@@ -79,10 +79,10 @@ class BrandVM(unittest.TestCase):
     def test_request(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "example"
-            good = dict(image=scope.IMAGE, attempt=1, brands=["workbuddy", "uuyc", "wps", "dingtalk"])
+            good = dict(image=scope.IMAGE, attempt=1, brands=["workbuddy", "wps", "dingtalk"])
             path.write_text(json.dumps(good))
             self.assertEqual(scope.request(path), good)
-            for change in [dict(brands=[]), dict(brands=["workbuddy"]*2), dict(brands=["todesk"]),
+            for change in [dict(brands=[]), dict(brands=["workbuddy"]*2), dict(brands=["todesk"]), dict(brands=["uuyc"]),
                            dict(attempt=True), dict(network=True), dict(image=scope.IMAGE+"\nx=123"),
                            dict(image=scope.IMAGE[:-1]+"0")]:
                 path.write_text(json.dumps(dict(good, **change)))
@@ -153,17 +153,100 @@ class BrandVM(unittest.TestCase):
                     audit_clean=True, staging_clean=True, owner_executable=True, entry_verified=True, window_stable=True,
                     sandbox_disabled=False, unplanned_process=False, width=900, height=650, process_count=5,
                     sandbox_observed=True, renderer_restricted=True, renderer_unreadable=0,
+                    descendants_without_exe=0, descendants_unreadable=0, descendant_unsafe=False,
                     renderer_count=2, filtered=2, no_new_privs=2, webkit_count=0, webkit_filtered=0, webkit_nnp=0)
         self.assertTrue(runner["window_evidence"](data))
         self.assertTrue(runner["renderer_evidence"](data))
         for key in ("staging_clean", "owner_executable", "window_stable", "entry_verified", "offline", "media_readonly"):
             self.assertFalse(runner["window_evidence"](dict(data, **{key: False})))
         for change in [dict(filtered=1), dict(no_new_privs=0), dict(webkit_count=1), dict(renderer_unreadable=1),
+                       dict(descendants_without_exe=1), dict(descendant_unsafe=True),
                        dict(renderer_count=0, filtered=0, no_new_privs=0)]:
             self.assertFalse(runner["renderer_evidence"](dict(data, **change)))
         self.assertEqual(runner["order"]("reopen"), ["session", "launched", "done"])
         with self.assertRaises(RuntimeError):
             runner["lab"].checked(dict(data, token="private"))
+
+    def test_readback_after_store_success_does_not_fabricate_a_transaction(self):
+        baseline = {"apt":["1", "amd64"]}
+        plan = dict(package="fixture", old={"version":"2"},
+                    dependencies=[dict(package="libtest", version="3", architecture="all")])
+        deps, target = runner["installed_sets"](baseline, plan)
+        row = dict(guest=dict(store_journal=True, authenticated=True), submitted=True,
+                   events=["session", "review", "authorization"])
+        delta = runner["installation_delta"]
+        self.assertTrue(delta(row, baseline, plan, "old", target))
+        self.assertTrue(row["planned_install_set_exact"])
+        self.assertFalse(row["transaction_marked"])
+        self.assertFalse(delta(row, baseline, plan, "old", dict(target, unexpected=["1", "amd64"])))
+        self.assertFalse(delta(row, baseline, plan, "old", dict(target, apt=["2", "amd64"])))
+        self.assertFalse(delta(row, baseline, plan, "old", deps))
+        self.assertTrue(delta(row, baseline, plan, "remove", deps))
+        row["submitted"] = False
+        self.assertFalse(delta(row, baseline, plan, "old", target))
+        self.assertTrue(delta(row, baseline, plan, "old", baseline))
+        self.assertTrue(delta(row, baseline, plan, "reopen", target))
+
+    def test_uu_static_only(self):
+        record = json.loads((HERE / "uuyc-static.json").read_bytes())
+        self.assertEqual(record["sha256"], scope.PINS["uuyc"]["sha256"])
+        self.assertEqual(record["control"], {k:v["sha256"] for k,v in scope.PINS["uuyc"]["maintainers"].items()})
+        self.assertEqual(len(record["data"]), 15)
+        self.assertNotIn("uuyc", guest.BRANDS)
+        self.assertEqual(scope.LIVE_BRANDS, guest.BRANDS)
+        with self.assertRaises(ValueError):
+            scope.plan("uuyc", None, scope.OLD)
+
+    def test_preview_bound_to_local_object_and_verified_cache(self):
+        dep = dict(package="libfixture", version="3", architecture="amd64", sha256="1"*64)
+        plan = dict(package="fixture", old={"version":"2", "sha256":"0"*64, "size":1234}, dependencies=[dep])
+        primary = dict(name="fixture", version="2", architecture="amd64", sha256="0"*64, archive_bytes=1234)
+        item = dict(dep, name=dep["package"], cached=True)
+        row = dict(ok=True, primary=primary, dependencies=[item], needs_network=False, download_bytes=0, digest="a"*64)
+        self.assertTrue(guest.plan_matches(row, plan))
+        for bad in (dict(download_bytes=1), dict(needs_network=True), dict(primary=dict(primary, sha256="f"*64)),
+                    dict(dependencies=[]), dict(dependencies=[dict(item, cached=False)]),
+                    dict(dependencies=[dict(item, architecture="all")])):
+            self.assertFalse(guest.plan_matches(dict(row, **bad), plan))
+
+    def test_clean_private_stages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            runtime = root / "run/ming-os/store/local-deb"
+            cache = root / "user-cache"
+            result = {}
+            with patch.dict(guest.os.environ, {"XDG_RUNTIME_DIR":str(root / "run")}), patch.object(guest,"CACHE",cache):
+                guest.staging(result)
+                self.assertTrue(result["staging_clean"])
+                runtime.mkdir(mode=0o700, parents=True)
+                cache.mkdir(mode=0o700)
+                guest.staging(result)
+                self.assertTrue(result["staging_clean"])
+                (cache / "leftover.deb").touch()
+                guest.staging(result)
+                self.assertFalse(result["cache_stage_clean"])
+                self.assertTrue(result["runtime_stage_clean"])
+                self.assertFalse(result["staging_clean"])
+
+    def test_dynamic_catalog_rechecks_pinned_identity(self):
+        provider = SimpleNamespace()
+        plan = dict(legacy=False, app="workbuddy", package="workbuddy", desktop="workbuddy.desktop",
+                    old=dict(size=13, payload={"desktop":{"sha256":"1"*64}}),
+                    new=dict(version="2",sha256="0"*64))
+        row = dict(app_id="workbuddy", package_name="workbuddy", version="2", desktop_ids=["workbuddy.desktop"],
+                   architectures=["amd64"], enabled=True, protected=False, download_size=13,
+                   desktop_sha256="1"*64, identity=dict(type="sha256",sha256="0"*64))
+        provider.get = lambda _: row
+        core = dict(_approved_brand=lambda _: True, VendorOfficialProvider=lambda:provider,
+                    matches_brand_deb=lambda *_:True)
+        with patch.object(guest.runpy,"run_path",return_value=core):
+            self.assertEqual(guest.approved_catalog(plan), row)
+            for key, value in dict(version=None, installation_mode="user-provided", desktop_sha256="f"*64,
+                                   download_size=12, protected=True, requires_remote_service_consent=True).items():
+                with patch.dict(row,{key:value}), self.assertRaises(RuntimeError):
+                    guest.approved_catalog(plan)
+            core["_approved_brand"] = lambda _: False
+            self.assertIsNone(guest.approved_catalog(plan))
 
     def test_signed_cache(self):
         deps = runner["DEPS"]

@@ -13,6 +13,7 @@ HERE = Path(__file__).resolve().parent
 PINS = json.loads((HERE / "vm-pins.json").read_text())
 TARGETS = {"wps": ("libglu1-mesa",),
            "uuyc": ("apparmor", "libxres1", "qttranslations5-l10n", "libwebkit2gtk-4.1-0")}
+LIVE_BRANDS = {"workbuddy", "wps", "dingtalk"}
 AUDIT = 52536611558
 OLD = "7a61e33e72b58fd8adb76d7c06f7e83a70c770f2"
 IMAGE = ("52533652684 " + OLD + " 3251d6d0bbd55bb543e6fe45442a131e152cf1d148424929fdb504330f86e094 1872930816")
@@ -28,7 +29,7 @@ def request(path):
     obj = json.loads(path.read_bytes())
     require(type(obj) is dict and set(obj) == {"brands", "image", "attempt"})
     brands = obj["brands"]
-    require(type(brands) is list and 1 <= len(brands) <= 4 and all(v in PINS for v in brands)
+    require(type(brands) is list and 1 <= len(brands) <= 3 and all(v in LIVE_BRANDS and v in PINS for v in brands)
             and len(set(brands)) == len(brands) and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
     require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", obj["image"]))
     if "52533652684" == obj["image"].split()[0] or OLD == obj["image"].split()[1]:
@@ -115,6 +116,7 @@ def inspect(app):
 
 
 def plan(app, folder, sha):
+    require(app in LIVE_BRANDS, "static review only")
     report = json.loads((folder / "report.json").read_bytes())
     pin = verified(app, report)
     require(report["source"] == os.environ["GITHUB_SHA"])
@@ -140,7 +142,7 @@ def main():
     elif mode == "fetch":
         deps = runpy.run_path(str(HERE.parent / "domestic27/dependencies.py"))
         deps["TARGETS"].update(TARGETS)
-        require(sys.argv[2] in TARGETS)
+        require(sys.argv[2] in TARGETS and sys.argv[2] in LIVE_BRANDS)
         deps["fetch"](sys.argv[2])
     else:
         raise ValueError("mode")
