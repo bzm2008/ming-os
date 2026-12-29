@@ -4,9 +4,11 @@ const {randomUUID} = require('node:crypto')
 const {dispatch,commitImport} = require('./library.cjs')
 const {readLibraryTrack} = require('./core/src/server/local/rows.mjs')
 const {QUEUE_LIMIT} = require('./core/src/server/user-data/types.mjs')
+const sources=require('./sources.cjs')
 function approval(db, clock=Date.now) {
   let pending
   const member = id=>{
+    if (sources.remoteId(id)) return sources.version(db,id)
     if (typeof id!=='string' || !/^local:[0-9a-f]{20}$/.test(id)) throw Error('invalid track')
     const track=readLibraryTrack(db,id.slice(6))
     if (!track) throw Error('unknown track')

@@ -13,6 +13,8 @@ const player = require('./core/src/server/user-data/listening.mjs')
 const { QUEUE_LIMIT, PLAYLIST_NAME_MAX } = require('./core/src/server/user-data/types.mjs')
 const { extensionOf } = require('./core/src/server/local/formats.mjs')
 
+const sources=require('./sources.cjs')
+
 function openLibrary(directory) {
   fs.mkdirSync(directory, { recursive:true, mode:0o700 })
   const file = path.join(directory, 'music.db')
@@ -48,9 +50,15 @@ function getTrack(db, id) {
   if (!track) throw Error('missing')
   return track
 }
-function tracks(db, ids) {
+function getSong(db,id) {
+  const song=sources.remote(db,id)
+  return song || localToTrack(getTrack(db,id))
+}
+function tracks(db, ids, saved=[]) {
   if (!Array.isArray(ids) || ids.length > QUEUE_LIMIT) throw Error('bad queue')
-  return Array.from(new Set(ids), id => localToTrack(getTrack(db, id)))
+  // Preserve unavailable references while editing a saved mixed queue.
+  const recover=new Map(saved.filter(t=>sources.remoteId(t.id)).map(t=>[t.id,t]))
+  return Array.from(new Set(ids), id => sources.remote(db,id) || recover.get(id) || getSong(db,id))
 }
 function snapshot(db) {
   const library = db.prepare('SELECT data FROM library_tracks ORDER BY added_at DESC, rowid DESC').all()
@@ -60,7 +68,7 @@ function snapshot(db) {
     })
   const saved = player.readPlayer(db)
   return {
-    library, prefs:getPrefs(db), playlists:lists.listPlaylists(db).map(({id,name,trackCount}) => ({id,name,trackCount})),
+    ...sources.sourceSnapshot(db), library, prefs:getPrefs(db), playlists:lists.listPlaylists(db).map(({id,name,trackCount}) => ({id,name,trackCount})),
     queue:saved.queue.map(t => t.id), currentId:saved.currentId, position:saved.position,
     recent:player.listRecentPlays(db).map(row => row.track.id), undo:readValue(db, 'ming:undo')
   }
@@ -78,16 +86,24 @@ function dispatch(db, action, data = {}) {
       writeValue(db, 'ming:prefs', settings)
       return settings
     }
+    case 'folder': return sources.inFolder(db,id)
+    case 'favorite':
+      if (data.add===true) getSong(db,id)
+      return sources.favorite(db,id,data.add)
     case 'queue': {
-      const items = tracks(db,ids)
+      const items = tracks(db,ids,player.readPlayer(db).queue)
       if (id && !items.some(t => t.id === id)) throw Error('bad current')
       return player.saveQueue(db,items,id)
     }
     case 'position':
-      getTrack(db,id)
+      getSong(db,id)
       if (!Number.isFinite(data.t) || data.t < 0) throw Error('bad time')
       return player.savePosition(db, {id,t:data.t})
     case 'played': {
+      if (sources.remoteId(id)) {
+        player.recordPlay(db,getSong(db,id))
+        return player.listRecentPlays(db).map(r=>r.track.id)
+      }
       const row = getTrack(db, id)
       if (Number.isFinite(data.duration) && data.duration > 0 && row.duration !== data.duration) {
         row.duration = data.duration
@@ -115,11 +131,12 @@ function dispatch(db, action, data = {}) {
       if (id === readValue(db,'ming:undo')?.id) writeValue(db,'ming:undo',null)
       if (action === 'rename') return lists.renamePlaylist(db,id,validName(name)).name
       if (action === 'add') return lists.addTracks(db,id,tracks(db,ids))
-      if (action === 'remove') return lists.removeTracks(db,id,tracks(db,ids).map(t=>t.id)).trackCount
+      if (action === 'remove') return lists.removeTracks(db,id,tracks(db,ids,lists.getPlaylist(db,id).tracks).map(t=>t.id)).trackCount
       lists.deletePlaylist(db,id)
     })
     case 'forget': return transaction(db, () => {
       const row = getTrack(db,id)
+      sources.favorite(db,id,false)
       db.prepare('DELETE FROM library_tracks WHERE id=?').run(row.id)
       db.prepare('DELETE FROM playlist_tracks WHERE track_id=?').run(id)
       player.removeRecentPlays(db,id)

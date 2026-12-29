@@ -154,7 +154,10 @@ async function indexAudio(db, paths, { folder = false, signal, progress = () => 
     if ((rows.length + skipped) % 50 === 0) progress(rows.length + skipped, files.size)
   }
   signal?.throwIfAborted()
-  transaction(db, () => { for (const row of rows) putLibraryTrack(db, row) })
+  transaction(db, () => {
+    for (const row of rows) putLibraryTrack(db,row)
+    if (folder && rows.length) require('./core/src/server/local/rows.mjs').addLibraryFolder(db,paths[0])
+  })
   return { ids: rows.map(row => 'local:' + row.id), skipped, limited }
 }
 
