@@ -165,6 +165,7 @@ def main(mode):
                       byte_identical_rebuild_proven=False)
     if build['profile'] == 'release-candidate':
         provenance['boot_payloads_sha256'] = sha(out / 'sources/boot-payloads.json')
+        provenance['live_efi_sha256'] = sha(out / 'live-efi.json')
     with (out / 'profile.json').open('x') as stream:
         json.dump(provenance, stream, sort_keys=True, indent=2)
 
