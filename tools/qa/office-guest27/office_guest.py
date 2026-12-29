@@ -33,6 +33,23 @@ PROBE_FLAGS = ("chain_checked","chain_owner_ok","chain_group_writable","chain_ot
                "ui_stage_changed","ui_stage_location","ui_stage_io","ui_dependency_changed")
 
 
+# No command lines, window titles or PIDs leave the isolated machine.
+DENIED = {b"--no-sandbox":"disabled_all", b"--disable-seccomp-filter-sandbox":"disabled_seccomp",
+          b"--disable-setuid-sandbox":"disabled_suid", b"--disable-gpu-sandbox":"disabled_gpu"}
+ROLES = {b"--type=renderer":"issue_renderer", b"--type=gpu-process":"issue_gpu",
+         b"--type=utility":"issue_utility", b"--type=zygote":"issue_zygote"}
+
+
+def check_restrictions(args, data, unsafe):
+    if not unsafe(args) and b"--disable-gpu-sandbox" not in args:
+        return
+    parts = re.split(rb"[\x00 \t]+", args)
+    data.update({key: True for token, key in DENIED.items() if token in args})
+    data[next((value for token,value in ROLES.items() if token in parts), "issue_other")] = True
+    data["disabled_embedded"] = not any(token in parts for token in DENIED)
+    require(False, "sandbox-disabled")
+
+
 def configure():
     local.configure()
     # Keep old/new first in the shared local journal's version prefix.
@@ -40,6 +57,7 @@ def configure():
     base.ELECTRON = {case.APP}
     base.MARKER = base.HOME / "office-sample.md"
     base.CONTENT = "# 迁移验证\n\n只存在于一次性虚拟机中的合成测试数据 2026。\n".encode()
+    base.FLAGS += tuple(DENIED.values())+tuple(ROLES.values())+("issue_other","disabled_embedded")
     base.FLAGS += PROBE_FLAGS+tuple("chain_"+level+suffix for level in LEVELS
             for suffix in ("_root","_self","_safe","_user_group"))
     base.COUNTS += tuple("chain_"+level+"_mode" for level in LEVELS)+("chain_first_denial","stage_file_mode")
@@ -311,8 +329,7 @@ def open_offline(data,plan,stage):
         for pid in pids:
             try:
                 args=Path(f"/proc/{pid}/cmdline").read_bytes()
-                require(not base.diagnostics["unsafe_flags"](args) and b"--disable-gpu-sandbox" not in args,
-                        "sandbox-disabled")
+                check_restrictions(args, data, base.diagnostics["unsafe_flags"])
             except FileNotFoundError:
                 continue
         sample=base.driver["window"](case.APP,owned)

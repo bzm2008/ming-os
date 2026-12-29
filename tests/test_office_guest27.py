@@ -338,3 +338,21 @@ class OfficeGuest(unittest.TestCase):
 
 if __name__=="__main__":
     unittest.main()
+
+
+class RestrictionClassification(unittest.TestCase):
+    def test_classification_does_not_suppress_any_failure(self):
+        denied = runpy.run_path(str(ROOT/"tools/qa/vendor27/launch_diagnostics.py"))["unsafe_flags"]
+        for token,key in guest.DENIED.items():
+            for role,label in guest.ROLES.items():
+                for sep in (b" ",bytes([0])):
+                    data={}
+                    with self.assertRaisesRegex(RuntimeError, "sandbox-disabled"):
+                        guest.check_restrictions(sep.join((b"test-private",role,token)),data,denied)
+                    self.assertEqual(data, {key:True,label:True,"disabled_embedded":False})
+        data={}
+        guest.check_restrictions(b"test-private --type=renderer",data,denied)
+        self.assertEqual(data,{})
+        with self.assertRaisesRegex(RuntimeError,"sandbox-disabled"):
+            guest.check_restrictions(b"--value=--no-sandbox",data,denied)
+        self.assertEqual(data,dict(disabled_all=True,issue_other=True,disabled_embedded=True))

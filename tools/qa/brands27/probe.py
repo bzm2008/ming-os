@@ -72,6 +72,12 @@ def check_tree(path, kind, result):
                     if p.suffix in (".service",".socket") and "systemd" in p.parts:
                         if len(result["units"])<20 and re.fullmatch("[a-zA-Z0-9_+@.-]{1,128}",p.name):
                             result["units"].append(p.name)
+                    if result.get("app")=="dingtalk" and p.suffix==".desktop":
+                        # Classify resource copies separately from XDG launchers.
+                        paths=result.setdefault("desktop_layout", [])
+                        require(len(paths)<20 and re.fullmatch(r"[a-zA-Z0-9_./+ -]{1,240}",str(p)))
+                        paths.append(dict(path="/"+str(p),regular=member.isfile(),uid=member.uid,
+                                          gid=member.gid,mode=oct(member.mode),size=member.size))
                     if ((p.parts[:3]==("usr","share","applications") or "applications" in p.parts
                             and p.parts[:2]==("opt","apps")) and p.suffix==".desktop"):
                         require(len(result["launchers"])<60 and p.name.isprintable() and len(p.name)<150)
