@@ -48,7 +48,7 @@ def sha(data):
 
 def pin(text, build):
     media = release_pin(text, build)
-    require(media['source_commit'] == guest.COMMIT, 'not release integration 06')
+    require(media['source_commit'] == guest.COMMIT, 'unexpected release source')
     return media
 
 

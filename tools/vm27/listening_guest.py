@@ -76,7 +76,76 @@ def monitor():
 
 TRACE = ("runtime", "application", "arguments", "desktop_tag", "adopted", "own_session",
          "class_first", "viewable", "other_switch", "profile", "session_member", "main_process",
-         "x11_pid", "x11_visible", "x11_bounds", "x11_title", "x11_class", "x11_painted", "profile_written")
+         "x11_pid", "x11_visible", "x11_bounds", "x11_title", "x11_class", "x11_painted", "profile_written",
+         "alive", "profile_created", "library_created", "default_created", "exit_zero", "exit_failure",
+         "killed", "trapped", "segfault", "stopped", "direct_visible", "direct_failed", "direct_session_done",
+         "direct_profile_written", "direct_inconclusive", "cmdline_lost", "marker_updated")
+DIAG = {
+    "log_fatal": rb"fatal|check failed|assertion",
+    "log_stderr": rb".",
+    "log_lock": rb"single.instance|singleton|process lock|already running",
+    "log_config": rb"permission denied|access denied|read.only|no such file|cannot create",
+    "log_runtime": rb"unable to find|error while loading|cannot open shared|module_not_found|cannot find module",
+    "log_node": rb"node:|require\(|uncaught|typeerror|syntaxerror",
+    "log_security": rb"seccomp|sandbox|zygote|suid",
+    "log_profile": rb"user.?data|profile|crashpad|configuration",
+    "log_display": rb"x11|x server|display|ozone|gtk.warning",
+    "log_core": rb"exception|crash|core dumped|received signal",
+    "log_db": rb"sqlite|music.db|database",
+    "log_portal": rb"portal|d.bus|dbus",
+    "log_io": rb"broken pipe|ebadf|stdin|input/output|file descriptor",
+    "log_gpu": rb"gpu|vaapi|opengl|egl",
+}
+TRACE += tuple(DIAG) + tuple("direct_" + key for key in DIAG)
+
+
+def classified(raw):
+    # Ephemeral stderr from this synthetic offline process only. Return no
+    # messages, file paths, PIDs, usernames or arbitrary arguments.
+    return {key:True for key, pattern in DIAG.items() if re.search(pattern, raw, re.I)}
+
+
+def ended(session, record):
+    for _ in range(64):
+        try:
+            pid, status = os.waitpid(-session, os.WNOHANG)
+        except ChildProcessError:
+            break
+        if not pid:
+            break
+        code = os.waitstatus_to_exitcode(status)
+        flag = {0:'exit_zero',-5:'trapped',-11:'segfault',-9:'killed',-6:'stopped'}.get(code,'exit_failure')
+        record[flag] = True
+
+
+def direct_contrast(screen, observed):
+    # Only on failure after all GIO descendants exited. This independent
+    # diagnostic cannot satisfy any production desktop assertion.
+    import tinglan_guest as native
+    profile = OUT / 'control'
+    profile.mkdir(mode=0o700)
+    for name in ('config','cache','data','state'):
+        (profile / name).mkdir(mode=0o700)
+    with os.fdopen(os.memfd_create('qa-output'), 'w+b') as diagnostics:
+        process = subprocess.Popen([str(native.LAUNCHER)], env=native.env_for(profile),
+                                   stdin=subprocess.DEVNULL, stdout=diagnostics, stderr=diagnostics,
+                                   start_new_session=True)
+        until = monotonic() + 12
+        while process.poll() is None and monotonic() < until:
+            wid = music_frame(screen,process.pid,{})
+            if wid:
+                observed['direct_visible'] = True
+                native.cmd('wmctrl','-i','-c',wid)
+                break
+            sleep(.25)
+        try:
+            observed['direct_failed'] = process.wait(timeout=8) != 0
+            observed['direct_session_done'] = not native.processes(process.pid)
+        except subprocess.TimeoutExpired:
+            observed['direct_inconclusive'] = True
+        observed['direct_profile_written'] = (profile/'config/os.ming.Music/music.db').is_file()
+        observed.update({'direct_'+k:v for k,v in classified(os.pread(diagnostics.fileno(),65536,0)).items()})
+
 
 
 def same_arguments(raw, args):
@@ -179,19 +248,31 @@ def launch(profile, row, screen, audio=None):
     args = list(map(os.fsencode, (native.RUNTIME, native.APP, '--class=ming-music', *files, '')))
     start = monotonic()
     env = dict(native.env_for(profile), PULSE_SINK=SINK, PATH='/usr/local/bin:/usr/bin:/bin')
-    with subprocess.Popen(['/usr/bin/gio', 'launch', str(native.DESKTOP), *files], env=env,
-                          start_new_session=True, **QUIET) as launcher:
-        check(launcher.wait(timeout=12) == 0)
-        session = launcher.pid
-    diagnostics = {}
-    while True:
-        window = find_window(session, args, profile, diagnostics, screen)
-        if window:
-            break
-        if monotonic() - start > 55:
-            row['diagnostics'] = diagnostics
-            raise TimeoutError()
-        sleep(.2)
+    with os.fdopen(os.memfd_create('qa-output'), 'w+b') as log:
+        with subprocess.Popen(['/usr/bin/gio', 'launch', str(native.DESKTOP), *files], env=env,
+                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True) as launcher:
+            check(launcher.wait(timeout=12) == 0)
+            session = launcher.pid
+        diagnostics = {}
+        while True:
+            window = find_window(session, args, profile, diagnostics, screen)
+            if window:
+                break
+            if monotonic() - start > 55:
+                diagnostics.update(classified(os.pread(log.fileno(),65536,0)))
+                diagnostics.update(alive=bool(native.processes(session)),
+                                   profile_created=(profile/'config/os.ming.Music').exists(),
+                                   library_created=(profile/'config/os.ming.Music/music.db').exists(),
+                                   default_created=(HOME/'.config/os.ming.Music/music.db').exists())
+                row['diagnostics'] = diagnostics
+                ended(session, diagnostics)
+                if not diagnostics['alive'] and not audio:
+                    try:
+                        direct_contrast(screen, diagnostics)
+                    except Exception:
+                        diagnostics['direct_inconclusive'] = True
+                raise TimeoutError()
+            sleep(.2)
     pid, wid, session = window
     row['window_ms'] = round((monotonic() - start) * 1000)
     sleep(1.5)

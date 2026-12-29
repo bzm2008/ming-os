@@ -110,6 +110,13 @@ class Listening(unittest.TestCase):
             w.get_full_property.return_value.value=b'Other'
             self.assertIsNone(guest.music_frame(screen,42,{}))
 
+    def test_startup_failure_classification_does_not_export_application_output(self):
+        observed=guest.classified(b"FATAL: gpu launch failed. /private/binary --secret TOKEN")
+        self.assertEqual(observed, {"log_fatal":True,"log_gpu":True,"log_stderr":True})
+        self.assertEqual(guest.classified(b""),{})
+        self.assertTrue(all(key in guest.TRACE for key in observed))
+        self.assertNotIn("TOKEN",json.dumps(observed))
+
     def test_closed_mode_dispatch(self):
         vm = type('Fake', (), {'ab_check': 'listening'})()
         with patch.object(probe, 'exercise_listening') as fn:
