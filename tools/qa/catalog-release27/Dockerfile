@@ -18,6 +18,8 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/
  && locale-gen \
  && useradd --create-home --uid 10001 --groups sudo --shell /bin/sh catalogfixture \
  && python3 -c 'import secrets; print("catalogfixture:" + secrets.token_hex(32))' | chpasswd \
+ && install -d -m700 -o catalogfixture -g catalogfixture /home/catalogfixture/.config \
+ && install -d -m755 /evidence /run/user \
  && install -d -m700 -o catalogfixture -g catalogfixture /home/catalogfixture/.config/ming-os /run/user/10001 /tmp/catalog-runtime /evidence/session \
  && install -d -m700 /evidence/backend \
  && printf 'configured\n' > /home/catalogfixture/.config/ming-os/oobe-account-done \
