@@ -1,0 +1,70 @@
+"""Synthetic serial / media fixtures for the diskless OVMF measurement."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location('uefi_probe', ROOT / 'tools/qa/secure-boot27/measure.py')
+probe = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(probe)
+DENIAL = 'BdsDxe: failed to load Boot0001 "UEFI QEMU DVD-ROM QM00001" from PciRoot(0x0)/Sata(0x0): Access Denied'
+LOG = '[0] secureboot: Secure boot enabled\n[0] Kernel is locked down from EFI Secure Boot mode'
+
+
+class SecureBootMeasurement(unittest.TestCase):
+    def test_rejection_needs_attributed_firmware_denial(self):
+        for message in (DENIAL, DENIAL.replace('Access Denied', 'Security Violation')):
+            self.assertEqual(probe.classify(probe.evidence(message), False, False), 'firmware-rejected')
+        for message in ('', 'permission denied', DENIAL.replace('DVD-ROM', 'PXE'),
+                        DENIAL.replace('Access Denied', 'Not Found'), DENIAL.replace('BdsDxe', 'grub')):
+            self.assertEqual(probe.classify(probe.evidence(message), False, False), 'inconclusive')
+        for message in ('Linux version 6.12', LOG):
+            self.assertEqual(probe.classify(probe.evidence(DENIAL + '\n' + message), False, False),
+                             'conflicting-evidence')
+
+    def test_visual_or_pe_evidence_alone_cannot_pass(self):
+        for log in ('', 'SecureBootEnable: 1', *LOG.splitlines()):
+            self.assertNotEqual(probe.classify(probe.evidence(log), True, True), 'secure-live')
+        self.assertNotEqual(probe.classify(probe.evidence(LOG), False, True), 'secure-live')
+        self.assertNotEqual(probe.classify(probe.evidence(LOG), True, False), 'secure-live')
+        self.assertEqual(probe.classify(probe.evidence(LOG), True, True), 'secure-live')
+
+    def test_require_both_ms_databases_and_enabled_state(self):
+        certs = dict(PK=['platform'], KEK=['Microsoft Corporation KEK CA 2011'],
+                     db=['Microsoft Corporation UEFI CA 2011'])
+        state = dict(certificates=certs, SecureBootEnable='01', unexpected_overrides=[])
+        probe.check_enrollment(state)
+        for change in [dict(SecureBootEnable='00'), dict(SecureBootEnable=None),
+                       dict(unexpected_overrides=['MokSBState'])] + [
+                           dict(certificates=dict(certs, **{key: ['other'] if key != 'PK' else []}))
+                           for key in certs]:
+            with self.assertRaises(ValueError):
+                probe.check_enrollment(dict(state, **change))
+
+    def test_optical_only(self):
+        code = probe.OVMF / 'OVMF_CODE_4M.secboot.fd'
+        args = probe.command('/media/a.iso', code, '/tmp/vars.fd', '/report/out.serial', '/tmp/monitor')
+        self.assertIn('q35,accel=kvm,smm=on', args)
+        self.assertIn('driver=cfi.pflash01,property=secure,value=on', args)
+        self.assertEqual(args[args.index('-nic') + 1], 'none')
+        self.assertEqual(args.count('-drive'), 3)
+        self.assertFalse(set(args).intersection({'-kernel', '-initrd', '-append', '-hda', '-bios'}))
+        self.assertIn('if=ide,media=cdrom,format=raw,readonly=on,file=/media/a.iso', args)
+        params = ('/media/a.iso', code, '/tmp/vars.fd')
+        iso = dict(inserted=dict(file=params[0], ro=True, drv='raw'))
+        probe.verify_media([iso], *params)
+        for bad in ([], [iso, iso], [dict(inserted=dict(iso['inserted'], ro=False))],
+                    [iso, dict(inserted=dict(file='/tmp/data.fd', ro=False, drv='raw'))]):
+            with self.assertRaises(ValueError):
+                probe.verify_media(bad, *params)
+
+    def test_pin_and_scope(self):
+        pin = (ROOT / 'tools/qa/secure-boot27/request').read_text().split()
+        self.assertEqual(len(pin), 4)
+        self.assertRegex(pin[2], r'^[a-f0-9]{64}$')
+        workflow = (ROOT / '.github/workflows/ming-27-secure-boot.yml').read_text()
+        for expected in ('--network=none', '--read-only', '--cap-drop=ALL', ':/media:ro',
+                         'persist-credentials: false', 'ming27-release-$sha', 'ming-27-iso.yml',
+                         'timeout -k 10s 8m', 'if: always()'):
+            self.assertIn(expected, workflow)
+        self.assertNotIn('--privileged', workflow)
