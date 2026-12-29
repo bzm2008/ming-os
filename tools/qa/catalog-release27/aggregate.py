@@ -143,12 +143,26 @@ def aggregate(roots, excluded=()):
     priority_retry = [package for package in retry if audience.get(package, {}).get('priority') is True
                       and audience.get(package, {}).get('container_priority') is not False]
     priority_batches = [priority_retry[start:start+6] for start in range(0, len(priority_retry), 6)]
+    ready, post_update_gui, diagnostic = [], [], []
+    for row in results:
+        if row['package'] not in priority_retry:
+            continue
+        if row['current_version_gui_after_update_verified']:
+            post_update_gui.append(row['package'])
+        elif any(attempt['failures'].get('initial') or attempt['failures'].get('post-update')
+                 for attempt in row['evidence']):
+            diagnostic.append(row['package'])
+        else:
+            ready.append(row['package'])
     verified_by_tier = defaultdict(int)
     for row in results:
         if row['new_software_identity_verified']:
             verified_by_tier[row['audience_review']['tier']] += 1
     return {'schema': 'ming.catalog.release27.aggregate.v1', 'baseline': BASELINE,
             'next_current_target_batches': batches, 'priority_current_target_batches': priority_batches,
+            'priority_current_gui_already_seen_batches': [post_update_gui[start:start+6] for start in range(0, len(post_update_gui), 6)],
+            'priority_current_ready_batches': [ready[start:start+6] for start in range(0, len(ready), 6)],
+            'priority_current_diagnostic_retry_batches': [diagnostic[start:start+6] for start in range(0, len(diagnostic), 6)],
             'blocked_or_special_verification_routes': [{'package': package, 'route': audience[package]['verification_route'],
                                                          'reason': audience[package]['verification_route_reason']}
                                                         for package in retry if audience.get(package, {}).get('container_priority') is False],
@@ -160,7 +174,12 @@ def aggregate(roots, excluded=()):
             'priority_new_identity_verified_count': sum(row['new_software_identity_verified'] and row['audience_review']['priority'] for row in results),
             'current_direct_lifecycle_verified_count': sum(row['current_direct_lifecycle_verified'] for row in results),
             'full_historical_upgrade_verified_count': sum(row['full_historical_upgrade_verified'] for row in results),
+            'new_identity_full_historical_upgrade_verified_count': sum(row['new_software_identity_verified'] and row['full_historical_upgrade_verified'] for row in results),
+            'priority_new_identity_full_historical_upgrade_verified_count': sum(row['new_software_identity_verified'] and row['full_historical_upgrade_verified'] and row['audience_review']['priority'] for row in results),
+            'new_identity_current_direct_lifecycle_verified_count': sum(row['new_software_identity_verified'] and row['current_direct_lifecycle_verified'] for row in results),
             'signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] for row in results),
+            'new_identity_signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] and row['preexisting_spark_brand'] is None and reviews.get('schema') == 'ming.catalog.spark-presentation-review.v1' for row in results),
+            'priority_new_identity_signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] and row['preexisting_spark_brand'] is None and row['audience_review']['priority'] and reviews.get('schema') == 'ming.catalog.spark-presentation-review.v1' for row in results),
             'current_no_new_version_observed_count': sum(row['current_no_new_version_observed'] for row in results),
             'later_direct_lifecycle_failure_count': sum(row['later_direct_lifecycle_failure'] for row in results),
             'results': results, 'ignored_shards_or_identities': ignored}
