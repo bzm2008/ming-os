@@ -55,8 +55,8 @@ def exercise(report, second):
     gi.require_version("Adw", "1")
     from gi.repository import Adw, Gtk
     sys.path[:0] = [str(LIB / "ming-recorder"), str(LIB)]
-    panel = runpy.run_path("/usr/local/bin/ming-permissions")
-    recorder = runpy.run_path(str(LIB / "ming-recorder/main.py"))
+    panel = runpy.run_path("/usr/local/bin/ming-permissions", run_name="ming_installed_permissions_qa")
+    recorder = runpy.run_path(str(LIB / "ming-recorder/main.py"), run_name="ming_installed_recorder_qa")
     Adw.init()
     app = recorder["Recorder"]()
     assert app.register(None) and not app.get_is_remote()
