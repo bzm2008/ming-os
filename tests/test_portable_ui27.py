@@ -87,8 +87,8 @@ class PanelTest(unittest.TestCase):
         self.addCleanup(ui._ACTIVE.clear)
         self.root = self.build()
 
-    def build(self, wrap=True):
-        pane = ui._Pane("sample", self.gtk, NS(WrapBox=Widget) if wrap else NS(), self.gio,
+    def build(self, wrap=True, app_id="sample"):
+        pane = ui._Pane(app_id, self.gtk, NS(WrapBox=Widget) if wrap else NS(), self.gio,
                         self.glib, NS(WrapMode=NS(WORD_CHAR=1)))
         pane.box.window = NS(get_application=lambda: self.app)
         return pane.box
@@ -269,4 +269,33 @@ class PanelTest(unittest.TestCase):
         self.click("确认安装")
         self.assertIn("已安装。无法再次检查授权盘。", self.text())
         self.assertEqual(self.apply.call_count, 1)
+        self.gio.Subprocess.new.assert_not_called()
+
+    def test_held_record_keeps_status_and_explicit_removal_only(self):
+        item = ui.channel._HELD_SABER
+        ui.channel._entry.return_value = item
+        with patch.object(ui.channel.os, "confstr", return_value="glibc 2.41", create=True):
+            reason = ui.channel.compatibility_notice(item)
+            self.root = self.build(app_id="saber")
+        self.assertIn("需要 GLIBC 2.43", self.text())
+        self.assertIn("本机为 GLIBC 2.41", self.text())
+        self.assertIn("暂不提供安装/更新", self.text())
+        status = dict(action="unavailable", installed=None, target=item.current, description=reason, can_rollback=False)
+        self.review.side_effect = None
+        self.review.return_value = status
+        self.click("查看本机状态")
+        self.assertIn("尚未安装", self.text())
+        self.assertEqual([w.props["label"] for w in self.root.walk() if "clicked" in w.handlers], ["刷新状态"])
+        record = dict(self.record(item.previous.version), managed_id=item.previous.sha256, size=item.previous.size)
+        self.review.return_value = dict(status, installed=record)
+        self.click("刷新状态")
+        self.assertIn("已安装 1.37.2", self.text())
+        self.assertIn("installed.AppImage", self.text())
+        self.assertEqual([w.props["label"] for w in self.root.walk() if "clicked" in w.handlers],
+                         ["刷新状态", "卸载…"])
+        self.review.return_value = dict(status, action="remove", description="保留个人资料")
+        self.click("卸载…")
+        self.assertIn("保留个人资料", self.text())
+        self.assertFalse(self.button("确认卸载").focused)
+        self.apply.assert_not_called()
         self.gio.Subprocess.new.assert_not_called()

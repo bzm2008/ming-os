@@ -490,3 +490,59 @@ def test_publisher_filename_does_not_authorize_the_other_version(lab):
     with pytest.raises(store.Problem):
         store.review("foo")
     assert not lab.calls
+
+
+@pytest.mark.parametrize("runtime,expected", [
+    ("glibc 2.41", "本机为 GLIBC 2.41。此版本所需的系统运行库版本更高"),
+    ("glibc 2.9", "本机为 GLIBC 2.9。此版本所需的系统运行库版本更高"),
+    ("glibc 2.43", "本机为 GLIBC 2.43。这两版在当前环境中尚未通过运行验证"),
+    ("glibc 2.44", "本机为 GLIBC 2.44。这两版在当前环境中尚未通过运行验证"),
+    (None, "未能确认本机 GLIBC 版本"), ("other libc", "未能确认本机 GLIBC 版本")])
+def test_saber_hold_denies_previews_and_previously_confirmed_transactions(lab, monkeypatch, runtime, expected):
+    item = store._HELD_SABER
+    monkeypatch.setattr(store, "APPLICATIONS", (item,))
+    monkeypatch.setattr(os, "confstr", lambda _: runtime, raising=False)
+    plan = store.review("saber")
+    assert plan["action"] == "unavailable" and not plan["installed"] and not plan["can_rollback"]
+    assert expected in plan["description"] and "需要 GLIBC 2.43" in plan["description"]
+    assert "1.37.2" in plan["description"] and "1.38.0" in plan["description"]
+    assert ("本机为 GLIBC 2.41" in plan["description"]) == (runtime == "glibc 2.41")
+    monkeypatch.setattr(store, "_manager", lambda: pytest.fail("should reject before storage access"))
+    for action in ("install", "update", "rollback", "download"):
+        with pytest.raises(store.Problem, match="暂不提供安装/更新"):
+            store.review("saber", action)
+        with pytest.raises(store.Problem, match="暂不提供安装/更新"):
+            store.apply(dict(plan, action=action, description=""), confirmed=True)
+    assert not lab.calls and not list(lab.home.iterdir())
+
+
+@pytest.mark.parametrize("edition", ["previous", "current"])
+def test_held_local_records_are_manageable_without_offering_updates(lab, monkeypatch, edition):
+    # Metadata only. A mocked local record does not exercise vendor payloads.
+    item = store._HELD_SABER
+    pin = getattr(item, edition)
+    monkeypatch.setattr(store, "APPLICATIONS", (item,))
+    old = dict(managed_id=item.previous.sha256, sha256=pin.sha256, size=pin.size, version=pin.version,
+               installed_file=str(lab.home / "existing.AppImage"), mount=None,
+               previous=dict(sha256=item.previous.sha256, size=item.previous.size, architecture="amd64"))
+    monkeypatch.setattr(store, "_installed", lambda *a, **kw: old)
+    assert store.installed_status("saber") == dict(installed=True, version=pin.version, update=False)
+    status = store.review("saber")
+    assert status["action"] == "unavailable" and status["installed"] == old and not status["can_rollback"]
+    plan = store.review("saber", "remove")
+    assert plan["target"] == pin and not plan["can_rollback"] and "保留个人资料" in plan["description"]
+    with pytest.raises(store.Problem):
+        store.apply(plan)
+    monkeypatch.setattr(store, "_commit", lambda app, storage, action, cancel: action)
+    assert store.apply(plan, confirmed=True) == plan
+    assert not lab.calls and not list(lab.home.iterdir())
+
+
+def test_synthetic_brand_and_digest_aliases_cannot_reopen_channel(lab, monkeypatch):
+    for forged in (replace(lab.item, app_id="saber"), replace(lab.item, name="Saber"),
+                   replace(lab.item, repo="Saber-Notes/Saber"),
+                   replace(lab.item, origins=(store._HELD_SABER.current.sha256,))):
+        monkeypatch.setattr(store, "APPLICATIONS", (forged,))
+        with pytest.raises(store.Problem, match="审核范围"):
+            store.review(forged.app_id)
+    assert not lab.calls

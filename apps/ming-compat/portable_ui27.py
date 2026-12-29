@@ -38,7 +38,8 @@ class _Pane:
         self._heading("个人应用 · AppImage", focus=False)
         self._text(f"{self.item.name}  {self.item.current.version} · amd64 · "
                    f"{glib.format_size(self.item.current.size)}")
-        self._text("先检查本机版本和可用安装位置。确认安装或更新后才会联网下载。")
+        notice = channel.compatibility_notice(self.item)
+        self._text(notice or "先检查本机版本和可用安装位置。确认安装或更新后才会联网下载。")
         self._button(self._actions(), "查看本机状态", self._refresh, "suggested-action")
 
     def _parent_changed(self, box, _pspec):
@@ -176,13 +177,21 @@ class _Pane:
     def _status(self, plan, message=""):
         old, target = plan["installed"], plan["target"]
         action = plan["action"]
-        title = {"install": "尚未安装", "update": "可更新", "current": "已是商店当前版本"}[action]
+        title = {"install": "尚未安装", "update": "可更新", "current": "已是商店当前版本",
+                 "unavailable": "已安装" if old else "尚未安装"}[action]
         self._heading(title)
         if message:
             self._text(message)
         if old:
             self._text(f"已安装 {old['version']} · {self.glib.format_size(old['size'])}")
             self._text(old["installed_file"], copy=True)
+        if action == "unavailable":
+            self._text(plan["description"])
+            actions = self._actions()
+            self._button(actions, "刷新状态", self._refresh)
+            if old:
+                self._button(actions, "卸载…", lambda: self._preview("remove"))
+            return
         if action != "current":
             self._text(f"商店版本 {target.version} · {self.glib.format_size(target.size)}")
         self._text("GitHub · " + self.item.repo, "dim-label", copy=True)
@@ -234,6 +243,8 @@ class _Pane:
     def _open(self, expected):
         def launch(stop, _progress):
             fresh = channel.review(self.app_id)
+            if fresh["action"] == "unavailable":
+                raise channel.Problem(fresh["description"])
             record = fresh["installed"]
             if (not record or record != expected or not re.fullmatch("[a-f0-9]{64}", record["managed_id"])
                     or stop.is_set()):

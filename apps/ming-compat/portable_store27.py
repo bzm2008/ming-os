@@ -2,6 +2,7 @@
 
 Call review(app_id) in a worker. Present the returned description, then pass
 the unchanged plan to apply(..., confirmed=True, cancel=event, progress=fn).
+An "unavailable" result is status-only and never authorizes installation.
 For separate destructive confirmations use review(app_id, "remove"/"rollback").
 Only download is cancellable. Commit uses the compatibility centre's lock,
 storage policy, installer and desktop files. Refresh after any error.
@@ -48,15 +49,16 @@ class Product:
     origins: tuple = ()
 
 
-# Public publisher objects verified in 52565112972. Keep this list separate
-# from the research catalog and never add an object at the request of a URL.
-APPLICATIONS = (
-    Product("saber", "Saber", "saber-notes/saber",
-        Release("1.37.2", "v1.37.2", 444111356, 743288432, "Saber-1.37.2-x86_64.AppImage", 97352184,
-                "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13"),
-        Release("1.38.0", "v1.38.0", 453960996, 776787005, "Saber-1.38.0-x86_64.AppImage", 34413048,
-                "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d")),
-)
+# 52577879397: both exact AppImages bundle libglib and liblcms2 requiring
+# GLIBC_2.43. Keep their identities for local management only. A higher libc
+# version by itself does not qualify these releases for installation.
+_HELD_SABER = Product(
+    "saber", "Saber", "saber-notes/saber",
+    Release("1.37.2", "v1.37.2", 444111356, 743288432, "Saber-1.37.2-x86_64.AppImage", 97352184,
+            "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13"),
+    Release("1.38.0", "v1.38.0", 453960996, 776787005, "Saber-1.38.0-x86_64.AppImage", 34413048,
+            "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d"))
+APPLICATIONS = (_HELD_SABER,)
 HEX = re.compile(r"[0-9a-f]{64}")
 API = "api.github.com"
 CDN = "release-assets.githubusercontent.com"
@@ -94,6 +96,9 @@ def _entry(app_id):
             versions.append(tuple(map(int, pin.version.split("."))) + (0,) * (4 - pin.version.count(".")))
         _require(versions[0] < versions[1] and item.previous.tag != item.current.tag
                  and all(HEX.fullmatch(d) for d in _ids(item)))
+        if (item.app_id == _HELD_SABER.app_id or item.repo.casefold() == _HELD_SABER.repo
+                or item.name.casefold() == "saber" or set(_ids(item)).intersection(_ids(_HELD_SABER))):
+            _require(item == _HELD_SABER, "Saber 发行包身份不在本次审核范围内。")
         for group, values in (("id", (item.app_id,)), ("name", (item.name.casefold(),)),
                               ("digest", _ids(item)), ("asset", (item.previous.asset_id, item.current.asset_id)),
                               ("release", (item.previous.release_id, item.current.release_id))):
@@ -104,6 +109,23 @@ def _entry(app_id):
             found = item
     _require(found, "该应用没有已审核的 AppImage 渠道。")
     return found
+
+
+def compatibility_notice(item):
+    """Explain the hold offline. The running libc version is display-only."""
+    if item != _HELD_SABER:
+        return ""
+    try:
+        version = re.fullmatch(r"glibc ([0-9]{1,3})[.]([0-9]{1,3})", os.confstr("CS_GNU_LIBC_VERSION") or "")
+    except (AttributeError, OSError, ValueError):
+        version = None
+    reason = f"Saber {item.previous.version} 和 {item.current.version} 需要 GLIBC 2.43。"
+    if not version:
+        return reason + "未能确认本机 GLIBC 版本，暂不提供安装/更新。"
+    reason += f"本机为 GLIBC {version[1]}.{version[2]}。"
+    if tuple(map(int, version.groups())) < (2, 43):
+        return reason + "此版本所需的系统运行库版本更高，暂不提供安装/更新。"
+    return reason + "这两版在当前环境中尚未通过运行验证，暂不提供安装/更新。"
 
 
 def _cancelled(cancel):
@@ -333,7 +355,7 @@ def _plan(app, storage, item, action, *, verify=True):
     normal = "install" if not old else "current" if old["sha256"] == item.current.sha256 else "update"
     if action == "auto":
         action = normal
-    rollback = bool(normal == "current" and old["previous"]
+    rollback = bool(item != _HELD_SABER and normal == "current" and old["previous"]
                     and old["previous"]["sha256"] == item.previous.sha256
                     and old["previous"]["size"] == item.previous.size
                     and old["previous"]["architecture"] == "amd64")
@@ -383,13 +405,21 @@ def installed_status(app_id):
         old = _installed(app, item, verify=False)
         if not old:
             return None
-        return dict(installed=True, version=old["version"], update=old["sha256"] != item.current.sha256)
+        return dict(installed=True, version=old["version"],
+                    update=item != _HELD_SABER and old["sha256"] != item.current.sha256)
 
 
 def review(app_id, action="auto"):
     """Read-only, offline preview. No app execution, network or lock-file creation."""
     item = _entry(app_id)
+    notice = compatibility_notice(item)
+    if notice and action not in ("auto", "remove"):
+        raise Problem(notice)
     with _manager() as (app, storage):
+        if notice and action == "auto":
+            _home_key(app, storage.routes)
+            return dict(app_id=app_id, action="unavailable", description=notice,
+                        installed=_installed(app, item), target=item.current, can_rollback=False)
         return _plan(app, storage, item, action)
 
 
@@ -511,6 +541,8 @@ def apply(plan, *, confirmed=False, cancel=None, progress=None):
     _require(confirmed is True and type(plan) is dict, "请先核对并确认本次操作。")
     item = _entry(plan.get("app_id"))
     action = plan.get("action")
+    if item == _HELD_SABER and action != "remove":
+        raise Problem(compatibility_notice(item))
     _require(action in ("install", "update", "rollback", "remove"), "没有可提交的操作。")
     _cancelled(cancel)
     with _manager() as (app, storage):
