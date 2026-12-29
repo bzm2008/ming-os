@@ -1,6 +1,7 @@
 """Signed-in user access decisions, without a real bus, sandbox or media."""
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -110,3 +111,96 @@ def test_static_changes_must_be_confirmed_by_merged_permission_readback(monkeypa
     with pytest.raises(ValueError):
         portal.set_static("org.ming.Example", "network", False)
     assert access.read()["events"] == []
+
+
+def test_once_is_not_reusable_and_missing_rule_cannot_keep_a_session_alive(tmp_path):
+    grant = access.authorize("ming-recorder", record(), "once")
+    assert grant.active()
+    assert all(r["generation"] and r["decision"] == "ask" for r in record().values())
+    with pytest.raises(ValueError):
+        access.authorize("ming-recorder", record(), "existing")
+    (tmp_path / "config/ming/permissions/access.json").unlink()
+    assert not grant.active()
+
+
+def test_old_settings_dialog_cannot_replace_a_more_recent_refusal():
+    access.set_access("ming-recorder", "screen", "deny")
+    previous = record()["screen"]
+    access.set_access("ming-recorder", "screen", "ask")
+    access.set_access("ming-recorder", "screen", "deny")
+    with pytest.raises(ValueError):
+        access.set_access("ming-recorder", "screen", "allow", previous=previous)
+    assert record()["screen"]["decision"] == "deny"
+
+
+def test_mixed_request_denial_preserves_existing_grant():
+    access.set_access("ming-recorder", "screen", "allow")
+    previous = record()["screen"]
+    assert access.authorize("ming-recorder", record(), "deny") is None
+    assert record()["screen"] == previous and record()["microphone"]["decision"] == "deny"
+    grant = access.authorize("ming-recorder", {"screen": previous}, "existing")
+    assert grant.active()
+
+
+def test_do_not_replace_changed_external_static_grants(monkeypatch):
+    previous = {"shared": (), "filesystems": ("xdg-documents:ro",)}
+    monkeypatch.setattr(portal, "effective", lambda _: dict(previous, filesystems=("xdg-documents",)))
+    monkeypatch.setattr(portal, "flatpak", lambda *_: pytest.fail("unexpected override"))
+    with pytest.raises(ValueError):
+        portal.set_static("org.ming.Reader", "network", True, previous=previous)
+    with pytest.raises(ValueError):
+        portal.revoke_folder("org.ming.Reader", "xdg-documents", previous=previous)
+
+
+@pytest.mark.parametrize("key,values,decision", [
+    ("camera", (), "reset"), ("camera", ("yes",), "allow"), ("camera", ("no",), "deny"),
+    ("notifications", ("no", "metadata"), None), ("background", ("ask",), "ask"),
+    ("location", ("NONE", "0"), "deny"), ("location", ("STREET", "123"), "allow"),
+    ("location", ("CITY",), None), ("location", ("STREET", "later"), None),
+    ("location", ("yes",), None), ("location", ("unknown", "0"), None),
+])
+def test_portal_records_do_not_default_unknown_values(key, values, decision):
+    assert portal.portal_decision(key, values) == decision
+
+
+def test_stale_unknown_and_unavailable_portal_grants_are_preserved(monkeypatch):
+    monkeypatch.setitem(sys.modules, "dbus", SimpleNamespace())
+    monkeypatch.setattr(portal, "require_app", lambda app: None)
+    store = portal.Portal.__new__(portal.Portal)
+    store.available = lambda: {"camera"}
+    store.get = lambda *_: ("no",)
+    with pytest.raises(ValueError):
+        store.change("org.ming.Reader", "camera", "allow", previous=())
+    with pytest.raises(ValueError):
+        store.change("org.ming.Reader", "background", "allow", previous=("no",))
+    store.get = lambda *_: ("future",)
+    with pytest.raises(ValueError):
+        store.change("org.ming.Reader", "camera", "ask", previous=("future",))
+    assert access.read()["events"] == []
+
+
+def test_revoke_document_only_after_exact_identity_and_permissions(monkeypatch):
+    monkeypatch.setattr(portal, "require_app", lambda app: None)
+    app = "org.ming.Reader"
+    grants = {app: ["read", "write"], "org.ming.Other": ["read"]}
+    path = b"/fixture/sample\0"
+
+    class Documents:
+        def List(self, key, **kwargs):
+            return {"doc": path} if key in grants else {}
+
+        def Info(self, doc, **kwargs):
+            return path, grants
+
+        def RevokePermissions(self, doc, key, permissions, **kwargs):
+            assert doc == "doc" and permissions == grants[key]
+            del grants[key]
+
+    store = portal.Portal.__new__(portal.Portal)
+    store._documents = Documents
+    with pytest.raises(ValueError):
+        store.revoke(app, "doc", "/fixture/replaced")
+    assert app in grants
+    store.revoke(app, "doc", "/fixture/sample")
+    assert grants == {"org.ming.Other": ["read"]}
+    assert access.read()["events"][-1][1:] == [app, "file", "revoke"]

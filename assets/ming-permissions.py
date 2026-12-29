@@ -41,28 +41,36 @@ def installed():
 
 
 def inspect_application(kind, key):
-    report = {"events": access.read()["events"]}
+    state = access.read()
+    report = {"events": state["events"]}
     if kind == "native":
-        state = access.read()
-        report["rules"] = {item: access.rule(state, key, item)["decision"] for item in access.NATIVE[key][1]}
+        report["rules"] = {item: access.rule(state, key, item) for item in access.NATIVE[key][1]}
     if kind != "flatpak":
         return report
     report["policy"] = sandbox.effective(key)
-    errors = []
-    portal = sandbox.Portal()
+    report["portal"] = {}
+    report["supported"] = set()
+    try:
+        portal = sandbox.Portal()
+    except Exception:
+        return report
     try:
         try:
-            supported = portal.available()
-            report["portal"] = {item: portal.get(key, item) for item in supported}
+            report["supported"] = portal.available()
         except Exception:
-            errors.append("当前会话的设备或桌面门户不可用。")
+            # Introspection and the existing consent database are independent.
+            pass
+        for item in sandbox.PORTALS:
+            try:
+                report["portal"][item] = portal.get(key, item)
+            except Exception:
+                continue
         try:
             report["documents"] = portal.documents(key)
         except Exception:
-            errors.append("未能读取文档门户，请稍后重查。")
+            pass
     finally:
         portal.close()
-    report["errors"] = errors
     return report
 
 
@@ -149,7 +157,8 @@ class Center(Adw.ApplicationWindow):
                 self.toast(warning)
             self.entries = []
             labels = {"native": "Ming OS", "flatpak": "Flatpak", "ordinary": "常规应用"}
-            names = [f"{name}  ·  {labels[kind]}" for kind, _, name in entries]
+            names = [f"{name}  ·  {labels[kind]}" + (f"  ·  {key}" if kind == "flatpak" else "")
+                     for kind, key, name in entries]
             self.picker.set_model(Gtk.StringList.new(names))
             self.picker.set_selected(next((i for i, entry in enumerate(entries) if entry == self.selected), 0))
             self.entries = entries
@@ -205,16 +214,16 @@ class Center(Adw.ApplicationWindow):
     def show_report(self, status):
         kind, key, title = self.selected
         if kind == "ordinary":
-            self.group("常规桌面应用").add(row(title, "应用直接使用当前账户的本机权限。可在应用内调整访问范围，或选择受沙盒管理的版本。"))
+            self.group("常规桌面应用").add(row(title, "此中心不能单独阻止这个应用访问设备、屏幕、文件或网络，也无法监控其后台活动。请在应用内调整，或选择受沙盒管理的版本。"))
         elif kind == "native":
             group = self.group("使用时授权", "仅管理此应用接入的功能。撤回后将停止进行中的录制或共享。")
             for resource, value in status["rules"].items():
-                self.options(group, resource, value, ("ask", "allow", "deny"),
+                self.options(group, resource, value["decision"], ("ask", "allow", "deny"),
                              access.NATIVE[key][1][resource],
-                             lambda answer, r=resource: access.set_access(key, r, answer))
+                             lambda answer, r=resource, old=value: access.set_access(key, r, answer, previous=old))
         else:
             self.show_sandbox(key, status)
-        changes = self.group("最近的权限记录", "仅在本机保留最近 128 条授权请求与调整。")
+        changes = self.group("最近的权限记录", "仅记录本中心和接入应用的授权请求与调整，无法追踪所有访问。全机当前账户最多保留 128 条。")
         events = [event for event in reversed(status["events"]) if event[1] == key]
         for stamp, _, resource, event in events[:12]:
             changes.add(row(f"{access.TITLES[resource]} · {access.ACTIONS[event]}",
@@ -227,59 +236,70 @@ class Center(Adw.ApplicationWindow):
 
     def show_sandbox(self, key, status):
         policy = status["policy"]
-        group = self.group("Flatpak 沙盒", "关闭应用所有窗口和后台进程，重新打开后生效。")
+        group = self.group("Flatpak 沙盒", f"{key} · 关闭此应用所有窗口和后台进程，重新打开后生效。")
         for label, (section, token, _, _) in sandbox.STATIC.items():
-            detail = ("共享主机网络连接。" if label == "network" else
-                      "音频服务同时提供声音输入与播放。关闭也会影响系统声音播放。")
+            detail = ("控制是否共享主机网络，无法拦截其他服务代发的请求。" if label == "network" else
+                      "控制 PulseAudio 声音服务。拒绝会同时影响此应用的声音输入与播放。")
             value = "allow" if token in policy[section] else "deny"
             self.options(group, label, value, ("deny", "allow"), detail,
-                         lambda answer, item=label: sandbox.set_static(key, item, answer == "allow"))
-        if "all" in policy["devices"] or "x11" in policy["sockets"]:
-            group.add(row("其他直接访问", "直接设备或 X11 访问可能绕过门户。屏幕录制只能由支持的共享会话控制。"))
-        group = self.group("通过系统门户访问", "以下规则只适用于桌面门户。恢复默认后将采用系统的询问和通知策略。")
-        for error in status["errors"]:
-            group.add(row("部分信息不可用", error))
-        for resource, values in sorted(status.get("portal", {}).items()):
-            first = values[0] if values else ""
+                         lambda answer, item=label: sandbox.set_static(key, item, answer == "allow", previous=policy))
+        if "all" in policy["devices"] or {"x11", "fallback-x11"}.intersection(policy["sockets"]):
+            group.add(row("其他直接访问", "应用获准使用设备或 X11，门户规则无法限制这些直接访问。"))
+        group = self.group("通过系统门户访问", "仅适用于经由门户的新请求。恢复默认后由系统决定，可能不再询问。请在应用中结束现有会话。")
+        group.add(row("屏幕录制", "使用时在系统对话框选择共享内容，结束共享请关闭会话。"
+                      if "screen" in status["supported"] else "未检测到录屏门户。无法在此限制应用直接读取 X11 屏幕。"))
+        for resource in sandbox.PORTALS:
+            if resource not in status["portal"]:
+                group.add(row(access.TITLES[resource], "无法读取门户记录，未更改授权。"))
+                continue
+            values = status["portal"][resource]
+            current = sandbox.portal_decision(resource, values)
+            if current is None:
+                group.add(row(access.TITLES[resource], "无法识别已有的授权记录，已保留原值。"))
+                continue
+            if resource not in status["supported"]:
+                saved = {"reset": "无单独记录", "ask": "询问", "allow": "允许", "deny": "拒绝"}[current]
+                group.add(row(access.TITLES[resource], f"未检测到此门户，无法确认是否生效。已存规则为「{saved}」。"))
+                continue
             detail = {"camera": "摄像头请求", "microphone": "设备门户中的麦克风请求",
                       "location": "定位授权与精度", "background": "没有可见窗口时的运行请求",
                       "notifications": "通过通知门户发送消息"}[resource]
             if resource == "location":
-                detail += " · " + {"EXACT": "精确位置", "STREET": "街道", "CITY": "城市",
-                                  "COUNTRY": "国家", "NEIGHBORHOOD": "街区", "NONE": "已拒绝"}.get(first, "按需询问")
-                if first and first != "NONE":
-                    group.add(row("定位", detail, action("撤回", lambda: self.portal_update(key, "location", "deny"))))
+                if current == "allow":
+                    detail += " · " + sandbox.ACCURACY[values[0]]
+                    group.add(row("定位", detail, action("撤回", lambda old=values: self.confirm(
+                        "撤回定位授权", "停止后续定位请求。", lambda: self.portal_change(key, "location", "deny", old)))))
                     continue
                 choices = ("reset", "deny")
             else:
                 choices = ("reset", "allow", "deny")
-            current = {"yes": "allow", "no": "deny", "NONE": "deny"}.get(first, "reset")
+                if current == "ask":
+                    choices += ("ask",)
             self.options(group, resource, current, choices, detail,
-                         lambda answer, item=resource: self.portal_change(key, item, answer))
+                         lambda answer, item=resource, old=values: self.portal_change(key, item, answer, old))
         group = self.group("文件与目录", "移除一条授权只影响对应范围。其他共享目录和已经打开的文件需分别检查。")
         for value in policy["filesystems"]:
             folder = value.split(":", 1)[0]
             button = None
             if folder in FOLDER_NAMES:
                 def revoke(folder=folder):
-                    self.confirm("撤回目录授权", "下次开启时生效。", lambda: sandbox.revoke_folder(key, folder))
+                    self.confirm("撤回目录授权", "下次开启时生效。", lambda: sandbox.revoke_folder(key, folder, previous=policy))
                 button = action("撤回", revoke)
             group.add(row(FOLDER_NAMES.get(folder, "其他目录"), value, button))
         for doc, path in status.get("documents", {}).items():
             def remove(doc=doc, path=path):
                 self.confirm("撤回文件授权", "保留文件内容。", lambda: self.drop_document(key, doc, path))
             group.add(row(Path(path).name, path, action("撤回", remove)))
-        if not policy["filesystems"] and not status.get("documents"):
+        if "documents" not in status:
+            group.add(row("无法核实单独共享的文件", "未能读取文档门户，请稍后刷新。"))
+        elif not policy["filesystems"] and not status["documents"]:
             group.add(row("尚未发现已共享的目录或文件", "应用私有数据和运行时目录单独管理。"))
 
-    def portal_update(self, key, item, decision):
-        self.confirm("撤回定位授权", "停止后续定位请求。", lambda: self.portal_change(key, item, decision))
-
     @staticmethod
-    def portal_change(key, item, decision):
+    def portal_change(key, item, decision, previous):
         portal = sandbox.Portal()
         try:
-            portal.change(key, item, "ask" if decision == "reset" else decision)
+            portal.change(key, item, "ask" if decision == "reset" else decision, previous=previous)
         finally:
             portal.close()
 
