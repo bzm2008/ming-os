@@ -1,1 +1,1 @@
-{"shards":[63],"shard_size":6,"memory":"2g","attempt":25,"mode":"history","targets":{"63":["nsxiv"]}}
+{"shards":[64,65],"shard_size":6,"memory":"2g","attempt":26,"mode":"history","targets":{"64":["links2","fldiff","kernelshark","puddletag","pyzo","linux-show-player"],"65":["idle-python3.13","plm","jxplorer","vitables","xdot"]}}
