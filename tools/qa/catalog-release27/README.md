@@ -140,3 +140,30 @@ lifecycle coverage, but should be excluded from a count of completely new
 software brands. This check used public listing metadata and did not assert
 that the prior Spark package remains signed, entitled, or runnable. Current
 Spark availability and identity are distinct from new Debian-main availability.
+
+## Additional official vendor candidates
+
+The current public Xmind download page (https://xmind.com/download) identifies
+its official Linux 64-bit DEB. Its public download endpoint redirected on
+2026-12-29 to the exact `dl3.xmind.app` release listed in `vendor-probe.py`.
+The response to HEAD gave 243,676,418 bytes. Its brand was absent from the
+checked C04 static and current Spark presentation inventories. A second
+candidate is uTools 8.1.1 (https://www.u-tools.cn/download/), 93,625,264 bytes
+according to the official public endpoint, but uTools is an existing Spark
+brand and only a new distribution channel would be countable. The script
+accepts the vendor's expected redirect and fixed artifact base, never writes
+any query from the response, and does not accept a changed path or size.
+
+An unprivileged CI job may run the bounded discovery without installing:
+
+```sh
+python3 tools/qa/catalog-release27/vendor-probe.py --app xmind --output "$RUNNER_TEMP/xmind.json"
+```
+
+Only metadata and the computed file digest are retained. This first-party
+HTTPS hash is a candidate Ming project pin, not a publisher cryptographic
+signature. No catalog entry becomes installable until the exact DEB Package,
+Version, Architecture, desktop entry, computed SHA256 and allowed release URL
+have been reviewed and pinned in the existing official vendor provider. A
+separate genuine Store install/relaunch/remove/update and license review is
+then required. Neither vendor candidate counts as a completed lifecycle yet.
