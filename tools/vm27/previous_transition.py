@@ -67,7 +67,8 @@ def media(folder, pin, version):
     return iso, dict(identity, run=number)
 
 
-def check_disk(vm):
+def check_disk(vm, *, gib=48):
+    assert gib in (48, 64)
     work = vm.work
     assert os.environ.get("GITHUB_ACTIONS") == "true" and sys.platform == "linux"
     assert work.parent == Path("/tmp") and re.fullmatch(r"ming-previous-[a-z0-9_]{8}", work.name)
@@ -81,7 +82,7 @@ def check_disk(vm):
         assert disk.stat().st_uid == os.geteuid() == 0
         info = json.loads(subprocess.check_output(
             ["qemu-img", "info", "-f", "qcow2", "--output=json", disk], timeout=15))
-        assert info["format"] == "qcow2" and info["virtual-size"] == 48 * 1024**3
+        assert info["format"] == "qcow2" and info["virtual-size"] == gib * 1024**3
         assert not info.get("snapshots") and not info["format-specific"]["data"].get("data-file")
         assert info.get("backing-filename") == (None if disk == base else str(base))
 
@@ -106,9 +107,10 @@ class PreviousVM(run.VM):
 
 
 @contextmanager
-def appliance(vm, old, *, readonly=True):
-    """Attach only the stopped, private 48 GiB QCOW2 via a networkless appliance."""
-    check_disk(vm)
+def appliance(vm, old, *, readonly=True, preservation=False):
+    """Attach only the stopped, private QCOW2 via a networkless appliance."""
+    gib = 64 if preservation else 48
+    check_disk(vm, gib=gib)
     assert vm.proc is not None
     import guestfs
     g = guestfs.GuestFS(python_return_dict=True)
@@ -118,7 +120,7 @@ def appliance(vm, old, *, readonly=True):
         g.add_drive_opts(str(vm.disk), format="qcow2", readonly=readonly)
         g.launch()
         device, = g.list_devices()
-        assert g.blockdev_getsize64(device) == 48 * 1024**3
+        assert g.blockdev_getsize64(device) == gib * 1024**3
         volumes = {}
         layout = None
         for dev in g.list_partitions():
@@ -130,10 +132,14 @@ def appliance(vm, old, *, readonly=True):
             g.mount_ro(dev, "/")
             if g.is_file("/etc/ming-ota-slot") and g.read_file("/etc/ming-ota-slot").strip() == b"A":
                 assert layout is None
-                verify_root(g, old, "A")
-                engine = {BASELINES["rc1"][0]:RC1_ENGINE, BASELINES["beta3"][0]:BETA3_ENGINE}.get(old["version"],ENGINE)
-                for name, digest in engine.items():
-                    assert g.checksum("sha256", "/usr/local/sbin/" + name) == digest
+                if preservation:
+                    from preservation_pin import verify_installed
+                    verify_installed(g, old, "A")
+                else:
+                    verify_root(g, old, "A")
+                    engine = {BASELINES["rc1"][0]:RC1_ENGINE, BASELINES["beta3"][0]:BETA3_ENGINE}.get(old["version"],ENGINE)
+                    for name, digest in engine.items():
+                        assert g.checksum("sha256", "/usr/local/sbin/" + name) == digest
                 layout = json.loads(g.read_file(SLOTS))
                 assert layout["slots"]["A"]["uuid"] == uuid
             g.umount_all()
@@ -357,7 +363,7 @@ def stage(vm, old, image, new, before, record):
     return layout
 
 
-def read_state(g, parts, new, phase, *, incompatible=False):
+def read_state(g, parts, new, phase, *, incompatible=False, home_reader=None):
     state, default, once = {
         "pending": ("pending", None, "B"),
         "rejected": ("rollback_required", "A", "A"),
@@ -380,7 +386,7 @@ def read_state(g, parts, new, phase, *, incompatible=False):
             assert "应用资料格式" in tx["failure_reason"]
         else:
             assert tx["failure_reason"] == "Ming OS A/B health check failed"
-    home = verify_home(g, phase in ("upgraded", "returned", "persisted"))
+    home = (home_reader or verify_home)(g, phase in ("upgraded", "returned", "persisted"))
     g.umount_all()
     g.mount_ro(parts["boot"], "/")
     env = g.read_file("/grub/grubenv").decode().splitlines()

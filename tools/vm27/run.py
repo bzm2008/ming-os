@@ -36,14 +36,17 @@ AMD_PROFILES = ('amd-k8','amd-k10','amd-bobcat','amd-fx','amd-piledriver','amd-z
 
 
 class VM:
-    def __init__(self, work, evidence, firmware, memory=4096):
+    def __init__(self, work, evidence, firmware, memory=4096, *, disk_gib=48):
+        if type(disk_gib) is not int or disk_gib not in (48, 64):
+            raise ValueError('unsupported disposable disk size')
+        self.disk_gib = disk_gib
         self.memory = memory
         self.work, self.out, self.firmware = work, evidence, firmware
         self.disk = work/'disposable.qcow2'
         self.proc = None
         self.seq = 0
         self.monitor = work/'qmp'
-        subprocess.run(['qemu-img','create','-f','qcow2',str(self.disk),'48G'],check=True)
+        subprocess.run(['qemu-img','create','-f','qcow2',str(self.disk),f'{self.disk_gib}G'],check=True)
         self.flags = []
         if firmware == 'uefi':
             ovmf = Path('/usr/share/OVMF')
@@ -86,6 +89,12 @@ class VM:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAPlayer',
                          '-audiodev','none,id=silent','-device','intel-hda','-device','hda-output,audiodev=silent'])
         extra=0
+        if getattr(self, 'preservation_media', None) is not None:
+            from preservation_pin import windows_arguments
+            if nic != 'none' or iso is not None or self.firmware != 'uefi' or self.disk_gib != 64:
+                raise ValueError('expected an offline installed preservation guest')
+            args.extend(windows_arguments(self))
+            extra=1
         probe_disks = name in ('live', 'installed') and getattr(self, 'storage_check', False)
         if probe_disks:
             from storage_probe import windows_arguments, windows_count
@@ -787,9 +796,10 @@ def exercise(vm,iso,cycles):
     if getattr(vm,'compat_check',None) in ('amd-fx','amd-piledriver'):
         from live_startup_observer import observe
         observe(vm)
-    disk=vm.wait('partition',r'/dev/vda|48[.,]00GiB|引导加载程序|抹除磁盘',30)
-    if not re.search(r'48[.,]00|/dev/vda',disk) or vm.size!=(1280,800):
-        raise RuntimeError('no verified blank 48 GiB device in Calamares')
+    gib = str(vm.disk_gib)
+    disk=vm.wait('partition',rf'/dev/vda|{gib}[.,]00GiB|引导加载程序|抹除磁盘',30)
+    if not re.search(rf'{gib}[.,]00|/dev/vda',disk) or vm.size!=(1280,800):
+        raise RuntimeError(f'no verified blank {gib} GiB device in Calamares')
     vm.click(334,133)
     time.sleep(1.7)
     vm.capture('layout')
@@ -861,7 +871,7 @@ def exercise(vm,iso,cycles):
                 break
     if not re.search(markers,summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
-    if not re.search(r'/dev/vda',summary) or '48' not in disk:
+    if not re.search(r'/dev/vda',summary) or gib not in disk:
         raise RuntimeError('target not confirmed in summary')
     vm.capture('summary')
     print('Confirmed installer summary on the single empty virtual disk',flush=True)

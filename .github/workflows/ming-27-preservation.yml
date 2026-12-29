@@ -1,0 +1,69 @@
+name: Ming 27 release same-disk upgrade and rollback
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/preservation-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  preservation:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [c04, preview1]
+    env:
+      BASELINE: ${{ matrix.baseline }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind the candidate and the archived C04 media to their actual build runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          fetch_media() {
+            local run commit digest size
+            read -r run commit digest size <<< "$(python3 -B tools/vm27/preservation_pin.py "$1")"
+            [[ "$run" =~ ^[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ && "$digest" =~ ^[0-9a-f]{64}$ && "$size" =~ ^[0-9]+$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg commit "$commit" --arg branch "$2" '
+              .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$commit and .head_branch==$branch
+              and .path==".github/workflows/ming-27-iso.yml"'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+              any(.jobs[]; .name=="image" and .conclusion=="success")'
+            gh run download "$run" -n "ming27-$3-$commit" --dir "$RUNNER_TEMP/$1"
+            jq -e --arg commit "$commit" --arg sha "$digest" --argjson size "$size" '
+              .architecture=="amd64" and .source_commit==$commit and .iso_sha256==$sha
+              and .iso_size==$size and .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/$1/build.json"
+          }
+          fetch_media candidate codex/ming-os-27-release release
+          if [[ "$BASELINE" == c04 ]]; then fetch_media c04 codex/ming-os-27-rc3 beta; fi
+      - name: Install the isolated KVM tools and check the old publication signature
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq \
+            qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk minisign \
+            python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-guestfs
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get install -o Acquire::Retries=3 -yqq --no-install-recommends linux-image-virtual
+          fi
+          bash tools/vm27/preservation-source.sh
+      - name: Install the historical source, apply the offline candidate and prove rollback continuity
+        timeout-minutes: 45
+        run: |
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_SHA="$GITHUB_SHA" BASELINE="$BASELINE" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-preservation-${{ matrix.baseline }}
+          path: ${{ runner.temp }}/preservation/
+          if-no-files-found: error
+          retention-days: 14
