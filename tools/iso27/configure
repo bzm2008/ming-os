@@ -115,6 +115,10 @@ install -m644 assets/ming_argparse.py /usr/lib/ming-os/
 install -d -m700 /var/cache/ming-os/store
 install -d /usr/share/ming-os/store/catalog
 install -m644 assets/ming-store-catalog/*.json /usr/share/ming-os/store/catalog/
+# Keep incomplete or unsafe new additions out of the image. Existing C04
+# entries are checked byte-for-byte at the record level and retained.
+python3 -IB /tmp/ming-build/iso27/reviewed-catalog.py
+install -Dm644 iso27/tested-apps.json /usr/share/doc/ming-os/software-validation.json
 install -m644 assets/trusted-keys/ota-release.minisign.pub assets/ota-release.minisign.pub
 install -d /etc/ming-os/store
 # The verified public API accepts only explicitly reviewed, closed-schema reports.

@@ -561,6 +561,38 @@ def inspect_security(fs, source):
     return result, errors
 
 
+def reviewed_catalog(fs, source):
+    recorded = source_data(source, "tools/iso27/tested-apps.json")
+    require(recorded == fs.cat("usr/share/doc/ming-os/software-validation.json"), "software-receipts")
+    tested = json.loads(recorded)
+    catalog_file = "ming-store-catalog/debian-apt.json"
+    catalog = json.loads(source_data(source, "assets/"+catalog_file))
+    original = catalog["applications"]
+    installed = json.loads(fs.cat("usr/share/ming-os/store/catalog/debian-apt.json"))
+    require(set(tested["channels"]).isdisjoint(tested["held"]), "overlapping-catalog")
+    eligible = []
+    prior = []
+    for item in original:
+        name = item["package_name"]
+        if item.get("catalog_round")!="27-release":
+            prior.append(item)
+        elif name in tested["held"]:
+            continue
+        else:
+            proof = tested["channels"][name]
+            digest = sha(json.dumps(item,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode())
+            require(proof["item_sha256"]==digest and item["source_package"]==proof["source"]
+                    and item["app_id"]==proof["id"] and item["desktop_ids"]==proof["desktop"]
+                    and item["origin"]=="debian-main" and item["identity"]=={
+                        "type":"apt-repository-signature","required":True}, "untested-catalog-record")
+        eligible.append(item)
+    require(installed==dict(catalog,applications=eligible) and
+            sha(json.dumps(prior,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode())==tested["legacy_sha256"]
+            and len(eligible)==len(prior)+len(tested["channels"]), "installed-catalog-projection")
+    return dict(original=len(prior),additional=len(tested["channels"]),deferred=len(tested["held"]),
+                evidence_sha256=sha(recorded),raw_gui_artifacts_replayed=False)
+
+
 def guided_module(fs, media, source):
     prefix = "usr/local/lib/ming-os/calamares/partition/"
     stock = "usr/lib/x86_64-linux-gnu/calamares/modules/partition/"
@@ -761,6 +793,11 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
             record("security",dict(status="checked",result=result))
             for error in errors:
                 finding(error)
+        if (source/"tools/iso27/tested-apps.json").is_file():
+            expected.add("catalog-scope")
+            approved = section("catalog-scope", lambda: reviewed_catalog(fs,source))
+            if approved:
+                record("catalog-scope",dict(status="checked",result=approved))
         if (source/"tools/iso27/drive-policy.py").is_file():
             expected.add("guided-boot-target")
             binding = section("guided-boot-target", lambda: guided_module(fs,media,source))
