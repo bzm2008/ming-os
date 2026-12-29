@@ -46,6 +46,14 @@ def main(mode):
     sent = False
     start = time.monotonic()
 
+    # Never return prompt or account text. Only classify a known, fully
+    # rendered error panel, and distinguish it from an unready widget.
+    def error_stage(contents):
+        for code, name in enumerate(("auth", "conflict", "keyring", "offline", "timeout", "denied", "server"), 23):
+            if settings.ACCOUNT_ERRORS[name] in contents:
+                return code
+        return 30
+
     def activate(application):
         global stage
         stage = 13
@@ -75,6 +83,10 @@ def main(mode):
                 if isinstance(widget,Gtk.Button) and widget.get_label() == '确认联网发送':
                     buttons.append(widget)
             if not sent:
+                if '本机阅读、批注和打印仍可使用。' in notices:
+                    stage = error_stage(contents)
+                    app.quit()
+                    return False
                 stage = (15 if len(buttons) != 1 else 16 if not any('当前账户 Synthetic' in t for t in notices)
                          else 17 if contents != [reader['summary'].preview(SELECTION)] else 18)
                 if (contents == [reader['summary'].preview(SELECTION)] and len(buttons)==1

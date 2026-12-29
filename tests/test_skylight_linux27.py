@@ -45,6 +45,9 @@ def test_installed_account_rejects_extra_fields_and_missing_evidence():
 def test_disposable_linux_scope_and_report():
     lab = runpy.run_path(str(probe.SOURCES['keyring']))
     assert set(lab['CHECKS']) <= set(probe.STEPS)
+    assert lab['UI_STAGES'] == probe.UI_STAGES and len(probe.UI_STAGES) == 21
+    assert set(lab['UI_FAILURES']) <= set(probe.STEPS)
+    assert set(lab['UI_FAILURES']).isdisjoint(lab['CHECKS'])
     assert set(probe.SOURCES)==set(probe.guest.SOURCES)
     assert all(path.is_file() for path in probe.SOURCES.values())
     workflow = (ROOT/'.github/workflows/ming-27-skylight.yml').read_text()

@@ -25,9 +25,12 @@ INSTALLED = HERE == Path('/usr/local/lib/ming-qa-skylight/keyring.py')
 BASE = Path('/usr/local/lib/ming-os') if INSTALLED else HERE.parents[3]/'system/ming-ai'
 ASSETS = BASE if INSTALLED else HERE.parents[3]/'assets'
 BROWSER = Path('/usr/lib/ming-os/ming-browser-host') if INSTALLED else HERE.parents[3]/'apps/ming-browser/native-host/ming-browser-host'
-UI_FAILURES = ('reader-guard','reader-import','reader-app','reader-window','reader-preview',
+UI_STAGES = ('reader-guard','reader-import','reader-app','reader-window','reader-preview',
                'reader-button','reader-account','reader-text','reader-disabled','reader-pending',
                'reader-reply','reader-timeout','reader-subprocess')
+UI_STAGES += ('reader-auth','reader-revision','reader-keyring','reader-offline',
+              'reader-network-timeout','reader-denied','reader-server','reader-unavailable')
+UI_FAILURES = tuple(mode + '-' + step for mode in ('ok','offline','legacy') for step in UI_STAGES)
 CHECKS = ('isolated','daemon','empty','login','reread','reader-api','reader','offline','legacy','denied',
           'search-dismissed','switched','cancelled','stale','expired','logout','no-plaintext')
 QUIET = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -221,7 +224,8 @@ async def exercise(home):
             except asyncio.TimeoutError:
                 code = 21
             if code:
-                print(UI_FAILURES[code - 10 if 10 <= code <= 21 else -1], flush=True)
+                label = UI_STAGES[code - 10] if 10 <= code < 10 + len(UI_STAGES) else 'reader-subprocess'
+                print(mode + '-' + label, flush=True)
                 raise RuntimeError('reader UI failed')
         finally:
             if app.returncode is None:

@@ -43,6 +43,14 @@ STEPS = ('unstarted','unknown','isolated','daemon','empty','login','reread','rea
          'legacy','denied','search-dismissed','switched','cancelled','stale','expired','logout','no-plaintext','ok')
 
 
+# Match only finite, pre-reviewed diagnoses. The UI helper emits no
+# arbitrary text and the host separately restricts what can be archived.
+UI_STAGES = STEPS[STEPS.index('reader-guard'):STEPS.index('reader-subprocess') + 1] + (
+    'reader-auth','reader-revision','reader-keyring','reader-offline',
+    'reader-network-timeout','reader-denied','reader-server','reader-unavailable')
+STEPS += tuple(mode + '-' + step for mode in ('ok','offline','legacy') for step in UI_STAGES)
+
+
 def pin(text, build):
     require(re.fullmatch(r'[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}\n?',text), 'invalid pin')
     number, commit, sha, size = text.split()
