@@ -131,6 +131,11 @@ Name=Ming storage QA
 Exec=/usr/bin/python3 -IB /usr/lib/ming-os/storage-readonly.py
 OnlyShowIn=Ming;
 '''
+        vm.storage_browser = g.is_file('/usr/lib/firefox-esr/ming-storage.cfg')
+        if vm.storage_browser:
+            paths['/usr/lib/ming-os/storage-browser.py'] = Path(__file__).with_name('storage_browser.py').read_bytes()
+        else:
+            (vm.out/'storage-firefox.json').write_text(json.dumps({'tested':False, 'reason':'older_image'}))
         for role in ('guest','user','readonly'):
             path='/usr/lib/ming-os/storage-'+role+'.py'
             paths[path]=Path(__file__).with_name('storage_'+role+'.py').read_bytes()
@@ -155,6 +160,52 @@ def arguments(vm, phase):
             args+=['-device','ide-hd,drive=dataset,bus=ide.0,serial=MingData']
         args+=windows_arguments(vm)
     return args
+
+
+def browser_download(vm):
+    from performance_beta2 import frame
+    from storage_browser import BUTTON
+    from update_gui import color, center
+
+    deadline = time.monotonic() + 95
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        im = frame(vm)
+        box, count = color(im, (0, 140, 1280, 711), BUTTON, 3)
+        if 11000 < count < 25000 and 238 <= box[2]-box[0] <= 303 and 62 <= box[3]-box[1] <= 83:
+            break
+    else:
+        im.save(vm.out/'storage-browser-missing.png')
+        raise RuntimeError('Firefox did not render the synthetic test page')
+    time.sleep(1)
+    im = frame(vm)
+    im.save(vm.out/'storage-browser-page.png')
+    require(color(im, box, BUTTON, 3)[1] > 11000, 'unstable browser link')
+    vm.click(*center(box))
+    # No key entry, directory navigation, profile or preference injection.
+    # A preselected authorized directory is a required observation.
+    text = vm.wait('storage-browser-picker', 'MingDownloads', 35, 1)
+    require(re.search('保存|Save|StorageCheck', text, re.I), 'not the native save picker')
+    vm.key('ret')
+    vm.wait('storage-browser-done', 'Browserstorageverified', 45, 1)
+    vm.key('ret')
+    time.sleep(1)
+    vm.key('esc')
+    vm.key('alt+f4')
+    time.sleep(2)
+
+
+def browser_evidence(vm, g):
+    from storage_browser import CONTENT
+
+    path = '/home/mingtester/.qa-storage-browser.json'
+    require(g.is_file(path) and not g.is_symlink(path) and g.filesize(path) < 1024,
+            'missing Firefox storage result')
+    report = json.loads(g.read_file(path))
+    require(report == dict(loopback=True, firefox_get=True, payload_sha256=hashlib.sha256(CONTENT).hexdigest(),
+                           bytes=len(CONTENT), secondary_device=True, original_locations_untouched=True),
+            'browser download did not arrive on authorized drive')
+    (vm.out/'storage-firefox.json').write_text(json.dumps(dict(report, tested=True), indent=2))
 
 
 def exercise(vm, secret):
@@ -209,6 +260,8 @@ def exercise(vm, secret):
             vm.wait('storage-active-user', 'Storagecheckcomplete', 110, 2)
             vm.key('ret')
             time.sleep(1)
+            if vm.storage_browser:
+                browser_download(vm)
             normal_power(vm, 'shutdown')
             with appliance(vm, True) as (g, current):
                 require(current == check, 'identity changed')
@@ -216,6 +269,8 @@ def exercise(vm, secret):
                 require(g.is_file(evidence) and not g.is_symlink(evidence) and g.filesize(evidence) < 1024,
                         'missing active account result')
                 result = json.loads(g.read_file(evidence))
+                if vm.storage_browser:
+                    browser_evidence(vm, g)
             require(set(result) <= {'passed', 'stage', 'ntfs_sha256', 'vfat_sha256', 'error'}
                     and all(type(value) is bool or re.fullmatch('[a-zA-Z0-9_-]{1,64}', value)
                             for value in result.values()), 'bad evidence')

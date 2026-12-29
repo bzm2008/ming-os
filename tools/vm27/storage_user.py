@@ -333,6 +333,10 @@ def returned(storage, backup):
     check(routes.policy(HOME)["transfer"]["pending"])
     verified(here / PERSONAL.name)
     verified(here / RECEIVED)
+    if Path("/usr/lib/ming-os/storage-browser.py").is_file():
+        download = RETURNED / routes.FOLDERS["browser"] / "StorageCheck.txt"
+        check(download.resolve(strict=True) == download and download.stat().st_dev == RETURNED.stat().st_dev)
+        check(download.read_bytes() == b"Ming OS 27, disposable Firefox storage fixture.\n" * 16384)
     verified(RETURNED / routes.FOLDERS["cache"] / "cache.bin")
     check((RETURNED / routes.FOLDERS["videos"] / "clip.mp4").stat().st_size > 0)
     routes.configure(HOME, "clear")
