@@ -124,7 +124,7 @@ class MingStoreCatalogTests(unittest.TestCase):
         entries = provider.refresh_catalog()
         self.assertTrue({"wechat", "wps", "qq", "dingtalk", "spark-store"} <= {item["app_id"] for item in entries})
         for item in entries:
-            if item["app_id"] in {"xmind", "utools", "rubick"}:
+            if item["app_id"] in {"xmind", "utools", "rubick", "tiny-rdm"}:
                 self.assertFalse(item["enabled"])
                 self.assertIn("暂停", item["disabled_reason"])
                 with self.assertRaises(self.core.ProviderUnavailable):

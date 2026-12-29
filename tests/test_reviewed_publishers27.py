@@ -14,7 +14,7 @@ spec = importlib.util.spec_from_file_location("publisher_control", ROOT / "asset
 control = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(control)
 core = control._load_core()
-HOLDS = {"rubick", "xmind", "utools"}
+HOLDS = {"rubick", "xmind", "utools", "tiny-rdm"}
 
 
 def test_verified_package_points_to_one_exact_publisher_and_uses_verified_size():

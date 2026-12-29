@@ -247,14 +247,15 @@
       "desktop_ids": [
         "tiny-rdm.desktop"
       ],
-      "installation_note": "管理 Redis 数据库。连接信息由你提供，请仅访问有权限的数据库。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。 安装空间为按软件包内容估算的值，不含其他依赖。",
+      "installation_note": "官方包的程序和桌面入口未通过文件所有权检查，已暂停安装和更新。 安装空间为按软件包内容估算的值，不含其他依赖。",
       "identity": {
         "type": "sha256",
         "sha256": "3b89658d18b5331155d8380d327290921d867291a63d475e128aafc330401c0c"
       },
-      "enabled": true,
+      "enabled": false,
       "protected": false,
-      "installed_size": 28876800
+      "installed_size": 28876800,
+      "disabled_reason": "官方包的程序和桌面入口未通过文件所有权检查，已暂停安装和更新。"
     },
     {
       "app_id": "rubick",
