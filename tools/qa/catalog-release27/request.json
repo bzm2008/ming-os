@@ -1,1 +1,1 @@
-{"shards":[72],"shard_size":6,"memory":"2g","attempt":29,"mode":"current","targets":{"72":["wiredpanda","noblenote","krusader","gworldclock","gtkterm"]}}
+{"shards":[73,74],"shard_size":6,"memory":"4g","attempt":30,"mode":"native-history","targets":{"73":["equalx","xtrkcad"],"74":["notedeln","darnwdl"]}}
