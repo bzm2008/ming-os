@@ -13,6 +13,10 @@ on:
         description: Packages per shard (1–12)
         required: true
         default: '6'
+      mode:
+        type: choice
+        default: current
+        options: [current, history]
       memory:
         description: Private container memory
         required: true
@@ -30,6 +34,8 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       shard_size: ${{ steps.plan.outputs.shard_size }}
       memory: ${{ steps.plan.outputs.memory }}
+      mode: ${{ steps.plan.outputs.mode }}
+      suffix: ${{ steps.plan.outputs.suffix }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -39,6 +45,7 @@ jobs:
         env:
           DISPATCH_SHARDS: ${{ inputs.shards }}
           DISPATCH_SIZE: ${{ inputs.shard_size }}
+          DISPATCH_MODE: ${{ inputs.mode }}
           DISPATCH_MEMORY: ${{ inputs.memory }}
         run: |
           python3 - <<'PY'
@@ -47,8 +54,10 @@ jobs:
           from plan import channels
           data = json.load(open('tools/qa/catalog-release27/request.json'))
           if os.environ.get('DISPATCH_SHARDS'):
-              data = {'shards': json.loads(os.environ['DISPATCH_SHARDS']),
+              data = {'shards': json.loads(os.environ['DISPATCH_SHARDS']), 'mode': os.environ['DISPATCH_MODE'],
                       'shard_size': int(os.environ['DISPATCH_SIZE']), 'memory': os.environ['DISPATCH_MEMORY']}
+          mode = data.get('mode', 'current')
+          assert mode in ('current', 'history')
           shards, size, memory = data['shards'], data['shard_size'], data['memory']
           assert type(size) is int and 1 <= size <= 12 and memory in {'2g', '4g'}
           count = (len(channels()) + size - 1) // size
@@ -58,6 +67,8 @@ jobs:
               print(f'shards={json.dumps(shards, separators=(",", ":"))}', file=output)
               print(f'shard_size={size}', file=output)
               print(f'memory={memory}', file=output)
+              print(f'mode={mode}', file=output)
+              print('suffix=-history' if mode == 'history' else 'suffix=', file=output)
           PY
   lifecycle:
     needs: plan
@@ -78,13 +89,14 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARD_SIZE: ${{ needs.plan.outputs.shard_size }}
           MEMORY: ${{ needs.plan.outputs.memory }}
-        run: bash tools/qa/catalog-release27/run "$SHARD" "$SHARD_SIZE" "$MEMORY"
+          MODE: ${{ needs.plan.outputs.mode }}
+        run: bash tools/qa/catalog-release27/run "$SHARD" "$SHARD_SIZE" "$MEMORY" "$MODE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}
+          name: catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}${{ needs.plan.outputs.suffix }}
           path: |
-            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}/**/*.json
-            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}/**/*.png
+            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}${{ needs.plan.outputs.suffix }}/**/*.json
+            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}${{ needs.plan.outputs.suffix }}/**/*.png
           if-no-files-found: error
           retention-days: 7
