@@ -206,7 +206,11 @@ def inspect_deb(path):
             process.stdout.close()
         require(process.wait(timeout=30) == 0, "dpkg-deb could not list payload")
     require(identities, "No visible desktop application in the DEB payload")
-    return {"package": fields[0], "version": fields[1], "architecture": fields[2], "desktop_entries": identities}
+    size = subprocess.check_output(["dpkg-deb", "--field", str(path), "Installed-Size"],
+                                   timeout=20, universal_newlines=True).strip()
+    require(size.isdigit() and 0 < int(size) < 8 * 1024**2, "Missing or invalid Installed-Size")
+    return {"package": fields[0], "version": fields[1], "architecture": fields[2], "desktop_entries": identities,
+            "installed_bytes": int(size)*1024}
 
 
 def appimage_offset(path):
