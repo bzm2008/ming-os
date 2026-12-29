@@ -41,10 +41,19 @@ def flatpak(*options):
 
 def applications():
     result = {}
-    for line in flatpak("list", "--app", "--columns=application,name").splitlines():
-        app, _, name = line.partition("\t")
-        if access.APP_ID.fullmatch(app) and len(app) <= 255:
-            result[app] = name[:100] if name and name.isprintable() else app
+    errors = 0
+    for installation in ("--system", "--user"):
+        try:
+            lines = flatpak("list", installation, "--app", "--columns=application,name")
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            errors += 1
+            continue
+        for line in lines.splitlines():
+            app, _, name = line.partition("\t")
+            if access.APP_ID.fullmatch(app) and len(app) <= 255:
+                result[app] = name[:100] if name and name.isprintable() else app
+    if errors == 2:
+        raise ValueError("无法读取已安装的 Flatpak 应用。")
     return result
 
 

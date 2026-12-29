@@ -182,6 +182,7 @@ if phase == 'first':
     assert remote['can_update']
     check_access(remote, True, "v1")
     app_id = remote["app_id"]
+    subprocess.run(["flatpak", "list", "--user", "--app", "--columns=application,name"], check=True)
     check_portals(app_id)
     privacy.set_static(app_id, "network", False)
     privacy.revoke_folder(app_id, "xdg-documents")
