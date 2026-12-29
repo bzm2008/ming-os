@@ -213,7 +213,7 @@ def core_checks(phase,row,plan):
     if not (row.get("submitted") and require_flags(data,"authenticated","package_readback","store_journal")):
         return False
     if deps and (phase=="old" or fresh and phase=="new"):
-        if not (data.get("cache_verified") is True and data.get("cache_count")==deps):
+        if not (data.get("cache_verified") is True and data.get("cache_count")==data.get("cache_resolved")==deps):
             return False
         if phase=="old" and not data.get("dependency_plan_exact"):
             return False

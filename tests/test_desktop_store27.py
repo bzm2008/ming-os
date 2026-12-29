@@ -6,6 +6,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -146,6 +147,55 @@ class DesktopStore(unittest.TestCase):
         g.lstatns.return_value["st_mode"] |= 0o020
         self.assertFalse(host["parents"](g,case))
 
+    def test_each_cached_candidate_receives_all_authenticated_origins(self):
+        # Use the actual store origin generator, resolver and trust checks.
+        # Simulate only the apt cache, filesystem archives and source text.
+        policy=runpy.run_path(str(ROOT/"assets/ming_apt_plan.py"))
+        config=Mock()
+        config.find_b.return_value=False
+        config.find_file.return_value="/etc/apt/sources.list"
+        config.find_dir.side_effect={"Dir::Etc::sourceparts":"/etc/apt/sources.list.d/",
+                                     "Dir::Cache::archives":"/var/cache/apt/archives/"}.__getitem__
+        apt_pkg=SimpleNamespace(config=config)
+        rows=[dict(DEB,package=name) for name in ("libayatana-appindicator3-1","libdbusmenu-glib4",
+              "libdbusmenu-gtk3-4","libgstreamer-gl1.0-0","libhidapi-hidraw0","libjavascriptcoregtk-4.1-0",
+              "libmanette-0.2-0","libwebkit2gtk-4.1-0")]
+        cache={}
+        for row in rows:
+            path="pool/main/f/fixture/"+row["package"]+".deb"
+            origin=SimpleNamespace(archive="stable",trusted=True,origin="Debian",label="Debian",
+                                   codename="trixie",component="main")
+            candidate=SimpleNamespace(origins=[origin],filename=path,uris=["https://deb.debian.org/debian/"+path],
+                downloadable=True,record={"SHA256":row["sha256"],"Installed-Size":"1"},
+                version=row["version"],architecture=row["architecture"],size=row["size"],installed_size=1024)
+            cache[row["package"]]=SimpleNamespace(candidate=candidate)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(policy["_candidate"].__globals__,_archive=Mock(return_value=True)):
+            root=Path(tmp)
+            (root/"sources.list.d").mkdir()
+            source=root/"sources.list"
+            source.write_text("deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main\n")
+            review=dict(policy,_source_rows=lambda apt:policy["_source_rows"](apt,root))
+            # Reproduce the pre-fix second-row refusal before checking the repair.
+            it=review["_source_rows"](apt_pkg)
+            policy["_origin"](cache[rows[0]["package"]].candidate,it,"first")
+            with self.assertRaises(policy["_Refused"]) as err:
+                policy["_origin"](cache[rows[1]["package"]].candidate,it,"second")
+            self.assertEqual(err.exception.code,"untrusted")
+            data={}
+            result=guest.resolve_cached(review,apt_pkg,cache,"note-gen",rows,data)
+            self.assertEqual(data,{"cache_resolved":8})
+            self.assertEqual([item["source"] for item in result],["Debian trixie main"]*8)
+            self.assertTrue(guest.matches_rows(rows,result))
+            candidate=cache[rows[-1]["package"]].candidate
+            candidate.uris=["https://deb.debian.org/debian/unknown/"+candidate.filename]
+            with self.assertRaisesRegex(RuntimeError,"^dep-untrusted$"):
+                guest.resolve_cached(review,apt_pkg,cache,"note-gen",rows,data)
+            self.assertEqual(data,{"cache_resolved":7})
+            source.write_text("deb [trusted=yes] https://deb.debian.org/debian trixie main\n")
+            with self.assertRaisesRegex(RuntimeError,"^dep-untrusted$"):
+                guest.resolve_cached(review,apt_pkg,cache,"note-gen",rows,data)
+            self.assertEqual(data,{"cache_resolved":0})
+
     def test_offline_signed_dependency_details(self):
         actual=dict(name=DEB["package"],version=DEB["version"],architecture="amd64",sha256=DEB["sha256"],
                     previous_version=None,download_bytes=0,cached=True,archive_bytes=100)
@@ -226,8 +276,10 @@ class DesktopStore(unittest.TestCase):
         case=dict(plan("fresh"),dependencies=[DEB])
         row=receipt("new",case)
         self.assertFalse(host["core_checks"]("new",row,case))
-        row["guest"].update(cache_verified=True,cache_count=1,cost_exact=True,cached_consent=True)
+        row["guest"].update(cache_verified=True,cache_count=1,cache_resolved=1,cost_exact=True,cached_consent=True)
         self.assertTrue(host["core_checks"]("new",row,case))
+        with patch.dict(row["guest"],cache_resolved=0):
+            self.assertFalse(host["core_checks"]("new",row,case))
         row["guest"]["cost_exact"]=False
         self.assertFalse(host["core_checks"]("new",row,case))
 

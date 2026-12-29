@@ -29,11 +29,12 @@ def configure(mode):
     base.ELECTRON=set()
     base.WEBKIT=set(tx.PINS)
     base.ERRORS+=("provider-mismatch","unexpected-cost","cancel-failed","startup-drift","display","parent",
-                  "cache-dialog","profile-changed","document-changed","no-install")
+                  "cache-dialog","profile-changed","document-changed","no-install",
+                  "dep-untrusted","dep-missing","dep-protected","dep-architecture","dep-archive","dep-refused")
     base.FLAGS+=("app_absent","no_capture_device","ancestors_verified","aliases_verified","cancelled","declined_no_write",
                  "install_clicked","cached_consent","cost_exact","fresh_without_deb","relaunch_closed",
                  "rx_covers_object","profile_observed","closed_after_grace")
-    base.COUNTS+=("residual_processes","guest_rx_mib")
+    base.COUNTS+=("residual_processes","guest_rx_mib","cache_resolved")
 
 
 def guarded(build,app):
@@ -97,6 +98,27 @@ def providers_available(app,stage,available):
     return all(any(name in available for name in group) for group in tx.declared(app,stage))
 
 
+def resolve_cached(review,apt_pkg,cache,package,rows,data):
+    # _source_rows yields a one-shot iterator. Each _candidate needs the
+    # complete set of signed origins, including the second and later rows.
+    data["cache_resolved"]=0
+    try:
+        review["_check_config"](apt_pkg.config,package)
+        origins=tuple(review["_source_rows"](apt_pkg)) if rows else ()
+        resolved=[]
+        for row in rows:
+            item=review["_candidate"](cache[row["package"]],row["package"],row["version"],row["architecture"],origins)
+            item["previous_version"]=None
+            resolved.append(item)
+            data["cache_resolved"]+=1
+        require(matches_rows(rows,resolved),"cache")
+        return resolved
+    except review["_Refused"] as exc:
+        reason={"untrusted":"dep-untrusted","missing":"dep-missing","protected":"dep-protected",
+                "architecture":"dep-architecture","cache_invalid":"dep-archive"}.get(exc.code,"dep-refused")
+        raise RuntimeError(reason) from None
+
+
 def cache_details(plan):
     import apt
     import apt_pkg
@@ -107,14 +129,7 @@ def cache_details(plan):
     policy=runpy.run_path(str(local.APPROVAL.with_name("ming_install_review.py")))
     cache=apt.Cache(memonly=True)
     try:
-        origins=review["_source_rows"](apt_pkg) if rows else []
-        review["_check_config"](apt_pkg.config,plan["package"])
-        resolved=[]
-        for row in rows:
-            item=review["_candidate"](cache[row["package"]],row["package"],row["version"],row["architecture"],origins)
-            item["previous_version"]=None
-            resolved.append(item)
-        require(matches_rows(rows,resolved),"cache")
+        resolved=resolve_cached(review,apt_pkg,cache,plan["package"],rows,base.data)
         available=set()
         app=plan["app"]
         stage="old" if plan["mode"]=="upgrade" else "new"
