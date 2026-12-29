@@ -1,1 +1,1 @@
-{"shards":[43,44,45],"shard_size":6,"memory":"2g","attempt":17,"mode":"native-history","targets":{"43":["zeal","tomboy-ng","phototonic","searchmonkey","qmapshack","xcfa"],"44":["strawberry","neochat","kwave","pikopixel.app"],"45":["coqide"]}}
+{"shards":[46],"shard_size":6,"memory":"4g","attempt":18,"mode":"native-history","targets":{"46":["qgis"]}}
