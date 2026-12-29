@@ -1,0 +1,46 @@
+name: Tinglan private Jellyfin interoperability
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/listen27/library-request']
+permissions:
+  contents: read
+jobs:
+  library:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            apps/ming-music
+            tools/qa/listen27
+            tests
+            .github/workflows
+      - name: Validate the explicit test request
+        shell: bash
+        run: |
+          set -euo pipefail
+          request=tools/qa/listen27/library-request
+          [[ -f "$request" && ! -L "$request" && $(wc -c < "$request") == 11 ]]
+          grep -Exq 'library [0-9]{2}' "$request"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Validate the isolated lab and receipt rules
+        run: python3 -IB tests/test_listen_provider27.py
+      - name: Prepare only the pinned official server image
+        run: bash tools/qa/listen27/run.sh prepare
+      - name: Exercise the production adapter against a disposable server
+        timeout-minutes: 6
+        run: bash tools/qa/listen27/run.sh run
+      - name: Retain only the strictly filtered receipt
+        if: always() && !cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: listen27-jellyfin-${{ github.sha }}
+          path: ${{ runner.temp }}/listen27-validated/receipt.json
+          if-no-files-found: ignore
+          retention-days: 14
