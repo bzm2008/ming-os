@@ -1,0 +1,159 @@
+{
+  "workbuddy": {
+    "host": "download.codebuddy.cn",
+    "sha256": "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+    "bytes": 450449560,
+    "publisher_digest_checked": true,
+    "units": [],
+    "special_modes": 0,
+    "maintainers": {
+      "preinst": {
+        "sha256": "32df1dfd8ea23b0cc5cddb98ccece2f617537188031adf3e0ee5f696a3e0c08d",
+        "features": []
+      },
+      "postinst": {
+        "sha256": "6dce8614891b70bee4bcc6ce81aeb024c5588f16c820a838be8b59c9f2d7149f",
+        "features": [
+          "authorizations",
+          "desktop",
+          "distribution"
+        ]
+      },
+      "prerm": {
+        "sha256": "32df1dfd8ea23b0cc5cddb98ccece2f617537188031adf3e0ee5f696a3e0c08d",
+        "features": []
+      },
+      "postrm": {
+        "sha256": "face6110634ce11d2a561125560fe97e4a4438e4ce90349a66dc992ba13e0ee9",
+        "features": []
+      }
+    },
+    "package": "workbuddy",
+    "version": "5.11.8",
+    "desktop": "workbuddy.desktop",
+    "desktop_sha256": "1a0fa377ae80c18f6c55419d5b5c0a0584cbaa4ab14545564e7f390ef8d35d0e",
+    "command": "/opt/WorkBuddy/workbuddy %U"
+  },
+  "wps": {
+    "host": "wps-linux-personal.wpscdn.cn",
+    "sha256": "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be",
+    "bytes": 574534378,
+    "publisher_digest_checked": false,
+    "units": [],
+    "special_modes": 0,
+    "maintainers": {
+      "postinst": {
+        "sha256": "dd6be003e90c7508caf17ac466eb60d8448cb4c261f140b88c58d206fda095ef",
+        "features": [
+          "acquisition",
+          "desktop",
+          "autostart"
+        ]
+      },
+      "postrm": {
+        "sha256": "5f22411a7180b4c99785c7c09afb5c15dd946a93b4bb61cdd0547e7beca003e6",
+        "features": [
+          "desktop"
+        ]
+      },
+      "preinst": {
+        "sha256": "b6b23471aec1fce9d58896fe77888ca2b6e0f899e7cd42377e252ea0d4389f96",
+        "features": [
+          "acquisition",
+          "remote"
+        ]
+      },
+      "prerm": {
+        "sha256": "8d82e3ea9fe1bfa0cac9d91aaf493d66cd4f384d3091a9217cd6d975af0b5881",
+        "features": [
+          "desktop",
+          "autostart"
+        ]
+      }
+    },
+    "package": "wps-office",
+    "version": "12.1.2.30327.AK.preread.sw",
+    "desktop": "wps-office-prometheus.desktop",
+    "desktop_sha256": "fcc1954933c20b500bc57dc32ff02de1519187b41baeecdaf4e39fa05e3773b7",
+    "command": "/usr/bin/wps %F"
+  },
+  "dingtalk": {
+    "host": "dtapp-pub.dingtalk.com",
+    "sha256": "b63b8b47d1336d83d30095e2ddd9fde5108bd9c603513a84745601ca832aaf9d",
+    "bytes": 395944872,
+    "publisher_digest_checked": false,
+    "units": [],
+    "special_modes": 0,
+    "maintainers": {
+      "postinst": {
+        "sha256": "ff854fdb777fe755fdde846b714f1eca8eef56ce07e1cf3889db71d1990ecebb",
+        "features": [
+          "authorizations",
+          "distribution"
+        ]
+      },
+      "postrm": {
+        "sha256": "a0bf90484b64a23fff82aefe68aa47c87eb63c9df525ec12e31287b0b0b223e2",
+        "features": []
+      },
+      "preinst": {
+        "sha256": "93b829fa409f397ddf3283ee9cdb00bf7d46fbbdbcd475e23af879ee00d8db16",
+        "features": []
+      },
+      "prerm": {
+        "sha256": "4f6cee7631a3736d7951255b1b2f37b10e86648e19375eb1fd4872f712b8e60f",
+        "features": []
+      }
+    },
+    "package": "com.alibabainc.dingtalk",
+    "version": "9.0.0.261201001",
+    "desktop": "com.alibabainc.dingtalk.desktop",
+    "desktop_sha256": "90b205e110b87ab2b9244812e4d708696bc5afa9bb525e9a7518c1a971ee0ada",
+    "command": "/opt/apps/com.alibabainc.dingtalk/files/Elevator.sh %u"
+  },
+  "uuyc": {
+    "host": "a56.gdl.netease.com",
+    "sha256": "1a12441fc115fd023840990afc94afdc2feeb28a211a4f9d624685f4cb4b215c",
+    "bytes": 54139980,
+    "publisher_digest_checked": false,
+    "units": [
+      "uuyc.service",
+      "uuyc.socket",
+      "uuyc-upgrade-progress@.service"
+    ],
+    "special_modes": 1,
+    "maintainers": {
+      "postinst": {
+        "sha256": "c855b78d018abe7db382b2d316d0e7e84962ffd40c0bde03c8566de06858a8f7",
+        "features": [
+          "services"
+        ]
+      },
+      "postrm": {
+        "sha256": "0ec5a6fb51b03ebcb3788d69e5db3a7392d39085b6bc03d8d08de43efe9fc114",
+        "features": [
+          "services",
+          "acquisition"
+        ]
+      },
+      "preinst": {
+        "sha256": "06306eb6fb19aa85b3c0db52dea022a4cddae8824d31411ecfd178f14979f88e",
+        "features": [
+          "services"
+        ]
+      },
+      "prerm": {
+        "sha256": "29c606b18fc1cd7936eb8a72b0a04621d33b179fc0f525cfeb38f42a210783e7",
+        "features": [
+          "services",
+          "acquisition"
+        ]
+      }
+    },
+    "package": "uuyc",
+    "version": "4.53.0.8311-1",
+    "desktop": "uuyc.desktop",
+    "desktop_sha256": "91f31dade291855ab24ffb5ad1a9f7538a071c7bc7d1531e2fae0e7023cb3533",
+    "command": "/usr/lib/uuyc/uuyc-gui-session-start %u"
+  }
+}

@@ -1,0 +1,141 @@
+"""Local contract tests only. No network, vendor programs, credentials or VM."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+HERE = ROOT / "tools/qa/brands27"
+with patch.object(sys, "path", sys.path.copy()), patch.dict(sys.modules):
+    sys.modules.pop("vm_guest", None)
+    sys.modules.pop("vm_scope", None)
+    runner = runpy.run_path(str(HERE / "vm_run.py"))
+scope = runner["scope"]
+guest = runner["vm_guest"]
+
+
+class BrandVM(unittest.TestCase):
+    def test_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "example"
+            good = dict(image=scope.IMAGE, attempt=1, brands=["workbuddy", "uuyc", "wps", "dingtalk"])
+            path.write_text(json.dumps(good))
+            self.assertEqual(scope.request(path), good)
+            for change in [dict(brands=[]), dict(brands=["workbuddy"]*2), dict(brands=["todesk"]),
+                           dict(attempt=True), dict(network=True), dict(image=scope.IMAGE+"\nx=123"),
+                           dict(image=scope.IMAGE[:-1]+"0")]:
+                path.write_text(json.dumps(dict(good, **change)))
+                with self.assertRaises(ValueError):
+                    scope.request(path)
+
+    def test_pinned_evidence(self):
+        for app, pin in scope.PINS.items():
+            fields = {"Package": pin["package"], "Version": pin["version"], "Architecture": "amd64"}
+            launcher = dict(name=pin["desktop"], regular=True, root=True, writable=False,
+                            fields={"Exec": pin["command"]}, sha256=pin["desktop_sha256"])
+            report = dict(pin, app=app, launchers=[launcher], metadata_read=True, download_verified=True,
+                          installed=False, launched=False, release_approved=False, stage="inspected", fields=fields)
+            self.assertEqual(scope.verified(app, report), pin)
+            for change in [dict(bytes=0), dict(sha256="0"*64), dict(fields=dict(fields, Architecture="arm64")),
+                           dict(maintainers={}), dict(launchers=[dict(launcher, writable=True)]),
+                           dict(launchers=[dict(launcher, fields={"Exec": "other"})])]:
+                with self.assertRaises(ValueError):
+                    scope.verified(app, dict(report, **change))
+
+    def test_archive_wrapper_read_without_execution(self):
+        desktop = b"[Desktop Entry]\nExec=/usr/bin/fixture %U\n"
+        pin = dict(command="/usr/bin/fixture %U", desktop="fixture.desktop",
+                   desktop_sha256=hashlib.sha256(desktop).hexdigest())
+        for flags in (b"", b"--no-sandbox"):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                for name, body in (("usr/share/applications/fixture.desktop", desktop),
+                                   ("opt/fixture/start", b"#!/bin/sh\nexit 1\n" + flags)):
+                    info = tarfile.TarInfo("./" + name)
+                    info.size = len(body)
+                    tar.addfile(info, io.BytesIO(body))
+                link = tarfile.TarInfo("./usr/bin/fixture")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "../../opt/fixture/start"
+                tar.addfile(link)
+            with patch.object(subprocess, "Popen") as mocked:
+                proc = mocked.return_value.__enter__.return_value
+                type(proc).stdout = property(lambda _: io.BytesIO(buf.getvalue()))
+                proc.wait.return_value = 0
+                payload = scope.launch_files("unused", pin)
+                self.assertTrue(payload["program"]["wrapper"])
+                self.assertEqual(payload["program"]["unsafe"], bool(flags))
+
+    def test_staged_approval(self):
+        nonce, digest = "a"*32, "3"*64
+        self.assertTrue(guest.approved_name(nonce, True, ""))
+        self.assertFalse(guest.approved_name(nonce, False, digest))
+        self.assertTrue(guest.approved_name(nonce+"-"+digest, False, digest))
+        self.assertFalse(guest.approved_name(nonce+"-"+digest, False, "4"*64))
+        self.assertFalse(guest.approved_name(nonce+"-"+digest, True, digest))
+
+    def test_restricted_retry(self):
+        plan = dict(app="wps", legacy=True, old=dict(size=574534378))
+        row = dict(memory_mib=4096, events=["session", "review"], failure="runtime-full",
+                   guest=dict(outcome="runtime-full", runtime_free_mib=392, observed_runtime_error=True,
+                              audit_clean=True, marker_retained=True),
+                   expected_installed_set=True, unchanged_package_files=True, policy_unchanged=True, installed_on_disk=False)
+        self.assertTrue(runner["can_retry"](plan, row))
+        for change in [dict(memory_mib=6656), dict(submitted=True), dict(policy_unchanged=False),
+                       dict(unchanged_package_files=False), dict(installed_on_disk=True), dict(failure="agent")]:
+            self.assertFalse(runner["can_retry"](plan, dict(row, **change)))
+        self.assertFalse(runner["can_retry"](dict(plan, legacy=False), row))
+        self.assertFalse(runner["can_retry"](dict(plan, app="uuyc"), row))
+
+    def test_evidence(self):
+        data = dict(outcome="done", offline=True, media_readonly=True, input_verified=True, marker_retained=True,
+                    audit_clean=True, staging_clean=True, owner_executable=True, entry_verified=True, window_stable=True,
+                    sandbox_disabled=False, unplanned_process=False, width=900, height=650, process_count=5,
+                    sandbox_observed=True, renderer_restricted=True, renderer_unreadable=0,
+                    renderer_count=2, filtered=2, no_new_privs=2, webkit_count=0, webkit_filtered=0, webkit_nnp=0)
+        self.assertTrue(runner["window_evidence"](data))
+        self.assertTrue(runner["renderer_evidence"](data))
+        for key in ("staging_clean", "owner_executable", "window_stable", "entry_verified", "offline", "media_readonly"):
+            self.assertFalse(runner["window_evidence"](dict(data, **{key: False})))
+        for change in [dict(filtered=1), dict(no_new_privs=0), dict(webkit_count=1), dict(renderer_unreadable=1),
+                       dict(renderer_count=0, filtered=0, no_new_privs=0)]:
+            self.assertFalse(runner["renderer_evidence"](dict(data, **change)))
+        self.assertEqual(runner["order"]("reopen"), ["session", "launched", "done"])
+        with self.assertRaises(RuntimeError):
+            runner["lab"].checked(dict(data, token="private"))
+
+    def test_signed_cache(self):
+        deps = runner["DEPS"]
+        with patch.dict(deps["TARGETS"], scope.TARGETS):
+            self.assertEqual(deps["planned"]("Inst libglu1-mesa (1 trixie [amd64])", {}, "wps"), {"libglu1-mesa": "1"})
+            for value in ("Inst apt (1 trixie [amd64])", "Remv libc6", "Inst libglu1-mesa [1] (2)"):
+                with self.assertRaises(RuntimeError):
+                    deps["planned"](value, {}, "wps")
+        self.assertEqual(scope.TARGETS["uuyc"], ("apparmor", "libxres1", "qttranslations5-l10n", "libwebkit2gtk-4.1-0"))
+
+    def test_restricted_workflow(self):
+        text = (ROOT / ".github/workflows/ming-27-brand-vm.yml").read_text()
+        self.assertIn("branches: [codex/ming-os-27-release]", text)
+        self.assertIn("paths: ['tools/qa/brands27/vm-request.json']", text)
+        self.assertNotIn("workflow_dispatch", text)
+        self.assertIn("unshare --net -- env -i", text)
+        self.assertIn("docker run --rm --network none", text)
+        self.assertIn("python3 -IB tools/qa/brands27/probe.py retrieve", text)
+        self.assertIn("docker run --rm --init --platform linux/amd64", text)
+        self.assertIn("persist-credentials: false", text)
+        self.assertEqual(text.count("uses: actions/upload-artifact@"), 1)
+        upload = text.split("uses: actions/upload-artifact@")[1]
+        self.assertIn("path: ${{ runner.temp }}/brand-report.json", upload)
+        for forbidden in (".deb", ".iso", ".qcow", ".serial", ".png", ".log", "/packet", "/deps"):
+            self.assertNotIn(forbidden, upload)
+
+
+if __name__ == "__main__":
+    unittest.main()

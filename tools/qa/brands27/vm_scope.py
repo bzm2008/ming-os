@@ -1,0 +1,154 @@
+"""Immutable VM inputs from official DEB inspection 52536611558. No online resolver here."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import tarfile
+
+HERE = Path(__file__).resolve().parent
+PINS = json.loads((HERE / "vm-pins.json").read_text())
+TARGETS = {"wps": ("libglu1-mesa",),
+           "uuyc": ("apparmor", "libxres1", "qttranslations5-l10n", "libwebkit2gtk-4.1-0")}
+AUDIT = 52536611558
+OLD = "7a61e33e72b58fd8adb76d7c06f7e83a70c770f2"
+IMAGE = ("52533652684 " + OLD + " 3251d6d0bbd55bb543e6fe45442a131e152cf1d148424929fdb504330f86e094 1872930816")
+
+
+def require(ok, error="unverified"):
+    if not ok:
+        raise ValueError(error)
+
+
+def request(path):
+    require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024)
+    obj = json.loads(path.read_bytes())
+    require(type(obj) is dict and set(obj) == {"brands", "image", "attempt"})
+    brands = obj["brands"]
+    require(type(brands) is list and 1 <= len(brands) <= 4 and all(v in PINS for v in brands)
+            and len(set(brands)) == len(brands) and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
+    require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", obj["image"]))
+    if "52533652684" == obj["image"].split()[0] or OLD == obj["image"].split()[1]:
+        require(obj["image"] == IMAGE)
+    return obj
+
+
+def verified(app, report):
+    pin = PINS[app]
+    require(report["app"] == app and report["metadata_read"] is report["download_verified"] is True
+            and report["installed"] is report["launched"] is report["release_approved"] is False
+            and report["stage"] == "inspected" and "failure" not in report)
+    require(all(report[k] == pin[k] for k in ("host", "bytes", "sha256", "publisher_digest_checked",
+                                               "units", "special_modes", "maintainers")), "changed publisher object")
+    fields = report["fields"]
+    require((fields["Package"], fields["Version"], fields["Architecture"]) == (pin["package"], pin["version"], "amd64"))
+    entries = [e for e in report["launchers"] if e["name"] == pin["desktop"]]
+    require(entries and all(e["regular"] and e["root"] and not e["writable"] and e["sha256"] == pin["desktop_sha256"]
+                            and e["fields"]["Exec"] == pin["command"] for e in entries))
+    return pin
+
+
+def digest(file):
+    with file.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def launch_files(package, pin):
+    """Only read the archive. Resolve at most one vendor-owned launcher symlink."""
+    target = pin["command"].split()[0]
+    desktop = "/usr/share/applications/" + pin["desktop"]
+    wanted = {target, desktop}
+    files = {}
+    # The first pass obtains the symlink target even when it sorts before its alias.
+    for _ in range(2):
+        with subprocess.Popen(["timeout", "170s", "dpkg-deb", "--fsys-tarfile", str(package)],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            try:
+                with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
+                    for member in tar:
+                        path = "/" + str(Path(member.name))
+                        if path not in wanted:
+                            continue
+                        require(path not in files and member.uid == member.gid == 0)
+                        if member.issym():
+                            require(path == target)
+                            target = os.path.normpath(os.path.join(os.path.dirname(path), member.linkname))
+                            require(target.startswith("/opt/") and re.fullmatch(r"/[a-zA-Z0-9_./+-]{1,200}", target))
+                            files[path] = {"link": target}
+                        else:
+                            require(member.isfile() and not member.mode & 0o7022 and 0 < member.size <= 512 * 1024**2)
+                            with tar.extractfile(member) as stream:
+                                head = stream.read(1024*1024)
+                                checksum = hashlib.sha256(head)
+                                for chunk in iter(lambda: stream.read(1024**2), b""):
+                                    checksum.update(chunk)
+                            files[path] = {"path": path, "regular": True, "sha256": checksum.hexdigest(),
+                                           "wrapper": head.startswith(b"#!"),
+                                           "unsafe": head.startswith(b"#!") and bool(re.search(
+                                               rb"--no-sandbox|--disable-(?:setuid|seccomp-filter)-sandbox|"
+                                               rb"(?:QTWEBENGINE_DISABLE_SANDBOX|WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS)=1",
+                                               head))}
+                require(proc.wait(timeout=15) == 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        if target in files:
+            break
+        wanted = {target}
+    require(files[desktop]["sha256"] == pin["desktop_sha256"] and files[target].get("regular"))
+    return {"desktop": files[desktop], "program": files[target]}
+
+
+def inspect(app):
+    folder = Path("/packet")
+    package = folder / "official.deb"
+    require(os.geteuid() != 0 and Path("/.dockerenv").exists() and set(os.listdir("/sys/class/net")) == {"lo"})
+    pin = verified(app, json.loads((folder / "report.json").read_bytes()))
+    require(package.resolve() == package and package.is_file() and package.stat().st_size == pin["bytes"]
+            and digest(package) == pin["sha256"])
+    payload = launch_files(package, pin)
+    with (folder / "launcher.json").open("x") as f:
+        json.dump(payload, f)
+
+
+def plan(app, folder, sha):
+    report = json.loads((folder / "report.json").read_bytes())
+    pin = verified(app, report)
+    require(report["source"] == os.environ["GITHUB_SHA"])
+    file = folder / "official.deb"
+    require(file.is_file() and file.resolve() == file and file.stat().st_size == pin["bytes"]
+            and digest(file) == pin["sha256"])
+    payload = json.loads((folder / "launcher.json").read_bytes())
+    require(payload["desktop"]["sha256"] == pin["desktop_sha256"])
+    obj = dict(app=app, package=pin["package"], desktop=pin["desktop"], command=pin["command"],
+               executable=pin["command"].split()[0], legacy=sha == OLD)
+    obj["old"] = obj["new"] = dict(version=pin["version"], size=pin["bytes"], sha256=pin["sha256"], payload=payload)
+    return obj
+
+
+def main():
+    mode = sys.argv[1]
+    if mode == "select":
+        row = request(HERE / "vm-request.json")
+        print("brands=" + json.dumps(row["brands"]))
+        print("image=" + row["image"])
+    elif mode == "inspect":
+        inspect(sys.argv[2])
+    elif mode == "fetch":
+        deps = runpy.run_path(str(HERE.parent / "domestic27/dependencies.py"))
+        deps["TARGETS"].update(TARGETS)
+        require(sys.argv[2] in TARGETS)
+        deps["fetch"](sys.argv[2])
+    else:
+        raise ValueError("mode")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print("Scope or evidence rejected:", type(exc).__name__, file=sys.stderr)
+        raise SystemExit(1) from None
