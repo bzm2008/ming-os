@@ -24,7 +24,9 @@ jobs:
               DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3-apt ca-certificates \
               dbus-x11 libglib2.0-bin gir1.2-adw-1 gir1.2-gtk-4.0 python3-gi python3-pil python3-gi-cairo \
               fonts-noto-cjk xauth xvfb desktop-file-utils libgtk-3-bin adwaita-icon-theme && \
-              useradd -M -d /tmp -u 1001 apt-test && cd /var/cache/apt/archives && apt-get -o Acquire::Retries=3 download hello && \
+              useradd -M -d /tmp -u 1001 apt-test && mkdir -p /usr/local/lib/ming-os/apt-file-methods && \
+              ln -s /usr/lib/apt/methods/file /usr/lib/apt/methods/copy /usr/local/lib/ming-os/apt-file-methods/ && \
+              cd /var/cache/apt/archives && apt-get -o Acquire::Retries=3 download hello && \
               chmod 644 hello_*.deb && test ! -x /usr/bin/hello && printf 'empty-container\n' > /.ming-apt27-throwaway
           DOCKER
       - name: Confirm cached installation and refusal on changed approval

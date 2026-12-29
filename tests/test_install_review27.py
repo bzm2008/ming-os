@@ -97,7 +97,8 @@ def test_download_and_install_are_separate_tightly_scoped_apt_operations():
     dry=review.secure_target(command)
     run=review.secure_target(command,cached=True)
     assert "--download-only" in dry and "--no-download" not in dry
-    assert "--no-download" in run and "--download-only" not in run
+    assert "Dir::Bin::Methods=/usr/local/lib/ming-os/apt-file-methods" in run
+    assert "--no-download" not in run and "--download-only" not in run
     for argv in (dry,run):
         assert argv[-2:]==command[-2:] and "--no-remove" in argv
         assert "APT::Get::AllowUnauthenticated=false" in argv

@@ -55,6 +55,12 @@ cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
 cmp assets/ming_apt_plan.py "$root/usr/local/lib/ming-os/ming_apt_plan.py"
 cmp assets/ming_market27.py "$root/usr/local/lib/ming-os/ming_market27.py"
 cmp assets/ming_install_review.py "$root/usr/local/lib/ming-os/ming_install_review.py"
+offline="$root/usr/local/lib/ming-os/apt-file-methods"
+test "$(find "$offline" -mindepth 1 -maxdepth 1 | wc -l)" = 2
+for method in file copy; do
+    test "$(readlink "$offline/$method")" = "/usr/lib/apt/methods/$method"
+    test -x "$root/usr/lib/apt/methods/$method"
+done
 cmp assets/ming-store.py "$root/usr/local/bin/ming-store"
 cmp tools/iso27/tested-apps.json "$root/usr/share/doc/ming-os/software-validation.json"
 python3 -IB - "$root" <<'CHECK_CATALOG'

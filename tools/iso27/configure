@@ -104,6 +104,14 @@ POL
 install -Dm644 assets/ming-os-logo.png /usr/share/pixmaps/ming-os-logo.png
 install -m644 assets/ming_argparse.py /usr/local/sbin/
 install -m644 assets/ming_apt_plan.py assets/ming_install_review.py assets/ming_market27.py /usr/local/lib/ming-os/
+# The final transaction can ingest authenticated local files and cached
+# dependencies only. APT's regular transport set is left untouched.
+offline=/usr/local/lib/ming-os/apt-file-methods
+mkdir -m755 "$offline"
+for method in file copy; do
+    test -x "/usr/lib/apt/methods/$method"
+    ln -s "/usr/lib/apt/methods/$method" "$offline/$method"
+done
 for name in ming-package-installer ming-store-control ming-installer-verify ming-install-mode ming-account-control ming-admin-bootstrap ming-security-control; do
     install -m755 "assets/$name.py" "/usr/local/sbin/$name"
 done

@@ -21,6 +21,7 @@ NAME = re.compile(r"[a-z0-9][a-z0-9+.-]{0,179}")
 VERSION = re.compile(r"[0-9][a-zA-Z0-9.+:~-]{0,239}")
 MAXIMUM = 2 * 1024**3
 MARGIN = 64 * 1024**2
+OFFLINE_METHODS = "/usr/local/lib/ming-os/apt-file-methods"
 STAGED = re.compile(r"[a-f0-9]{32}-([a-f0-9]{64})\.deb")
 STAGES = ("ming-os", "store", "local-deb")
 APT_OPTIONS = (
@@ -116,7 +117,11 @@ def secure_target(command, *, cached=False):
     """APT resolves the exact target normally, without converting auto dependencies to manual."""
     if command[0] != "apt-get" or command[-2] != "install" or "--no-remove" not in command:
         raise Refused(MISSING)
-    return (command[0], "--no-download" if cached else "--download-only", *APT_OPTIONS, *command[1:])
+    # apt 3.0 drops local file: items with --no-download and can pass a
+    # relative filename to dpkg. Permit file/copy only on the final pass,
+    # never the network transports used by the authorized prefetch.
+    mode = ("-o","Dir::Bin::Methods=" + OFFLINE_METHODS) if cached else ("--download-only",)
+    return (command[0], *mode, *APT_OPTIONS, *command[1:])
 
 
 def user_roots(uid, home):
