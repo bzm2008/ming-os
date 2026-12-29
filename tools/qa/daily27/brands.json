@@ -38,10 +38,11 @@
         }
       ],
       "web_entry": null,
-      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可；官网指向协议，本次直读协议TLS失败，尚待核实具体限制。",
       "install_test": "not-run",
       "new_application_count": 0,
-      "notes": "当前官网描述已包含Linux。仅静态读取厂商脚本（12519字节、SHA256 fc832adebee87a95f9da336d1d08fbe315894d7c75c7e617bfb24e5f62cc2d57）：脚本声明 Ubuntu≥18.04、检查ID=ubuntu、包名uuyc、自带socket/service启用，并明确没有SHA/厂商签名验证。禁止执行脚本、禁止启用锁屏远控GNOME扩展。直接包仅在隔离VM静态审计，Debian安装与远程业务均未验。"
+      "notes": "当前官网描述已包含Linux。仅静态读取厂商脚本（12519字节、SHA256 fc832adebee87a95f9da336d1d08fbe315894d7c75c7e617bfb24e5f62cc2d57）：脚本声明 Ubuntu≥18.04、检查ID=ubuntu、包名uuyc、自带socket/service启用，并明确没有SHA/厂商签名验证。禁止执行脚本、禁止启用锁屏远控GNOME扩展。直接包仅在隔离VM静态审计，Debian安装与远程业务均未验。",
+      "publisher_license_url": "https://uuyc.163.com/contact/20240402/40294_1146065.html"
     },
     {
       "app_id": "todesk",
@@ -91,10 +92,11 @@
         }
       ],
       "web_entry": null,
-      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "publisher_license_status": "官方用户协议对个人版规定个人所有设备与非商业用途，组织或商业需求按厂商对应授权。未取得重分发/联合推广/测试业务账户授权。",
       "install_test": "not-run",
       "new_application_count": 0,
-      "notes": "公开官网内有两固定版本原生DEB。使用普通Linux浏览器UA，HEAD长度及Range 0–15的206 Debian ar魔数均已读回。无UA的单次HEAD曾返回HTML/小长度，不把200视为正确对象。远控服务、托管更新、许可证和依赖均待隔离审计。已有星火品牌。"
+      "notes": "公开官网内有两固定版本原生DEB。使用普通Linux浏览器UA，HEAD长度及Range 0–15的206 Debian ar魔数均已读回。无UA的单次HEAD曾返回HTML/小长度，不把200视为正确对象。远控服务、托管更新、许可证和依赖均待隔离审计。已有星火品牌。",
+      "publisher_license_url": "https://www.todesk.com/licence.html"
     },
     {
       "app_id": "sunlogin",
@@ -213,19 +215,50 @@
       "app_id": "baidunetdisk",
       "name": "百度网盘",
       "publisher_page": "https://pan.baidu.com/download",
-      "additional_evidence_urls": [],
-      "status": "official-download-entry-artifact-unverified",
-      "native_formats_advertised": [],
+      "additional_evidence_urls": [
+        "https://yun.baidu.com/download",
+        "https://nd-static.bdstatic.com/m-static/wp-brand/js/chunk-common.f200d94d.js"
+      ],
+      "status": "official-deb-metadata-historical-current-selection-unverified",
+      "native_formats_advertised": [
+        "deb",
+        "rpm"
+      ],
       "c04_catalog_entries": [
         "vendor-official/baidunetdisk"
       ],
       "spark_listed_packages": [],
-      "candidate_assets": [],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": "4.11.5",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://issuepcdn.baidupcs.com/issue/netdisk/LinuxGuanjia/4.11.5/baidunetdisk_4.11.5_amd64.deb",
+          "observed_final_url_without_query": null,
+          "size_bytes": 185178486,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "Published in official static page, HEAD 405; Range 206 Debian ar magic; 2022-08-10; observed dynamic cross-domain port 19001",
+          "mode": "manual-review-only"
+        },
+        {
+          "version_from_filename_or_page": "4.17.8",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://issuepcdn.baidupcs.com/issue/netdisk/LinuxGuanjia/4.17.8/baidunetdisk_4.17.8_amd64.deb",
+          "observed_final_url_without_query": null,
+          "size_bytes": 189616700,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "Publisher CDN exact URL from public community lead; HEAD 405; Range 206 Debian ar magic; 2026-11-24; dynamic cross-domain port 19001; current publisher selection unverified",
+          "mode": "manual-review-only"
+        }
+      ],
       "web_entry": null,
       "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
       "install_test": "not-run",
       "new_application_count": 0,
-      "notes": "公开官方网页版下载入口200，初始HTML/下载静态脚本未取得固定、可校验当前 Linux 包；既有C04厂商入口保留。等待厂商公开选择器实际取得响应，未获取文件或账号。"
+      "notes": "百度官方下载页当前可见DEB/RPM，公开chunk-common静态配置明确4.11.5（2022年旧版），Range真实ar魔数。4.17.8为社区公开固定URL线索仅回查百度厂商CDN，2026-11-24对象可读Range；未证明正式当前选取入口列出该版本。两者GET动态跳转至 antpcdn.com:19001，未核验分发合作与端口安全，禁止将观察的任意动态目标无条件加入受信列表；保留单独审查。已有C04目录；不采用第三方无沙盒重包。"
     },
     {
       "app_id": "tencent-docs",
@@ -420,6 +453,263 @@
       "install_test": "not-run",
       "new_application_count": 0,
       "notes": "同一公开钉钉/千问办公页面静态资产给出独立公开千问办公包。latest地址可变，无固定版或独立SHA；星火已有同品牌；不进行登录、模型调用或收费。"
+    },
+    {
+      "app_id": "youdao-note",
+      "name": "有道云笔记",
+      "publisher_page": "https://note.youdao.com/download.html",
+      "additional_evidence_urls": [
+        "https://note.youdao.com/help-center/about_download.html"
+      ],
+      "status": "official-deb-metadata",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "ynote-desktop"
+      ],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": "8.2.100",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://artifact.lx.netease.com/download/ynote-electron/%E6%9C%89%E9%81%93%E4%BA%91%E7%AC%94%E8%AE%B0-web.deb",
+          "observed_final_url_without_query": "https://cowork-common-public-cdn.lx.netease.com/artifact%2F2026%2F11%2F04%2Fdf689d10.deb",
+          "size_bytes": 202601094,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "HEAD 200 application/octet-stream; Range 0-15 206 Debian ar magic; 2026-11-04; mutable published artifact alias",
+          "allowed_hosts": [
+            "artifact.lx.netease.com",
+            "cowork-common-public-cdn.lx.netease.com"
+          ],
+          "mode": "direct"
+        }
+      ],
+      "web_entry": null,
+      "publisher_license_status": "服务条款第五部分第1条要求向第三方提供软件及有关派生资料前获得网易书面许可。由用户从厂商自行获取，未取得镜像、重分发或提供账号服务的授权。",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官网真实Linux版本下载链接指向网易公开artifact; HEAD返回文件名有道云笔记-8.2.100-amd64-web.deb和大小，Range 206得到DEB ar魔数。未读回包控制信息、安装、登录或同步。星火已有同品牌。直接用户取得并遵守厂商协议；不再分发。",
+      "publisher_license_url": "https://note.youdao.com/license.html"
+    },
+    {
+      "app_id": "tianyi-cloud",
+      "name": "天翼云盘",
+      "publisher_page": "https://cloud.189.cn/web/static/download-client/index.html",
+      "additional_evidence_urls": [
+        "https://cloud.dlife.cn/web/main/static/download-client/assets/js/index.3c9f3c1a.js",
+        "https://b.cloud.189.cn/res/download/index.html"
+      ],
+      "status": "official-linux-arm-only-amd64-unverified",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "com.cloud.21cn",
+        "cn.189.cloud.spark"
+      ],
+      "candidate_assets": [],
+      "web_entry": "https://cloud.189.cn/",
+      "publisher_license_status": "中国电信官方服务协议约束衍生软件须经授权。仅保留合法官网，不采用非授权衍生或共享账号，不涉及存储内容。",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官方个人版公开静态网页下载配置明确：统信UOS桌面专业版、教育版V20及以上ARM架构；未公开通用amd64下载。企业云盘另有Linux客户端OS及CPU选择器，未取得公开固定个人x64包，需区分企业授权。星火同品牌包括Linux封包及Wine。",
+      "publisher_license_url": "https://m.cloud.189.cn/app/dist/sale/service.html"
+    },
+    {
+      "app_id": "foxit",
+      "name": "福昕版式软件 Linux 版",
+      "publisher_page": "https://www.foxitsoftware.cn/pdf-editor-linux",
+      "additional_evidence_urls": [
+        "https://developers.foxitsoftware.cn/foxitsoftware/shouce/Linux12.0.5.pdf"
+      ],
+      "status": "official-distro-specific-deb-access-blocked",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "com.foxit.foxitpdfeditor",
+        "foxitreader"
+      ],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "EULA第3及3.2限制未经许可的复制、重分发以及镜像、兼容等衍生项目；第3.3说明免费阅读器、个人版、组织用户权限区别。仅保留官方获取信息，需审查适用授权，不自动兼容、激活或重分发。",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官网明文给统信UOS x86、银河麒麟V10 SP1 x86固定DEB以及其他国产平台包。两个amd64包HEAD和Range请求均403，不是通用Debian许可或成功交付。未接受许可、安装或激活，也不冒用古老免费Linux阅读器。星火已有同品牌。",
+      "blocked_assets": [
+        {
+          "url": "https://cdn07.foxitsoftware.cn/pub/foxit/phantomPDF/desktop/linux/12.x/12.3/signed_com.foxit.foxitpdfeditor_12.3.2.0318_amd64_uos.deb",
+          "status": "403",
+          "target": "UOS x86",
+          "version": "12.3.2.0318"
+        },
+        {
+          "url": "https://cdn07.foxitsoftware.cn/pub/foxit/phantomPDF/desktop/linux/12.x/12.3/signed_com.foxit.foxitpdfeditor_12.3.3.0409_amd64_kylin.deb",
+          "status": "403",
+          "target": "Kylin V10 SP1 x86",
+          "version": "12.3.3.0409"
+        }
+      ],
+      "publisher_license_url": "https://www.foxitsoftware.cn/portal/products/phantompdfeula.html"
+    },
+    {
+      "app_id": "sogou-pinyin",
+      "name": "搜狗输入法",
+      "publisher_page": "https://pinyin.sogou.com/linux/",
+      "additional_evidence_urls": [
+        "https://pinyin.sogou.com/linux/help.php"
+      ],
+      "status": "official-deb-access-blocked",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "com.sogou.sogoupinyin-deepin",
+        "com.sogou.sogoupinyin-uos",
+        "com.sogou.ime.ng.fcitx5.deepin",
+        "sogou-ime-ng-universal",
+        "sogou-ime-ng-fcitx5-kylin-desktop"
+      ],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官网下载配置明确搜狗拼音4.2.1.145官方x86_64/arm64/mips64el/loongarch64 DEB；amd64 URL直接HEAD和GET均403。不将发行版移植包视为厂商包，不修改默认Fcitx5或关闭底层安全。依赖与真实候选窗待独立测试。",
+      "blocked_assets": [
+        {
+          "url": "https://ime-sec.gtimg.com/pc/dl/gzindex/1680521603/sogoupinyin_4.2.1.145_amd64.deb",
+          "status": "403",
+          "version": "4.2.1.145",
+          "architecture": "amd64"
+        }
+      ]
+    },
+    {
+      "app_id": "xunlei",
+      "name": "迅雷",
+      "publisher_page": "https://www.xunlei.com/download/linux.html",
+      "additional_evidence_urls": [
+        "https://bbs.xunlei.com/circles/17/posts/36264"
+      ],
+      "status": "official-linux-channel-limited-current-artifact-unverified",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "com.xunlei.download",
+        "com.xunlei.spark",
+        "deepin.com.thunderspeed"
+      ],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "迅雷官方论坛历史客服回复指向统信/麒麟商店、官网下载不提供Linux；当前公开官网展示Windows/Mac/NAS等无通用Linux桌面下载。未证实当前通用DEB；星火老版和Wine均不作官方，未获取任何网络内容。"
+    },
+    {
+      "app_id": "codebuddy",
+      "name": "WorkBuddy Code（原CodeBuddy IDE）",
+      "publisher_page": "https://www.codebuddy.cn/docs/ide/release-notes/release-notes",
+      "additional_evidence_urls": [
+        "https://www.codebuddy.cn/ide/",
+        "https://www.codebuddy.cn/docs/ide/Getting-Started/Installation"
+      ],
+      "status": "official-deb-metadata",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "codebuddy-cn"
+      ],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": "5.1.0.46905490",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://download.codebuddy.cn/aiide/linux-x64/WorkBuddyCode-linux-x64-5.1.0.46905490-03118aa3-cn.deb",
+          "observed_final_url_without_query": "https://download.codebuddy.cn/aiide/linux-x64/WorkBuddyCode-linux-x64-5.1.0.46905490-03118aa3-cn.deb",
+          "size_bytes": 253906952,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "HEAD 200 and Range 0-15 206 Debian ar magic; Last-Modified 2026-12-18",
+          "allowed_hosts": [
+            "download.codebuddy.cn"
+          ],
+          "mode": "direct"
+        },
+        {
+          "version_from_filename_or_page": "5.0.1.46567464",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://download.codebuddy.cn/aiide/linux-x64/CodeBuddy-linux-x64-5.0.1.46567464-a07a64fb-cn.deb",
+          "observed_final_url_without_query": "https://download.codebuddy.cn/aiide/linux-x64/CodeBuddy-linux-x64-5.0.1.46567464-a07a64fb-cn.deb",
+          "size_bytes": 253797052,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "HEAD 200 and Range 0-15 206 Debian ar magic; Last-Modified 2026-12-14",
+          "allowed_hosts": [
+            "download.codebuddy.cn"
+          ],
+          "mode": "direct"
+        }
+      ],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "同一IDE官方5.1.0更名WorkBuddy Code，不与独立WorkBuddy桌面应用混为一个品牌版本或重复计数。两真实相邻版本的固定官方链接均返回HEAD 200及Range Debian ar魔数。核查同产品包名/升级迁移，使用合成工程验证普通离线编辑，不启动AI、账号登录、计费或联网工作流。"
+    },
+    {
+      "app_id": "trae",
+      "name": "TRAE 中国版",
+      "publisher_page": "https://www.trae.cn/ide/download",
+      "additional_evidence_urls": [
+        "https://forum.trae.cn/t/topic/2520",
+        "https://docs.trae.cn/ide_get-started-with-trae"
+      ],
+      "status": "official-deb-advertised",
+      "native_formats_advertised": [
+        "deb",
+        "rpm"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "trae-cn"
+      ],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官方2026-03-19发布Linux桌面版，安装帮助明确支持Ubuntu20.04+、Debian10+ x64/ARM64 DEB和Fedora/RHEL RPM。下载页可公开渲染显示Linux，但本机直接页面读取多次TLS错误，未取得固定版本包。已有星火品牌，使用中国版而非绕过区域、不开账号或计费服务。"
+    },
+    {
+      "app_id": "bilibili",
+      "name": "哔哩哔哩",
+      "publisher_page": "https://app.bilibili.com/",
+      "additional_evidence_urls": [
+        "https://www.bilibili.com/blackboard/user-rule-linux.html"
+      ],
+      "status": "official-web-or-compatible-pending",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "io.github.msojocs.bilibili",
+        "avalonia.bilibili"
+      ],
+      "candidate_assets": [],
+      "web_entry": "https://www.bilibili.com/",
+      "publisher_license_status": "官方用户协议第1.3限制非官方公布渠道取得、注册、登录及使用服务。不得用第三方移植绕过地区或访问控制。",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "当前官网未找到原生Linux客户端发行证据，官方用户协议规定官方公布渠道。第三方带区域限制绕过的移植与未验证视频下载器不能作为合规渠道。仅保留官方网页版；未登录、浏览受保护内容或下载音乐/视频。",
+      "publisher_license_url": "https://www.bilibili.com/blackboard/user-rule-linux.html"
     }
   ]
 }
