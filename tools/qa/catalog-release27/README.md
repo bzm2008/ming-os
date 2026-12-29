@@ -1,0 +1,94 @@
+# Ming OS 27 release catalog lifecycle
+
+This lane is independent from the ISO build. It starts a private disposable
+Debian 13 amd64 container per application with two CPUs and 2 GiB (optionally
+4 GiB) of memory on a GitHub-hosted runner. No host paths, X server, sockets,
+credentials or personal files are mounted. The application desktop runs as a
+new unprivileged UID with networking disconnected. The fixture uses the actual
+Ming Store Python provider and `ming-store-control.py`, the same user-owned
+opaque request format, candidate checks, archive download progress, exact
+version readback, refresh and removal as the application. Fixture authorization
+sets the UID after creating the request; only a real installed Ming OS VM can
+establish graphical polkit authentication, real launcher refresh, or OTA
+persistence. A desktop-refresh warning in the Debian fixture is recorded.
+
+## Catalog selection
+
+The exact static reference is C04 commit `840c035ac465630abb3e45ed395cd2292239c8bb`.
+At discovery on 2026-12-29, official Debian main trixie amd64 release metadata
+had 1,843 desktop-application packages in DEP-11. Among 762 other package names
+owning a desktop file in Contents, 138 distinct source packages were selected.
+Neither a static C04 identity nor a current DEP-11 package or its source
+package is reused. DEP-11 already gave the previous system many existing
+applications, so simply curating that same package again does not count. The
+138 entries are lifecycle candidates until independently tested. They include
+Chinese desktop applications such as UKUI Notebook and system monitor, Peony,
+DDE Calendar and Kylin Video, and applications for office tasks, Chinese users'
+local media, development, education, graphics, utilities and recreation.
+
+Discovery used the official [Debian trixie main directory](https://deb.debian.org/debian/dists/trixie/main/).
+The locally read InRelease identified Debian 13.8 and its release date was
+2026-11-21. The metadata below matched its SHA256 list. No local archive
+keyring verifier was present on the macOS discovery host; the actual signed
+verification is done by APT in the isolated Debian lane against the Debian
+archive keyring, and every new package is separately resolved through the
+real provider's trusted main origin and source package checks.
+
+| Discovery object | SHA256 |
+| --- | --- |
+| `InRelease` | `bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870` |
+| `main/Contents-amd64.gz` | `3fb7f46705dee87d0721df64b7bc461a862edb4933c358973d55954e1fb0db48` |
+| `main/dep11/Components-amd64.yml.gz` | `782b0a6b58526790764605aabf84356d1cfa7fda562d1b154ccb8998da73a9a2` |
+| `main/binary-amd64/Packages.xz` | `be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412` |
+
+The names and desktop IDs derive from package metadata/Contents; app purposes
+are curated summaries. Debian main is the selected distribution channel. The
+Ming catalog does not ship these package binaries and does not claim their
+precise license using only repository metadata. Each installed application's
+copyright file is checked and recorded by SHA256.
+
+## CI use
+
+`ming-27-release-catalog.yml` accepts a bounded array of shard indexes (with a
+shard size of 1–12) and a 2g or 4g memory setting. A guarded push changing
+`request.json` triggers the selected shards. The default two shards are a small
+pilot. The independent plan can be inspected without mutating the host:
+
+```sh
+python3 tools/qa/catalog-release27/plan.py --shard 0 --shard-size 6
+```
+
+With six packages per shard the entire inventory spans indexes 0–22. CI shards
+are independent; launch failures, mismatched package identities and missing
+artifacts never pass automatically. To avoid excess runtime, run the pilot
+before dispatching the wider matrix. No download/installation can run from
+this script outside the guarded repository's GitHub-hosted runner.
+
+For each package the backend first installs from the signed trixie main
+archive, verifies the actual retained downloaded package bytes against that
+signed index, validates the catalog desktop entry is owned by the installed
+package and verifies a wrong version request left the actual dpkg database
+unchanged. The application is launched via its actual desktop entry twice in
+a private X11 session, with a stable attributable primary window observed
+and normal window closure. Each launch records resource samples, first-window
+time and a review screenshot. Window startup is separate from feature coverage.
+
+The signed trixie-updates and trixie-security suites are enabled only in the
+fixture after the initial install. The Store's actual refresh updates the
+candidate. A newer candidate must undergo genuine update/readback and a fresh
+second private launch test; equal versions are recorded `no-new-version` and
+no reinstallation is treated as an upgrade. Uninstallation uses the Store's
+real removal path with package/desktop readback and an original synthetic
+user-data hash. The result JSON distinguishes lifecycle success from real
+update success; no-new-version does not produce an actual-update pass. Failed
+or incomplete paths remain explicitly failed. Each shard's summary includes
+per-stage evidence and the actual package identity/versions, archive hashes,
+resource measurements and artifact paths. No downloaded binary is exported.
+
+The current public trixie archive is tested, not a historical copy forced into
+an installation. A later point release may add an app to DEP-11; the lane then
+reports it as no longer incremental relative to the current dynamic inventory,
+and it cannot count toward the new-channel result. A full installed-system VM
+must still validate the Store frontend, desktop integration, release upgrade,
+and low-resource performance. Feature-specific tests, proprietary vendor
+channels, physical hardware and user sign-in are outside this container lane.

@@ -1,0 +1,64 @@
+"""Select bounded shards, comparing each new channel to the exact C04 catalog."""
+import argparse
+from collections import defaultdict, deque
+import json
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[3]
+CATALOG = 'assets/ming-store-catalog'
+BASELINE = '840c035ac465630abb3e45ed395cd2292239c8bb'
+STANDARD = {'debian-apt', 'ming-official', 'vendor-official', 'wine-official'}
+
+
+def channels():
+    previous = []
+    for name in STANDARD:
+        document = subprocess.check_output(['git', '-C', str(ROOT), 'show',
+                                            f'{BASELINE}:{CATALOG}/{name}.json'], text=True)
+        previous.extend(json.loads(document)['applications'])
+    old_names = {item['package_name'] for item in previous}
+    old_ids = {item['app_id'] for item in previous}
+    old_desktops = {entry for item in previous for entry in item.get('desktop_ids', [])}
+    path = ROOT / CATALOG / 'debian-apt.json'
+    selected = [item for item in json.loads(path.read_text())['applications']
+                if item.get('catalog_round') == '27-release' and item.get('origin') == 'debian-main']
+    for key in ('source_package', 'package_name', 'app_id'):
+        if len({item[key] for item in selected}) != len(selected):
+            raise RuntimeError(f'duplicate software identity: {key}')
+    if len(selected) < 100:
+        raise RuntimeError('catalog additions below target')
+    groups = defaultdict(deque)
+    for item in selected:
+        if (item['package_name'] in old_names or item['app_id'] in old_ids
+                or set(item['desktop_ids']) & old_desktops or len(item['desktop_ids']) != 1
+                or item['architectures'] != ['amd64'] or item['version'] != 'candidate'
+                or item['identity'] != {'type': 'apt-repository-signature', 'required': True}):
+            raise RuntimeError(f'invalid new identity: {item["app_id"]}')
+        groups[item['categories'][0]].append(item['package_name'])
+    result = []
+    while any(groups.values()):
+        for group in groups.values():
+            if group:
+                result.append(group.popleft())
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--shard-size', type=int, default=6)
+    parser.add_argument('--shard', type=int, default=0)
+    parser.add_argument('--list', action='store_true')
+    args = parser.parse_args()
+    packages = channels()
+    if not 1 <= args.shard_size <= 12 or not 0 <= args.shard < (len(packages) + args.shard_size - 1) // args.shard_size:
+        parser.error('shard outside the bounded catalog plan')
+    if args.list:
+        print('\n'.join(packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]))
+    else:
+        print(json.dumps({'total_candidates': len(packages), 'baseline': BASELINE, 'shard': args.shard,
+                          'shard_size': args.shard_size, 'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
+
+
+if __name__ == '__main__':
+    main()
