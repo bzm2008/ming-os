@@ -33,7 +33,7 @@ def candidate(pin, build, sha):
 
 
 def unit(build):
-    require(re.fullmatch(r"2700-rc3-[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z", build), "wrong build")
+    require(re.fullmatch(r"2700-release-[0-9a-f]{12}-[0-9]{8}T[0-9]{6}Z", build), "wrong build")
     # The installed PAM stack is only mounted read-only. No real users, passwords,
     # home files, system bus or greeter X sockets are inherited by this service.
     return f"""[Unit]
@@ -201,7 +201,7 @@ def main(folder):
     report = candidate(PIN.read_bytes().decode("ascii"), json.loads((media/"build.json").read_bytes()),
                        os.environ["CANDIDATE_SHA"])
     iso = run.verified_iso(media)
-    require(iso.name == "ming-os-27.0.0-rc.3-amd64.iso", "wrong image")
+    require(iso.name == "ming-os-27.0.0-amd64.iso", "wrong image")
     with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as temp:
         work = Path(temp)
         out = work/"private"

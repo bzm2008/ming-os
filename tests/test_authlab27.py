@@ -10,9 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SHA = "a"*40
 DIGEST = "e"*64
 PIN = "52128275466 "+SHA+" "+DIGEST+" 1859125248"
-BUILD = dict(source_commit=SHA, iso_sha256=DIGEST, iso_size=1859125248, version="27.0.0-rc.3",
-             architecture="amd64", profile="beta-candidate", release_eligible=True,
-             build_id="2700-rc3-aaaaaaaaaaaa-20261227T151659Z")
+BUILD = dict(source_commit=SHA, iso_sha256=DIGEST, iso_size=1859125248, version="27.0.0",
+             architecture="amd64", profile="release-candidate", release_eligible=True,
+             build_id="2700-release-aaaaaaaaaaaa-20261227T151659Z")
 
 
 class Authlab(unittest.TestCase):
@@ -101,5 +101,5 @@ class Authlab(unittest.TestCase):
         workflow = (ROOT/".github/workflows/ming-27-authlab.yml").read_text()
         self.assertIn("paths: ['tools/vm27/authlab-candidate', 'tools/vm27/authlab-checkpoint']", workflow)
         self.assertIn("unshare --net", workflow)
-        self.assertEqual(workflow.split("actions/upload-artifact@v4")[1].count("path:"), 1)
+        self.assertEqual(workflow.split("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02")[1].count("path:"), 1)
         self.assertIn("path: ${{ runner.temp }}/authlab-report.json", workflow)

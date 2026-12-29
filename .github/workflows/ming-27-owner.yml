@@ -1,18 +1,18 @@
 name: Ming 27 local owner and developer authorization
 on:
   push:
-    branches: [codex/ming-os-27-rc3]
+    branches: [codex/ming-os-27-release]
     paths: ['tools/vm27/owner-candidate', 'tools/vm27/owner-checkpoint']
 permissions:
   actions: read
   contents: read
 jobs:
   owner:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Verify the pinned RC image and source identity
@@ -28,14 +28,14 @@ jobs:
           [[ $(cat "$pin") =~ ^[1-9][0-9]{5,15}\ [0-9a-f]{40}\ [0-9a-f]{64}$ ]]
           read -r run sha digest <<< "$(cat "$pin")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '
-            .head_sha==$sha and .head_branch=="codex/ming-os-27-rc3" and .head_repository.full_name==$repo
+            .head_sha==$sha and .head_branch=="codex/ming-os-27-release" and .head_repository.full_name==$repo
             and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
             any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
           jq -e --arg hash "$digest" --arg sha "$sha" '
-            .iso_sha256==$hash and .source_commit==$sha and .profile=="beta-candidate"
-            and .architecture=="amd64" and .version=="27.0.0-rc.3" and .release_eligible==true' \
+            .iso_sha256==$hash and .source_commit==$sha and .profile=="release-candidate"
+            and .architecture=="amd64" and .version=="27.0.0" and .release_eligible==true' \
             "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Prepare the isolated guest runner
@@ -55,7 +55,7 @@ jobs:
             /usr/bin/python3 -B tools/vm27/owner_probe.py "$RUNNER_TEMP"
           jq -e '.passed == true and .stage=="verified" and (.events | length)==20
                  and (.firewall=="verified" or .firewall=="limited")' "$RUNNER_TEMP/owner-report.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: ming27-owner

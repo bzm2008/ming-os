@@ -82,10 +82,10 @@ def identity(build):
             and sorted(os.listdir("/sys/class/net")) == ["lo"]
             and Path("/etc/ming-ota-slot").read_text().strip() == "A")
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    require(receipt["version"] == "27.0.0-rc.3" and receipt["profile"] == "beta-candidate"
+    require(receipt["version"] == "27.0.0" and receipt["profile"] == "release-candidate"
             and receipt["architecture"] == "amd64" and receipt["release_eligible"] is True
             and receipt["build_id"] == build and re.fullmatch("[0-9a-f]{40}", receipt["source_commit"])
-            and re.fullmatch(r"2700-rc3-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build))
+            and re.fullmatch(r"2700-release-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build))
 
 
 def relay():

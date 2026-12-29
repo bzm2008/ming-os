@@ -1,18 +1,18 @@
 name: Ming 27 private login and lock regression
 on:
   push:
-    branches: [codex/ming-os-27-rc3]
+    branches: [codex/ming-os-27-release]
     paths: ['tools/vm27/authlab-candidate', 'tools/vm27/authlab-checkpoint']
 permissions:
   contents: read
   actions: read
 jobs:
   authlab:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Bind all four candidate fields to the successful diagnostic image job
@@ -28,16 +28,16 @@ jobs:
           read -r run sha digest size <<< "$(cat "$pin")"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
             .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
-            .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml"'
+            .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
             any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
-          for file in build.json audit.json ming-os-27.0.0-rc.3-amd64.iso; do
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json ming-os-27.0.0-amd64.iso; do
             test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
           done
           jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$size" '
             .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
-            .architecture=="amd64" and .version=="27.0.0-rc.3" and .profile=="beta-candidate" and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
             .release_eligible==true' "$RUNNER_TEMP/media/build.json"
           jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
@@ -78,7 +78,7 @@ jobs:
             and .oobe_receipt_preserved==true and .network=="none" and .disk_gib==48
             and .events==["private","standard","skip","shade","set","unlock","expired","locked","complete"]' \
             "$RUNNER_TEMP/authlab-report.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: ming27-authlab

@@ -12,9 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMIT = "a"*40
 DIGEST = "b"*64
 PIN = f"123456789 {COMMIT} {DIGEST}"
-BUILD = dict(version="27.0.0-rc.3", build_id="2700-rc3-aaaaaaaaaaaa-20261227T091234Z",
+BUILD = dict(version="27.0.0", build_id="2700-release-aaaaaaaaaaaa-20261227T091234Z",
              source_commit=COMMIT, iso_sha256=DIGEST, iso_size=24, architecture="amd64",
-             profile="beta-candidate", release_eligible=True)
+             profile="release-candidate", release_eligible=True)
 
 
 @pytest.fixture()
@@ -27,7 +27,7 @@ def probe(monkeypatch):
 
 @pytest.mark.parametrize("field,bad", [
     ("version", "27.0.0-beta.3"), ("profile", "release"), ("architecture", "arm64"),
-    ("build_id", "2700-rc3-000000000000-20261227T091234Z"), ("iso_size", True),
+    ("build_id", "2700-release-000000000000-20261227T091234Z"), ("iso_size", True), ("version", "27.0.0-rc.3"), ("profile", "beta-candidate"),
     ("release_eligible", 0), ("source_commit", "b"*40), ("iso_sha256", "f"*64),
 ])
 def test_rejects_mismatched_build(probe, field, bad):
