@@ -1,7 +1,10 @@
-"""Three cold boots of the installed, disposable vm27 storage guest only."""
+"""Four cold boots of the installed, disposable vm27 storage guest only."""
 import hashlib
 import importlib.util
+import io
 import json
+import subprocess
+import time
 import os
 import re
 from pathlib import Path
@@ -15,12 +18,16 @@ DATA = HOME / ".ming-qa-storage"
 EXTRA = Path("/mnt/extra/Library")
 PORTABLE = Path("/mnt/portable/Library")
 RETURNED = Path("/mnt/rejoined/Library")
+CUT = Path("/mnt/cut/Library")
 LIB = Path("/usr/local/lib/ming-os")
 ORIGINAL = "MingQA-资料.txt"
 COPY = "MingQA-资料 (副本).txt"
 RETRY = DATA / "MingQA-重试.txt"
 PAYLOAD = bytes(range(256)) * 8192 + b"ming-qa-storage"
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
+PERSONAL = HOME / "MingQA-保留文稿.zip"
+CRASH = HOME / "MingQA-中断后再试.zip"
+RECEIVED = "MingQA-接收.zip"
 EXISTING = b"previous content"
 
 
@@ -50,10 +57,10 @@ def identify():
     check(fixture.resolve(strict=True) == fixture and fixture.is_file()
           and fixture.stat().st_uid == 0 and not fixture.stat().st_mode & 0o022)
     fixed = json.loads(fixture.read_bytes())
-    check(build["build_id"] == fixed["build"] and build["profile"] == "beta-candidate" and build["release_eligible"] is True
-          and build["version"] == "27.0.0-rc.3" and build["architecture"] == "amd64"
+    check(build["build_id"] == fixed["build"] and build["profile"] == "release-candidate" and build["release_eligible"] is True
+          and build["version"] == "27.0.0" and build["architecture"] == "amd64"
           and re.fullmatch("[0-9a-f]{40}",build["source_commit"])
-          and re.fullmatch("2700-rc3-"+build["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",build["build_id"]))
+          and re.fullmatch("2700-release-"+build["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",build["build_id"]))
     for folder in (HOME / ".config/ming-os", DATA):
         check(folder.resolve() == folder)
     os.umask(0o077)
@@ -72,9 +79,9 @@ def installed():
 
 def check_mounts(storage, phase):
     table = storage.mounts()
-    expected = {"joined": (EXTRA, PORTABLE), "absent": (), "returned": (RETURNED,)}[phase]
+    expected = {"joined": (EXTRA, PORTABLE), "cut": (CUT,), "absent": (), "returned": (RETURNED,)}[phase]
     devices = {HOME.stat().st_dev, Path("/").stat().st_dev}
-    for folder in (EXTRA, PORTABLE, RETURNED):
+    for folder in (EXTRA, PORTABLE, RETURNED, CUT):
         if folder not in expected:
             check(folder.parent not in table and not folder.exists())
             continue
@@ -164,7 +171,107 @@ def interrupt_copy(storage):
     check(not list(plan.root.path.glob(".ming-copy-*")))
 
 
+def cli(mode):
+    data = json.loads(subprocess.check_output(["/usr/local/bin/ming-storage-plan", mode], timeout=18))
+    check(data["schema"] == 1)
+    return data
+
+
+def topology(phase):
+    report = cli("inventory")
+    check(not any(key in json.dumps(report) for key in ("uuid", "serial", "label")))
+    volumes = report["volumes"]
+    if phase == "absent":
+        check(not any(v["filesystem"] in ("ntfs", "exfat", "vfat") for v in volumes if v["can_mount"]))
+        return {}
+    disks = {d["path"]: d for d in report["disks"]}
+    ntfs, = [v for v in volumes if v["filesystem"] == "ntfs"]
+    legacy, = [v for v in volumes if v["filesystem"] == "exfat"]
+    check(disks[ntfs["disk"]]["partition_table"] == "gpt" and disks[ntfs["disk"]]["transport"] == "usb")
+    check(disks[legacy["disk"]]["partition_table"] == "mbr" and disks[legacy["disk"]]["transport"] == "nvme")
+    check(legacy["can_mount"] and ntfs["can_mount"])
+    check(any(v["state"] == "unknown" and v["size"] == 48*1024**2 for v in volumes))
+    protected = [v for v in volumes if v["disk"] == ntfs["disk"] and not v["can_mount"]]
+    check({v["state"] for v in protected} == {"system", "recovery", "pool"})
+    check(any(v["filesystem"] == "vfat" and v["can_mount"] for v in volumes))
+    if phase == "returned":
+        check(any(d["transport"] in ("sata", "ata") for d in disks.values()))
+    return dict(gpt_usb=True, mbr_nvme=True, sata=phase == "returned", blank_seen=True,
+                efi_recovery_pool_excluded=True, ntfs_fat_exfat=True)
+
+
+def managed(routes, root):
+    choices = routes.targets(HOME)
+    check(len(choices) == 1 and choices[0].root.path == root)
+    return choices[0]
+
+
+def automatic(routes):
+    from ming_share import Session
+    from lib.encoder import OutputFile, video_stats
+    target = managed(routes, EXTRA)
+    check(not cli("status")["enabled"])
+    routes.configure(HOME, "prefer", target)
+    check(cli("status")["paths"]["downloads"] == str(EXTRA / routes.FOLDERS["downloads"]))
+    write_new(PERSONAL, PAYLOAD)
+    write_new(CRASH, PAYLOAD)
+    check(routes.route(HOME, "videos", target.root.available) is None)
+    events = []
+    os.sync()
+    before = os.statvfs(EXTRA)
+    copied = routes.migrate(HOME, PERSONAL, "downloads", target, lambda d, t: events.append((d, t)))
+    check(copied == EXTRA / routes.FOLDERS["downloads"] / PERSONAL.name)
+    check(events[-1][0] == events[-1][1] == len(PAYLOAD)*2 and verified(copied) == verified(PERSONAL))
+    check(copied.stat().st_dev != PERSONAL.stat().st_dev and copied.stat().st_dev == EXTRA.stat().st_dev)
+    session = Session()
+    session.approve(session.pair("127.0.0.1", session.invite)["code"])
+    key = session.offer(RECEIVED, len(PAYLOAD))
+    with routes.lease(HOME, "downloads", len(PAYLOAD), target) as folder:
+        session.accept(key, folder.path/RECEIVED, directory=folder.directory)
+    session.upload(key, len(PAYLOAD), io.BytesIO(PAYLOAD).read)
+    verified(copied.parent / RECEIVED)
+    session.close()
+    with OutputFile(DATA/"clip.mp4", overwrite=False, purpose="videos") as output:
+        check(output.managed and output.managed.path.parent == EXTRA)
+        subprocess.run(["/usr/bin/ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi",
+                        "-i", "testsrc2=size=64x64:rate=4", "-frames:v", "4", "-c:v", "mpeg4",
+                        str(output.path)], check=True, pass_fds=output.fds, timeout=15)
+        check(video_stats(output.path, pass_fds=output.fds)["nb_frames"] == "4")
+        clip = output.publish()
+    check(clip == EXTRA / routes.FOLDERS["videos"] / "clip.mp4" and not (DATA/"clip.mp4").exists())
+    with routes.lease(HOME, "cache", len(PAYLOAD), target) as cache:
+        write_new(cache.pinned/"cache.bin", PAYLOAD)
+        verified(cache.path/"cache.bin")
+    os.sync()
+    after = os.statvfs(EXTRA)
+    growth = (before.f_bavail-after.f_bavail)*after.f_frsize
+    check(growth >= len(PAYLOAD)*2)
+    return dict(extra_delta_bytes=growth, home_device=PERSONAL.stat().st_dev,
+                target_device=copied.stat().st_dev, managed_path_verified=True, reserve_rejected=True,
+                recorder_frames=4, received_sha256=verified(copied.parent/RECEIVED),
+                cache_sha256=verified(EXTRA/routes.FOLDERS["cache"]/"cache.bin"))
+
+
+def cut(storage, backup):
+    # The host removes guest power only after the source, pending journal
+    # and the first data chunk exist. There is no system shutdown request.
+    import ming_storage_routes as routes
+    target = managed(routes, CUT)
+    verified(CRASH)
+
+    def interrupt(done, total):
+        if done == 1024**2 and done < total//2:
+            check(routes.policy(HOME)["transfer"]["pending"])
+            print("MIDWRITE", flush=True)
+            time.sleep(40)
+            raise RuntimeError()
+
+    routes.migrate(HOME, CRASH, "downloads", target, interrupt)
+    raise RuntimeError()
+
+
 def joined(storage, backup):
+    import ming_storage_routes as routes
     inventory(storage)
     check(not os.path.lexists(HOME / ".config/ming-os/personal-storage.json"))
     DATA.mkdir()
@@ -195,23 +302,48 @@ def joined(storage, backup):
     check(not (migrated / "Documents/excluded.exe").exists())
     archive = backup.preview("backup", migrated, DATA)
     check(len(archive.entries) == 1 and not archive.skipped and backup.execute(archive).is_file())
+    measured = automatic(routes)
     interrupt_copy(storage)
-    return current, dict(usb_rejected=True, duplicate_rejected=True, cross_device=True,
+    return current, dict(**measured, usb_rejected=True, duplicate_rejected=True, cross_device=True,
                          kept_both=True, pending_after_exit=True, copy_sha256=record.digest,
                          source_sha256=verified(source), migrated_files=len(migration.entries),
                          backup_files=len(archive.entries))
 
 
 def absent(storage, backup):
+    result = cli("status")
+    check(result["pinned"] and result["pending"] and result["offline"] == 1)
+    check(not any(result["paths"].values()))
+    verified(CRASH)
+    verified(PERSONAL)
     current = inventory(storage, offline=1)
     pending = pending_record(storage)
     error = rejected(ValueError, storage.preview_copy, RETRY.as_uri())
     check("离线" in str(error) and not (HOME / RETRY.name).exists())
     check(pending_record(storage) == pending)
-    return current, dict(offline_rejected=True, pending_preserved=True, source_sha256=verified(RETRY))
+    return current, dict(offline_policy_preserved=True, crash_journal_present=True, offline_rejected=True, pending_preserved=True, source_sha256=verified(RETRY))
 
 
 def returned(storage, backup):
+    import ming_storage_routes as routes
+    target = managed(routes, RETURNED)
+    here = RETURNED / routes.FOLDERS["downloads"]
+    check(cli("status")["paths"]["downloads"] == str(here))
+    check(not (here / CRASH.name).exists() and not list(here.glob(".ming-copy-*")))
+    check(routes.policy(HOME)["transfer"]["pending"])
+    verified(here / PERSONAL.name)
+    verified(here / RECEIVED)
+    verified(RETURNED / routes.FOLDERS["cache"] / "cache.bin")
+    check((RETURNED / routes.FOLDERS["videos"] / "clip.mp4").stat().st_size > 0)
+    routes.configure(HOME, "clear")
+    actual = routes.migrate(HOME, CRASH, "downloads", target, lambda *_: None)
+    check(actual == here / CRASH.name and verified(CRASH) == verified(actual))
+    routes.configure(HOME, "disable")
+    check(not cli("status")["enabled"] and routes.route(HOME, "downloads") is None)
+    routes.configure(HOME, "enable")
+    check(routes.route(HOME, "downloads").key == target.key)
+    routes.configure(HOME, "revoke", target.uuid)
+    check(not cli("status")["enabled"] and verified(actual) == verified(CRASH))
     current = inventory(storage, RETURNED)
     (uuid, name), = current.personal
     pending = pending_record(storage)
@@ -240,23 +372,25 @@ def returned(storage, backup):
     check((RETURNED / ORIGINAL).read_bytes() == (old / ORIGINAL).read_bytes() == EXISTING)
     verified(RETURNED / "来自 Windows/Documents" / ORIGINAL)
     verified(recovered.target)
-    return current, dict(uuid_rejoined=True, recovery_verified=True, leave_preserved=True,
+    return current, dict(crash_recovered=True, pin_returned=True, revoked_preserved=True, uuid_rejoined=True, recovery_verified=True, leave_preserved=True,
                          source_sha256=verified(RETRY), copy_sha256=verified(copy),
                          restored_sha256=verified(restored / "Documents" / ORIGINAL),
                          restored_files=len(restore.entries))
 
 
 def main():
-    phases = {"joined": joined, "absent": absent, "returned": returned}
+    phases = {"joined": joined, "cut": cut, "absent": absent, "returned": returned}
     phase = sys.argv[1] if len(sys.argv) == 2 and sys.argv[1] in phases else "invalid"
     try:
         check(phase in phases)
         identify()
+        sys.path[:0] = [str(LIB), str(LIB/"ming-recorder"), str(LIB/"ming-share")]
         storage, backup = installed()
+        devices = topology(phase)
         check_mounts(storage, phase)
         current, fields = phases[phase](storage, backup)
         result = dict(phase=phase, passed=True, eligible=len(current.eligible),
-                      offline=current.offline, capacity_unique=True, **fields)
+                      offline=current.offline, capacity_unique=True, **devices, **fields)
     except Exception as exc:
         # Report the failing guest check without disclosing exception values,
         # host paths, device identifiers or user data to the serial collector.
