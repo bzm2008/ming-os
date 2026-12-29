@@ -72,6 +72,16 @@ def main():
         raise RuntimeError('authenticated DEP-11 inventory too small; cannot establish the baseline')
     sources = {cache[name].candidate.source_name for name in packages
                if name in cache and cache[name].candidate}
+    cache.close()
+    benchmark['pss_after_direct_cache_close_bytes'] = process.memory_full_info().pss
+    started = time.monotonic()
+    batched = provider.trusted_debian_main_versions(additions)
+    benchmark['product_batch_open_lookup_close_seconds'] = round(time.monotonic() - started, 4)
+    benchmark['product_batch_trusted_candidates'] = len(batched)
+    benchmark['pss_after_product_batch_close_bytes'] = process.memory_full_info().pss
+    print(json.dumps({'apt_candidate_benchmark_complete': benchmark}), flush=True)
+    if len(batched) != trusted:
+        raise RuntimeError('batched Store candidate verification differs from direct APT trust results')
     Path('/opt/catalog/dynamic.json').write_text(json.dumps({
         'packages': sorted(packages), 'source_packages': sorted(sources), 'indices': indices,
         'count': len(packages), 'apt_candidate_benchmark': benchmark, 'scope': 'Debian 13 main signed APT DEP-11 current archive baseline',

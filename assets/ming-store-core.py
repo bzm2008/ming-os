@@ -2369,6 +2369,31 @@ class DebianAptProvider(CatalogProvider):
         except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
             return False
 
+    def trusted_debian_main_versions(self, items):
+        """Reuse one read-only APT cache for a catalog or updates-list refresh.
+
+        The privileged transaction always opens a fresh cache independently
+        and compares its candidate to current APT policy before installing.
+        """
+        entries = [item for item in items if item.get("origin") == "debian-main"]
+        if not entries:
+            return {}
+        cache = self._debian_main_cache()
+        if cache is None:
+            return {}
+        try:
+            versions = {}
+            for item in entries:
+                try:
+                    candidate = cache[item["package_name"]].candidate
+                except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
+                    continue
+                if candidate and self._debian_main_candidate(item, candidate.version, cache):
+                    versions[item["app_id"]] = candidate.version
+            return versions
+        finally:
+            cache.close()
+
     def availability(self, items):
         """One policy query per batch. Never use AppStream as install evidence."""
         packages = [item["package_name"] for item in items]
@@ -2377,8 +2402,7 @@ class DebianAptProvider(CatalogProvider):
             rc, output, _ = self.runner(["apt-cache", "policy", *packages[start:start + 600]], timeout=15)
             if not rc:
                 policies.update(self._policies(output))
-        cache = self._debian_main_cache() if any(
-            item.get("origin") == "debian-main" for item in items) else None
+        trusted_versions = self.trusted_debian_main_versions(items)
         for item in items:
             policy = policies.get(item["package_name"])
             if not self._accept_candidate(item, policy):
@@ -2386,8 +2410,8 @@ class DebianAptProvider(CatalogProvider):
                 item["disabled_reason"] = ("镜像内置仓库缺少对应版本，请检查软件源。"
                                            if item.get("origin") == "ming-local" else
                                            "APT 索引中没有可获取的版本，请检查镜像并刷新索引。")
-            elif item.get("origin") == "debian-main" and not self._debian_main_candidate(
-                    item, policy["version"], cache):
+            elif (item.get("origin") == "debian-main"
+                  and trusted_versions.get(item["app_id"]) != policy["version"]):
                 item["enabled"] = False
                 item["disabled_reason"] = "当前候选未通过 Debian main 仓库、签名索引或软件包身份检查。"
             else:
@@ -2405,8 +2429,8 @@ class DebianAptProvider(CatalogProvider):
         if rc != 0 or not match or match.group(1) in ("(none)", "none"):
             raise ProviderUnavailable("APT 仓库中没有可安装版本。")
         version = match.group(1)
-        if item.get("origin") == "debian-main" and not self._debian_main_candidate(
-                item, version, self._debian_main_cache()):
+        if (item.get("origin") == "debian-main"
+                and self.trusted_debian_main_versions([item]).get(app_id) != version):
             raise ProviderUnavailable("当前候选未通过 Debian main 仓库、签名索引或软件包身份检查。")
         if item.get("origin") == "ming-local" or "Version table:" in output:
             policy = self._policies(output).get(package)

@@ -254,6 +254,19 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
         self.assertFalse(valid(item, "1.0", cache))
         self.assertFalse(valid(item, "1.0", None))
 
+    def test_curated_version_batch_opens_and_releases_one_cache(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        entries = [provider.get("cherrytree"), provider.get("darktable")]
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian",
+                                       label="Debian", codename="trixie", component="main")
+        cache = mock.MagicMock()
+        cache.__getitem__.side_effect = lambda package: types.SimpleNamespace(candidate=types.SimpleNamespace(
+            version="1.0", source_name=package, record={"SHA256": "a" * 64}, origins=[origin]))
+        provider._debian_main_cache = mock.Mock(return_value=cache)
+        self.assertEqual({"cherrytree": "1.0", "darktable": "1.0"}, provider.trusted_debian_main_versions(entries))
+        provider._debian_main_cache.assert_called_once_with()
+        cache.close.assert_called_once_with()
+
     def test_installed_state_reads_dpkg_status_and_version(self):
         def runner(command, timeout=15):
             return 0, "ii \t3.0.21\tamd64\n", ""
@@ -1084,6 +1097,18 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual(["vlc"], [item["app_id"] for item in updates])
         self.assertEqual("1.0", updates[0]["installed_version"])
         self.assertEqual("2.0", updates[0]["available_version"])
+
+    def test_updates_list_batches_managed_debian_candidates(self):
+        provider = mock.Mock()
+        provider.trusted_debian_main_versions.return_value = {"cherrytree": "2.0", "darktable": "1.0"}
+        catalog = types.SimpleNamespace(registry=types.SimpleNamespace(get=lambda _source: provider))
+        controller = self.ui.StoreController(catalog=catalog, version_comparator=lambda a, b: a != b)
+        items = [dict(app_id=name, source_id="debian-apt", origin="debian-main", enabled=True,
+                      installed_version="1.0") for name in ("cherrytree", "darktable")]
+        controller.installed_apps = mock.Mock(return_value=items)
+        self.assertEqual(["cherrytree"], [item["app_id"] for item in controller.available_updates()])
+        provider.trusted_debian_main_versions.assert_called_once_with(items)
+        provider.resolve.assert_not_called()
 
     def test_failure_retry_uses_refresh_for_refresh_warning(self):
         controller = self.ui.StoreController(catalog=object())
