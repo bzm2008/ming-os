@@ -221,7 +221,7 @@ def verify_inventory(before, report, *, remove_package=None):
 
 
 def history_preflight(target):
-    """Read the real solver plan before the old package's authorized install."""
+    """Read the real solver plan before the exact package's authorized install."""
     result = command(['apt-get', '-s', '--no-remove', '--no-install-recommends',
                       '-o', 'APT::Get::AllowDowngrades=false', 'install', target],
                      timeout=60, check=False)
@@ -435,6 +435,8 @@ def install(item, report):
                 and history['historical_candidate'] == metadata, 'historical candidate changed after review')
         report['historic_install'] = True
     initial_inventory = dpkg_inventory()
+    report['dpkg_inventory_before_install_sha256'] = inventory_digest(initial_inventory)
+    report['solver_preflight'] = history_preflight(package + '=' + metadata['version'])
     status_digest = sha256(Path('/var/lib/dpkg/status'))
     report['wrong_version_rejection'] = transaction(package, 'install', '0~ming-qa-invalid')
     report['preflight_preserved_dpkg'] = sha256(Path('/var/lib/dpkg/status')) == status_digest
@@ -614,6 +616,10 @@ def main():
             try:
                 audit = command(['dpkg', '--audit'], timeout=30, check=False)
                 report['dpkg_audit_clean'] = audit.returncode == 0 and not audit.stdout.strip() and not audit.stderr.strip()
+                if not report['passed'] and report.get('dpkg_inventory_before_install_sha256'):
+                    digest = inventory_digest(dpkg_inventory())
+                    report['dpkg_inventory_after_failed_install_sha256'] = digest
+                    report['failed_install_preserved_dpkg_inventory'] = digest == report['dpkg_inventory_before_install_sha256']
                 if report['passed'] and not report['dpkg_audit_clean']:
                     report['passed'] = False
                     report['failure'] = 'package manager audit reported unfinished or inconsistent state'
