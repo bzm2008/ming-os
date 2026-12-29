@@ -1,0 +1,68 @@
+{
+  "qwenwork": {
+    "run": 52536611558,
+    "source_commit": "88d3f5b156f5537fd1f83065657db424fa874df3",
+    "report_sha256": "7340b723f53ed9792b2a58bc199fb61bbdbf8fece7c73dad4e544f645db5311b",
+    "selector": null,
+    "public_object": "https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",
+    "host": "assets.qwenwork.cn",
+    "bytes": 373091976,
+    "sha256": "e23750c4b55018d7693baf40f979cb58a7fc27817f25ca4aa8cb6cf3e9ea2226",
+    "fields": {
+      "Package": "qwen-work-cn",
+      "Version": "2.9.0-26122501",
+      "Architecture": "amd64",
+      "Depends": "libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0",
+      "Pre-Depends": "",
+      "Conflicts": "",
+      "Breaks": "",
+      "Replaces": "",
+      "Installed-Size": "1401876"
+    },
+    "desktop": "qwen-work-cn.desktop",
+    "command": "/opt/apps/QwenWorkCN/qwen-work-cn --ozone-platform=x11 %U",
+    "desktop_sha256": "e5f36d5bbf1e0a2047cee42ae78a40189ab168c8e7cd8eb4068d58cd84e77b3d",
+    "desktop_write_flag": false,
+    "program": "/opt/apps/QwenWorkCN/qwen-work-cn",
+    "program_bytes": 201456856,
+    "program_mode": "0o755",
+    "maintainers": {
+      "postinst": "bd65e8df1361652e2f54258bc3be5f76fa0b2a8a6b4ac749cea7cebab6ef902c",
+      "postrm": "20f7fce98ebe13b4c48a3d5baccb397be1019120bfa821b1ec7dc4727722a9d8",
+      "preinst": "c6900b70609e61b9620878d89aaed940dbcdd446400ea7744575b9d8187ccac1",
+      "prerm": "6199aeebc798dfd07e18a7ebe3dcf49272b2e8299fc34a3643a6e0e4ab43cdfc"
+    }
+  },
+  "qqmusic": {
+    "run": 52556787128,
+    "source_commit": "5e1381cab8ce8b8fb2c297d208b9b88669c4deca",
+    "report_sha256": "03510efa558d664ae366c6499fdef74e80f54db87ef31ccd3e8c5775cb477e60",
+    "selector": "https://y.qq.com/download/download.js",
+    "public_object": "https://dldir.y.qq.com/ecosfile_plink/music_clntupate/linux/other/qqmusic_1.1.8_amd64.deb",
+    "host": "dldir.y.qq.com",
+    "bytes": 75662164,
+    "sha256": "42d18d6a8c3c17414e5b6dbc0c3ac893bb2540c1c5c09ce90d241843cc593788",
+    "fields": {
+      "Package": "qqmusic",
+      "Version": "1.1.8",
+      "Architecture": "amd64",
+      "Depends": "libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libappindicator3-1, libsecret-1-0",
+      "Pre-Depends": "",
+      "Conflicts": "",
+      "Breaks": "",
+      "Replaces": "",
+      "Installed-Size": "226890"
+    },
+    "desktop": "qqmusic.desktop",
+    "command": "/opt/qqmusic/qqmusic %U",
+    "desktop_sha256": "4186df3b015b05b1638fa7d57c286b07d50031f51ed45e11ba180cc811508666",
+    "desktop_write_flag": true,
+    "program": "/opt/qqmusic/qqmusic",
+    "program_bytes": 116376232,
+    "program_mode": "0o755",
+    "maintainers": {
+      "postrm": "ac1a42e0418520499c1fecb662189bbecd21b69c66bd33a6532b12b0ddaa4694",
+      "postinst": "ed4dc3ad19c4e90db780c0d8f7ebef1aa28a86655497b69d3e21aa78956dd8b1"
+    }
+  }
+}

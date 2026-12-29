@@ -1,0 +1,92 @@
+name: Ming 27 secondary static Linux DEB review
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/brands27/second-request']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scope:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    timeout-minutes: 3
+    runs-on: ubuntu-24.04
+    outputs:
+      brands: ${{ steps.select.outputs.brands }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: select
+        run: |
+          set -euo pipefail
+          python3 -IB -m unittest discover -s tests -p test_second_review27.py
+          python3 -IB tools/qa/brands27/second_review.py select >> "$GITHUB_OUTPUT"
+  inspect:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        brand: ${{ fromJSON(needs.scope.outputs.brands) }}
+    env:
+      BRAND: ${{ matrix.brand }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the exact original brand job and metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test ! -e "$RUNNER_TEMP/second-review.json"
+          echo '{"stage":"prior","static_only":true,"vm_admitted":false,"manual_review_required":true}' > "$RUNNER_TEMP/second-review.json"
+          pins=tools/qa/brands27/second-pins.json
+          run=$(jq -er --arg app "$BRAND" '.[$app].run' "$pins")
+          commit=$(jq -er --arg app "$BRAND" '.[$app].source_commit' "$pins")
+          [[ "$run" =~ ^(52536611558|52556787128)$ && "$commit" =~ ^[0-9a-f]{40}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$commit" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .event=="push" and
+            .path==".github/workflows/ming-27-brand-audit.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e --arg job "public ($BRAND)" '
+            any(.jobs[]; .name==$job and .conclusion=="success")'
+          gh run download "$run" -n "ming27-brand-$BRAND" --dir "$RUNNER_TEMP/prior"
+      - name: Fetch only the official pinned Linux installer without passing credentials
+        run: |
+          set -euo pipefail
+          echo '{"stage":"publisher","static_only":true,"vm_admitted":false,"manual_review_required":true}' > "$RUNNER_TEMP/second-review.json"
+          mkdir -m700 "$RUNNER_TEMP/packet"
+          timeout --kill-after=5s 450s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/qa/brands27/second_review.py retrieve "$BRAND" "$RUNNER_TEMP/packet"
+      - name: Inspect only metadata and archive bytes in an unprivileged offline container
+        run: |
+          set -euo pipefail
+          echo '{"stage":"archive","static_only":true,"vm_admitted":false,"manual_review_required":true}' > "$RUNNER_TEMP/second-review.json"
+          timeout 220s docker build -t ming-archive-review - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3
+          DOCKER
+          timeout --kill-after=5s 390s docker run --rm --init --network none --read-only \
+            --security-opt=no-new-privileges --cap-drop=ALL --user "$(id -u):$(id -g)" \
+            --memory=1536m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -v "$PWD/tools/qa/brands27:/qa:ro" -v "$RUNNER_TEMP/packet:/packet:ro" \
+            ming-archive-review python3 -IB /qa/second_review.py inspect "$BRAND" > "$RUNNER_TEMP/static-output"
+          test "$(wc -c < "$RUNNER_TEMP/static-output")" -lt 131072
+          jq -e --arg app "$BRAND" '.app==$app and .stage=="inspected" and .project_pin_checked==true and
+             .static_only==true and .manual_review_required==true and .vm_admitted==false and
+             .installed==false and .executed==false and .release_approved==false' "$RUNNER_TEMP/static-output"
+          mv "$RUNNER_TEMP/static-output" "$RUNNER_TEMP/second-review.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-second-review-${{ matrix.brand }}
+          path: ${{ runner.temp }}/second-review.json
+          if-no-files-found: warn
+          retention-days: 14
