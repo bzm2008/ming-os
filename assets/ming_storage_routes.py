@@ -29,10 +29,22 @@ def _storage():
 storage = _storage()
 MIB = storage.MIB
 POLICY = "storage-policy-v1.json"
-FOLDERS = {"downloads": "Ming 下载", "videos": "Ming 录屏", "pictures": "Ming 截图",
+UNAVAILABLE = "授权盘离线、身份改变或空间不足。请重新连接、调整首选盘或关闭自动保存。"
+FOLDERS = {"photos": "Ming 图片", "scratch": ".ming-recorder-cache",
+           "downloads": "Ming 下载", "videos": "Ming 录屏", "pictures": "Ming 截图",
            "music": "Ming 音乐", "packages": "Ming 安装包", "cache": ".ming-app-cache"}
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 DEFAULT = {"version": 1, "enabled": False, "approved": {}, "preferred": "", "transfer": None}
+
+
+def _mount_id(fd):
+    # st_dev alone cannot distinguish a same-filesystem bind mount.
+    if sys.platform != "linux":
+        return None
+    for line in Path("/proc/self/fdinfo/%d" % fd).read_text().splitlines():
+        if line.startswith("mnt_id:"):
+            return int(line.split()[1])
+    raise ValueError("无法核实挂载身份。")
 
 
 def _child(parent, name, create=False, private=False):
@@ -48,7 +60,7 @@ def _child(parent, name, create=False, private=False):
     try:
         info = os.fstat(fd)
         if private and (info.st_uid != os.getuid() or info.st_mode & 0o077 or
-                        info.st_dev != os.fstat(parent).st_dev):
+                        info.st_dev != os.fstat(parent).st_dev or _mount_id(fd) != _mount_id(parent)):
             raise ValueError("目录不是此盘上的个人私有目录。")
         return fd
     except BaseException:
@@ -75,14 +87,19 @@ def _directory(path):
 def _state_dir(home, create):
     with _directory(home) as parent:
         device = os.fstat(parent).st_dev
+        def check(fd):
+            info = os.fstat(fd)
+            if (info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_dev != device
+                    or _mount_id(fd) != _mount_id(parent)):
+                raise ValueError("个人设置目录的设备或权限已改变。")
+
+        check(parent)
         config = _child(parent, ".config", create)
         try:
+            check(config)
             area = _child(config, "ming-os", create)
             try:
-                for fd in (parent, config, area):
-                    info = os.fstat(fd)
-                    if info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_dev != device:
-                        raise ValueError("个人设置目录的设备或权限已改变。")
+                check(area)
                 yield area
             finally:
                 os.close(area)
@@ -206,6 +223,7 @@ class Target:
     root: object
     generation: int
     healthy: object
+    mount_id: int = 0
 
     @property
     def budget(self):
@@ -213,7 +231,7 @@ class Target:
 
     @property
     def key(self):
-        return self.uuid, self.root.device, self.root.inode, self.root.path, self.generation
+        return self.uuid, self.root.device, self.root.inode, self.root.path, self.generation, self.mount_id
 
 
 def targets(home):
@@ -241,7 +259,13 @@ def targets(home):
                     continue
                 if storage.inspect_root(path, path.parent, table, uuid).inode != root.inode:
                     continue
-                results.append(Target(uuid, root, seq, healthy))
+                with _directory(path) as fd, _directory(path.parent) as volume:
+                    info = os.fstat(fd)
+                    if ((info.st_dev, info.st_ino) != (root.device, root.inode)
+                            or info.st_uid != os.getuid() or info.st_mode & 0o077
+                            or _mount_id(fd) != _mount_id(volume)):
+                        continue
+                    results.append(Target(uuid, root, seq, healthy, _mount_id(fd)))
             except (OSError, RuntimeError, ValueError):
                 continue
     return results
@@ -286,7 +310,7 @@ def choose(state, choices, purpose, size=0):
         candidates = [t for t in candidates if t.uuid == state["preferred"]]
 
     def rank(t):
-        speed_first = purpose in ("pictures", "cache") or (purpose != "videos" and size < 512 * MIB)
+        speed_first = purpose in ("pictures", "photos", "cache", "scratch") or (purpose != "videos" and size < 512 * MIB)
         space = t.budget / max(1, t.root.total)
         return (space >= 0.15, t.healthy is True,
                 (t.root.fast, t.budget) if speed_first else (t.budget, t.root.fast))
@@ -311,21 +335,33 @@ class Lease:
     def pinned(self):
         return Path("/proc/self/fd") / str(self.directory)
 
-    def verify(self, home):
+    def space(self, size=0):
+        fs = os.fstatvfs(self.directory)
+        available = fs.f_bavail * (fs.f_frsize or fs.f_bsize)
+        if fs.f_flag & os.ST_RDONLY or available < size + max(self.target.root.total // 10, 512 * MIB):
+            raise ValueError(UNAVAILABLE)
+
+    def verify(self, home, size=0):
         state = policy(home)
         fresh = next((t for t in targets(home) if t.key == self.target.key), None)
-        if not fresh or not state["enabled"] or state["approved"].get(fresh.uuid) != fresh.root.inode:
+        if (not fresh or not state["enabled"] or state["approved"].get(fresh.uuid) != fresh.root.inode
+                or state["preferred"] and state["preferred"] != fresh.uuid):
             raise ValueError("设备已离线或不再授权，已停止写入。")
         with _directory(self.path) as fd:
             info = os.fstat(fd)
             if (not os.path.samestat(os.fstat(self.directory), info) or info.st_mode & 0o077
+                    or _mount_id(fd) != _mount_id(self.directory)
                     or info.st_uid != os.getuid()):
                 raise ValueError("目标目录已替换。")
+        self.space(size)
 
 
 @contextmanager
 def lease(home, purpose, size=0, expected=None):
-    target = route(home, purpose, size)
+    state = policy(home)
+    target = choose(state, targets(home), purpose, size) if state["enabled"] else None
+    if state["enabled"] and not target:
+        raise ValueError(UNAVAILABLE)
     if expected and (not target or target.key != expected.key):
         raise ValueError("预览位置已变化，请重新确认。")
     if not target:
@@ -335,12 +371,13 @@ def lease(home, purpose, size=0, expected=None):
     with _directory(root.path) as folder:
         info = os.fstat(folder)
         if ((info.st_dev, info.st_ino) != (root.device, root.inode)
+                or (target.mount_id and _mount_id(folder) != target.mount_id)
                 or info.st_uid != os.getuid() or info.st_mode & 0o077):
             raise ValueError("目标目录身份或权限已变化。")
         fd = _child(folder, FOLDERS[purpose], True, True)
         try:
             item = Lease(fd, root.path / FOLDERS[purpose], target, purpose)
-            item.verify(home)
+            item.verify(home, size)
             yield item
         finally:
             os.close(fd)
@@ -353,7 +390,7 @@ def migrate(home, source, purpose, expected, progress):
     commit either leaves the destination absent or fully populated. Never retry
     over an existing file, even if it has the same size and name.
     """
-    if (purpose not in FOLDERS or purpose == "cache" or home not in source.parents or
+    if (purpose not in ("downloads", "pictures", "music", "videos", "packages") or home not in source.parents or
             any(p.startswith(".") for p in source.relative_to(home).parts)
             or not str(source).isprintable() or source.name.endswith((".part", ".crdownload"))):
         raise ValueError("请选择主目录内已完成的非隐藏个人文件。")
@@ -393,6 +430,7 @@ def migrate(home, source, purpose, expected, progress):
                         chunk = reader.read(min(MIB, size - done))
                         if not chunk:
                             raise ValueError("源文件已变化。")
+                        item.space(size - done)
                         writer.write(chunk)
                         digest.update(chunk)
                         done += len(chunk)

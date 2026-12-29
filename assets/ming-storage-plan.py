@@ -191,7 +191,7 @@ def window(focus):
         def controls(self, page, data, choices):
             group = Adw.PreferencesGroup(title="自动保存", description=(
                 "仅使用另行授权的内置 ext4 或 XFS 私有目录。每盘保留至少 10% 和 512 MiB。"
-                "按用途和可用空间选择，首选盘不可用时，新文件回到原应用默认位置。"))
+                "按用途和可用空间选择，授权盘不可用时，暂停自动保存。请手动选择位置或关闭策略。"))
             page.append(group)
 
             def add(title, subtitle, label=None, fn=None):
@@ -218,7 +218,7 @@ def window(focus):
                 if approved.get(t.uuid) != root.inode:
                     def allow(target=t):
                         self.confirm("允许应用自动保存并开启分配？",
-                                     str(target.root.path) + "\n铭录、互传和软件包缓存可以在此建立私有目录。"
+                                     str(target.root.path) + "\n铭录、相册、互传和软件包缓存可以在此建立私有目录。"
                                      "不会移动系统组件、应用配置或已有个人文件。",
                                      lambda: self.change("approve", target))
                     add(path, details, "授权", allow)
@@ -238,7 +238,7 @@ def window(focus):
                     target = routes.choose(data, choices, purpose)
                     if target:
                         path = target.root.path / name
-                        add("软件包缓存" if purpose == "cache" else name, str(path))
+                        add({"cache": "软件包缓存", "scratch": "铭录剪辑缓存"}.get(purpose, name), str(path))
                 add("转存已有文件", "只读回校验成功后发布，保留源文件。不会改变浏览器或第三方应用的默认目录。",
                     "选文件", self.migrate)
                 self.progress = Gtk.ProgressBar(show_text=True, visible=False)

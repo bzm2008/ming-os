@@ -139,3 +139,41 @@ def test_hidden_and_linked_files_are_not_migrated(pool):
         with pytest.raises((OSError, ValueError)):
             r.migrate(home, path, "downloads", choices[0], lambda *_: None)
     assert not r.policy(home)["transfer"]
+
+
+def test_lease_stops_when_enabled_but_unavailable(pool):
+    home, choices = pool
+    with r.lease(home, "videos") as folder:
+        assert folder is None
+    r.configure(home, "prefer", choices[0])
+    with pytest.raises(ValueError, match="授权盘离线"):
+        with r.lease(home, "videos", choices[0].root.available):
+            pytest.fail("full disk")
+    choices.pop(0)
+    with pytest.raises(ValueError, match="授权盘离线"):
+        with r.lease(home, "pictures"):
+            pytest.fail("offline")
+
+
+def test_mount_and_watermark_rechecked(pool, monkeypatch):
+    home, choices = pool
+    r.configure(home, "approve", choices[0])
+    with r.lease(home, "photos") as folder:
+        with pytest.raises(ValueError, match="空间不足"):
+            folder.space(1 << 62)
+        choices[0] = dataclasses.replace(choices[0], mount_id=97)
+        with pytest.raises(ValueError, match="离线"):
+            folder.verify(home)
+
+
+def test_same_device_mount_and_new_pin_rejected(pool, monkeypatch):
+    home, choices = pool
+    r.configure(home, "prefer", choices[0])
+    with r.lease(home, "downloads") as folder:
+        r.configure(home, "prefer", choices[1])
+        with pytest.raises(ValueError):
+            folder.verify(home)
+    with r._directory(home) as directory:
+        monkeypatch.setattr(r, "_mount_id", lambda fd: fd)
+        with pytest.raises(ValueError, match="私有"):
+            r._child(directory, "test", True, True)

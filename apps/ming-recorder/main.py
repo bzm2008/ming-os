@@ -531,7 +531,7 @@ class Recorder(Gtk.Application):
 
     def record_error(self, error):
         self.status.set_text('录屏失败')
-        known = error in AUDIO_ERRORS.values() or error == LOW_SPACE
+        known = error in AUDIO_ERRORS.values() or error == LOW_SPACE or str(error).startswith('授权盘离线')
         self.show_error(error if known else '无法完成录屏。请检查系统截取授权、声音输入及保存位置。', error)
         return GLib.SOURCE_REMOVE
 
