@@ -1085,6 +1085,8 @@ class ScaBroker:
                 "max_tokens": min(limit, 4096), "metadata": {"request_id": request_id}}
 
     async def desktop_status(self, response, token, model, request_id):
+        if response.status == 502:
+            raise BrokerError("server", 502)
         if response.status == 404:
             raise BrokerError("chat_unavailable", 404)
         if response.status == 409:
