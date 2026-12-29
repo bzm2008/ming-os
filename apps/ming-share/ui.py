@@ -324,7 +324,8 @@ class Window(Adw.ApplicationWindow):
                     raise ShareError("请选择本机文件或目录。")
                 if item and proposed and Path(path).parent == proposed[0]:
                     with lease(Path.home(), "downloads", item["size"], proposed[1]) as folder:
-                        host.state.accept(item["id"], Path(path), directory=folder.directory)
+                        host.state.accept(item["id"], Path(path), directory=folder.directory,
+                                          verify_location=folder.validate_transfer)
                 elif item:
                     host.state.accept(item["id"], Path(path))
                 else:

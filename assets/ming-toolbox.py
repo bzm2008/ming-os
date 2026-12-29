@@ -27,18 +27,18 @@ def wine_cache(home, app_id):
             if item:
                 if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", app_id):
                     raise ValueError("安装包标识无效。")
-                cache = item.pinned / ("wine-" + app_id)
-                cache.mkdir(mode=0o700, exist_ok=True)
-                info = cache.lstat()
-                if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
-                        or info.st_mode & 0o077 or info.st_dev != item.target.root.device):
-                    raise ValueError("软件包缓存目录不安全。")
-                item.verify(home)
-                yield cache, item
+                with item.child(home, "wine-" + app_id) as private:
+                    yield private.pinned, private
                 return
     cache = home / ".cache" / "ming-os" / "wine-downloads" / app_id
-    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-    cache.chmod(0o700)
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", app_id):
+        raise ValueError("安装包标识无效。")
+    for folder in (home, home / ".cache", home / ".cache/ming-os", cache.parent, cache):
+        folder.mkdir(mode=0o700, exist_ok=True)
+        info = folder.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o022 or (folder == cache and info.st_mode & 0o077)):
+            raise ValueError("软件包缓存目录不安全。")
     yield cache, None
 
 
@@ -499,7 +499,8 @@ class ToolboxController:
                 if destination.is_symlink():
                     raise ValueError("安装包不能是符号链接。")
                 reserve = managed.target.root.available - managed.target.budget if managed else 0
-                downloader = self.downloader or core.SecureDownloader(reserve_bytes=reserve)
+                downloader = self.downloader or core.SecureDownloader(
+                    reserve_bytes=reserve, pinned_fd=managed.directory if managed else None)
                 download = downloader.download(
                     artifact["url"], destination, artifact["sha256"])
                 if not download.get("ok"):

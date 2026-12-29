@@ -224,3 +224,40 @@ def test_segment_budget_and_explicit_fd(pool, monkeypatch):
         with pytest.raises(ValueError, match="授权"):
             timeline.encode_segment("in", clip, "out", ["-c:v", "mpeg4"], False, scratch)
         assert run.call_count == 1
+
+
+def test_transfer_rechecks_before_publication(pool, monkeypatch):
+    import io
+    home, choices = pool
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "apps/ming-share"))
+    import ming_share
+    session = ming_share.Session()
+    session.approve(session.pair("127.0.0.1", session.invite)["code"])
+    key = session.offer("readme.txt", 1)
+    r.configure(home, "approve", choices[0])
+    with r.lease(home, "downloads", 1) as folder:
+        path = folder.path / "readme.txt"
+        session.accept(key, path, directory=folder.directory, verify_location=folder.validate_transfer)
+
+    def read(size):
+        r.configure(home, "disable")
+        return io.BytesIO(b"a").read(size)
+    with pytest.raises(ming_share.ShareError, match="授权位置"):
+        session.upload(key, 1, read)
+    assert not path.exists() and not list(path.parent.iterdir())
+
+
+def test_private_subfolder_rejects_replaced_alias(pool):
+    home, choices = pool
+    r.configure(home, "approve", choices[0])
+    with r.lease(home, "cache") as folder:
+        with folder.child(home, "app") as child:
+            assert os.fstat(child.directory).st_ino == child.path.stat().st_ino
+            child.path.rename(folder.path / "moved")
+            child.path.symlink_to(home)
+            with pytest.raises(OSError):
+                child.verify(home)
+        with pytest.raises(OSError):
+            with folder.child(home, "app"):
+                pytest.fail("followed symbolic link")

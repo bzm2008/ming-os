@@ -335,6 +335,21 @@ class Lease:
     def pinned(self):
         return Path("/proc/self/fd") / str(self.directory)
 
+    @contextmanager
+    def child(self, home, name):
+        self.verify(home)
+        fd = _child(self.directory, name, create=True, private=True)
+        try:
+            child = Lease(fd, self.path / name, self.target, self.purpose)
+            child.verify(home)
+            yield child
+        finally:
+            os.close(fd)
+
+    def validate_transfer(self, fd, size):
+        # The receiver duplicated the descriptor before the chooser closed.
+        Lease(fd, self.path, self.target, self.purpose).verify(Path.home(), size)
+
     def space(self, size=0):
         fs = os.fstatvfs(self.directory)
         available = fs.f_bavail * (fs.f_frsize or fs.f_bsize)
