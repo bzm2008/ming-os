@@ -757,17 +757,23 @@ class CatalogProvider(Provider):
         if not self._items:
             self._load()
 
-    def search(self, query):
+    def search(self, query, *, predicate=None):
+        """Optionally narrow the validated local rows before copying results."""
         self._ensure_loaded()
         needle = str(query or "").casefold().strip()
         result = []
         for item in self._items:
+            if predicate is not None and not predicate(item):
+                continue
+            if not needle:
+                result.append(copy.deepcopy(item))
+                continue
             haystack = " ".join((
                 str(item.get("name", "")), str(item.get("app_id", "")),
                 str(item.get("package_name", "")),
                 " ".join(str(value) for value in item.get("categories", [])),
             )).casefold()
-            if not needle or needle in haystack:
+            if needle in haystack:
                 result.append(copy.deepcopy(item))
         return result
 
@@ -2301,15 +2307,16 @@ class SparkPublicProvider(Provider):
             except ProviderUnavailable:
                 return
 
-    def search(self, query):
+    def search(self, query, *, predicate=None):
         self._ensure_loaded()
         needle = str(query or "").casefold().strip()
         return [
             copy.deepcopy(item) for item in self._items
-            if not needle or needle in " ".join((
+            if (predicate is None or predicate(item))
+            and (not needle or needle in " ".join((
                 str(item.get("name", "")), str(item.get("package_name", "")),
                 str(item.get("summary", "")), " ".join(item.get("spark_tags", [])),
-            )).casefold()
+            )).casefold())
         ]
 
     def get(self, app_id):

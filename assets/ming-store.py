@@ -56,6 +56,18 @@ def load_ui_tokens():
     }
 
 
+def _load_market():
+    for path in (pathlib.Path(__file__).with_name("ming_market27.py"),
+                 pathlib.Path("/usr/local/lib/ming-os/ming_market27.py")):
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("ming_market27", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise RuntimeError("应用商店中文目录组件缺失，请重新安装系统组件。")
+
+
+MARKET = _load_market()
 TOKENS = load_ui_tokens()
 
 
@@ -775,18 +787,15 @@ class StoreController:
         return self.catalog.search(str(query or "").strip(), source_id=source_id)
 
     def featured_apps(self, query="", category=None, wine_only=False):
-        terms = str(query or "").casefold().split()
         result = []
         for entry in self.core.load_featured_catalog():
-            if category is not None and entry["category"] != category:
+            if category is not None and category != entry["category"] and category not in MARKET.groups(entry):
                 continue
             if wine_only and not any(source_id == "wine-official" for source_id, _app_id in entry["sources"]):
                 continue
-            search_text = " ".join((entry["name"], entry["category"], *entry["aliases"],
-                                    *(app_id for _source_id, app_id in entry["sources"]))).casefold()
-            if all(term in search_text for term in terms):
+            if MARKET.matches(entry, query):
                 result.append(entry)
-        return result
+        return sorted(result, key=lambda entry: MARKET.rank(entry, query))
 
     def featured_variants(self, entry):
         variants = []
@@ -1895,11 +1904,13 @@ if not STORE_ART.is_dir():
 
 # Editorial choices are just IDs. Missing applications never become store records.
 DISCOVERY = (
-    ("装机必备", ("wechat", "papyrus", "ming-browser", "vlc", "libreoffice", "firefox-esr",
-                "thunderbird", "wps", "qq", "tencent-meeting", "dingtalk")),
+    ("常用软件", ("wechat", "wps", "uuyc", "workbuddy", "qq", "papyrus", "ming-papyrus-workbench",
+                "ming-browser", "libreoffice", "firefox-esr")),
+    ("聊天与协作", ("qq", "tencent-meeting", "feishu", "dingtalk", "wecom", "tencent-docs")),
+    ("远程与网盘", ("uuyc", "baidunetdisk", "todesk", "sunlogin", "alipan", "quark", "nutstore", "remmina")),
     ("轻量好用", ("ming-calculator", "ming-recorder", "ming-tea", "mpv", "flameshot",
                 "7zip", "simple-scan", "keepassxc", "remmina")),
-    ("影音与创作", ("audacity", "inkscape", "gimp", "obs-studio", "mpv", "vlc")),
+    ("影音与创作", ("ming-music", "qqmusic", "netease-cloud-music", "bilibili", "vlc", "obs-studio", "mpv")),
 )
 DESKTOP_APPS = {
     "ming-browser": ("ming-browser.desktop", "ruoheng-browser.desktop"),
@@ -1983,17 +1994,14 @@ def _publisher_search(query):
     spec = importlib.util.spec_from_file_location("ming_reviewed_catalog", path)
     data = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(data)
-    words = str(query).casefold().split()
     results = []
     for item in data.APPLICATIONS:
         if item["app_id"] not in PUBLISHER_RELEASES:
             continue
-        summary = "Flatpak · " + item["summary"]
-        fields = " ".join((item["app_id"], item["name"], item["publisher"],
-                           item["category"], summary, "Flathub 个人应用")).casefold()
-        if all(word in fields for word in words):
-            results.append(dict(item, source_id="publisher-flatpak", summary=summary,
-                                categories=[item["category"]], _installed_state={}))
+        row = dict(item, source_id="publisher-flatpak", summary="Flatpak · " + item["summary"],
+                   categories=[item["category"]], _installed_state={})
+        if MARKET.matches(row, query):
+            results.append(row)
     return results
 
 
@@ -2042,7 +2050,7 @@ def previous_applications(items, records):
 
 
 def _office_item(item):
-    return item["app_id"] in {"papyrus", "wps", "libreoffice"} or "办公" in (item.get("categories") or [])
+    return MARKET.OFFICE in MARKET.groups(item)
 
 
 def _store_inventory(controller, query="", source_id="all", curated=False, *, home_preview=False):
@@ -2069,14 +2077,20 @@ def _store_inventory(controller, query="", source_id="all", curated=False, *, ho
             if curated and isinstance(provider, controller.core.DebianAptProvider):
                 provider = controller.core.DebianAptProvider(provider.catalog_root, runner=provider.runner,
                                                              appstream_paths=())
-            matches = provider.search(query)
-            existing = {item["app_id"] for item in matches}
-            for app_id in aliases.get(provider_id, []):
-                if app_id not in existing:
-                    try:
-                        matches.append(provider.get(app_id))
-                    except KeyError:
-                        continue
+            # Filter the provider's validated local records. Hints cannot add a
+            # product, bypass source selection or replace availability checks.
+            if query:
+                ids = set(aliases.get(provider_id, ()))
+
+                def selected(item):
+                    return item["app_id"] in ids or MARKET.matches(item, query)
+
+                if isinstance(provider, (controller.core.CatalogProvider, controller.core.SparkPublicProvider)):
+                    matches = provider.search("", predicate=selected)
+                else:
+                    matches = [item for item in provider.search("") if selected(item)]
+            else:
+                matches = provider.search("")
             if isinstance(provider, controller.core.DebianAptProvider):
                 if home_preview:
                     # The banner needs only the existence of a collection. Never
@@ -2115,6 +2129,8 @@ def _store_inventory(controller, query="", source_id="all", curated=False, *, ho
                 continue
             identities[package] = item
             items.append(item)
+    if not home_preview:
+        items.sort(key=lambda item: MARKET.rank(item, query))
     payload = {"items": items, "statuses": statuses}
     if home_preview:
         payload["has_office"] = has_office
@@ -2437,8 +2453,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     downloads = icon_button("download", "下载管理")
     header.pack_end(downloads)
     try:
-        featured_categories = tuple(dict.fromkeys(
-            entry["category"] for entry in controller.featured_apps()))
+        available = {group for entry in controller.featured_apps() for group in MARKET.groups(entry)}
+        featured_categories = tuple(group for group in MARKET.CATEGORIES if group in available)
     except controller.core.InvalidCatalog:
         featured_categories = ()
     featured_category = Gtk.DropDown.new_from_strings(["全部分类", *featured_categories, "Wine 兼容入口"])
@@ -2790,12 +2806,11 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             app = desktop_entry({"desktop_ids": ids})
             if not app:
                 continue
-            title = app.get_display_name()
-            if query and query.casefold() not in (key + " " + title).casefold():
-                continue
-            yield {"app_id": key, "source_id": "desktop", "desktop_ids": ids,
-                   "name": title, "summary": app.get_description() or "",
-                   "_installed_state": {"installed": True}, "protected": True}
+            item = {"app_id": key, "source_id": "desktop", "desktop_ids": ids,
+                    "name": app.get_display_name(), "summary": app.get_description() or "",
+                    "_installed_state": {"installed": True}, "protected": True}
+            if MARKET.matches(item, query):
+                yield item
 
     def with_desktop(items, query):
         keys = {item["app_id"] for item in items}
@@ -3030,13 +3045,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             except (OSError, TypeError, ValueError):
                 pass
         card.append(icon)
-        title = Gtk.Label(label=str(item.get("name") or item.get("app_id") or "未知软件"))
+        title = Gtk.Label(label=MARKET.title(item), tooltip_text=MARKET.title(item))
         title.set_halign(Gtk.Align.CENTER)
         title.set_ellipsize(3)
         title.set_max_width_chars(24)
         title.add_css_class("ming-store-card-title")
         card.append(title)
-        summary = str(item.get("summary") or item.get("description") or "暂无软件介绍。")
+        summary = MARKET.summary(item)
         summary_label = Gtk.Label(label=summary, wrap=True, xalign=0)
         summary_label.set_lines(2)
         summary_label.set_ellipsize(3)
@@ -3087,8 +3102,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def summary(item):
         default = STORE_COPY.get(item.get("app_id"), ("", ""))[1]
-        return str(item.get("summary") or item.get("description") or default or
-                   "、".join(item.get("categories") or []) or SOURCES.get(item.get("source_id"), ""))
+        return default if default and not item.get("summary") and not item.get("description") else MARKET.summary(item)
 
     def app_icon(item):
         native = MING_APP_ICONS.get(item.get("app_id"))
@@ -3137,10 +3151,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             body.append(app_icon(item))
             words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
                             valign=Gtk.Align.CENTER, hexpand=True)
-            words.append(text(item["name"], "store-title", max_width_chars=16, ellipsize=Pango.EllipsizeMode.END))
-            words.append(text(summary(item), "store-summary", max_width_chars=15, ellipsize=Pango.EllipsizeMode.END))
+            label = MARKET.title(item)
+            description = summary(item)
+            words.append(text(label, "store-title", max_width_chars=18, ellipsize=Pango.EllipsizeMode.END))
+            words.append(text(description, "store-summary", max_width_chars=16, ellipsize=Pango.EllipsizeMode.END))
             body.append(words)
-            detail = Gtk.Button(child=body, hexpand=True, tooltip_text=item["name"] + " · " + summary(item))
+            tooltip = " · ".join((item["name"], description, MARKET.groups(item)[0],
+                                  SOURCES.get(item["source_id"], item["source_id"])))
+            detail = Gtk.Button(child=body, hexpand=True, tooltip_text=tooltip)
             detail.add_css_class("flat")
             detail.add_css_class("store-shortcut")
             detail.connect("clicked", lambda _button, selected=item: build_detail(selected))
@@ -3286,6 +3304,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 items = with_desktop(items, query)
                 if query:
                     items += _publisher_search(query)
+                    items.sort(key=lambda item: MARKET.rank(item, query))
             elif source_id == "spark-public":
                 row = add_message("星火公开目录", "缓存仅供浏览，联网核验后才能安装匹配签名的软件。")
                 row_button(row, "联网核验", check_spark)
@@ -3373,8 +3392,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         for entry in entries:
             status = "已有来源入口" if entry["sources"] else "尚未上架"
             add_software_row(
-                {"name": entry["name"], "summary": " / ".join(entry["aliases"]) or entry["category"],
-                 "featured_label": " · ".join((entry["category"], status))},
+                {"name": MARKET.title(entry), "summary": MARKET.summary(entry),
+                 "featured_label": " · ".join((MARKET.groups(entry)[0], status))},
                 open_detail=lambda selected_entry=entry: show_featured_detail(selected_entry),
             )
 
@@ -3384,19 +3403,22 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def show_categories():
         def render(payload):
-            grouped = {}
-            for item in payload["items"]:
-                for group in item.get("categories") or ("其他",):
-                    grouped.setdefault(group, []).append(item)
-            heading("分类")
+            grouped = {name: [] for name in MARKET.CATEGORIES}
             personal = _publisher_search("")
+            for item in with_desktop(payload["items"], "") + personal:
+                for group in MARKET.groups(item):
+                    grouped[group].append(item)
+            heading("分类")
             if personal:
                 row = add_message("个人应用 · Flathub", "使用独立的沙盒和共享运行时。安装前可查看权限。")
                 row_button(row, "浏览", lambda: collection("个人应用 · Flathub", personal))
-            if not grouped:
+            if not any(grouped.values()):
                 add_message("暂无分类", "软件目录当前为空。")
-            for name, items in sorted(grouped.items()):
-                row = add_message(name, "%d 个软件" % len(items))
+            for name, items in grouped.items():
+                if not items:
+                    continue
+                examples = "、".join(item["name"] for item in items[:3])
+                row = add_message(name, "%d 个条目 · %s" % (len(items), examples))
                 button = Gtk.Button(label="查看", valign=Gtk.Align.CENTER)
                 button.connect("clicked", lambda _, title=name, entries=items: collection(title, entries))
                 row.add_suffix(button)
