@@ -40,19 +40,21 @@ def classify(text):
 
 
 def before_first_input(vm):
+    build = identity(vm)
+    release = build['version'] == '27.0.0'
+    ref = 'codex/ming-os-27-release' if release else 'codex/ming-os-27-rc3'
     require(os.environ.get('MING_PRELOGIN_EVIDENCE')=='1' and
             vm.compat_check in ('amd-fx','amd-piledriver') and
             os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and
-            os.environ.get('GITHUB_REF')=='refs/heads/codex/ming-os-27-rc3' and
+            os.environ.get('GITHUB_REF') == 'refs/heads/' + ref and
             vm.proc.poll() is None and vm.work.parent==Path('/tmp') and
             vm.disk==vm.work/'disposable.qcow2','wrong pre-login scope')
-    build=identity(vm)
     context=json.loads((vm.out/'installed-media.json').read_bytes())
     elapsed=json.loads((vm.out/'compat-wait.json').read_bytes())
     digest=os.environ.get('CANDIDATE_DIGEST','')
     require(re.fullmatch('[0-9a-f]{64}',digest) and build['iso_sha256']==digest
-            and build['profile']=='beta-candidate' and build['release_eligible'] is True
-            and build['version']=='27.0.0-rc.3' and str(build['iso_size'])==os.environ.get('CANDIDATE_BYTES')
+            and build['profile'] == ('release-candidate' if release else 'beta-candidate') and build['release_eligible'] is True
+            and build['version'] in ('27.0.0-rc.3','27.0.0') and str(build['iso_size'])==os.environ.get('CANDIDATE_BYTES')
             and context['phase']=='installed' and context['network']=='none'
             and context['drives']==[dict(name='disposable.qcow2',type='qcow2',readonly=False)]
             and elapsed['last_wait']=='greeter' and not (vm.out/'input-proof.json').exists()

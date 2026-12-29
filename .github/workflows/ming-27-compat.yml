@@ -1,71 +1,72 @@
 name: Ming 27 instruction set compatibility
 on:
   push:
-    branches: [codex/ming-os-27-rc3]
-    paths: ['tools/vm27/compat-rc3-candidate']
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/compat-release-candidate']
 permissions:
   actions: read
   contents: read
 jobs:
   plan:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - id: plan
         run: |
           set -euo pipefail
-          read -r run sha digest bytes mode extra < tools/vm27/compat-rc3-candidate
-          [[ -z "$extra" && $(wc -l < tools/vm27/compat-rc3-candidate) == 1 ]]
+          read -r run sha digest bytes mode extra < tools/vm27/compat-release-candidate
+          [[ -z "$extra" && $(wc -l < tools/vm27/compat-release-candidate) == 1 ]]
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
           matrix=$(python3 -B tools/qa/amd27/matrix.py "$mode")
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
   compat:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     needs: plan
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.accelerator == 'tcg' && 85 || 25 }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Fetch and authenticate the exact beta candidate ISO
+      - name: Fetch and authenticate the exact release candidate ISO
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          read -r run sha digest bytes mode extra < tools/vm27/compat-rc3-candidate
-          [[ -z "$extra" && $(wc -l < tools/vm27/compat-rc3-candidate) == 1 ]]
+          read -r run sha digest bytes mode extra < tools/vm27/compat-release-candidate
+          [[ -z "$extra" && $(wc -l < tools/vm27/compat-release-candidate) == 1 ]]
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
           [[ "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
-          [[ "$GITHUB_REPOSITORY" == bzm2008/ming-os && "$GITHUB_REF" == refs/heads/codex/ming-os-27-rc3 ]]
+          [[ "$GITHUB_REPOSITORY" == bzm2008/ming-os && "$GITHUB_REF" == refs/heads/codex/ming-os-27-release ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
             select(.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
-              .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml")
+              .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml")
               | {id, head_sha, head_branch, path, repository: .head_repository.full_name}' \
             > "$RUNNER_TEMP/compat-media-proof.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
-          for name in build.json audit.json ming-os-27.0.0-rc.3-amd64.iso; do
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for name in build.json audit.json ming-os-27.0.0-amd64.iso; do
             test -f "$RUNNER_TEMP/media/$name" && test ! -L "$RUNNER_TEMP/media/$name"
           done
           jq -e --arg sha "$sha" --arg hash "$digest" --argjson size "$bytes" '
             .source_commit==$sha and .iso_sha256==$hash and .iso_size==$size and
-            .version=="27.0.0-rc.3" and .architecture=="amd64" and .profile=="beta-candidate" and
+            .version=="27.0.0" and .architecture=="amd64" and .profile=="release-candidate" and
             .release_eligible==true and .xiahai_included==false and
-            (.build_id|test("^2700-rc3-"+($sha|.[0:12])+"-[0-9]{8}T[0-9]{6}Z$"))' \
+            (.build_id|test("^2700-release-"+($sha|.[0:12])+"-[0-9]{8}T[0-9]{6}Z$"))' \
             "$RUNNER_TEMP/media/build.json"
           jq -e '.ok==true and .rootfs.errors==[]' "$RUNNER_TEMP/media/audit.json"
-          iso="$RUNNER_TEMP/media/ming-os-27.0.0-rc.3-amd64.iso"
+          iso="$RUNNER_TEMP/media/ming-os-27.0.0-amd64.iso"
           test "$(stat -c %s "$iso")" = "$bytes"
           # run.py independently checks the complete SHA-256 against build.json.
           printf 'CANDIDATE_SHA=%s\nCANDIDATE_DIGEST=%s\nCANDIDATE_BYTES=%s\n' "$sha" "$digest" "$bytes" >> "$GITHUB_ENV"
@@ -97,27 +98,27 @@ jobs:
           set -euo pipefail
           test -c /dev/kvm
           frontend=(xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp +extension GLX" env LIBGL_ALWAYS_SOFTWARE=1 GDK_BACKEND=x11 SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy)
-          docker build -t ming-rc3-compat-debian - <<'DOCKER'
+          docker build -t ming-release-compat-debian - <<'DOCKER'
           FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
           RUN apt-get -o Acquire::Retries=3 update -qq && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
               qemu-system-x86 qemu-system-modules-spice qemu-utils seabios ovmf fdisk e2fsprogs \
               python3-guestfs linux-image-amd64 python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
               qemu-system-gui python3-xlib ffmpeg libvirglrenderer1 xvfb xauth mesa-utils libegl1 libgl1 libglx0 libsdl2-2.0-0 libgles2 libgl1-mesa-dri libglx-mesa0 libegl-mesa0 systemd
           DOCKER
-          docker run --rm --network=none --cap-drop=ALL ming-rc3-compat-debian qemu-system-x86_64 --version
+          docker run --rm --network=none --cap-drop=ALL ming-release-compat-debian qemu-system-x86_64 --version
           mkdir -m700 "$RUNNER_TEMP/emulator"
           trap 'if test -d "$RUNNER_TEMP/emulator/frames"; then mv "$RUNNER_TEMP/emulator/frames" "$RUNNER_TEMP/frames"; fi' EXIT
           # Confirm the actual scanout launcher and guestfs before any ISO or installed disk is attached.
           timeout -k 10s 80s docker run --init --rm --network=none --cap-drop=ALL \
             --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -e MING_GL_ISOLATED=1 -v "$PWD/tools/vm27:/console:ro" -v "$PWD/tools/qa/amd27:/qa:ro" -v "$RUNNER_TEMP/emulator:/report" ming-rc3-compat-debian \
+            -e MING_GL_ISOLATED=1 -v "$PWD/tools/vm27:/console:ro" -v "$PWD/tools/qa/amd27:/qa:ro" -v "$RUNNER_TEMP/emulator:/report" ming-release-compat-debian \
             timeout -k 5s 65s "${frontend[@]}" python3 -IBu /qa/display.py
           jq -e '.guest_installed==false and .iso==false and .disks==0 and .steps[-1]=="preflight-complete"' \
             "$RUNNER_TEMP/emulator/display.json"
           cp "$RUNNER_TEMP/emulator/display.json" "$RUNNER_TEMP/live-emulator.json"
           timeout -k 10s 130s docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
             --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
-            -e HOME=/tmp -e LIBGUESTFS_BACKEND=direct ming-rc3-compat-debian python3 -IBu -c \
+            -e HOME=/tmp -e LIBGUESTFS_BACKEND=direct ming-release-compat-debian python3 -IBu -c \
             'import guestfs; g=guestfs.GuestFS(python_return_dict=True); g.set_network(False); g.add_drive_scratch(67108864); g.launch(); device,=g.list_devices(); assert g.blockdev_getsize64(device)==67108864; g.shutdown(); g.close(); print("Guestfs isolated scratch ready")'
           timeout --signal=INT --kill-after=35s 70m docker run --init --rm --network=none --device=/dev/kvm --cap-drop=ALL \
             --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
@@ -127,9 +128,9 @@ jobs:
             -e GITHUB_REPOSITORY -e GITHUB_REF -e LIBGUESTFS_BACKEND=direct \
             -v "$PWD/tools/vm27:/src/tools/vm27:ro" -v "$PWD/desktop/shell:/src/desktop/shell:ro" \
             -v "$PWD/assets:/src/assets:ro" -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/emulator:/reports" \
-            -w /src ming-rc3-compat-debian "${frontend[@]}" python3 -Bu tools/vm27/run.py /media /reports/frames '${{ matrix.firmware }}' \
+            -w /src ming-release-compat-debian "${frontend[@]}" python3 -Bu tools/vm27/run.py /media /reports/frames '${{ matrix.firmware }}' \
             --memory '${{ matrix.memory }}' --compat-check '${{ matrix.profile }}'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: ming27-compat-${{ matrix.id }}

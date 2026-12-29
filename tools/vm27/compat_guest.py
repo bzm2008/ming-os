@@ -128,7 +128,8 @@ def private_desktop():
             and build['architecture']=='amd64'
             and ((build['version']=='27.0.0-rc.2' and build['release_eligible'] is False and build['profile']=='vm-test'
                   and '--record' not in sys.argv[1:]) or
-                 (build['version']=='27.0.0-rc.3' and build['release_eligible'] is True and build['profile']=='beta-candidate')))
+                 (build['release_eligible'] is True and (build['version'], build['profile']) in
+                  (('27.0.0-rc.3','beta-candidate'), ('27.0.0','release-candidate')))))
 
 
 def output(*args,timeout=10):

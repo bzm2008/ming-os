@@ -50,7 +50,8 @@ def locked_fixture():
             and os.environ.get('XDG_CURRENT_DESKTOP') == 'Ming'
             and os.environ.get('XDG_SESSION_TYPE') == 'x11' and os.environ.get('DISPLAY', '').startswith(':')
             and not os.environ.get('WAYLAND_DISPLAY')
-            and build['version'] == '27.0.0-rc.3' and build['profile'] == 'beta-candidate'
+            and (build['version'], build['profile']) in (('27.0.0-rc.3', 'beta-candidate'),
+                                                      ('27.0.0', 'release-candidate'))
             and build['release_eligible'] is True and build['architecture'] == 'amd64'
             and len(re.findall(r'^vendor_id\s*:\s*AuthenticAMD$', cpu, re.M)) == 2
             and len(re.findall(r'^cpu family\s*:\s*21$', cpu, re.M)) == 2,
@@ -445,6 +446,16 @@ def exercise(report):
         app.quality.set_selected(1)
         app.x11_fallback.set_active(True)
         app.start_button.emit('clicked')
+        if hasattr(app, 'privacy_pending'):
+            def consent():
+                return [w for w in studio.Gtk.Window.get_toplevels()
+                        if isinstance(w, studio.Gtk.MessageDialog) and w.get_visible()
+                        and w.get_transient_for() == app.window]
+            wait('screen-consent', consent, 15)
+            dialog, = consent()
+            button = dialog.get_widget_for_response(2)
+            require(app.capture is None and button.get_label() == '允许一次', 'unexpected media consent')
+            button.emit('clicked')
         wait('recording', lambda: app.record_state() == 'recording' and app.capture.pipeline is not None, 65)
         capture_started=time.monotonic()
         source = app.capture.pipeline.get_by_name('ximagesrc0')

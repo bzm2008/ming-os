@@ -112,9 +112,24 @@ def check_rc3(build, env):
             'wrong RC3 image receipt')
 
 
+def check_release(build, env):
+    from candidate_identity import RELEASE, match
+    require(env.get('CI') == env.get('GITHUB_ACTIONS') == 'true'
+            and env.get('GITHUB_REPOSITORY') == 'bzm2008/ming-os'
+            and env.get('GITHUB_REF') == 'refs/heads/codex/ming-os-27-release'
+            and build.get('version') == RELEASE and match(build, env.get('CANDIDATE_SHA'))
+            and re.fullmatch('[0-9a-f]{64}', env.get('CANDIDATE_DIGEST', ''))
+            and build.get('iso_sha256') == env['CANDIDATE_DIGEST']
+            and type(build.get('iso_size')) is int
+            and re.fullmatch('[1-9][0-9]{8,9}', env.get('CANDIDATE_BYTES', ''))
+            and str(build['iso_size']) == env['CANDIDATE_BYTES'], 'invalid release candidate receipt')
+
+
 def lab_identity(vm):
     build = identity(vm)
-    if build['version'] == '27.0.0-rc.3':
+    if build['version'] == '27.0.0':
+        check_release(build, os.environ)
+    elif build['version'] == '27.0.0-rc.3':
         check_rc3(build, os.environ)
     elif vm.compat_check in AMD_MODELS or build['version'] == '27.0.0-rc.2':
         check_rc2(build, os.environ)
@@ -164,7 +179,7 @@ def configure(vm,name,args):
             and (follow!='std' or guest_display=='std')
             and (follow=='matrix' or os.environ.get('MING_CPU_BOOT','normal')=='normal'),
             'unsupported full-boot display experiment')
-    if build['version'] == '27.0.0-rc.3':
+    if build['version'] in ('27.0.0-rc.3', '27.0.0'):
         require(scheduler=='default' and os.environ.get('MING_CPU_BOOT','normal')=='normal'
                 and (guest_display=='std' or follow=='virgl')
                 and (os.environ.get('MING_CPU_CAPTURE')=='1') == (vm.compat_check in FAMILY21)
@@ -186,7 +201,7 @@ def configure(vm,name,args):
         if not vm.virgl_phase:
             args[args.index('-vga')+1]='std' if follow=='std' else vga
         args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQACpu'])
-    if build['version'] in ('27.0.0-rc.2','27.0.0-rc.3'):
+    if build['version'] in ('27.0.0-rc.2','27.0.0-rc.3','27.0.0'):
         report = dict(source_commit=build['source_commit'], build_id=build['build_id'],
                       iso_sha256=build['iso_sha256'], cpu_profile=cpu,
                       accelerator_requested=accelerator, runner_cpu_vendor=host_vendor(),
@@ -224,13 +239,13 @@ ExecStart=/bin/sh -ec 'test "$(cat /sys/class/dmi/id/product_name)" = MingQACpu 
         require(not g.exists(RESULT) and not g.exists(READY),'previous probe')
         deploy(QABIN,Path(__file__).with_name('compat_guest.py').read_text())
         if os.environ.get('MING_CPU_VIDEO')=='reference':
-            require(vm.compat_check in FAMILY21 and (build['version']=='27.0.0-rc.3' or
+            require(vm.compat_check in FAMILY21 and (build['version'] in ('27.0.0-rc.3', '27.0.0') or
                     os.environ.get('MING_CPU_GUEST_DISPLAY')=='virgl'),'wrong playback comparison')
             from playback_proof import make_reference
             make_reference(vm,g)
         tcg_arg = ' --tcg' if vm.compat_check in AMD_MODELS else ''
         if recording:
-            require(build['version']=='27.0.0-rc.3' and vm.compat_check in FAMILY21
+            require(build['version'] in ('27.0.0-rc.3', '27.0.0') and vm.compat_check in FAMILY21
                     and not g.exists(RECORD_READY) and not g.is_symlink(RECORD_READY)
                     and not g.exists(EXPORT_READY) and not g.is_symlink(EXPORT_READY)
                     and not g.exists(EXPORT_FAILED) and not g.is_symlink(EXPORT_FAILED), 'wrong recorder fixture scope')
@@ -491,7 +506,7 @@ def exercise(vm,secret):
         if recording:
             from playback_proof import observe_recording
             recording_ok=observe_recording(vm,g,row)
-        if build['version']=='27.0.0-rc.3':
+        if build['version'] in ('27.0.0-rc.3', '27.0.0'):
             from compat_signals import observe_signals
             signals_ok=observe_signals(vm,g)
     require(set(row)<=set('phase cores amd_vendor cpu_family long_mode nx pni cx16 lahf_lm sse2 ssse3 sse4a sse4_1 sse4_2 avx avx2 fma fma4 f16c xop tbm popcnt bmi1 bmi2 aes xsave xsaveopt private_dhcp default_route netdev detached cairo render_node drm compat mesa_software frames_lower_bound browser_signal elapsed_ms browser_window_closed browser_exit_code fault_line fault_code efi memory_kib radeon_module_available amdgpu_module_available radeon_firmware_present amdgpu_firmware_present radeon_loaded amdgpu_loaded virtual_graphics_driver virtio_gpu_bound virgl_renderer native_1280x800 independent_clip control_color_portable control_color_native reference_color_portable reference_color_native recorder_exit_code'.split())
@@ -500,7 +515,7 @@ def exercise(vm,secret):
     row['ime']=json.loads((vm.out/'input-proof.json').read_bytes()).get('converted')=='网络'
     row.update(cpu_profile=cpu,adapter=display,display=list(size),private_network=True,first_boot_std=not persistent_gl,
                first_boot_adapter='virtio-vga-gl' if persistent_gl else 'std')
-    if amd or build['version'] in ('27.0.0-rc.2','27.0.0-rc.3'):
+    if amd or build['version'] in ('27.0.0-rc.2','27.0.0-rc.3','27.0.0'):
         row.update(profile=vm.compat_check, firmware=vm.firmware, memory_mib=vm.memory,
                    source_commit=build['source_commit'], build_id=build['build_id'],
                    iso_sha256=build['iso_sha256'], qemu_version=subprocess.check_output(
@@ -543,7 +558,7 @@ def exercise(vm,secret):
                 'no independently verified moving color video on the real guest display')
     if recording:
         require(recording_ok and row.get('recorder_exit_code')==0, 'actual recorder or export color/motion failed')
-    if build['version']=='27.0.0-rc.3':
+    if build['version'] in ('27.0.0-rc.3', '27.0.0'):
         require(signals_ok and row.get('live_boot')==row.get('installed_boot')=='default'
                 and not row.get('compat'), 'illegal instruction or nondefault boot observed')
         if vm.compat_check in FAMILY21:
