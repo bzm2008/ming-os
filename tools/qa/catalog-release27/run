@@ -43,11 +43,12 @@ fi
 
 copy_item() {
   local source=$1 name=$2
-  docker cp "$container:/evidence/$source" "$evidence/$name" 2>/dev/null || true
+  docker cp "$container:/evidence/$source" "$evidence/$name" 2>/dev/null || return 1
   if [[ -L "$evidence/$name" ]]; then
     unlink "$evidence/$name"
     return 1
   fi
+  [[ -f "$evidence/$name" ]]
 }
 
 record() {
@@ -71,7 +72,7 @@ backend() {
 
 session() {
   local stage=$1 status=0
-  docker network disconnect bridge "$container" || return 1
+  docker network disconnect bridge "$container" || return 200
   # An external package process runs on a separate offline X server with only
   # synthetic data, no host mounts, no host display, and an ordinary UID.
   timeout --kill-after=10s 180s docker exec "$container" runuser -u catalogfixture -- env -i \
@@ -90,8 +91,8 @@ session() {
       if test -z "$(ps -u 10001 -o stat= | grep -v "^[[:space:]]*Z" || true)"; then exit 0; fi
       sleep 1
     done
-    exit 1' || return 1
-  docker network connect bridge "$container" || return 1
+    exit 1' || return 200
+  docker network connect bridge "$container" || return 200
   return "$status"
 }
 
@@ -128,26 +129,33 @@ PYTHON
   elif ! backend install 520; then
     record install-failed
   else
-    # Independently preserve each stage so a failed or interrupted launch cannot
-    # be replaced by the install or index lookup result.
-    if ! session initial; then
-      record initial-launch-failed
-    elif ! backend update 520; then
-      record update-check-failed
-    else
-      update_status=$(python3 - "$evidence/update.json" <<'PY'
+    # A package installed but unable to launch still has independent update
+    # and uninstall evidence if the ordinary UID exited and networking was
+    # restored safely. Never reconnect or mutate a stuck app's live container.
+    result=checked
+    session_rc=0
+    session initial || session_rc=$?
+    if [[ $session_rc != 0 ]]; then result=initial-launch-failed; fi
+    if [[ $session_rc != 200 ]]; then
+      if backend update 520; then
+        update_status=$(python3 - "$evidence/update.json" <<'PY'
 import json, sys
 print(json.load(open(sys.argv[1])).get('update_status', 'unknown'))
 PY
 )
-      if [[ "$update_status" == updated ]] && ! session post-update; then
-        record post-update-launch-failed
-      elif ! backend remove 210; then
-        record removal-failed
-      else
-        record checked
+        if [[ "$update_status" == updated ]]; then
+          session_rc=0
+          session post-update || session_rc=$?
+          if [[ $session_rc != 0 && $result == checked ]]; then result=post-update-launch-failed; fi
+        fi
+      elif [[ $result == checked ]]; then
+        result=update-check-failed
+      fi
+      if [[ $session_rc != 200 ]]; then
+        if ! backend remove 210 && [[ $result == checked ]]; then result=removal-failed; fi
       fi
     fi
+    record "$result"
   fi
   docker rm -f "$container" >/dev/null 2>&1 || true
 done

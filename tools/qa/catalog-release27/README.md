@@ -58,7 +58,7 @@ pilot. The independent plan can be inspected without mutating the host:
 python3 tools/qa/catalog-release27/plan.py --shard 0 --shard-size 6
 ```
 
-With six packages per shard the entire inventory spans indexes 0–22. CI shards
+With six packages per shard the first 138 entries span indexes 0–22. The twelve additional practical applications form a separate second batch in indexes 23–24, preserving every original assignment. CI shards
 are independent; launch failures, mismatched package identities and missing
 artifacts never pass automatically. To avoid excess runtime, run the pilot
 before dispatching the wider matrix. No download/installation can run from
@@ -99,7 +99,7 @@ A point-release archive frequently has no higher candidate available after
 refresh. `snapshot-versions.json` contains independently read official Debian
 Snapshot metadata for six exact trixie archive times between 2023-07-01 and
 2025-08-10. Discovery found a differently versioned package of matching source
-identity for 132 of the first 138 entries. Six had no different version at
+identity for 132 of the first 138 entries and all twelve entries in the second batch. Six had no different version at
 these times: `dekko`, `efte`, `hexwalk`, `prerex`, `vimb`, `xcrysden`.
 The manifest contains the InRelease and Packages-file hashes for each date and
 the exact previous package version and SHA256 for each candidate; a difference
@@ -167,3 +167,28 @@ Version, Architecture, desktop entry, computed SHA256 and allowed release URL
 have been reviewed and pinned in the existing official vendor provider. A
 separate genuine Store install/relaunch/remove/update and license review is
 then required. Neither vendor candidate counts as a completed lifecycle yet.
+
+The isolated metadata CI run `52496336913` returned the actual DEB package
+identity and project-computed hashes for both candidates. Xmind is
+`xmind-vana` version `27.2.4042-202612282018` with `xmind.desktop` and SHA256
+`3d49f29317b092d87fb0a7f01f6ca16d2fabe8564eb3d890bcac7feab058bd49`.
+uTools is `utools` version `8.1.1` with `utools.desktop` and SHA256
+`bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3`.
+These exact identities are pinned in the vendor catalog and provider; both
+still need the real official vendor desktop test. The existing RC3 lane and
+RC3 media pin are retained. The independent release vendor workflow accepts
+only a `27.0.0` `release-candidate` image from the release branch's exact image
+job. Its installed source code/catalog must match the pinned source; the new
+vendor tests find the apps through the actual Store's search UI, perform the
+normal vendor review and polkit authorization, download directly over narrowly
+restricted TLS, disconnect networking, launch and exit twice, check Chromium
+renderer sandbox restrictions and uninstall through the installed Store.
+
+Once the release candidate's immutable image is built, the coordinator sets
+`tools/vm27/vendor-release-candidate` to the same four-field pin format as the
+historical RC3 lane (run ID, commit, SHA256, byte size). If desired, write
+`tools/vm27/vendor-release-checkpoint` as a JSON array of the exact app IDs;
+otherwise all five reviewed vendors are selected. The artifact prefix is
+`ming27-release-vendor-*`. No change to the historical candidate, no broad
+network, no real vendor accounts and no automatic acceptance of a vendor's
+first-run agreement is needed.

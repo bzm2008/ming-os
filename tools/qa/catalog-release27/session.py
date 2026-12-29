@@ -3,10 +3,12 @@ import configparser
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 
 import psutil
@@ -128,6 +130,45 @@ def tree(conn):
     return entries
 
 
+def app_processes(owned):
+    """Identify executable or script paths owned by the actual Debian package."""
+    result = {}
+    for process in psutil.process_iter(['pid', 'create_time']):
+        try:
+            if process_owned(process.pid, owned):
+                result[process.pid] = process.info['create_time']
+        except (psutil.Error, KeyError):
+            continue
+    return result
+
+
+def process_alive(pid, started):
+    try:
+        process = psutil.Process(pid)
+        return process.create_time() == started and process.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.Error:
+        return True
+
+
+def geometry(wid):
+    result = run(['xwininfo', '-id', hex(wid)])
+    values = {}
+    fields = ('Absolute upper-left X', 'Absolute upper-left Y', 'Width', 'Height')
+    for line in result.stdout.splitlines():
+        key, separator, value = line.partition(':')
+        if separator and key.strip() in fields:
+            values[key.strip()] = int(value.strip())
+    require(result.returncode == 0 and len(values) == len(fields), 'application window geometry unavailable')
+    x, y, width, height = (values[field] for field in fields)
+    visible_width = max(0, min(1024, x + width) - max(0, x))
+    visible_height = max(0, min(768, y + height) - max(0, y))
+    return {'x': x, 'y': y, 'width': width, 'height': height,
+            'visible_width': visible_width, 'visible_height': visible_height,
+            'fits_screen': visible_width == width and visible_height == height}
+
+
 def resource_sample():
     rss = 0
     cpu = 0.0
@@ -142,15 +183,21 @@ def resource_sample():
     return rss, cpu
 
 
-def launch(conn, path, owned, classes, fixture, label):
-    report = {'visible_primary_window': False, 'normal_window_close': False, 'passed': False}
+def launch(conn, path, owned, classes, fixture, label, report, log):
+    report.update({'visible_primary_window': False, 'normal_window_close': False,
+              'normal_application_exit': False, 'passed': False})
     baseline = set(tree(conn))
+    original_processes = app_processes(owned)
     before_rss, before_cpu = resource_sample()
     started = time.monotonic()
     invocation = ['gio', 'launch', str(path)]
     if fixture:
         invocation.append(str(fixture))
-    result = run(invocation, 20)
+    # Redirect launch output away from subprocess pipes: a GUI descendant may
+    # keep inherited descriptors open after gio exits, which would otherwise
+    # make communicate() wait for the whole GUI instead of just its launcher.
+    result = subprocess.run(invocation, stdin=subprocess.DEVNULL, stdout=log,
+                            stderr=log, timeout=20)
     report['desktop_launch_exit_code'] = result.returncode
     require(result.returncode == 0, 'desktop launch command failed')
 
@@ -169,8 +216,21 @@ def launch(conn, path, owned, classes, fixture, label):
     found = primary()
     require(bool(found), 'application window disappeared during observation')
     wid = next(iter(found))
+    report['geometry'] = geometry(wid)
+    require(report['geometry']['visible_width'] >= 120 and report['geometry']['visible_height'] >= 80,
+            'application window unavailable on the screen')
     report['visible_primary_window'] = True
     report['window_attribution'] = 'package-owned-executable' if process_owned(found[wid]['pid'], owned) else 'desktop-window-class'
+    processes = {pid: started for pid, started in app_processes(owned).items() if pid not in original_processes}
+    for row in found.values():
+        pid = row['pid']
+        if pid > 0 and process_uid(pid) == UID and pid not in original_processes:
+            try:
+                processes[pid] = psutil.Process(pid).create_time()
+            except psutil.Error:
+                pass
+    report['identified_application_processes'] = len(processes)
+    require(bool(processes), 'application process identity could not be tracked for restart')
     after_rss, after_cpu = resource_sample()
     report['fixture_uid_rss_delta_bytes'] = max(0, after_rss - before_rss)
     report['fixture_uid_cpu_seconds_delta'] = round(max(0.0, after_cpu - before_cpu), 3)
@@ -180,12 +240,54 @@ def launch(conn, path, owned, classes, fixture, label):
     with Image.open(screenshot) as image:
         require(image.size == (1024, 768), 'unexpected capture geometry')
     report['screenshot_sha256'] = hashlib.sha256(screenshot.read_bytes()).hexdigest()
+    # Prefer the normal application quit shortcut so a tray application has
+    # an opportunity to exit rather than merely hiding its primary window.
+    run(['wmctrl', '-ia', hex(wid)])
+    run(['xdotool', 'key', 'ctrl+q'])
+    time.sleep(1)
     for window_id in matches():
         run(['wmctrl', '-ic', hex(window_id)])
-    require(wait_until(lambda: not matches(), 15), 'application did not close normally')
+    require(wait_until(lambda: not matches(), 15), 'application window did not close normally')
     report['normal_window_close'] = True
+    require(wait_until(lambda: not any(process_alive(pid, created) for pid, created in processes.items()), 15),
+            'primary application process remained running after window close')
+    report['normal_application_exit'] = True
     report['passed'] = True
     return report
+
+
+def launch_diagnostics(conn, owned, classes, log, target):
+    windows = tree(conn)
+    diagnostics = {
+        'visible_managed_windows': len(windows),
+        'package_owned_window_pids': sum(process_owned(row['pid'], owned) for row in windows.values()),
+        'matching_desktop_classes': sum(bool(row['classes'] & classes) for row in windows.values()),
+        'package_owned_processes': len(app_processes(owned)),
+        'window_classes': sorted({value for row in windows.values() for value in row['classes']
+                                  if re.fullmatch(r'[a-z0-9._+-]{1,128}', value)})[:32],
+    }
+    log.seek(0, os.SEEK_END)
+    size = log.tell()
+    log.seek(max(0, size - 128*1024))
+    message = log.read(128*1024).decode('utf-8', errors='replace').casefold()
+    patterns = {
+        'display': r'cannot open display|could not connect to display|xcb connection',
+        'qt_platform': r'platform plugin|qt.qpa|libxcb.*not found',
+        'missing_library': r'cannot open shared object|undefined symbol|not found',
+        'dbus': r'dbus|d-bus', 'locale': r'locale|encoding', 'permission': r'permission denied|not permitted',
+        'crash': r'segmentation fault|segfault|aborted|assertion.*failed|fatal',
+        'graphics': r'failed to create.*context|egl|opengl|libgl error',
+        'configuration': r'configuration|config.*failed|first.run',
+    }
+    diagnostics['application_log_categories'] = sorted(name for name, pattern in patterns.items()
+                                                       if re.search(pattern, message))
+    # Capture the disposable, synthetic display even when no attributable
+    # window exists. This review image is evidence of failure, not a pass.
+    if not target.exists():
+        run(['scrot', str(target)])
+    if target.is_file():
+        diagnostics['screen_sample_sha256'] = hashlib.sha256(target.read_bytes()).hexdigest()
+    return diagnostics
 
 
 def process_uid(pid):
@@ -219,8 +321,19 @@ def main():
         require(wait_until(lambda: run(['wmctrl', '-m']).returncode == 0, 8), 'window manager unavailable')
         conn = display.Display()
         for index in (1, 2):
-            report['launches'].append(launch(conn, path, owned, classes, fixture, f'{stage}-{index}'))
-        report['passed'] = all(result['passed'] for result in report['launches']) and len(report['launches']) == 2
+            launch_report = {}
+            report['launches'].append(launch_report)
+            label = f'{stage}-{index}'
+            with tempfile.TemporaryFile() as app_log:
+                try:
+                    launch(conn, path, owned, classes, fixture, label, launch_report, app_log)
+                except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as failure:
+                    launch_report['failure'] = str(failure) if type(failure) is RuntimeError else type(failure).__name__
+                    launch_report['diagnostics'] = launch_diagnostics(conn, owned, classes, app_log, OUT / f'{label}.png')
+                    raise
+
+        report['passed'] = (len(report['launches']) == 2 and all(
+            result['passed'] and result['normal_application_exit'] for result in report['launches']))
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, StopIteration) as error:
         report['failure'] = str(error) if type(error) is RuntimeError else type(error).__name__
     finally:

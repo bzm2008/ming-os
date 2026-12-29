@@ -91,7 +91,7 @@ def create_request(package, action, version, request_id):
         json.dump(request, stream)
 
 
-def transaction(package, action, version=None, timeout=480):
+def transaction(package, action, version=None, timeout=480, pause=False):
     request_id = secrets.token_hex(16)
     command(['runuser', '-u', USER, '--', '/usr/bin/python3', str(ROOT / 'backend.py'),
              'request', package, action, version or '', request_id], timeout=20)
@@ -102,7 +102,7 @@ def transaction(package, action, version=None, timeout=480):
                                        DEBIAN_FRONTEND='noninteractive')) as proc:
             # Match the Store UI's stream negotiation, keeping stdin open so
             # the download phase does not interpret EOF as a user pause.
-            proc.stdin.write(b'1')
+            proc.stdin.write(b'1p' if pause else b'1')
             proc.stdin.flush()
             try:
                 exit_code = proc.wait(timeout=timeout)
@@ -235,6 +235,10 @@ def install(item, report):
     report['preflight_preserved_dpkg'] = sha256(Path('/var/lib/dpkg/status')) == status_digest
     require(report['wrong_version_rejection']['state'] == 'candidate_changed'
             and report['preflight_preserved_dpkg'], 'wrong candidate must be rejected without a package mutation')
+    report['paused_download'] = transaction(package, 'install', metadata['version'], timeout=40, pause=True)
+    report['paused_download_preserved_dpkg'] = sha256(Path('/var/lib/dpkg/status')) == status_digest
+    require(report['paused_download']['state'] == 'paused' and report['paused_download_preserved_dpkg'],
+            'real Store download pause did not preserve the package database')
     report['transaction'] = transaction(package, 'install', metadata['version'])
     report['readback'] = check_readback(item, metadata, report['transaction'])
     report['download'] = archive(package, metadata)
@@ -333,6 +337,16 @@ def main():
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         report['failure'] = str(error) if type(error) is RuntimeError else type(error).__name__
     finally:
+        if args.stage in {'install', 'update', 'remove'}:
+            try:
+                audit = command(['dpkg', '--audit'], timeout=30, check=False)
+                report['dpkg_audit_clean'] = audit.returncode == 0 and not audit.stdout.strip() and not audit.stderr.strip()
+                if report['passed'] and not report['dpkg_audit_clean']:
+                    report['passed'] = False
+                    report['failure'] = 'package manager audit reported unfinished or inconsistent state'
+            except (OSError, subprocess.SubprocessError):
+                report['dpkg_audit_clean'] = False
+                report['passed'] = False
         (EVIDENCE / (args.stage + '.json')).write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     return 0 if report['passed'] else 1
 

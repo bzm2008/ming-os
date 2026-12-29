@@ -14,6 +14,8 @@ def read(path):
 
 
 def summarize(root, plan):
+    spark_review = read(Path(__file__).with_name('spark-listing-review.json'))
+    existing_brands = spark_review.get('same_brand_existing_listings', {})
     results = []
     for package in plan['packages']:
         directory = root / package
@@ -34,6 +36,8 @@ def summarize(root, plan):
             and remove.get('passed') is True and install.get('delta', {}).get('new_to_current_signed_dep11') is True)
         results.append({'package': package, 'channel_lifecycle_passed': lifecycle_passed,
                         'actual_update_passed': actual_update, 'update_status': update_status,
+                        'new_software_identity_passed': lifecycle_passed and package not in existing_brands,
+                        'preexisting_spark_presentation': existing_brands.get(package),
                         'history_status': history_status,
                         'steps': {'history-prepare': history, 'install': install, 'initial': initial, 'update': update,
                                   'post-update': post, 'remove': remove},
@@ -44,6 +48,7 @@ def summarize(root, plan):
             'graphical_polkit_tested': False, 'specialized_app_features_tested': False,
             'channel_lifecycle_passed_count': sum(row['channel_lifecycle_passed'] for row in results),
             'actual_update_passed_count': sum(row['actual_update_passed'] for row in results),
+            'new_software_identity_passed_count': sum(row['new_software_identity_passed'] for row in results),
             'no_new_version_count': sum(row['update_status'] == 'no-new-version' for row in results),
             'no_known_older_version_count': sum(row['history_status'] == 'no-known-older-version' for row in results),
             'passed': all(row['channel_lifecycle_passed'] for row in results)}
