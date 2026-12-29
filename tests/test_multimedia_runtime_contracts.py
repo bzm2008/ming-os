@@ -90,6 +90,29 @@ class MultimediaRuntimeContracts(unittest.TestCase):
         catalog = json.loads((
             ROOT / "assets" / "ming-store-catalog" / "vendor-official.json"
         ).read_text(encoding="utf-8"))
+        # A release filename is not necessarily the binary package Version
+        # (Xmind zero-pads filename components, QQ uses a distinct build ID,
+        # and WeChat's URL is mutable). Verify the exact reviewed tuple.
+        pins = {
+            "wechat": ("wechat", "4.1.13.29", "https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb",
+                       "d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b"),
+            "qq": ("linuxqq", "3.2.36-55723",
+                   "https://qqdl.gtimg.cn/qqfile/QQNTV2/9.9.38/release/1f13231a/QQ_3.2.36_261216_amd64_01.deb",
+                   "68da7d61a0798f79e65788fb8c07497e1800954c3b7110e510a576d21312f48c"),
+            "tencent-meeting": ("wemeet", "3.26.10.401",
+                                "https://updatecdn.meeting.qq.com/cos/72e0e0023e1d1e6d4123fba28821aea1/"
+                                "TencentMeeting_0300000000_3.26.10.401_x86_64_default.publish.officialwebsite.deb",
+                                "70f37b029209c0ef91be9813eebf6650c6cb9a00f7c718490158773e2fe6acaf"),
+            "dbeaver": ("dbeaver-ce", "26.3.1",
+                        "https://github.com/dbeaver/dbeaver/releases/download/26.3.1/dbeaver-ce-26.3.1-linux-x86_64.deb",
+                        "42f27e20e6adcb8652e5177a46a2cee10e7693e7d74894b5b6043da07ffb2a88"),
+            "xmind": ("xmind-vana", "27.2.4042-202612282018",
+                      "https://dl3.xmind.app/Xmind-for-Linux-amd64bit-27.02.04042-202612282018.deb",
+                      "3d49f29317b092d87fb0a7f01f6ca16d2fabe8564eb3d890bcac7feab058bd49"),
+            "utools": ("utools", "8.1.1", "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb",
+                       "bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3"),
+        }
+        actual = set()
         for item in catalog["applications"]:
             self.assertTrue(item["enabled"])
             if item.get("installation_mode") == "user-provided":
@@ -97,27 +120,16 @@ class MultimediaRuntimeContracts(unittest.TestCase):
                 continue
             self.assertEqual("catalog", item.get("installation_mode", "catalog"))
             self.assertEqual("vendor-deb", item["install_method"])
-            self.assertTrue(item["version"])
-            self.assertTrue(item["download_url"].startswith("https://"))
-            if item["app_id"] == "wechat":
-                # WeChat replaces this URL in place. Never trust the latest
-                # response without the exact reviewed package identity.
-                self.assertEqual("https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb",
-                                 item["download_url"])
-                self.assertEqual("4.1.13.29", item["version"])
-                self.assertEqual("d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b",
-                                 item["identity"]["sha256"])
-            elif item["app_id"] == "qq":
-                self.assertEqual("3.2.36-55723", item["version"])
-                self.assertTrue(item["download_url"].endswith("/1f13231a/QQ_3.2.36_261216_amd64_01.deb"))
-                self.assertEqual("68da7d61a0798f79e65788fb8c07497e1800954c3b7110e510a576d21312f48c",
-                                 item["identity"]["sha256"])
-            else:
-                self.assertIn(item["version"], item["download_url"])
+            self.assertEqual(["amd64"], item["architectures"])
+            self.assertIn(item["app_id"], pins)
+            self.assertEqual(pins[item["app_id"]], (item["package_name"], item["version"],
+                                                     item["download_url"], item["identity"]["sha256"]))
             self.assertEqual("sha256", item["identity"]["type"])
             self.assertRegex(item["identity"]["sha256"], r"^[0-9a-f]{64}$")
             self.assertGreater(item["download_size"], 0)
             self.assertGreater(item["installed_size"], 0)
+            actual.add(item["app_id"])
+        self.assertEqual(set(pins), actual)
         resolve = STORE_CORE.split("class VendorOfficialProvider", 1)[1].split(
             "class DebianAptProvider", 1
         )[0]
