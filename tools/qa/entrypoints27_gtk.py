@@ -192,11 +192,13 @@ with Path(__file__).with_suffix(".log").open("a") as trace:
             for name in APPLICATIONS:
                 if name != "ming-search":
                     assert name + ".desktop" in window.desktop.infos, name
+        assert "文件" not in window.status.get_label()
         stale = window.hits[0]
         install("2")
         assert not window.desktop.open(stale)
         wait_for("changed name in both windows", lambda: window.hits and TITLE + "2" in window.hits[0].title
                  and TITLE + "2" in grid.title(KEY))
+        assert "文件" not in window.status.get_label()
         capture("global-search")
         window.results.emit("row-activated", window.results.get_row_at_index(0))
         wait_for("global search launch", lambda: window.closed and launches() == ["1", "2"])

@@ -62,6 +62,7 @@ class Recorder(Gtk.Application):
     def build_ui(self):
         root = Gtk.Box()
         root.add_css_class('recorder-root')
+        root.add_css_class('recorder-content')
         self.window.set_child(root)
         # Both title regions are draggable and share the width of the navigation rail.
         titlebar = Gtk.Box()
@@ -90,7 +91,8 @@ class Recorder(Gtk.Application):
         bar.append(self.title)
         self.folder = self.button(bar, '录屏文件夹', self.open_folder)
         self.folder.set_valign(Gtk.Align.CENTER)
-        bar.append(Gtk.WindowControls(side=Gtk.PackType.END, decoration_layout=':minimize,maximize,close'))
+        bar.append(Gtk.WindowControls(side=Gtk.PackType.END, valign=Gtk.Align.CENTER,
+                                      decoration_layout=':minimize,maximize,close'))
         titlebar.append(Gtk.WindowHandle(child=bar, hexpand=True))
 
         self.record_mode = self.nav(rail, '屏幕录制', 'media-record-symbolic')

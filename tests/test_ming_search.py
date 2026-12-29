@@ -50,6 +50,16 @@ class SearchTests(unittest.TestCase):
         self.assertEqual([app], results("Firefox", "全部", [app], []))
         self.assertEqual(file, results("", "全部", [], [file])[0])
 
+    def test_missing_tools_and_duplicate_desktop_actions(self):
+        app = search.Hit("更新中心", "系统设置", "app", "ming-updates.desktop")
+        hits = search.search("更新中心", "全部", [app], [], active_ids={"ming-updates"})
+        self.assertEqual(len([hit for hit in hits if hit.kind in ("tool", "app")]), 1)
+        self.assertEqual(search.search("更新中心", "应用", [app], []), [app])
+        self.assertEqual(search.search("更新中心", "操作", [], [], active_ids=set()), [])
+        self.assertEqual(search.search("", "全部", [], [], active_ids=set())[1].target, "update")
+        self.assertEqual(search.search("", "全部", [], [], active_ids={"ming-updates"})[1].target,
+                         "ming-updates")
+
     def test_hot_catalog_normalization_excludes_queries_and_files(self):
         search.catalog_terms.cache_clear()
         self.addCleanup(search.catalog_terms.cache_clear)

@@ -163,6 +163,7 @@ class Desktop:
             terms = " ".join([app.generic_name, *app.keywords])
             hits.append(Hit(app.name, app.category, "app", key, app.icon, terms))
         self.infos, self.icons, self.apps = infos, icons, hits
+        self.active_ids = {name.removesuffix(".desktop") for name in infos}
         self.loading = False
 
     @cached_property
@@ -357,8 +358,7 @@ class SearchWindow(Adw.ApplicationWindow):
             self.inform("暂时无法读取应用，请稍后重新打开搜索")
             return
         self.desktop.replace_apps(entries)
-        if (self.stack.get_visible_child() == self.main and
-                (self.scope == "应用" or self.scope == "全部" and self.entry.get_text().strip())):
+        if self.stack.get_visible_child() == self.main and self.scope in ("应用", "全部", "操作"):
             # Rebuild rows on icon-only upgrades too. Do not repeat file I/O.
             self.hits = []
             self.render(self.file_results)
@@ -440,7 +440,8 @@ class SearchWindow(Adw.ApplicationWindow):
         use_apps = self.scope == "应用" or (self.scope == "全部" and query.strip())
         self.file_results = files
         loading = use_apps and getattr(self.desktop, "loading", False)
-        hits = [] if loading else search(query, self.scope, self.desktop.apps if use_apps else (), files)
+        hits = [] if loading else search(query, self.scope, self.desktop.apps if use_apps else (), files,
+                                         active_ids=getattr(self.desktop, "active_ids", None))
         if loading:
             self.status.set_label("正在读取本机应用…")
         elif self.notice:
@@ -449,6 +450,10 @@ class SearchWindow(Adw.ApplicationWindow):
             self.status.set_label("正在本机匹配文件名…")
         elif self.partial:
             self.status.set_label("只显示部分文件，可在「文件」中继续查找")
+        elif self.scope == "应用":
+            self.status.set_label(f"{len(hits)} 项结果" if query.strip() else "按应用名、类别或关键词查找")
+        elif self.scope in ("设置", "操作"):
+            self.status.set_label(f"{len(hits)} 项结果")
         elif not query.strip():
             self.status.set_label("试试「连不上 Wi-Fi」或「下载微信」")
         else:
@@ -472,7 +477,8 @@ class SearchWindow(Adw.ApplicationWindow):
             row = Gtk.ListBoxRow()
             row.hit = hit
             line = Gtk.Box(spacing=13)
-            icon = self.desktop.icons.get(hit.target) if hit.kind == "app" else None
+            icon_key = hit.target + ".desktop" if hit.kind == "tool" else hit.target
+            icon = self.desktop.icons.get(icon_key) if hit.kind in ("app", "tool") else None
             picture = Gtk.Image.new_from_gicon(icon) if icon else Gtk.Image(icon_name=hit.icon)
             picture.set_pixel_size(22)
             picture.add_css_class("badge")

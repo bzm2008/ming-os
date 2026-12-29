@@ -309,8 +309,12 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     except (ImportError, OSError, AttributeError):
         pass
     header.set_title_widget(Gtk.Box())
-    symbol = image("dialog-information-symbolic", 21)
-    symbol.add_css_class("brand-icon")
+    theme = Gtk.IconTheme.get_for_display(window.get_display())
+    if theme.has_icon("ming-feedback"):
+        symbol = image("ming-feedback", 36)
+    else:
+        symbol = image("dialog-information-symbolic", 21)
+        symbol.add_css_class("brand-icon")
     header.pack_start(symbol)
     header.pack_start(label("错误反馈中心", "brand"))
     toolbar.add_top_bar(header)

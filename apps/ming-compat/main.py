@@ -60,7 +60,9 @@ def launch(path=None, query=''):
         for k in ('start','end','top','bottom'):
             getattr(box,'set_margin_'+k)(24)
         scroll.set_child(box)
-        image=Gtk.Image.new_from_icon_name('application-x-executable-symbolic')
+        theme=Gtk.IconTheme.get_for_display(window.get_display())
+        mark='ming-compat' if path is None and theme.has_icon('ming-compat') else 'application-x-executable-symbolic'
+        image=Gtk.Image.new_from_icon_name(mark)
         image.set_pixel_size(44)
         box.append(image)
         heading=Gtk.Label(label=path.name if path else query or '打开 Windows 安装包',wrap=True,css_classes=['title-2'])

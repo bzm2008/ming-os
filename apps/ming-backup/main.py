@@ -13,6 +13,8 @@ def main():
     modes.add_argument("--migrate", action="store_const", const="migrate", dest="mode", help="从 Windows 迁移")
     modes.add_argument("--restore", action="store_const", const="restore", dest="mode", help="恢复备份")
     args = parser.parse_args()
+    from gi.repository import GLib
+    GLib.set_prgname("ming-migrate" if args.mode == "migrate" else "ming-backup")
     from backup_ui import launch
     return launch(args.mode or "backup")
 

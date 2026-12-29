@@ -95,9 +95,8 @@ class Window(Adw.ApplicationWindow):
         self.theme_id = self.theme.connect("notify::dark", self.theme_changed)
         self.theme_changed()
         header = Adw.HeaderBar()
-        logo = Gtk.Image.new_from_file(str(HERE / "ming-backup.svg"))
-        logo.set_pixel_size(31)
-        header.pack_start(box(logo, label("铭备", "brand"), gap=4))
+        self.logo = Gtk.Image(pixel_size=31)
+        header.pack_start(box(self.logo, label("铭备", "brand"), gap=4))
         self.nav = box(css="nav", gap=0, valign=Gtk.Align.CENTER)
         for key, titles in PAGES.items():
             tab = Gtk.ToggleButton(label=titles[0])
@@ -138,7 +137,10 @@ class Window(Adw.ApplicationWindow):
     def switch(self, tab, mode):
         if tab.get_active() and not self.busy:
             self.mode = mode
-            self.set_icon_name("ming-migrate" if mode == "migrate" else "ming-backup")
+            name = "ming-migrate" if mode == "migrate" else "ming-backup"
+            self.set_icon_name(name)
+            self.logo.set_from_file(str(HERE / (name + ".svg")))
+            self.set_title("Windows 迁移助手" if mode == "migrate" else "铭备 · 备份与恢复")
             self.source = self.destination = None
             self.setup()
 
@@ -410,7 +412,6 @@ def style():
 
 def launch(mode):
     program = "ming-migrate" if mode == "migrate" else "ming-backup"
-    GLib.set_prgname(program)
     app = Adw.Application(application_id="os.ming.Backup", flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def activate(application):
