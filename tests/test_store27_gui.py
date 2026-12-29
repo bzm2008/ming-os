@@ -239,12 +239,18 @@ class Store27NativeGtkTests(unittest.TestCase):
         self.assertTrue(all(isinstance(item.get_parent(), Gtk.ListBox) for item in cards))
         retry = next(item for item in widgets() if isinstance(item, Gtk.Button)
                      and item.get_label() == "重试" and item.get_mapped())
-        retry.emit("clicked")
-        # The active control must survive its own callback. Even a second
-        # immediate click cannot submit another authorization.
-        self.assertIs(retry.get_root(), window)
-        retry.emit("clicked")
-        wait(lambda: "测试事务完成" in labels())
+        # Leave high-idle background work pending until the retry result
+        # appears. Terminal state and its redraw must not require an idle UI.
+        blocker = GLib.idle_add(lambda: GLib.SOURCE_CONTINUE, priority=GLib.PRIORITY_HIGH_IDLE)
+        try:
+            retry.emit("clicked")
+            # The active control must survive its own callback. Even a second
+            # immediate click cannot submit another authorization.
+            self.assertIs(retry.get_root(), window)
+            retry.emit("clicked")
+            wait(lambda: "测试事务完成" in labels())
+        finally:
+            GLib.source_remove(blocker)
         self.assertEqual([("install", "debian-apt", "vlc")] * 2, events)
         self.assertGreaterEqual(controller.repository_preview.call_count, 3)
 

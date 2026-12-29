@@ -2949,9 +2949,17 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         # A retry click is still executing on the old row. Coalesce state
         # changes and let the worker start before rebuilding its controls.
         if current_page["name"] == "downloads" and not download_refresh["source"] and not jobs.closed:
-            download_refresh["source"] = GLib.idle_add(render_download_changes)
+            # Limit progress redraws to at most 25 per second. A spinning
+            # in-flight row must not starve completion on a busy GTK context.
+            download_refresh["source"] = GLib.timeout_add(40, render_download_changes)
 
-    jobs = StoreJobs(controller, GLib.idle_add, job_changed, GLib.timeout_add_seconds)
+    # idle_add still defers execution beyond the current signal. Dispatch
+    # queue state at regular main-loop priority, not idle priority, so a
+    # stream of redraws cannot leave a finished task marked as resolving.
+    def deliver_job(callback, *args):
+        return GLib.idle_add(callback, *args, priority=GLib.PRIORITY_DEFAULT)
+
+    jobs = StoreJobs(controller, deliver_job, job_changed, GLib.timeout_add_seconds)
 
     def dependency_dialog(packet, answer=None):
         policy = controller.core.install_review()
