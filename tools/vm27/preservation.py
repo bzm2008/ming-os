@@ -54,11 +54,12 @@ class Machine(run.VM):
         assert guard()
         prev.check_disk(self, gib=64)
         assert name in ("live", "preview", "legacy-installed", "provision", "seed", "incompatible",
-                        "cut", "after-cut", "first", "rejected", "recovered", "retry",
+                        "cut", "after-cut", "first", "unsafe-login", "rejected", "recovered", "retry",
                         "upgraded", "returned", "persisted")
         assert (name in ("live", "preview")) == (iso is not None)
         assert (self.preservation_media is None) == (name in ("live", "preview", "legacy-installed"))
-        assert self.disk.name == ("preflight-settings.qcow2" if name == "incompatible" else "disposable.qcow2")
+        overlays = {"incompatible": "preflight-settings.qcow2", "unsafe-login": "incompatible.qcow2"}
+        assert self.disk.name == overlays.get(name, "disposable.qcow2")
         self.phase = name
         assert not self.serial.exists()
         super().boot(name, iso)
@@ -281,15 +282,27 @@ def arm(vm, attempt):
         g.write(guest.ROOT + "/armed", attempt.encode())
 
 
-def incompatible(vm):
-    """Before the first write, C04 must refuse an unsupported personal settings format."""
-    base = vm.disk
-    vm.disk = vm.work / "preflight-settings.qcow2"
-    backup = vm.work / "check.nvram"
+@contextmanager
+def isolated_fault(vm, filename):
+    """Only the negative login/schema checks are overlays. Never resume a mutated A."""
+    assert filename in ("preflight-settings.qcow2", "incompatible.qcow2")
+    assert vm.disk == vm.work / "disposable.qcow2"
+    prev.check_disk(vm, gib=64)
+    base, vm.disk = vm.disk, vm.work / filename
+    backup = vm.work / (filename + ".nvram")
+    assert not vm.disk.exists() and not backup.exists()
     shutil.copyfile(vm.work / "nvram.fd", backup)
-    assert not vm.disk.exists()
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, vm.disk],
                    check=True, timeout=20)
+    yield
+    prev.check_disk(vm, gib=64)
+    vm.disk = base
+    shutil.copyfile(backup, vm.work / "nvram.fd")
+
+
+def incompatible(vm):
+    """Before the first write, C04 must refuse an unsupported personal settings format."""
+    assert vm.disk.name == "preflight-settings.qcow2" and vm.baseline == "c04"
     arm(vm, "incompatible")
     with vm.mounted(write=True) as (g, parts):
         g.mount(parts["home"], "/")
@@ -309,8 +322,39 @@ def incompatible(vm):
         assert prev.refusal_state(g, parts, "settings") == before
     vm.record("incompatible-refused", dict(unchanged_standby_sha256=before["standby_sha256"],
               boot_and_profile_unchanged=True, transaction_absent=True, isolated_overlay=True))
-    vm.disk = base
-    shutil.copyfile(backup, vm.work / "nvram.fd")
+
+
+def unsafe_login(vm):
+    """26.4.5 cannot preflight accounts. B must fail before installing unsafe login records."""
+    assert vm.baseline == "preview1" and vm.disk.name == "incompatible.qcow2"
+    with vm.mounted(write=True) as (g, parts):
+        g.mount_ro(parts["B"], "/")
+        pin.verify_installed(g, vm.new, "B")
+        accounts = prev.account_digests(g)
+        assert not g.exists(MIGRATION)
+        g.umount_all()
+        g.mount(parts["A"], "/")
+        path = "/etc/lightdm/lightdm.conf.d/99-legacy-fixture.conf"
+        assert not g.exists(path) and not g.is_symlink(path)
+        g.write(path, b"[Seat:*]\nautologin-user=mingtester\n")
+    vm.boot("unsafe-login")
+    vm.finish(225, "guest-reset")
+    with vm.mounted() as (g, parts):
+        g.mount_ro(parts["B"], "/")
+        assert not g.exists(MIGRATION) and prev.account_digests(g) == accounts
+        g.umount_all()
+        g.mount_ro(parts["home"], "/")
+        tx = json.loads(g.read_file(prev.TRANSACTION))
+        assert tx["status"] == "rollback_required" and tx["boot_target"] == "A"
+        assert tx["checksum"] == vm.new["iso_sha256"] and tx["build_id"] == vm.new["build_id"]
+        assert "自动登录" in tx["failure_reason"] and vm.read_home(g, False) == vm.before
+        g.umount_all()
+        g.mount_ro(parts["boot"], "/")
+        env = g.read_file("/grub/grubenv").decode().splitlines()
+        for field in ("saved_entry", "next_entry"):
+            assert [s for s in env if s.startswith(field + "=")] == [field + "=" + prev.ENTRY + "A"]
+    vm.record("unsafe-login-refused", dict(unchanged_user_data=True, no_account_write=True,
+              rollback_required=True, boot_target="A", unsafe_guest_never_logged_in=True, isolated_overlay=True))
 
 
 def cut_proof(raw):
@@ -372,6 +416,10 @@ def stage(vm, attempt):
     raw = vm.finish(890)
     assert raw.count(b"PRESERVE_STAGING") == raw.count(b"PRESERVE_STAGED") == 1
     vm.inspect("pending", key=attempt + "-pending")
+    if vm.baseline == "preview1" and attempt == "first":
+        with isolated_fault(vm, "incompatible.qcow2"):
+            unsafe_login(vm)
+        vm.inspect("pending", key="safe-pending-restored")
     with vm.mounted(write=True) as (g, parts):
         g.mount(parts["B"], "/")
         pin.verify_installed(g, vm.new, "B")
@@ -385,7 +433,8 @@ def stage(vm, attempt):
 
 def rehearse(vm):
     if vm.baseline == "c04":
-        incompatible(vm)
+        with isolated_fault(vm, "preflight-settings.qcow2"):
+            incompatible(vm)
     with vm.mounted() as (g, parts):
         vm.initial_boot = beta_cut.boot_record(g, parts)
         vm.pristine = g.checksum_device("sha256", parts["B"])

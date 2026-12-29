@@ -229,3 +229,36 @@ def test_signed_tree_requires_independent_boot_evidence(qa):
     data["alpha"]["signature_verified"] = False
     with pytest.raises(AssertionError):
         tree.verify(data, boots, sums, reference)
+
+
+@pytest.mark.parametrize("failure", [None, "migration", "data", "reason", "entry"])
+def test_legacy_unsafe_login_is_not_a_successful_migration(qa, monkeypatch, failure):
+    from contextlib import contextmanager
+    disk = MagicMock()
+    disk.exists.return_value = disk.is_symlink.return_value = False
+    tx = {"status": "rollback_required", "boot_target": "A", "checksum": RECEIPT["iso_sha256"],
+          "build_id": RECEIPT["build_id"], "failure_reason": "自动登录" if failure != "reason" else "健康检测超时"}
+    entries = [f"{key}={qa.prev.ENTRY}A" for key in ("saved_entry", "next_entry")]
+    if failure == "entry":
+        entries[0] = entries[0][:-1] + "B"
+    disk.read_file.side_effect = [json.dumps(tx).encode(), "\n".join(entries).encode()]
+
+    @contextmanager
+    def mounted(**kw):
+        yield disk, {"A": "A", "B": "B", "home": "profiles", "boot": "boot"}
+
+    monkeypatch.setattr(qa.pin, "verify_installed", lambda *_: None)
+    results = iter([{}, {"altered": True} if failure == "migration" else {}])
+    monkeypatch.setattr(qa.prev, "account_digests", lambda _: next(results))
+    vm = SimpleNamespace(baseline="preview1", disk=Path("incompatible.qcow2"), mounted=mounted,
+                         new=RECEIPT, before={"valid": True}, read_home=lambda *_: {"valid": failure != "data"},
+                         boot=MagicMock(), finish=MagicMock(), record=MagicMock())
+    if failure:
+        with pytest.raises(AssertionError):
+            qa.unsafe_login(vm)
+        vm.record.assert_not_called()
+    else:
+        qa.unsafe_login(vm)
+        vm.record.assert_called_once()
+    vm.boot.assert_called_once_with("unsafe-login")
+    vm.finish.assert_called_once_with(225, "guest-reset")
