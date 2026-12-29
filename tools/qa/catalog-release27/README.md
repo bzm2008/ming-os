@@ -38,11 +38,18 @@ real provider's trusted main origin and source package checks.
 | --- | --- |
 | `InRelease` | `bfacad4ca61899ce20d4a0d439f29339f66541561b67506364efb88e27dee870` |
 | `main/Contents-amd64.gz` | `3fb7f46705dee87d0721df64b7bc461a862edb4933c358973d55954e1fb0db48` |
+| `main/Contents-all.gz` | `6e22294506feb918d3cd53c3296512911c2fb7ce6bb695d8ee6020a452b39094` |
 | `main/dep11/Components-amd64.yml.gz` | `782b0a6b58526790764605aabf84356d1cfa7fda562d1b154ccb8998da73a9a2` |
 | `main/binary-amd64/Packages.xz` | `be3d7d96a040eda0505c1808cccc67f183bbc05dff0842c50f88e6c396557412` |
 
 The names and desktop IDs derive from package metadata/Contents; app purposes
-are curated summaries. Debian main is the selected distribution channel. The
+are curated summaries. Chinese publisher projects such as Deepin and UKUI
+are complemented by international applications for practical tasks used in
+China, including WDL/OOXML document access, QR generation, bulk file renaming,
+Python learning, source development, office, scientific work, accessibility
+and media tools. This classification identifies the intended tasks and the
+publisher origin where evident; it does not claim country-specific download
+rankings or verified user-popularity data for individual international apps. Debian main is the selected distribution channel. The
 Ming catalog does not ship these package binaries and does not claim their
 precise license using only repository metadata. Each installed application's
 copyright file is checked and recorded by SHA256.
@@ -58,7 +65,7 @@ pilot. The independent plan can be inspected without mutating the host:
 python3 tools/qa/catalog-release27/plan.py --shard 0 --shard-size 6
 ```
 
-With six packages per shard the first 138 entries span indexes 0–22. The twelve additional practical applications form a separate second batch in indexes 23–24, preserving every original assignment. CI shards
+With six packages per shard the first 138 entries span indexes 0–22. The twelve additional practical applications form indexes 23–24. The third, 38-entry batch forms indexes 25–31 (last two packages), preserving every first- and second-batch assignment. CI shards
 are independent; launch failures, mismatched package identities and missing
 artifacts never pass automatically. To avoid excess runtime, run the pilot
 before dispatching the wider matrix. No download/installation can run from
@@ -99,7 +106,7 @@ A point-release archive frequently has no higher candidate available after
 refresh. `snapshot-versions.json` contains independently read official Debian
 Snapshot metadata for six exact trixie archive times between 2023-07-01 and
 2025-08-10. Discovery found a differently versioned package of matching source
-identity for 132 of the first 138 entries and all twelve entries in the second batch. Six had no different version at
+identity for 132 of the first 138 entries, all twelve in the second batch, and 28 of 38 in the third batch; 172 of the 188 in total. Six had no different version at
 these times: `dekko`, `efte`, `hexwalk`, `prerex`, `vimb`, `xcrysden`.
 The manifest contains the InRelease and Packages-file hashes for each date and
 the exact previous package version and SHA256 for each candidate; a difference
