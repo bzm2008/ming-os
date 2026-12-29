@@ -945,8 +945,11 @@ class StoreController:
         local = bool(shutil.which("dpkg-deb") and os.access("/usr/local/sbin/ming-package-installer", os.X_OK))
         status("local-deb", None, "可检查软件包" if local else "不可用",
                "先核对包名、架构和来源，再授权安装。" if local else "缺少 DEB 管理组件。")
-        status("flatpak", None, "外部管理" if shutil.which("flatpak") else "未安装",
-               "本商店尚未接入 Flatpak 搜索及安装。")
+        reviewed = len(_publisher_search(""))
+        runtime = bool(shutil.which("flatpak"))
+        status("flatpak", reviewed, "按需核验" if runtime and reviewed else "不可用",
+               ("已收录 %d 项个人应用。打开详情后再联网检查来源、权限和共享运行时。" % reviewed
+                if runtime and reviewed else "本机缺少个人应用组件，或暂无适配当前架构的条目。"))
         return rows
 
     def inventory(self, query="", source_id=None, section=None):

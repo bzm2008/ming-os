@@ -157,7 +157,7 @@ def installed_evidence(report):
     report["desktop_exec"] = ("Exec=/usr/local/bin/ming-firefox --class ming-browser %U" in fields
                               and not any("--profile" in line for line in fields if line.startswith("Exec=")))
     package = subprocess.check_output(["/usr/bin/dpkg-query", "-W", "-f=${Version}", "firefox-esr"],
-                                      text=True, timeout=6)
+                                      universal_newlines=True, timeout=6)
     report["esr_package"] = package.startswith("153.9.") and Path("/usr/bin/firefox-esr").is_file()
     config = ESR / "ming-storage.cfg"
     bootstrap = ESR / "defaults/pref/ming-storage.js"

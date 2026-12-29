@@ -216,6 +216,21 @@ def browser_download(vm):
     time.sleep(2)
 
 
+def browser_diagnostics(vm, g):
+    from storage_browser import DIAGNOSTIC, safe_json
+    name = str(DIAGNOSTIC)
+    require(g.is_file(name) and not g.is_symlink(name) and g.realpath(name)==name
+            and 0 < g.filesize(name) < 1024, 'missing isolated browser diagnostics')
+    info = g.statns(name)
+    user = g.statns('/home/mingtester')
+    require(info['st_nlink']==1 and info['st_uid']==user['st_uid'] and info['st_uid']>=1000
+            and not info['st_mode'] & 0o077, 'invalid diagnostic ownership')
+    report = json.loads(g.read_file(name))
+    data = safe_json(report)
+    (vm.out/'storage-browser-diagnostics.json').write_bytes(data)
+    return report
+
+
 def browser_evidence(vm, g):
     from storage_browser import CONTENT
 
@@ -273,6 +288,7 @@ def exercise(vm, secret):
         verify_windows(vm, 'after-install')
     prepare(vm)
     results = {}
+    saved_from_browser = False
     for phase in PHASES:
         vm.boot('storage-'+phase)
         drives = {Path(d['inserted']['file']).name: d['inserted']['ro']
@@ -330,7 +346,17 @@ def exercise(vm, secret):
             vm.key('ret')
             time.sleep(1)
             if vm.storage_browser and not getattr(vm, 'storage_recovery_only', False):
-                browser_download(vm)
+                try:
+                    browser_download(vm)
+                    saved_from_browser = True
+                except (RuntimeError, TimeoutError):
+                    # Never change a selected location just to pass. Cancel the
+                    # disposable picker and collect strictly bounded diagnostics.
+                    vm.capture('storage-browser-failed')
+                    vm.key('esc')
+                    time.sleep(.6)
+                    vm.key('alt+f4')
+                    time.sleep(2)
             normal_power(vm, 'shutdown')
             with appliance(vm, True) as (g, current):
                 require(current == check, 'identity changed')
@@ -339,7 +365,12 @@ def exercise(vm, secret):
                         'missing active account result')
                 result = json.loads(g.read_file(evidence))
                 if vm.storage_browser and not getattr(vm, 'storage_recovery_only', False):
-                    browser_evidence(vm, g)
+                    observation = browser_diagnostics(vm, g)
+                    if saved_from_browser:
+                        browser_evidence(vm, g)
+                    else:
+                        (vm.out/'storage-firefox.json').write_text(json.dumps(
+                            dict(tested=True, passed=False, failure='save_did_not_complete')))
             require(set(result) <= {'passed', 'stage', 'ntfs_sha256', 'vfat_sha256', 'error',
                                     'synthetic_hibr_header', 'existing_directory', 'signature_locked',
                                     'nvme_ntfs_unmounted_unknown', 'nvme_ntfs_count'}
@@ -378,4 +409,9 @@ def exercise(vm, secret):
         (vm.out/'storage-recovery-only.json').write_text(json.dumps(
             dict(recovery_passed=True, full_acceptance=False, browser_tested=False)))
         return
+    if vm.storage_browser:
+        require(saved_from_browser and observation['export_state']==12 and not observation['saved_home']
+                and all(observation[key] for key in ('desktop_exec','esr_package','template','page_received',
+                        'fixture_sent','target_verified','fuse_ready','old_fd_rejected','saved_secondary')),
+                'browser did not complete the verified supplemental disk download')
     (vm.out/'passed.txt').write_text('Separate ext4 volumes, one USB disk, disconnect, reattach by UUID and restore\n')
