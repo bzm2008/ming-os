@@ -1,5 +1,6 @@
 """One-shot X11 measurements. Never installed on the ISO."""
 import json
+import math
 import os
 from pathlib import Path
 import pwd
@@ -15,9 +16,10 @@ OUT = HOME / '.cache/ming-qa-ab'
 PRIMARY = ('search', 'files', 'settings', 'store', 'papyrus', 'music', 'tea', 'recorder', 'browser')
 OTHER = ('terminal', 'calculator', 'notes', 'calendar', 'photos', 'archive', 'video', 'print',
          'media-assist', 'reader', 'share', 'care', 'monitor', 'backup', 'migrate', 'ime',
-         'checksum', 'compat', 'feedback', 'updates')
+         'checksum', 'compat', 'open-package', 'feedback', 'updates')
 TOOLS = ('notes', 'calendar', 'photos', 'archive', 'video', 'print')
-SERVICES = ('ming-session', 'ming-wm', 'ming-shell', 'ming-powerd', 'ming-updated', 'fcitx5')
+SERVICES = ('ming-session', 'ming-wm', 'ming-shell', 'ming-powerd', 'ming-updated', 'fcitx5',
+            'pipewire', 'pipewire-pulse', 'wireplumber', 'lxpolkit')
 ROTATION = ('search', 'files', 'settings', 'store', 'papyrus', 'music', 'tea', 'recorder', 'browser', 'search')
 AUTOSTART = ('ming-cursor', 'ming-ime-upgrade', 'ming-polkit', 'fcitx5', 'org.fcitx.Fcitx5',
              'ming-updated', 'ming-notify', 'ming-account', 'ming-update-check')
@@ -72,6 +74,8 @@ def owns(name, args):
         return tokens[0] == 'electron' and target in args
     if name == 'terminal':
         return 'ming-term' in tokens
+    if name == 'open-package':
+        return 'ming-open-package' in tokens or '/usr/local/lib/ming-os/ming-compat/center.py' in args
     return ('ming-' + name in tokens or '/usr/local/lib/ming-os/ming-' + name + '/main.py' in args)
 
 
@@ -130,7 +134,11 @@ def service_sample():
             for name in SERVICES:
                 if name in tokens or proc.name() == name:
                     cpu = proc.cpu_times()
-                    result[name] = [round(1000 * (cpu.user + cpu.system)), proc.memory_full_info().pss // 1024]
+                    pss = proc.memory_full_info().pss // 1024
+                    totals = result.setdefault(name, [0, 0, 0])
+                    totals[0] += round(1000 * (cpu.user + cpu.system))
+                    totals[1] += pss
+                    totals[2] += 1
                     break
         except (psutil.Error, OSError, AttributeError):
             continue
@@ -334,7 +342,7 @@ def exercise_hour(data, ready, counters, generation, screen):
         checkpoint(data)
 
 
-def interact(screen, win, name, item):
+def interact(screen, win, name, item, launched):
     """Bracket a sustained paint following real XTEST events; do not identify a repaint as a semantic pass."""
     from Xlib import X, XK
     from Xlib.ext import xtest
@@ -353,15 +361,16 @@ def interact(screen, win, name, item):
     item['control_pixels'] = baseline
     threshold = max(450 if scroll else 48, 4 * baseline)
     start = monotonic()
+    item["action_at_ms"] = math.ceil(1000 * (start - launched))
     for kind in ((X.ButtonPress, X.ButtonRelease) if scroll else (X.KeyPress, X.KeyRelease)):
         xtest.fake_input(display, kind, 5 if scroll else key)
     display.flush()
     first = None
     low = 0
     while ms(start) < 1500 and screen.active(win):
-        prior = ms(start)
+        prior = math.floor(1000 * (monotonic() - start))
         image = screen.pixels(win)
-        stamp = ms(start)
+        stamp = math.ceil(1000 * (monotonic() - start))
         if change(control, image) > threshold:
             if first is not None:
                 item.update(response_low_ms=low, response_ms=first)
@@ -426,7 +435,7 @@ def attempt(screen, name, iteration, item):
             image.save(OUT / (name + '.png'))
             item['screenshot'] = 1
         if name in PRIMARY:
-            interact(screen, win, name, item)
+            interact(screen, win, name, item, start)
         item['stage'] = 'close'
     finally:
         if item['stage'] == 'close':

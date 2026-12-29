@@ -100,6 +100,31 @@ class ApplicationBenchmark(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.compare(a, bad)
 
+    def test_idle_and_services(self):
+        data = dict(initial=[2048000, 1024000, 0, 8000, 2000, 32, 900000, 500, 0],
+                    idle=[2048000, 1000000, 0, 16000, 2800, 32, 901000, 504, 0], idle_ms=20005)
+        self.assertEqual(compare.idle(data)['busy_pct'], 10)
+        with self.assertRaises(ValueError):
+            compare.idle(dict(data, idle_ms=4000))
+        a = dict(service_fields=['cpu_ms', 'pss_kib', 'processes'],
+                 results=dict(idle_services={'ming-wm': [10, 5000, 1], 'ming-shell': [50, 30000, 1]}))
+        b = dict(results=dict(idle_services={'ming-shell': [22, 23000, 1]}))
+        result = compare.session(a, b)['idle_services']
+        self.assertEqual(result['not_seen_on_both'], ['ming-wm'])
+        self.assertEqual(result['delta']['ming-shell']['pss_kib'], -7000)
+
+    def test_report_inventory_is_bounded(self):
+        self.assertEqual(len(set(guest.PRIMARY + guest.OTHER)), 30)
+        self.assertEqual(sum(guest.attempts(name, 'full') for name in guest.PRIMARY + guest.OTHER), 57)
+        data = dict(apps={}, start_services={'ming-shell': [10, 12000, 1]},
+                    xdg=dict(declared=8, eligible=5, missing_or_invalid=0, reviewed={'ming-polkit': 1}))
+        self.assertEqual(probe.validated(data, 'full'), data)
+        for bad in (dict(data, start_services={'private': [10, 5, 1]}),
+                    dict(data, xdg=dict(data['xdg'], reviewed={'unknown': 1})),
+                    dict(data, quiet=[[9]*10], endurance=[])):
+            with self.assertRaises(RuntimeError):
+                probe.validated(bad, 'full')
+
     def test_hour_continuity_and_growth(self):
         rows = [[36000*i, 2000000, 1200000, 1000, i*4000, i*250, 40, 150000, 800, 1] for i in range(1, 101)]
         self.assertFalse(compare.endurance(rows)['growth_alerts'])

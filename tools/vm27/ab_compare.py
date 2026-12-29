@@ -6,7 +6,7 @@ from statistics import median
 COUNTERS = ('total_kib', 'available_kib', 'swap_kib', 'cpu_ticks', 'busy_ticks', 'processes',
             'rss_sum_kib', 'fds', 'unreadable_fds')
 METRICS = ('mapped_ms', 'paint_ms', 'response_low_ms', 'response_ms', 'pss_kib', 'cpu_ms',
-           'read_bytes', 'write_bytes')
+           'read_bytes', 'write_bytes', 'gpu_busy_pct')
 
 
 def statistic(values):
@@ -33,6 +33,32 @@ def comparable(rows, field):
     return len({(row['reused'], bool(row['resident_before'])) for row in rows}) == 1
 
 
+def idle(data):
+    """Screen idle, 10–30 seconds after the session is ready. Includes observer overhead."""
+    a, b = (dict(zip(COUNTERS, data[key])) for key in ('initial', 'idle'))
+    total = b['cpu_ticks'] - a['cpu_ticks']
+    busy = b['busy_ticks'] - a['busy_ticks']
+    if total <= 0 or not 0 <= busy <= total or not 20000 <= data['idle_ms'] <= 30000:
+        raise ValueError('unexpected idle interval')
+    return dict(busy_pct=round(100*busy/total, 3), elapsed_ms=data['idle_ms'],
+                available_kib=b['available_kib'], swap_kib=b['swap_kib'], processes=b['processes'],
+                rss_sum_kib=b['rss_sum_kib'], fds=b['fds'], unreadable_fds=b['unreadable_fds'])
+
+
+def session(before, after):
+    result = {}
+    for key in ('idle', 'disk'):
+        a, b = before.get(key, {}), after.get(key, {})
+        result[key] = {metric: b[metric] - a[metric] for metric in sorted(a.keys() & b.keys())}
+    for key in ('start_services', 'idle_services', 'end_services'):
+        a, b = before['results'].get(key, {}), after['results'].get(key, {})
+        result[key] = {'not_seen_on_both': sorted(a.keys() ^ b.keys()), 'delta': {}}
+        for name in sorted(a.keys() & b.keys()):
+            result[key]['delta'][name] = dict(zip(before['service_fields'],
+                                                   [y-x for x, y in zip(a[name], b[name])]))
+    return result
+
+
 def compare(before, after):
     if (before['side'] != 'baseline' or after['side'] != 'candidate'
             or any(before[key] != after[key] for key in ('pair', 'mode', 'memory_mib', 'graphics', 'network'))
@@ -43,7 +69,7 @@ def compare(before, after):
               'complete_launch_coverage': before['launch_passed'] and after['launch_passed'],
               'method': 'candidate minus baseline, medians of all corresponding observations; '
                         'no inferential significance, no cache flush, fixed A then B order',
-              'apps': {}}
+              'session_deltas': session(before, after), 'apps': {}}
     a, b = (side['results']['apps'] for side in (before, after))
     for name in sorted(set(a) | set(b)):
         app = result['apps'][name] = {}

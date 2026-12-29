@@ -59,6 +59,7 @@ jobs:
           set -euo pipefail
           sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" \
             LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B tools/vm27/ab_probe.py "$RUNNER_TEMP" "${{ matrix.memory }}"
           for report in "$RUNNER_TEMP"/ab-results/*/report.json; do
             jq -e '.launch_passed==true and .clean_shutdown==true and .stage=="finished" and

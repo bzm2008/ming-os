@@ -27,7 +27,7 @@ BASE = ('52245909844', '840c035ac465630abb3e45ed395cd2292239c8bb',
 ENTRY = '/etc/xdg/autostart/ming-qa-ab.desktop'
 UNIT = '/etc/systemd/system/ming-qa-ab.service'
 LINK = '/etc/systemd/system/multi-user.target.wants/ming-qa-ab.service'
-NUMBERS = {'gpu_busy_pct', 'search_m', 'scroll_px', 'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
+NUMBERS = {'action_at_ms', 'gpu_busy_pct', 'search_m', 'scroll_px', 'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
            'resident_before', 'reused', 'processes', 'pss_kib', 'pss_missing', 'cpu_ms',
            'read_bytes', 'write_bytes', 'io_missing', 'screenshot'}
 ERRORS = ('RuntimeError', 'TimeoutExpired', 'FileNotFoundError', 'PermissionError',
@@ -140,7 +140,7 @@ def validated(data, mode):
             require(type(row) is list and len(row) == len(ab_compare.COUNTERS) and all(map(number, row)), 'invalid counters')
     for key in ('start_services', 'idle_services', 'end_services'):
         for name, pair in data.get(key, {}).items():
-            require(name in guest.SERVICES and type(pair) is list and len(pair) == 2
+            require(name in guest.SERVICES and type(pair) is list and len(pair) == 3
                     and all(map(number, pair)), 'invalid service')
     require(number(data.get('elapsed_ms', 0)) and number(data.get('idle_ms', 0)), 'invalid duration')
     if 'quiet' in data or 'endurance' in data:
@@ -185,6 +185,11 @@ def inspect(vm):
     with appliance(vm, True) as (g, build):
         verify_oobe(g)
         data = validated(json.loads(read(g, str(guest.OUT / 'report'), 262144)), vm.ab_check)
+        if 'initial' in data:
+            total = data['initial'][0]
+            require(vm.memory * 800 <= total <= vm.memory * 1024 and all(
+                data[key][0] == total and 0 < data[key][1] <= total
+                for key in ('initial', 'idle', 'final') if key in data), 'unexpected memory profile')
         vm.report['results'] = data
         missing = vm.report['unverified_launch'] = []
         responses = vm.report['response_unresolved'] = []
@@ -208,7 +213,10 @@ def inspect(vm):
             elif name not in missing:
                 missing.append(name)
         vm.report['response_coverage'] = not responses
+        if 'idle' in data:
+            vm.report['idle'] = ab_compare.idle(data)
         if vm.ab_check == 'hour':
+            vm.report['rotation'] = guest.ROTATION
             vm.report['endurance_passed'] = False
             if len(data.get('quiet', [])) == 100 and all(
                     row['stage'] == 'closed' for row in data['endurance']):
@@ -254,6 +262,10 @@ def exercise_apps(vm, secret):
 def main(folder, memory):
     require(ci_only() and memory in (2048, 4096), 'expected private KVM runner')
     mode, pins = request((HERE / 'ab-request').read_text())
+    qa_commit = os.environ['GITHUB_SHA']
+    qa_run = os.environ['GITHUB_RUN_ID']
+    require(re.fullmatch('[a-f0-9]{40}', qa_commit) and re.fullmatch('[1-9][0-9]{5,15}', qa_run),
+            'missing workflow identity')
     pair = secrets.token_hex(8)  # Non-secret label for this single process / sequential runner only.
     reports = {}
     for side, (number, commit, digest, size) in pins.items():
@@ -277,17 +289,22 @@ def main(folder, memory):
             vm.performance_check = None
             vm.evidence = folder / 'ab-results' / side
             vm.evidence.mkdir(parents=True)
-            vm.report = dict(schema=2, pair=pair, side=side, mode=mode, iso_run=number, memory_mib=memory,
+            vm.report = dict(schema=3, pair=pair, side=side, mode=mode, iso_run=number, memory_mib=memory,
+                             qa_commit=qa_commit, qa_run=qa_run, iso_size=size, version=version,
                              build_id=build['build_id'], iso_sha256=digest, source_commit=commit,
                              launch_passed=False, graphics='std VGA', network='none', vcpus=4, firmware='bios',
                              gpu='optional guest gpu_busy_percent, absent means unavailable',
-                             counter_keys=ab_compare.COUNTERS, service_fields=['cpu_ms', 'pss_kib'],
+                             counter_keys=ab_compare.COUNTERS, service_fields=['cpu_ms', 'pss_kib', 'processes'],
                              interactions='search: m; store: wheel down; other primary: Tab',
                              order='first invocation since login, then reopen after close; shared caches retained')
             try:
                 save(vm, 'install')
                 run.exercise(vm, iso, 1)
                 reports[side] = vm.report
+            except Exception as exc:
+                vm.report['failure_class'] = type(exc).__name__ if type(exc).__name__ in ERRORS else 'other'
+                save(vm, vm.report['stage'])
+                raise
             finally:
                 vm.stop()
     if len(reports) == 2:
