@@ -145,6 +145,18 @@ class MingStoreCatalogTests(unittest.TestCase):
             self.assertTrue(item["vendor_homepage"].startswith("https://"))
             self.assertTrue(provider.resolve(item["app_id"])["requires_user_artifact"])
 
+    def test_file_viewer_launch_mode_requires_explicit_curated_mime_identity(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        item = provider.get("mupdf")
+        self.assertEqual("open-file", item["launch_mode"])
+        self.assertEqual(["application/pdf"], item["file_mime_types"])
+        for change in ({"file_mime_types": []}, {"file_mime_types": ["invalid"]},
+                       {"desktop_ids": []}, {"launch_mode": "execute"}):
+            with self.assertRaises(self.core.InvalidCatalog):
+                provider._validate_item(dict(item, **change))
+        with self.assertRaises(self.core.InvalidCatalog):
+            self.core.VendorOfficialProvider(catalog_root=CATALOG_ROOT)._validate_item(item)
+
     def test_provider_interface_has_required_operations(self):
         required = {"refresh_catalog", "search", "get", "resolve", "installed_state"}
         self.assertTrue(required.issubset(set(dir(self.core.Provider))))

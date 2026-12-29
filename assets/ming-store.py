@@ -2558,9 +2558,45 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 info = Gio.DesktopAppInfo.new_from_filename(str(path))
                 if info and info.should_show():
                     return info
+                # Only a specifically curated file viewer may expose its
+                # root-owned NoDisplay MIME association in the Store.
+                if (info and item.get("launch_mode") == "open-file"
+                        and base == "/usr/share/applications" and info.get_boolean("NoDisplay")
+                        and not info.get_is_hidden() and info.get_string("Type") == "Application"
+                        and set(item.get("file_mime_types") or ()).issubset(info.get_supported_types() or ())
+                        and (info.supports_files() or info.supports_uris())):
+                    return info
         return None
 
-    def open_app(_button, app):
+    def open_label(item):
+        return "打开文件" if item.get("launch_mode") == "open-file" else "打开"
+
+    def open_app(_button, app, item=None):
+        if item and item.get("launch_mode") == "open-file":
+            dialog = Gtk.FileDialog(title="选择要打开的本地文档")
+            allowed = Gtk.FileFilter()
+            allowed.set_name("支持的文档")
+            for mime in item["file_mime_types"]:
+                allowed.add_mime_type(mime)
+            filters = Gio.ListStore.new(Gtk.FileFilter)
+            filters.append(allowed)
+            dialog.set_filters(filters)
+
+            def finished(_dialog, result):
+                try:
+                    selected = dialog.open_finish(result)
+                except GLib.Error:
+                    return
+                if not selected.get_path():
+                    add_message("无法打开文件", "请选择本机的文档。", "error")
+                    return
+                try:
+                    app.launch([selected], None)
+                except GLib.Error as exc:
+                    add_message("无法打开软件", str(exc), "error")
+
+            dialog.open(window, None, finished)
+            return
         try:
             app.launch([], None)
         except GLib.Error as exc:
@@ -2702,9 +2738,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if state.get("installed"):
             app = desktop_entry(item)
             if app:
-                launch = Gtk.Button(label="打开", valign=Gtk.Align.CENTER)
+                launch = Gtk.Button(label=open_label(item), valign=Gtk.Align.CENTER)
                 launch.add_css_class("store-pill")
-                launch.connect("clicked", open_app, app)
+                launch.connect("clicked", open_app, app, item)
                 row.add_suffix(launch)
         primary_action = None
         if item.get("source_id") != "desktop":
@@ -2833,8 +2869,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if (item.get("_installed_state") or {}).get("installed"):
                 app = desktop_entry(item)
                 if app:
-                    launch = Gtk.Button(label="打开")
-                    launch.connect("clicked", open_app, app)
+                    launch = Gtk.Button(label=open_label(item))
+                    launch.connect("clicked", open_app, app, item)
                     action_box.append(launch)
             if item.get("source_id") != "desktop":
                 action_button(card, item, forced_action=forced_action)
@@ -2917,8 +2953,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 button.set_label("进度")
                 button.connect("clicked", lambda *_: navigate("downloads"))
             elif app:
-                button.set_label("打开")
-                button.connect("clicked", open_app, app)
+                button.set_label(open_label(item))
+                button.connect("clicked", open_app, app, item)
             else:
                 if state.get("installed"):
                     caption = "已安装"
