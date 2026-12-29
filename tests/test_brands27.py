@@ -88,9 +88,15 @@ def test_classin_public_selector_requires_current_linux_arch_and_original_downlo
     assert home=="https://www.classin.com/sysshare/custom/download_conf.json"
     assert size==490006784 and signature is None
     version="6.0.11.2387"
-    def select(link=url, target=version):
-        return src["release"]("classin",lambda _:json.dumps(
-            dict(eeocn_linux_amd64_version=target,eeocn_linux_amd64=link,eeocn_linux_arm64=url)))
+    def select(link=url, target=version, extra=()):
+        return src["release"]("classin",lambda _:json.dumps([
+            dict(confName="eeocn_linux_amd64",confValue=link,type="1"),
+            dict(confName="eeocn_linux_arm64",confValue=url,type="1"),
+            dict(confName="eeocn_linux_amd64_version",confValue=target,type="1"),*extra]))
+    with pytest.raises(ValueError):
+        select(extra=[dict(confName="eeocn_linux_amd64",confValue=url,type="1")])
+    with pytest.raises(ValueError):
+        src["release"]("classin",lambda _: "{}")
     assert select()==(url,url,size,None)
     for link in (url.replace("amd64","arm64"),url+"?temp=1",url.replace("https","http"),
                  url.replace("www.eeo.cn","www.eeo.cn.invalid")):

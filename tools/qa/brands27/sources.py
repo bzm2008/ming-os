@@ -92,9 +92,14 @@ def release(app, read=metadata):
     entry,expected,size,sha=STATIC[app]
     url=entry or expected
     if app=="classin":
-        doc=json.loads(read(entry))
-        require(doc["eeocn_linux_amd64_version"]=="6.0.11.2387","release-changed")
-        url=validate_url(doc["eeocn_linux_amd64"],expected)
+        rows=json.loads(read(entry))
+        require(type(rows) is list and 2<=len(rows)<=256 and all(type(r) is dict for r in rows),"metadata")
+        def published(name):
+            matches=[r for r in rows if r.get("confName")==name]
+            require(len(matches)==1 and matches[0].get("type")=="1","metadata")
+            return matches[0].get("confValue")
+        require(published("eeocn_linux_amd64_version")=="6.0.11.2387","release-changed")
+        url=validate_url(published("eeocn_linux_amd64"),expected)
     elif app=="workbuddy":
         doc=json.loads(read(entry))
         require(doc["version"]==doc["productVersion"]=="5.11.8.45417984" and doc["sha256hash"]==sha,
