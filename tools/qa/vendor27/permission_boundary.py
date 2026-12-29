@@ -20,9 +20,16 @@ DATA = dict(app_id="wemeetapp", package="wemeet", desktop=DESKTOP, kind="ordinar
 STAGES = ("resource", "entry", "panel", "picker", "selected", "captured", "ordinary")
 
 
-def require(condition):
+def require(condition, reason="privacy-boundary"):
     if not condition:
-        raise RuntimeError("privacy-boundary")
+        raise RuntimeError(reason)
+
+
+def capture_size(w, h, depth):
+    # The X11 compositor can assign a real GTK RGBA window a depth of
+    # 32 even when the root uses 24. Both have four bytes per pixel here.
+    require(400 <= w <= 1280 and 320 <= h <= 800 and depth in (24, 32), "scope-size")
+    return 4*w*h
 
 
 def widgets(node):
@@ -41,21 +48,22 @@ def read_window(center):
     from gi.repository import GdkX11
     from Xlib import X,display
     from PIL import Image
-    require(center.get_mapped() and center.is_active() and not center.get_visible_dialog())
+    require(center.get_mapped() and center.is_active() and not center.get_visible_dialog(), 'scope-focus')
     surface=center.get_surface()
-    require(isinstance(surface,GdkX11.X11Surface))
+    require(isinstance(surface,GdkX11.X11Surface), 'scope-surface')
     xid=surface.get_xid()
     conn=display.Display()
     try:
         win=conn.create_resource_object("window",xid)
         prop=win.get_full_property(conn.intern_atom("_NET_WM_PID"),X.AnyPropertyType)
-        require(prop is not None and list(prop.value)==[os.getpid()])
+        require(prop is not None and list(prop.value)==[os.getpid()], 'scope-pid')
         geometry=win.get_geometry()
         w,h=geometry.width,geometry.height
-        require(400<=w<=1280 and 320<=h<=800 and geometry.depth==24)
+        size=capture_size(w,h,geometry.depth)
         frame=win.get_image(0,0,w,h,X.ZPixmap,0xffffffff)
+        require(frame and len(frame.data)==size, "scope-pixels")
         image=Image.frombytes("RGB",(w,h),frame.data,"raw","BGRX")
-        require(image.convert("L").entropy()>0.1)
+        require(image.convert("L").entropy()>0.1, "scope-empty")
         with SCREEN.open("xb") as out:
             image.save(out,format="PNG")
         return hashlib.sha256(SCREEN.read_bytes()).hexdigest()
@@ -71,14 +79,17 @@ class Boundary:
         from gi.repository import Gio
         require(os.getuid()==os.geteuid()>=1000 and Path.home()==SCREEN.parents[1]
                 and Path("/sys/class/dmi/id/product_name").read_text().strip()=="MingQAVendor"
-                and not Path("/run/live/medium").exists() and not os.path.lexists(SCREEN))
+                and not Path("/run/live/medium").exists() and not os.path.lexists(SCREEN), 'scope-guard')
         self.stage="entry"
         path=Path("/usr/share/applications")/DESKTOP
         entry=Gio.DesktopAppInfo.new(DESKTOP)
-        require(entry and entry.should_show() and entry.get_filename()==str(path)
-                and path.resolve(strict=True)==path and str(path) in owned
-                and not entry.get_string("X-Flatpak")
-                and "flatpak" not in (entry.get_executable() or "").lower())
+        require(entry and entry.should_show(), "scope-hidden")
+        require(entry.get_filename()==str(path) and str(path) in owned, "scope-entry")
+        real=path.resolve(strict=True)
+        require((real==path or (str(real).startswith("/opt/wemeet/") and str(real) in owned))
+                and real.is_file() and real.stat().st_uid==0 and not real.stat().st_mode & 0o022, "scope-target")
+        require(not entry.get_string("X-Flatpak")
+                and "flatpak" not in (entry.get_executable() or "").lower(), "scope-flatpak")
         self.display_name=entry.get_display_name()
         self.launch_sha=hashlib.sha256(path.read_bytes()).hexdigest()
         self.stage="panel"
@@ -96,7 +107,8 @@ class Boundary:
             return None
         if self.selection is None:
             matches=[(index,row) for index,row in enumerate(center.entries) if row[1]=="wemeetapp"]
-            require(len(matches)==1 and matches[0][1]==("ordinary","wemeetapp",self.display_name))
+            require(len(matches)==1, "scope-membership")
+            require(matches[0][1]==("ordinary","wemeetapp",self.display_name), "scope-kind")
             self.selection=matches[0][1]
             center.picker.set_selected(matches[0][0])
             self.stage="selected"
@@ -110,9 +122,9 @@ class Boundary:
         if not rows:
             return None
         require(len(rows)==1 and not any(isinstance(w,(Gtk.DropDown,Gtk.Switch,Gtk.CheckButton,Gtk.ToggleButton))
-                                         for w in elements))
+                                         for w in elements), "scope-controls")
         require(not any(isinstance(w,Gtk.Button) and w.get_label() in ("拒绝","允许","撤回","恢复询问")
-                        for w in elements))
+                        for w in elements), 'scope-button')
         if self.ready is None:
             self.ready=time.monotonic()
             return None

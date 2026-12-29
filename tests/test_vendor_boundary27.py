@@ -28,3 +28,11 @@ def test_both_processes_and_a_real_unmanaged_panel_are_required():
         sample["launches"][0].update(update)
         with pytest.raises(RuntimeError):
             Q["checked"](sample)
+
+
+def test_only_reviewed_x11_window_layouts_are_read():
+    for depth in (24, 32):
+        assert Q["capture_size"](740,630,depth)==740*630*4
+    for sizes in ((1300,720,32), (1280,801,24), (1,1,32), (640,480,16)):
+        with pytest.raises(RuntimeError, match="scope-size"):
+            Q["capture_size"](*sizes)
