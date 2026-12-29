@@ -772,6 +772,15 @@ class Probe:
             self.advance("remove", "remove-timeout")
             return True
         require(self.stage in ("removed", "window-closed") and not check["run"]("dpkg", "--audit"), "readback")
+        if self.stage == "window-closed" and self.app == "workbuddy":
+            self.require_offline()
+            action = ROOT / "tray_action.py"
+            if action.is_file():
+                require("tray_action" not in self.data and "residence" in self.data and
+                        action.resolve() == action and action.stat().st_uid == 0
+                        and not action.stat().st_mode & 0o022, "readback")
+                self.data["tray_action"] = runpy.run_path(str(action))["exercise"](self, check, owner)
+                self.require_offline()
         self.record("done")
         return False
 

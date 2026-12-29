@@ -92,6 +92,12 @@ jobs:
             assets/ming-permissions.py
             assets/ming_permissions27.py
             assets/ming_portal27.py
+            desktop/shell/ming-shell
+            desktop/shell/ming_shell/__init__.py
+            desktop/shell/ming_shell/taskbar27.py
+            desktop/shell/ming_shell/tray27.py
+            desktop/shell/ming_shell/tray27_bus.py
+            desktop/shell/ming_shell/tray27_gtk.py
           sparse-checkout-cone-mode: false
       - name: Exercise the installed GTK Store and offline application on a fresh KVM disk
         env:
@@ -108,6 +114,7 @@ jobs:
             sudo apt-get -yqq --no-install-recommends install linux-image-virtual
           fi
           /usr/bin/python3 -B -m unittest discover -s tests -p test_vendor_session27.py
+          /usr/bin/python3 -B -m unittest discover -s tests -p test_tray_action27.py
           sudo timeout --kill-after=12s 1800s env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \

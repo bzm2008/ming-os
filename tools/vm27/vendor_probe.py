@@ -22,6 +22,9 @@ DIAGNOSTICS = runpy.run_path(str(HERE.parent / "qa/vendor27/launch_diagnostics.p
 BOUNDARY = runpy.run_path(str(HERE.parent / "qa/vendor27/permission_boundary.py"),run_name="vendor_scope_host")
 RESIDENCE_PATH = HERE.parent / "qa/brands27/session_probe.py"
 RESIDENCE = runpy.run_path(str(RESIDENCE_PATH), run_name="vendor_residence_host")
+TRAY_PATH = RESIDENCE_PATH.with_name("tray_action.py")
+TRAY = runpy.run_path(str(TRAY_PATH), run_name="vendor_tray_host")
+SHELL_MODULES = ("__init__", "taskbar27", "tray27", "tray27_bus", "tray27_gtk")
 PIN = HERE / "vendor-candidate"
 RELEASE_PIN = HERE / "vendor-release-candidate"
 RELEASE_BRANCH = "refs/heads/codex/ming-os-27-release"
@@ -159,6 +162,16 @@ def verify_payload(vm, g):
             dest = str(guest.CORE.with_name(name))
             require(g.is_file(dest) and g.realpath(dest) == dest and g.statns(dest)["st_uid"] == 0
                     and g.read_file(dest) == (vm.source / "assets" / name).read_bytes(), "changed Store module")
+    if getattr(vm, "vendor_check", None) == "workbuddy" and vm.report.get("profile") == "release-candidate":
+        shell = vm.source / "desktop" / "shell"
+        paths = [("/usr/bin/ming-shell", shell / "ming-shell")]
+        paths.extend(("/usr/lib/ming-os/ming_shell/" + name + ".py", shell / "ming_shell" / (name + ".py"))
+                     for name in SHELL_MODULES)
+        for dest, source in paths:
+            require(source.is_file() and not source.is_symlink() and g.is_file(dest) and g.realpath(dest) == dest
+                    and g.statns(dest)["st_uid"] == 0 and not g.statns(dest)["st_mode"] & 0o022
+                    and g.read_file(dest) == source.read_bytes(), "changed shell component")
+        vm.report["shell_sources_bound"] = True
     if getattr(vm, "vendor_check", None) == "tencent-meeting" and vm.report.get("profile") == "release-candidate":
         for dest,source in (("/usr/local/bin/ming-permissions","ming-permissions.py"),
                 ("/usr/local/lib/ming-os/ming_permissions27.py","ming_permissions27.py"),
@@ -220,6 +233,10 @@ def result_data(vm, g):
     data = json.loads(g.read_file(path))
     if vm.vendor_check == "workbuddy" and "residence" in data:
         current(vm)["residence"] = RESIDENCE["checked"](data.pop("residence"), data["close_remaining"])
+        if vm.report.get("shell_sources_bound"):
+            require("tray_action" in data, "missing tray observation")
+            current(vm)["tray_action"] = TRAY["checked"](
+                data.pop("tray_action"), current(vm)["residence"], data["close_remaining"])
     if vm.vendor_check in DIAGNOSTICS["TARGETS"] and "launch_samples" in data:
         current(vm)["launch_samples"] = DIAGNOSTICS["verified"](data.pop("launch_samples"))
     return data
@@ -268,6 +285,10 @@ def prepare(vm):
             probe_path = str(guest.ROOT / RESIDENCE_PATH.name)
             g.write(probe_path, RESIDENCE_PATH.read_bytes())
             g.chmod(0o644, probe_path)
+            if vm.report.get("shell_sources_bound"):
+                target = str(guest.ROOT / TRAY_PATH.name)
+                g.write(target, TRAY_PATH.read_bytes())
+                g.chmod(0o644, target)
             g.write(str(guest.ROOT / "phase"), b"install")
             g.chmod(0o644, str(guest.ROOT / "phase"))
         qa = HERE.parent / "qa/vendor27"
@@ -523,6 +544,9 @@ def exercise_vendor(vm, secret):
         vm.report.update(window_lifecycle_passed=True,
                          normal_exit=all(w["normal_exit"] for w in vm.report["windows"]),
                          renderer_restricted=all(w["renderer_restricted"] for w in vm.report["windows"]))
+        if vm.report.get("shell_sources_bound"):
+            vm.report["tray_quit_observed_twice"] = all(
+                row["tray_action"]["result"] == TRAY["SUCCESS"] for row in (vm.report, vm.report["reopen"]))
         if not vm.report["normal_exit"] or not vm.report["renderer_restricted"]:
             save(vm, "window-cycle-only")
             raise RuntimeError("incomplete exit or renderer evidence")
