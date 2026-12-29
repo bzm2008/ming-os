@@ -395,7 +395,7 @@ def launch(package, conn, path, owned, classes, fixture, label, report, log):
             report['local_file_fixture_colours_visible'] = min(counts) >= 1000
             if fixture.suffix == '.html':
                 report['local_page_fixture_colours_visible'] = report['local_file_fixture_colours_visible']
-            if package in {'mupdf', 'feh', 'nsxiv', 'pdf-presenter-console'}:
+            if package in {'mupdf', 'feh', 'nsxiv', 'imv', 'pdf-presenter-console'}:
                 require(report['local_file_fixture_colours_visible'], 'file-viewer synthetic content not observed')
     report['screenshot_sha256'] = hashlib.sha256(screenshot.read_bytes()).hexdigest()
     # Dismiss the observed blank account/session setup using Cancel, never

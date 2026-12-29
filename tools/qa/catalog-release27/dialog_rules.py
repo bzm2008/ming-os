@@ -3,9 +3,9 @@ import unicodedata
 
 FORBIDDEN = ('license', 'agreement', 'termsandconditions', 'signin', 'login', 'payment', 'purchase',
              '许可', '协议', '登录', '付款', '购买', 'privacy', '隐私')
-SETUP_PACKAGES = {'krusader', 'noblenote', 'kphotoalbum', 'minizinc-ide'}
+SETUP_PACKAGES = {'krusader', 'noblenote', 'kphotoalbum', 'minizinc-ide', 'wiredpanda', 'gtkterm'}
 YES = {'yes', 'yesy', '是', '是y'}
-OK = {'ok', '确定', '确认'}
+OK = {'ok', 'oko', '确定', '确定o', '确认', '确认o'}
 NO = {'no', 'non', '否', '否n'}
 CANCEL = {'cancel', '取消'}
 
@@ -39,6 +39,16 @@ def decision(package, phase, title, text, buttons):
             choices = {'createmyowndatabase', '创建我的数据库'}
             if 'welcometokphotoalbum' in text and 'createmyowndatabase' in text and buttons & choices:
                 return 'open-local-KPhotoAlbum-database-selection', choices
+        elif package == 'wiredpanda' and 'wiredpanda' in title:
+            if ('thisversionisnot100compatiblewithpreviousversionsofwiredpanda' in text
+                    and 'newprojects' in text and buttons & OK):
+                return 'acknowledge-WiRedPanda-local-file-compatibility-notice', OK
+        elif package == 'gtkterm':
+            if 'cannotopen/dev/ttys0' in text and 'nosuchfileordirectory' in text and buttons & OK:
+                return 'acknowledge-unavailable-default-serial-device', OK
+            if ('/home/catalogfixture/.config/.gtktermrc' in text and 'default' in text
+                    and ('配置文件' in text or 'configurationfile' in text) and buttons & OK):
+                return 'acknowledge-synthetic-local-serial-configuration-created', OK
         elif package == 'minizinc-ide' and 'automaticcheckforupdates' in title:
             # This explicit choice declines the documented optional telemetry;
             # it never agrees to collection or an account/license prompt.

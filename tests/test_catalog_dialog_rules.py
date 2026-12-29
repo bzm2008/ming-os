@@ -36,6 +36,17 @@ class CatalogDialogRulesTests(unittest.TestCase):
         self.assertIsNone(rules.decision('wiredpanda', 'quit', 'Exit WiRedPanda', 'Are you sure? Sign in', ['yes', 'cancel']))
         self.assertIsNone(rules.decision('wiredpanda', 'setup', 'Exit WiRedPanda', 'Are you sure?', ['yes', 'cancel']))
 
+    def test_actual_wiredpanda_compatibility_notice(self):
+        body = 'This version is not 100% compatible with previous versions of WiRedPanda. You have to save new projects.'
+        action = rules.decision('wiredpanda', 'setup', 'WiRedPanda 4.1.12', body, ['ok'])
+        self.assertEqual(action[0], 'acknowledge-WiRedPanda-local-file-compatibility-notice')
+        self.assertIsNone(rules.decision('wiredpanda', 'setup', 'WiRedPanda', body + ' Accept the license', ['ok']))
+
+    def test_serial_terminal_reports_missing_hardware_without_permission_change(self):
+        action = rules.decision('gtkterm', 'setup', '', 'Cannot open /dev/ttyS0: No such file or directory', ['ok'])
+        self.assertEqual(action[0], 'acknowledge-unavailable-default-serial-device')
+        self.assertIsNone(rules.decision('gtkterm', 'setup', '', 'Cannot open /dev/ttyS0: Permission denied', ['ok']))
+
     def test_localized_button_labels(self):
         self.assertEqual('是y', rules.button_name('是(Y)'))
         self.assertEqual('yes', rules.button_name('&Yes'))

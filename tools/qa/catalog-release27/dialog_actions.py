@@ -102,12 +102,12 @@ def screenshot_dialog(box, target, run):
     return True
 
 
-def ocr_dialog(target, run):
+def ocr_dialog(target, run, mode=11):
     with tempfile.TemporaryDirectory(prefix='catalog-ocr-') as directory:
         enlarged = Path(directory) / 'enlarged.png'
         with Image.open(target) as image:
             image.resize((image.width*2, image.height*2), getattr(Image, 'Resampling', Image).BICUBIC).save(enlarged)
-        output = run(['tesseract', str(enlarged), 'stdout', '-l', 'chi_sim+eng', '--psm', '11', 'tsv'], 20)
+        output = run(['tesseract', str(enlarged), 'stdout', '-l', 'chi_sim+eng' if mode == 11 else 'eng+chi_sim', '--psm', str(mode), 'tsv'], 20)
     if output.returncode != 0:
         return '', []
     words = []
@@ -147,6 +147,8 @@ def perform_dialog_action(package, phase, conn, wid, pid, target, geometry, run)
     """Act only on explicit semantic matches in the package-owned dialog."""
     if phase == 'setup' and package not in SETUP_PACKAGES:
         return None
+    if not focus(wid, run):
+        return None
     box = geometry(wid)
     if not box['fits_screen'] or not screenshot_dialog(box, target, run):
         return None
@@ -167,28 +169,29 @@ def perform_dialog_action(package, phase, conn, wid, pid, target, geometry, run)
                                 'no_account_or_license_accepted': True}
                 except (AttributeError, GLib.Error, TypeError, RuntimeError):
                     pass
-    text, words = ocr_dialog(target, run)
-    action = decision(package, phase, title, text, [word[0] for word in words])
-    if not action:
-        return None
-    reason, allowed = action
-    # The words originate from the enlarged image. Click only the unique
-    # verified button label, never the unknown default or a guessed position.
-    matching = [word for word in words if word[0] in allowed and word[2][1] >= box['height']]
-    if not matching or not focus(wid, run):
-        return None
-    # An OCR word such as 是(Y) can appear as several overlapping spans.
-    # Treat nested spans as a single label only when their boxes intersect.
-    first = matching[0][2]
-    for word in matching[1:]:
-        other = word[2]
-        if (min(first[0]+first[2], other[0]+other[2]) <= max(first[0], other[0])
-                or min(first[1]+first[3], other[1]+other[3]) <= max(first[1], other[1])):
+    for mode in (11, 6):
+        text, words = ocr_dialog(target, run, mode)
+        action = decision(package, phase, title, text, [word[0] for word in words])
+        if not action:
+            continue
+        reason, allowed = action
+        # OCR may segment localized keyboard accelerators in different ways.
+        # Only accept a unique lower-half button label whose spans intersect.
+        matching = [word for word in words if word[0] in allowed and word[2][1] >= box['height']]
+        if not matching:
+            continue
+        first = matching[0][2]
+        if any(min(first[0]+first[2], bounds[0]+bounds[2]) <= max(first[0], bounds[0])
+               or min(first[1]+first[3], bounds[1]+bounds[3]) <= max(first[1], bounds[1])
+               for _, _, bounds in matching[1:]):
+            continue
+        if not focus(wid, run) or window_title(conn, wid) != title or geometry(wid) != box:
             return None
-    left, top, width, height = min((entry[2] for entry in matching), key=lambda entry: entry[2]*entry[3])
-    x, y = box['x'] + (left + width//2)//2, box['y'] + (top + height//2)//2
-    if run(['xdotool', 'mousemove', '--sync', str(x), str(y), 'click', '1']).returncode:
-        return None
-    return {'action': reason, 'method': 'verified enlarged OCR button action',
-            'screenshot_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
-            'no_account_or_license_accepted': True}
+        left, top, width, height = min((entry[2] for entry in matching), key=lambda entry: entry[2]*entry[3])
+        x, y = box['x'] + (left + width//2)//2, box['y'] + (top + height//2)//2
+        if run(['xdotool', 'mousemove', '--sync', str(x), str(y), 'click', '1']).returncode:
+            return None
+        return {'action': reason, 'method': 'verified enlarged OCR button action', 'ocr_segmentation': mode,
+                'screenshot_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+                'no_account_or_license_accepted': True}
+    return None

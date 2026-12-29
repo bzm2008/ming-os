@@ -54,6 +54,13 @@ KNOWN = {
         'sources': ['https://deb.debian.org/debian/pool/main/k/keditbookmarks/keditbookmarks_25.04.0-1_amd64.deb'],
         'archive_sha256': '7bff2eded5c83d72988ffdc51cdab4674d4874afe3e2119ba34af38e1cda55fb',
     },
+    'imv': {
+        'status': 'file-association-review',
+        'reason_zh': '官方 4.5.0-1+b4 DEB 的 imv.desktop 为 NoDisplay=true、Exec=/usr/libexec/imv/imv %F，明确关联 PNG/JPEG/GIF 等图像 MIME。',
+        'user_guidance_zh': '等待 Ming Store 正常选择图像并显示实际内容的完整运行回归。',
+        'sources': ['https://deb.debian.org/debian/pool/main/i/imv/imv_4.5.0-1+b4_amd64.deb'],
+        'archive_sha256': '69c2cc094a89a3d9f2cd817b77d71a16a50fa88679f8d1a66be5d168bf1c098b',
+    },
     'nsxiv': {
         'status': 'file-association-review',
         'reason_zh': '官方 33-1 DEB 的 nsxiv.desktop 为 NoDisplay=true、Exec=nsxiv %F，明确关联 PNG/JPEG/WebP 等图像 MIME。',
