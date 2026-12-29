@@ -29,7 +29,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/
  && apt-get clean && apt-get update -q
 COPY assets/ming-store-core.py assets/ming-store-control.py /opt/catalog/
 COPY assets/ming-store-catalog/ /usr/share/ming-os/store/catalog/
-COPY tools/qa/catalog-release27/backend.py tools/qa/catalog-release27/dynamic.py tools/qa/catalog-release27/session.py tools/qa/catalog-release27/snapshot-versions.json /opt/catalog/
+COPY tools/qa/catalog-release27/backend.py tools/qa/catalog-release27/dynamic.py tools/qa/catalog-release27/session.py tools/qa/catalog-release27/snapshot-versions.json tools/qa/catalog-release27/native-history-targets.json /opt/catalog/
 # The runner stages the Docker context with umask 077. Allow only reading the
 # root-owned application code/catalog by the ordinary fixture UID.
 RUN chmod 755 /opt/catalog /usr/share/ming-os/store /usr/share/ming-os/store/catalog \

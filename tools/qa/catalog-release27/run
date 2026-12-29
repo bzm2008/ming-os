@@ -36,6 +36,9 @@ native_base="$lab-native-rootfs"
 native_image="$lab-native-image"
 context=$(mktemp -d "$RUNNER_TEMP/catalog-r27-context.XXXXXXXX")
 native_output=""
+native_snapshot=""
+native_release_sha=""
+native_rootfs_sha=""
 cleanup() {
   docker rm -f "$container" "$native_builder" "$native_proof" >/dev/null 2>&1 || true
   docker image rm "$image" "$native_image" "$native_base" >/dev/null 2>&1 || true
@@ -46,7 +49,7 @@ trap cleanup EXIT
 install -d "$context/assets" "$context/tools/qa/catalog-release27"
 cp -- "$root/assets/ming-store-core.py" "$root/assets/ming-store-control.py" "$context/assets/"
 cp -R -- "$root/assets/ming-store-catalog" "$context/assets/"
-cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$script/snapshot-versions.json" "$context/tools/qa/catalog-release27/"
+cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$script/snapshot-versions.json" "$script/native-history-targets.json" "$context/tools/qa/catalog-release27/"
 if [[ $mode == native-history ]]; then
   cp -- "$script/native-rootfs.sh" "$script/NativeDockerfile" "$context/tools/qa/catalog-release27/"
 fi
@@ -58,13 +61,9 @@ if timeout --kill-after=10s 420s docker build --platform linux/amd64 \
 fi
 
 prepare_native_image() {
-  [[ $package == dupeguru ]] || return 1
-  native_output=$(mktemp -d "$RUNNER_TEMP/catalog-native-rootfs.XXXXXXXX")
+  local stamp release_sha
   docker run --rm --network=none "$image" /usr/bin/python3 /opt/catalog/backend.py native-plan "$package" \
       > "$context/native-plan.json" || return 1
-  docker create --name "$native_proof" "$image" >/dev/null || return 1
-  docker cp "$native_proof:/opt/catalog/dynamic.json" "$context/dynamic-native.json" || return 1
-  docker rm "$native_proof" >/dev/null || return 1
   read -r stamp release_sha < <(python3 - "$context/native-plan.json" <<'PY'
 import json, re, sys
 p = json.load(open(sys.argv[1]))
@@ -72,31 +71,40 @@ stamp, digest = p['older']['snapshot'], p['reference']['inrelease_sha256']
 assert re.fullmatch('[0-9]{8}T[0-9]{6}Z', stamp) and re.fullmatch('[0-9a-f]{64}', digest)
 print(stamp, digest)
 PY
-)
+) || return 1
   [[ $stamp =~ ^[0-9]{8}T[0-9]{6}Z$ && $release_sha =~ ^[a-f0-9]{64}$ ]] || return 1
-  # The builder is an independent fresh CI container, with only this minimal
-  # read-only test context and a private temporary output folder mounted.
-  if ! timeout --kill-after=10s 1200s docker run --rm --privileged --name "$native_builder" \
-      --network=bridge -w / -v "$context:/src:ro" -v "$native_output:/out" \
-      debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f \
-      bash /src/tools/qa/catalog-release27/native-rootfs.sh "$stamp" "$release_sha"; then
-    docker rm -f "$native_builder" >/dev/null 2>&1 || true
-    return 1
+  if [[ -z "$native_snapshot" ]]; then
+    # Build one immutable, signed historical rootfs for the entire reviewed
+    # snapshot group, then create an independently disposable app overlay.
+    native_output=$(mktemp -d "$RUNNER_TEMP/catalog-native-rootfs.XXXXXXXX")
+    docker create --name "$native_proof" "$image" >/dev/null || return 1
+    docker cp "$native_proof:/opt/catalog/dynamic.json" "$context/dynamic-native.json" || return 1
+    docker rm "$native_proof" >/dev/null || return 1
+    if ! timeout --kill-after=10s 1200s docker run --rm --privileged --name "$native_builder" \
+        --network=bridge -w / -v "$context:/src:ro" -v "$native_output:/out" \
+        debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f \
+        bash /src/tools/qa/catalog-release27/native-rootfs.sh "$stamp" "$release_sha"; then
+      docker rm -f "$native_builder" >/dev/null 2>&1 || true
+      return 1
+    fi
+    [[ -f "$native_output/native-rootfs.tar.gz" && ! -L "$native_output/native-rootfs.tar.gz" ]] || return 1
+    native_rootfs_sha=$(sha256sum "$native_output/native-rootfs.tar.gz" | awk '{print $1}')
+    [[ $native_rootfs_sha =~ ^[a-f0-9]{64}$ ]] || return 1
+    [[ $(awk 'NR==1 {print $1}' "$native_output/native-rootfs.sha256") == "$native_rootfs_sha" ]] || return 1
+    docker import --change 'CMD ["sleep","infinity"]' "$native_output/native-rootfs.tar.gz" "$native_base" >/dev/null || return 1
+    native_snapshot="$stamp"
+    native_release_sha="$release_sha"
+  else
+    [[ "$native_snapshot" == "$stamp" && "$native_release_sha" == "$release_sha" ]] || return 1
   fi
-  [[ -f "$native_output/native-rootfs.tar.gz" && ! -L "$native_output/native-rootfs.tar.gz" ]] || return 1
-  python3 - "$context/native-plan.json" "$native_output/native-rootfs.tar.gz" <<'PY'
-import hashlib, json, sys
+  python3 - "$context/native-plan.json" "$native_rootfs_sha" <<'PY'
+import json, sys
 from pathlib import Path
 plan = Path(sys.argv[1]); row = json.loads(plan.read_text())
-digest = hashlib.sha256()
-with open(sys.argv[2], 'rb') as stream:
-    for block in iter(lambda: stream.read(1024*1024), b''):
-        digest.update(block)
-row['built_rootfs_sha256'] = digest.hexdigest()
+row['built_rootfs_sha256'] = sys.argv[2]
 plan.write_text(json.dumps(row) + '\n')
 PY
   cp -- "$context/native-plan.json" "$evidence/native-plan.json" || return 1
-  docker import --change 'CMD ["sleep","infinity"]' "$native_output/native-rootfs.tar.gz" "$native_base" >/dev/null || return 1
   timeout --kill-after=10s 180s docker build --platform linux/amd64 --build-arg "BASE=$native_base" \
       -f "$context/tools/qa/catalog-release27/NativeDockerfile" -t "$native_image" "$context" || return 1
 }
