@@ -25,6 +25,16 @@ guest = load("vm_guest")
 
 
 class AptVMTests(unittest.TestCase):
+    def test_failure_evidence_excludes_guest_messages_and_unrelated_apps(self):
+        import json
+        event = dict(provider="local-deb",action="install",app_id=case.APP,message="暂存位置无效。private")
+        raw = json.dumps(event).encode()
+        self.assertEqual(case.journal_reason(raw), "staging-path")
+        for changed in (dict(provider="other"),dict(message="/private"),dict(app_id="other")):
+            self.assertEqual(case.journal_reason(json.dumps(dict(event,**changed)).encode()), "other")
+        self.assertEqual(case.journal_reason(raw+b"\n"+raw), "other")
+        self.assertEqual(case.journal_reason(b"private"), "malformed")
+
     def test_request_is_exact_and_has_no_dynamic_target(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp).resolve() / "pin"
@@ -185,7 +195,7 @@ class AptVMTests(unittest.TestCase):
     def test_ci_is_pinned_disconnected_and_exports_only_the_allowlisted_directory(self):
         workflow = (ROOT / ".github/workflows/ming-27-apt-vm.yml").read_text()
         self.assertIn("branches: [codex/ming-os-27-release]", workflow)
-        self.assertIn("paths: ['tools/qa/apt27/vm-request']", workflow)
+        self.assertIn("paths: ['tools/qa/apt27/vm-request', 'tools/qa/apt27/vm-recheck']", workflow)
         self.assertNotIn("workflow_dispatch", workflow)
         self.assertNotIn("pull_request", workflow)
         self.assertIn("unshare --net -- env -i", workflow)

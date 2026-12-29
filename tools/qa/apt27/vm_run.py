@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import sys
 import tempfile
@@ -33,6 +34,7 @@ DMI = "type=1,manufacturer=QEMU,product=MingQAApt27,version="
 DPKG = "/var/lib/dpkg/status"
 LOG = "/var/log/dpkg.log"
 INSTALL_LOG = "/var/log/ming-package-installer.log"
+AUDIT = runpy.run_path(str(HERE.parent / 'brands27/vm_evidence.py'))
 DEPS = domestic.DEPS
 save = catalog.save
 
@@ -65,6 +67,7 @@ def prepare(vm):
         vm.original = verify_product(vm, g)
         vm.report["installed_payloads"] = vm.original
         vm.snapshot = package_snapshot(g)
+        vm.diagnostics_base = AUDIT["snapshot"](g)
         vm.baseline = DEPS["inventory"](g.read_file(DPKG))
         name = case.choose(vm.baseline)
         require(proof["app"] == APP and proof["requested"] == [name] and proof["iso_sha256"] == build["iso_sha256"]
@@ -159,6 +162,16 @@ def readback(vm, phase, completed):
         require(verify_product(vm, g) == vm.original, "source, policy or mirrors changed")
         inventory = DEPS["inventory"](g.read_file(DPKG))
         record["installed_set"] = DEPS["fingerprint"](inventory)
+        record["baseline_preserved"] = inventory == vm.baseline
+        if phase == "install":
+            plan = {"package": APP, "old":{"version":VERSION}}
+            logs = {key: AUDIT["appended"](g, vm.diagnostics_base, key) for key in AUDIT["LOGS"]}
+            diag = AUDIT["summarize"](logs, plan)
+            diag["target"] = AUDIT["package_status"](g.read_file(DPKG), APP, VERSION)
+            diag["dependency"] = AUDIT["package_status"](g.read_file(DPKG), vm.plan["dep"]["package"], vm.plan["dep"]["version"])
+            diag["refusal"] = case.journal_reason(logs.get("journal"))
+            record["diagnostics"] = diag
+            print("Install observation", json.dumps(diag, sort_keys=True), flush=True)
         expected = dict(vm.baseline)
         dep = vm.plan["dep"]
         if phase != "reject":

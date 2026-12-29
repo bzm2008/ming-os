@@ -176,6 +176,36 @@ def unchanged(old, new):
     require(old == new, "mutation")
 
 
+def journal_reason(log):
+    """Return one fixed family for the matching synthetic transaction, never the log."""
+    if not log or len(log)>2*1024**2:
+        return "unavailable"
+    messages = (
+        ("授权被取消", "authorization"),
+        ("暂存文件或依赖信息不可用", "staging-io"),
+        ("暂存位置无效", "staging-path"),
+        ("请先完成首次开机", "administrator"),
+        ("依赖、来源或下载量已变化", "changed"),
+        ("系统软件包索引", "index"),
+        ("磁盘可用空间", "capacity"),
+        ("需要联网", "offline"),
+        ("无法满足软件包依赖", "apt"),
+        ("文件在", "changed-file"),
+        ("文件已", "changed-file"),
+        ("文件或目录", "path"),
+        ("软件已安装", "complete"),
+    )
+    try:
+        rows = [json.loads(line) for line in log.splitlines() if line]
+    except (ValueError, UnicodeError, RecursionError):
+        return "malformed"
+    rows = [r for r in rows if type(r) is dict and r.get("provider")=="local-deb"
+            and r.get("action")=="install" and r.get("app_id") in (APP, "本地 DEB")]
+    if len(rows)!=1 or type(rows[0].get("message")) is not str:
+        return "other"
+    return next((label for text,label in messages if text in rows[0]["message"]),"other")
+
+
 def completed(report):
     for phase, order in ORDERS.items():
         record = report[phase]
