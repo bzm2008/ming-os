@@ -135,7 +135,7 @@ def observe(vm, name, serial):
     return facts, False
 
 
-def measure(vm, name, iso, work):
+def measure(vm, name, iso, work, observer=observe):
     secure = name == 'enrolled'
     code = OVMF / ('OVMF_CODE_4M.secboot.fd' if secure else 'OVMF_CODE_4M.fd')
     template = OVMF / ('OVMF_VARS_4M.ms.fd' if secure else 'OVMF_VARS_4M.fd')
@@ -168,10 +168,11 @@ def measure(vm, name, iso, work):
                 verify_media(machine['media'], iso, code, nvram)
                 if machine['kvm']['enabled'] is not True:
                     raise ValueError('KVM unavailable')
-                facts, live = observe(vm, name, serial)
+                facts, live = observer(vm, name, serial)
     finally:
         vm.stop()
-    machine.update(facts=facts, live=live)
+    machine.update(facts=facts)
+    machine['live' if observer is observe else 'control_witness'] = live
     if secure:
         machine['after'] = enrollment(nvram)
     save(name, machine)
@@ -184,16 +185,22 @@ def measure(vm, name, iso, work):
     return facts, live
 
 
-def main():
-    if not Path('/.dockerenv').is_file() or os.geteuid() == 0 or Path.cwd() != Path('/src'):
-        raise RuntimeError('requires the isolated non-root QA container')
+def optical_vm(work):
     sys.path.insert(0, '/src/tools/vm27')
-    from run import VM, verified_iso
+    from run import VM
 
     class OpticalOnly(VM):
         def __init__(self, work):
             self.work, self.out, self.proc, self.terminal_events = work, REPORT, None, []
 
+    return OpticalOnly(work)
+
+
+def main():
+    if not Path('/.dockerenv').is_file() or os.geteuid() == 0 or Path.cwd() != Path('/src'):
+        raise RuntimeError('requires the isolated non-root QA container')
+    sys.path.insert(0, '/src/tools/vm27')
+    from run import verified_iso
     run, commit, sha, size = Path(__file__).with_name('request').read_text().split()
     iso = verified_iso(MEDIA)
     receipt = json.loads((MEDIA / 'build.json').read_bytes())
@@ -208,7 +215,7 @@ def main():
     for name in ('enrolled', 'ordinary'):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
-            facts, live = measure(OpticalOnly(work), name, iso, work)
+            facts, live = measure(optical_vm(work), name, iso, work)
         if name == 'enrolled':
             status = classify(facts, live, signed)
             report.update(secure_boot_result=status, secure_boot_live_verified=status == 'secure-live')

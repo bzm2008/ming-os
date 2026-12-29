@@ -1,0 +1,50 @@
+name: Ming 27 Debian signed optical control (no candidate)
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/secure-boot27/control-request']
+permissions:
+  contents: read
+jobs:
+  debian-control:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Fetch only from the pinned Debian base's authenticated APT sources
+        run: |
+          set -euo pipefail
+          mkdir -m700 "$RUNNER_TEMP/report"
+          docker build -t ming-debian-control -f - tools/qa/secure-boot27 <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          WORKDIR /control
+          COPY control-packages /control/
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends \
+              qemu-system-x86 seabios ovmf python3-virt-firmware python3-pil \
+              grub-pc-bin grub-common mtools xorriso dosfstools busybox-static cpio sbsigntool && \
+              bash ./control-packages
+          DOCKER
+      - name: Boot unmodified Debian shim, signed optical GRUB and signed Debian kernel
+        run: |
+          set -euo pipefail
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=384m --device=/dev/kvm \
+            --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+            -e HOME=/tmp -e LC_ALL=C.UTF-8 \
+            -v "$PWD/tools/vm27:/src/tools/vm27:ro" \
+            -v "$PWD/tools/qa/secure-boot27:/src/tools/qa/secure-boot27:ro" \
+            -v "$RUNNER_TEMP/report:/report" -w /src ming-debian-control sh -ec '
+              dpkg-query -W ovmf qemu-system-x86 python3-virt-firmware sbsigntool grub-common > /report/versions.txt
+              timeout -k 10s 4m python3 -IB tools/qa/secure-boot27/control.py'
+          jq -e '.passed and (.candidate_tested==false)' "$RUNNER_TEMP/report/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-debian-optical-control
+          path: ${{ runner.temp }}/report/
+          retention-days: 14
+          if-no-files-found: error

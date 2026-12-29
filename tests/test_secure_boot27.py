@@ -68,3 +68,29 @@ class SecureBootMeasurement(unittest.TestCase):
                          'timeout -k 10s 8m', 'if: always()'):
             self.assertIn(expected, workflow)
         self.assertNotIn('--privileged', workflow)
+
+
+class DebianSignedControl(unittest.TestCase):
+    def test_runtime_witness_requires_secure_user_mode_and_kernel_lockdown(self):
+        spec = importlib.util.spec_from_file_location('control_probe', ROOT / 'tools/qa/secure-boot27/control.py')
+        control = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(control)
+        line = 'DEBIAN_CONTROL SecureBoot=1 SetupMode=0 lockdown=none [integrity] confidentiality\r\n'
+        self.assertTrue(control.witness(line))
+        self.assertTrue(control.witness(line.replace('[integrity] confidentiality', 'integrity [confidentiality]')))
+        for bad in (line.replace('Boot=1', 'Boot=0'), line.replace('Mode=0', 'Mode=1'),
+                    line.replace('none [integrity]', '[none] integrity'), 'example: ' + line, LOG, ''):
+            self.assertFalse(control.witness(bad))
+        self.assertEqual(control.EFI['grubx64.efi'], 'usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed')
+        self.assertEqual(control.EFI['BOOTX64.EFI'], 'usr/lib/shim/shimx64.efi.signed')
+
+    def test_no_candidate_or_signing_operations_in_control(self):
+        lab = ROOT / 'tools/qa/secure-boot27'
+        workflow = (ROOT / '.github/workflows/ming-27-secure-control.yml').read_text()
+        content = workflow + ''.join((lab / f).read_text() for f in ('control-init', 'control-packages', 'control.py'))
+        for forbidden in ('--privileged', 'gh run download', 'sbsign ', '--disable-shim-lock',
+                          'grub-install ', 'mokutil ', 'efibootmgr ', 'dpkg -i', 'apt-key '):
+            self.assertNotIn(forbidden, content)
+        for required in ('--network=none', '--read-only', 'dpkg-deb -x', 'sbverify', 'debian-uefi-ca.der',
+                         'candidate_tested=False', 'installed_system_tested=False', 'SetupMode', 'lockdown'):
+            self.assertIn(required, content)

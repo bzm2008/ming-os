@@ -1,0 +1,16 @@
+#!/bin/bash
+# Disposable Debian CI layer only. No maintainer scripts from the EFI or kernel packages.
+set -euo pipefail
+[[ $PWD == /control && ! -e /control/root && $(dpkg --print-architecture) == amd64 ]]
+mkdir -m755 root
+kernel=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-[0-9]/ {print $2}')
+[[ $kernel =~ ^linux-image-[0-9][a-z0-9.+-]*-amd64$ ]]
+apt-get -o Acquire::Retries=3 download shim-signed shim-unsigned grub-efi-amd64-signed "$kernel"
+for package in ./*.deb; do
+    dpkg-deb -f "$package" Package Version Architecture Source >> packages.txt
+    sha256sum "$package" >> packages.txt
+    dpkg-deb -x "$package" root
+done
+test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" == 4
+test -s root/usr/share/shim/debian-uefi-ca.der
+# Keep the original signed binaries in the container only.
