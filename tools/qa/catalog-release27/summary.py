@@ -38,7 +38,7 @@ def summarize(root, plan):
         post = read(directory / 'post-update.json')
         remove = read(directory / 'remove.json')
         update_status = update.get('update_status', 'not-tested')
-        history_status = history.get('history_status', 'not-applicable' if plan.get('mode') != 'history' else 'not-tested')
+        history_status = history.get('history_status', 'not-applicable' if plan.get('mode') not in {'history', 'native-history'} else 'not-tested')
         installed = (install.get('passed') is True and install.get('dpkg_audit_clean') is True
                      and install.get('download', {}).get('matches_signed_index') is True
                      and install.get('paused_download_preserved_dpkg') is True

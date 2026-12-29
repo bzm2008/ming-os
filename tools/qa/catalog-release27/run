@@ -12,37 +12,94 @@ shard_size="${2:-6}"
 memory="${3:-2g}"
 mode="${4:-current}"
 scale="${5:-100}"
-[[ ( $memory == 2g || $memory == 4g ) && ( $mode == current || $mode == history ) && ( $scale == 100 || $scale == 200 ) ]]
+[[ ( $memory == 2g || $memory == 4g ) && ( $mode == current || $mode == history || $mode == native-history ) && ( $scale == 100 || $scale == 200 ) ]]
 scale_factor=$((scale / 100))
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 script="$root/tools/qa/catalog-release27"
 output="${RUNNER_TEMP:?}/catalog-release27-${shard}-${memory}"
-if [[ $mode == history ]]; then output="$output-history"; fi
+if [[ $mode == history || $mode == native-history ]]; then output="$output-$mode"; fi
 if [[ $scale == 200 ]]; then output="$output-scale200"; fi
 install -d -m700 "$output"
-python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --mode "$mode" --toolkit-scale "$scale" > "$output/plan.json"
-mapfile -t packages < <(python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --list)
+plan_args=(--shard "$shard" --shard-size "$shard_size" --mode "$mode" --toolkit-scale "$scale")
+if [[ -n ${MING_CATALOG_TARGETS:-} ]]; then
+  plan_args+=(--targets-json "$MING_CATALOG_TARGETS")
+fi
+python3 "$script/plan.py" "${plan_args[@]}" > "$output/plan.json"
+mapfile -t packages < <(python3 "$script/plan.py" "${plan_args[@]}" --list)
 [[ ${#packages[@]} -gt 0 ]]
 lab="ming-catalog-r27-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$shard-$memory-$mode-$scale"
 image="$lab-base"
 container="$lab-session"
+native_builder="$lab-native-builder"
+native_proof="$lab-native-proof"
+native_base="$lab-native-rootfs"
+native_image="$lab-native-image"
 context=$(mktemp -d "$RUNNER_TEMP/catalog-r27-context.XXXXXXXX")
+native_output=""
 cleanup() {
-  docker rm -f "$container" >/dev/null 2>&1 || true
-  docker image rm "$image" >/dev/null 2>&1 || true
+  docker rm -f "$container" "$native_builder" "$native_proof" >/dev/null 2>&1 || true
+  docker image rm "$image" "$native_image" "$native_base" >/dev/null 2>&1 || true
   rm -rf -- "$context"
+  if [[ -n "$native_output" ]]; then rm -rf -- "$native_output"; fi
 }
 trap cleanup EXIT
 install -d "$context/assets" "$context/tools/qa/catalog-release27"
 cp -- "$root/assets/ming-store-core.py" "$root/assets/ming-store-control.py" "$context/assets/"
 cp -R -- "$root/assets/ming-store-catalog" "$context/assets/"
 cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$script/snapshot-versions.json" "$context/tools/qa/catalog-release27/"
+if [[ $mode == native-history ]]; then
+  cp -- "$script/native-rootfs.sh" "$script/NativeDockerfile" "$context/tools/qa/catalog-release27/"
+fi
 
 base_ok=false
 if timeout --kill-after=10s 420s docker build --platform linux/amd64 \
     -f "$context/tools/qa/catalog-release27/Dockerfile" -t "$image" "$context"; then
   base_ok=true
 fi
+
+prepare_native_image() {
+  [[ $package == dupeguru ]] || return 1
+  native_output=$(mktemp -d "$RUNNER_TEMP/catalog-native-rootfs.XXXXXXXX")
+  docker run --rm --network=none "$image" /usr/bin/python3 /opt/catalog/backend.py native-plan "$package" \
+      > "$context/native-plan.json" || return 1
+  docker create --name "$native_proof" "$image" >/dev/null || return 1
+  docker cp "$native_proof:/opt/catalog/dynamic.json" "$context/dynamic-native.json" || return 1
+  docker rm "$native_proof" >/dev/null || return 1
+  read -r stamp release_sha < <(python3 - "$context/native-plan.json" <<'PY'
+import json, re, sys
+p = json.load(open(sys.argv[1]))
+stamp, digest = p['older']['snapshot'], p['reference']['inrelease_sha256']
+assert re.fullmatch('[0-9]{8}T[0-9]{6}Z', stamp) and re.fullmatch('[0-9a-f]{64}', digest)
+print(stamp, digest)
+PY
+)
+  [[ $stamp =~ ^[0-9]{8}T[0-9]{6}Z$ && $release_sha =~ ^[a-f0-9]{64}$ ]] || return 1
+  # The builder is an independent fresh CI container, with only this minimal
+  # read-only test context and a private temporary output folder mounted.
+  if ! timeout --kill-after=10s 1200s docker run --rm --privileged --name "$native_builder" \
+      --network=bridge -w / -v "$context:/src:ro" -v "$native_output:/out" \
+      debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f \
+      bash /src/tools/qa/catalog-release27/native-rootfs.sh "$stamp" "$release_sha"; then
+    docker rm -f "$native_builder" >/dev/null 2>&1 || true
+    return 1
+  fi
+  [[ -f "$native_output/native-rootfs.tar.gz" && ! -L "$native_output/native-rootfs.tar.gz" ]] || return 1
+  python3 - "$context/native-plan.json" "$native_output/native-rootfs.tar.gz" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+plan = Path(sys.argv[1]); row = json.loads(plan.read_text())
+digest = hashlib.sha256()
+with open(sys.argv[2], 'rb') as stream:
+    for block in iter(lambda: stream.read(1024*1024), b''):
+        digest.update(block)
+row['built_rootfs_sha256'] = digest.hexdigest()
+plan.write_text(json.dumps(row) + '\n')
+PY
+  cp -- "$context/native-plan.json" "$evidence/native-plan.json" || return 1
+  docker import --change 'CMD ["sleep","infinity"]' "$native_output/native-rootfs.tar.gz" "$native_base" >/dev/null || return 1
+  timeout --kill-after=10s 180s docker build --platform linux/amd64 --build-arg "BASE=$native_base" \
+      -f "$context/tools/qa/catalog-release27/NativeDockerfile" -t "$native_image" "$context" || return 1
+}
 
 copy_item() {
   local source=$1 name=$2
@@ -110,12 +167,20 @@ for package in "${packages[@]}"; do
   if ! $base_ok; then
     continue
   fi
+  session_image="$image"
+  if [[ $mode == native-history ]]; then
+    record native-history-base-failed
+    if ! prepare_native_image; then
+      continue
+    fi
+    session_image="$native_image"
+  fi
   record container-creation-failed
   if ! docker run --detach --name "$container" --network=bridge --memory="$memory" --memory-swap="$memory" \
-      --cpus=2 --pids-limit=512 --shm-size=256m --security-opt=no-new-privileges "$image" >/dev/null; then
+      --cpus=2 --pids-limit=512 --shm-size=256m --security-opt=no-new-privileges "$session_image" >/dev/null; then
     continue
   fi
-  if [[ $mode == history ]]; then
+  if [[ $mode == history || $mode == native-history ]]; then
     if ! backend history-prepare 440; then
       record historical-candidate-failed
       docker rm -f "$container" >/dev/null 2>&1 || true

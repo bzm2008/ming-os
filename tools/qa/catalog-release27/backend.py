@@ -15,6 +15,7 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
 import tempfile
 
 import apt
@@ -257,9 +258,51 @@ def verified_history_plan(plan):
         cache.close()
 
 
+def native_plan(item):
+    """Choose one exact old target from the verified current-image candidate."""
+    require(item['package_name'] == 'dupeguru', 'native historical ABI pilot is scoped to dupeGuru')
+    current = candidate(item['package_name'])
+    discovery = json.loads((ROOT / 'snapshot-versions.json').read_text())
+    rows = discovery['packages'][item['package_name']]['historical_different_versions']
+    old = next((row for row in rows if command(['dpkg', '--compare-versions', row['version'], 'lt', current['version']],
+                                               check=False).returncode == 0), None)
+    require(old is not None, 'native historical pilot has no verified lower candidate')
+    reference = discovery['snapshots'][old['snapshot']]
+    return {'package': item['package_name'], 'current_signed_candidate': current,
+            'older': old, 'reference': reference}
+
+
+def native_verify(item, report):
+    plan = json.loads((ROOT / 'native-plan.json').read_text())
+    require(plan['package'] == item['package_name'] == 'dupeguru', 'native fixture identity mismatch')
+    old, reference = plan['older'], plan['reference']
+    stamp = old['snapshot']
+    releases = [path for path in Path('/var/lib/apt/lists').glob('*snapshot.debian.org*InRelease')
+                if stamp in path.name and path.is_file()]
+    require(len(releases) == 1 and sha256(releases[0]) == reference['inrelease_sha256'],
+            'native historical signed index digest differs from plan')
+    history = candidate(item['package_name'])
+    require(history['version'] == old['version'] and history['sha256'] == old['sha256']
+            and history['source'] == item['source_package']
+            and command(['dpkg', '--compare-versions', history['version'], 'lt',
+                         plan['current_signed_candidate']['version']], check=False).returncode == 0,
+            'native historical package is not the pinned older candidate')
+    report.update(native_history_base=True, current_signed_candidate=plan['current_signed_candidate'],
+                  historical_candidate=history, snapshot=stamp, verified_inrelease_sha256=reference['inrelease_sha256'],
+                  built_rootfs_sha256=plan['built_rootfs_sha256'], history_status='verified-older-candidate')
+    report['history_preflight'] = history_preflight(item['package_name'] + '=' + history['version'])
+    preflight = report['history_preflight']
+    require(preflight['exit_code'] == 0 and not preflight['planned_downgrades'] and not preflight['planned_removals'],
+            'native historical APT plan requires an unsafe dependency change or is unavailable')
+    report['history_signed_plan'] = verified_history_plan(preflight)
+
+
 def history_prepare(item, report):
     """Select only a genuinely older version from a pinned official snapshot."""
     package = item['package_name']
+    if (ROOT / 'native-plan.json').is_file():
+        native_verify(item, report)
+        return
     discovery = json.loads((ROOT / 'snapshot-versions.json').read_text())
     current = candidate(package)
     report['current_signed_candidate'] = current
@@ -418,7 +461,20 @@ def update(item, report):
     require(before['installed'], 'update needs initial installed state')
     report['previous_version'] = before['version']
     initial_inventory = dpkg_inventory()
-    if HISTORY_SOURCE.exists() or HISTORY_PIN.exists():
+    native = (ROOT / 'native-plan.json').is_file()
+    keyring = '/usr/share/keyrings/debian-archive-keyring.gpg'
+    if native:
+        keyring = '/usr/local/share/ming-qa-debian-keyring.gpg'
+        old_source = Path('/etc/apt/sources.list.d/qa.sources')
+        require(old_source.is_file() and 'snapshot.debian.org/archive/debian/' in old_source.read_text()
+                and Path(keyring).is_file(), 'native history source identity missing')
+        pending_source = old_source.with_suffix('.new')
+        require(not pending_source.exists(), 'native source transition already pending')
+        pending_source.write_text('Types: deb\nURIs: https://deb.debian.org/debian\nSuites: trixie\nComponents: main\n'
+                                  f'Signed-By: {keyring}\n')
+        os.replace(pending_source, old_source)
+        report.update(historic_to_current_upgrade=True, native_history_base=True)
+    elif HISTORY_SOURCE.exists() or HISTORY_PIN.exists():
         require(HISTORY_SOURCE.is_file() and HISTORY_PIN.is_file()
                 and HISTORY_SOURCE.resolve() == HISTORY_SOURCE and HISTORY_PIN.resolve() == HISTORY_PIN,
                 'historical fixture source or pin missing')
@@ -427,10 +483,10 @@ def update(item, report):
         report['historic_to_current_upgrade'] = True
     source = Path('/etc/apt/sources.list.d/qa-update.sources')
     source.write_text(
-        'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-updates\nComponents: main\n'
-        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n'
-        'Types: deb\nURIs: http://security.debian.org/debian-security\nSuites: trixie-security\nComponents: main\n'
-        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n')
+        'Types: deb\nURIs: https://deb.debian.org/debian\nSuites: trixie-updates\nComponents: main\n'
+        f'Signed-By: {keyring}\n\n'
+        'Types: deb\nURIs: https://security.debian.org/debian-security\nSuites: trixie-security\nComponents: main\n'
+        f'Signed-By: {keyring}\n')
     report['refresh'] = transaction(package, 'refresh', timeout=360)
     require(report['refresh']['ok'] and report['refresh']['exit_code'] == 0, 'signed Store refresh failed')
     metadata = candidate(package)
@@ -450,6 +506,19 @@ def update(item, report):
     require(command(['dpkg', '--compare-versions', metadata['version'], 'gt', before['version']],
                     check=False).returncode == 0, 'candidate would be a downgrade')
     report['transaction'] = transaction(package, 'update', metadata['version'])
+    if native:
+        # A genuine dependency update may replace Python itself. Re-exec a
+        # fresh interpreter for the final signed candidate and package readback.
+        pending = EVIDENCE / 'native-update-pending.json'
+        pending.write_text(json.dumps({'report': report, 'before': before, 'metadata': metadata,
+                                       'inventory': [[name, arch, version] for (name, arch), version
+                                                     in initial_inventory.items()]}))
+        os.execv('/usr/bin/python3', ['/usr/bin/python3', str(ROOT / 'backend.py'), 'native-update-readback', package])
+    complete_update(item, report, metadata, before, initial_inventory)
+
+
+def complete_update(item, report, metadata, before, initial_inventory):
+    package = item['package_name']
     report['readback'] = check_readback(item, metadata, report['transaction'])
     verify_inventory(initial_inventory, report)
     report['download'] = archive(package, metadata)
@@ -483,7 +552,7 @@ def remove(item, report):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('stage', choices=['request', 'history-prepare', 'install', 'update', 'remove'])
+    parser.add_argument('stage', choices=['request', 'native-plan', 'native-update-readback', 'history-prepare', 'install', 'update', 'remove'])
     parser.add_argument('package')
     parser.add_argument('request_fields', nargs='*')
     args = parser.parse_args()
@@ -493,16 +562,34 @@ def main():
         return 0
     require(os.getuid() == os.geteuid() == 0 and not args.request_fields,
             'operation requires disposable fixture backend')
-    report = {'package': args.package, 'stage': args.stage, 'passed': False,
+    if args.stage == 'native-plan':
+        print(json.dumps(native_plan(entry(args.package))))
+        return 0
+    native_readback = args.stage == 'native-update-readback'
+    stage = 'update' if native_readback else args.stage
+    report = {'package': args.package, 'stage': stage, 'passed': False,
               'real_ming_store_backend': True, 'graphical_polkit_tested': False}
     try:
         item = entry(args.package)
-        {'history-prepare': history_prepare, 'install': install, 'update': update, 'remove': remove}[args.stage](item, report)
+        if native_readback:
+            pending = json.loads((EVIDENCE / 'native-update-pending.json').read_text())
+            require((ROOT / 'native-plan.json').is_file() and pending['report']['package'] == args.package,
+                    'native upgrade continuation identity mismatch')
+            report = pending['report']
+            current = candidate(args.package)
+            require(current['version'] == pending['metadata']['version']
+                    and current['sha256'] == pending['metadata']['sha256'],
+                    'native update candidate changed before fresh-process readback')
+            inventory = {(name, arch): version for name, arch, version in pending['inventory']}
+            report['fresh_python_readback_version'] = sys.version.split()[0]
+            complete_update(item, report, pending['metadata'], pending['before'], inventory)
+        else:
+            {'history-prepare': history_prepare, 'install': install, 'update': update, 'remove': remove}[stage](item, report)
         report['passed'] = True
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         report['failure'] = str(error) if type(error) is RuntimeError else type(error).__name__
     finally:
-        if args.stage in {'install', 'update', 'remove'}:
+        if stage in {'install', 'update', 'remove'}:
             try:
                 audit = command(['dpkg', '--audit'], timeout=30, check=False)
                 report['dpkg_audit_clean'] = audit.returncode == 0 and not audit.stdout.strip() and not audit.stderr.strip()
@@ -512,7 +599,7 @@ def main():
             except (OSError, subprocess.SubprocessError):
                 report['dpkg_audit_clean'] = False
                 report['passed'] = False
-        (EVIDENCE / (args.stage + '.json')).write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+        (EVIDENCE / (stage + '.json')).write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     return 0 if report['passed'] else 1
 
 

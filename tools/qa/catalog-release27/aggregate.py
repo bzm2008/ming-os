@@ -32,12 +32,12 @@ def classify(row, mode):
     fresh = installed and launch_verified(initial)
     latest_version = update.get('candidate', {}).get('version')
     if not latest_version:
-        latest_version = (history.get('current_signed_candidate', {}).get('version') if mode == 'history'
+        latest_version = (history.get('current_signed_candidate', {}).get('version') if mode in {'history', 'native-history'}
                           else install.get('candidate', {}).get('version'))
     full_update = backend_update and fresh and launch_verified(post) and removed
     direct = (mode == 'current' and fresh and removed and update_checked
               and (update.get('update_status') == 'no-new-version' or full_update))
-    historical = mode == 'history' and full_update
+    historical = mode in {'history', 'native-history'} and full_update
     return {'mode': mode, 'current_version': latest_version or None,
             'observed_after_current_refresh': (update.get('refresh', {}).get('ok') is True
                                                and bool(update.get('candidate', {}).get('version'))),
@@ -49,7 +49,7 @@ def classify(row, mode):
             'no_new_version': update_checked and update.get('update_status') == 'no-new-version',
             'failure_stage': row.get('runner', {}).get('stage'),
             'historical_dependency_failures': history.get('history_preflight', {}).get('solver_dependency_names', []),
-            'old_start_failure': initial.get('failure') if mode == 'history' else None,
+            'old_start_failure': initial.get('failure') if mode in {'history', 'native-history'} else None,
             'failures': {stage: record.get('failure') for stage, record in steps.items() if record.get('failure')}}
 
 
@@ -70,11 +70,14 @@ def run_number(path):
     return 0
 
 
-def aggregate(roots):
+def aggregate(roots, excluded=()):
     expected = channels()
+    if any(package not in expected for package in excluded):
+        raise ValueError('unknown excluded catalog package')
     expected_set = set(expected)
     reviews = read(Path(__file__).with_name('spark-listing-review.json'))
     previous_brands = reviews.get('same_brand_existing_listings', {})
+    audience = read(Path(__file__).with_name('catalog-audience-review.json')).get('applications', {})
     by_package = defaultdict(list)
     ignored = []
     for path in discover(roots):
@@ -86,7 +89,7 @@ def aggregate(roots):
             ignored.append({'summary': str(path), 'reason': 'baseline-mismatch'})
             continue
         mode = plan.get('mode', 'current')
-        if mode not in {'current', 'history'} or plan.get('toolkit_scale_percent', 100) != 100:
+        if mode not in {'current', 'history', 'native-history'} or plan.get('toolkit_scale_percent', 100) != 100:
             ignored.append({'summary': str(path), 'reason': 'separate-toolkit-comparison-or-lane'})
             continue
         rows = obj.get('results', [])
@@ -121,7 +124,8 @@ def aggregate(roots):
                                  and row['observed_after_current_refresh'] and row['current_version'] == observed_version
                                  and not row['current_direct_lifecycle_passed']]
         usable = bool(current) and not later_direct_failures
-        results.append({'package': package, 'new_debian_channel_verified': usable,
+        classification = audience.get(package, {'tier': 'unclassified', 'priority': False})
+        results.append({'package': package, 'audience_review': classification, 'new_debian_channel_verified': usable,
                         'new_software_identity_verified': (usable and reviews.get('schema') == 'ming.catalog.spark-presentation-review.v1'
                                                            and package not in previous_brands),
                         'preexisting_spark_brand': previous_brands.get(package),
@@ -134,11 +138,22 @@ def aggregate(roots):
                         'current_no_new_version_observed': any(row['no_new_version'] for row in records),
                         'later_direct_lifecycle_failure': bool(later_direct_failures),
                         'evidence': records})
+    retry = [row['package'] for row in results if not row['new_debian_channel_verified'] and row['package'] not in excluded]
+    batches = [retry[start:start+6] for start in range(0, len(retry), 6)]
+    priority_retry = [package for package in retry if audience.get(package, {}).get('priority') is True]
+    priority_batches = [priority_retry[start:start+6] for start in range(0, len(priority_retry), 6)]
+    verified_by_tier = defaultdict(int)
+    for row in results:
+        if row['new_software_identity_verified']:
+            verified_by_tier[row['audience_review']['tier']] += 1
     return {'schema': 'ming.catalog.release27.aggregate.v1', 'baseline': BASELINE,
+            'next_current_target_batches': batches, 'priority_current_target_batches': priority_batches,
+            'targeted_retry_excluded': list(excluded), 'verified_by_audience_tier': dict(verified_by_tier),
             'scope': 'verified archived 100% toolkit lifecycle and history shards; separate from official vendor VM tests',
             'candidate_count': len(results), 'attempted_identity_count': sum(bool(row['evidence']) for row in results),
             'new_debian_channel_verified_count': sum(row['new_debian_channel_verified'] for row in results),
             'new_software_identity_verified_count': sum(row['new_software_identity_verified'] for row in results),
+            'priority_new_identity_verified_count': sum(row['new_software_identity_verified'] and row['audience_review']['priority'] for row in results),
             'current_direct_lifecycle_verified_count': sum(row['current_direct_lifecycle_verified'] for row in results),
             'full_historical_upgrade_verified_count': sum(row['full_historical_upgrade_verified'] for row in results),
             'signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] for row in results),
@@ -151,8 +166,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('roots', nargs='+', type=Path, help='Archived shard summary files and/or parent folders')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--exclude', action='append', default=[], help='Already scheduled or deliberately held package identity')
     args = parser.parse_args()
-    result = aggregate(args.roots)
+    result = aggregate(args.roots, args.exclude)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps({key: value for key, value in result.items() if key.endswith('_count')}, ensure_ascii=False))
 

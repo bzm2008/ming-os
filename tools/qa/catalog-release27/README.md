@@ -230,3 +230,72 @@ The intersection is empty. The shard plan independently checks that its exact
 candidate set still matches this readback review. This is a pinned evidence
 reference rather than a copy of the prior ISO or an assumption made from the
 curated catalog alone.
+
+### Pack unresolved identities into targeted retry batches
+
+The aggregate tool is read-only and retains every previous result. Its
+`next_current_target_batches` contains groups of at most six unresolved package
+identities, in the same canonical order as the original plans. Use `--exclude`
+for each deliberately held or already scheduled identity. A fully verified
+current or historical lifecycle is skipped by default; old ABI-only failures
+remain eligible for independent current-release acceptance.
+
+```sh
+python3 tools/qa/catalog-release27/aggregate.py ../release27 --output /tmp/catalog-aggregate.json
+python3 tools/qa/catalog-release27/plan.py --shard 42 --shard-size 6 --targets-json '["mupdf","tkgate"]'
+```
+
+A guarded Linux CI invocation may pass the exact target array to the existing
+runner via `MING_CATALOG_TARGETS` with a unique batch ID. It validates the names
+against the same static baseline review and current catalog, sorts them back
+into canonical order, records each original index, and preserves the same
+per-package directories and signature/transaction/runtime evidence. Standard
+shards remain unchanged and targeted batches never accept arbitrary packages.
+
+### Native historical ABI pilot
+
+The isolated `native-history` lane is explicitly scoped to one dupeGuru
+package. Unlike the concurrent-library history lane it initializes a fresh
+old trixie rootfs with `debootstrap --force-check-gpg` using the exact pinned
+Debian Snapshot InRelease digest and Debian archive keyring. It never attempts
+to downgrade a current base or to change a shipping client's source. A fresh
+GitHub-hosted temporary builder container mounts only the small controlled QA
+context and its own temporary output path. Its historical package source alone
+allows the old Valid-Until date. The builder's official current archive
+keyring is copied to a distinct QA keyring path rather than overwriting an
+installed keyring package file; this permits the same disposable rootfs to
+later authenticate the genuine current archive.
+
+The current candidate is read independently from the ordinary signed current
+fixture first. The native old rootfs is initialized with the same synthetic
+login UID, 2 GiB runtime limit and application QA code. It verifies the actual
+old package version and signed-index SHA, installs through the real Store,
+and must launch/exit twice as the ordinary user. Before upgrading, the
+fixture atomically switches its own pinned historical source to official
+current trixie sources. A normal exact Store update retains the existing
+package inventory without removals or downgrades. If the target update also
+updates Python itself, the final candidate and package readback is executed
+under a fresh `/usr/bin/python3` process. New application launches, synthetic
+user-data hash, uninstall, and package manager audit remain necessary.
+
+Guarded CI invocation:
+
+```sh
+bash tools/qa/catalog-release27/run 11 1 2g native-history
+```
+
+This emits separate `-native-history` evidence. It is bounded to one test to
+avoid repeatedly rebuilding historical environments. Dependency transitions
+that require an installed package removal/downgrade remain explicit failures.
+
+The independent `catalog-audience-review.json` records a transparent audience
+and task priority for each of the 188 entries. Seven explicitly Chinese
+publisher projects, 92 general desktop tasks and 44 professional/educational
+specialty tools form the 143-entry priority lane. The remaining 19 recreational,
+17 niche/legacy, eight hardware-assisted entries, and one security-review hold
+are distinct candidates with lower release priority. This is a curated fit
+assessment, not a measured popularity ranking. The aggregate reports actual
+verified identities by tier and `priority_current_target_batches` in original
+order, excluding the already complete and any explicitly held/scheduled
+identities. Optional games must not substitute for the requested useful
+software coverage. A hidden or hardware-only window is not a feature pass.
