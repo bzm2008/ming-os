@@ -46,10 +46,26 @@ runtime=org.ming.FixturePlatform/$arch/stable
 sdk=org.ming.FixturePlatform/$arch/stable
 EOF
   cat > "$folder/program.c" <<'EOF'
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+/* A different sandbox may reuse a namespace-local PID. Observe field 22
+ * of this fixture process's own /proc stat in guest boot ticks as well. */
+static unsigned long long started(void) {
+    char record[4096];
+    FILE *statfile = fopen("/proc/self/stat", "r");
+    if (!statfile || !fgets(record, sizeof(record), statfile) || fclose(statfile)) return 0;
+    char *end = strrchr(record, ')');
+    if (!end) return 0;
+    char *token = strtok(end + 1, " ");
+    for (int field = 3; token && field < 22; ++field) token = strtok(NULL, " ");
+    return token ? strtoull(token, NULL, 10) : 0;
+}
+
 int main(int argc, char **argv) {
     const char *data = getenv("XDG_DATA_HOME");
     if (!data) return 10;
@@ -57,11 +73,22 @@ int main(int argc, char **argv) {
     if (argc == 2) {
         const char *runtime = getenv("XDG_RUNTIME_DIR");
         if (!runtime || snprintf(path, sizeof(path), "%s/doc/%s/portal-sample", runtime, argv[1]) >= (int)sizeof(path)) return 20;
-        FILE *doc = fopen(path, "r");
-        if (!doc) { puts("no-document-access"); return 0; }
-        int content = fgetc(doc);
-        if (fclose(doc) || content != 'Q') return 21;
-        puts("document-readable");
+        unsigned long long start = started();
+        if (!start) return 22;
+        FILE *doc = fopen(path, "rb");
+        if (!doc) {
+            int reason = errno;
+            if (reason != ENOENT && reason != EACCES && reason != EPERM) return 23;
+            printf("denied %ld %llu %d\n", (long)getpid(), start, reason);
+            return 0;
+        }
+        static const char expected[] = "QA document\n";
+        char content[sizeof(expected)];
+        size_t length = fread(content, 1, sizeof(content), doc);
+        int valid = length == sizeof(expected) - 1 && feof(doc) && !ferror(doc)
+                    && !memcmp(content, expected, length);
+        if (fclose(doc) || !valid) return 21;
+        printf("read %ld %llu 0\n", (long)getpid(), start);
         return 0;
     }
     if (snprintf(path, sizeof(path), "%s/ming-flatpak-marker", data) >= (int)sizeof(path)) return 11;

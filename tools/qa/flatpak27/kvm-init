@@ -42,7 +42,7 @@ test "$(ls /sys/class/net)" = lo
 cd /lab
 if runuser -u sandboxuser -- env HOME=/home/sandboxuser timeout --kill-after=5s 170s \
     bash tools/qa/flatpak27/offline.sh >/run/flatpak.log 2>&1; then
-    grep -E '^PASS:' /run/flatpak.log
+    grep -E '^(PASS|DOC):' /run/flatpak.log
     echo MING_FLATPAK_OK
 else
     # Only diagnostics from trusted, synthetic test objects. Exclude ephemeral key data.

@@ -36,4 +36,31 @@ test "$(grep -c '^PASS:' "$guest/console")" = 5
 grep -q '^PASS: personal portal decisions and sandbox isolation' "$guest/console"
 grep -q '^PASS: persistent decisions' "$guest/console"
 grep -q '^PASS: document portal' "$guest/console"
-printf '%s\n' '{"passed":true,"scope":"diskless Debian 13 KVM / no NIC / synthetic user and private temporary repository","install":true,"verified_update":true,"portal_changes":true,"permission_store_new_bus":true,"other_app_grants_preserved":true,"document_portal_read_before_and_after":true,"filesystem_access_revoked":true,"network_namespace_revoked":true,"rechecked_after_upgrade":true,"launch":true,"remove":true,"physical_devices_tested":false,"desktop_login_tested":false}' > "$output"
+python3 -IB - "$guest/console" "$output" <<'PY'
+import errno
+import json
+from pathlib import Path
+import sys
+
+sequence = [("control_before", "read"), ("before_grant", "denied"), ("granted", "read"),
+            ("revoked", "denied"), ("reopened", "denied"), ("control_after", "read")]
+records = []
+for line in Path(sys.argv[1]).read_bytes().splitlines():
+    if not line.startswith(b"DOC:"):
+        continue
+    _, stage, verdict, launcher, pid, start, error, status = line.decode("ascii").split()
+    assert (stage, verdict) == sequence[len(records)]
+    assert int(error) in ((0,) if verdict == "read" else (errno.ENOENT, errno.EACCES, errno.EPERM))
+    assert int(status) == 0 and int(pid) > 0 and int(launcher) > 0
+    assert int(start) > (records[-1]["start_ticks"] if records else 0)
+    records.append(dict(stage=stage, result=verdict, launcher_pid=int(launcher),
+                        sandbox_pid=int(pid), start_ticks=int(start), errno=int(error), exit_code=int(status)))
+assert len(records) == len(sequence) == len({row["launcher_pid"] for row in records})
+report = dict(passed=True, scope="diskless Debian 13 KVM / no NIC / synthetic user and private temporary repository",
+              install=True, verified_update=True, portal_changes=True, permission_store_new_bus=True,
+              other_app_grants_preserved=True, document_portal_read_before_and_after=True,
+              document_portal_attempts=records, document_source_unchanged=True,
+              filesystem_access_revoked=True, network_namespace_revoked=True, rechecked_after_upgrade=True,
+              launch=True, remove=True, physical_devices_tested=False, desktop_login_tested=False)
+Path(sys.argv[2]).write_text(json.dumps(report, indent=2) + "\n")
+PY
