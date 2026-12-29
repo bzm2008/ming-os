@@ -14,7 +14,7 @@ def owned_launch_paths(executable, arguments, directory, owned):
     for index, value in enumerate(arguments):
         if not isinstance(value, str) or not value:
             continue
-        if value.startswith('/'):
+        if value.startswith('/') and (Path(value).suffix.casefold() in INTERPRETED or os.access(value, os.X_OK)):
             candidates.append(value)
         elif directory and not value.startswith('-') and Path(value).suffix.casefold() in INTERPRETED:
             candidates.append(os.path.join(directory, value))
