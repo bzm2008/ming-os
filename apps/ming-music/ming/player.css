@@ -171,3 +171,18 @@ dialog .tools {justify-content:end;margin-top:.9rem}
 .narrow header {padding:.22rem .3rem}
 .narrow #import {padding:.32rem}
 .narrow #content {padding-top:0}
+#filters {margin-bottom:.7rem;gap:.55rem;font-size:.91rem}
+#filters label {display:flex;align-items:center;gap:.4rem;max-width:100%;flex-wrap:wrap}
+#filters select {max-width:100%;padding:.32rem .48rem}
+#filters button {padding:.36rem .7rem}
+#sources {justify-content:start;text-align:left;padding:.66rem .8rem;gap:.82rem}
+#body h3 {font-size:1.03rem;margin:.5rem 0 .32rem}
+#body h3:not(:first-child) {border-top:1px solid var(--edge);margin-top:.86rem;padding-top:.86rem}
+#body #connect,#body #permission,#body #disconnect {color:var(--accent);background:var(--soft);margin-bottom:.4rem}
+#body #connect:hover,#body #permission:hover,#body #disconnect:hover {background:var(--active)}
+.narrow #filters {width:100%;font-size:.8rem;gap:.28rem;margin:0;order:4}
+.narrow #filters label {max-width:100%}
+.narrow #filters button {min-height:0;padding:.28rem .45rem}
+.narrow dialog {max-height:94vh;max-width:96vw}
+.narrow #body>button {padding:.45rem .32rem;gap:.36rem}
+.narrow dialog .tools button {padding:.38rem .55rem}

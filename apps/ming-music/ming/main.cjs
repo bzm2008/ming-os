@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, session, protocol } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, session, protocol, shell } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -6,6 +6,14 @@ const { audioFilesFromArgv } = require('./core/electron/main/open-files-argv.mjs
 const { AUDIO_EXTENSIONS } = require('./core/src/server/local/formats.mjs')
 const { indexAudio, serveAudio } = require('./audio.cjs')
 const { openLibrary, dispatch, previewRequest, importPreview } = require('./library.cjs')
+const {jellyfin,SourceError}=require('./jellyfin.cjs')
+const sources=require('./sources.cjs')
+const official=new Map([
+  ['qq',['QQ 音乐','https://y.qq.com/']],
+  ['kugou',['酷狗音乐','https://www.kugou.com/']],
+  ['netease',['网易云音乐','https://music.163.com/']],
+  ['ncm-help',['网易云音乐个人工具说明','https://developer.music.163.com/st/developer/document?docId=2327e302009c437eb02af48f63d6e514']]
+])
 const scheme = 'mingmusic'
 const home = 'mingmusic://local/index.html'
 const resources = new Set([
@@ -23,7 +31,7 @@ app.enableSandbox()
 protocol.registerSchemesAsPrivileged([{scheme, privileges:{standard:true,secure:true,stream:true}}])
 const lowMemory = os.totalmem() < 3 * 1024**3
 if (lowMemory) app.disableHardwareAcceleration()
-let db, win, grants, scan, assistant, busy = false, ready = false
+let db, win, provider, grants, scan, assistant, busy = false, ready = false
 const actions = []
 function send(topic, value) {
   if (win && !win.isDestroyed() && ready) win.webContents.send('music:event',{topic,value})
@@ -58,12 +66,50 @@ async function flush() {
     }
   } finally { busy = false }
 }
+async function consent(message,detail,choices) {
+  if (!win.isFocused()) throw new SourceError('请先回到听岚窗口')
+  const answer=await dialog.showMessageBox(win,{type:'question',message,detail,
+    buttons:['取消',...choices],cancelId:0,defaultId:0,noLink:true})
+  return answer.response
+}
 async function command(action, data) {
   switch (action) {
     case 'ready':
       ready = true
       setImmediate(flush)
       return {lowMemory}
+    case 'connect':
+      return provider.connect(data,async base=>{
+        const detail=base+'\n\n仅连接你有权访问的服务器。请用仅有个人音频库权限的普通账户。Jellyfin 会授予账户会话，听岚仅请求曲目资料与可选的原始音频。服务器可见连接、设备随机标识及所播条目。\n\n索引与令牌只留在本次会话。收藏、歌单、播放记录和队列保存在本机，可能含曲名。搜索词不会发往曲库。'
+        return [null,'index','play'][await consent('连接个人 Jellyfin 曲库？',detail,['仅读取曲目','读取并允许播放'])]
+      },async (base,code)=>{
+        const detail=base+'\n\n在已登录的 Jellyfin 客户端打开「快速连接」，输入上面的配对码，确认设备为 Tinglan · Ming OS。请勿分享配对码。授权后 5 分钟内返回此处继续。'
+        return 1===await consent('快速连接码  '+code,detail,['我已在 Jellyfin 授权'])
+      })
+    case 'disconnect':
+      if (!await provider.disconnect()) throw new SourceError('已在本机断开。无法确认服务端注销，请在 Jellyfin 中移除设备会话。')
+      return
+    case 'refreshSource': return provider.refresh()
+    case 'playback':
+      if (data===true && !await consent('允许播放此曲库的音频？',provider.status().server+'\n将向服务器请求所选音频和播放位置。',['允许本次连接播放'])) return
+      return provider.allow(data)
+    case 'official': {
+      const entry=official.get(data)
+      if (!entry) throw Error('unknown site')
+      const [name,url]=entry
+      if (await consent('在默认浏览器打开'+name+'？',url+'\n仅访问官方网站，听岚不传送搜索词、曲目或账户。',['打开官网'])) await shell.openExternal(url)
+      return
+    }
+    case 'm3u': {
+      if (busy || !win.isFocused()) throw Error('busy')
+      busy=true
+      try {
+        const choice=await dialog.showOpenDialog(win,{title:'匹配已导入的本地歌曲',properties:['openFile'],
+          filters:[{name:'本地 M3U 歌单',extensions:['m3u','m3u8']}]})
+        if (choice.canceled) return null
+        return sources.readM3U(db,choice.filePaths[0])
+      } finally { busy=false; setImmediate(flush) }
+    }
     case 'cancelAI': assistant?.abort(); return
     case 'suggest': {
       if (assistant || !win.isFocused()) throw Error('请在当前窗口重试')
@@ -109,6 +155,7 @@ async function serve(req) {
   const url = new URL(req.url)
   const name = url.pathname.slice(1)
   if (url.host !== 'local' || req.method !== 'GET') return new Response(null,{status:403})
+  if (name.startsWith('source/')) return provider.stream(name.slice(7),req.headers.get('Range'),req.signal)
   if (name.startsWith('audio/')) return serveAudio(db,name.slice(6),req.headers.get('Range'))
   if (!resources.has(name)) return new Response(null,{status:404})
   const bytes = await fs.promises.readFile(path.join(__dirname,name))
@@ -124,10 +171,23 @@ function start() {
     flush()
   })
   app.on('window-all-closed',()=>app.quit())
+  let closing=false
+  app.on('before-quit',e=>{
+    if (!closing && provider && provider.status().phase!=='disconnected') {
+      closing=true
+      e.preventDefault()
+      provider.disconnect().finally(()=>app.quit())
+    }
+  })
   app.on('will-quit',()=>{ scan?.abort(); assistant?.abort(); db?.close() })
   app.whenReady().then(async()=>{
     db = openLibrary(app.getPath('userData'))
     grants = require('./approval.cjs')(db)
+    provider=jellyfin(value=>{
+      reconcile()
+      send('sources',value)
+    })
+    const reconcile=sources.bind(db,provider)
     const local = session.fromPartition('ming-music')
     local.setPermissionRequestHandler((_wc,_permission,callback)=>callback(false))
     local.setPermissionCheckHandler(()=>false)
@@ -140,13 +200,16 @@ function start() {
     })
     win.removeMenu()
     win.on('closed',()=>assistant?.abort())
+    win.webContents.on('render-process-gone',()=>provider.disconnect())
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
     for (const ev of ['will-navigate','will-redirect','will-attach-webview']) win.webContents.on(ev,e=>e.preventDefault())
     ipcMain.handle('music:invoke',async(event,action,data)=>{
       if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== home) return {ok:false}
       try { return {ok:true,value:await command(action,data)} }
       catch (e) {
-        const message = action === 'suggest' ? e.message : e.name === 'AbortError' ? '已取消，曲库没有更改' :
+        const message = action === 'suggest' || e instanceof SourceError ? e.message :
+          action==='m3u' ? '请选择 UTF-8 的本地 M3U 歌单，最大 1 MiB，不支持网络播放列表。' :
+          action==='favorite' ? '操作失败，收藏最多可存 2000 首。' : e.name === 'AbortError' ? '已取消，曲库没有更改' :
           ['applyMigration','confirmPlaylist'].includes(action) ? '预览已过期或曲目已变化，请重新预览。' :
           action === 'migrate' ? '请先退出 CoCo Music，再选择原版 coco.db 或 preferences.json。仅支持 0.1.8 格式。' :
           action === 'undo' ? '歌单已被编辑，无法自动撤销' : '操作未完成，请检查文件、可用空间或稍后重试'

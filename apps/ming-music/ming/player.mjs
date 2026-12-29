@@ -7,10 +7,17 @@ const $ = id => document.getElementById(id)
 const audio = $('audio'), root = document.documentElement
 const systemDark = matchMedia('(prefers-color-scheme:dark)')
 const media = navigator.mediaSession
-const names = {library:'本地音乐',recent:'最近播放',queue:'播放队列'}
+const names = {allSources:'全部音乐',favorites:'我的收藏',folder:'文件夹',library:'本地音乐',recent:'最近播放',queue:'播放队列'}
 let state, byId, prefs, queue = [], current, view = 'library', members = [], visible = [], page = 0
 let lowMemory, noticeTimer, volumeTimer, lastPosition = 0, started, previousVolume = .62
-let pendingPreview, pendingSeek, attempt=0
+let pendingPreview, pendingSeek, attempt=0, folder, refreshId=0
+const remote=t=>t?.source==='jellyfin'
+function reference(id) {
+  return byId.get(id) || (id?.startsWith('jellyfin:') ?
+    {id,source:'jellyfin',format:'',title:'原曲库未连接或曲目已移除',artist:'需重新连接原账户',locked:true}:undefined)
+}
+const songSource=t=>remote(t)?'Jellyfin':'本地'
+
 function notice(message) {
   clearTimeout(noticeTimer)
   $('notice').textContent = message
@@ -176,15 +183,80 @@ function navigation() {
     else item.removeAttribute('aria-current')
   }
 }
+const phaseNames={disconnected:'未连接',confirming:'等待确认',pairing:'等待配对',loading:'正在读取',connected:'已连接',offline:'上次请求失败'}
+async function connect() {
+  const server=await modal('连接 Jellyfin',{ok:'检查授权范围'},body=>{
+    const input=text('input','')
+    input.type='url'
+    input.placeholder='https://music.example.org'
+    input.autocomplete='off'
+    input.maxLength=300
+    input.required=true
+    input.setAttribute('aria-label','个人服务器 HTTPS 地址')
+    body.append(text('p','仅用于你获准播放的私人音乐库。请填写受信任的 HTTPS 地址，使用快速连接。不要填写密码或访问令牌。'),input)
+    return input
+  })
+  if (!server) return
+  await call('connect',server)
+  await refresh()
+  if (state.sources.phase==='connected') await navigate('allSources')
+}
+async function manageSources() {
+  const source=state.sources
+  const result=await modal('音乐来源',{},(body,finish)=>{
+    const action=(label,run,id)=>{
+      const b=button(label,()=>finish(run))
+      if (id) b.id=id
+      body.append(b)
+    }
+    body.append(text('h3','本地音乐 · '+state.library.length+' 首'),
+      text('p','只读取你导入的文件和文件夹。外接盘重新挂载或文件变化后，请重新导入。'))
+    action('导入音乐文件夹',()=>pickFiles('folder'),'add-folder')
+    for (const entry of state.folders) action('浏览 · '+entry.name,()=>{folder=entry;return navigate('folder')})
+    action('导入本地 M3U 歌单',importPlaylist,'import-list')
+    body.append(text('h3','Jellyfin · '+phaseNames[source.phase]))
+    if (source.phase==='disconnected') {
+      body.append(text('p','个人自托管音乐库。每次连接都要授权，不自动重连。'))
+      action('连接个人曲库',connect,'connect')
+    } else {
+      body.append(text('p',[source.account,source.server].filter(Boolean).join(' · ')),
+        text('p',(source.playback?'已允许播放':'仅读取曲目')+' · '+source.count+' 首'+
+        (source.limited?' · 已达读取上限':'')+(source.skipped?' · 跳过 '+source.skipped+' 项':'')))
+      if (source.account) {
+        if (source.phase!=='loading') action('刷新曲库',()=>call('refreshSource'),'sync')
+        action(source.playback?'撤销播放权限':'允许本次连接播放',()=>call('playback',!source.playback),'permission')
+      }
+      action('断开连接 / 切换账户',()=>call('disconnect'),'disconnect')
+      body.append(text('p','断开后停止此来源的播放，并从内存移除索引和会话。切换账户请先断开。已保存的歌单、收藏与历史保留在本机。'))
+    }
+    body.append(text('h3','官方访问 · 未接入播放'),
+      text('p','听岚尚未获得以下平台的桌面接入授权，不能登录、聚合搜索或播放。链接在系统浏览器打开。'))
+    for (const [id,label] of [['qq','QQ 音乐'],['kugou','酷狗音乐'],['netease','网易云音乐']])
+      action(label+' · 官网 ↗',()=>call('official',id))
+    body.append(text('p','网易云音乐个人开发者可按官方说明自行配置 ncm-cli。听岚不会代办注册、配置令牌或调用该工具。'))
+    action('官方个人工具说明 ↗',()=>call('official','ncm-help'))
+  })
+  if (result) await result()
+}
+async function importPlaylist() {
+  const plan=await call('m3u')
+  if (!plan) return
+  await refresh()
+  const items=plan.ids.map(id=>byId.get(id)).filter(Boolean)
+  if (!items.length) return notice('没有匹配的本地歌曲。请先导入歌曲，再选择同一位置的 M3U 歌单。')
+  await create(items,plan.name,'只匹配已导入的本地歌曲，已去重，跳过 '+plan.skipped+' 项。')
+}
 async function menu() {
   await choose('听岚音乐',[
-    ['本地音乐',()=>navigate('library'),'library'],['最近播放',()=>navigate('recent'),'clock'],
+    ['全部音乐',()=>navigate('allSources'),'album'],['本地音乐',()=>navigate('library'),'library'],
+    ['我的收藏',()=>navigate('favorites'),'heart'],['音乐来源',manageSources,'sources'],['最近播放',()=>navigate('recent'),'clock'],
     ['播放队列',()=>navigate('queue'),'list'],['播放设置',settings,'settings'],['新建歌单',()=>create([]),'plus'],
     ...state.playlists.map(p=>[p.name,()=>navigate(p.id),'album'])
   ])
 }
 async function navigate(next) {
-  const songs = names[next] ? [] : await call('playlist',{id:next})
+  const songs = next==='folder'?await call('folder',{id:folder.id}):names[next] ? [] : await call('playlist',{id:next})
+  $('filter').value='all'
   $('search').value=''
   view=next
   members=songs
@@ -193,18 +265,24 @@ async function navigate(next) {
   $('content').focus({preventScroll:true})
 }
 async function refresh(initial=false) {
-  state = await call('snapshot')
-  byId = new Map(state.library.map(t=>[t.id,t]))
+  const cycle=++refreshId
+  const snapshot=await call('snapshot')
+  if (cycle!==refreshId) return
+  state=snapshot
+  byId = new Map([...state.library,...state.online].map(t=>[t.id,t]))
+  $('sources').textContent='音乐来源'+(state.sources.phase==='disconnected'?'':' · '+phaseNames[state.sources.phase])
   if (initial) {
     prefs=state.prefs
-    queue=state.queue.map(id=>byId.get(id)).filter(Boolean)
-    current=byId.get(state.currentId) || queue[0]
+    queue=state.queue.map(reference).filter(Boolean)
+    current=reference(state.currentId) || queue[0]
     if (current && state.position?.id === current.id) pendingSeek=state.position.t
     appearance()
     now()
   } else {
-    queue=queue.map(t=>byId.get(t.id)).filter(Boolean)
-    current=byId.get(current?.id)
+    queue=queue.map(t=>reference(t.id)).filter(Boolean)
+    if (remote(current) && (!byId.has(current.id) || !state.sources.playback)) stop()
+    else current=byId.get(current?.id)
+    if (view==='folder') members=await call('folder',{id:folder.id})
     if (!names[view]) {
       if (!state.playlists.some(p=>p.id===view)) view='library'
       else members=await call('playlist',{id:view})
@@ -217,16 +295,23 @@ function render() {
   $('first')?.remove()
   const query = $('search').value.trim()
   const target = state.playlists.find(p=>p.id===view)
-  visible = query ? search(state.library,query,state.recent) :
+  const combined=!!query || view==='allSources'
+  $('filters').hidden=!combined
+  const scope=$('filter').value
+  const catalog=scope==='local'?state.library:scope==='jellyfin'?state.online:state.library.concat(state.online)
+  visible = combined ? search(catalog,query,state.recent) :
     view==='library' ? state.library : view==='queue' ? queue :
-      (view==='recent'?state.recent:members).map(id=>byId.get(id)).filter(Boolean)
+      (view==='recent'?state.recent:view==='favorites'?state.favorites:members).map(reference).filter(Boolean)
   const count = visible.length
   const info = intent(query)
-  $('heading').textContent = query ? '搜索结果' : names[view] || target?.name
+  $('heading').textContent = query ? '搜索结果' : view==='folder'?folder.name:names[view] || target?.name
   $('hero').classList.toggle('art',!query && view==='library')
   const artists = new Set(visible.map(t=>t.artist).filter(a=>a!=='未知歌手')).size
-  $('summary').textContent = query ? '本地匹配 '+count+' 首 · '+(info.recent?'最近播放 ':'')+(info.query||'全部') :
+  $('summary').textContent = query ? '匹配 '+count+' 首 · '+(info.recent?'最近播放 ':'')+(info.query||'全部') :
     count ? count+' 首歌曲'+(artists?'  ·  '+artists+' 位歌手':'') : view==='library'?'从文件或文件夹添加本地音频':'暂无歌曲'
+  if (combined && scope!=='local' && (scope==='jellyfin' || state.sources.phase!=='disconnected')) {
+    $('summary').textContent+=' · Jellyfin '+phaseNames[state.sources.phase]+(state.sources.limited?'（部分索引）':'')
+  }
   $('all').hidden = !count
   $('organize').hidden = !count || (target && !query)
   $('options').hidden = !!query
@@ -235,7 +320,7 @@ function render() {
   $('content').scrollTop=0
   page=0
   if (!count) {
-    $('tracks').append(text('p',query?'没有匹配的本地歌曲，试试歌手名或标题。':
+    $('tracks').append(text('p',combined?(scope==='jellyfin'&&!state.online.length?'请在音乐来源中连接或刷新个人曲库。':'未找到歌曲，请检查来源或调整搜索词。'):
       view==='library'?'仅在本机建立索引。支持 MP3、FLAC、WAV、OGG 等格式。':'从本地音乐中选择歌曲，再用更多菜单添加。','empty'))
     if (!query && view==='library') {
       const pick=button('选择音乐文件',()=>pickFiles('files'),'plus')
@@ -258,7 +343,11 @@ function fill() {
     const name=button('',()=>start(t,visible))
     name.className='name'
     name.title=[t.title,t.artist,t.album,t.format.toUpperCase()].filter(Boolean).join(' · ')
-    name.append(text('strong',t.title),text('span',t.artist))
+    const label=(state.favorites.includes(t.id)?'♥ ':'')+t.title
+    const artist=(remote(t)||state.online.length?songSource(t)+' · ':'')+t.artist
+    name.append(text('strong',label),text('span',artist))
+    row.dataset.source=remote(t)?'jellyfin':'local'
+    if (remote(t) && (!state.sources.playback || t.locked)) name.title+=' · 需连接并授予播放权限'
     const more=button('',()=>trackOptions(t))
     icon(more,'more','更多操作 · '+t.title)
     row.append(text('b',row.dataset.number),name,text('span',t.album||'—','cell album'),text('span',t.duration?time(t.duration):'—','cell duration'),more)
@@ -276,7 +365,8 @@ function highlight() {
     if (active && current.duration) el.querySelector('.duration').textContent=time(current.duration)
   }
 }
-async function create(items, suggested='') {
+async function create(items, suggested='',note='') {
+  if (items.some(t=>t.locked)) return notice('包含未连接的来源。请先连接原曲库或移除对应条目。')
   const chosen = capQueue(items)
   const token = await call('stagePlaylist',chosen.map(t=>t.id))
   const name = await modal(chosen.length?'预览新歌单':'新建歌单',{ok:'创建歌单'},body=>{
@@ -288,9 +378,10 @@ async function create(items, suggested='') {
     input.required=true
     body.append(input)
     if (chosen.length) {
-      body.append(text('p','将加入 '+chosen.length+' 首本地歌曲'+(items.length>QUEUE_LIMIT?'（已达歌单上限）':'')))
+      if (note) body.append(text('p',note))
+      body.append(text('p','将加入 '+chosen.length+' 首歌曲'+(items.length>QUEUE_LIMIT?'（已达歌单上限）':'')))
       const list=text('ol','')
-      for (const song of chosen) list.append(text('li',song.title+' · '+song.artist))
+      for (const song of chosen) list.append(text('li',song.title+' · '+song.artist+' · '+songSource(song)))
       body.append(list)
     }
     return input
@@ -334,7 +425,7 @@ async function options() {
     if (await ask('清空播放队列','播放将停止，曲库不受影响。','清空')) {stop();queue=[];await saveQueue();render()}
   }])
   if (state.undo) choices.push(['撤销新建「'+state.undo.name+'」',undo])
-  choices.push(['新建空歌单',()=>create([]),'plus'],['播放设置',settings,'settings'])
+  choices.push(['音乐来源',manageSources,'sources'],['新建空歌单',()=>create([]),'plus'],['播放设置',settings,'settings'])
   await choose('更多操作',choices)
 }
 async function trackOptions(t) {
@@ -357,6 +448,13 @@ async function trackOptions(t) {
       },'album'])
     ]),'plus']
   ]
+  if (t.locked) choices.splice(0,choices.length,['连接原曲库',manageSources,'sources'])
+  const liked=state.favorites.includes(t.id)
+  if (!t.locked || liked) choices.unshift([liked?'取消收藏':'加入收藏',async()=>{
+    await call('favorite',{id:t.id,add:!liked})
+    await refresh()
+    notice(liked?'已取消收藏':'已加入我的收藏')
+  },'heart'])
   if (!$('search').value && !names[selected]) choices.push(['从歌单移除',async()=>{await call('remove',{id:selected,ids:[t.id]});await refresh()}])
   if (!$('search').value && selected==='queue') {
     const i=queue.findIndex(row=>row.id===t.id)
@@ -370,14 +468,14 @@ async function trackOptions(t) {
       render()
     }])
   }
-  choices.push(['从曲库移除',async()=>{
+  if (!remote(t)) choices.push(['从曲库移除',async()=>{
     if (await ask('移除「'+t.title+'」','将从歌单、队列和播放记录移除此曲目，不删除原始文件。','移除')) {
       if (current?.id===t.id) stop()
       await call('forget',{id:t.id})
       await refresh()
     }
   }])
-  await choose(t.title,choices,[t.artist,t.album,t.format.toUpperCase()].filter(Boolean).join(' · '))
+  await choose(t.title,choices,[songSource(t),t.artist,t.album,t.format.toUpperCase()].filter(Boolean).join(' · '))
 }
 function saveQueue() {
   return call('queue',{ids:queue.map(t=>t.id),id:current?.id})
@@ -413,10 +511,16 @@ async function play() {
 }
 function unavailable() {
   icon($('play'),'play','重新播放')
+  if (remote(current)) return notice('无法播放此来源。请检查网络、原曲库权限或格式，恢复后可重试。')
   notice('无法播放。请检查文件是否移动、被替换或格式不受支持，尝试重新导入。')
 }
 async function start(t,items=queue,resume=false) {
   if (!t) return
+  if (remote(t) && (!state.sources.playback || !byId.has(t.id) || t.locked)) {
+    audio.pause()
+    notice('需在音乐来源中连接原曲库并允许播放。不会自动切换来源。')
+    return
+  }
   const i=items.findIndex(item=>item.id===t.id)
   queue=capQueue(i>=QUEUE_LIMIT?items.slice(i):items)
   if (items.length>QUEUE_LIMIT) notice('单次播放队列上限为 '+QUEUE_LIMIT+' 首')
@@ -425,7 +529,7 @@ async function start(t,items=queue,resume=false) {
   if (!resume) pendingSeek=undefined
   current=t
   lastPosition=0
-  audio.src='mingmusic://local/audio/'+current.localId+'?attempt='+(++attempt)
+  audio.src='mingmusic://local/'+(remote(t)?'source/'+t.id:'audio/'+t.localId)+'?attempt='+(++attempt)
   now()
   const saving=saveQueue()
   await Promise.all([saving,play()])
@@ -522,6 +626,7 @@ async function suggest() {
 }
 async function preview(plan) {
   if ($('dialog').open) {pendingPreview=plan;return}
+  $('filter').value='local'
   $('search').value=plan.query
   navigation()
   render()
@@ -560,10 +665,13 @@ async function init() {
   $('import').onclick=()=>choose('导入本地音乐',[
     ['选择音频文件',()=>pickFiles('files'),'album'],
     ['选择音乐文件夹',()=>pickFiles('folder'),'library'],
+    ['导入本地 M3U 歌单',importPlaylist,'list'],
     ['从 CoCo Music 导入',migrate,'list']
   ],'只索引你选择的音频，保留原文件。移动或替换文件后，请重新导入。')
   $('cancel').onclick=()=>call('cancel')
   $('menu').onclick=menu
+  $('sources').onclick=$('manage').onclick=manageSources
+  $('filter').onchange=render
   $('settings').onclick=settings
   $('create').onclick=()=>create([])
   $('organize').onclick=()=>create(visible,intent($('search').value).query)
@@ -601,6 +709,13 @@ async function init() {
     media.setActionHandler('nexttrack',()=>step(1))
   }
   window.music.listen(({topic,value})=>{
+    if (topic==='sources') {
+      if (!value.playback && remote(current)) stop()
+      if (value.reason) notice(value.reason)
+      if (value.phase==='loading') notice('正在读取个人曲库，可在音乐来源中断开')
+      if (value.phase==='connected') notice('Jellyfin · '+value.count+' 首'+(value.playback?' · 已允许播放':' · 仅读取曲目'))
+      refresh()
+    }
     if (topic==='open') imported(value,true)
     if (topic==='preview') preview(value)
     if (topic==='notice') notice(value)
