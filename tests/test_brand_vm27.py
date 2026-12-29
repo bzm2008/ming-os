@@ -129,7 +129,7 @@ class BrandVM(unittest.TestCase):
         report = dict(pin, app="feishu", metadata_read=True, download_verified=True, launchers=[entry],
                       installed=False, launched=False, release_approved=False, stage="inspected", fields=fields,
                       project_pin_checked=True, publisher_sha256=None, primary_signature_verified=False, nonroot_files=0)
-        for host in ("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com"):
+        for host in ("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com", "lf3-ug-sign.feishucdn.com"):
             self.assertEqual(feishu["verify"](dict(report,host=host))["host"],host)
         for change in (dict(host="lf10-ug-sign.feishucdn.com"),dict(host=pin["host"]+".other"),
                        dict(sha256="8"*64),dict(project_pin_checked=False),dict(publisher_digest_checked=True)):

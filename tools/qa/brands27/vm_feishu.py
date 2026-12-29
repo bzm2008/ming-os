@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE))
 import vm_scope as scope
 from vm_scope import require
 
-HOSTS = ("lf26-ug-sign.feishucdn.com", "lf9-ug-sign.feishucdn.com")
+HOSTS = ("lf26-ug-sign.feishucdn.com", "lf9-ug-sign.feishucdn.com", "lf3-ug-sign.feishucdn.com")
 PIN = json.loads((HERE / "feishu-pin.json").read_bytes())
 ENTRY = "/usr/bin/bytedance-feishu-stable"
 MAIN = "/opt/bytedance/feishu/feishu"

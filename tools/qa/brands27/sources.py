@@ -53,7 +53,7 @@ STATIC = {
 # Two observed nodes of the same official Linux beta selector, with the
 # same path. The project pin comes from the first full byte-for-byte review,
 # not the selector's 32-digit metadata and not a publisher signature.
-FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com"))
+FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com"))
 REVIEWED = {
     "feishu":"5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
     "todesk":"4c3e81dec6c441ef7da5178a5a9d16b6e90067d36b55789b08b748b8fcd429b6",
