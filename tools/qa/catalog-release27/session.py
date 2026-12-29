@@ -79,11 +79,24 @@ def package_entry(package):
         proof = run(['dpkg-query', '-S', script])
         if proof.returncode == 0 and proof.stdout.strip() == 'tkgate-data: ' + script:
             classes.add(Path(script).name.casefold())
+    if package == 'links2' and '/usr/bin/links2' in owned:
+        # The graphical Links application uses the exact legacy WM_CLASS
+        # `links`, confirmed by the actual historical post-update window.
+        classes.add('links')
     return path, owned, classes
 
 
 def make_fixture(package):
     """Only generated non-personal material, and only for apps needing an input."""
+    if package in {'links2', 'vimb'}:
+        path = HOME / 'fixture.html'
+        path.write_text('<!doctype html><html><head><title>Ming local page</title></head>'
+                        '<body><h1>Ming Local Test Page</h1><table><tr>'
+                        '<td bgcolor="red" width="140" height="120">Red</td>'
+                        '<td bgcolor="lime" width="140" height="120">Green</td>'
+                        '<td bgcolor="blue" width="140" height="120">Blue</td>'
+                        '</tr></table></body></html>', encoding='utf-8')
+        return path
     if package not in {'feh', 'nsxiv', 'imv', 'imview', 'mupdf', 'viewpdf.app', 'pdf-presenter-console',
                        'dspdfviewer', 'xine-ui', 'gmerlin', 'kylin-video'}:
         return None
@@ -136,7 +149,15 @@ def tree(conn):
             types = window.get_full_property(conn.intern_atom('_NET_WM_WINDOW_TYPE'), Xatom.ATOM)
             dialog = conn.intern_atom('_NET_WM_WINDOW_TYPE_DIALOG')
             # A transient dialog by itself does not establish a functioning app.
-            entries[int(wid)] = {'pid': pid, 'classes': classes,
+            title = window.get_wm_name()
+            # Only the exact synthetic first-run dialogs observed in real QA
+            # are classified. Never use an arbitrary title as app identity.
+            setup = None
+            if title == 'Claws Mail Setup Wizard' and 'claws-mail' in classes:
+                setup = 'claws-mail-onboarding'
+            elif title == 'Session preferences - New session' and 'x2goclient' in classes:
+                setup = 'x2go-empty-session'
+            entries[int(wid)] = {'pid': pid, 'classes': classes, 'setup': setup,
                                  'primary': transient is None and (not types or dialog not in types.value)}
         except (error.XError, TypeError, ValueError):
             continue
@@ -234,7 +255,9 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
                  (row['pid'] == 0 or process_uid(row['pid']) == UID)))}
 
     def primary():
-        return {wid: row for wid, row in matches().items() if row['primary']}
+        return {wid: row for wid, row in matches().items() if row['primary'] or
+                (row['setup'] == 'claws-mail-onboarding' and path.stem == 'claws-mail'
+                 and process_owned(row['pid'], owned))}
 
     def observed_primary():
         windows = primary()
@@ -253,6 +276,8 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
     require(report['geometry']['visible_width'] >= 120 and report['geometry']['visible_height'] >= 80,
             'application window unavailable on the screen')
     report['visible_primary_window'] = True
+    report['first_run_setup_only'] = found[wid]['setup'] == 'claws-mail-onboarding'
+    report['fixture_input'] = fixture.name if fixture else None
     report['window_attribution'] = 'package-owned-executable' if process_owned(found[wid]['pid'], owned) else 'desktop-window-class'
     processes = {pid: started for pid, started in app_processes(owned).items() if pid not in original_processes}
     for row in found.values():
@@ -272,14 +297,36 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
     require(run(['scrot', str(screenshot)]).returncode == 0 and screenshot.is_file(), 'screenshot unavailable')
     with Image.open(screenshot) as image:
         require(image.size == (1024, 768), 'unexpected capture geometry')
+        if fixture and fixture.suffix == '.html':
+            counts = [0, 0, 0]
+            for pixel in image.convert('RGB').getdata():
+                for channel in range(3):
+                    if pixel[channel] > 170 and max(pixel[(channel+1)%3], pixel[(channel+2)%3]) < 90:
+                        counts[channel] += 1
+            report['local_page_fixture_colours_visible'] = min(counts) >= 1000
     report['screenshot_sha256'] = hashlib.sha256(screenshot.read_bytes()).hexdigest()
-    # Prefer the normal application quit shortcut so a tray application has
-    # an opportunity to exit rather than merely hiding its primary window.
-    run(['wmctrl', '-ia', hex(wid)])
-    run(['xdotool', 'key', 'ctrl+q'])
+    # Dismiss the observed blank account/session setup using Cancel, never
+    # submit credentials or accept a license. Close transient windows before
+    # their parent to avoid sending quit shortcuts behind a modal dialog.
+    for window_id, row in matches().items():
+        if row['setup'] and process_owned(row['pid'], owned):
+            run(['wmctrl', '-ia', hex(window_id)])
+            run(['xdotool', 'key', 'Escape'])
+            time.sleep(.5)
+    for window_id, row in matches().items():
+        if not row['primary']:
+            run(['wmctrl', '-ic', hex(window_id)])
     time.sleep(1)
-    for window_id in matches():
-        run(['wmctrl', '-ic', hex(window_id)])
+    remaining = matches()
+    if remaining:
+        # Prefer explicit Quit so a tray application has an opportunity to
+        # exit rather than merely hiding its primary window.
+        primary_id = next(iter(remaining))
+        run(['wmctrl', '-ia', hex(primary_id)])
+        run(['xdotool', 'key', 'ctrl+q'])
+        time.sleep(1)
+        for window_id in matches():
+            run(['wmctrl', '-ic', hex(window_id)])
     require(wait_until(lambda: not matches(), 15), 'application window did not close normally')
     report['normal_window_close'] = True
     require(wait_until(lambda: not any(process_alive(pid, created) for pid, created in processes.items()), 15),
@@ -395,7 +442,9 @@ def main():
                     launch(conn, path, owned, classes, fixture, label, launch_report, app_log)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as failure:
                     launch_report['failure'] = str(failure) if type(failure) is RuntimeError else type(failure).__name__
-                    launch_report['diagnostics'] = launch_diagnostics(conn, owned, classes, app_log, OUT / f'{label}.png')
+                    observed = OUT / f'{label}.png'
+                    target = OUT / f'{label}-failure.png' if observed.exists() else observed
+                    launch_report['diagnostics'] = launch_diagnostics(conn, owned, classes, app_log, target)
                     if package == 'cherrytree' and not app_processes(owned):
                         with tempfile.TemporaryFile() as direct_log:
                             target = OUT / f'{label}-direct.png'

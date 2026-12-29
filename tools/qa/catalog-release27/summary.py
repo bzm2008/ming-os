@@ -47,15 +47,17 @@ def summarize(root, plan):
         update_checked = (update.get('passed') is True and update.get('dpkg_audit_clean') is True
                           and update_status in {'updated', 'no-new-version'}
                           and update.get('same_version_rejection', {}).get('state') == 'candidate_not_newer')
-        actual_update = (installed and launched and update_checked and update_status == 'updated'
-                         and update.get('rejected_requests_preserved_dpkg') is True and launch_verified(post))
+        backend_update = (installed and update_checked and update_status == 'updated'
+                          and update.get('download', {}).get('matches_signed_index') is True
+                          and update.get('rejected_requests_preserved_dpkg') is True)
+        actual_update = backend_update and launched and launch_verified(post)
         removed = (remove.get('passed') is True and remove.get('dpkg_audit_clean') is True
                    and remove.get('desktop_removed') is True and remove.get('user_data_preserved') is True)
         lifecycle_passed = (
             installed and launched and update_checked and (update_status == 'no-new-version' or actual_update)
             and removed and install.get('delta', {}).get('new_to_current_signed_dep11') is True)
         results.append({'package': package, 'channel_lifecycle_passed': lifecycle_passed,
-                        'actual_update_passed': actual_update, 'update_status': update_status,
+                        'actual_update_passed': actual_update, 'backend_update_verified': backend_update, 'update_status': update_status,
                         'new_software_identity_passed': lifecycle_passed and brand_inventory_known and package not in existing_brands,
                         'preexisting_spark_presentation': existing_brands.get(package),
                         'history_status': history_status,
@@ -70,6 +72,7 @@ def summarize(root, plan):
             'spark_presentation_review_present': brand_inventory_known,
             'channel_lifecycle_passed_count': sum(row['channel_lifecycle_passed'] for row in results),
             'actual_update_passed_count': sum(row['actual_update_passed'] for row in results),
+            'backend_update_verified_count': sum(row['backend_update_verified'] for row in results),
             'new_software_identity_passed_count': sum(row['new_software_identity_passed'] for row in results),
             'no_new_version_count': sum(row['update_status'] == 'no-new-version' for row in results),
             'no_known_older_version_count': sum(row['history_status'] == 'no-known-older-version' for row in results),
