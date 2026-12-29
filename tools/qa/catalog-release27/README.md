@@ -251,3 +251,39 @@ against the same static baseline review and current catalog, sorts them back
 into canonical order, records each original index, and preserves the same
 per-package directories and signature/transaction/runtime evidence. Standard
 shards remain unchanged and targeted batches never accept arbitrary packages.
+
+### Native historical ABI pilot
+
+The isolated `native-history` lane is explicitly scoped to one dupeGuru
+package. Unlike the concurrent-library history lane it initializes a fresh
+old trixie rootfs with `debootstrap --force-check-gpg` using the exact pinned
+Debian Snapshot InRelease digest and Debian archive keyring. It never attempts
+to downgrade a current base or to change a shipping client's source. A fresh
+GitHub-hosted temporary builder container mounts only the small controlled QA
+context and its own temporary output path. Its historical package source alone
+allows the old Valid-Until date. The builder's official current archive
+keyring is copied to a distinct QA keyring path rather than overwriting an
+installed keyring package file; this permits the same disposable rootfs to
+later authenticate the genuine current archive.
+
+The current candidate is read independently from the ordinary signed current
+fixture first. The native old rootfs is initialized with the same synthetic
+login UID, 2 GiB runtime limit and application QA code. It verifies the actual
+old package version and signed-index SHA, installs through the real Store,
+and must launch/exit twice as the ordinary user. Before upgrading, the
+fixture atomically switches its own pinned historical source to official
+current trixie sources. A normal exact Store update retains the existing
+package inventory without removals or downgrades. If the target update also
+updates Python itself, the final candidate and package readback is executed
+under a fresh `/usr/bin/python3` process. New application launches, synthetic
+user-data hash, uninstall, and package manager audit remain necessary.
+
+Guarded CI invocation:
+
+```sh
+bash tools/qa/catalog-release27/run 11 1 2g native-history
+```
+
+This emits separate `-native-history` evidence. It is bounded to one test to
+avoid repeatedly rebuilding historical environments. Dependency transitions
+that require an installed package removal/downgrade remain explicit failures.

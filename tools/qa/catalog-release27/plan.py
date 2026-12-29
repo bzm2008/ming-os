@@ -65,7 +65,7 @@ def main():
     parser.add_argument('--shard-size', type=int, default=6)
     parser.add_argument('--shard', type=int, default=0)
     parser.add_argument('--list', action='store_true')
-    parser.add_argument('--mode', choices=['current', 'history'], default='current')
+    parser.add_argument('--mode', choices=['current', 'history', 'native-history'], default='current')
     parser.add_argument('--toolkit-scale', type=int, choices=[100, 200], default=100)
     parser.add_argument('--targets-json', help='A bounded JSON array of precise unresolved catalog package names')
     args = parser.parse_args()
@@ -84,6 +84,8 @@ def main():
         if not 1 <= args.shard_size <= 12 or not 0 <= args.shard < (len(packages) + args.shard_size - 1) // args.shard_size:
             parser.error('shard outside the bounded catalog plan')
         selected = packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]
+    if args.mode == 'native-history' and selected != ['dupeguru']:
+        parser.error('native historical base pilot is scoped to one exact dupeGuru identity')
     if args.list:
         print('\n'.join(selected))
     else:

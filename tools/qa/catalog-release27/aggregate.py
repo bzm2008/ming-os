@@ -32,12 +32,12 @@ def classify(row, mode):
     fresh = installed and launch_verified(initial)
     latest_version = update.get('candidate', {}).get('version')
     if not latest_version:
-        latest_version = (history.get('current_signed_candidate', {}).get('version') if mode == 'history'
+        latest_version = (history.get('current_signed_candidate', {}).get('version') if mode in {'history', 'native-history'}
                           else install.get('candidate', {}).get('version'))
     full_update = backend_update and fresh and launch_verified(post) and removed
     direct = (mode == 'current' and fresh and removed and update_checked
               and (update.get('update_status') == 'no-new-version' or full_update))
-    historical = mode == 'history' and full_update
+    historical = mode in {'history', 'native-history'} and full_update
     return {'mode': mode, 'current_version': latest_version or None,
             'observed_after_current_refresh': (update.get('refresh', {}).get('ok') is True
                                                and bool(update.get('candidate', {}).get('version'))),
@@ -49,7 +49,7 @@ def classify(row, mode):
             'no_new_version': update_checked and update.get('update_status') == 'no-new-version',
             'failure_stage': row.get('runner', {}).get('stage'),
             'historical_dependency_failures': history.get('history_preflight', {}).get('solver_dependency_names', []),
-            'old_start_failure': initial.get('failure') if mode == 'history' else None,
+            'old_start_failure': initial.get('failure') if mode in {'history', 'native-history'} else None,
             'failures': {stage: record.get('failure') for stage, record in steps.items() if record.get('failure')}}
 
 
@@ -88,7 +88,7 @@ def aggregate(roots, excluded=()):
             ignored.append({'summary': str(path), 'reason': 'baseline-mismatch'})
             continue
         mode = plan.get('mode', 'current')
-        if mode not in {'current', 'history'} or plan.get('toolkit_scale_percent', 100) != 100:
+        if mode not in {'current', 'history', 'native-history'} or plan.get('toolkit_scale_percent', 100) != 100:
             ignored.append({'summary': str(path), 'reason': 'separate-toolkit-comparison-or-lane'})
             continue
         rows = obj.get('results', [])
