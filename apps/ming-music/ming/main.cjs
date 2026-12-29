@@ -5,7 +5,7 @@ const os = require('node:os')
 const { audioFilesFromArgv } = require('./core/electron/main/open-files-argv.mjs')
 const { AUDIO_EXTENSIONS } = require('./core/src/server/local/formats.mjs')
 const { indexAudio, serveAudio } = require('./audio.cjs')
-const { openLibrary, dispatch, previewRequest, importPreview } = require('./library.cjs')
+const { openLibrary, dispatch, previewRequest, importPreview, forget } = require('./library.cjs')
 const {jellyfin,SourceError}=require('./jellyfin.cjs')
 const sources=require('./sources.cjs')
 const official=new Map([
@@ -77,7 +77,7 @@ async function command(action, data) {
     case 'ready':
       ready = true
       setImmediate(flush)
-      return {lowMemory}
+      return {lowMemory,version:require('./package.json').version}
     case 'connect':
       return provider.connect(data,async base=>{
         const detail=base+'\n\n仅连接你有权访问的服务器。请用仅有个人音频库权限的普通账户。Jellyfin 会授予账户会话，听岚仅请求曲目资料与可选的原始音频。服务器可见连接、设备随机标识及所播条目。\n\n索引与令牌只留在本次会话。收藏、歌单、播放记录和队列保存在本机，可能含曲名。搜索词不会发往曲库。'
@@ -91,7 +91,7 @@ async function command(action, data) {
       return
     case 'refreshSource': return provider.refresh()
     case 'playback':
-      if (data===true && !await consent('允许播放此曲库的音频？',provider.status().server+'\n将向服务器请求所选音频和播放位置。',['允许本次连接播放'])) return
+      if (data===true) return provider.permit(base=>consent('允许播放此曲库的音频？',base+'\n将向服务器请求所选音频和播放位置。',['允许本次连接播放']))
       return provider.allow(data)
     case 'official': {
       const entry=official.get(data)
@@ -99,6 +99,17 @@ async function command(action, data) {
       const [name,url]=entry
       if (await consent('在默认浏览器打开'+name+'？',url+'\n仅访问官方网站，听岚不传送搜索词、曲目或账户。',['打开官网'])) await shell.openExternal(url)
       return
+    }
+    case 'forgetFolder': {
+      if (scan || busy) throw Error('busy')
+      busy=true
+      try {
+        const ids=sources.inFolder(db,data)
+        const folder=sources.folderPath(db,data).replace(/[\p{Cc}\p{Cf}]/gu,' ')
+        if (!await consent('移除此文件夹的索引？',folder+'\n\n该目录及子目录中已索引的 '+ids.length+' 首本地曲目将从曲库、收藏、歌单、队列和历史移除，包括单独导入的曲目。原始文件完整保留。',['移除索引'])) return false
+        forget(db,ids,data)
+        return true
+      } finally {busy=false;setImmediate(flush)}
     }
     case 'm3u': {
       if (busy || !win.isFocused()) throw Error('busy')

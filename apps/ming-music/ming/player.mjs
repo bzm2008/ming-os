@@ -9,7 +9,7 @@ const systemDark = matchMedia('(prefers-color-scheme:dark)')
 const media = navigator.mediaSession
 const names = {allSources:'全部音乐',favorites:'我的收藏',folder:'文件夹',library:'本地音乐',recent:'最近播放',queue:'播放队列'}
 let state, byId, prefs, queue = [], current, view = 'library', members = [], visible = [], page = 0
-let lowMemory, noticeTimer, volumeTimer, lastPosition = 0, started, previousVolume = .62
+let lowMemory, version, noticeTimer, volumeTimer, lastPosition = 0, started, previousVolume = .62
 let pendingPreview, pendingSeek, attempt=0, folder, refreshId=0
 const remote=t=>t?.source==='jellyfin'
 function reference(id) {
@@ -149,7 +149,7 @@ async function settings() {
     wrap.append(volume)
     body.append(wrap,button('从 CoCo Music 导入',()=>finish(migrate),'album'),
       text('p','Ctrl K 搜索 · Ctrl O 打开 · 空格暂停或继续 · Ctrl ← / → 切歌 · Ctrl + / − 调整文字 · Ctrl , 设置'),
-      text('p','听岚音乐 0.1.8-ming.1 · 基于 markcxx 的 CoCo Music 0.1.8 修改。GPL-3.0-only，按原样提供，不作担保。'))
+      text('p','听岚音乐 '+version+' · 基于 markcxx 的 CoCo Music 0.1.8 修改。GPL-3.0-only，按原样提供，不作担保。'))
   })
   if (answer) await answer()
 }
@@ -418,6 +418,14 @@ async function options() {
       if (await ask('删除歌单','只删除当前歌单，全部音频文件都会保留。','删除')) {await call('delete',{id});await refresh()}
     }])
   }
+  if (view==='folder') choices.push(['移除此文件夹的索引',async()=>{
+    if (await call('forgetFolder',folder.id)) {
+      if (current && members.includes(current.id)) stop()
+      view='library'
+      await refresh()
+      notice('已移除索引，原文件保留')
+    }
+  }])
   if (view==='recent') choices.push(['清空播放记录',async()=>{
     if (await ask('清空记录','会删除本地播放历史，无法撤销。','清空')) {await call('clearRecent');await refresh()}
   }])
@@ -500,6 +508,7 @@ function stop() {
   audio.pause()
   audio.removeAttribute('src')
   audio.load()
+  icon($('play'),'play','播放')
   current=undefined
   started=undefined
   pendingSeek=undefined
@@ -517,7 +526,7 @@ function unavailable() {
 async function start(t,items=queue,resume=false) {
   if (!t) return
   if (remote(t) && (!state.sources.playback || !byId.has(t.id) || t.locked)) {
-    audio.pause()
+    if (audio.ended) icon($('play'),'play','播放')
     notice('需在音乐来源中连接原曲库并允许播放。不会自动切换来源。')
     return
   }
@@ -578,6 +587,7 @@ audio.ontimeupdate=()=>{
   if (Math.abs(audio.currentTime-lastPosition)>=4) position()
 }
 audio.onplaying=async()=>{
+  if (!current || audio.paused) return
   icon($('play'),'pause','暂停')
   if (current && started!==current.id) {
     started=current.id
@@ -721,7 +731,9 @@ async function init() {
     if (topic==='notice') notice(value)
     if (topic==='progress') {$('progress').hidden=!value;$('count').textContent=value}
   })
-  lowMemory=(await call('ready')).lowMemory
+  const config=await call('ready')
+  lowMemory=config.lowMemory
+  version=config.version
   appearance()
   root.dataset.ready='true'
 }

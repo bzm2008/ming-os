@@ -69,14 +69,20 @@ async function logout(s) {
   } catch {return false}
   finally {s.token=undefined}
 }
+function label(s,value,n) {
+  // Metadata, including the account display name, is untrusted. Do not
+  // forward reflected credentials through the display fields.
+  if (typeof value!=='string' || value.includes(s.token) || /[a-f0-9]{64}/i.test(value)) return ''
+  return clean(value,n)
+}
 function song(s,item) {
   if (item?.Type!=='Audio' || !guid.test(item.Id) || typeof item.Id!=='string' ||
-      item.IsFolder || item.LocationType==='Virtual' || item.LocationType==='Remote' || !clean(item.Name)) return
+      item.IsFolder || item.LocationType==='Virtual' || item.LocationType==='Remote' || !label(s,item.Name)) return
   const key=createHash('sha256').update(JSON.stringify([s.base,s.server,s.user,item.Id.toLowerCase()])).digest('hex')
   const duration=Number.isSafeInteger(item.RunTimeTicks) && item.RunTimeTicks>0 ? item.RunTimeTicks/1e7 : undefined
-  return {id:'jellyfin:'+key,source:'jellyfin',songId:key,coverSeed:key,title:clean(item.Name),
-    artist:(Array.isArray(item.Artists)?item.Artists.slice(0,4).map(v=>clean(v,40)).filter(Boolean).join('、'):'')||'未知歌手',
-    album:clean(item.Album),format:clean(item.Container,12)||'audio',duration}
+  return {id:'jellyfin:'+key,source:'jellyfin',songId:key,coverSeed:key,title:label(s,item.Name),
+    artist:(Array.isArray(item.Artists)?item.Artists.slice(0,4).map(v=>label(s,v,40)).filter(Boolean).join('、'):'')||'未知歌手',
+    album:label(s,item.Album),format:label(s,item.Container,12)||'audio',duration}
 }
 async function catalog(s) {
   const items=new Map()
@@ -154,6 +160,7 @@ function jellyfin(emit=()=>{}) {
       if (active!==s) throw new SourceError('连接已取消或已超时')
       if ([401,403].includes(e.status)) {
         stop(s,'服务器拒绝访问，请重新配对')
+        await logout(s)
         throw new SourceError('服务器拒绝访问，请检查账户权限并重新配对')
       }
       update(s,'offline')
@@ -188,7 +195,7 @@ function jellyfin(emit=()=>{}) {
       }
       s.user=response.User.Id.toLowerCase()
       s.server=response.ServerId.toLowerCase()
-      s.name=clean(response.User.Name,48)||'个人账户'
+      s.name=label(s,response.User.Name,48)||'个人账户'
     } catch(e) {
       stop(s)
       await logout(s)
@@ -196,6 +203,13 @@ function jellyfin(emit=()=>{}) {
       throw new SourceError('配对未完成。请核对 HTTPS 地址、证书及快速连接设置，再试一次。')
     }
     await sync(s)
+  }
+  async function permit(confirm) {
+    const s=active
+    if (!s?.token) throw new SourceError('尚未连接曲库')
+    if (!await confirm(s.base)) return
+    if (s!==active) throw new SourceError('连接已更改，请重新授权')
+    allow(true)
   }
   function allow(playback) {
     const s=active
@@ -221,13 +235,16 @@ function jellyfin(emit=()=>{}) {
       return response
     } catch(e) {
       if (active===s && !requestSignal.aborted) {
-        if ([401,403].includes(e.status)) stop(s,'服务器已拒绝播放，请重新配对')
+        if ([401,403].includes(e.status)) {
+          stop(s,'服务器已拒绝播放，请重新配对')
+          await logout(s)
+        }
         else if (s.phase!=='loading') update(s,'offline')
       }
       return new Response(null,{status:502})
     }
   }
-  return {status,connect,disconnect,allow,stream,refresh:()=>sync(active),
+  return {status,connect,disconnect,allow,permit,stream,refresh:()=>sync(active),
     tracks:()=>active?Array.from(active.items.values(),v=>v.track):[]}
 }
 module.exports={endpoint,jellyfin,SourceError}

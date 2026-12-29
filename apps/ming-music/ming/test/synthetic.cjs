@@ -38,7 +38,7 @@ module.exports=async function synthetic() {
     if (!auth.startsWith('MediaBrowser ') || !auth.includes('DeviceId="')) return send(401)
     if (action==='POST /QuickConnect/Initiate') return send(200,{Code:'123456',Secret:secret})
     if (action==='POST /Users/AuthenticateWithQuickConnect' && JSON.parse(body).Secret===secret) {
-      return send(200,{AccessToken:token,User:{Id:api.user,Name:'合成账户',Policy:{IsAdministrator:!!api.admin}},ServerId:'2'.repeat(32)})
+      return send(200,{AccessToken:token,User:{Id:api.user,Name:api.reflect?token:'合成账户',Policy:{IsAdministrator:!!api.admin}},ServerId:'2'.repeat(32)})
     }
     if (!auth.includes('Token="'+token+'"')) return send(401)
     if (action==='POST /Sessions/Logout') {api.logout++;return send(204)}
@@ -52,7 +52,7 @@ module.exports=async function synthetic() {
     if (action==='GET /Items' && route.searchParams.get('userId')===api.user && route.searchParams.get('includeItemTypes')==='Audio') {
       if (api.delay) await api.delay()
       const index=Number(route.searchParams.get('startIndex'))
-      return send(200,{Items:index?[{Id:'5'.repeat(32),Type:'Audio',Name:'合成 · 第二条校准音',Container:'wav'},
+      return send(200,{Items:index?[{Id:'5'.repeat(32),Type:'Audio',Name:'合成 · 第二条校准音',Album:api.reflect?secret:'',Container:'wav'},
         {Id:'../../private',Type:'Audio',Name:'不得出现'}, {Id:'6'.repeat(32),Type:'Movie',Name:'不得出现'}]:
         [{Id:'4'.repeat(32),Type:'Audio',Artists:['合成信号台'],Name:'合成 · 校准音',Container:'wav',RunTimeTicks:100000000,
           ImageTags:{Primary:'not-used'},Path:'private',UserData:{Secret:secret}}],TotalRecordCount:4})

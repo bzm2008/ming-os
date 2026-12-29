@@ -39,9 +39,13 @@ const folderKey=dir=>createHash('sha256').update(dir).digest('hex')
 function folders(db) {
   return readLibraryFolders(db).map(dir=>({id:folderKey(dir),name:path.basename(dir)||'/'}))
 }
-function inFolder(db,key) {
+function folderPath(db,key) {
   const dir=readLibraryFolders(db).find(d=>folderKey(d)===key)
   if (!dir) throw Error('unknown directory')
+  return dir
+}
+function inFolder(db,key) {
+  const dir=folderPath(db,key)
   return db.prepare('SELECT id,path FROM library_tracks ORDER BY added_at DESC,rowid DESC').all()
     .filter(r=>r.path.startsWith(dir.endsWith('/')?dir:dir+path.sep)).map(r=>'local:'+r.id)
 }
@@ -80,4 +84,4 @@ function readM3U(db,file) {
   }
   return {ids:[...seen],skipped,name:path.parse(file).name.replace(/[\p{Cc}\p{Cf}]/gu,'').slice(0,40)}
 }
-module.exports={bind,remote,remoteId,version,favorite,favorites,sourceSnapshot,readM3U,inFolder}
+module.exports={bind,remote,remoteId,version,favorite,favorites,sourceSnapshot,readM3U,inFolder,folderPath}

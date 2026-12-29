@@ -134,19 +134,30 @@ function dispatch(db, action, data = {}) {
       if (action === 'remove') return lists.removeTracks(db,id,tracks(db,ids,lists.getPlaylist(db,id).tracks).map(t=>t.id)).trackCount
       lists.deletePlaylist(db,id)
     })
-    case 'forget': return transaction(db, () => {
-      const row = getTrack(db,id)
-      sources.favorite(db,id,false)
-      db.prepare('DELETE FROM library_tracks WHERE id=?').run(row.id)
-      db.prepare('DELETE FROM playlist_tracks WHERE track_id=?').run(id)
-      player.removeRecentPlays(db,id)
-      db.prepare('DELETE FROM play_events WHERE track_id=?').run(id)
-      const state = player.readPlayer(db)
-      player.saveQueue(db,state.queue.filter(t => t.id !== id),state.currentId === id ? undefined : state.currentId)
-      if (readValue(db,'ming:undo')?.members.includes(id)) writeValue(db,'ming:undo',null)
-    })
+    case 'forget': getTrack(db,id); return forget(db,[id])
     default: throw Error('unknown operation')
   }
+}
+function forget(db,ids,directory) {
+  return transaction(db,()=>{
+    const removed=new Set(ids)
+    // Recheck the exact set that was shown before taking the transaction.
+    if (directory) {
+      const actual=sources.inFolder(db,directory)
+      if (actual.length!==removed.size || actual.some(id=>!removed.has(id))) throw Error('stale directory')
+      db.prepare('DELETE FROM library_folders WHERE path=?').run(sources.folderPath(db,directory))
+    }
+    const del=db.prepare('DELETE FROM library_tracks WHERE id=?')
+    for (const id of removed) del.run(id.slice(6))
+    for (const table of ['playlist_tracks','recent_plays','play_events']) {
+      const remove=db.prepare('DELETE FROM '+table+' WHERE track_id IN (SELECT value FROM json_each(?))')
+      for(let i=0;i<ids.length;i+=1000) remove.run(JSON.stringify(ids.slice(i,i+1000)))
+    }
+    const state=player.readPlayer(db)
+    player.saveQueue(db,state.queue.filter(t=>!removed.has(t.id)),removed.has(state.currentId)?undefined:state.currentId)
+    writeValue(db,'ming:favorites',[...sources.favorites(db)].filter(id=>!removed.has(id)))
+    if (readValue(db,'ming:undo')?.members.some(id=>removed.has(id))) writeValue(db,'ming:undo',null)
+  })
 }
 // Never accept paths or executable instructions from the agent. A second instance
 // forwards only these display values. Commit is a separate user gesture.
@@ -213,4 +224,4 @@ function commitImport(db, plan) {
     dispatch(db,'prefs',plan.prefs)
   })
 }
-module.exports = { openLibrary, dispatch, snapshot, previewRequest, importPreview, commitImport }
+module.exports = { openLibrary, dispatch, snapshot, previewRequest, importPreview, commitImport, forget }
