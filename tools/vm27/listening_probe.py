@@ -309,7 +309,7 @@ def main(folder, memory):
                          passed=False, completed=False, product_overlay=False, production_requests=False,
                          ui='shipped Electron 45.4.1, muted synthetic PCM, simulated provider dialogs',
                          provider='loopback HTTPS fixture, synthetic Jellyfin users, process-local CA',
-                         desktop_entry='gio launch ming-music.desktop, first after login then same-profile reopen',
+                         desktop_entry='Gio.DesktopAppInfo.launch ming-music.desktop with app launch context, repeat in same profile',
                          playback='stereo 800/1200 Hz calibration, software null sink monitor only',
                          metrics='window map latency, 1s process CPU and accessible session PSS, not peak RSS')
         try:

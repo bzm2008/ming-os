@@ -97,6 +97,10 @@ DIAG = {
     "log_gpu": rb"gpu|vaapi|opengl|egl",
 }
 TRACE += tuple(DIAG) + tuple("direct_" + key for key in DIAG)
+TRACE += ("gio_bound", "same_uid", "entry_command", "visible_other", "main_in_session",
+          "cmdline_match", "wrong_program", "gone", "image_unavailable", "process_unreadable",
+          "profile_confirmed", "data_pending", "executable_checked", "class_flag", "audio_arg",
+          "present", "child_process")
 
 
 def classified(raw):
@@ -190,56 +194,99 @@ def music_frame(screen, pid, observed):
     return None
 
 
-def find_window(session, args, profile, status, screen):
+def gio_child(fd, with_file):
+    # A separate process gives the launched program an unambiguous session
+    # even when GIO double forks. No caller-controlled executable or path.
+    import stat
+    check(len(sys.argv) == 4 and with_file in ('0','1') and fd > 2 and stat.S_ISFIFO(os.fstat(fd).st_mode))
+    os.set_inheritable(fd,False)
+    check(os.getsid(0) == os.getpid()
+          and (Path('/proc')/str(os.getppid())/'cmdline').read_bytes().split(b'\0') ==
+          [b'/usr/bin/python3', b'-IB', os.fsencode(ROOT/'listening_guest.py'), b''])
+    sys.argv=sys.argv[:1]
+    isolation()
     import tinglan_guest as native
-    # GIO may place the desktop program in its own session. The test is
-    # a subreaper, so an orphan from the launcher is a direct child. Only
-    # inspect processes belonging to this test, never other user sessions.
-    owned = set(native.processes(session))
-    children = Path('/proc/self/task/%d/children' % os.getpid())
-    if children.is_file():
-        owned.update(map(int, children.read_text().split()))
-    candidates = []
-    for pid in sorted(owned):
+    from gi.repository import Gio
+    info = Gio.DesktopAppInfo.new(native.DESKTOP.name)
+    check(info and info.get_filename() == str(native.DESKTOP) and info.should_show()
+          and info.get_commandline() == 'ming-music %F')
+    context = Gio.AppLaunchContext.new()
+    pids = []
+    def observe(_ctx, app, data):
+        if app.get_id()==info.get_id() and data:
+            pids.append(data.unpack().get('pid'))
+    context.connect('launched', observe)
+    files = [Gio.File.new_for_path(str(OUT/'desktop/Calibration.wav'))] if with_file=='1' else []
+    check(info.launch(files, context))
+    check(len(pids) == 1 and type(pids[0]) is int and 1 < pids[0] < 2**31)
+    os.write(fd, str(pids[0]).encode('ascii'))
+    os.close(fd)
+
+
+def start_gio(audio, env, log):
+    r, w = os.pipe()
+    try:
         try:
-            root = Path('/proc') / str(pid)
-            if (root.stat().st_uid != os.getuid() or
-                    (root / 'exe').resolve(strict=True) != native.RUNTIME.resolve(strict=True)):
-                continue
-            status['runtime'] = True
-            raw = (root / 'cmdline').read_bytes()
-            argv = raw.rstrip(b'\0').split(b'\0')
-            if args[1] not in argv:
-                continue
-            status['application'] = True
-            if any(a.startswith(b'--type=') for a in argv):
-                continue
-            status['main_process'] = True
-            fields = (root / 'stat').read_bytes().rsplit(b') ', 1)[1].split()
-            parent, sid = int(fields[1]), int(fields[3])
-            env = (root / 'environ').read_bytes().split(b'\0')
-            tagged = (b'GIO_LAUNCHED_DESKTOP_FILE=' + os.fsencode(native.DESKTOP) in env
-                      and b'GIO_LAUNCHED_DESKTOP_FILE_PID=' + str(pid).encode() in env)
-            correct_profile = (b'XDG_CONFIG_HOME=' + os.fsencode(profile / 'config') in env
-                               and b'PULSE_SINK=' + SINK.encode() in env)
-            exact = same_arguments(raw, args)
-            status.update(arguments=exact, desktop_tag=tagged, profile=correct_profile,
-                          adopted=parent == os.getpid(), own_session=sid == pid,
-                          class_first=argv[1:2] == args[2:3], session_member=sid == session,
-                          other_switch=any(a.startswith(b'--') and a != args[2] for a in argv))
-            status['profile_written'] = (profile/'config/os.ming.Music/music.db').is_file()
-            wid = music_frame(screen, pid, status)
-            if not wid:
-                continue
-            status['viewable'] = True
-            if (exact and correct_profile and parent == os.getpid()
-                    and (sid == session or (sid == pid and tagged))
-                    and pid in native.processes(sid)):
-                candidates.append((pid, wid, sid))
-        except (OSError, ProcessLookupError, subprocess.CalledProcessError):
-            continue
-    check(len(candidates) <= 1)
-    return candidates[0] if candidates else None
+            with subprocess.Popen(['/usr/bin/python3','-IB',str(ROOT/'listening_guest.py'),'gio',str(w),
+                                   '1' if audio else '0'], env=env, pass_fds=(w,),
+                                  stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True) as helper:
+                check(helper.wait(timeout=12)==0)
+                session = helper.pid
+        finally:
+            os.close(w)
+        os.set_blocking(r,False)
+        value=os.read(r,32)
+        check(re.fullmatch(rb'[1-9][0-9]{0,9}',value))
+        return session,int(value)
+    finally:
+        os.close(r)
+
+
+def find_window(session, pid, args, profile, status, screen):
+    import tinglan_guest as native
+    # The launcher reports its exact child via Gio.AppLaunchContext::launched.
+    # Verify that PID before inspecting a single window. Electron can guard
+    # /proc/.../exe and environ after startup; never defeat those protections.
+    root = Path('/proc')/str(pid)
+    try:
+        if root.stat().st_uid != os.getuid():
+            return
+        status['same_uid']=True
+        fields=(root/'stat').read_bytes().rsplit(b') ',1)[1].split()
+        parent, sid=int(fields[1]),int(fields[3])
+        status.update(adopted=parent==os.getpid(),session_member=sid==session,own_session=sid==pid)
+        if parent!=os.getpid() or sid not in (session,pid) or fields[0]==b'Z':
+            return
+        status['main_in_session']=pid in native.processes(sid)
+        raw=(root/'cmdline').read_bytes()
+        argv=raw.rstrip(b'\0').split(b'\0')
+        exact=same_arguments(raw,args)
+        status.update(cmdline_match=exact,entry_command=argv[0]==args[0],application=args[1] in argv,
+                      class_flag=args[2] in argv,audio_arg=len(args)==4 or args[3] in argv,
+                      other_switch=any(a.startswith(b'--') and a!=args[2] for a in argv),
+                      child_process=any(a.startswith(b'--type=') for a in argv))
+        if not status['main_in_session']:
+            return
+        if not exact:
+            # Diagnostics can describe a visible window without accepting it.
+            status['visible_other']=bool(music_frame(screen,pid,status))
+            return
+        try:
+            actual=(root/'exe').resolve(strict=True)
+            if actual != native.RUNTIME.resolve(strict=True):
+                status['wrong_program']=True
+                return
+            status['executable_checked']=True
+        except PermissionError:
+            status['image_unavailable']=True
+        status['profile_written']=(profile/'config/os.ming.Music/music.db').is_file()
+        wid = music_frame(screen,pid,status)
+        if wid and status['profile_written']:
+            return pid,wid,sid
+    except FileNotFoundError:
+        status['gone']=True
+    except OSError:
+        status['process_unreadable']=True
 
 
 def launch(profile, row, screen, audio=None):
@@ -249,13 +296,10 @@ def launch(profile, row, screen, audio=None):
     start = monotonic()
     env = dict(native.env_for(profile), PULSE_SINK=SINK, PATH='/usr/local/bin:/usr/bin:/bin')
     with os.fdopen(os.memfd_create('qa-output'), 'w+b') as log:
-        with subprocess.Popen(['/usr/bin/gio', 'launch', str(native.DESKTOP), *files], env=env,
-                              stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True) as launcher:
-            check(launcher.wait(timeout=12) == 0)
-            session = launcher.pid
-        diagnostics = {}
+        session, reported = start_gio(audio, env, log)
+        diagnostics = {'gio_bound': True}
         while True:
-            window = find_window(session, args, profile, diagnostics, screen)
+            window = find_window(session, reported, args, profile, diagnostics, screen)
             if window:
                 break
             if monotonic() - start > 55:
@@ -272,7 +316,7 @@ def launch(profile, row, screen, audio=None):
                     except Exception:
                         diagnostics['direct_inconclusive'] = True
                 raise TimeoutError()
-            sleep(.2)
+            sleep(.04 if monotonic() - start < 1 else .2)
     pid, wid, session = window
     row['window_ms'] = round((monotonic() - start) * 1000)
     sleep(1.5)
@@ -413,6 +457,9 @@ def run():
 
 if __name__ == '__main__':
     try:
-        run()
+        if sys.argv[1:2] == ['gio']:
+            gio_child(int(sys.argv[2]),sys.argv[3])
+        else:
+            run()
     except Exception:
         raise SystemExit(1) from None
