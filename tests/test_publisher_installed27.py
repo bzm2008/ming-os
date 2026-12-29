@@ -56,7 +56,12 @@ class InstalledPublisherTests(unittest.TestCase):
         self.assertNotIn("window", guest.STEPS["install"])
         self.assertNotIn("approve-source", guest.STEPS["offline"])
         self.assertFalse(set(guest.ERRORS) & set(guest.STEPS["install"] + guest.STEPS["offline"]))
-        self.assertEqual(probe.PIN.read_text().split()[0], "52523249913")
+        # Match the independently audited image, including its exact byte count.
+        # The CI workflow also reads the upstream release job and media receipt.
+        reference = ROOT / "tools/qa/beta-audit27/request"
+        self.assertFalse(probe.PIN.is_symlink() or reference.is_symlink())
+        self.assertRegex(probe.PIN.read_text(), r"\A[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}\n\Z")
+        self.assertEqual(probe.PIN.read_bytes(), reference.read_bytes())
 
     def test_only_both_explicit_on_link_routes_are_needed(self):
         local = ["10.0.2.100 dev enp0s2 src 10.0.2.15 uid 1000", "10.0.2.101 dev enp0s2 src 10.0.2.15 uid 1000"]
