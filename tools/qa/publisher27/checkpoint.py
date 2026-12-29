@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import zipfile
 from pathlib import Path
 
 # One reviewed source per identity. Earlier results stay available as independent history.
@@ -34,6 +35,24 @@ def checkpoint(base):
             folder = base / number / ("ming27-publisher-" + group)
         files = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                  for p in folder.iterdir() if p.suffix in {".json", ".jsonl", ".png"}}
+        # The release archive extracts just JSON to conserve disk space.
+        # Hash remaining PNG evidence directly in its original ZIP without
+        # extracting any paths, and reject a stale local copy.
+        archive = folder.with_suffix(".zip")
+        if archive.is_file():
+            with zipfile.ZipFile(archive) as z:
+                seen = set()
+                for member in z.infolist():
+                    key = member.filename
+                    if (Path(key).name != key or key in seen or member.file_size > 8*1024**2
+                            or Path(key).suffix not in (".json", ".jsonl", ".png")):
+                        raise ValueError("Unexpected artifact member")
+                    seen.add(key)
+                    digest = hashlib.sha256(z.read(member)).hexdigest()
+                    if key in files and files[key] != digest:
+                        raise ValueError("Extracted file differs from ZIP")
+                    files[key] = digest
+        files = dict(sorted(files.items()))
         source = json.loads((folder / "source.json").read_bytes())
         report = json.loads((folder / "summary.json").read_bytes())
         if source["group"] != group or report["source"] != source["source"]:
