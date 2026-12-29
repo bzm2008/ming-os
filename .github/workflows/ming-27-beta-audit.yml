@@ -1,14 +1,14 @@
-name: Ming 27 independent beta media inventory
+name: Ming 27 independent release media verification
 on:
   push:
-    branches: [codex/ming-os-27-rc3]
+    branches: [codex/ming-os-27-release]
     paths: ['tools/qa/beta-audit27/request', 'tools/qa/beta-audit27/checkpoint']
 permissions:
   actions: read
   contents: read
 jobs:
   audit:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -32,12 +32,12 @@ jobs:
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" | jq -e --arg sha "$SOURCE_SHA" '
             select(.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
-                   .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml")
+                   .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml")
             | {id, head_sha, head_branch, path, repository: .head_repository.full_name}' > "$RUNNER_TEMP/beta-audit-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/jobs" | jq -e '
             [.jobs[] | select(.name=="image" and .conclusion=="success")] | select(length==1)
             | .[0] | {id, name, conclusion}' > "$RUNNER_TEMP/beta-audit-job.json"
-          gh run download "$SOURCE_RUN" -n "ming27-beta-$SOURCE_SHA" --dir "$RUNNER_TEMP/beta-audit-media"
+          gh run download "$SOURCE_RUN" -n "ming27-release-$SOURCE_SHA" --dir "$RUNNER_TEMP/beta-audit-media"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ steps.pin.outputs.sha }}
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: ming27-beta-independent-audit
+          name: ming27-release-independent-audit
           path: |
             ${{ runner.temp }}/beta-audit-report/audit.json
             ${{ runner.temp }}/beta-audit-report/installed-packages.json

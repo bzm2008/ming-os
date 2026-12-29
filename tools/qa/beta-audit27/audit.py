@@ -1,4 +1,4 @@
-"""Independent byte-level RC3 candidate inventory. No guest code is invoked."""
+"""Independent byte-level release candidate inventory. No guest code is invoked."""
 from dataclasses import dataclass
 from pathlib import Path
 import gzip
@@ -15,9 +15,9 @@ import subprocess
 import sys
 import tarfile
 
-BETA = "27.0.0-rc.3"
+RELEASE = "27.0.0"
 REPO = "bzm2008/ming-os"
-BRANCH = "codex/ming-os-27-rc3"
+BRANCH = "codex/ming-os-27-release"
 KEY = "a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a"
 LOCAL = frozenset("ming-backup ming-calculator ming-care ming-checksum ming-media-assist ming-music ming-papyrus-workbench ming-reader ming-recorder ming-search ming-share ming-tools ming-updates".split())
 SHELL = "usr/lib/ming-os/ming_shell/"
@@ -40,8 +40,24 @@ FORBIDDEN = frozenset(("usr/lib/ming-os/metrics27", "etc/xdg/autostart/ming-qa-m
     "root/.ssh", "etc/xdg/autostart/ming-install.desktop",
     "var/lib/systemd/random-seed", "tmp/ming-build", "usr/sbin/policy-rc.d",
     "etc/ming-update/account-migration.json", "etc/ming-ota-slot", "home/.ming-ota",
+    "usr/lib/ming-tea/app-chat/assets/connector-mapbox.png",
     "etc/xdg/autostart/ming-beta-qa.desktop"))
 MATCH = {
+    "usr/local/bin/ming-permissions": "assets/ming-permissions.py",
+    "usr/local/lib/ming-os/ming_permissions27.py": "assets/ming_permissions27.py",
+    "usr/local/lib/ming-os/ming_portal27.py": "assets/ming_portal27.py",
+    "usr/local/bin/ming-storage-plan": "assets/ming-storage-plan.py",
+    "usr/local/lib/ming-os/ming_storage_disks.py": "assets/ming_storage_disks.py",
+    "usr/local/lib/ming-os/ming_storage_routes.py": "assets/ming_storage_routes.py",
+    "usr/local/lib/ming-os/ming_wallpaper27.py": "assets/ming_wallpaper27.py",
+    "usr/share/backgrounds/ming/white-jade.png": "assets/wallpaper-ming-2640-abstract.png",
+    "usr/share/backgrounds/ming/jade-estuary.png": "desktop/design/wallpapers/jade-estuary.png",
+    "usr/share/backgrounds/ming/evening-silk.png": "desktop/design/wallpapers/evening-silk.png",
+    "usr/lib/ming-os/ming_sca.py": "system/ming-ai/ming_sca.py",
+    "usr/local/lib/ming-os/ming_sca.py": "system/ming-ai/ming_sca.py",
+    "usr/share/ming-music/assistant.cjs": "apps/ming-music/ming/assistant.cjs",
+    SHELL + "catalog27.py": "desktop/shell/ming_shell/catalog27.py",
+    SHELL + "desktop.py": "desktop/shell/ming_shell/desktop.py",
     "usr/lib/ming-os/lightdm27/software_display.py": "desktop/greeter/lightdm27/software_display.py",
     "usr/libexec/ming-lightdm-greeter": "desktop/greeter/lightdm27/ming-lightdm-greeter",
     "usr/local/sbin/ming-live-install": "tools/iso27/ming-live-install",
@@ -135,12 +151,12 @@ def pin_receipt(receipt, run, commit, digest, size):
             and HASH.fullmatch(digest) and re.fullmatch("[1-9][0-9]{8,9}", size), "invalid-pin")
     require(set(receipt) == {"build_id","version","source_commit","profile","release_eligible",
                             "architecture","xiahai_included","iso_sha256","iso_size"}
-            and receipt["version"] == BETA and receipt["source_commit"] == commit
-            and receipt["profile"] == "beta-candidate" and receipt["release_eligible"] is True
+            and receipt["version"] == RELEASE and receipt["source_commit"] == commit
+            and receipt["profile"] == "release-candidate" and receipt["release_eligible"] is True
             and receipt["architecture"] == "amd64" and receipt["xiahai_included"] is False
             and receipt["iso_sha256"] == digest and type(receipt["iso_size"]) is int
             and receipt["iso_size"] == int(size)
-            and re.fullmatch("2700-rc3-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", receipt["build_id"]),
+            and re.fullmatch("2700-release-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", receipt["build_id"]),
             "candidate-identity")
 
 
@@ -261,8 +277,8 @@ def installed_packages(fs, inventory, manifest):
     require(actual == declared and sorted((n,v) for n,v,_ in actual) == reported, "dpkg-inventory-differs")
     packages = {n:(v,a) for n,v,a in actual}
     require(LOCAL <= packages.keys() and "ming-tea" in packages
-            and packages["ming-recorder"][0] == "27.0.0~rc3-2"
-            and packages["ming-tea"][0].startswith("26.4.7~ming27rc3.")
+            and packages["ming-recorder"][0] == "27.0.0-1"
+            and packages["ming-tea"][0].startswith("26.4.7~ming27release.")
             and not set(packages).intersection({"cocomusic","wechat","linuxqq","wemeet","weixin","onlyoffice-desktopeditors"}),
             "unexpected-package-set")
     return actual, packages
@@ -466,7 +482,13 @@ def inspect_boot(iso, work, media):
             and struct.unpack_from("<H",program,offset+4)[0]==0x8664
             and struct.unpack_from("<H",program,offset+24)[0]==0x20b
             and struct.unpack_from("<H",program,offset+24+68)[0]==10,"uefi-amd64-application")
+    # PE/COFF security directory, entry 4. Its presence alone does not
+    # establish firmware trust, certificate validity or successful boot.
+    certificate_offset, certificate_size = struct.unpack_from("<II", program, offset + 24 + 112 + 4 * 8)
+    has_certificate = bool(certificate_offset and certificate_size >= 8
+                           and certificate_offset + certificate_size <= len(program))
     return dict(bios=True,uefi=True,efi_amd64_application=True,efi_sha256=sha(program),
+                efi_certificate_table_present=has_certificate, secure_boot_tested=False,
                 default_and_compatibility_menu=True,members=result)
 
 
@@ -648,7 +670,7 @@ def proven_media(media, run_info, job_info, run, commit, digest, size):
             and json.loads(manifest)["commit"]==commit
             and json.loads((media/"index-check.json").read_bytes())["security_candidates"]==0
             and json.loads((media/"audit.json").read_bytes())["rootfs"]["errors"]==[],"candidate-profile-provenance")
-    iso=media/("ming-os-"+BETA+"-amd64.iso")
+    iso=media/("ming-os-"+RELEASE+"-amd64.iso")
     require(iso.is_file() and not iso.is_symlink() and iso.stat().st_size==int(size) and file_sha(iso)==digest,
             "candidate-iso-bytes")
     return iso,receipt,json.loads(manifest)
@@ -681,7 +703,7 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
         return None
     try:
         iso,receipt,manifest=proven_media(media,runproof,jobproof,run,commit,digest,size)
-        record("identity",dict(build_id=receipt["build_id"],version=BETA,profile=receipt["profile"],
+        record("identity",dict(build_id=receipt["build_id"],version=RELEASE,profile=receipt["profile"],
                                source_commit=commit,iso_sha256=digest,iso_size=int(size)))
         boot=section("boot",lambda:inspect_boot(iso,work,media))
         if boot is None:

@@ -14,8 +14,8 @@ sys.path.pop(0)
 
 
 def receipt():
-    return dict(build_id="2700-rc3-"+"a"*12+"-20261228T053314Z",version="27.0.0-rc.3",
-                source_commit="a"*40,profile="beta-candidate",release_eligible=True,architecture="amd64",
+    return dict(build_id="2700-release-"+"a"*12+"-20261228T053314Z",version="27.0.0",
+                source_commit="a"*40,profile="release-candidate",release_eligible=True,architecture="amd64",
                 xiahai_included=False,iso_sha256="b"*64,iso_size=1858846720)
 
 
@@ -26,7 +26,7 @@ def test_pin_requires_candidate_and_exact_artifact_identity():
     for change in (dict(release_eligible=1),dict(release_eligible=False),dict(profile="vm-test"),
                    dict(xiahai_included=True),dict(version="27.0.0-rc.2"),dict(architecture="arm64"),
                    dict(source_commit="c"*40),dict(iso_sha256="c"*64),dict(iso_size=1),
-                   dict(build_id=build["build_id"].replace("rc3","rc2"))):
+                   dict(build_id=build["build_id"].replace("release","rc3"))):
         with pytest.raises(audit.AuditError):
             audit.pin_receipt(dict(build,**change),*args)
     with pytest.raises(audit.AuditError):
@@ -124,7 +124,7 @@ def test_security_summary_never_includes_account_or_private_key_material(tmp_pat
 def test_workflow_only_exports_fixed_filtered_reports():
     workflow=(ROOT/".github/workflows/ming-27-beta-audit.yml").read_text()
     assert "tools/qa/beta-audit27/request" in workflow and "workflow_dispatch" not in workflow
-    assert "ming27-beta-$SOURCE_SHA" in workflow and "--no-new-privs" in workflow
+    assert "ming27-release-$SOURCE_SHA" in workflow and "--no-new-privs" in workflow
     assert "sudo unshare --net -- setpriv" in workflow and "persist-credentials: false" in workflow
     assert "MING_ORIGINAL_NETNS" in workflow and "stat -Lc" in workflow
     export=workflow.split("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",1)[1]
