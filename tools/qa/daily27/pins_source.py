@@ -103,7 +103,7 @@ POLICY = {
     },
     "siyuan": {
         "package": "siyuan",
-        "launchers": ("siyuan.desktop", "SiYuan.desktop"),
+        "launchers": ("org.b3log.siyuan.desktop",),
         "github": "siyuan-note/siyuan",
         "source_license": "AGPL-3.0",
         "source_license_sha256": "4df3c306dddaaf4baffdff5ca820cc679ac8cd6dc263c6a74517783e42fa7a3b",
@@ -112,7 +112,7 @@ POLICY = {
     },
     "obsidian": {
         "package": "obsidian",
-        "launchers": ("obsidian.desktop",),
+        "launchers": ("md.obsidian.Obsidian.desktop",),
         "github": "obsidianmd/obsidian-releases",
         "license_reference": "https://obsidian.md/license",
         "license_scope": "Publisher permits free local use; no binary redistribution, account, sync, launch or disabled sandbox.",
