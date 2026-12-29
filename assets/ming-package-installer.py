@@ -6,6 +6,7 @@ from ming_argparse import add_required_subparsers
 import configparser
 import contextlib
 import hashlib
+import importlib.util
 import json
 import pathlib
 import re
@@ -604,7 +605,42 @@ class PackageInstaller:
             records.append(updated)
         return records, ""
 
+    @staticmethod
+    def _review_module():
+        base = pathlib.Path(__file__).resolve().parent
+        if base.name != "assets":
+            base = pathlib.Path("/usr/local/lib/ming-os")
+        path = base / "ming_install_review.py"
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError("缺少依赖检查组件。")
+        spec = importlib.util.spec_from_file_location("ming_local_install_review", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
     def install(self, package_file):
+        # Production always enters here through the real command runner. A
+        # supplied executor implements the lower-level package test interface.
+        if self.runner is not _run or self.uid_getter() != 0:
+            return self._install_file(package_file)
+        try:
+            policy = self._review_module()
+        except (OSError, ImportError, RuntimeError):
+            return self._result(False, action="install", state="dependency_failed",
+                                error="依赖检查组件不可用，请检查系统更新。")
+        caller = self.environ.get("PKEXEC_UID")
+        try:
+            with policy.authorized_copy(package_file, caller) as (safe, consent):
+                result = self._install_file(safe, policy, consent)
+                result["file"] = str(package_file)
+                return result
+        except policy.Refused as exc:
+            return self._result(False, action="install", state=exc.code, error=str(exc))
+        except (OSError, ValueError, KeyError, RuntimeError):
+            return self._result(False, action="install", state="file_changed",
+                                error="暂存文件或依赖信息不可用，请重新检查。")
+
+    def _install_file(self, package_file, policy=None, consent=None):
         inspected = self.inspect(package_file)
         if not inspected["ok"]:
             inspected.update(action="install", state="validation_failed")
@@ -634,19 +670,26 @@ class PackageInstaller:
             )
 
         command = self._apt_install_command(inspected["file"])
-        returncode, _output, error = self._call(command, timeout=180)
         dependency_repair_attempted = False
-        if returncode != 0 and any(reason in error.lower() for reason in (
-                "unmet dependencies", "broken dependencies", "dependency problems",
-                "apt --fix-broken install", "apt-get -f install")):
-            dependency_repair_attempted = True
-            fix_code, _fix_output, fix_error = self._call(self._apt_fix_command(local_deb=True), timeout=180)
-            if fix_code == 0:
-                returncode, _output, error = self._call(command, timeout=180)
-            else:
-                error = fix_error or error
+        if policy is not None:
+            def resolve(expected=None):
+                return policy.review(inspected["file"], inspected["package"], inspected["version"],
+                                     local=True, expected=expected)
+
+            # Resolve again on the administrator-owned copy, then prefetch
+            # non-local dependencies. No system-wide repair or implicit retry.
+            approved = resolve(consent)
+            if approved["needs_network"]:
+                code, _, error = self._call(policy.secure_target(command), timeout=780)
+                if code:
+                    raise policy.Refused("依赖包下载未完成，尚未开始安装。请检查网络及软件源后重试。",
+                                         "network_failed")
+            policy.checked_after_download(approved, resolve())
+            command = policy.secure_target(command, cached=True)
+        # Like Store, never kill dpkg on a GUI or authorization timeout.
+        returncode, _output, error = self._call(command, timeout=None if policy else 180)
         if returncode != 0:
-            self._log("install failed for %s: %s" % (inspected["file"], error.strip()))
+            self._log("APT install failed for %s (status %s)" % (inspected["package"], returncode))
             state, error_code, message = self._install_failure(error)
             return self._result(
                 False,

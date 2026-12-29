@@ -103,6 +103,7 @@ Exec=lxpolkit
 POL
 install -Dm644 assets/ming-os-logo.png /usr/share/pixmaps/ming-os-logo.png
 install -m644 assets/ming_argparse.py /usr/local/sbin/
+install -m644 assets/ming_apt_plan.py assets/ming_install_review.py /usr/local/lib/ming-os/
 for name in ming-package-installer ming-store-control ming-installer-verify ming-install-mode ming-account-control ming-admin-bootstrap ming-security-control; do
     install -m755 "assets/$name.py" "/usr/local/sbin/$name"
 done

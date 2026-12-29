@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import datetime
 import email.utils
 import gzip
+import importlib.util
 import hashlib
 import json
 import lzma
@@ -24,6 +25,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+
+def install_review():
+    # Always use a sibling of the trusted module, never an entry on PYTHONPATH.
+    path = pathlib.Path(__file__).resolve().with_name("ming_install_review.py")
+    if path.is_symlink() or not path.is_file():
+        raise RuntimeError("依赖检查组件不可用，请检查系统更新。")
+    spec = importlib.util.spec_from_file_location("ming_install_review", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
 
 def _unlink_if_exists(path):
     """Python 3.6 compatible _unlink_if_exists(Path).

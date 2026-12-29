@@ -1201,7 +1201,8 @@ class StoreController:
         if not re.fullmatch(r"[0-9A-Za-z.+:~\-]+", version):
             raise ValueError("DEB 版本无效。")
         if architecture not in ("amd64", "all"):
-            raise ValueError("该 DEB 架构不受支持。")
+            label = architecture if re.fullmatch(r"[a-z0-9-]{1,32}", architecture) else "未知"
+            raise ValueError("软件包架构不受支持（%s），请选择 amd64 或 all 版本。" % label)
         return {
             "ok": True,
             "state": "review_required",
@@ -1444,20 +1445,45 @@ class StoreController:
         self._report_progress(progress_callback, terminal, result=result)
         return result
 
-    def stage_local_deb(self, source, runtime_root=None, reviewed=None):
+    def dependency_preview(self, detail):
+        policy = self.core.install_review()
+        plan = policy.load().preview(detail["path"], detail["package"], detail["version"], local=True)
+        try:
+            policy.check(plan)
+        except policy.Refused as error:
+            return plan, str(error)
+        return plan, ""
+
+    def stage_local_deb(self, source, runtime_root=None, reviewed=None, approval=None):
         if reviewed is None:
             reviewed = _local_deb_stamp(source)
         detail = self.local_deb_detail(source)
         source_path = pathlib.Path(detail["path"])
         request_id = secrets.token_hex(16)
-        root = pathlib.Path(runtime_root or (
-            pathlib.Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
-            / "ming-os/store/local-deb"
-        ))
-        root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if shutil.disk_usage(root).free < reviewed[-1] + 8 * 1024**2:
-            raise ValueError("运行目录空间不足，无法暂存安装包。请释放空间后重试。")
-        target = root / (request_id + ".deb")
+        policy = self.core.install_review()
+        if runtime_root:
+            root = pathlib.Path(runtime_root)
+        else:
+            explicit = os.environ.get("XDG_RUNTIME_DIR")
+            base = pathlib.Path(explicit or ("/run/user/%s" % os.getuid()))
+            # A large DEB must not fill a small /run tmpfs. Keep the transient
+            # copy in this owner's private disk cache in that case.
+            if (not base.is_absolute() or not base.is_dir()
+                    or shutil.disk_usage(base).free < reviewed[-1] + policy.MARGIN
+                    or reviewed[-1] > 96 * 1024**2):
+                base = pathlib.Path.home() / ".cache"
+            root = base.joinpath(*policy.STAGES)
+        try:
+            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            info = root.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or root.resolve(strict=True) != root):
+                raise ValueError("暂存目录需要为你的私有文件夹，请检查目录权限。")
+            if shutil.disk_usage(root).free < reviewed[-1] + policy.MARGIN:
+                raise ValueError("可用空间不足，无法暂存安装包。请释放空间后重试。")
+        except OSError as error:
+            raise ValueError("无法访问私有暂存目录，请检查磁盘与账户权限。") from error
+        target = root / (policy.staged_name(request_id, approval) if approval else request_id + ".deb")
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         source_fd = os.open(source_path, flags)
         try:
@@ -1482,14 +1508,16 @@ class StoreController:
             os.close(source_fd)
         return target
 
-    def install_local_deb(self, source, timeout=960, reviewed=None):
+    def install_local_deb(self, source, timeout=None, reviewed=None, approval=None):
         if self.live_mode():
             return {
                 "ok": False, "state": "live_blocked",
                 "message": "Live 模式只能浏览。请先安装系统并完成账户设置。",
             }
         try:
-            staged = self.stage_local_deb(source, reviewed=reviewed)
+            if approval is None and self.command_runner is subprocess.run:
+                return {"state":"dependency_failed", "message":"请先检查依赖并确认此次安装。"}
+            staged = self.stage_local_deb(source, reviewed=reviewed, approval=approval)
         except LocalDebChanged:
             return {"ok": False, "state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
         try:
@@ -1574,7 +1602,7 @@ def _present_local_deb(window, controller, path, standalone=False):
     """Review an untrusted file without touching the install path until confirmation."""
     from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-    dialog = Adw.Dialog(title="软件安装", content_width=548, content_height=500)
+    dialog = Adw.Dialog(title="软件安装", content_width=568, content_height=600)
     dialog.set_presentation_mode(Adw.DialogPresentationMode.FLOATING)
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
     body.add_css_class("ming-deb-review")
@@ -1631,6 +1659,17 @@ def _present_local_deb(window, controller, path, standalone=False):
         values.append(value)
         grid.attach(value, 1, index, 1, 1)
     content.append(grid)
+    dependency_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, visible=False)
+    dependency_box.add_css_class("deb-metadata")
+    dependency_box.append(label("依赖检查", "deb-caption"))
+    overview = label("", "deb-body", wrap=True, selectable=True)
+    dependency_box.append(overview)
+    expansion = Gtk.Expander(label="查看依赖明细", hexpand=True, visible=False)
+    extra = label("", wrap=True, selectable=True)
+    extra.set_margin_top(8)
+    expansion.set_child(extra)
+    dependency_box.append(expansion)
+    content.append(dependency_box)
     notice = Gtk.Box(spacing=12)
     notice.add_css_class("deb-notice")
     notice.append(Gtk.Image(icon_name="dialog-warning-symbolic", pixel_size=21, valign=Gtk.Align.START))
@@ -1677,6 +1716,7 @@ def _present_local_deb(window, controller, path, standalone=False):
 
     phase = "loading"
     reviewed = None
+    approval = None
 
     def toggle_details(button):
         expanded = button.get_active()
@@ -1700,8 +1740,8 @@ def _present_local_deb(window, controller, path, standalone=False):
         spinner.set_spinning(phase == "installing")
         feedback.set_visible(bool(message))
 
-    def inspected(detail, stamp, error):
-        nonlocal reviewed, phase
+    def inspected(detail, stamp, error, plan=None, issue=""):
+        nonlocal reviewed, phase, approval
         if phase != "loading":
             return False
         if error:
@@ -1724,6 +1764,23 @@ def _present_local_deb(window, controller, path, standalone=False):
             widget.set_text(value)
             widget.set_tooltip_text(value)
         grid.set_visible(True)
+        if plan is not None:
+            policy = controller.core.install_review()
+            dependency_box.set_visible(True)
+            if plan.get("ok"):
+                overview.set_text(policy.summary(plan))
+                expansion.set_visible(bool(plan["dependencies"]))
+                extra.set_text(policy.detail_lines(plan))
+                approval = policy.approval(plan) if not issue else None
+            else:
+                overview.set_text("尚不能安全安装此软件包")
+            if issue:
+                phase = "dependency_failed"
+                lock.set_visible(False)
+                confirm_text.set_text("重新检查")
+                confirm.set_sensitive(True)
+                set_status(issue, "deb-error")
+                return False
         description.set_text("\n".join(filter(None, [
             "包名　" + detail["package"], "版本　" + detail["version"],
             "路径　" + str(source), detail["notice"], detail["description"][:4096]])))
@@ -1739,8 +1796,12 @@ def _present_local_deb(window, controller, path, standalone=False):
         return False
 
     def inspect():
-        nonlocal phase
+        nonlocal phase, approval
         phase = "loading"
+        approval = None
+        dependency_box.set_visible(False)
+        expansion.set_expanded(False)
+        expansion.set_visible(False)
         confirm.set_sensitive(False)
         details.set_active(False)
         details.set_sensitive(False)
@@ -1753,9 +1814,10 @@ def _present_local_deb(window, controller, path, standalone=False):
             try:
                 stamp = _local_deb_stamp(path)
                 detail = controller.local_deb_detail(path)
+                plan, problem = (None, "") if controller.live_mode() else controller.dependency_preview(detail)
                 if stamp != _local_deb_stamp(path):
                     raise ValueError("文件在读取时已变化，请重新读取。")
-                GLib.idle_add(inspected, detail, stamp, "")
+                GLib.idle_add(inspected, detail, stamp, "", plan, problem)
             except Exception as exc:
                 GLib.idle_add(inspected, None, None, str(exc) or "无法读取本地文件。")
 
@@ -1773,7 +1835,8 @@ def _present_local_deb(window, controller, path, standalone=False):
         cancel.set_sensitive(True)
         outcome, message = _local_deb_outcome(result)
         if outcome == "retry":
-            changed = result.get("state") == "file_changed"
+            changed = result.get("state") in ("file_changed","candidate_changed","network_failed",
+                                               "dependency_failed","insufficient_space")
             phase = "inspection_failed" if changed else "review"
             lock.set_visible(not changed)
             confirm_text.set_text("重新读取" if changed else "重试安装")
@@ -1788,7 +1851,7 @@ def _present_local_deb(window, controller, path, standalone=False):
 
     def submit(_button):
         nonlocal phase
-        if phase == "inspection_failed":
+        if phase in ("inspection_failed", "dependency_failed"):
             inspect()
             return
         if phase != "review":
@@ -1805,7 +1868,7 @@ def _present_local_deb(window, controller, path, standalone=False):
                 if reviewed != _local_deb_stamp(path):
                     result = {"state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
                 else:
-                    result = controller.install_local_deb(path, reviewed=reviewed)
+                    result = controller.install_local_deb(path, reviewed=reviewed, approval=approval)
             except Exception as exc:
                 result = {"state": "failed", "message": str(exc)}
             GLib.idle_add(finished, result)

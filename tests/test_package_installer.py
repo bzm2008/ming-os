@@ -349,7 +349,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
             })
             result = cls(runner=runner, uid_getter=lambda: 0,
                          log_path=path.parent / "installer.log").install(path)
-        self.assertEqual(runner.commands, [inspect, install, repair])
+        self.assertEqual(runner.commands, [inspect, install])
         self.assertFalse(result["installed"])
         self.assertFalse(result["ok"])
         self.assertEqual(result["state"], "install_failed")
@@ -496,7 +496,7 @@ class PackageInstallerInstallTests(unittest.TestCase):
         self.assertEqual(1, len(result["launcher_warnings"]))
         self.assertIn("找不到启动程序", result["launcher_warnings"][0]["error"])
 
-    def test_install_repairs_dependencies_once_then_verifies_and_refreshes(self):
+    def test_failed_install_does_not_try_a_global_dependency_repair(self):
         installer = load_installer()
         with CanonicalTempDirectory() as directory:
             package = pathlib.Path(directory) / "sample-app.deb"
@@ -535,15 +535,12 @@ class PackageInstallerInstallTests(unittest.TestCase):
             service._refresh_desktop_state = lambda: True
             result = service.install(package)
 
-        self.assertTrue(result["ok"])
-        self.assertEqual("installed", result["state"])
-        self.assertTrue(result["dependency_repair_attempted"])
+        self.assertFalse(result["ok"])
+        self.assertEqual("install_failed", result["state"])
+        self.assertFalse(result["dependency_repair_attempted"])
         self.assertEqual("sample-app", result["package"])
-        self.assertEqual(
-            [metadata, apt_install, fix_dependencies, apt_install, verify,
-             list_files, refresh_desktops, refresh_icons],
-            runner.commands,
-        )
+        self.assertEqual([metadata, apt_install], runner.commands)
+        self.assertNotIn(fix_dependencies, runner.commands)
 
     def test_install_reports_refresh_warning_after_package_is_verified(self):
         installer = load_installer()
