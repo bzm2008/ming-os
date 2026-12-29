@@ -107,7 +107,13 @@ def inspect(path, report):
     data=out.decode().split("\t")
     require(len(data)==len(names))
     info=dict(zip(names,data))
-    require(SAFE.fullmatch(info["Package"]) and re.fullmatch("[a-zA-Z0-9:~+.-]{1,120}",info["Version"])
+    # Two ToDesk control files use mixed case. Preserve that fact for
+    # diagnosis, never silently change it into a valid Store/dpkg ID.
+    raw_todesk = (report["app"] in {"todesk","todesk-previous"} and info["Package"] == "ToDesk"
+                  and report.get("project_pin_checked") is True)
+    if raw_todesk:
+        report["mixed_case_package"] = True
+    require((SAFE.fullmatch(info["Package"]) or raw_todesk) and re.fullmatch("[a-zA-Z0-9:~+.-]{1,120}",info["Version"])
             and info["Architecture"]=="amd64" and all("://" not in value for value in data))
     report["fields"]=info
     check_tree(path,"control",report)

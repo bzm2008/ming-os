@@ -57,3 +57,27 @@ def test_feishu_uses_fresh_official_selector_and_fixed_object_not_a_saved_query(
                    dict(download_link="https://another.test/sample.deb"),dict(download_link=url+".exe")):
         with pytest.raises(ValueError):
             select(**change)
+
+
+def test_linux_client_real_selector_and_bound_redirect_only():
+    _, dest, size, _ = src["STATIC"]["qqmusic"]
+    expected = dest.split("dldir.y.qq.com/")[1]
+    redirect = "https://c.y.qq.com/cgi-bin/file_redirect.fcg?bid=dldir&file="+expected+"&sign=synthetic"
+    def pick(link):
+        payload = json.dumps({"data":[dict(Ftitle="Linux",Fversion="最新版:1.1.8",Flink1=link)]})
+        return src["release"]("qqmusic",lambda _: "MusicJsonCallback("+payload+");")
+    assert pick(redirect) == (redirect,dest,size,None)
+    assert pick(dest) == (dest,dest,size,None)
+    for bad in (redirect.replace(".deb",".exe"),redirect+"&bid=dldir",redirect+"&evil=yes",
+                redirect.replace("c.y.","other."),redirect.replace("https:","http:"),redirect+"#x",
+                redirect.replace("sign=synthetic","sign="),redirect.replace("dldir","unknown",1),
+                redirect.replace("file_redirect","other_redirect"),redirect.replace("file=", "file=../")):
+        with pytest.raises(ValueError):
+            pick(bad)
+    import urllib.request
+    gate = src["BoundRedirect"](redirect,dest)
+    request = urllib.request.Request(redirect)
+    assert gate.redirect_request(request,None,302,"",{},dest+"?example=1").full_url == dest+"?example=1"
+    for bad in (dest.replace("dldir.","new."),dest.replace(".deb",".deb.evil"),redirect):
+        with pytest.raises(ValueError):
+            gate.redirect_request(request,None,302,"",{},bad)

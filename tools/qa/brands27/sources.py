@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 import urllib.error
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 WORKBUDDY = "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb"
@@ -46,7 +46,11 @@ STATIC = {
 # same path. The project pin comes from the first full byte-for-byte review,
 # not the selector's 32-digit metadata and not a publisher signature.
 FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com"))
-REVIEWED = {"feishu":"5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46"}
+REVIEWED = {
+    "feishu":"5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
+    "todesk":"4c3e81dec6c441ef7da5178a5a9d16b6e90067d36b55789b08b748b8fcd429b6",
+    "todesk-previous":"c25419999601837b788dc9d8ce113e09633913abc9a7d707b5ce4fbb347bb2ff",
+}
 
 
 def require(condition, label):
@@ -107,7 +111,18 @@ def release(app, read=metadata):
         require(match,"metadata")
         rows=[row for row in json.loads(match[1],strict=False)["data"] if row["Ftitle"]=="Linux"]
         require(len(rows)==1 and rows[0]["Fversion"].endswith("1.1.8"),"release-changed")
-        url=validate_url(rows[0]["Flink1"],expected,True)
+        url=rows[0]["Flink1"]
+        # The official public control supplies this temporary redirect. Keep
+        # it in memory and do not synthesize or modify any query parameters.
+        if isinstance(url, str) and url.startswith("https://c.y.qq.com/"):
+            validate_url(url,"https://c.y.qq.com/cgi-bin/file_redirect.fcg",True)
+            params=parse_qs(urlsplit(url).query,keep_blank_values=True,strict_parsing=True,max_num_fields=3)
+            require(set(params)=={"bid","file","sign"} and params["bid"]==["dldir"]
+                    and params["file"]==[urlsplit(expected).path[1:]]
+                    and len(params["sign"])==1 and 1<=len(params["sign"][0])<=512,
+                    "source-changed")
+        else:
+            validate_url(url,expected,True)
     return url,expected,size,sha
 
 
@@ -131,6 +146,10 @@ def acquire(app, dest, report):
         ua="Ming-Store/1 (X11; Linux x86_64)"
         with build_opener(BoundRedirect(url,expected)).open(Request(url,headers={"User-Agent":ua}), timeout=45) as data:
             validate_url(data.geturl(),expected,True)
+            report["response_status"]=data.status
+            length=data.headers.get("Content-Length","")
+            if length.isdigit() and len(length)<12:
+                report["declared_bytes"]=int(length)
             require(data.status==200 and (not data.headers.get("Content-Length")
                     or int(data.headers["Content-Length"])==size),"length")
             with dest.open("xb") as stream:
