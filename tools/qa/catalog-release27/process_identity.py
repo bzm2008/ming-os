@@ -1,5 +1,8 @@
 """Attribute a real executable or interpreter program to an owned Debian file."""
 import os
+import re
+import shlex
+import shutil
 from pathlib import Path
 
 INTERPRETED = {'.py', '.pyw', '.tcl', '.jar', '.pl', '.rb', '.sh', '.exe', '.js'}
@@ -34,3 +37,45 @@ def owned_launch_paths(executable, arguments, directory, owned):
         if (normalized in owned or real in owned) and os.path.isfile(normalized):
             return True
     return False
+
+
+def diagnostic_arguments(entry, desktop_path, fixture, owned):
+    """Expand standard standalone fields for an exact owned desktop executable."""
+    tokens = shlex.split(entry.get('Exec', ''))
+    if not tokens or '%' in tokens[0]:
+        return None
+    executable = shutil.which(tokens[0])
+    if not executable or executable not in owned or not os.path.isfile(executable):
+        return None
+    if Path(executable).name in {'sh', 'bash', 'dash', 'env', 'sudo', 'pkexec'}:
+        return None
+    arguments = [executable]
+    for token in tokens[1:]:
+        if token in {'%f', '%F', '%u', '%U'}:
+            if fixture:
+                arguments.append(fixture.as_uri() if token in {'%u', '%U'} else str(fixture))
+        elif token == '%i':
+            if entry.get('Icon'):
+                arguments.extend(['--icon', entry['Icon']])
+        elif token == '%c':
+            arguments.append(entry.get('Name', ''))
+        elif token == '%k':
+            arguments.append(str(desktop_path))
+        elif '%' in token.replace('%%', ''):
+            return None
+        else:
+            arguments.append(token.replace('%%', '%'))
+    return arguments
+
+
+def application_error_details(message):
+    """Read technical identifiers from bounded disposable-fixture output."""
+    patterns = {
+        'missing_shared_libraries': r'([a-zA-Z0-9_.+-]+\.so(?:\.\d+)*):\s*cannot open shared',
+        'missing_python_modules': r'(?:ModuleNotFoundError|ImportError):\s*No module named [\"\']?([a-zA-Z0-9_.-]+)',
+        'missing_java_classes': r'(?:ClassNotFoundException|NoClassDefFoundError):\s*([a-zA-Z0-9_.$/]+)',
+        'missing_gsettings_schemas': r'Settings schema [\"\']([a-zA-Z0-9_.-]+)[\"\'] is not installed',
+        'unavailable_dbus_services': r'The name ([a-zA-Z0-9_.-]+) was not provided by any \.service files',
+    }
+    return {name: sorted(set(re.findall(pattern, message, re.IGNORECASE)))[:20]
+            for name, pattern in patterns.items()}

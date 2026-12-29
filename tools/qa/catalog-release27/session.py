@@ -7,7 +7,6 @@ import os
 import re
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import struct
 import sys
@@ -24,7 +23,7 @@ from dialog_actions import SETUP_PACKAGES, perform_dialog_action, window_title
 from PIL import Image, ImageDraw
 from Xlib import X, Xatom, display, error
 from Xlib.ext import res
-from process_identity import owned_launch_paths
+from process_identity import application_error_details, diagnostic_arguments, owned_launch_paths
 
 UID = 10001
 HOME = Path('/home/catalogfixture')
@@ -457,7 +456,7 @@ def launch_diagnostics(conn, owned, classes, log, target):
     log.seek(0, os.SEEK_END)
     size = log.tell()
     log.seek(max(0, size - 128*1024))
-    message = log.read(128*1024).decode('utf-8', errors='replace').casefold()
+    message = log.read(128*1024).decode('utf-8', errors='replace')
     patterns = {
         'display': r'cannot open display|could not connect to display|xcb connection',
         'qt_platform': r'platform plugin|qt.qpa|libxcb.*not found',
@@ -468,9 +467,8 @@ def launch_diagnostics(conn, owned, classes, log, target):
         'configuration': r'configuration|config.*failed|first.run',
     }
     diagnostics['application_log_categories'] = sorted(name for name, pattern in patterns.items()
-                                                       if re.search(pattern, message))
-    diagnostics['missing_shared_libraries'] = sorted(set(re.findall(
-        r'([a-z0-9_.+-]+\.so(?:\.\d+)*):\s*cannot open shared', message)))[:20]
+                                                       if re.search(pattern, message, re.IGNORECASE))
+    diagnostics.update(application_error_details(message))
     # Capture the disposable, synthetic display even when no attributable
     # window exists. This review image is evidence of failure, not a pass.
     if not target.exists():
@@ -480,19 +478,20 @@ def launch_diagnostics(conn, owned, classes, log, target):
     return diagnostics
 
 
-def direct_exec_diagnostic(package, path, owned, log, target):
+def direct_exec_diagnostic(path, fixture, owned, log, target):
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.read(str(path), encoding='utf-8')
-    tokens = shlex.split(parser['Desktop Entry']['Exec'])
-    executable = shutil.which(tokens[0]) if tokens else None
+    arguments = diagnostic_arguments(parser['Desktop Entry'], path, fixture, owned)
     result = {'diagnostic_only': True, 'counted_as_desktop_launch': False}
-    reviewed = {'cherrytree': (['--new_window', '%f'], ['--new_window']),
-                'kylin-video': (['%U'], []), 'kernelshark': ([], [])}
-    expected, arguments = reviewed[package]
-    if not executable or executable not in owned or tokens[1:] != expected:
-        result['status'] = 'unexpected-desktop-entry'
+    if arguments is None:
+        result['status'] = 'no-exact-package-owned-desktop-executable'
         return result
-    with subprocess.Popen([executable, *arguments], stdout=log, stderr=log,
+    result['status'] = 'executed-package-owned-desktop-executable'
+    working_directory = parser['Desktop Entry'].get('Path') or None
+    if working_directory and not Path(working_directory).is_absolute():
+        result['status'] = 'unsupported-relative-working-directory'
+        return result
+    with subprocess.Popen(arguments, stdout=log, stderr=log, cwd=working_directory,
                           stdin=subprocess.DEVNULL) as process:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and process.poll() is None:
@@ -559,12 +558,16 @@ def main():
                     observed = OUT / f'{label}.png'
                     target = OUT / f'{label}-failure.png' if observed.exists() else observed
                     launch_report['diagnostics'] = launch_diagnostics(conn, owned, classes, app_log, target)
-                    if package in {'cherrytree', 'kylin-video', 'kernelshark'} and not app_processes(owned):
+                    if not app_processes(owned):
                         with tempfile.TemporaryFile() as direct_log:
                             target = OUT / f'{label}-direct.png'
-                            launch_report['direct_diagnostic'] = direct_exec_diagnostic(package, path, owned, direct_log, target)
-                            launch_report['direct_diagnostic']['log'] = launch_diagnostics(
-                                conn, owned, classes, direct_log, target)
+                            try:
+                                diagnostic = direct_exec_diagnostic(path, fixture, owned, direct_log, target)
+                            except (OSError, ValueError, subprocess.SubprocessError) as diagnostic_error:
+                                diagnostic = {'diagnostic_only': True, 'counted_as_desktop_launch': False,
+                                              'status': type(diagnostic_error).__name__}
+                            diagnostic['log'] = launch_diagnostics(conn, owned, classes, direct_log, target)
+                            launch_report['direct_diagnostic'] = diagnostic
                     if package == 'kylin-video':
                         # Debian source sends its startup messages to this
                         # specific synthetic fixture log rather than stderr.
