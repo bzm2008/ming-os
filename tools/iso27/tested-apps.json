@@ -21,23 +21,23 @@
       "zip_sha256": "acc5d6bc2a40f09878947db5cf853518ae561fcb99db8b75172a49e7d8674c86"
     },
     "apitrace-gui": {
-      "artifact": "catalog-release27-51-2g",
+      "artifact": "catalog-release27-70-4g-native-history",
       "deb_sha256": "929a9495ff5eed55bc16a3bd63e36795869d64177fd03aa64f2bc4c767973610",
       "desktop": [
         "qapitrace.desktop"
       ],
-      "historical_upgrade": false,
+      "historical_upgrade": true,
       "id": "apitrace-gui",
       "item_sha256": "59a092d0cd4acadbc60a7e4ab15b1573ed61f8d40c2265f75c001c2543eefe03",
       "new_identity": true,
-      "old_version": null,
+      "old_version": "11.1+repack-2",
       "priority": true,
-      "qa_commit": "791c8db2f9e4ef7b68bdc99cc07b6085380abd44",
-      "run": 52512598241,
+      "qa_commit": "acf27066b2c35d80f582b432e521ea2d868c7594",
+      "run": 52524138752,
       "source": "apitrace",
-      "summary_sha256": "7f41da2922d3fed760a637dc5a1782f601e49b3187cef0816c07fb4d49b436fa",
+      "summary_sha256": "400ac14881e76b19f40593e00ba72de0463340a2b19fc8bba77db157d8226634",
       "version": "11.1+repack-2+b1",
-      "zip_sha256": "5c39b59236a0d4d9b917a6f4182bf2fec94f5c50bdb611378d6a28c9a3c17e95"
+      "zip_sha256": "f0b0f0123376acc52d12717c7ebec4eb642a1f9748ff1924fc89aab4eaaf308b"
     },
     "apt-offline-gui": {
       "artifact": "catalog-release27-28-2g-history",
@@ -135,23 +135,23 @@
       "zip_sha256": "c758f8d90148239c54b51c56cc27b8ffc12435f19ccc5cc05be158c952d6a967"
     },
     "cantor": {
-      "artifact": "catalog-release27-48-2g",
+      "artifact": "catalog-release27-67-4g-native-history",
       "deb_sha256": "d1d4995881f0a766550ff36cb019faacf38ee28d68d62a15a5366e32e7ccc185",
       "desktop": [
         "org.kde.cantor.desktop"
       ],
-      "historical_upgrade": false,
+      "historical_upgrade": true,
       "id": "cantor",
       "item_sha256": "c859913687543459ca9e9cf4cc3ac8d84ef4317643dad7f539d0ba2c94db1602",
       "new_identity": true,
-      "old_version": null,
+      "old_version": "4:25.04.0-1",
       "priority": true,
-      "qa_commit": "2d163b0618d1e492634148e9098657108023d3a6",
-      "run": 52510962725,
+      "qa_commit": "acf27066b2c35d80f582b432e521ea2d868c7594",
+      "run": 52524138752,
       "source": "cantor",
-      "summary_sha256": "1eade52ba209d83d54a55ce6eed56ca7e226cce1874ab54b512430cdec7bb907",
+      "summary_sha256": "5dcc54bc121ff7ce27b3b6eceab7d5aa7dee6e3f0a8e9eac484ee82b528d8219",
       "version": "4:25.04.2-3",
-      "zip_sha256": "ee967a1f4bba42cdbae0c78149f496f525e64c86d835aac5bdd396a7d0afa1be"
+      "zip_sha256": "d23e26643de8e3989543071619d04e389b91febd23f6facecf249fb8e70f1788"
     },
     "claws-mail": {
       "artifact": "catalog-release27-1-2g-history",
@@ -476,6 +476,44 @@
       "version": "0.5.1-6+b2",
       "zip_sha256": "0ae277836c1464eed14acd546bfb7a20d0bf3919e086436cd819d46e25f43eaa"
     },
+    "gcompris-qt": {
+      "artifact": "catalog-release27-76-4g",
+      "deb_sha256": "4ed7e518d795380f01b4c6a4324d054a4b8dd4b5dcab057eec24ca4b72798825",
+      "desktop": [
+        "org.kde.gcompris.desktop"
+      ],
+      "historical_upgrade": false,
+      "id": "gcompris-qt",
+      "item_sha256": "495376406e21bed942c04321561f12a9af919b7d122d6583a0098cd3387dc1af",
+      "new_identity": true,
+      "old_version": null,
+      "priority": true,
+      "qa_commit": "d849a99ea87855c8f9db252871f7fd4c192f10af",
+      "run": 52531589134,
+      "source": "gcompris-qt",
+      "summary_sha256": "393b0d0b14fd86090b8e61090666d5c58c895be89da9693fbf1bf502c0ebb381",
+      "version": "25.0.12-1",
+      "zip_sha256": "e0aebb1e8435637b2a75b9833467e0a54ebfebf4f77efc90a3c141e6a46f62af"
+    },
+    "golly": {
+      "artifact": "catalog-release27-75-4g-history",
+      "deb_sha256": "f0811c792a1f8c2cd5b9f99b8a30c06637bfae464de11f6b4c9cba69f4dc9104",
+      "desktop": [
+        "golly.desktop"
+      ],
+      "historical_upgrade": true,
+      "id": "golly",
+      "item_sha256": "d48c486886556333878c255ccfe508881ea3de87b4a4f72de3a97d8ef3e833c5",
+      "new_identity": true,
+      "old_version": "3.3-1.1+b2",
+      "priority": true,
+      "qa_commit": "ecf43f3fba3ee48988ae0a759ea876a8cc3575e9",
+      "run": 52531543206,
+      "source": "golly",
+      "summary_sha256": "613334848e29410aacc716f23a9b6e0c1952ad5790dfd1aca43c0c28d93539ef",
+      "version": "3.3-1.1+b4",
+      "zip_sha256": "66cef3581b9e9dbe47b2992a92d68e5bd7ae883da34c4858f696eca2e58edaeb"
+    },
     "gpsbabel-gui": {
       "artifact": "catalog-release27-16-2g-history",
       "deb_sha256": "d316aa759d438355c7e6a350d386857e4ef84a2fd925c139886355f3d21bd297",
@@ -533,6 +571,25 @@
       "version": "0.1-6",
       "zip_sha256": "ea3708398283140c92356a93bfb9cd0776feb257456b18a096dd3b08f26b0085"
     },
+    "gworldclock": {
+      "artifact": "catalog-release27-72-2g",
+      "deb_sha256": "4d1cb018d6378f7afa6db8c972a892c401d3618738c26b3df701fc60939c2a82",
+      "desktop": [
+        "gworldclock.desktop"
+      ],
+      "historical_upgrade": false,
+      "id": "gworldclock",
+      "item_sha256": "74de91db33da7348c9fdb1b2220a2ba1634fddec83f58220e6f000116e4a2e74",
+      "new_identity": true,
+      "old_version": null,
+      "priority": true,
+      "qa_commit": "3ef3522511935bd80c6884e042c5e48d4b10665a",
+      "run": 52527132834,
+      "source": "gworldclock",
+      "summary_sha256": "e8c01771dc5e2592f33d5710d41f93912d2c26d93beb69f0460e27d3eac5c3c6",
+      "version": "1.4.4-12",
+      "zip_sha256": "12b4ffbd19d6b06282ab16412504e2d439c768da01a11140230d87954a71efcb"
+    },
     "hexwalk": {
       "artifact": "catalog-release27-48-2g",
       "deb_sha256": "449ec09536ce687fffde9eb62db6c02391c42fe6d10fb082fc48b3cedb1e9dd1",
@@ -572,23 +629,42 @@
       "zip_sha256": "4baab9c56e2f9d1c13c031d771a247c077ea8d633f51f68a3aa0c6ad07d28351"
     },
     "idle-python3.13": {
-      "artifact": "catalog-release27-60-2g",
+      "artifact": "catalog-release27-65-2g-history",
       "deb_sha256": "9c99259c3bf1535eef7f84328948931d413c9c73fa163b809b46149482c59b3e",
       "desktop": [
         "idle-python3.13.desktop"
       ],
-      "historical_upgrade": false,
+      "historical_upgrade": true,
       "id": "idle-python3.13",
       "item_sha256": "30ca48dca8f83620dbeff0b588ad554102600b8e4353e192334844b221473577",
       "new_identity": true,
+      "old_version": "3.13.5-2",
+      "priority": true,
+      "qa_commit": "5328d53134990f175d3d32cb0ffe03ddc2c5311d",
+      "run": 52520129165,
+      "source": "python3.13",
+      "summary_sha256": "91802b50a568a2bcca08d978807101b3c8a632a24f685a8cbc16d860dff08a40",
+      "version": "3.13.5-2+deb13u5",
+      "zip_sha256": "3d24ac963aaa343371d21ef0f5b9c65aef70e7456d6ab670a0544cd00f174512"
+    },
+    "imv": {
+      "artifact": "catalog-release27-66-2g",
+      "deb_sha256": "69c2cc094a89a3d9f2cd817b77d71a16a50fa88679f8d1a66be5d168bf1c098b",
+      "desktop": [
+        "imv.desktop"
+      ],
+      "historical_upgrade": false,
+      "id": "imv",
+      "item_sha256": "2decf58573e085094dd3ef59fa96ca0ae7a458569ab0827812d6be8421e44907",
+      "new_identity": true,
       "old_version": null,
       "priority": true,
-      "qa_commit": "d65275a445c8d9b91db706d8b8a985046c98870b",
-      "run": 52517667901,
-      "source": "python3.13",
-      "summary_sha256": "d77f891445f56986cf82c34335d3a00b16f00f29a65d64a71c2c9544105a889e",
-      "version": "3.13.5-2+deb13u5",
-      "zip_sha256": "024a3a954b6d36bcff9112c9870b1058d237e84028f736e31b238dfa435d961e"
+      "qa_commit": "16630ada328c7cbe739480a5fc618f500970943b",
+      "run": 52522153249,
+      "source": "imv",
+      "summary_sha256": "0489abd6aca1d0660919371b605a1df18fbd4ab16db138d1b891cfd6bb701de4",
+      "version": "4.5.0-1+b4",
+      "zip_sha256": "a0898861c91d68edb161207cd45121a8e8ffe56857550bc0cd6f52ed1a943e1c"
     },
     "imview": {
       "artifact": "catalog-release27-20-2g-history",
@@ -667,23 +743,23 @@
       "zip_sha256": "c758f8d90148239c54b51c56cc27b8ffc12435f19ccc5cc05be158c952d6a967"
     },
     "jxplorer": {
-      "artifact": "catalog-release27-60-2g",
+      "artifact": "catalog-release27-65-2g-history",
       "deb_sha256": "4505b7fecac2080587c971338cdfd8c697b7cbef4052faa95a45a4e8e4420970",
       "desktop": [
         "jxplorer.desktop"
       ],
-      "historical_upgrade": false,
+      "historical_upgrade": true,
       "id": "jxplorer",
       "item_sha256": "53d963b3201122bcba35782078d8a9b1d50689a118ef210492f36f0f73ea6b4e",
       "new_identity": true,
-      "old_version": null,
+      "old_version": "3.3.2+dfsg-6",
       "priority": true,
-      "qa_commit": "d65275a445c8d9b91db706d8b8a985046c98870b",
-      "run": 52517667901,
+      "qa_commit": "5328d53134990f175d3d32cb0ffe03ddc2c5311d",
+      "run": 52520129165,
       "source": "jxplorer",
-      "summary_sha256": "d77f891445f56986cf82c34335d3a00b16f00f29a65d64a71c2c9544105a889e",
+      "summary_sha256": "91802b50a568a2bcca08d978807101b3c8a632a24f685a8cbc16d860dff08a40",
       "version": "3.3.2+dfsg-7",
-      "zip_sha256": "024a3a954b6d36bcff9112c9870b1058d237e84028f736e31b238dfa435d961e"
+      "zip_sha256": "3d24ac963aaa343371d21ef0f5b9c65aef70e7456d6ab670a0544cd00f174512"
     },
     "kernelshark": {
       "artifact": "catalog-release27-49-2g",
@@ -762,23 +838,23 @@
       "zip_sha256": "33d7a4df757825ba6cb9296c7f1c9439395f727b1aed6489be4ba1ee4863cebe"
     },
     "links2": {
-      "artifact": "catalog-release27-56-2g",
+      "artifact": "catalog-release27-64-2g-history",
       "deb_sha256": "597e29825d753f786db1d0178e7a0cea6e7f6bd902f8ffdffac5ccca052204d5",
       "desktop": [
         "links2.desktop"
       ],
-      "historical_upgrade": false,
+      "historical_upgrade": true,
       "id": "links2",
       "item_sha256": "31a5c5fd88aab90e7cee1b3bb0cb48dc351635bf878c8bef835e4139ad38d191",
       "new_identity": true,
-      "old_version": null,
+      "old_version": "2.29-2+b1",
       "priority": true,
-      "qa_commit": "f384f207b649499b6e343f24548650a19ab3cb53",
-      "run": 52513501649,
+      "qa_commit": "5328d53134990f175d3d32cb0ffe03ddc2c5311d",
+      "run": 52520129165,
       "source": "links2",
-      "summary_sha256": "025fce000b9955c597fac8fc402fee1edf6d9175a75b62063d2126aa67f5a4d0",
+      "summary_sha256": "c6c54b12b10260cfa77e6acc502c940ab09b35d6d74312904f0cb3b64871ce36",
       "version": "2.29-2+b3",
-      "zip_sha256": "be10d9374ab833ddcb8983251dfedf4670f9251e88b6408ea39df77bcbeb5c77"
+      "zip_sha256": "6d1898a3908d55079fcc5c8ce40c78656601c9f705cd592f74fed1c1ac7d1762"
     },
     "linux-show-player": {
       "artifact": "catalog-release27-52-2g",
@@ -969,6 +1045,25 @@
       "summary_sha256": "9ab2513792d97ef4af81d429c58536c9714d650feb739f8fdf061f7c44626966",
       "version": "24.08.3-3",
       "zip_sha256": "cbdca0eb545da577cc760731b5ecd9ed9831170e87ed1d2bdbb7ceb558f6e7d4"
+    },
+    "noblenote": {
+      "artifact": "catalog-release27-72-2g",
+      "deb_sha256": "f5cb1d6270ea426e53fb973d4968815fc8e84f6475287986b616f436b21ee875",
+      "desktop": [
+        "noblenote.desktop"
+      ],
+      "historical_upgrade": false,
+      "id": "noblenote",
+      "item_sha256": "2d80446c8450cc5c05e608aa01d373bdb70ad324143f3512fe30ba610eacf5da",
+      "new_identity": true,
+      "old_version": null,
+      "priority": true,
+      "qa_commit": "3ef3522511935bd80c6884e042c5e48d4b10665a",
+      "run": 52527132834,
+      "source": "noblenote",
+      "summary_sha256": "e8c01771dc5e2592f33d5710d41f93912d2c26d93beb69f0460e27d3eac5c3c6",
+      "version": "1.2.0-1+b2",
+      "zip_sha256": "12b4ffbd19d6b06282ab16412504e2d439c768da01a11140230d87954a71efcb"
     },
     "notedeln": {
       "artifact": "catalog-release27-48-2g",
@@ -1673,6 +1768,25 @@
       "version": "0.5.1+git20100823.7e4d0e9-4+b4",
       "zip_sha256": "44e8db0e48ed09128ca3e7931069ca1d4b52accac8910a1674a97a47ae288273"
     },
+    "tuxmath": {
+      "artifact": "catalog-release27-75-4g-history",
+      "deb_sha256": "15fbe4f3396028f45f4bbde971707309299c862e97515a3bf5eff0b489aaea03",
+      "desktop": [
+        "tuxmath.desktop"
+      ],
+      "historical_upgrade": true,
+      "id": "tuxmath",
+      "item_sha256": "b789a803b6d342cd8764ac7aed5a828d306ecc9e2c35469e2acd53002914b176",
+      "new_identity": true,
+      "old_version": "2.0.3-9",
+      "priority": true,
+      "qa_commit": "ecf43f3fba3ee48988ae0a759ea876a8cc3575e9",
+      "run": 52531543206,
+      "source": "tuxmath",
+      "summary_sha256": "613334848e29410aacc716f23a9b6e0c1952ad5790dfd1aca43c0c28d93539ef",
+      "version": "2.0.3-10",
+      "zip_sha256": "66cef3581b9e9dbe47b2992a92d68e5bd7ae883da34c4858f696eca2e58edaeb"
+    },
     "ukui-notebook": {
       "artifact": "catalog-release27-9-2g-history",
       "deb_sha256": "0f6de02136716d15dad1a84bd19946516273ef896602eca84b467dcbc9cb6374",
@@ -1693,23 +1807,23 @@
       "zip_sha256": "56ff967b3504e17476a629d32250d50c847500099f2e4b230c2f64052f9d0bad"
     },
     "umbrello": {
-      "artifact": "catalog-release27-48-2g",
+      "artifact": "catalog-release27-67-4g-native-history",
       "deb_sha256": "3d1d0b9a06c1928aa47479b0bae59925503b99ce42bd5fbbd4bc31a73852e034",
       "desktop": [
         "org.kde.umbrello.desktop"
       ],
-      "historical_upgrade": false,
+      "historical_upgrade": true,
       "id": "umbrello",
       "item_sha256": "89573ade1e841e5dde435bfe2713297fdd1d0d69ca9e2fb34428933c2f42c983",
       "new_identity": true,
-      "old_version": null,
+      "old_version": "4:25.04.0-1",
       "priority": true,
-      "qa_commit": "2d163b0618d1e492634148e9098657108023d3a6",
-      "run": 52510962725,
+      "qa_commit": "acf27066b2c35d80f582b432e521ea2d868c7594",
+      "run": 52524138752,
       "source": "umbrello",
-      "summary_sha256": "1eade52ba209d83d54a55ce6eed56ca7e226cce1874ab54b512430cdec7bb907",
+      "summary_sha256": "5dcc54bc121ff7ce27b3b6eceab7d5aa7dee6e3f0a8e9eac484ee82b528d8219",
       "version": "4:25.04.2-1",
-      "zip_sha256": "ee967a1f4bba42cdbae0c78149f496f525e64c86d835aac5bdd396a7d0afa1be"
+      "zip_sha256": "d23e26643de8e3989543071619d04e389b91febd23f6facecf249fb8e70f1788"
     },
     "vitables": {
       "artifact": "catalog-release27-58-2g",
@@ -1805,6 +1919,25 @@
       "summary_sha256": "3f74e88b1e5de2a42531db9d18123e1f9d0429b00d66e1ca28a4ba686de1d8bd",
       "version": "2.4.1-1",
       "zip_sha256": "b8aeba3f161aaad46f159ddb8ce26462519b885e72f71f0e1d62d7c08d205465"
+    },
+    "wiredpanda": {
+      "artifact": "catalog-release27-72-2g",
+      "deb_sha256": "6be60cce5854e74f4bc1649cb094c8708fe4415d9b3d84a291cbf824efa75150",
+      "desktop": [
+        "wpanda.desktop"
+      ],
+      "historical_upgrade": false,
+      "id": "wiredpanda",
+      "item_sha256": "e9c6a15b61fa88ca23c0d9de4920095be9b6a02745401ce6b655fca50e05d9e8",
+      "new_identity": true,
+      "old_version": null,
+      "priority": true,
+      "qa_commit": "3ef3522511935bd80c6884e042c5e48d4b10665a",
+      "run": 52527132834,
+      "source": "wiredpanda",
+      "summary_sha256": "e8c01771dc5e2592f33d5710d41f93912d2c26d93beb69f0460e27d3eac5c3c6",
+      "version": "4.2.1-1",
+      "zip_sha256": "12b4ffbd19d6b06282ab16412504e2d439c768da01a11140230d87954a71efcb"
     },
     "wxglade": {
       "artifact": "catalog-release27-31-2g-history",
@@ -2035,12 +2168,10 @@
       "zip_sha256": "ba329faaef6beb8ec39650bfd6f027734aa84dbba9698815c0473dd72e55f53d"
     }
   },
-  "full_upgrades": 76,
+  "full_upgrades": 84,
   "held": [
     "cherrytree",
-    "noblenote",
     "zanshin",
-    "gworldclock",
     "dspdfviewer",
     "viewpdf.app",
     "astroid",
@@ -2062,15 +2193,11 @@
     "codelite",
     "efte",
     "gtkterm",
-    "wiredpanda",
     "euler",
     "racket",
-    "golly",
     "littlewizard",
     "minuet",
     "prerex",
-    "gcompris-qt",
-    "tuxmath",
     "tuxpaint",
     "ucblogo",
     "xcrysden",
@@ -2103,7 +2230,6 @@
     "kdrill",
     "keditbookmarks",
     "faustworks",
-    "imv",
     "autorenamer",
     "qreator",
     "guake",
@@ -2120,7 +2246,7 @@
     "etm"
   ],
   "legacy_sha256": "18122af8ff80edf780b3a40aab3ceb363a62d9651a2a85797456683080cd6b28",
-  "new_identities": 105,
-  "priority_identities": 93,
+  "new_identities": 112,
+  "priority_identities": 100,
   "schema": "ming.release.software.v1"
 }
