@@ -13,3 +13,7 @@
 - 最后单独断网冷启动打开新版，再次重启走商店卸载。检查整个 dpkg 集合、原有系统策略、真实祖先目录、合成文档和可识别的应用配置样本。没有产生可比配置、无法证实 WebKit 限制或关闭后仍驻留时，完整验收保持未通过。未接受协议、登录或验证业务功能。
 
 候选和历史审核收据必须仍可在 Actions 读取，过期、漂移或缺失即拒绝。最终仅保留 `ming27-desktop-store-<app>-<mode>/store-report.json`，不留厂商二进制、动态地址、凭据、配置文件内容或截图。所有测试结果维持 `release_hold`，单独提交评审。
+
+## 第二组
+
+可分别选择 `noteboard`、`handy`、`vibe`。Handy 的 0.10.2 对照才要求 libopenblas0。两个版本都核验 GTK Layer Shell、OpenSSL 和指示器提供关系。Vibe 必须满足 ffmpeg 和 libxdo-dev，已安装的包仍须读回。NoteBoard 的包名为 note-board。所有用例保持 QEMU 设备白名单，同时拒绝客户机出现可采集音频的设备。Handy 和 Vibe 仅观察离线初始窗口，无麦克风、模型下载、语音输入或业务能力验收。

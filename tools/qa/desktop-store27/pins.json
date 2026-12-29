@@ -103,5 +103,171 @@
       "elf_sha256": "c3ede403b58a098e2f27600bd153a7ed117168d069662f9486bae8437bc36de4",
       "elf_bytes": 29874656
     }
+  },
+  "noteboard": {
+    "name": "NoteBoard",
+    "title": "NoteBoard（本地笔记）",
+    "static_run": 52565113117,
+    "commit": "e786dae54ada7ad2e3d2b678cf41ee43dc55ed98",
+    "review_sha256": "8f234242ee6f60648e7c1e9bf67aa6515f0135d294627f4748c5ac4a9baad887",
+    "package": "note-board",
+    "desktop": "NoteBoard.desktop",
+    "executable": "/usr/bin/noteboard",
+    "command": "noteboard",
+    "roots": [
+      "libwebkit2gtk-4.1-0",
+      "libayatana-appindicator3-1"
+    ],
+    "new": {
+      "fields": {
+        "Package": "note-board",
+        "Version": "0.9.19",
+        "Architecture": "amd64",
+        "Installed-Size": "40408",
+        "Depends": "libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "md5sums": "ed6179f26c75d35082be7217de11079b24a9d9a6ae35f94bc88fdfe516e2636a",
+        "control": "cd7489c6e52bc37faae268d4e7c6cc3560fee7f28332df71e37ade88b78afd8a"
+      },
+      "sha256": "78f2968354b1e64b37c47e3f139b3dde137ed00f044c27b459e62a5db67719e3",
+      "size": 16752106,
+      "url": "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.19/NoteBoard_0.9.19_amd64.deb",
+      "desktop_sha256": "fc3e760aa0344e80ccca08d9c00b593cc233ad7400800fcad4d37f8d35080d7e",
+      "elf_sha256": "b17fc2c39a0a18fe65eab294a7cd74a080a15899baace1e919f2ee364ea64bae",
+      "elf_bytes": 41275040
+    },
+    "old": {
+      "fields": {
+        "Package": "note-board",
+        "Version": "0.9.18",
+        "Architecture": "amd64",
+        "Installed-Size": "40404",
+        "Depends": "libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "md5sums": "c8aca457b06a03366fd3faca20b3385e7e8f19ead6c7a8ee54c7152f385735b5",
+        "control": "9fd4966c306d750b6d9b62307415981b42d30abcfddf818a3380b920b1e8197b"
+      },
+      "sha256": "45014db3e0d95003d3122dabf1598eb839cb75da63a7284164268f7a7e2e95f6",
+      "size": 16744616,
+      "url": "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.18/NoteBoard_0.9.18_amd64.deb",
+      "desktop_sha256": "fc3e760aa0344e80ccca08d9c00b593cc233ad7400800fcad4d37f8d35080d7e",
+      "elf_sha256": "4e69b8be37c007504d56d1aa5cb31ebdb2b28ec30635bd2af3092c96c7b9ed3f",
+      "elf_bytes": 41271096
+    }
+  },
+  "handy": {
+    "name": "Handy",
+    "title": "Handy（语音输入）",
+    "static_run": 52565618790,
+    "commit": "4bb5d4596a39614613ae1d00997069f4dbad775e",
+    "review_sha256": "47455039ffed32f847cd34468fd3de3cc026c3a36c9183008abde8c938881dbc",
+    "package": "handy",
+    "desktop": "Handy.desktop",
+    "executable": "/usr/bin/handy",
+    "command": "handy",
+    "roots": [
+      "libwebkit2gtk-4.1-0",
+      "libayatana-appindicator3-1",
+      "libgtk-layer-shell0",
+      "libssl3t64"
+    ],
+    "previous_only": [
+      "libopenblas0"
+    ],
+    "new": {
+      "fields": {
+        "Package": "handy",
+        "Version": "0.10.3",
+        "Architecture": "amd64",
+        "Installed-Size": "89943",
+        "Depends": "libgtk-layer-shell0, libssl3t64 | libssl3, libappindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "control": "1fbdc40c3aabd11cb0286f251f87899d95f107046e9c043aaebb0a06103f1699",
+        "md5sums": "ab483cf735c50a4e0067ddeed0f97a771f42a52dde1113ecccea9ff05fe14129"
+      },
+      "sha256": "13e50de3a4dd43b91742659d332f3797bf365169444826bc7c0e7fc192c3550e",
+      "size": 34923886,
+      "url": "https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_amd64.deb",
+      "desktop_sha256": "d4fbb8d980259ba4c793d45bed568343b411efedbe34708ff4e9741e52c5b73d",
+      "elf_sha256": "5366557b1029bf5ddb4ba635f0b1678f7b6341bcfc9a5774d958533574390a06",
+      "elf_bytes": 29971192
+    },
+    "old": {
+      "fields": {
+        "Package": "handy",
+        "Version": "0.10.2",
+        "Architecture": "amd64",
+        "Installed-Size": "88058",
+        "Depends": "libgtk-layer-shell0, libopenblas0, libssl3t64 | libssl3, libappindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "md5sums": "de56f28a55fa8596c4e3bdce795241dd04b53b4c14fe22f15404a5fa95a52fa1",
+        "control": "3057b8dad2b379511d376a58d7366fda9dc93b5424fdd6ed9180f41a44c3f9c8"
+      },
+      "sha256": "b0068b6b8971a7842a0362d7adefda7a491a208605067ee3bf1711758200a5b4",
+      "size": 34360904,
+      "url": "https://github.com/cjpais/Handy/releases/download/v0.10.2/Handy_0.10.2_amd64.deb",
+      "desktop_sha256": "d4fbb8d980259ba4c793d45bed568343b411efedbe34708ff4e9741e52c5b73d",
+      "elf_sha256": "4fcc48926fd94f13f5f56526272186d1c8d324c3fbb65a965c1c01915cd89499",
+      "elf_bytes": 29899256
+    }
+  },
+  "vibe": {
+    "name": "Vibe",
+    "title": "Vibe（录音转文字）",
+    "static_run": 52565618790,
+    "commit": "4bb5d4596a39614613ae1d00997069f4dbad775e",
+    "review_sha256": "bba58a8707e2d710267223e81f832e980b2e3206b386b71395a982970cfc338b",
+    "package": "vibe",
+    "desktop": "vibe.desktop",
+    "executable": "/usr/bin/vibe",
+    "command": "vibe",
+    "roots": [
+      "libwebkit2gtk-4.1-0",
+      "libayatana-appindicator3-1",
+      "ffmpeg",
+      "libxdo-dev"
+    ],
+    "new": {
+      "fields": {
+        "Package": "vibe",
+        "Version": "3.4.0",
+        "Architecture": "amd64",
+        "Installed-Size": "102568",
+        "Depends": "ffmpeg, libxdo-dev, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "control": "471e5c3dbdb7233b5297f595bfd49a760774fe0db4e2b05325cd247418fafe08",
+        "md5sums": "1bf0142950c818bbe7f53d7af2ad5989e197c453b32e93f4066336c3ff1b6307"
+      },
+      "sha256": "b70dd5037b50dd3cd067427805df61512d6fc350510e0d84f9a28bca7cfe4142",
+      "size": 36107084,
+      "url": "https://github.com/thewh1teagle/vibe/releases/download/v3.4.0/vibe_3.4.0_amd64.deb",
+      "desktop_sha256": "00adc48d10e6d3b28a5ecac0b47ad96a18b7761fcdd90d21427e0354be15b39c",
+      "elf_sha256": "3793f4379697acdf86e8c9413d07f65bac2dc600561f23fdec13b86b3074ea35",
+      "elf_bytes": 21942648
+    },
+    "old": {
+      "fields": {
+        "Package": "vibe",
+        "Version": "3.3.8",
+        "Architecture": "amd64",
+        "Installed-Size": "101757",
+        "Depends": "ffmpeg, libxdo-dev, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "md5sums": "3e598d12e2ca9b326326008ab40d3470d560d39264ef51cf6e6cf34f0d96b1c6",
+        "control": "56194e5e3b731f525126ef850b8dc61f23702496506ca6f9e8f8094724619f5b"
+      },
+      "sha256": "1c0b4042874241cf98de2918d3e131d4df7ea44e4619ef6a7945a2a7a9dea0be",
+      "size": 35774670,
+      "url": "https://github.com/thewh1teagle/vibe/releases/download/v3.3.8/vibe_3.3.8_amd64.deb",
+      "desktop_sha256": "00adc48d10e6d3b28a5ecac0b47ad96a18b7761fcdd90d21427e0354be15b39c",
+      "elf_sha256": "d490c5e180de5bda948a71333a10832b7c1f96e8db117d6407d0a5050dd88df6",
+      "elf_bytes": 21313784
+    }
   }
 }

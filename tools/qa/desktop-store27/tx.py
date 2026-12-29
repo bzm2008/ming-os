@@ -63,6 +63,27 @@ def steps(mode):
     return out
 
 
+def declared(app,stage):
+    # This is a deliberately tiny grammar, not a resolver. Future versions
+    # with new expressions require another control-file review.
+    fields=PINS[app][stage]["fields"]
+    groups=tuple(tuple(v.strip() for v in group.split("|")) for group in fields["Depends"].split(","))
+    require(all(re.fullmatch("[a-z0-9][a-z0-9+.-]{1,127}",name) for group in groups for name in group)
+            and all(len(group)==1 or group==("libssl3t64","libssl3") for group in groups),"dependency-expression")
+    return groups
+
+
+def roots(app,mode,installed):
+    require(app in PINS and mode in MODES)
+    stage="old" if mode=="upgrade" else "new"
+    pinned=tuple(PINS[app]["roots"])+(tuple(PINS[app].get("previous_only",())) if mode=="upgrade" else ())
+    providers={"libappindicator3-1":"libayatana-appindicator3-1","libgtk-3-0":"libgtk-3-0t64"}
+    declared_roots={providers.get(group[0],group[0]) for group in declared(app,stage)}
+    require(len(pinned)==len(set(pinned)) and set(pinned)|{"libgtk-3-0t64"}==declared_roots
+            and "libgtk-3-0t64" in installed,"dependency-roots")
+    return tuple(k for k in pinned if k not in installed)
+
+
 def plan(app,mode,commit):
     require(app in PINS and mode in MODES and re.fullmatch("[a-f0-9]{40}",commit),"case")
     pin=PINS[app]

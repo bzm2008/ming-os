@@ -84,7 +84,8 @@ def prepare(vm):
     app=vm.plan["app"]
     with appliance(vm,True) as (g,_):
         vm.initial=DEPS["inventory"](g.read_file(common.DPKG))
-        roots=tuple(k for k in tx.PINS[app]["roots"] if k not in vm.initial)
+        roots=tx.roots(app,vm.plan["mode"],vm.initial)
+        vm.report["dependency_roots_missing"]=list(roots)
         require(parents(g,vm.plan),"unsafe ancestors")
         for key in ("desktop","program"):
             entry=vm.plan["new"]["payload"][key]
@@ -188,7 +189,7 @@ def core_checks(phase,row,plan):
     if not (require_flags(row,"readonly_input","marker","exact_packages","ancestors_verified","policy_unchanged",
                           "files_verified","dpkg_verified","signed_indexes_unchanged","no_unexpected_profile_change")
             and require_flags(data,"input_verified","media_readonly","exact_provider","audit_clean","marker_retained",
-                              "staging_clean","ancestors_verified") and (not fresh or data.get("fresh_without_deb") is True)):
+                              "staging_clean","ancestors_verified","no_capture_device") and (not fresh or data.get("fresh_without_deb") is True)):
         return False
     deps=len(plan.get("dependencies",[]))
     if phase=="cancel":
@@ -374,6 +375,7 @@ def main(folder,app,mode):
                   network_counts="relay event counts plus guest NIC total reception, not HTTP content lengths",store_action=tx.ACTION[mode],
                   store_transaction_verified=False,release_hold=True,release_approved=False,
                   real_accounts=False,agreement_accepted=False,business_features_tested=False,
+                  capture_device_attached=False,model_download_requested=False,
                   independent_signature_verified=False,new_application_count=0,profile=build["profile"])
 
     class PrivateVM(run.VM):

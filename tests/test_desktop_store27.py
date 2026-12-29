@@ -32,7 +32,7 @@ def receipt(phase,case):
     launch=phase in ("old","reopen")
     row=dict.fromkeys(base.ENTRY_FLAGS,True) if launch else {}
     row.update(outcome="done",input_verified=True,media_readonly=True,exact_provider=True,
-               audit_clean=True,marker_retained=True,staging_clean=True,ancestors_verified=True,
+               audit_clean=True,marker_retained=True,staging_clean=True,ancestors_verified=True,no_capture_device=True,
                fresh_without_deb=fresh,offline=phase!="new",authenticated=True,package_readback=True,
                store_journal=True,request_bound=True,localized_card=True,vendor_notice=True,
                cancelled=True,declined_no_write=True,aliases_verified=True,preview_matches=True,
@@ -89,6 +89,49 @@ class DesktopStore(unittest.TestCase):
                     tx.validate(dict(case,**{key:value}))
         self.assertEqual(plan()["package"],"ink-note")
         self.assertIn("libayatana-appindicator3-1",tx.PINS["note-gen"]["roots"])
+
+    def test_capture_devices_block_voice_apps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            devices=Path(tmp)
+            (devices/"snd").mkdir()
+            (devices/"snd/pcmC0D0p").touch()
+            self.assertTrue(guest.no_capture(devices))
+            (devices/"snd/pcmC0D0c").touch()
+            self.assertFalse(guest.no_capture(devices))
+        for app in ("handy","vibe"):
+            case=plan("fresh",app)
+            row=receipt("reopen",case)
+            self.assertTrue(host["core_checks"]("reopen",row,case))
+            self.assertFalse(host["core_checks"]("reopen",dict(row,network="restricted"),case))
+            row["guest"]["no_capture_device"]=False
+            self.assertFalse(host["core_checks"]("reopen",row,case))
+
+    def test_all_active_versions_check_providers_and_debian_roots(self):
+        installed={"libgtk-3-0t64","libssl3t64","ffmpeg"}
+        for app in tx.PINS:
+            for mode in tx.MODES:
+                roots=set(tx.roots(app,mode,installed))
+                self.assertFalse(roots & installed)
+                self.assertIn("libwebkit2gtk-4.1-0",roots)
+                available=roots|installed|{"libgtk-3-0","libappindicator3-1"}
+                self.assertTrue(guest.providers_available(app,"new",available))
+                if mode=="upgrade":
+                    self.assertTrue(guest.providers_available(app,"old",available))
+                self.assertFalse(guest.providers_available(app,"new",available-{"libgtk-3-0"}))
+            with self.assertRaises(RuntimeError):
+                tx.roots(app,"fresh",set())
+        for app in ("note-gen","handy"):
+            self.assertFalse(guest.providers_available(app,"new",set(tx.PINS[app]["roots"])|{"libgtk-3-0"}))
+        self.assertEqual(plan(app="noteboard")["package"],"note-board")
+        self.assertEqual(set(tx.roots("handy","upgrade",installed))-set(tx.roots("handy","fresh",installed)),
+                         {"libopenblas0"})
+        self.assertIn("libgtk-layer-shell0",tx.roots("handy","fresh",installed))
+        self.assertNotIn("ffmpeg",tx.roots("vibe","fresh",installed))
+        self.assertIn("ffmpeg",tx.roots("vibe","fresh",installed-{"ffmpeg"}))
+        self.assertIn("libxdo-dev",tx.roots("vibe","fresh",installed))
+        with patch.dict(tx.PINS["vibe"],roots=["libwebkit2gtk-4.1-0","libayatana-appindicator3-1"]):
+            with self.assertRaises(RuntimeError):
+                tx.roots("vibe","fresh",installed)
 
     def test_ancestors_include_root_and_absent_archive_parents(self):
         case=plan()

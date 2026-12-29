@@ -141,7 +141,7 @@ jobs:
             --memory=1600m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=384m \
             -e LC_ALL=C -v "$PWD/tools/qa:/repo/tools/qa:ro" \
             -v "$RUNNER_TEMP/dependency-input:/input:ro" -v "$RUNNER_TEMP/deps:/output:rw" \
-            ming-store-pair /usr/bin/python3 -IB /repo/tools/qa/desktop-store27/prepare_tx.py dependencies "$APP"
+            ming-store-pair /usr/bin/python3 -IB /repo/tools/qa/desktop-store27/prepare_tx.py dependencies "$APP" "$CASE_MODE"
       - name: Click through the actual GTK Store in a clean disposable guest
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}

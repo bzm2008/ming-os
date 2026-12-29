@@ -83,12 +83,12 @@ def pack(app,mode,folder):
         out.write(tx.digest(media)+"\n")
 
 
-def dependencies(app):
+def dependencies(app,mode):
     require(app in tx.PINS and Path("/.dockerenv").is_file() and os.getuid()!=0 and sys.flags.isolated)
     deps=runpy.run_path(str(HERE.parent/"domestic27/dependencies.py"))
     packages=deps["inventory"](Path("/input/status").read_bytes())
     require(tx.PINS[app]["package"] not in packages)
-    roots=tuple(k for k in tx.PINS[app]["roots"] if k not in packages)
+    roots=tx.roots(app,mode,packages)
     if roots:
         deps["TARGETS"][app]=roots
         deps["fetch"](app)
@@ -99,8 +99,8 @@ def dependencies(app):
 
 if __name__=="__main__":
     try:
-        if len(sys.argv)==3 and sys.argv[1]=="dependencies":
-            dependencies(sys.argv[2])
+        if len(sys.argv)==4 and sys.argv[1]=="dependencies":
+            dependencies(sys.argv[2],sys.argv[3])
         else:
             operation,app,mode,path=sys.argv[1:]
             {"attest":attest,"receive":receive,"inspect":inspect,"pack":pack}[operation](app,mode,Path(path))

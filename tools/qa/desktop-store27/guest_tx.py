@@ -30,7 +30,7 @@ def configure(mode):
     base.WEBKIT=set(tx.PINS)
     base.ERRORS+=("provider-mismatch","unexpected-cost","cancel-failed","startup-drift","display","parent",
                   "cache-dialog","profile-changed","document-changed","no-install")
-    base.FLAGS+=("app_absent","ancestors_verified","aliases_verified","cancelled","declined_no_write",
+    base.FLAGS+=("app_absent","no_capture_device","ancestors_verified","aliases_verified","cancelled","declined_no_write",
                  "install_clicked","cached_consent","cost_exact","fresh_without_deb","relaunch_closed",
                  "rx_covers_object","profile_observed","closed_after_grace")
     base.COUNTS+=("residual_processes","guest_rx_mib")
@@ -93,6 +93,10 @@ def matches_rows(expected,actual):
               for row in actual))
 
 
+def providers_available(app,stage,available):
+    return all(any(name in available for name in group) for group in tx.declared(app,stage))
+
+
 def cache_details(plan):
     import apt
     import apt_pkg
@@ -112,7 +116,10 @@ def cache_details(plan):
             resolved.append(item)
         require(matches_rows(rows,resolved),"cache")
         available=set()
-        for name in ("libgtk-3-0t64","libgtk-3-0","libayatana-appindicator3-1","libappindicator3-1"):
+        app=plan["app"]
+        stage="old" if plan["mode"]=="upgrade" else "new"
+        for name in ("libgtk-3-0t64",*tx.PINS[app]["roots"],
+                     *(tx.PINS[app].get("previous_only",()) if stage=="old" else ())):
             if name not in cache:
                 continue
             selected=cache[name].installed
@@ -122,8 +129,7 @@ def cache_details(plan):
                 available.add(name)
                 for provide in selected.record.get("Provides","").split(","):
                     available.add(provide.strip().split(" ")[0].split(":")[0])
-        require("libgtk-3-0" in available and ("libappindicator3-1" not in
-                tx.PINS[plan["app"]]["old"]["fields"]["Depends"] or "libappindicator3-1" in available),"provider-mismatch")
+        require(providers_available(app,stage,available) and providers_available(app,"new",available),"provider-mismatch")
         base.data["aliases_verified"]=True
         summary=review["_plan"](dict(download_bytes=0,installed_bytes=plan["new"]["installed_bytes"],size_known=True),resolved)
         plan["expected_summary"]=policy["summary"](summary)
@@ -137,8 +143,17 @@ def received():
     return int((adapter/"statistics/rx_bytes").read_text())
 
 
+def no_capture(root=Path("/dev")):
+    # The host separately checks exact QEMU argv: no sound device, USB
+    # passthrough, shared path or audio server. Reject even an unexpected
+    # capture-only device in the synthetic guest.
+    return not any((root/"snd").glob("pcm*c")) and not any(root.glob("dsp*"))
+
+
 def preflight(data,plan,phase):
     quiet()
+    require(no_capture(),"identity")
+    data["no_capture_device"]=True
     mode=plan["mode"]
     if phase=="new":
         plan["rx_before"]=received()
@@ -393,7 +408,7 @@ class Session(daily.Session):
 
 def launch(data,plan):
     stage="old" if base.phase=="old" else "new"
-    require(not daily.network(base.phase) and base.phase in ("old","reopen"),"unexpected-network")
+    require(no_capture() and not daily.network(base.phase) and base.phase in ("old","reopen"),"unexpected-network")
     parents(plan,stage)
     plan[base.phase]=plan[stage]
     # Original GIO desktop launch and package-window checks. These are WebKit
