@@ -7,7 +7,7 @@ const MAX_GAP = 3;
 const GAP_TIMEOUT = 5000;
 const PAGE_SCRIPT_TIMEOUT = 12000;
 const MAX_ANSWER = 80000;
-const STREAM_ERRORS = new Set(["offline", "timeout", "auth", "quota", "server", "bad_request", "service_unavailable", "local_text_only", "local_config"]);
+const STREAM_ERRORS = new Set(["chat_unavailable", "billing_blocked", "denied", "conflict", "text_only", "offline", "timeout", "auth", "quota", "server", "bad_request", "service_unavailable", "local_text_only", "local_config"]);
 const isUint32 = value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 
 browser.browserAction.onClicked.addListener(() => browser.sidebarAction.open());

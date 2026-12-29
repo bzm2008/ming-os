@@ -459,7 +459,12 @@ async function testStagesAndCancel() {
 async function testErrorCopy() {
   const {elements, sidebarRequests, errors, submit} = await setupSidebar();
   const copy = {offline: "网络好像断了，检查一下再试", timeout: "等太久了，重试一下",
-    auth: "AI 服务没登录或密钥失效，需要重新配置", quota: "这个月的额度用完了",
+    auth: "请先在设置中登录 Ming 账户。", quota: "当前额度或请求频率已达到上限。",
+    chat_unavailable: "站点暂未提供桌面聊天。没有切换至其他收费接口。",
+    billing_blocked: "当前没有可用套餐或免费资格。未使用按量余额。",
+    denied: "请在 Ming 账户检查若蘅的云服务权限。",
+    conflict: "资格已变化或此请求已处理。请核对用量，系统没有重发。",
+    text_only: "桌面聊天仅支持纯文字，请取消附加截图。",
     server: "AI 服务暂时出问题，稍后再试", bad_request: "这次请求发错了，换个说法试试"};
   const cases = ["service_unavailable", "page_unreadable", ...Object.keys(copy), "raw-traceback"];
   for (const [index, code] of cases.entries()) {

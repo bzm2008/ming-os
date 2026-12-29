@@ -141,6 +141,13 @@ def browser_response(broker, request, timeout):
                 if response.status != 200:
                     code = {401: "auth", 402: "quota", 403: "auth", 409: "auth",
                             429: "quota", 503: "offline", 504: "timeout"}.get(response.status, "server")
+                    try:
+                        result = json.loads(response.read(4096))
+                        label = result["error"]["code"]
+                        if label in ("chat_unavailable", "billing_blocked", "denied", "conflict", "text_only"):
+                            code = label
+                    except (ValueError, TypeError, KeyError):
+                        pass
                     raise AIError(code, "请检查 Ming 账户、额度与若蘅的云服务授权")
                 yield response
         finally:

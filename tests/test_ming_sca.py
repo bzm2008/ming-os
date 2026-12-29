@@ -1237,3 +1237,91 @@ def test_desktop_logout_fences_content_before_keyring_clear_finishes():
             assert (await document(client, "POST", chat, json=body))[0] == 401
             assert sent == []
     asyncio.run(run())
+
+
+def test_separate_search_manual_only_and_explicit_billing_consent(monkeypatch):
+    async def run():
+        traffic = []
+        prompts = []
+        approve = False
+        async def upstream(request):
+            traffic.append(request.path)
+            if request.path == MODEL_API + "/usage":
+                return web.json_response({"mode":"free"})
+            if request.path == MODEL_API + "/ming-os/chat/completions":
+                return web.Response(status=404)
+            assert request.path == "/api/ai-assistant/search"
+            assert await request.json() == {"query":"合成","topic":"general","depth":"basic"}
+            return web.json_response({"results": [{"title":"示例","content":"合成","url":"https://example.test/"}]})
+
+        class Dialog:
+            returncode = None
+            async def communicate(self, data):
+                prompts.append(data.decode())
+                self.returncode = 0 if approve else 1
+
+        async def show(*args, **options):
+            assert args[0] == "/usr/bin/zenity" and "--text-info" in args
+            assert any(arg.startswith("--checkbox=") and "扣费" in arg for arg in args)
+            assert not any("合成" in arg or "账户甲" in arg for arg in args)
+            return Dialog()
+
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", show)
+        async with fixture(upstream) as (broker, client, ring):
+            broker.desktop = True
+            ring.entry = {"token": token(time.time()+300), "username": "账户甲"}
+            body = {"query":"合成","topic":"general","depth":"basic"}
+            headers = {"X-Ming-App": "ming-tea", "X-Ming-Search-Intent":"manual"}
+            assert (await document(client, "POST", "/search", json=body))[0] == 403
+            assert not prompts and not traffic
+            assert (await document(client, "POST", "/search", json=body, headers=headers))[0] == 403
+            assert not traffic and len(prompts)==1
+            assert all(word in prompts[0] for word in ("合成", "账户甲", "Scallion", "保存", "扣费", "铭荼"))
+            approve = True
+            assert (await document(client, "POST", "/search", json=body, headers=headers))[0] == 200
+            host = runpy.run_path(str(Path(__file__).resolve().parents[1] / "apps/ming-browser/native-host/ming-browser-host"))
+            monkeypatch.setenv("XDG_RUNTIME_DIR",str(broker.runtime_dir))
+            assert (await asyncio.to_thread(host["handle_search"], {"type":"search","query":"合成"}))["ok"]
+            assert len(prompts)==3 and "若蘅" in prompts[-1]
+            assert traffic == ["/api/ai-assistant/search"]*2
+            traffic.clear()
+            assert (await document(client, "POST", "/v1/chat/completions", json={
+                "model":"auto", "messages":[{"role":"user","content":"合成"}]}))[0] == 404
+            assert len(prompts)==3
+            assert traffic == [MODEL_API + "/usage", MODEL_API + "/ming-os/chat/completions"]
+    asyncio.run(run())
+
+
+def test_desktop_text_contract_bounds_and_provider_response_checks():
+    async def run():
+        paths = []
+        answer = {"X-Scallion-Billing-Source":"free", "X-Request-ID":"mismatch"}
+        async def upstream(req):
+            paths.append(req.path)
+            if req.path.endswith("/usage"):
+                return web.json_response({"mode":"paid"})
+            data = await req.json()
+            assert data["messages"] == [{"role":"user","content":"合成"}]
+            assert data["model"]=="auto" and data["max_tokens"]==4096
+            assert set(data)=={"metadata","stream","max_tokens","messages","model"}
+            return web.json_response({"choices":[{"message":{"content":"合成"}}]}, headers={
+                **answer,"X-Request-ID":answer.get("X-Request-ID",req.headers["Idempotency-Key"])})
+
+        async with fixture(upstream) as (broker, client, ring):
+            broker.desktop = True
+            ring.entry = {"token": token(time.time()+300)}
+            async def send(messages):
+                return await document(client,"POST","/v1/chat/completions",json={
+                    "model":"free","messages":messages,"max_tokens":8192,"tools":[{}],"mode":"free"})
+            for data in ([{"role":"tool","content":"private"}],[{"role":"user","content":[{"type":"image_url"}]}]):
+                assert (await send(data))[1]["error"]["code"]=="text_only"
+            for data in ([{"role":"user","content":"a"}]*65, [{"role":"user","content":"字"*45000}]):
+                assert (await send(data))[0]==413
+            assert not paths
+            messages = [{"role":"user","content":[{"type":"text","text":"合成"}],"name":"omit"}]
+            assert (await send(messages))[0]==502
+            answer.pop("X-Request-ID")
+            assert (await send(messages))[0]==502
+            answer["X-Scallion-Billing-Source"]="included_auto"
+            assert (await send(messages))[0]==200
+    asyncio.run(run())

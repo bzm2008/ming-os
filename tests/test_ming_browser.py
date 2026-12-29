@@ -469,7 +469,8 @@ def test_native_stream_event_order(scenario):
     assert simulate_stream(host, scenario) == expected[scenario]
 
 
-@pytest.mark.parametrize("code", ["offline", "timeout", "auth", "quota", "server", "bad_request"])
+@pytest.mark.parametrize("code", ["offline", "timeout", "auth", "quota", "server", "bad_request",
+                                  "text_only", "billing_blocked", "denied", "chat_unavailable", "conflict"])
 def test_native_stream_error_uses_code_and_hides_diagnostics(code):
     host = load("browser_stream_error", HOST)
     assert simulate_stream(host, f"error:{code}") == [
