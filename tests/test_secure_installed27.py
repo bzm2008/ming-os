@@ -160,21 +160,31 @@ def test_direct_live_measurement_requires_each_guest_witness(monkeypatch):
     facts = lab.measure.evidence('UEFI prompt only')
     classify = lab.measure.classify
     for name, command in state.READS:
-        assert command.startswith(('od -An -tx1 /sys/', 'cat /sys/', 'cksum < /sys/'))
+        assert command.startswith(('od -An -tu8 < /sys/', 'cat /sys/', 'cksum < /sys/'))
         for c in command:
             lab.keycode(c)
     for mode, raw in [('integrity', b'none [integrity] confidentiality\n'),
                       ('confidentiality',b'none integrity [confidentiality]\n')]:
         check = ''.join(subprocess.check_output(['cksum'],input=raw).decode().split())
-        data = dict(SecureBoot='0600000001',SetupMode='0600000000',lockdown=mode,lockdown_check=check)
+        data = dict(SecureBoot='4294967302',SecureBoot_check='16244721525',
+                    SetupMode='6',SetupMode_check='29996307245',lockdown=mode,lockdown_check=check)
         record = state.result(data)
+        assert record['efivar_hex'] == ['0600000001','0600000000']
+        assert record['efivar_observations']['SecureBoot'] == dict(unsigned_le='4294967302',
+                                                                    cksum='1624472152',length=5)
+        assert state.verified_record(record)
         verified = dict(facts,guest_runtime=record)
         assert classify(verified,True,True)=='secure-live'
         assert classify(verified,True,False)=='live-unverified'
         assert classify(verified,False,True)=='inconclusive'
         assert classify(dict(verified,optical_denial=['denied']),True,True)=='conflicting-evidence'
         assert classify(dict(facts,guest_runtime=dict(record,SetupMode=1)),True,True)=='live-unverified'
-        for bad in (dict(SecureBoot='0600000000'),dict(SetupMode='0600000001'),dict(lockdown='none'),
+        for bad in (dict(SecureBoot='6',SecureBoot_check='29996307245'),
+                    dict(SetupMode='4294967302',SetupMode_check='16244721525'),
+                    dict(SecureBoot=None),dict(SetupMode=None),dict(SecureBoot_check=None),
+                    dict(SetupMode_check=None),dict(SecureBoot_check='16244721526'),
+                    dict(SecureBoot_check='29996307245'),dict(SecureBoot=str(2**40)),
+                    dict(SetupMode='06'),dict(SecureBoot='4294967302extra'),dict(lockdown='none'),
                     dict(lockdown_check='invalid'),dict(lockdown_check=''),dict(lockdown=None)):
             assert state.result(dict(data,**bad)) is None
 
@@ -191,8 +201,43 @@ def test_only_read_one_output_row(monkeypatch):
     paint.rectangle((9,22,118,34),fill='white')
     paint.rectangle((1,40,210,52),fill='white')
     assert state.output_row(image,bounds).size==(110,13)
-    monkeypatch.setattr(state,'recognize',lambda *a,**kw:'0600000001')
-    assert state.parse('SecureBoot',image)=='0600000001'
+    monkeypatch.setattr(state,'recognize',lambda *a,**kw:'4294967302')
+    assert state.parse('SecureBoot',image)=='4294967302'
     assert state.parse('lockdown',image) is None
-    monkeypatch.setattr(state,'recognize',lambda *a,**kw:'0600000001extra')
+    monkeypatch.setattr(state,'recognize',lambda *a,**kw:'4294967302extra')
     assert state.parse('SecureBoot',image) is None
+
+
+def test_efivar_word_and_fresh_checksum_must_agree(monkeypatch):
+    import subprocess
+    monkeypatch.syspath_prepend(str(LAB))
+    import live_state as state
+    for attr in (6,7):
+        for flag in (0,1):
+            raw = bytes([attr,0,0,0,flag])
+            word = subprocess.check_output(['od','-An','-tu8'],input=raw).decode().strip()
+            check = ''.join(subprocess.check_output(['cksum'],input=raw).decode().split())
+            data = dict(SecureBoot=word,SecureBoot_check=check)
+            assert state.variable(data,'SecureBoot') == raw
+            for altered in (raw[:-1],raw+b'\0',bytes([attr,0,0,0,1-flag])):
+                other = ''.join(subprocess.check_output(['cksum'],input=altered).decode().split())
+                assert state.variable(dict(data,SecureBoot_check=other),'SecureBoot') is None
+    assert not state.verified_record(None)
+    assert not state.verified_record(dict(SecureBoot=1,SetupMode=0,lockdown='integrity'))
+
+
+def test_efivar_right_aligned_word_crop(monkeypatch):
+    from PIL import Image,ImageDraw
+    monkeypatch.syspath_prepend(str(LAB))
+    import live_state as state
+    image = Image.new('RGB',(640,432),'black')
+    bounds = (0,0,640,432)
+    paint = ImageDraw.Draw(image)
+    for rect in [(1,4,540,16),(187,22,193,34),(1,40,210,52)]:
+        paint.rectangle(rect,fill='white')
+    assert state.output_row(image,bounds) is None
+    assert state.output_row(image,bounds,word=True).size == (7,13)
+    assert state.parse('SetupMode',None) is None
+    monkeypatch.setattr(state,'recognize',lambda *a,**kw:'6')
+    assert state.parse('SetupMode',image)=='6'
+    assert state.parse('SetupMode_check',image) is None

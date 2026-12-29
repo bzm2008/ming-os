@@ -17,10 +17,15 @@ New builds require the Live UI, signed inventory and direct kernel evidence.
 Normal positive serial messages remain accepted. If quiet boot suppresses
 them, the reader requires the profile-bound optical inventory, unchanged
 OVMF policy, exact terminal glyph, a new Ming terminal window and a verified
-minglive prompt. It reads the five bytes of SecureBoot and SetupMode via od,
-plus the active kernel lockdown mode via cat and a matching POSIX cksum and
-byte length for that same kernel file. The checksum is an OCR cross-check,
-not authentication. The expected state is never typed into the guest.
+minglive prompt. On amd64, od displays each complete EFI flag record as
+one little-endian unsigned decimal. A separate cksum read must match the
+observed number decoded as exactly five bytes, including all four attribute
+bytes. An unreadable number cannot be inferred from its checksum. The guest
+must also show the active kernel lockdown mode via cat and a matching POSIX
+cksum and byte length for that same kernel file. Checksums only cross-check
+OCR. The expected state is never typed into the guest. The filtered
+state-progress.json distinguishes missing output rows, OCR failures and
+mismatches between independent reads.
 Incomplete or contradictory observations do not pass. No terminal content
 or unrecognized output is exported. The structured values go in result.json
 and enrolled.json. The existing unsigned control and ordinary UEFI lane do

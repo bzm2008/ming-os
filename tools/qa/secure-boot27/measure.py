@@ -46,11 +46,8 @@ def classify(facts, live, signed):
     if live and signed and facts['secure_enabled'] and facts['lockdown']:
         return 'secure-live'
     if live and signed and facts.get('guest_runtime'):
-        from live_state import result
-        record = facts['guest_runtime']
-        if (len(record.get('efivar_hex', [])) == 2 and result(dict(
-                SecureBoot=record['efivar_hex'][0], SetupMode=record['efivar_hex'][1],
-                lockdown=record.get('lockdown'), lockdown_check=record.get('lockdown_cksum','')+'33')) == record):
+        from live_state import verified_record
+        if verified_record(facts['guest_runtime']):
             return 'secure-live'
     return 'live-unverified' if live else 'inconclusive'
 
