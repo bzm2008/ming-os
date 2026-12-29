@@ -23,7 +23,7 @@ import run
 from update_fixture import appliance, identity
 from workspace_probe import verify_oobe
 from domestic_probe import verify_indexes
-from selection import selection, catalog_entry, require
+from selection import APPS, selection, catalog_entry, require
 import guest
 
 DMI = 'type=1,manufacturer=QEMU,product=MingQACatalogInstalled,version='
@@ -41,7 +41,8 @@ def dependency_module(package):
     spec = importlib.util.spec_from_file_location('verified_dependencies', HERE.parent / 'domestic27/dependencies.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.ROOT = package
+    require(package in APPS,'unexpected signed-cache target')
+    module.TARGETS = {package:(package,)}
     return module
 
 
@@ -56,8 +57,19 @@ def save(vm, stage):
 
 def verified_payload(vm, g):
     for path, source in FILES.items():
+        expected=(vm.source/'assets'/source).read_bytes()
+        review=vm.source/'tools/iso27/tested-apps.json'
+        if path == str(guest.CATALOG) and review.is_file():
+            require(not review.is_symlink() and g.read_file(
+                '/usr/share/doc/ming-os/software-validation.json')==review.read_bytes(), 'mismatched admission set')
+            scope=json.loads(review.read_bytes())
+            all_rows=json.loads(expected)
+            require(vm.package in scope["channels"] and vm.package not in scope["held"], 'untested entry')
+            all_rows["applications"]=[entry for entry in all_rows["applications"]
+                if entry.get("catalog_round")!="27-release" or entry["package_name"] in scope["channels"]]
+            expected=(json.dumps(all_rows,ensure_ascii=False,indent=2)+"\n").encode()
         require(g.is_file(path) and g.realpath(path) == path and g.statns(path)['st_uid'] == 0
-                and g.read_file(path) == (vm.source / 'assets' / source).read_bytes(), 'product payload differs')
+                and g.read_file(path) == expected, 'product payload differs')
     require(g.is_file('/usr/bin/lxpolkit') and not g.exists('/etc/polkit-1/rules.d/47-ming-live.rules'), 'authorization policy')
     verify_oobe(g)
     return {path: g.checksum('sha256', path) for path in IMMUTABLE}
@@ -74,7 +86,8 @@ def prepare(vm):
         require(proof['iso_sha256'] == vm.report['iso_sha256'] and proof['baseline_sha256'] == dep.fingerprint(vm.baseline)
                 and proof['package_count'] == len(vm.baseline) and dep.SHA.fullmatch(proof['keyring_sha256']), 'baseline')
         verify_indexes(g, proof)
-        dep.validate_archives(proof['archives'], vm.baseline)
+        require(proof['app']==vm.package and proof['requested']==[vm.package], 'cache target changed')
+        dep.validate_archives(proof['archives'], vm.baseline, vm.package)
         plan = catalog_entry(json.loads(g.read_file(str(guest.CATALOG))), vm.package)
         row, = [item for item in proof['archives'] if item['package'] == vm.package]
         plan.update(version=row['version'], architecture=row['architecture'], archives=proof['archives'])

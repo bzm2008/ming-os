@@ -14,8 +14,8 @@ def main(package):
     spec = importlib.util.spec_from_file_location('verified_debian_dependencies', '/dependencies.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.ROOT = package
-    module.fetch()
+    module.TARGETS = {package:(package,)}
+    module.fetch(package)
 
 
 if __name__ == '__main__':

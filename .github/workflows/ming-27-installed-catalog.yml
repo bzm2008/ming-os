@@ -75,6 +75,7 @@ jobs:
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/debian-apt.json
+            tools/iso27/tested-apps.json
           sparse-checkout-cone-mode: false
       - name: Prepare private KVM and extract signed Debian indexes from exact ISO
         env:
