@@ -1,0 +1,48 @@
+name: Qinglan private device session and installed Skylight clients
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/skylight27/lab-request', 'tools/vm27/skylight-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  private-keyring:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      installed: ${{ steps.request.outputs.installed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check isolated lab and optional media request
+        id: request
+        run: |
+          set -euo pipefail
+          if test -f tools/vm27/skylight-request; then
+            pin=tools/vm27/skylight-request
+            [[ ! -L "$pin" && $(awk 'END {print NR}' "$pin") == 1 ]]
+            grep -Exq '[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$pin"
+            echo "installed=yes" >> "$GITHUB_OUTPUT"
+          else
+            grep -Exq 'lab [0-9]{2}' tools/qa/skylight27/lab-request
+          fi
+      - name: Prepare Linux lab dependencies
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends python3-aiohttp python3-dbus \
+            dbus-x11 gnome-keyring libsecret-tools zenity xdotool xauth xvfb fonts-noto-cjk
+      - name: Exercise secret-tool, revoked sessions and the actual search dialog without networking
+        run: |
+          set -euo pipefail
+          test "$(id -u)" -ge 1000
+          sudo unshare --net -- /bin/bash -ec '
+            ns=$(stat -Lc %i /proc/self/ns/net)
+            test "$ns" != "$(stat -Lc %i /proc/1/ns/net)"
+            exec runuser -u "$1" -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$2" \
+              MING_NETWORK_NAMESPACE="$ns" MING_ISOLATED_LAB=yes \
+              timeout 155s xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" \
+              /usr/bin/python3 -IB tools/qa/skylight27/keyring.py
+          ' sh "$(id -un)" "$RUNNER_TEMP"
