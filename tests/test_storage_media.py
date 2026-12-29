@@ -49,3 +49,14 @@ def test_whole_image_hash_detection(tmp_path, monkeypatch):
         stream.write(b"changed")
     after = media.digests(root)
     assert {k for k in before if before[k] != after[k]} == {"legacy"}
+
+
+def test_only_exact_integration_01_image_can_skip_new_acceptance():
+    assert not media.features(media.INTEGRATION_01, False)
+    assert media.features("f"*40, True)
+    with pytest.raises(ValueError):
+        media.features("f"*40, False)
+    with pytest.raises(ValueError):
+        media.features(media.INTEGRATION_01, True)
+    with pytest.raises(ValueError):
+        media.features("wrong", True)

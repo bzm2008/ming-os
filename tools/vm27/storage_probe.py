@@ -131,7 +131,12 @@ Name=Ming storage QA
 Exec=/usr/bin/python3 -IB /usr/lib/ming-os/storage-readonly.py
 OnlyShowIn=Ming;
 '''
-        vm.storage_browser = g.is_file('/usr/lib/firefox-esr/ming-storage.cfg')
+        vm.storage_browser = storage_media.features(build['source_commit'],
+            g.is_file('/usr/lib/firefox-esr/ming-storage.cfg'))
+        (vm.out/'storage-coverage.json').write_text(json.dumps(dict(
+            source=build['source_commit'], required=vm.storage_browser,
+            checks=['firefox_portal', 'photo_export', 'scratch_encode', 'directory_binding',
+                    'synthetic_hibr_header'], legacy_skipped=not vm.storage_browser), indent=2))
         if vm.storage_browser:
             paths['/usr/lib/ming-os/storage-browser.py'] = Path(__file__).with_name('storage_browser.py').read_bytes()
         else:
@@ -256,6 +261,10 @@ def exercise(vm, secret):
         print('Verified storage phase',phase,flush=True)
         results[phase]=item
         if phase == 'joined':
+            if vm.storage_browser:
+                require(item.get('scratch_bytes', 0) > 0 and item.get('directory_bound') is True
+                        and re.fullmatch('[a-f0-9]{64}', item.get('photo_sha256', '')),
+                        'missing managed media and directory identity evidence')
             signin(vm, secret, False)
             vm.wait('storage-active-user', 'Storagecheckcomplete', 110, 2)
             vm.key('ret')
@@ -271,12 +280,17 @@ def exercise(vm, secret):
                 result = json.loads(g.read_file(evidence))
                 if vm.storage_browser:
                     browser_evidence(vm, g)
-            require(set(result) <= {'passed', 'stage', 'ntfs_sha256', 'vfat_sha256', 'error'}
+            require(set(result) <= {'passed', 'stage', 'ntfs_sha256', 'vfat_sha256', 'error',
+                                    'synthetic_hibr_header', 'existing_directory'}
                     and all(type(value) is bool or re.fullmatch('[a-zA-Z0-9_-]{1,64}', value)
                             for value in result.values()), 'bad evidence')
             (vm.out/'storage-readonly.json').write_text(json.dumps(result, indent=2))
             digest = hashlib.sha256(storage_media.TEXT).hexdigest()
-            require(result == dict(passed=True, stage='verified', ntfs_sha256=digest, vfat_sha256=digest),
+            wanted = dict(passed=True, stage='verified', ntfs_sha256=digest, vfat_sha256=digest,
+                          existing_directory=True)
+            if vm.storage_browser:
+                wanted['synthetic_hibr_header'] = True
+            require(result == wanted,
                     'active user could not verify synthetic Windows files read-only')
         else:
             vm.wait('storage-'+phase+'-ready','欢迎回来|mingtester|切换用户|输入登录密码',95,2)

@@ -245,6 +245,11 @@ def automatic(routes):
         write_new(cache.pinned/"cache.bin", PAYLOAD)
         verified(cache.path/"cache.bin")
     media_checks = {}
+    if hasattr(routes, "authorized"):
+        check(routes.authorized(routes.policy(HOME), target))
+        marker = EXTRA / routes.MARKER
+        check(marker.stat().st_size == 64 and stat.S_IMODE(marker.stat().st_mode) == 0o600)
+        media_checks["directory_bound"] = True
     if "scratch" in routes.FOLDERS:
         from lib.timeline import Clip, encode_segment, EXPORT_SETTINGS
         from PIL import Image

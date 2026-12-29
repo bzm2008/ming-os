@@ -53,6 +53,17 @@ def run():
             check(sample.read_bytes() == PAYLOAD)
             check("ro" in routes.storage.mounts()[point][3])
             result[fs + "_sha256"] = hashlib.sha256(sample.read_bytes()).hexdigest()
+            if fs == "vfat":
+                nested = point / "Documents/Evidence.txt"
+                check(nested.resolve(strict=True) == nested and nested.is_file()
+                      and nested.stat().st_dev == point.stat().st_dev and nested.read_bytes() == PAYLOAD)
+                result["existing_directory"] = True
+            elif hasattr(disks, "ntfs_note"):
+                result["stage"] = "ntfs-signature"
+                refreshed = disks.snapshot()
+                current, = [v for v in refreshed.volumes if v["path"] == volume["path"]]
+                check("检测到休眠文件头" in current["reason"] and current["state"] == "readonly")
+                result["synthetic_hibr_header"] = True
         result.update(passed=True, stage="verified")
     except Exception as exc:
         result.update(error=type(exc).__name__)

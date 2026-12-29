@@ -313,9 +313,6 @@ def window(focus):
             matched = next((v for v in before.volumes if self.focus_mount and
                             v["mountpoint"] == self.focus_mount and disks.preview_only(v)), None)
             self.focus_mount = None
-            if matched:
-                self.preview(matched)
-                return
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, margin_start=18,
                            margin_end=18, margin_top=12, margin_bottom=18)
             self.scroll.set_child(page)
@@ -348,7 +345,9 @@ def window(focus):
                         label = ("只读预览" if disks.preview_only(item) else
                                  "只读打开" if item["can_mount"] or item["state"] == "readonly" else "打开")
                         self.action(row, label, lambda volume=item: self.browse(volume))
-            if focused is not None:
+            if matched:
+                self.preview(matched)
+            elif focused is not None:
                 GLib.idle_add(lambda: (focused.grab_focus(), False)[1])
 
     app = Adw.Application(application_id="os.ming.StoragePlan",
