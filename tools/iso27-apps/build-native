@@ -24,11 +24,15 @@ for app in "${apps[@]}"; do
     install -m755 "apps/$app/main.py" "$lib/"
     ln -s "../lib/ming-os/$app/main.py" "$bin/$app"
     install -m644 apps/"$app"/*.desktop "$tree/usr/share/applications/"
+    # Each launcher owns its icon, including the six windows of ming-tools.
+    # Keep the private SVG copies for headers and in-app navigation.
+    for desktop in "$tree/usr/share/applications/"*.desktop; do
+        name=$(basename "$desktop" .desktop)
+        grep -Fxq "Icon=$name" "$desktop"
+        install -Dm644 "apps/$app/$name.svg" "$tree/usr/share/icons/hicolor/scalable/apps/$name.svg"
+    done
     case "$app" in
-        ming-calculator)
-            install -Dm644 apps/ming-calculator/ming-calculator.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-calculator.svg" ;;
         ming-recorder)
-            install -Dm644 apps/ming-recorder/ming-recorder.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-recorder.svg"
             install -d "$lib/lib"
             install -m644 apps/ming-recorder/lib/*.py "$lib/lib/"
             deps+=', python3-gi-cairo, python3-mlt, libmlt-data, ffmpeg, scrot, gir1.2-gstreamer-1.0, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, pulseaudio-utils' ;;
@@ -42,7 +46,6 @@ for app in "${apps[@]}"; do
             python3 -IB tools/iso27-apps/header.py "$wallpaper" "$lib/terrace-preview.png"
             deps+=', gir1.2-adw-1, ming-calculator, libglib2.0-bin' ;;
         ming-tools)
-            install -Dm644 apps/ming-tools/ming-photos.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-photos.svg"
             deps+=', gir1.2-adw-1, python3-pil, mpv, file-roller, system-config-printer, simple-scan' ;;
         ming-media-assist)
             deps+=', gir1.2-adw-1, ffmpeg' ;;

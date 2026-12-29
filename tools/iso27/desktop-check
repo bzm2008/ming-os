@@ -4,6 +4,7 @@ set -eu
 [[ -f /.dockerenv && "$1" == /package-check && -f "$1/etc/ming-os-build.json" ]]
 root=$1
 python3 -IB tools/qa/icons27.py --root "$root"
+python3 -IB tools/qa/entrypoints27.py --root "$root"
 cmp assets/ming_developer27.py "$root/usr/local/lib/ming-os/ming_developer27.py"
 cmp assets/developer27/broker.py "$root/usr/libexec/ming-developer-broker"
 cmp assets/developer27/org.mingos.Developer1.conf "$root/usr/share/dbus-1/system.d/org.mingos.Developer1.conf"

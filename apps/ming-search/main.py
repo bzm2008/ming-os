@@ -201,7 +201,7 @@ class SearchWindow(Adw.ApplicationWindow):
         self.handlers.append((widget, widget.connect(name, callback, *args)))
 
     def __init__(self, application, desktop):
-        super().__init__(application=application, title="智能搜索")
+        super().__init__(application=application, title="智能搜索", icon_name="ming-search")
         self.set_default_size(696, 526)
         self.add_css_class("ming-search")
         self.desktop = desktop

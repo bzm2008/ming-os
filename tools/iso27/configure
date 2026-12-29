@@ -191,7 +191,7 @@ install -m755 assets/ming-appimage-installer.py /usr/local/bin/ming-appimage-ins
 install -m755 assets/ming-wine-installer.py /usr/local/bin/ming-wine-installer
 install -m644 apps/ming-compat/{ming-compat,ming-open-package}.desktop /usr/share/applications/
 install -m644 apps/ming-compat/{center.css,ming-open-package.svg} /usr/local/lib/ming-os/ming-compat/
-install -m644 apps/ming-compat/ming-open-package.svg /usr/share/icons/hicolor/scalable/apps/
+install -m644 apps/ming-compat/{ming-open-package,ming-compat}.svg /usr/share/icons/hicolor/scalable/apps/
 chmod 755 /usr/local/lib/ming-os/ming-compat/center.py
 ln -s ../lib/ming-os/ming-compat/center.py /usr/local/bin/ming-open-package
 install -Dm644 apps/ming-compat/ming-installable.xml /usr/share/mime/packages/ming-installable.xml

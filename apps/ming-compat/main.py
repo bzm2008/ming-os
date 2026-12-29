@@ -50,7 +50,7 @@ def launch(path=None, query=''):
     from gi.repository import Adw,Gio,GLib,Gtk
     app=Adw.Application(application_id='os.ming.Compatibility',flags=Gio.ApplicationFlags.NON_UNIQUE)
     def activate(app):
-        window=Adw.ApplicationWindow(application=app, title='Windows 应用兼容助手', default_width=640,default_height=580)
+        window=Adw.ApplicationWindow(application=app, title='Windows 应用兼容助手', icon_name="ming-compat", default_width=640,default_height=580)
         view=Adw.ToolbarView()
         window.set_content(view)
         view.add_top_bar(Adw.HeaderBar())

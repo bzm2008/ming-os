@@ -100,7 +100,7 @@ def print_job(document, page, title):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="铭阅 · PDF 阅读器")
+        super().__init__(application=app, title="铭阅 · PDF 阅读器", icon_name="ming-reader")
         self.set_default_size(930, 678)
         self.add_css_class("ming-reader")
         self.theme = Adw.StyleManager.get_default()

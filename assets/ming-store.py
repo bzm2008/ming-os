@@ -102,7 +102,7 @@ OFFICIAL_LINK_HOSTS = {
 MING_APP_ICONS = {
     "ming-browser": ("ming-browser", "app-world"),
     "ming-calculator": ("ming-calculator", "calc"),
-    "ming-music": ("ming-music", "app-video"),
+    "ming-music": ("ming-music", "app-music"),
     "ming-recorder": ("ming-recorder", "app-video"),
     "papyrus": ("papyrus-workbench", "app-note"),
     "papyrus-workbench": ("papyrus-workbench", "app-note"),
@@ -110,7 +110,12 @@ MING_APP_ICONS = {
 }
 APP_ICON_ALIASES = {
     **{key: name for key, (name, _) in MING_APP_ICONS.items()},
-    **{name: name for name in ("ming-files", "ming-store", "ming-settings", "ming-photos", "ming-terminal")},
+    **{name: name for name in (
+        "ming-files", "ming-store", "ming-settings", "ming-photos", "ming-terminal", "ming-tea",
+        "ming-backup", "ming-migrate", "ming-care", "ming-monitor", "ming-share", "ming-reader",
+        "ming-open-package", "ming-compat", "ming-archive", "ming-calendar", "ming-print", "ming-video",
+        "ming-notes", "ming-ime", "ming-search", "ming-updates", "ming-checksum", "ming-media-assist",
+        "ming-feedback")},
     "vlc": "vlc",
     "libreoffice": "libreoffice-startcenter",
     "gimp": "gimp",

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <defs><linearGradient id="word" x2=".3" y2="1"><stop stop-color="#ffb25b"/><stop offset="1" stop-color="#e06639"/></linearGradient></defs>
+  <path d="M25 10H75Q94 10 94 29V59Q94 78 75 78H47L24 93V78Q6 78 6 59V29Q6 10 25 10Z" fill="url(#word)"/>
+  <path d="M26 36H74M26 53H55" stroke="white" stroke-width="7" stroke-linecap="round"/>
+</svg>
