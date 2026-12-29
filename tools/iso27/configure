@@ -188,6 +188,7 @@ for app in ming-compat ming-mirrors; do
     ln -s "../lib/ming-os/$app/main.py" "/usr/local/bin/$app"
 done
 install -m755 apps/ming-mirrors/ming-set-mirror apps/ming-compat/ming-wine-on-demand /usr/local/sbin/
+install -m644 assets/ming_appimage_storage.py /usr/local/lib/ming-os/
 install -m755 assets/ming-appimage-installer.py /usr/local/bin/ming-appimage-installer
 install -m755 assets/ming-wine-installer.py /usr/local/bin/ming-wine-installer
 install -m644 apps/ming-compat/{ming-compat,ming-open-package}.desktop /usr/share/applications/

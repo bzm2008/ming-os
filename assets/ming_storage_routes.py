@@ -31,7 +31,7 @@ storage = _storage()
 MIB = storage.MIB
 POLICY = "storage-policy-v1.json"
 UNAVAILABLE = "授权盘离线、身份改变或空间不足。请重新连接、调整首选盘或关闭自动保存。"
-FOLDERS = {"browser": "Ming Downloads", "photos": "Ming 图片", "scratch": ".ming-recorder-cache",
+FOLDERS = {"applications": ".ming-appimages", "browser": "Ming Downloads", "photos": "Ming 图片", "scratch": ".ming-recorder-cache",
            "downloads": "Ming 下载", "videos": "Ming 录屏", "pictures": "Ming 截图",
            "music": "Ming 音乐", "packages": "Ming 安装包", "cache": ".ming-app-cache"}
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

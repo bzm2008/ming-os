@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Inspect and manage type-2 AppImages without executing their runtime on install."""
 
 import argparse
@@ -165,15 +165,37 @@ class AppImageInstaller:
     def run_mode(cls):
         return "direct" if cls.fuse_ready() else "extract-and-run"
 
-    def inspect(self, source):
+    def _storage(self):
+        base = pathlib.Path("/usr/local/lib/ming-os")
+        # Old standalone tools have no placement backend. A partial installation
+        # on a system with an active policy must never silently write new bytes
+        # onto the system disk.
+        if not (base / "ming_appimage_storage.py").is_file():
+            if (self.home / ".config/ming-os/storage-policy-v1.json").exists():
+                raise AppImageError("缺少应用存储组件，请修复后再试。", "storage_unavailable")
+            return None
+        if str(base) not in sys.path:
+            sys.path.insert(0, str(base))
+        from ming_appimage_storage import Managed
+        return Managed(self, AppImageError)
+
+    def _record_if_present(self, app_id):
+        try:
+            return self._read_metadata(app_id)
+        except FileNotFoundError:
+            return None
+
+    def inspect(self, source, replace=None):
         try:
             self._require_user()
             with self._source(source) as (path, handle, size, architecture):
                 digest = self._digest(handle)
+            backend = self._storage()
+            placement = backend.preview(digest, size, replace) if backend else {}
             return self._result(True, state="inspected", source=str(path), name=self._name(path),
                                 identity=digest, sha256=digest, size=size, architecture=architecture,
-                                fuse_ready=self.fuse_ready(), run_mode=self.run_mode())
-        except (AppImageError, OSError) as exception:
+                                fuse_ready=self.fuse_ready(), run_mode=self.run_mode(), **placement)
+        except (AppImageError, OSError, ValueError) as exception:
             return self._failure("inspect", exception, source=str(source))
 
     @staticmethod
@@ -242,19 +264,33 @@ class AppImageInstaller:
         if details.st_size > 16384:
             raise AppImageError("应用记录太大。", "invalid_record")
         try:
-            metadata = json.loads(path.read_text(encoding="utf-8"))
-            if (metadata["schema"] != 1 or metadata["app_id"] != app_id
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                if not os.path.samestat(details, os.fstat(fd)):
+                    raise AppImageError("应用记录已变化。", "invalid_record")
+                metadata = json.loads(stream.read(16385))
+            if (metadata["schema"] not in (1, 2) or metadata["app_id"] != app_id
                     or not DIGEST_RE.fullmatch(metadata["sha256"])
                     or not isinstance(metadata["size"], int) or not 0 < metadata["size"] <= MAX_APPIMAGE_BYTES
                     or metadata["architecture"] not in ARCHITECTURE.values()
                     or not isinstance(metadata["name"], str) or not 0 < len(metadata["name"]) <= 100
                     or not all(char.isprintable() for char in metadata["name"])):
                 raise ValueError("invalid metadata")
+            if metadata["schema"] == 2:
+                if self._storage() is None:
+                    raise AppImageError("需要新版系统读取副盘应用记录。", "storage_unavailable")
+                from ming_appimage_storage import validate
+                if not validate(metadata):
+                    raise ValueError("invalid storage descriptor")
+            elif "volume" in metadata:
+                raise ValueError("invalid legacy record")
         except (KeyError, TypeError, ValueError) as exception:
             raise AppImageError("应用安装记录无效。", "invalid_record") from exception
         return metadata
 
     def _payload(self, metadata, verify=True):
+        if metadata["schema"] == 2:
+            return self._storage().location(metadata, verify)
         target = self._app_dir(metadata["app_id"]) / (metadata["sha256"] + ".AppImage")
         try:
             details = self._check_path(target)
@@ -325,6 +361,8 @@ class AppImageInstaller:
                             error=str(exception), **values)
 
     def _success(self, action, state, metadata, target, **extra):
+        if metadata["schema"] == 2:
+            extra.update(storage_kind="internal", previous_sha256=(metadata["previous"] or {}).get("sha256", ""))
         return self._result(True, action=action, state=state, identity=metadata["sha256"],
                             sha256=metadata["sha256"], size=metadata["size"], architecture=metadata["architecture"],
                             app_id=metadata["app_id"], name=metadata["name"], installed_file=str(target),
@@ -368,7 +406,7 @@ class AppImageInstaller:
             return self._legacy(app_id)
         return metadata, self._payload(metadata, verify=verify), None
 
-    def install(self, source, expected_sha256=None, app_id=None):
+    def install(self, source, expected_sha256=None, app_id=None, placement=None):
         """Commit only bytes whose digest the caller explicitly approved."""
         action = "upgrade" if app_id is not None else "install"
         created = False
@@ -384,6 +422,13 @@ class AppImageInstaller:
             if not isinstance(expected_sha256, str) or not DIGEST_RE.fullmatch(expected_sha256):
                 raise AppImageError("请先预览 AppImage 并确认 SHA256。", "confirmation_required")
             with self._lock():
+                backend = self._storage()
+                if backend:
+                    result = backend.install(source, expected_sha256, app_id, placement)
+                    if result is not None:
+                        return result
+                elif placement:
+                    raise AppImageError("安装盘已变化，请重新选择。", "storage_unavailable")
                 if app_id is not None:
                     self._app_id(app_id)
                     old, old_target, legacy_launcher = self._existing(app_id)
@@ -458,7 +503,7 @@ class AppImageInstaller:
                         warnings.append("旧 AppImage 副本未移除，可稍后检查。")
                 state = "upgraded" if action == "upgrade" else "already_installed" if old else "installed"
                 return self._success(action, state, metadata, new_target, source=str(path), warnings=warnings)
-        except (AppImageError, OSError) as exception:
+        except (AppImageError, OSError, ValueError) as exception:
             return self._failure(action, exception, source=str(source), app_id=app_id or "")
 
     def list_installed(self):
@@ -486,10 +531,10 @@ class AppImageInstaller:
                             raise AppImageError("应用入口已被修改。", "unsafe_path")
                         apps.append(self._success("list", "installed", metadata, target, legacy=legacy is not None,
                                                   integrity_checked=legacy is not None))
-                    except (AppImageError, OSError) as exception:
+                    except (AppImageError, OSError, ValueError) as exception:
                         apps.append(self._failure("list", exception, app_id=app_id))
                 return self._result(True, action="list", state="listed", apps=apps)
-        except (AppImageError, OSError) as exception:
+        except (AppImageError, OSError, ValueError) as exception:
             return self._failure("list", exception, apps=[])
 
     def remove(self, app_id):
@@ -503,6 +548,8 @@ class AppImageInstaller:
                     metadata, target, launcher = self._legacy(app_id)
                     candidates, record, app_dir = [target], None, None
                 else:
+                    if metadata["schema"] == 2:
+                        return self._storage().remove(metadata)
                     app_dir = self._app_dir(app_id)
                     target = app_dir / (metadata["sha256"] + ".AppImage")
                     launcher = self._desktop_contents(metadata)
@@ -527,8 +574,19 @@ class AppImageInstaller:
                     except OSError:
                         pass
                 return self._success("remove", "removed", metadata, target)
-        except (AppImageError, OSError) as exception:
+        except (AppImageError, OSError, ValueError) as exception:
             return self._failure("remove", exception, app_id=str(app_id))
+
+    def rollback(self, app_id, expected):
+        try:
+            self._require_user()
+            with self._lock():
+                record = self._read_metadata(self._app_id(app_id))
+                if record["schema"] != 2:
+                    raise AppImageError("此应用没有可回退的副盘版本。", "unsupported")
+                return self._storage().rollback(record, expected)
+        except (AppImageError, OSError, ValueError) as exception:
+            return self._failure("rollback", exception, app_id=app_id)
 
     def run(self, app_id, arguments=()):
         try:
@@ -537,13 +595,16 @@ class AppImageInstaller:
                 raise AppImageError("AppImage 仅能在 Linux 中运行。", "unsupported_platform")
             self._app_id(app_id)
             with self._lock():
+                record = self._record_if_present(app_id)
+                if record and record["schema"] == 2:
+                    return self._storage().run(record, arguments)
                 _, target, _ = self._existing(app_id)
                 args = [str(target)]
                 if not self.fuse_ready():
                     args.append("--appimage-extract-and-run")
                 args.extend(arguments)
                 os.execv(target, args)
-        except (AppImageError, OSError) as exception:
+        except (AppImageError, OSError, ValueError) as exception:
             return self._failure("run", exception, app_id=str(app_id))
 
 
@@ -551,14 +612,20 @@ def main(argv=None, installer=None, stdout=None):
     parser = argparse.ArgumentParser(prog="ming-appimage-installer")
     commands = parser.add_subparsers(dest="action", required=True)
     inspect = commands.add_parser("inspect")
+    inspect.add_argument("--for-app")
     inspect.add_argument("file")
     install = commands.add_parser("install")
     install.add_argument("--sha256", required=True)
+    install.add_argument("--placement")
     install.add_argument("file")
     upgrade = commands.add_parser("upgrade")
     upgrade.add_argument("--sha256", required=True)
+    upgrade.add_argument("--placement")
     upgrade.add_argument("app_id")
     upgrade.add_argument("file")
+    rollback = commands.add_parser("rollback")
+    rollback.add_argument("--sha256", required=True)
+    rollback.add_argument("app_id")
     commands.add_parser("list")
     remove = commands.add_parser("remove")
     remove.add_argument("app_id")
@@ -568,14 +635,16 @@ def main(argv=None, installer=None, stdout=None):
     values = sys.argv[1:] if argv is None else list(argv)
     # Old single-file invocations now inspect. The UI must present a preview and
     # call the explicit install action after the user has approved these bytes.
-    if len(values) == 1 and not values[0].startswith("-") and values[0] not in {"inspect", "install", "upgrade", "list", "remove", "run"}:
+    if len(values) == 1 and not values[0].startswith("-") and values[0] not in {"inspect", "install", "upgrade", "rollback", "list", "remove", "run"}:
         values = ["inspect", "--", values[0]]
     args = parser.parse_args(values)
     installer = installer or AppImageInstaller()
     if args.action == "inspect":
-        result = installer.inspect(args.file)
+        result = installer.inspect(args.file, args.for_app)
     elif args.action in ("install", "upgrade"):
-        result = installer.install(args.file, args.sha256, getattr(args, "app_id", None))
+        result = installer.install(args.file, args.sha256, getattr(args, "app_id", None), args.placement)
+    elif args.action == "rollback":
+        result = installer.rollback(args.app_id, args.sha256)
     elif args.action == "list":
         result = installer.list_installed()
     elif args.action == "remove":
