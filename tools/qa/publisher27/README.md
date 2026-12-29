@@ -246,3 +246,36 @@ end of life for Electron 32 on 2025-03-03. The Flathub public metadata flag
 for the Freedesktop runtime cannot certify all bundled dependencies.
 Hold this entry until a supported upstream engine and a usable desktop flow
 have independently been demonstrated.
+
+## Readback checkpoint through attempt 6, 2026-12-29
+
+[checkpoint-06.json](checkpoint-06.json) covers ten selected applications.
+Eight passed both guest sizes, two ordinary launches, normal exits, retained
+portal denials and private synthetic data plus uninstall. Three of those
+eight additionally demonstrated an actual human-readable version change
+between working old and new windows. No full-product or publication approval
+is implied. The selected jobs include failures. These remain part of the
+record even if a later task succeeds.
+
+| App | Current lifecycle | Version transition | Specific evidence or missing check |
+|---|---|---|---|
+| Graphs | 2.0.10 | 2.0.9 → 2.0.10 | Two local series saved and parsed. An X11 title lookup interrupted the remaining PNG/reopen check. |
+| Quick PDF Join | 1.2026.12.16 | 1.2026.12.11 → 1.2026.12.16 | Two-page content and order readback reached the success dialog. Dismissal timed out. |
+| Scratchmark | v1.11.0 | v1.10.0 → v1.11.0 | Editor and library visible. Writing and saving still separate. |
+| Curtail | 1.17.0 | Prior permissions differ | Verified compression on a lossless two-color synthetic image. 691,848 to 240 bytes, original digest preserved. No general compression ratio inferred. |
+| Collision | 3.14.1 | Prior runtime differs | File selector visible. No file hash match yet. |
+| Switcheroo | 2.6.0 | Same version, prior runtime differs | Import surface only. |
+| Wildcard | 0.3.5 | Prior permissions differ | Pattern and sample visible. |
+| Contrast | 0.0.11 | Prior runtime differs | Contrast ratio visible. |
+| Image Compare | Failed | 1.4.3 → 1.5.0 package only | Empty contents in both sizes with software Qt Quick rendering. |
+| Sticky Notes | Failed | 2.2.1 → 2.3.0 package only | Empty windows and separate engine support hold. |
+
+To audit the selected rows without redoing the runs, supply a directory
+containing extracted artifacts in `RUN/ming27-publisher-GROUP` format to
+`python3 tools/qa/publisher27/checkpoint.py DIRECTORY`. Check the resulting
+file digests against the committed record. Repeating an installation on the
+same app and architecture cannot increase these distinct application totals.
+Workload probes for library edits, checksum readback, image import and color
+comparison, regex highlighting and foreground/background reversal are
+separate from the results above. Blank launches stay recorded even if a
+file association can display valid images.
