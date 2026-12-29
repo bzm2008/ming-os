@@ -1,0 +1,434 @@
+{
+  "c04": "840c035ac465630abb3e45ed395cd2292239c8bb",
+  "files": {
+    "c04/debian-apt.json": "550b0b9ca28d0e9b3d293b3b3c07411671e0dd9b59df6f504d7b21f539c1fc35",
+    "current/debian-apt.json": "134c68b3a78f8db7c74d7125e865a880c2e9eb8bc99f56b45395eb1441c7b5bd",
+    "c04/featured.json": "aebb02e080c8828cd9a98361488d517ede16bde26465545bd8de9f898c1f5620",
+    "current/featured.json": "aebb02e080c8828cd9a98361488d517ede16bde26465545bd8de9f898c1f5620",
+    "c04/ming-official.json": "4566410c8bc92b2568d4242d76d187d38da4b4e03ca5cc741b9a47ca547ddd5f",
+    "current/ming-official.json": "4566410c8bc92b2568d4242d76d187d38da4b4e03ca5cc741b9a47ca547ddd5f",
+    "c04/spark-public.json": "3729fec8d0a8be8165a078de08733b37f407f253ccf5d0a22ecdf5da939235d2",
+    "current/spark-public.json": "3729fec8d0a8be8165a078de08733b37f407f253ccf5d0a22ecdf5da939235d2",
+    "c04/vendor-official.json": "378e4482b9cb6641005bb8b38c1043c3fc10687aa9b186bb26a19e537979f4f2",
+    "current/vendor-official.json": "698207f6aaf9a9b5932c51ba0e6bfe989bb20561dddb41d7078676b405f547de",
+    "c04/wine-official.json": "b49d94ae718a8914b49b7d38bf078883739e0cab6b87e9979539fe4a53835fc3",
+    "current/wine-official.json": "b49d94ae718a8914b49b7d38bf078883739e0cab6b87e9979539fe4a53835fc3",
+    "domestic": "a2f3e84308622f00c7a9f1631b56716d49c664c1b3caf9b3ed738b48c74b8e6a",
+    "dynamic": "d09705882bb78d0811b55da52acbbc162af031ab6fe60490feac170b19e8a91b",
+    "installed": "ca7af9333afecc12bcded319af78cf9187078609c508833e87c7187d2157b60b",
+    "chat.spark": "96b2152b7b7057d96cbbca5b5bbfb4dd94ffc823a9084d0118361687ffd01593",
+    "development.spark": "851ad7940df39830e780d4ecb625bad0e56152a752662c998248a42b9bc36561",
+    "games.spark": "647546dc1cddf55b6e8da79cb09a145a60b71700002ac2fd944ebd0d5c960268",
+    "image_graphics.spark": "4b281fd8beb0ad178857890dd3a90b96a24d81c1771f2f90bc62d2b15717737c",
+    "music.spark": "d1a9cb7dc319510503585226ffd068b689242b88f4ab6849b986f5865f4f35eb",
+    "network.spark": "5c0d927131dbea2f304796f035e44c8919fb053735f93dfc85b7d3b20255e413",
+    "office.spark": "36d82fc5f0591edd28ec4faa24a9c961f08e6ab1e17dc484c2bea0d8994e3d98",
+    "others.spark": "b250776792423f70773da7f49c85b5552520547a78fe6db6a4bb741b55682f9f",
+    "reading.spark": "a11c6c1ec4c69e84b405ef233ddf1cff9a78e8421f5777d3add3c8dceb47493d",
+    "themes.spark": "01dd3c9a3d6ab4584c40fcc35c0f6c9500a4ee5b4f158924244f36358a26e0ef",
+    "tools.spark": "72d8b2eea7e01f481f27afbbf98c5b812e62d67fea8f5e786c22484237c0096f",
+    "video.spark": "19e46e303d3e2f2b9c27372acf18cf056b25c8f73b93f0d4ae0747ba3d8e4817"
+  },
+  "spark_listings": 999,
+  "dynamic_packages": 1843,
+  "installed_packages": 1398,
+  "evidence": [
+    {
+      "app_id": "be.alexandervanhee.gradia",
+      "api": "https://flathub.org/api/v2/appstream/be.alexandervanhee.gradia",
+      "sha256": "62a1ae8a7604e4b190fbe9ef5a71568dedf9032017aff01dfd7ee690864d73d7",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "alexandervanhee.be",
+        "timestamp": "1748171383",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "1.14.0"
+    },
+    {
+      "app_id": "com.github.dynobo.normcap",
+      "api": "https://flathub.org/api/v2/appstream/com.github.dynobo.normcap",
+      "sha256": "3f7f7b8a9ac65c3ba6e6a892da66a8264f19f0466e942f42e52e22f52479e435",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "dynobo",
+        "login_provider": "github",
+        "timestamp": "1713683993",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "0.6.0"
+    },
+    {
+      "app_id": "com.github.finefindus.eyedropper",
+      "api": "https://flathub.org/api/v2/appstream/com.github.finefindus.eyedropper",
+      "sha256": "9d04343c2ab33d2d0d7bd4ac963200038ac3daf43283ceb1e5cbba31c4c3e5df",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "finefindus",
+        "login_provider": "github",
+        "timestamp": "1675951162",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "2.2.2"
+    },
+    {
+      "app_id": "com.github.flxzt.rnote",
+      "api": "https://flathub.org/api/v2/appstream/com.github.flxzt.rnote",
+      "sha256": "8ff657cd71594aafcaf2e14dfb2919b254fba0baf96fde4917bdbebd9493add8",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "flxzt",
+        "login_provider": "github",
+        "timestamp": "1676996885",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "0.14.2"
+    },
+    {
+      "app_id": "com.github.huluti.Curtail",
+      "api": "https://flathub.org/api/v2/appstream/com.github.huluti.Curtail",
+      "sha256": "3fb56f6fba31517e4e8d95f3fa5a8649328801f1556a31eacc9d4f3bb6e0aa75",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "huluti",
+        "login_provider": "github",
+        "timestamp": "1679571565",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "1.17.0"
+    },
+    {
+      "app_id": "com.github.qarmin.szyszka",
+      "api": "https://flathub.org/api/v2/appstream/com.github.qarmin.szyszka",
+      "sha256": "a508aa6b570c65a15e3fbca7a19a05bd6ccd1d1840279e1b00ed973b9ba067eb",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "qarmin",
+        "login_provider": "github",
+        "timestamp": "1697295724",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "3.0.0"
+    },
+    {
+      "app_id": "com.toolstack.Folio",
+      "api": "https://flathub.org/api/v2/appstream/com.toolstack.Folio",
+      "sha256": "d26eafe36a107f3c53550238ea4b73f0726f74efceee18a802fdc0c49fb7f1c6",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "toolstack.com",
+        "timestamp": "1709428437",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "26.01"
+    },
+    {
+      "app_id": "dev.geopjr.Collision",
+      "api": "https://flathub.org/api/v2/appstream/dev.geopjr.Collision",
+      "sha256": "4cba0dbf9abb19fe5cae2710309fe37167dde564a1a6ac746f45a8d5a9eb58d7",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "geopjr.dev",
+        "timestamp": "1675966410",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "3.14.1"
+    },
+    {
+      "app_id": "io.github.JakubMelka.Pdf4qt",
+      "api": "https://flathub.org/api/v2/appstream/io.github.JakubMelka.Pdf4qt",
+      "sha256": "c63ad41c74aa45104370b8b8c2cdf69573ebed7307d23502a8dfe3c5cead8093",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "jakubmelka.github.io",
+        "timestamp": "1733593271",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "1.7.2.0"
+    },
+    {
+      "app_id": "io.github.alainm23.planify",
+      "api": "https://flathub.org/api/v2/appstream/io.github.alainm23.planify",
+      "sha256": "712be4cf978bd41e7b81b0ec4a0a24104a38e7d3746e0dbba39df92e9c7848af",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "alainm23",
+        "login_provider": "github",
+        "timestamp": "1704835246",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "4.22.1"
+    },
+    {
+      "app_id": "io.github.archisman_panigrahi.QuickBib",
+      "api": "https://flathub.org/api/v2/appstream/io.github.archisman_panigrahi.QuickBib",
+      "sha256": "52e3c841dfb59fd2ad230cd633a0fdbaa6c4f687ffcfeeb2461584a505f678b3",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "archisman-panigrahi",
+        "login_provider": "github",
+        "timestamp": "1762698184",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "0.9.9"
+    },
+    {
+      "app_id": "io.github.faridjaff.StickyNotesCanvas",
+      "api": "https://flathub.org/api/v2/appstream/io.github.faridjaff.StickyNotesCanvas",
+      "sha256": "7527cd501bd59c8320e579007a4aece83adbecaf95d5bff0d9070b006837dbd7",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "faridjaff",
+        "login_provider": "github",
+        "timestamp": "1781925712",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "2.3.0"
+    },
+    {
+      "app_id": "io.github.ferraridamiano.ConverterNOW",
+      "api": "https://flathub.org/api/v2/appstream/io.github.ferraridamiano.ConverterNOW",
+      "sha256": "153afd7773c267f4328f02d829388064d05d2be2854da331310c1f31583df306",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "ferraridamiano",
+        "login_provider": "github",
+        "timestamp": "1676016781",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "4.7.1"
+    },
+    {
+      "app_id": "io.github.finefindus.Hieroglyphic",
+      "api": "https://flathub.org/api/v2/appstream/io.github.finefindus.Hieroglyphic",
+      "sha256": "dfb74731ddf6f45c473a828acaa3f6e12c1fac0a7c809f4d1f268ea63b7d9728",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "finefindus",
+        "login_provider": "github",
+        "timestamp": "1711658306",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "2.3.0"
+    },
+    {
+      "app_id": "io.github.gimletlove.imagecompare",
+      "api": "https://flathub.org/api/v2/appstream/io.github.gimletlove.imagecompare",
+      "sha256": "868c81cdb91130e3e9e31daf69463955749115d6eeda49d78cdf7fe33e761c8c",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "gimletlove",
+        "login_provider": "github",
+        "timestamp": "1773351802",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "1.5.0"
+    },
+    {
+      "app_id": "io.github.mihnea_radulescu.quickpdfjoin",
+      "api": "https://flathub.org/api/v2/appstream/io.github.mihnea_radulescu.quickpdfjoin",
+      "sha256": "c8380cc36e54964a17edeb88f53e993e55e38cc50d62d527370ce7c266827d8a",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "mihnea-radulescu",
+        "login_provider": "github",
+        "timestamp": "1726492792",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "1.2026.12.16"
+    },
+    {
+      "app_id": "io.gitlab.adhami3310.Converter",
+      "api": "https://flathub.org/api/v2/appstream/io.gitlab.adhami3310.Converter",
+      "sha256": "a590e1962d3ff410a785abeef74409c87ed4faace6980fd8e9cac8d41a4dda02",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "adhami3310",
+        "login_provider": "gitlab",
+        "timestamp": "1675945790",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "2.6.0"
+    },
+    {
+      "app_id": "io.gitlab.gjwu.pdf-tinkerer",
+      "api": "https://flathub.org/api/v2/appstream/io.gitlab.gjwu.pdf-tinkerer",
+      "sha256": "7c221657d4b96304f2e21cc36cf6c710307900df543b3e8d8d4a96582c524645",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "gjwu",
+        "login_provider": "gitlab",
+        "timestamp": "1748840368",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "12"
+    },
+    {
+      "app_id": "io.gitlab.news_flash.NewsFlash",
+      "api": "https://flathub.org/api/v2/appstream/io.gitlab.news_flash.NewsFlash",
+      "sha256": "45a092f9fe7ddb839d2814df16ab31d378960064b3f83c5bd205f7a67f8a969f",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "news-flash",
+        "login_provider": "gitlab",
+        "timestamp": "1691412267",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "6.1.0"
+    },
+    {
+      "app_id": "me.broken_by.PdfMetadataEditor",
+      "api": "https://flathub.org/api/v2/appstream/me.broken_by.PdfMetadataEditor",
+      "sha256": "9148a634a33533de09e9b636b41a158c449a7ef21a9e2f7773997a9f2c0a55a4",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "broken-by.me",
+        "timestamp": "1770692277",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "4.5.0"
+    },
+    {
+      "app_id": "net.ffkkinos.Wildcard",
+      "api": "https://flathub.org/api/v2/appstream/net.ffkkinos.Wildcard",
+      "sha256": "afcacba8289c0b3856f918c59174c47aa0fbfe5a9f336aede0933312ffa8f49d",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "ffkkinos.net",
+        "timestamp": "1774714926",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "0.3.5"
+    },
+    {
+      "app_id": "org.gaphor.Gaphor",
+      "api": "https://flathub.org/api/v2/appstream/org.gaphor.Gaphor",
+      "sha256": "69b2de206f7155f899abd350d9b11428417519a600c8f10a39b6f7988e304a68",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "gaphor.org",
+        "timestamp": "1682171830",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "3.4.0"
+    },
+    {
+      "app_id": "org.gnome.World.Citations",
+      "api": "https://flathub.org/api/v2/appstream/org.gnome.World.Citations",
+      "sha256": "84e5bd500d3469f7e4d7b7d8632bcd6e5185f7e997d67bf3826b68ff89ca02dd",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "msandova",
+        "login_provider": "gnome",
+        "timestamp": "1681720448",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "0.11.0"
+    },
+    {
+      "app_id": "org.gnome.design.Contrast",
+      "api": "https://flathub.org/api/v2/appstream/org.gnome.design.Contrast",
+      "sha256": "97f8f58ece0355d8aee728bdd6b815f1df3e3263a2f0a902e1b71d7ed4d303fa",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "World/design",
+        "login_provider": "gnome",
+        "timestamp": "1684304839",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "0.0.11"
+    },
+    {
+      "app_id": "org.kde.qrca",
+      "api": "https://flathub.org/api/v2/appstream/org.kde.qrca",
+      "sha256": "24c0d080871bfb4ac465605e981a2560dbbd24d5170980801c422dfac80d48f6",
+      "identity": {
+        "verified": true,
+        "method": "login_provider",
+        "login_name": "teams/flathub",
+        "login_provider": "kde",
+        "timestamp": "1745843462",
+        "login_is_organization": true
+      },
+      "latest_appstream_version": "26.12.0"
+    },
+    {
+      "app_id": "org.qownnotes.QOwnNotes",
+      "api": "https://flathub.org/api/v2/appstream/org.qownnotes.QOwnNotes",
+      "sha256": "5ddc223f6748e3ad8253bab9dd7197d332f432eab9085e0609aaa77a6c660c71",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "qownnotes.org",
+        "timestamp": "1720037724",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "26.12.11"
+    },
+    {
+      "app_id": "org.scratchmark.Scratchmark",
+      "api": "https://flathub.org/api/v2/appstream/org.scratchmark.Scratchmark",
+      "sha256": "458eb956c0cf80f9448ff9b34c39fce45087e93a2604425d98f1ed1cb1f34fe5",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "scratchmark.org",
+        "timestamp": "1759916499",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "v1.11.0"
+    },
+    {
+      "app_id": "org.triliumnotes.Trilium",
+      "api": "https://flathub.org/api/v2/appstream/org.triliumnotes.Trilium",
+      "sha256": "2e62851e617aefa649e36116e130e5dc2ad478a33084aea0108dfb593b8d3303",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "triliumnotes.org",
+        "timestamp": "1788336117",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "0.109.0"
+    },
+    {
+      "app_id": "se.sjoerd.Graphs",
+      "api": "https://flathub.org/api/v2/appstream/se.sjoerd.Graphs",
+      "sha256": "fc18331a1dfd91279be7c3dc1054577007895f63395b9bcc52e399affc126565",
+      "identity": {
+        "verified": true,
+        "method": "website",
+        "website": "sjoerd.se",
+        "timestamp": "1675973588",
+        "login_is_organization": false
+      },
+      "latest_appstream_version": "2.0.10"
+    }
+  ],
+  "count": 29,
+  "scope": "Publisher metadata only. No installed, launched or upgraded count."
+}

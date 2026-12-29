@@ -1,0 +1,62 @@
+#!/bin/bash
+# PID 1 in a RAM-only KVM. No storage devices, installed system or user data.
+set -euo pipefail
+test $$ == 1 || exit 2
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LANG=C.UTF-8
+mkdir -p /dev /proc /sys /run
+if [[ ${1:-} != real-root ]]; then
+    mount -t devtmpfs devtmpfs /dev
+    exec </dev/console >/dev/console 2>&1
+    trap '/bin/busybox reboot -f' EXIT
+    echo MING_STAGE boot
+    mount -t proc proc /proc
+    mkdir /memory
+    mount -t tmpfs -o size=4650m tmpfs /memory
+    cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /lab /init /memory/
+    mkdir -p /memory/{dev,run,proc,sys,tmp}
+    cd /memory
+    mount --move /dev /memory/dev
+    mount --move /proc /memory/proc
+    mount --move . /
+    exec /usr/sbin/chroot . /init real-root
+fi
+trap '/bin/busybox reboot -f' EXIT
+echo MING_STAGE setup
+trap 'echo "MING_ERROR init line $LINENO"' ERR
+mount -t sysfs sysfs /sys
+mount -t tmpfs tmpfs /run
+mkdir -p /dev/shm /dev/pts /run/dbus /tmp
+mount -t tmpfs tmpfs /dev/shm
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777,size=512m tmpfs /tmp
+modprobe virtio_pci
+modprobe virtio_net
+modprobe fuse
+chgrp testuser /dev/fuse
+chmod g+rw /dev/fuse
+ip link set lo up
+ip addr add 10.0.2.15/24 dev eth0
+ip link set eth0 up
+hostname publisher-lab
+printf '127.0.0.1 localhost publisher-lab\n10.0.2.100 dl.flathub.org\n10.0.2.101 flathub.org\n' > /etc/hosts
+sed -i 's/^hosts:.*/hosts: files/' /etc/nsswitch.conf
+dbus-uuidgen --ensure
+dbus-daemon --system
+cd /lab
+install -o testuser -g testuser -m700 -d /run/user/1000
+phase() {
+    echo "MING_STAGE $1"
+    runuser -u testuser -- env HOME=/home/testuser XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=x11 \
+        GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 timeout -k 5s "$2" \
+        xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' dbus-run-session -- \
+        bash -c 'openbox >/dev/null 2>&1 & exec python3 -u pilot.py "$1"' _ "$1" 2>"/run/$1.err" || {
+        echo "MING_ERROR $1"
+        grep -E '^(Traceback|  File "/lab/|[a-zA-Z._]+(Error|Exception|Problem):)' "/run/$1.err" | tail -20 || true
+        return 1
+    }
+}
+phase online 620s
+ip link set eth0 down
+test -z "$(ip -o route show)"
+phase offline 165s
+echo MING_STAGE completed

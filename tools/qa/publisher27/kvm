@@ -1,0 +1,42 @@
+#!/bin/bash
+set -euo pipefail
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os ]]
+[[ ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-release && -c /dev/kvm && -d ${RUNNER_TEMP:?} ]]
+guest=$(mktemp -d "$RUNNER_TEMP/publisher27.XXXXXXXX")
+out="$RUNNER_TEMP/publisher27.jsonl"
+printf '{"event":"prepare","commit":"%s","hosted":true,"physical":false,"upgrade":false}\n' "$GITHUB_SHA" > "$out"
+trap 'sudo rm -f -- "$guest/kernel" "$guest/root.cpio.gz" "$guest/console"; rmdir "$guest"' EXIT
+timeout --kill-after=10s 560s docker run --rm -v "$PWD/apps/ming-compat:/src/app:ro" \
+    -v "$PWD/tools/qa/publisher27:/src/qa:ro" -v "$guest:/out:rw" \
+    debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash -euo pipefail -c '
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends -o Acquire::Retries=3 \
+        linux-image-cloud-amd64 kmod busybox cpio gzip iproute2 passwd python3 ca-certificates \
+        dbus dbus-daemon xdg-desktop-portal xdg-desktop-portal-gtk flatpak gir1.2-flatpak-1.0 python3-gi \
+        gir1.2-gtk-4.0 gnupg xvfb xauth openbox xdotool x11-utils fonts-dejavu-core fonts-noto-cjk
+    useradd -m -u 1000 -s /bin/bash testuser
+    install -d /lab
+    install -m644 /src/app/{flatpak27,packages,publisher27,publisher_catalog27,publisher_ui27}.py /lab/
+    install -m644 /src/qa/pilot.py /lab/
+    install -m755 /src/qa/init /init
+    install -m644 /boot/vmlinuz-* /out/kernel
+    cd /
+    find . -xdev \( -path ./out -o -path ./src -o -path ./.dockerenv -o -path ./proc -o -path ./sys \
+        -o -path ./dev -o -path ./boot -o -path ./var/lib/apt/lists -o -path ./var/cache/apt \
+        -o -path ./etc/hosts -o -path ./etc/hostname -o -path ./etc/resolv.conf \) -prune -o -print0 | \
+        cpio --null -o -H newc | gzip -1 > /out/root.cpio.gz
+    '
+# No access to the host filesystem or ordinary network. Guest DNS is disabled.
+# Relay TLS bytes only to two fixed publisher hosts without stripping HTTPS.
+net='user,id=out,restrict=on,ipv6=off'
+net+=',guestfwd=tcp:10.0.2.100:443-cmd:/usr/bin/socat - TCP4:dl.flathub.org:443'
+net+=',guestfwd=tcp:10.0.2.101:443-cmd:/usr/bin/socat - TCP4:flathub.org:443'
+status=0
+sudo -u "$(id -un)" -g "$(stat -c '%G' /dev/kvm)" timeout --kill-after=5s 850s \
+    qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 6144 -smp 2 -nodefaults -display none -no-reboot \
+    -netdev "$net" -device virtio-net-pci,netdev=out -serial stdio -kernel "$guest/kernel" \
+    -initrd "$guest/root.cpio.gz" -append 'console=ttyS0 quiet panic=1 rdinit=/init' > "$guest/console" || status=$?
+tr -d '\r' < "$guest/console" | sed -n 's/^MING_PUBLISHER27 //p' | tee -a "$out"
+tr -d '\r' < "$guest/console" | grep -E '^MING_STAGE|^MING_ERROR' | tail -20 || true
+[[ "$status" == 0 ]]
+grep -q '^MING_STAGE completed' "$guest/console"
