@@ -237,3 +237,73 @@ class Pairs(unittest.TestCase):
             with patch.object(static, "image_offset") as parser, self.assertRaisesRegex(qa.Refused, "wrong-hash"):
                 static.inspect("saber", dict(self.pin, size=9), path, None, installer)
             parser.assert_not_called()
+
+    def test_archive_modes_distinguish_launch_chain_ancestors_and_other_data(self):
+        entries = {
+            "AppRun": SimpleNamespace(mode="lrwxrwxrwx", link="wrapper/link"),
+            "wrapper": SimpleNamespace(mode="drwxrwxrwt"),
+            "wrapper/link": SimpleNamespace(mode="lrwxrwxrwx", link="../usr/bin/demo"),
+            "usr": SimpleNamespace(mode="drwxr-xr-x"),
+            "usr/bin": SimpleNamespace(mode="drwxrwxrwx"),
+            "usr/bin/demo": SimpleNamespace(mode="-rwxrwxrwx"),
+            "lib": SimpleNamespace(mode="drwxrwxrwx"),
+            "lib/libdemo.so.1": SimpleNamespace(mode="-rw-rw-rw-"),
+            "app.desktop": SimpleNamespace(mode="-rw-r--r--"),
+            "theme/icon.png": SimpleNamespace(mode="-rw-rw-rw-"),
+        }
+        via = set()
+        self.assertEqual(static.resolve(entries, "AppRun", via)[0], "usr/bin/demo")
+        self.assertEqual(via, {"AppRun", "wrapper/link", "usr/bin/demo"})
+        result = static.writable(entries, via, {"app.desktop"}, "drwxrwxrwx")
+        self.assertEqual(result["count"], 7)
+        self.assertEqual(result["category_counts"]["launch-parent"], 3)
+        self.assertEqual(result["category_counts"]["launch"], 1)
+        self.assertEqual(result["category_counts"]["executable"], 1)
+        self.assertEqual(result["category_counts"]["library"], 1)
+        groups = result["paths_by_mode_and_role"]
+        self.assertEqual(groups["-rw-rw-rw- other"], ["theme/icon.png"])
+        self.assertNotIn("lrwxrwxrwx", json.dumps(groups))
+        self.assertFalse(result["truncated"] or result["effective_access_verified"])
+
+    def test_bounded_archive_report_prioritizes_launch_paths(self):
+        entries = {f"assets/{i}" + "q" * 150: SimpleNamespace(mode="-rw-rw-rw-") for i in range(900)}
+        entries["zzz"] = SimpleNamespace(mode="-rwxrwxrwx")
+        result = static.writable(entries, {"zzz"}, set(), "drwxr-xr-x")
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["count"], 901)
+        self.assertIn("zzz", result["paths_by_mode_and_role"]["-rwxrwxrwx launch,executable"])
+        self.assertLess(len(json.dumps(result)), 30000)
+
+    def test_shell_lexical_evidence_distinguishes_actual_tokens_without_executing(self):
+        text = (b"#!/bin/bash\n# --no-sandbox\necho '--no-sandbox'\n"
+                b"export QTWEBENGINE_DISABLE_SANDBOX=1\n"
+                b"QTWEBENGINE_DISABLE_SANDBOX=0 tool\n"
+                b"export QTWEBENGINE_CHROMIUM_FLAGS='--no-sandbox'\n"
+                b"exec \"$APPDIR/usr/bin/demo\" --no-sandbox --secret=redact\n")
+        result = static.trace(text)
+        self.assertEqual(result["format"], "shell")
+        self.assertEqual([(h["line"], h["context"]) for h in result["hits"]], [
+            (2, "comment"), (3, "text-or-check"), (4, "export-1"), (5, "prefix-0"),
+            (6, "chromium-flags-assignment"), (7, "shell-exec-argument")])
+        self.assertNotIn("redact", json.dumps(result))
+        self.assertFalse(result["runtime_verified"])
+        desktop = static.trace(b"Name=--no-sandbox\nExec=demo --disable-gpu-sandbox\n", desktop=True)
+        self.assertEqual([h["context"] for h in desktop["hits"]], ["desktop-text", "desktop-exec-argument"])
+
+    def test_elf_literals_and_runtime_are_not_reported_as_commands(self):
+        runtime = b"\x7fELF\0setuid\0appimageupdate\0"
+        elf = b"\x7fELF\x02\x01\x01" + bytes(11) + b"\x3e\x00" + b"sudo\0" * 13 + b"--no-sandbox\0"
+        data = {"AppRun": b"#!/bin/sh\nexec ./AppRun.wrapped\n", "AppRun.wrapped": elf,
+                "demo": elf, "demo.desktop": b"[Desktop Entry]\nType=Application\nExec=demo\nName=Demo\n"}
+        entries = {k: SimpleNamespace(mode="-rwxr-xr-x", size=len(v)) for k, v in data.items()}
+        result = static.analyze(entries, lambda name, _: data[name], "demo", "drwxr-xr-x", runtime, len(runtime))
+        wrapper, binary, hook = result["programs"]
+        self.assertTrue(wrapper["image_audit"]["runtime_complete"])
+        self.assertEqual(wrapper["image_audit"]["runtime"]["hits"][0]["context"], "elf-literal")
+        self.assertEqual(hook["kind"], "hook")
+        for program in (binary, hook):
+            evidence = program["evidence"]
+            self.assertTrue(evidence["truncated"])
+            self.assertEqual(evidence["hits"][0], dict(token="--no-sandbox", context="elf-literal",
+                                                        byte=elf.index(b"--no-sandbox")))
+            self.assertFalse(evidence["runtime_verified"])

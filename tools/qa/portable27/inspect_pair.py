@@ -1,7 +1,9 @@
 """Read-only AppImage metadata probe. No mounting, execution or extraction to disk."""
+from collections import Counter
 import configparser
 import hashlib
 import importlib.util
+from itertools import chain
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -66,12 +68,14 @@ def image_offset(installer, path):
         return offset, runtime
 
 
-def resolve(entries, path):
+def resolve(entries, path, visited=None):
     seen = []
     for _ in range(16):
         collect.require(path in entries and path not in seen and not path.startswith(("/", "-", "../")),
                         "invalid-link")
         seen.append(path)
+        if visited is not None:
+            visited.add(path)
         entry = entries[path]
         if entry.mode.startswith("-"):
             return path, entry
@@ -85,6 +89,123 @@ def signals(raw):
     return sorted(k for k, pattern in SIGNALS.items() if re.search(pattern, raw))
 
 
+# Evidence of suspicious *syntax*, not execution. Preserve only fixed tokens and
+# locations, never emit raw script lines, command arguments or environment values.
+SANDBOX = re.compile(SIGNALS["sandbox-disable"])
+OTHER = re.compile(rb"(?<![a-z0-9_-])(?:sudo|pkexec|gksu|su -c|setuid|setcap|sudoers"
+                   rb"|appimageupdate|zsync|auto[_-]?update)(?![a-z0-9_-])")
+
+
+def syntax(line, token, kind):
+    if kind == "desktop":
+        key, sep, body = line.partition("=")
+        if not sep or key.strip() != "Exec":
+            return "desktop-text"
+        line = body
+    if line.lstrip().startswith("#"):
+        return "comment"
+    try:
+        args = shlex.split(line, comments=kind.startswith("shell"))
+    except ValueError:
+        return "unresolved"
+    if not args:
+        return "unresolved"
+    first = args[0]
+    if first in ("echo", "printf", "test", "[", "[[", ":", "unset"):
+        return "text-or-check"
+    if first in ("export", "env", "exec"):
+        args = args[1:]
+    while args and re.fullmatch(r"[a-zA-Z_][a-zA-Z_0-9]*=.*", args[0]):
+        key, value = args.pop(0).split("=", 1)
+        if key == "QTWEBENGINE_DISABLE_SANDBOX" and token == key.lower():
+            form = "export" if first == "export" else "prefix" if args else "assignment"
+            return form + "-" + (value if value in ("0", "1") else "other")
+        if key == "QTWEBENGINE_CHROMIUM_FLAGS" and token in value.split():
+            return "chromium-flags-assignment"
+    if not args or first == "export":
+        return "unresolved"
+    if token.startswith("--") and token in args[1:]:
+        if kind == "desktop":
+            return "desktop-exec-argument"
+        if first == "exec":
+            return "shell-exec-argument"
+        return "shell-argument-candidate"
+    if PurePosixPath(args[0]).name == token:
+        return "command-name"
+    return "unresolved"
+
+
+def trace(data, *, desktop=False, fragment=False):
+    kind = "desktop" if desktop else "binary"
+    if data.startswith(b"\x7fELF"):
+        kind = "elf"
+    elif not desktop and len(data) <= 2**20 and b"\0" not in data:
+        shebang = data.split(b"\n", 1)[0]
+        kind = "shell" if re.match(rb"^#!\s*(?:/usr/bin/env\s+|/(?:usr/)?bin/)(?:ba|da|z|k)?sh\b", shebang) else "text"
+    if fragment and kind == "text":
+        kind = "shell-fragment"
+    hits = []
+    lower = data.lower()
+    for match in chain(SANDBOX.finditer(lower), OTHER.finditer(lower)):
+        if len(hits) == 12:
+            return dict(format=kind, hits=hits, truncated=True, runtime_verified=False)
+        token = match[0].decode("ascii")
+        offset = match.start()
+        hit = dict(token=token, byte=offset, context=kind + "-literal")
+        if kind in ("desktop", "shell", "shell-fragment", "text"):
+            hit["line"] = data.count(b"\n", 0, offset) + 1
+            begin = data.rfind(b"\n", 0, offset) + 1
+            end = data.find(b"\n", offset)
+            line = data[begin:end if end >= 0 else len(data)]
+            if kind != "text" and len(line) <= 4096:
+                hit["context"] = syntax(line.decode("utf-8", "replace"), token, kind)
+        hits.append(hit)
+    return dict(format=kind, hits=hits, truncated=False, runtime_verified=False)
+
+
+def writable(entries, launch, desktops, root_mode):
+    # SquashFS records guest metadata, not the effective permissions of a
+    # read-only FUSE mount or the files an arbitrary runtime might extract.
+    def parents(paths):
+        return {str(parent) for p in paths for parent in PurePosixPath(p).parents}
+
+    executable_files = {p for p, e in entries.items() if e.mode.startswith("-")
+                        and any(e.mode[i] in "xst" for i in (3, 6, 9))}
+    libraries = {p for p in entries if re.search(r"\.so(?:\.|$)", p)}
+    entry_dirs = parents(launch | desktops)
+    code_dirs = parents(executable_files | libraries)
+    counts = Counter()
+    rows = []
+    for path, mode in [(p, e.mode) for p, e in entries.items()] + [(".", root_mode)]:
+        if not mode or mode.startswith("l") or mode[8] != "w":
+            continue
+        tags = [name for name, files in (
+            ("launch", launch), ("desktop", desktops), ("launch-parent", entry_dirs),
+            ("executable", executable_files), ("library", libraries), ("code-parent", code_dirs))
+            if path in files]
+        if not tags:
+            tags = ["directory" if mode.startswith("d") else "other"]
+        counts.update(tags)
+        rows.append((path, mode, tags))
+    rows.sort(key=lambda row: (row[2][0] not in ("launch", "desktop", "launch-parent"),
+                               row[2][0] in ("directory", "other"), row[0]))
+    # Prioritize launcher ancestors even if many non-code resources are marked
+    # writable. Group paths to stay below the collector's 128 KiB pair cap.
+    groups = {}
+    budget = 27000
+    for path, mode, tags in rows:
+        key = mode + " " + ",".join(tags)
+        budget -= len(json.dumps(path)) + 2 + (0 if key in groups else len(key) + 8)
+        if budget < 0:
+            break
+        groups.setdefault(key, []).append(path)
+    return dict(root_mode=root_mode, count=len(rows), category_counts=dict(counts), paths_by_mode_and_role=groups,
+                truncated=sum(map(len, groups.values())) != len(rows),
+                all_rows_sha256=hashlib.sha256(json.dumps(rows).encode()).hexdigest(),
+                fuse="read-only-if-mounted-ro", extraction="check-private-root-effective-modes-ancestors-and-cleanup",
+                effective_access_verified=False)
+
+
 def executable(path, entry, read):
     collect.require("x" in entry.mode and entry.size <= 128 * 1024**2, "entry-mode-or-size")
     data = read(path, entry)
@@ -94,7 +215,8 @@ def executable(path, entry, read):
         kind = "amd64-elf"
     else:
         kind = "other"
-    return dict(path=path, kind=kind, sha256=hashlib.sha256(data).hexdigest(), signals=signals(data))
+    return dict(path=path, kind=kind, sha256=hashlib.sha256(data).hexdigest(), signals=signals(data),
+                evidence=trace(data))
 
 
 def desktop(path, entry, read, brand):
@@ -112,10 +234,12 @@ def desktop(path, entry, read, brand):
     command = argv[0] if re.fullmatch(r"[A-Za-z0-9_+. /-]+", argv[0]) else "<redacted>"
     return dict(path=path, command=command, brand_hint=brand in identity, argument_count=len(argv) - 1,
                 terminal=row.getboolean("Terminal", False), dbus=row.getboolean("DBusActivatable", False),
-                exec_sha256=hashlib.sha256(row["Exec"].encode()).hexdigest(), signals=signals(raw))
+                exec_sha256=hashlib.sha256(row["Exec"].encode()).hexdigest(), signals=signals(raw),
+                evidence=trace(raw, desktop=True))
 
 
-def analyze(entries, read, brand):
+def analyze(entries, read, brand, root_mode=None, runtime=b"", offset=0):
+    launch, desktop_paths = {"AppRun"}, set()
     hazards, hints, desktops, programs = set(), [], [], {}
     for path, entry in entries.items():
         collect.require(len(path) <= 512 and path.isprintable(), "unsafe-name")
@@ -123,8 +247,6 @@ def analyze(entries, read, brand):
             hazards.add("special-file")
         if entry.mode[0] != "l" and any(c in entry.mode for c in "sS"):
             hazards.add("set-id")
-        if entry.mode[0] != "l" and entry.mode[8] == "w":
-            hazards.add("world-writable")
         if entry.mode[0] == "l":
             dest = posixpath.normpath(posixpath.join(posixpath.dirname(path), entry.link))
             if dest == ".." or dest.startswith(("../", "/")) or not entry.link.isprintable():
@@ -133,7 +255,7 @@ def analyze(entries, read, brand):
             hints.append(path)
     for path in sorted(entries):
         if path.endswith(".desktop") and ("/" not in path or path.startswith("usr/share/applications/")):
-            real, entry = resolve(entries, path)
+            real, entry = resolve(entries, path, desktop_paths)
             if any(d["path"] == real for d in desktops):
                 continue
             collect.require(len(desktops) < 10, "desktop-count")
@@ -143,8 +265,8 @@ def analyze(entries, read, brand):
     collect.require(desktops, "no-desktop")
     if not any(row["brand_hint"] for row in desktops):
         hazards.add("unrecognized-desktop-brand")
-    real, entry = resolve(entries, "AppRun")
-    programs[real] = executable(real, entry, read)
+    app_run, entry = resolve(entries, "AppRun", launch)
+    programs[app_run] = executable(app_run, entry, read)
     for row in desktops:
         name = PurePosixPath(row["command"]).name
         if not re.fullmatch(r"[A-Za-z0-9_+.][-A-Za-z0-9_.+]{0,159}", name):
@@ -156,7 +278,7 @@ def analyze(entries, read, brand):
         if not candidates:
             hazards.add("unresolved-exec")
         for path in candidates:
-            real, entry = resolve(entries, path)
+            real, entry = resolve(entries, path, launch)
             if real not in programs:
                 collect.require(len(programs) < 12, "program-count")
                 programs[real] = executable(real, entry, read)
@@ -174,12 +296,19 @@ def analyze(entries, read, brand):
             continue
         data = read(hook, entry)
         programs[hook] = dict(path=hook, kind="hook", sha256=hashlib.sha256(data).hexdigest(),
-                              signals=signals(data))
+                              signals=signals(data), evidence=trace(data, fragment=hook.endswith(".sh")))
+    modes = writable(entries, launch | set(programs) | set(hooks), desktop_paths, root_mode)
+    if modes["count"]:
+        hazards.add("world-writable")
+    # Attach to the real launcher so the existing sanitized collector retains
+    # the evidence without relaxing its top-level report allowlist.
+    programs[app_run]["image_audit"] = dict(world_writable=modes, runtime=trace(runtime),
+                                           runtime_bytes=len(runtime), runtime_complete=0 < len(runtime) == offset)
     for row in [*desktops, *programs.values()]:
         hazards.update(set(row["signals"]) & {"privilege", "sandbox-disable"})
         if row.get("kind") == "other":
             hazards.add("unknown-entry-format")
-    return dict(entries=len(entries), app_run=resolve(entries, "AppRun")[0], desktop=desktops,
+    return dict(entries=len(entries), app_run=app_run, desktop=desktops,
                 programs=list(programs.values()), service_or_sandbox_paths=sorted(hints)[:40],
                 service_or_sandbox_count=len(hints), review_flags=sorted(hazards),
                 sandbox="not-enforced-by-appimage-manager", runtime_sandbox_verified=False,
@@ -196,8 +325,14 @@ def inspect(brand, pin, file, audit, installer):
     offset, runtime = image_offset(installer, file)
     command = ["/usr/bin/unsquashfs", "-offset", str(offset), "-processors", "1", "-no-progress", "-no-wildcards"]
     raw = bounded(command + ["-lln", str(file)], limit=8 * 1024**2, seconds=75)
-    collect.require(all(audit.LISTING.fullmatch(line) for line in raw.decode().splitlines() if line),
-                    "unexpected-listing")
+    roots = []
+    for line in raw.decode().splitlines():
+        if line:
+            match = audit.LISTING.fullmatch(line)
+            collect.require(match, "unexpected-listing")
+            if match.group(5) == "squashfs-root":
+                roots.append(match.group(1))
+    collect.require(len(roots) == 1, "missing-or-duplicate-root")
     entries = audit.parse_listing(raw)
 
     def read(path, entry):
@@ -206,7 +341,8 @@ def inspect(brand, pin, file, audit, installer):
         return data
 
     return dict(brand=brand, sha256=digest, type="AppImage-2", architecture="amd64", offset=offset,
-                runtime_signals=signals(runtime), inspected=True, **analyze(entries, read, brand))
+                runtime_signals=signals(runtime), inspected=True,
+                **analyze(entries, read, brand, roots[0], runtime, offset))
 
 
 def main(brand):
