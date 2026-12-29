@@ -39,13 +39,15 @@ def capture_pipeline_description(source, audio, encoder_fd):
 
 class Capture:
     def __init__(self, destination, on_error, *, audio='none', audio_device=None, allow_x11_fallback=False,
-                 quality='standard'):
+                 quality='standard', automatic=False):
         if audio not in AUDIO_MODES:
             raise ValueError('Unsupported recording audio mode.')
         if audio_device is not None and (audio == 'none' or not isinstance(audio_device, str)
                                          or not DEVICE_NAME.fullmatch(audio_device)):
             raise ValueError('Invalid recording audio device.')
         self.destination = destination
+        self.automatic = automatic
+        self.reserve = RESERVE_BYTES
         self.on_error = on_error
         self.profile = get_profile(quality)
         self.audio = audio
@@ -116,7 +118,7 @@ class Capture:
             if now < next_check:
                 return
             next_check = now + 1
-            if shutil.disk_usage(path).free < RESERVE_BYTES:
+            if shutil.disk_usage(path).free < self.reserve:
                 raise RuntimeError(LOW_SPACE)
             if progress is not None and self.state == 'recording':
                 # A sound server can move the live stream after a device is
@@ -218,11 +220,14 @@ class Capture:
             context = GLib.MainContext.new()
             context.push_thread_default()
             context_pushed = True
-            output = OutputFile(self.destination, overwrite=False)
+            output = OutputFile(self.destination, overwrite=False, purpose='videos' if self.automatic else None)
             output.__enter__()
+            if self.automatic and output.managed:
+                target = output.managed.target
+                self.reserve = max(self.reserve, target.root.available - target.budget)
             if output.destination.exists() or output.destination.is_symlink():
                 raise FileExistsError('The recording destination already exists.')
-            if shutil.disk_usage(output.destination.parent).free < RESERVE_BYTES:
+            if shutil.disk_usage(output.destination.parent).free < self.reserve:
                 raise RuntimeError(LOW_SPACE)
             source = self.source_description()
             if source.startswith(('pipewiresrc', 'ximagesrc')):
@@ -243,7 +248,7 @@ class Capture:
                 raise CaptureCancelled()
             if audio and audio.startswith('pulsesrc ') and not Gst.ElementFactory.find('pulsesrc'):
                 raise AudioUnavailable(AUDIO_ERRORS['service'])
-            encoder = Encoder(output.path, audio=bool(audio), variable_rate=True)
+            encoder = Encoder(output.path, audio=bool(audio), variable_rate=True, pass_fds=output.fds)
             pipeline = Gst.parse_launch(
                 self.pipeline_description(source, audio, encoder.process.stdin.fileno(), self.profile.key)
             )
@@ -305,14 +310,14 @@ class Capture:
             except Exception as error:
                 failure = failure or error
             try:
-                if int(video_stats(output.path).get('nb_frames', 0)) <= 0:
+                if int(video_stats(output.path, pass_fds=output.fds).get('nb_frames', 0)) <= 0:
                     raise RuntimeError('No screen frames were recorded.')
             except Exception as error:
                 raise (failure or error) from None
             warnings = []
             if audio:
                 try:
-                    if not has_audio_stream(output.path):
+                    if not has_audio_stream(output.path, pass_fds=output.fds):
                         self.notice = '录屏未收到所选音源的声音，已保留画面'
                         warnings.append('The selected audio source produced no audio; the video was kept.')
                 except (OSError, subprocess.SubprocessError):

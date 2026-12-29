@@ -134,7 +134,7 @@ def capture_x11(target, mode, cancelled):
                 child.wait(timeout=2)
 
 
-def save_screenshot(destination, mode='screen', *, cancelled=None, allow_x11_fallback=False):
+def save_screenshot(destination, mode='screen', *, cancelled=None, allow_x11_fallback=False, automatic=False):
     """Capture once and publish a new PNG. Call from a user action, on a worker."""
     if mode not in ('screen', 'area'):
         raise ValueError('Unsupported screenshot mode.')
@@ -150,7 +150,7 @@ def save_screenshot(destination, mode='screen', *, cancelled=None, allow_x11_fal
     context = GLib.MainContext.new()
     context.push_thread_default()
     try:
-        with OutputFile(destination, overwrite=False) as output:
+        with OutputFile(destination, overwrite=False, purpose='pictures' if automatic else None) as output:
             try:
                 source = local_path(ScreenshotPortal(context, cancelled).screenshot(mode))
                 copy_valid_png(source, output.path, cancelled)

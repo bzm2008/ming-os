@@ -273,11 +273,11 @@ class Session:
         check(item and item.id == key and (state is None or item.state == state), "文件已撤销或状态已改变。")
         return item
 
-    def accept(self, key, path):
+    def accept(self, key, path, *, directory=None):
         name = validate_name(path.name)
         with self.lock:
             size = self.item(key, "offered").size
-        fd = open_folder(path.parent)
+        fd = open_folder(path.parent) if directory is None else os.dup(directory)
         try:
             check_destination(fd, name, size)
             with self.lock:

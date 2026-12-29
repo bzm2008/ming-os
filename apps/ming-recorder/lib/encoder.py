@@ -1,4 +1,6 @@
+from contextlib import ExitStack
 import os
+import sys
 import subprocess
 import tempfile
 from functools import lru_cache
@@ -87,43 +89,77 @@ def recording_command(output, *, audio=True, variable_rate=False):
     ]
 
 
+def storage_lease(stack, purpose):
+    # Allow this app to be installed independently on older slots.
+    base = Path('/usr/local/lib/ming-os')
+    if not purpose or not (base / 'ming_storage_routes.py').is_file():
+        return None
+    if str(base) not in sys.path:
+        sys.path.insert(0, str(base))
+    from ming_storage_routes import lease, MIB
+    return stack.enter_context(lease(Path.home(), purpose, (128 if purpose == 'videos' else 16) * MIB))
+
+
 class OutputFile:
-    def __init__(self, destination, *, overwrite=True):
+    def __init__(self, destination, *, overwrite=True, purpose=None):
         self.destination = Path(destination).absolute()
         self.overwrite = overwrite
         self.path = None
+        self.purpose = purpose
+        self.stack = ExitStack()
+        self.managed = None
+        self.fds = ()
 
     def __enter__(self):
-        with tempfile.NamedTemporaryFile(
-            dir=self.destination.parent, prefix='.ming-recorder-',
-            suffix=self.destination.suffix, delete=False,
-        ) as temporary:
-            self.path = Path(temporary.name)
-        return self
+        try:
+            self.managed = storage_lease(self.stack, self.purpose)
+            if self.managed:
+                self.destination = self.managed.pinned / self.destination.name
+                self.fds = (self.managed.directory,)
+            with tempfile.NamedTemporaryFile(
+                dir=self.destination.parent, prefix='.ming-recorder-',
+                suffix=self.destination.suffix, delete=False,
+            ) as temporary:
+                self.path = Path(temporary.name)
+            return self
+        except BaseException:
+            self.stack.close()
+            raise
 
     def publish(self):
         if not self.path.stat().st_size:
             raise RuntimeError('The output file is empty.')
+        if self.managed:
+            self.managed.verify(Path.home())
+            with self.path.open('rb') as stream:
+                os.fsync(stream.fileno())
         if self.overwrite:
             os.replace(self.path, self.destination)
         else:
             # Exclusive, atomic publication within the same destination directory.
             os.link(self.path, self.destination, follow_symlinks=False)
             self.path.unlink()
+        if self.managed:
+            os.fsync(self.managed.directory)
+            self.managed.verify(Path.home())
+            return self.managed.path / self.destination.name
         return self.destination
 
     def __exit__(self, *_):
-        if self.path is not None:
-            self.path.unlink(missing_ok=True)
+        try:
+            if self.path is not None:
+                self.path.unlink(missing_ok=True)
+        finally:
+            self.stack.close()
 
 
 class Encoder:
-    def __init__(self, output, *, audio=True, variable_rate=False):
+    def __init__(self, output, *, audio=True, variable_rate=False, pass_fds=()):
         self.log = tempfile.TemporaryFile()
         try:
             self.process = subprocess.Popen(
                 recording_command(output, audio=audio, variable_rate=variable_rate), stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL, stderr=self.log,
+                stdout=subprocess.DEVNULL, stderr=self.log, pass_fds=pass_fds,
             )
         except BaseException:
             self.log.close()
@@ -159,11 +195,11 @@ class Encoder:
             self.log.close()
 
 
-def video_stats(path):
+def video_stats(path, *, pass_fds=()):
     result = subprocess.run(
         ['ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_entries',
          'stream=codec_name,nb_frames,duration', '-of', 'default=nw=1', '-i', str(path)],
-        check=True, capture_output=True, text=True, timeout=15,
+        check=True, capture_output=True, text=True, pass_fds=pass_fds, timeout=15,
     )
     fields = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
     if not fields:
@@ -171,10 +207,10 @@ def video_stats(path):
     return fields
 
 
-def has_audio_stream(path):
+def has_audio_stream(path, *, pass_fds=()):
     result = subprocess.run(
         ['ffprobe', '-v', 'error', '-select_streams', 'a:0',
          '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', '-i', str(path)],
-        check=True, capture_output=True, text=True, timeout=10,
+        check=True, capture_output=True, text=True, pass_fds=pass_fds, timeout=10,
     )
     return result.stdout.strip() == 'audio'

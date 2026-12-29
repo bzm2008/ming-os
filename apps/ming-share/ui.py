@@ -1,6 +1,7 @@
 """Native one-window transfer workflow. Only the start button opens a listener."""
 from pathlib import Path
 import subprocess
+import sys
 import threading
 
 import gi
@@ -298,6 +299,20 @@ class Window(Adw.ApplicationWindow):
         dialog = Gtk.FileDialog(title="保存到电脑" if item else "发送一个文件到手机",
                                 accept_label="确认接收" if item else "发送到手机", modal=True)
 
+        proposed = None
+        base = Path("/usr/local/lib/ming-os")
+        if item and (base / "ming_storage_routes.py").is_file():
+            if str(base) not in sys.path:
+                sys.path.insert(0, str(base))
+            from ming_storage_routes import lease
+            try:
+                with lease(Path.home(), "downloads", item["size"]) as folder:
+                    if folder:
+                        proposed = (folder.path, folder.target)
+                        dialog.set_initial_folder(Gio.File.new_for_path(str(folder.path)))
+            except (ValueError, OSError):
+                self.toast("推荐位置不可用，请手动选择保存位置。")
+
         def chosen(obj, result):
             self.picker = None
             if host is not self.host or self.closed:
@@ -307,7 +322,10 @@ class Window(Adw.ApplicationWindow):
                 path = file.get_path()
                 if not path:
                     raise ShareError("请选择本机文件或目录。")
-                if item:
+                if item and proposed and Path(path).parent == proposed[0]:
+                    with lease(Path.home(), "downloads", item["size"], proposed[1]) as folder:
+                        host.state.accept(item["id"], Path(path), directory=folder.directory)
+                elif item:
                     host.state.accept(item["id"], Path(path))
                 else:
                     host.state.send(Path(path))
@@ -316,7 +334,7 @@ class Window(Adw.ApplicationWindow):
                 if not (error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.DISMISSED)
                         or error.matches(Gtk.dialog_error_quark(), Gtk.DialogError.CANCELLED)):
                     self.toast("无法打开文件选择器。")
-            except (OSError, ShareError) as error:
+            except (OSError, ValueError, ShareError) as error:
                 self.toast(str(error) if isinstance(error, ShareError) else "无法访问，请检查权限或选择不含链接的本机路径。")
 
         if item:
