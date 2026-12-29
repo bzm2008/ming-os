@@ -5,7 +5,7 @@
       {"name": "微信", "aliases": ["WeChat"], "sources": [["vendor-official", "wechat"], ["wine-official", "wechat-wine"]]},
       {"name": "QQ", "sources": [["vendor-official", "qq"], ["wine-official", "qq-wine"]]},
       {"name": "钉钉", "aliases": ["DingTalk"], "sources": [["vendor-official", "dingtalk"], ["wine-official", "dingtalk-wine"]]},
-      {"name": "企业微信", "aliases": ["WeCom"]},
+      {"name": "企业微信", "aliases": ["WeCom"], "sources": [["vendor-official", "wecom"]]},
       {"name": "飞书", "aliases": ["Feishu", "Lark"], "sources": [["vendor-official", "feishu"]]},
       {"name": "腾讯会议", "aliases": ["VooV Meeting"], "sources": [["vendor-official", "tencent-meeting"]]},
       {"name": "Zoom", "sources": [["vendor-official", "zoom"]]},
@@ -14,14 +14,16 @@
     "办公": [
       {"name": "WPS Office", "sources": [["vendor-official", "wps"], ["wine-official", "wps-wine"]]},
       {"name": "LibreOffice", "sources": [["debian-apt", "libreoffice"]]},
-      {"name": "福昕阅读器", "aliases": ["Foxit Reader"]},
+      {"name": "福昕 PDF 版式软件", "aliases": ["Foxit PDF", "福昕"], "sources": [["vendor-official", "foxit"]]},
       {"name": "网易有道词典", "aliases": ["Youdao"], "sources": [["vendor-official", "youdao-dict"]]},
       {"name": "钉钉文档"},
       {"name": "石墨文档", "aliases": ["Shimo"]},
-      {"name": "腾讯文档", "aliases": ["Tencent Docs"]},
+      {"name": "腾讯文档", "aliases": ["Tencent Docs"], "sources": [["vendor-official", "tencent-docs"]]},
       {"name": "金山词霸", "aliases": ["iCIBA"]},
       {"name": "Typora"},
-      {"name": "Obsidian", "sources": [["vendor-official", "obsidian"]]}
+      {"name": "Obsidian", "sources": [["vendor-official", "obsidian"]]},
+      {"name": "有道云笔记", "sources": [["vendor-official", "youdao-note"]]},
+      {"name": "Xmind", "sources": [["vendor-official", "xmind"]]}
     ],
     "浏览器": [
       {"name": "Chrome", "aliases": ["谷歌浏览器", "Google Chrome"], "sources": [["vendor-official", "google-chrome"]]},
@@ -39,25 +41,28 @@
       {"name": "DBeaver", "sources": [["vendor-official", "dbeaver"]]},
       {"name": "Postman"},
       {"name": "Git", "sources": [["debian-apt", "git"]]},
-      {"name": "Docker Desktop"}
+      {"name": "Docker Desktop"},
+      {"name": "WorkBuddy Code（原 CodeBuddy IDE）", "sources": [["vendor-official", "codebuddy"]]},
+      {"name": "TRAE 中国版", "sources": [["vendor-official", "trae"]]}
     ],
     "影音": [
       {"name": "听岚音乐", "aliases": ["ming-music", "听岚", "本地音乐", "音乐播放器"], "sources": [["debian-apt", "ming-music"]]},
       {"name": "CoCo Music", "aliases": ["cocomusic", "本地音乐", "音乐播放器"], "sources": [["vendor-official", "cocomusic"]]},
       {"name": "OBS Studio", "aliases": ["录屏", "直播"], "sources": [["debian-apt", "obs-studio"]]},
-      {"name": "网易云音乐", "aliases": ["NetEase Cloud Music"]},
-      {"name": "QQ 音乐"},
-      {"name": "爱奇艺", "aliases": ["iQIYI"]},
-      {"name": "腾讯视频", "aliases": ["WeTV"]},
-      {"name": "哔哩哔哩", "aliases": ["Bilibili", "B站"]},
+      {"name": "网易云音乐", "aliases": ["NetEase Cloud Music"], "sources": [["vendor-official", "netease-cloud-music"]]},
+      {"name": "QQ 音乐", "sources": [["vendor-official", "qqmusic"]]},
+      {"name": "爱奇艺", "aliases": ["iQIYI"], "sources": [["vendor-official", "iqiyi"]]},
+      {"name": "腾讯视频", "aliases": ["WeTV"], "sources": [["vendor-official", "tencent-video"]]},
+      {"name": "哔哩哔哩", "aliases": ["Bilibili", "B站"], "sources": [["vendor-official", "bilibili"]]},
       {"name": "VLC", "sources": [["debian-apt", "vlc"]]},
-      {"name": "MPV", "sources": [["debian-apt", "mpv"]]}
+      {"name": "MPV", "sources": [["debian-apt", "mpv"]]},
+      {"name": "优酷", "sources": [["vendor-official", "youku"]]}
     ],
     "工具": [
       {"name": "阿里云盘", "aliases": ["Alipan"], "sources": [["vendor-official", "alipan"]]},
       {"name": "坚果云", "aliases": ["Nutstore"], "sources": [["vendor-official", "nutstore"]]},
       {"name": "百度网盘", "aliases": ["Baidu Netdisk"], "sources": [["vendor-official", "baidunetdisk"]]},
-      {"name": "迅雷", "aliases": ["Xunlei"]},
+      {"name": "迅雷", "aliases": ["Xunlei"], "sources": [["vendor-official", "thunder"]]},
       {"name": "7-Zip", "aliases": ["7zip"], "sources": [["debian-apt", "7zip"], ["wine-official", "7zip-wine"]]},
       {"name": "Everything"},
       {"name": "Notepad++", "aliases": ["Notepad Plus Plus"], "sources": [["wine-official", "notepad-plus-plus-wine"]]},
@@ -71,7 +76,35 @@
     ],
     "设计": [
       {"name": "GIMP", "sources": [["debian-apt", "gimp"]]},
-      {"name": "Inkscape", "sources": [["debian-apt", "inkscape"]]}
+      {"name": "Inkscape", "sources": [["debian-apt", "inkscape"]]},
+      {"name": "美图秀秀", "sources": [["vendor-official", "meitu"]]},
+      {"name": "剪映", "sources": [["vendor-official", "jianying"]]}
+    ],
+    "远程控制": [
+      {"name": "网易UU远程", "sources": [["vendor-official", "uuyc"]]},
+      {"name": "ToDesk", "sources": [["vendor-official", "todesk"]]},
+      {"name": "贝锐向日葵", "sources": [["vendor-official", "sunlogin"]]}
+    ],
+    "AI效率": [
+      {"name": "WorkBuddy", "sources": [["vendor-official", "workbuddy"]]},
+      {"name": "千问办公", "sources": [["vendor-official", "qwenwork"]]},
+      {"name": "Kimi", "sources": [["vendor-official", "kimi"]]},
+      {"name": "豆包", "sources": [["vendor-official", "doubao"]]},
+      {"name": "DeepSeek", "sources": [["vendor-official", "deepseek"]]},
+      {"name": "千问", "sources": [["vendor-official", "qianwen"]]},
+      {"name": "腾讯 ima", "sources": [["vendor-official", "ima"]]}
+    ],
+    "网盘与下载": [
+      {"name": "夸克网盘", "sources": [["vendor-official", "quark"]]},
+      {"name": "天翼云盘", "sources": [["vendor-official", "tianyi-cloud"]]}
+    ],
+    "输入法与系统工具": [
+      {"name": "搜狗输入法", "sources": [["vendor-official", "sogou-pinyin"]]}
+    ],
+    "学习教育": [
+      {"name": "希沃白板", "sources": [["vendor-official", "seewo"]]},
+      {"name": "超星学习通", "sources": [["vendor-official", "chaoxing"]]},
+      {"name": "智慧树", "sources": [["vendor-official", "zhihuishu"]]}
     ]
   }
 }

@@ -112,3 +112,20 @@ class DailyBrands(unittest.TestCase):
                     self.assertTrue(expected.issubset(ids), ids)
                     if query == "WorkBuddy Code":
                         self.assertNotIn("workbuddy", ids)
+
+    def test_featured_brands_link_real_variants_once(self):
+        featured = self.controller.featured_apps()
+        linked = [key for row in featured for provider, key in row["sources"]
+                  if provider == "vendor-official"]
+        self.assertEqual(len(linked), len(set(linked)))
+        self.assertTrue(set(store.MARKET.DAILY).issubset(linked))
+        self.assertTrue(set(linked).issubset(self.items))
+        for key in ("wps", "wechat", "qq", "dingtalk"):
+            row, = [r for r in featured if ["vendor-official", key] in r["sources"]]
+            self.assertEqual(row["sources"], [["vendor-official", key], ["wine-official", key + "-wine"]])
+        row, = self.controller.featured_apps("企业微信")
+        variant, = self.controller.featured_variants(row)
+        self.assertEqual(variant["app_id"], "wecom")
+        self.assertFalse(variant["item"]["enabled"])
+        self.assertEqual(variant["item"]["installation_mode"], "website")
+        self.assertFalse(self.controller.featured_apps("Foxit Reader"))
