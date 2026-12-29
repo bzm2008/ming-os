@@ -32,7 +32,7 @@ net='user,id=out,restrict=on,ipv6=off'
 net+=',guestfwd=tcp:10.0.2.100:443-cmd:/usr/bin/socat - TCP4:dl.flathub.org:443'
 net+=',guestfwd=tcp:10.0.2.101:443-cmd:/usr/bin/socat - TCP4:flathub.org:443'
 status=0
-sudo -u "$(id -un)" -g "$(stat -c '%G' /dev/kvm)" timeout --kill-after=5s 850s \
+sudo -n runuser -u "$(id -un)" -g "$(stat -c '%G' /dev/kvm)" -- timeout --kill-after=5s 850s \
     qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m 6144 -smp 2 -nodefaults -display none -no-reboot \
     -netdev "$net" -device virtio-net-pci,netdev=out -serial stdio -kernel "$guest/kernel" \
     -initrd "$guest/root.cpio.gz" -append 'console=ttyS0 quiet panic=1 rdinit=/init' > "$guest/console" || status=$?

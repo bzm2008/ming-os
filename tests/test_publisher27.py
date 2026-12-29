@@ -137,3 +137,61 @@ class PublisherTests(unittest.TestCase):
             self.assertTrue(callback["ready"](tx))
             op.get_requires_authentication.return_value = True
             self.assertFalse(callback["ready-pre-auth"](tx))
+
+    def test_realistic_staged_reviews_do_not_chain_runtime_and_application(self):
+        self.user.list_remotes.return_value = [self.remote]
+        app_id = self.app["app_id"]
+        ref_name = f"app/{app_id}/x86_64/stable"
+        runtime = "runtime/" + self.app["runtime"]
+        runtime_name = self.app["runtime"].split("/")[0]
+        self.flatpak.RefKind.APP = "app"
+        self.flatpak.RefKind.RUNTIME = "runtime"
+
+        def reference(ref, contents):
+            obj = Mock()
+            obj.format_ref.return_value = ref
+            obj.get_origin.return_value = obj.get_remote_name.return_value = pub.REMOTE
+            obj.get_eol.return_value = obj.get_eol_rebase.return_value = None
+            obj.get_commit.return_value = ("a" if ref == ref_name else "b") * 64
+            obj.get_download_size.return_value, obj.get_installed_size.return_value = 40, 50
+            obj.get_metadata.return_value.get_data.return_value = contents.encode()
+            obj.get_name.return_value = ref.split("/")[1]
+            return obj
+
+        appref = reference(ref_name, f'[Application]\nname={app_id}\ncommand=test\nruntime={self.app["runtime"]}'
+                                     '\n[Context]\nshared=network;\nfilesystems=xdg-download:ro;')
+        dep = reference(runtime, f'[Runtime]\nname={runtime_name}')
+        present = {"app": [], "runtime": []}
+        self.user.list_installed_refs_by_kind.side_effect = lambda kind, _: present[kind]
+        self.user.fetch_remote_ref_sync.side_effect = lambda _, kind, *rest: appref if kind == "app" else dep
+        self.flatpak.get_system_installations.return_value = []
+        with patch.object(pub, "_source", return_value=self.remote), patch.object(pub, "_verify_publisher"):
+            def get_plan():
+                return pub._review(self.app, self.flatpak, self.user, None)
+
+            first = get_plan()
+            self.assertEqual(first["action"], "runtime")
+            self.assertEqual(first["target"]["ref"], runtime)
+            self.assertIn("xdg-download:ro", first["description"])
+            self.assertIn("network", first["description"])
+            self.assertIn(runtime, first["description"])
+            present["runtime"] = [dep]
+            second = get_plan()
+            self.assertEqual(second["action"], "install")
+            self.assertEqual(second["target"]["ref"], ref_name)
+            self.assertEqual(second["runtime_commit"], "b"*64)
+            installed = reference(ref_name, "")
+            present["app"] = [installed]
+            self.assertEqual(get_plan()["action"], "current")
+            installed.get_commit.return_value = "c"*64
+            self.assertEqual(get_plan()["action"], "update")
+            self.assertEqual(get_plan()["target"]["old"], "c"*64)
+            dep.get_origin.return_value = "unrelated"
+            with self.assertRaises(pub.Problem):
+                get_plan()
+            dep.get_origin.return_value = pub.REMOTE
+            appref.get_eol.return_value = "end-of-life"
+            with self.assertRaises(pub.Problem):
+                get_plan()
+            self.user.add_remote.assert_not_called()
+            self.flatpak.Transaction.new_for_installation.assert_not_called()
