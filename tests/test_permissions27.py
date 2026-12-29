@@ -133,6 +133,19 @@ def test_old_settings_dialog_cannot_replace_a_more_recent_refusal():
     assert record()["screen"]["decision"] == "deny"
 
 
+def test_open_center_can_stop_but_not_expand_a_subsequent_one_time_grant():
+    previous = record()
+    grant = access.authorize("ming-recorder", previous, "once")
+    with pytest.raises(ValueError):
+        access.set_access("ming-recorder", "screen", "allow", previous=previous["screen"])
+    assert grant.active()
+    access.set_access("ming-recorder", "screen", "deny", previous=previous["screen"])
+    assert not grant.active() and record()["screen"]["decision"] == "deny"
+    access.set_access("ming-recorder", "microphone", "allow")
+    with pytest.raises(ValueError):
+        access.set_access("ming-recorder", "microphone", "deny", previous=previous["microphone"])
+
+
 def test_mixed_request_denial_preserves_existing_grant():
     access.set_access("ming-recorder", "screen", "allow")
     previous = record()["screen"]
