@@ -1,1 +1,1 @@
-{"shards":[75],"shard_size":6,"memory":"4g","attempt":31,"mode":"history","targets":{"75":["golly","tuxmath"]}}
+{"shards":[76],"shard_size":6,"memory":"4g","attempt":32,"mode":"current","targets":{"76":["gcompris-qt"]}}
