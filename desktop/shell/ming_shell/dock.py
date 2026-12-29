@@ -53,6 +53,7 @@ gi.require_version("Gdk", "4.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
+from . import launcher_model
 from . import dock_model as model               # noqa: E402
 from . import x11 as x11_mod                    # noqa: E402
 from .tokens import load_css            # noqa: E402
@@ -144,46 +145,14 @@ def derive_app_id(stem):
 
 
 def applications_dirs():
-    """XDG Base Directory 规范里 applications/ 的搜索路径（按优先级）。"""
-    data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(
-        os.path.expanduser("~"), ".local", "share")
-    dirs = [os.path.join(data_home, "applications")]
-    data_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
-    for entry in data_dirs.split(":"):
-        entry = entry.strip()
-        if entry:
-            dirs.append(os.path.join(entry, "applications"))
-    return dirs
+    return launcher_model.catalog_dirs()
 
 
 def read_desktop_entries(dirs=None):
-    """扫 .desktop 文件 → list[DesktopEntry]（同名的只取**先出现**的那个目录）。
-
-    读不到任何目录不致命：返回空列表，dock 退化为"只有固定项且全部置灰"，
-    外壳照常运行（契约 §0.1 的降级原则）。
-    """
-    seen = set()
-    entries = []
-    for directory in (dirs if dirs is not None else applications_dirs()):
-        try:
-            names = sorted(os.listdir(directory))
-        except OSError:
-            continue
-        for name in names:
-            if not name.endswith(DESKTOP_SUFFIX) or name in seen:
-                continue
-            path = os.path.join(directory, name)
-            try:
-                with open(path, "r", encoding="utf-8", errors="replace") as handle:
-                    text = handle.read()
-            except OSError:
-                continue
-            seen.add(name)
-            entries.append(model.parse_desktop(
-                text,
-                app_id=derive_app_id(model.desktop_stem(name)),
-                desktop_file=path))
-    return entries
+    # Explicit source directories are for offline metadata checks before installation.
+    if dirs is not None:
+        return launcher_model.scan_entries(dirs)
+    return launcher_model.installed_entries()
 
 
 # ---------------------------------------------------------------------------
@@ -1389,7 +1358,7 @@ class Dock:
             self._pinned = model.unpin_item(self._pinned, item.app_id)
             self._persist_pinned()
         elif name in (model.MENU_NEW_WINDOW, model.MENU_OPEN_TRASH):
-            launch_argv(item.exec_argv)
+            self._launch_item(item.key, item.exec_argv)
             return
         elif name == model.MENU_CLOSE_ALL:
             for xid in list(item.xids):
@@ -1452,6 +1421,9 @@ class Dock:
         return True
 
     # -- 点击 ---------------------------------------------------------
+    def _launch_item(self, key, argv):
+        return launch_argv(argv)
+
     def dispatch(self, decision):
         """按 ClickDecision.action 分派 —— **四路，不做任何额外判断**。
 
@@ -1469,7 +1441,7 @@ class Dock:
             if decision.reason == "overflow":
                 self._popup_overflow(decision.item_key)
                 return action
-            launch_argv(decision.exec_argv)
+            self._launch_item(decision.item_key, decision.exec_argv)
             return action
         if action in (model.ACTION_ACTIVATE, model.ACTION_CYCLE):
             # ACTIVATE 与 CYCLE 的动作**完全一样**（都是"把 decision.window

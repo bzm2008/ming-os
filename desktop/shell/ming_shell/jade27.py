@@ -156,6 +156,14 @@ def shell_css(night, opacity, reduced, appearance=None, *, mode=None):
 .ming27 .start27 .start-search { background: #f9fffc; border-color: #b5dcd1; }
 .ming27 .start27 .start-search:focus-within { background: #ffffff; border-color: #087358; }
 """
+    if prefs.get("high_contrast") is True:
+        css += """
+.ming27 .start27 .app27.ming-launcher-item-selected,
+.ming27 .start27 .app-category > button:focus-visible {
+    outline: 3px solid currentColor; outline-offset: -3px;
+}
+.ming27 .start27 .muted { color: inherit; }
+"""
     if mode != "solid" and type(opacity) is int and opacity < 80:
         # A compact underlay beneath the clock protects text at low opacity.
         backing = "rgba(14,43,41,.89)" if night else "rgba(241,255,250,.90)"

@@ -32,6 +32,7 @@ class Hit:
     kind: str
     target: str
     icon: str = "system-search-symbolic"
+    terms: str = ""
 
     @property
     def tag(self):
@@ -191,7 +192,7 @@ def search(text, scope, apps, files):
         app_term = normalize(re.sub(r"^(?:请|帮我|我想)*(?:打开|启动|运行)\s*", "", text))
         for app in apps:
             stem = app.target.removesuffix(".desktop")
-            score = match(app_term, app.title, f"{stem} {app.detail} {ALIASES.get(stem, '')}")
+            score = match(app_term, app.title, f"{stem} {app.detail} {app.terms} {ALIASES.get(stem, '')}")
             if score:
                 ranked.append((score + 1, app))
     if scope in ("全部", "文件"):

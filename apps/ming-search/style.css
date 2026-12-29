@@ -80,3 +80,10 @@ window.ming-search { color: #1c3533; background: #f8fcfa; }
 .ming-search .foot button.primary:disabled, .ming-search .foot button.primary:disabled label {
     color: #496d62;
 }
+
+.ming-search.contrast .banner, .ming-search.contrast .detail-head { background-image: none; }
+.ming-search.contrast .results row:selected, .ming-search.contrast .tabs button:checked,
+.ming-search.contrast button:focus-visible, .ming-search.contrast .banner entry:focus-within {
+    outline: 3px solid currentColor; outline-offset: -3px;
+}
+.ming-search.contrast .muted, .ming-search.contrast .tag { color: inherit; }

@@ -152,18 +152,18 @@ class Menus27Tests(unittest.TestCase):
     def test_reopening_reuses_catalog_and_rescans_after_change(self):
         start = self.menus.StartMenu.__new__(self.menus.StartMenu)
         start._entries_provider = None
-        start._monitors, start._rescan_after = [Mock()], 0
+        start._snapshot = None
         start._fit, start.owner = Mock(), Mock()
         app = self.menus.dock_model.parse_desktop(
             "[Desktop Entry]\nType=Application\nName=文档\nExec=editor\n", app_id="editor")
+        start.owner._entries = [app]
         with patch.object(self.menus, "recent_files", return_value=[]), patch.object(
-                self.menus.launcher_model, "scan_entries", side_effect=[[app], []]) as scan:
+                self.menus.launcher_model, "scan_entries") as scan:
             self.assertEqual(start.refresh_apps()[0].name, "文档")
             self.assertEqual(start.refresh_apps()[0].name, "文档")
-            scan.assert_called_once()
-            start._catalog_changed()
+            start.owner._entries = []
             self.assertEqual(start.refresh_apps(), [])
-            self.assertEqual(scan.call_count, 2)
+            scan.assert_not_called()
 
     def test_pin_move_remove_keeps_the_dock_order(self):
         menu = self.menus.StartMenu.__new__(self.menus.StartMenu)

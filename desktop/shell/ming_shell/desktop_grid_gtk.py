@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from gi.repository import Gdk, GLib, GObject, Gtk
 
-from . import desktop_grid as model, dock, launcher_model, tokens
+from . import catalog27, desktop_grid as model, dock, launcher_model, tokens
 from .desktop import button, icon, lower_surface
 from .menus27 import column, focus_window, text
 
@@ -86,8 +86,7 @@ class DesktopGrid:
         self.defaults = {key: (name, run) for key, name, run in shortcuts}
         self.layout = model.Layout(self.defaults, Path(tokens.settings_path()).with_name("desktop-grid.json"))
         self.catalog = {}
-        if any(key not in self.defaults for tile in self.layout.tiles for key in tile.apps):
-            self.update_catalog(launcher_model.scan_entries())
+        self.catalog_loaded = False
         tokens.attach_window_css("desktop-grid", Gtk, Gdk, Gtk.CssProvider(), CSS,
                                  priority=Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 2)
         appearance = settings.get("appearance")
@@ -149,10 +148,25 @@ class DesktopGrid:
         while container.get_first_child():
             container.remove(container.get_first_child())
 
-    def update_catalog(self, entries):
-        self.catalog = {app.app_id: app for app in launcher_model.build_apps(entries) if app.can_launch}
+    def update_catalog(self, entries, redraw=False):
+        old = self.catalog
+        self.catalog = {app.app_id: app for app in launcher_model.build_apps(entries)}
+        self.catalog_loaded = True
+        # Never destroy an in-progress folder rename, drag or selection for an
+        # unrelated install. Removed shortcuts stay removable and recover on reinstall.
+        def identity(app):
+            return (app.name, app.icon) if app else None
+        if (redraw and not self.editor and not self.drag and
+                any(identity(old.get(key)) != identity(self.catalog.get(key))
+                    for tile in self.layout.tiles for key in tile.apps)):
+            folder, page = self.folder, self.folder_page
+            self.render()
+            if folder:
+                self.open_folder(folder, page)
 
     def title(self, app):
+        if self.catalog_loaded and app not in self.catalog:
+            return "应用不可用"
         if app in self.defaults:
             return self.defaults[app][0]
         return self.catalog[app].name if app in self.catalog else app + "（不可用）"
@@ -161,8 +175,8 @@ class DesktopGrid:
         if app in self.art:
             return icon(self.art[app], size)
         found = self.catalog.get(app)
-        if found and found.icon and (Gtk.IconTheme.get_for_display(self.window.get_display()).has_icon(
-                found.icon) or Path(found.icon).is_file()):
+        if found and found.icon and (Path(found.icon).is_file() if Path(found.icon).is_absolute()
+                                     else Gtk.IconTheme.get_for_display(self.window.get_display()).has_icon(found.icon)):
             return dock.make_icon(found.icon, size)
         return icon("app-mark", size)
 
@@ -312,13 +326,10 @@ class DesktopGrid:
 
     def launch(self, key):
         self.close_folder()
-        if key in self.defaults:
+        if key in self.defaults and key in self.catalog:
             self.defaults[key][1]()
-        else:
-            self.update_catalog(launcher_model.scan_entries())
-            app = self.catalog.get(key)
-            if not app or not dock.launch_argv(app.exec_argv):
-                self.notice("应用不可用，请在开始菜单中检查")
+        elif not catalog27.launch(self.catalog.get(key)):
+            self.notice("应用不可用，请在开始菜单中检查")
 
     def _hide_notice(self):
         if self.toast_timer:
