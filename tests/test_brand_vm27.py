@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +23,59 @@ guest = runner["vm_guest"]
 
 
 class BrandVM(unittest.TestCase):
+    def test_relay_identity_and_entry_argv(self):
+        # Execute the real shared identity gate with synthetic QEMU facts.
+        # A wrong script binding must fail before any relay or user action.
+        base = guest.base
+        helper = base.ROOT / "domestic_guest.py"
+        entry = base.ROOT / "vm_guest.py"
+        app = "workbuddy"
+        build = "2700-release-" + scope.OLD[:12] + "-20261229T134453Z"
+        receipt = dict(source_commit=scope.OLD, build_id=build, profile="release-candidate",
+                       architecture="amd64", release_eligible=True, xiahai_included=False, version="27.0.0")
+        uname = SimpleNamespace(pw_name="mingtester", pw_dir=str(base.HOME))
+        facts = {"sys_vendor":"QEMU", "product_name":"MingQADomestic", "ming-ota-slot":"A",
+                 "product_version":"old"}
+        files = {"ming-os-build.json":receipt, "plan.json":{"app":app}}
+        args = [str(entry), build, app, "relay"]
+        with patch.dict(vars(base)), patch.object(guest, "__file__", str(entry)), \
+                patch.object(base, "__file__", str(helper)), \
+                patch.object(base, "os", SimpleNamespace(getuid=lambda:1000, geteuid=lambda:1000,
+                                                        listdir=lambda _: ["lo"])), \
+                patch.object(base, "pwd", SimpleNamespace(getpwuid=lambda _: uname)), \
+                patch.object(base, "sys", SimpleNamespace(flags=SimpleNamespace(isolated=True), platform="linux")), \
+                patch.object(Path, "resolve", lambda path: path), patch.object(Path, "is_file", lambda _: True), \
+                patch.object(Path, "exists", lambda _: False), \
+                patch.object(Path, "stat", lambda _: SimpleNamespace(st_uid=0, st_mode=0o644)), \
+                patch.object(Path, "read_text", lambda p: facts[p.name]), \
+                patch.object(Path, "read_bytes", lambda p: json.dumps(files[p.name]).encode()), \
+                patch.object(base, "relay", side_effect=lambda *_:base.PROBE) as relay, \
+                patch.object(sys, "argv", args), patch("builtins.print"):
+            self.assertEqual(guest.main(), entry)
+            relay.assert_called_once_with(build, app)
+            with self.assertRaises(RuntimeError):
+                base.guarded(build, app)  # reproduces the original incorrect binding
+            base.PROBE = helper
+            self.assertEqual(guest.guarded(build, app)[0], "old")
+            with patch.object(guest, "__file__", str(helper)), self.assertRaises(RuntimeError):
+                guest.guarded(build, app)
+            facts["product_name"] = "wrong"
+            with self.assertRaises(RuntimeError):
+                guest.guarded(build, app)
+
+    def test_boot_diagnostics_allowlist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fake.serial"
+            status = runner["boot_status"]
+            self.assertEqual(status(path), "not-observed")
+            path.write_bytes(b"MING_BRAND_BOOT:unknown; unrelated text")
+            self.assertEqual(status(path), "not-observed")
+            for signal in ("guard-verified", "guard-rejected"):
+                path.write_bytes(b"unrelated text MING_BRAND_BOOT:" + signal.encode() + b";")
+                self.assertEqual(status(path), signal)
+            path.write_bytes(path.read_bytes() + bytes(2*1024**2))
+            self.assertEqual(status(path), "not-observed")
+
     def test_request(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "example"

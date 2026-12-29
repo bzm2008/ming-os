@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE))
 import domestic_guest as base
 
 require = base.require
+ENTRY_SCRIPT = base.ROOT / "vm_guest.py"
 ORIGINAL_MATCH = base.matching_request
 ORIGINAL_RESULT = base.result
 CACHE = base.HOME / ".cache/ming-os/store/local-deb"
@@ -24,10 +25,9 @@ BRANDS = {"workbuddy", "dingtalk", "wps", "uuyc"}
 
 def configure():
     # Extend only the QA fixture. No modifications to the Store, desktop or policy.
-    base.PROBE = base.ROOT / "vm_guest.py"
     base.PHASES = ("old", "retry", "reopen", "remove")
     base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed")
-    base.FLAGS += ("staging_clean", "cached_stage", "approval_exact", "request_digest", "uid_verified",
+    base.FLAGS += ("relay_active", "mount_active", "staging_clean", "cached_stage", "approval_exact", "request_digest", "uid_verified",
                    "service_active", "socket_active", "service_enabled", "socket_enabled",
                    "window_closed", "launcher_wrapper", "observed_runtime_error",
                    "unplanned_process", "owner_executable", "sandbox_observed")
@@ -251,12 +251,30 @@ class Session(base.Session):
         super().challenge(age)
 
 
+def guarded(build, app):
+    # The imported module must authenticate its own file. The relay separately
+    # authenticates the entry script that actually appears in the sender argv.
+    require(base.PROBE == base.ROOT / "domestic_guest.py" and app in BRANDS, "identity")
+    for source, expected in ((Path(__file__), ENTRY_SCRIPT), (Path(base.__file__), base.PROBE)):
+        require(source == source.resolve() == expected and source.is_file() and source.stat().st_uid == 0
+                and not source.stat().st_mode & 0o022, "identity")
+    return base.guarded(build, app)
+
+
 def main():
     configure()
     build, app = sys.argv[1:3]
-    observed, base.plan = base.guarded(build, app)
+    relay = sys.argv[3:] == ["relay"]
+    try:
+        observed, base.plan = guarded(build, app)
+    except Exception:
+        if relay:
+            print("MING_BRAND_BOOT:guard-rejected;", flush=True)
+        raise SystemExit(1) from None
     base.phase = "old" if observed == "retry" else observed
-    if sys.argv[3:] == ["relay"]:
+    if relay:
+        base.PROBE = ENTRY_SCRIPT
+        print("MING_BRAND_BOOT:guard-verified;", flush=True)
         return base.relay(build, app)
     require(len(sys.argv) == 3 and app in BRANDS)
     base.result = lambda _: ORIGINAL_RESULT(observed)
@@ -275,6 +293,8 @@ def main():
         base.driver = runpy.run_path(str(base.ROOT / "fixture_user.py"))
         base.diagnostics = runpy.run_path(str(base.ROOT / "launch_diagnostics.py"))
         base.check = base.driver["CHECK"]
+        for key, unit in (("relay_active", "ming-qa-domestic.service"), ("mount_active", "run-mingdom27.mount")):
+            base.data[key] = base.check["run"]("systemctl", "is-active", unit, allowed=(0, 1, 3, 4)) == "active"
         base.check["OWNED_EXECUTABLE_PACKAGES"][app] = base.plan["package"]
         base.ui = runpy.run_path(str(base.ROOT / "vendor_guest.py"), init_globals={
             "Gtk": Gtk, "Atspi": Atspi, "owner": base.owner, "check": base.check})

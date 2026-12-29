@@ -94,9 +94,10 @@ def protected(vm, g):
 def prepare(vm):
     vm_guest.configure()
     DEPS["TARGETS"].update(scope.TARGETS)
-    lab.prepare(vm)
+    with patch.object(guest, "PROBE", vm_guest.ENTRY_SCRIPT):
+        lab.prepare(vm)
     with appliance(vm, False) as (g, _):
-        path = str(guest.PROBE)
+        path = str(vm_guest.ENTRY_SCRIPT)
         require(not g.exists(path) and not g.is_symlink(path) and g.realpath(str(guest.ROOT)) == str(guest.ROOT), "fixture")
         body = (HERE / "vm_guest.py").read_bytes()
         g.write(path, body)
@@ -171,6 +172,38 @@ def inspect(vm, phase, complete):
                                        and data.get("exited_after_close") is True and data.get("close_remaining") == 0)
 
 
+def boot_status(path):
+    if path.is_file() and not path.is_symlink() and path.stat().st_size < 2*1024**2:
+        raw = path.read_bytes()
+        for key in ("guard-rejected", "guard-verified"):
+            if b"MING_BRAND_BOOT:" + key.encode() + b";" in raw:
+                return key
+    return "not-observed"
+
+
+def no_session(vm, phase):
+    # Read only fixed paths on a cleanly stopped, private VM. Never export
+    # console text, journal contents, command lines, input or screen frames.
+    row = vm.report[phase]
+    with appliance(vm, True) as (g, _):
+        row["startup"] = evidence = {
+            "relay_enabled": g.is_symlink("/etc/systemd/system/multi-user.target.wants/" + lab.RELAY),
+            "mount_present": g.is_file("/etc/systemd/system/" + lab.MOUNT),
+            "autostart_present": g.is_file(guest.ENTRY),
+            "document_present": g.is_file(str(guest.MARKER)),
+            "package_files_unchanged": changes(g) == vm.snapshot,
+        }
+        for name, source in (("entry", HERE / "vm_guest.py"), ("helper", lab.HERE / "domestic_guest.py")):
+            target = str(guest.ROOT / source.name)
+            evidence[name + "_verified"] = (g.is_file(target) and g.realpath(target) == target
+                and g.statns(target)["st_uid"] == 0 and g.checksum("sha256", target) == scope.digest(source))
+        path = str(guest.result(phase))
+        if (g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 8192
+                and g.statns(path)["st_uid"] == g.statns(str(guest.HOME))["st_uid"]):
+            result = lab.checked(json.loads(g.read_file(path)))
+            evidence.update({key: result[key] for key in ("outcome", "mount_active", "relay_active") if key in result})
+
+
 def exercise(vm, secret):
     import run
     import owner_probe
@@ -198,13 +231,28 @@ def exercise(vm, secret):
         lab.boot_offline(vm, phase)
         save(vm, phase + "-login")
         owner_probe.login(vm, secret)
-        with patch.object(lab, "order", order):
-            complete = lab.observe(vm, phase, secret)
+        row["empty_greeter_verified"] = True
+        row["relay_guard"] = boot_status(vm.work / (phase + ".serial"))
+        save(vm, phase + "-awaiting-session")
+        try:
+            with patch.object(lab, "order", order):
+                complete = lab.observe(vm, phase, secret)
+        except RuntimeError as exc:
+            if row["events"] or row.get("submitted") or str(exc) != "timeout":
+                raise
+            row["relay_guard"] = boot_status(vm.work / (phase + ".serial"))
+            row["failure"] = "session-timeout"
+            save(vm, phase + "-session-timeout")
+            complete = False
         time.sleep(1)
         vm.call("system_powerdown")
         require(vm.proc.wait(timeout=145) == 0, "poweroff")
         vm.stream.close()
         vm.sock.close()
+        if row.get("failure") == "session-timeout":
+            no_session(vm, phase)
+            save(vm, phase + "-session-timeout")
+            return
         save(vm, phase + "-readback")
         inspect(vm, phase, complete)
         if phase == "remove" and complete:
