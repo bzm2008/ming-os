@@ -113,7 +113,12 @@ no` applies only to this chosen superseded archive in the fixture, because it
 is deliberately historical. It does not disable signature validation, does
 not affect the current repository, and is never part of the installed client.
 The old package identity, hash, and version must match the recorded candidate.
-A real old install is followed by the same desktop launch checks, switching
+The current trixie archive stays available for dependencies. All unrelated
+historical packages have negative APT priority; only the exact uninstalled
+older target, and independently matched small same-source exact-version
+companions, receive explicit pins. The real APT solver plan must contain no
+removal or downgrade of any installed package. The historical source and pins
+are removed before checking for the current update. A real old install is followed by the same desktop launch checks, switching
 back to the signed current main/updates/security repositories before refresh,
 then an exact Store upgrade, old-version and same-version rejection, unchanged
 dpkg readback on both rejected requests, new-version launches and removal.

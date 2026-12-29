@@ -26,6 +26,8 @@ HOME = Path('/home/catalogfixture')
 CATALOG = Path('/usr/share/ming-os/store/catalog')
 EVIDENCE = Path('/evidence/backend')
 RUNTIME = Path('/run/user') / str(UID)
+HISTORY_SOURCE = Path('/etc/apt/sources.list.d/qa-historical.sources')
+HISTORY_PIN = Path('/etc/apt/preferences.d/ming-qa-history.pref')
 
 
 def require(ok, reason):
@@ -169,6 +171,30 @@ def check_readback(item, metadata, operation):
     return state
 
 
+def history_preflight(target):
+    """Read the real solver plan before the old package's authorized install."""
+    result = command(['apt-get', '-s', '--no-remove', '--no-install-recommends',
+                      '-o', 'APT::Get::AllowDowngrades=false', 'install', target],
+                     timeout=60, check=False)
+    installs = []
+    downgrades = []
+    for line in result.stdout.splitlines():
+        match = re.match(r'^Inst (\S+)(?: \[([^]]+)\])? \((\S+)', line)
+        if not match:
+            continue
+        package, previous, version = match.groups()
+        installs.append({'package': package, 'previous_version': previous, 'version': version})
+        if previous and command(['dpkg', '--compare-versions', version, 'lt', previous],
+                                check=False).returncode == 0:
+            downgrades.append(package)
+    removals = [line.split()[1] for line in result.stdout.splitlines() if line.startswith('Remv ')]
+    message = result.stdout + '\n' + result.stderr
+    dependencies = sorted(set(re.findall(r'(?:Depends|PreDepends|Pre-Depends):\s*([a-z0-9][a-z0-9+.-]*(?::[a-z0-9-]+)?)',
+                                        message)))[:40]
+    return {'exit_code': result.returncode, 'planned_installs': installs, 'planned_downgrades': downgrades,
+            'planned_removals': removals, 'solver_dependency_names': dependencies}
+
+
 def history_prepare(item, report):
     """Select only a genuinely older version from a pinned official snapshot."""
     package = item['package_name']
@@ -188,14 +214,38 @@ def history_prepare(item, report):
             and reference['origin'] == f'https://snapshot.debian.org/archive/debian/{stamp}/'
             and re.fullmatch('[0-9a-f]{64}', reference['inrelease_sha256'])
             and re.fullmatch('[0-9a-f]{64}', older['sha256']), 'invalid pinned snapshot reference')
-    source = Path('/etc/apt/sources.list.d/qa.sources')
-    backup = ROOT / 'current.sources'
-    require(not backup.exists(), 'historical fixture already initialized')
-    backup.write_bytes(source.read_bytes())
-    # Only this pinned, signed historical source permits a past Valid-Until.
-    # Other APT sources and the shipping client retain normal freshness checks.
-    source.write_text(f'Types: deb\nURIs: {reference["origin"]}\nSuites: trixie\nComponents: main\n'
-                      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\nCheck-Valid-Until: no\n')
+    require(Path('/etc/apt/sources.list.d/qa.sources').is_file() and not HISTORY_SOURCE.exists()
+            and not HISTORY_PIN.exists() and not provider().installed_state(package)['installed'],
+            'historical fixture already initialized or target installed')
+    companions = older.get('same_source_exact_companions', [])
+    require(isinstance(companions, list) and len(companions) <= 10
+            and sum(row['download_bytes'] for row in companions) <= 64*1024**2, 'oversized historical companion set')
+    targets = [(package, older['version'])]
+    for companion in companions:
+        name, version = companion['package'], companion['version']
+        require(companion['source_package'] == item['source_package']
+                and companion['architecture'] in {'all', 'amd64'}
+                and re.fullmatch('[0-9a-f]{64}', companion['sha256'])
+                and 0 < companion['download_bytes'] <= 32*1024**2,
+                'historical companion does not share reviewed source identity')
+        fields = command(['dpkg-query', '-W', '-f=${db:Status-Abbrev}\t${Version}', name], check=False).stdout.split('\t')
+        require(not fields[0].strip().startswith('ii') or (len(fields) == 2 and fields[1] == version),
+                'would change an already-installed historical companion')
+        targets.append((name, version))
+    require(len({name for name, _ in targets}) == len(targets), 'duplicate historical pin target')
+    for name, version in targets:
+        require(re.fullmatch(r'[a-z0-9][a-z0-9+.-]{0,127}', name)
+                and re.fullmatch(r'[0-9A-Za-z.+:~-]{1,128}', version), 'invalid historical exact pin')
+    # Keep current signed trixie available for ordinary dependencies. Suppress
+    # the whole historical origin except the exact reviewed package and any
+    # same-source exact-version data companion; no dependency downgrade or
+    # broad historical APT candidate priority is permitted.
+    HISTORY_SOURCE.write_text(f'Types: deb\nURIs: {reference["origin"]}\nSuites: trixie\nComponents: main\n'
+                              'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\nCheck-Valid-Until: no\n')
+    HISTORY_PIN.write_text('\n'.join(f'Package: {name}\nPin: version {version}\nPin-Priority: 1001\n'
+                                     for name, version in targets) +
+                           '\nPackage: *\nPin: origin "snapshot.debian.org"\nPin-Priority: -1\n')
+    report['historical_pin_targets'] = [{'package': name, 'version': version} for name, version in targets]
     report['refresh'] = transaction(package, 'refresh', timeout=360)
     require(report['refresh']['ok'] and report['refresh']['exit_code'] == 0,
             'authenticated historical APT refresh failed')
@@ -210,6 +260,19 @@ def history_prepare(item, report):
     report['historical_candidate'] = historical
     report['snapshot'] = stamp
     report['history_status'] = 'verified-older-candidate'
+    if companions:
+        cache = apt.Cache()
+        try:
+            for companion in companions:
+                resolved = cache[companion['package']].candidate
+                require(resolved and resolved.version == companion['version']
+                        and resolved.source_name == companion['source_package']
+                        and resolved.record['SHA256'] == companion['sha256'], 'companion signed package differs from pin')
+        finally:
+            cache.close()
+    report['history_preflight'] = history_preflight(package + '=' + historical['version'])
+    require(report['history_preflight']['exit_code'] == 0 and not report['history_preflight']['planned_downgrades']
+            and not report['history_preflight']['planned_removals'], 'historical install dependency plan is unsafe or unavailable')
 
 
 def install(item, report):
@@ -262,9 +325,12 @@ def update(item, report):
     before = provider().installed_state(package)
     require(before['installed'], 'update needs initial installed state')
     report['previous_version'] = before['version']
-    history_backup = ROOT / 'current.sources'
-    if history_backup.exists():
-        Path('/etc/apt/sources.list.d/qa.sources').write_bytes(history_backup.read_bytes())
+    if HISTORY_SOURCE.exists() or HISTORY_PIN.exists():
+        require(HISTORY_SOURCE.is_file() and HISTORY_PIN.is_file()
+                and HISTORY_SOURCE.resolve() == HISTORY_SOURCE and HISTORY_PIN.resolve() == HISTORY_PIN,
+                'historical fixture source or pin missing')
+        HISTORY_PIN.unlink()
+        HISTORY_SOURCE.unlink()
         report['historic_to_current_upgrade'] = True
     source = Path('/etc/apt/sources.list.d/qa-update.sources')
     source.write_text(
