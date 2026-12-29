@@ -84,6 +84,9 @@ def install(app_id, stages):
             assert len(records) == index + 1
     win.destroy()
     record = records[-1]
+    if stages == ["runtime"]:
+        assert record["type"] == "runtime"
+        return record
     assert record["app_id"] == app_id
     assert command("flatpak", "info", "--user", "--show-commit", app_id) == record["commit"]
     reviewed = channel.review(app_id)
