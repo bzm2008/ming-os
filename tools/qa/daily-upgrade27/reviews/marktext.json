@@ -1,0 +1,103 @@
+{
+  "plan": {
+    "app": "marktext",
+    "package": "marktext",
+    "desktop": "marktext.desktop",
+    "command": "/opt/MarkText/marktext %U",
+    "executable": "/opt/MarkText/marktext",
+    "old": {
+      "version": "0.23.0",
+      "sha256": "08ca17b684668b0c5ef927b81ace69b2ba420e2e89a3fd7a9f192bab7443807d",
+      "size": 126657272
+    },
+    "new": {
+      "version": "0.24.0",
+      "sha256": "3c668b582bc5f18686bf9b47879f3b3e93a41c5e154fb35e00ac85c4c68137ed",
+      "size": 139357244
+    }
+  },
+  "metadata_verified": true,
+  "publisher_signature_verified": false,
+  "source_license_hashes_verified": true,
+  "host_executed_packages": false,
+  "static_only": true,
+  "eligible": true,
+  "installed": false,
+  "runtime_tested": false,
+  "old": {
+    "asset_id": 661407616,
+    "url": "https://github.com/marktext/marktext/releases/download/v0.23.0/marktext-linux-0.23.0.deb",
+    "source_license": {
+      "url": "https://raw.githubusercontent.com/marktext/marktext/v0.23.0/LICENSE",
+      "sha256": "dcba6003d1e8ad62de2e166a2c80ec1ad08cef24f941543ccf8690da7cb89d04"
+    },
+    "download": {
+      "bytes": 126657272,
+      "sha256": "08ca17b684668b0c5ef927b81ace69b2ba420e2e89a3fd7a9f192bab7443807d",
+      "final_host": "release-assets.githubusercontent.com",
+      "seconds": 0.84
+    },
+    "payload": {
+      "parents_safe": true,
+      "desktop": {
+        "path": "/usr/share/applications/marktext.desktop",
+        "regular": true,
+        "mode": "0o644",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "143aff37d1d43cc80276201dbbdd85665cffd373cfac3fd4742c1298a7239b5f",
+        "exact_entry": true
+      },
+      "program": {
+        "path": "/opt/MarkText/marktext",
+        "regular": true,
+        "mode": "0o755",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "9178bdbdecaad44714b6c485112bae1bf2055b04624ef353065666936bf01ec3",
+        "amd64_elf": true
+      }
+    },
+    "rejections": []
+  },
+  "new": {
+    "asset_id": 818609255,
+    "url": "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-linux-0.24.0.deb",
+    "source_license": {
+      "url": "https://raw.githubusercontent.com/marktext/marktext/v0.24.0/LICENSE",
+      "sha256": "dcba6003d1e8ad62de2e166a2c80ec1ad08cef24f941543ccf8690da7cb89d04"
+    },
+    "download": {
+      "bytes": 139357244,
+      "sha256": "3c668b582bc5f18686bf9b47879f3b3e93a41c5e154fb35e00ac85c4c68137ed",
+      "final_host": "release-assets.githubusercontent.com",
+      "seconds": 0.69
+    },
+    "payload": {
+      "parents_safe": true,
+      "desktop": {
+        "path": "/usr/share/applications/marktext.desktop",
+        "regular": true,
+        "mode": "0o644",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "143aff37d1d43cc80276201dbbdd85665cffd373cfac3fd4742c1298a7239b5f",
+        "exact_entry": true
+      },
+      "program": {
+        "path": "/opt/MarkText/marktext",
+        "regular": true,
+        "mode": "0o755",
+        "uid_root": true,
+        "gid_root": true,
+        "symlink": false,
+        "sha256": "c2448de6042e169427a62d1ae8b10c1c6356b2ca5b866f4d84d3f1795902402b",
+        "amd64_elf": true
+      }
+    },
+    "rejections": []
+  }
+}
