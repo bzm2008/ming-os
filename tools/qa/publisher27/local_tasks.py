@@ -1,4 +1,5 @@
 """Only synthetic offline desktop workloads. No in-app consent, sign-in or networking."""
+import base64
 import hashlib
 from io import BytesIO
 import json

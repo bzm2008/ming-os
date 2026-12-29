@@ -40,3 +40,18 @@ class PublisherGroupTests(unittest.TestCase):
         self.assertEqual(summary.approval(log, app, "install", "b"*64), record)
         with self.assertRaises(ValueError):
             summary.approval(log, app, "install", "c"*64)
+
+    def test_no_unbound_global_names_in_conditional_workloads(self):
+        import builtins
+        import symtable
+        source = Path(groups.__file__).with_name("local_tasks.py")
+        tree = symtable.symtable(source.read_text(), str(source), "exec")
+        known = set(tree.get_identifiers()) | set(dir(builtins)) | {"__file__", "__name__"}
+
+        def validate(table):
+            for symbol in table.get_symbols():
+                if symbol.is_global() and symbol.is_referenced():
+                    self.assertIn(symbol.get_name(), known, table.get_name())
+            for child in table.get_children():
+                validate(child)
+        validate(tree)
