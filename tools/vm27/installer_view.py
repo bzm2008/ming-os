@@ -90,6 +90,20 @@ def select_disposable_storage(vm):
     raise RuntimeError("could not identify the unique 48 GiB virtual disk from the partition selector")
 
 
+def disk_option(im):
+    # The installer sometimes inserts a two-line disk overview, moving the
+    # one visible option. Only recognize a complete unselected radio circle.
+    require(im.size == (1280,800), 'unreviewed display geometry')
+    hits = []
+    for y in (137, 179, 180):
+        if (all(min(im.getpixel((x,y))[:3]) > 248 for x in range(330,338))
+                and all(125 <= im.getpixel((x,y))[0] <= 201 for x in (327,340))
+                and all(min(im.getpixel((x,y))[:3]) > 226 for x in (325,342))):
+            hits.append(y)
+    require(hits and max(hits)-min(hits)<=1, 'no unique whole-disk selection')
+    return 334, hits[-1]
+
+
 def check_loader_target(vm, target):
     require(vm.storage_check and target in ('/dev/vda','/dev/vdb') and vm.firmware in ('uefi','bios'),
             'not the protected storage lab')

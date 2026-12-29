@@ -561,6 +561,32 @@ def inspect_security(fs, source):
     return result, errors
 
 
+def guided_module(fs, media, source):
+    prefix = "usr/local/lib/ming-os/calamares/partition/"
+    stock = "usr/lib/x86_64-linux-gnu/calamares/modules/partition/"
+    binary = "libcalamares_viewmodule_partition.so"
+    module = fs.cat(prefix + binary)
+    deployed_sha = sha(module)
+    expected = media / "partition" / binary
+    require(expected.is_file() and not expected.is_symlink() and deployed_sha == file_sha(expected)
+            and all(marker in module for marker in (b"mingDiskSeq", b"mingSelected", b"mingWriteDevices",
+                                                    b"mingChoice", b"mingPlannedLoader"))
+            and fs.cat(prefix+"module.desc") == fs.cat(stock+"module.desc"),"incomplete-partition-overlay")
+    for item in ("build-partition-module","partition-policy.py"):
+        require(fs.cat("usr/share/doc/ming-guided-partition/"+item)==source_data(source,"tools/iso27/"+item),
+                "unbound-partition-module-source")
+    require(fs.cat("usr/lib/ming-os/drive-policy.py") == source_data(source,"tools/iso27/drive-policy.py")
+            and fs.cat("usr/lib/x86_64-linux-gnu/calamares/modules/ming-login-preflight/main.py")
+               == source_data(source,"tools/iso27/login-preflight.py"),"missing-disk-policy")
+    config = fs.cat("etc/calamares/settings.conf")
+    require(b"modules-search: [ /usr/local/lib/ming-os/calamares, local," in config and
+            b"- exec:\n  - ming-login-preflight@ming-login\n  - partition\n" in config and
+            b"  - ming-boot-preflight@ming-boot-check\n  - bootloader\n" in config and
+            b'drive-policy.py "$disk"' in fs.cat("usr/local/sbin/ming-fix-partition-types"),"inactive-disk-guard")
+    return dict(module_sha256=deployed_sha, matched_builder_artifact=True, boot_target_policy_bound=True,
+                active_in_settings=True, runtime_tested=False)
+
+
 def check_components(fs, source):
     compared, failed = {}, []
     for dest, before in MATCH.items():
@@ -708,11 +734,14 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
             record(name,dict(status="failed",code="reader-rejected"))
             finding(name+"-failed")
         return None
+    expected = {"identity","boot","compressed-root","security","components","installed","local-repo",
+                "npm","electron","music","supplement"}
     try:
         boot_required=b"boot_payloads_sha256" in (source/"tools/iso27/beta_profile.py").read_bytes()
         iso,receipt,manifest=proven_media(media,runproof,jobproof,run,commit,digest,size,
                                           boot_required=boot_required)
         if boot_required:
+            expected.add("boot-source-inventory")
             record("boot-source-inventory",dict(status="checked",source_archive_verified=False,
                    sha256=file_sha(media/"sources/boot-payloads.json")))
         record("identity",dict(build_id=receipt["build_id"],version=RELEASE,profile=receipt["profile"],
@@ -732,6 +761,11 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
             record("security",dict(status="checked",result=result))
             for error in errors:
                 finding(error)
+        if (source/"tools/iso27/drive-policy.py").is_file():
+            expected.add("guided-boot-target")
+            binding = section("guided-boot-target", lambda: guided_module(fs,media,source))
+            if binding:
+                record("guided-boot-target", dict(status="checked",result=binding))
         components=section("components",lambda:check_components(fs,source))
         if components is not None:
             record("components",dict(status="checked",result=components))
@@ -771,7 +805,6 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
             record("music",dict(status="checked",result=music))
     except (AuditError,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
         finding(str(error) if isinstance(error,AuditError) else "identity-or-root-readback-failed")
-    expected={"identity","boot","compressed-root","security","components","installed","local-repo","npm","electron","music","supplement"}
     report["passed"]=set(report["checks"])==expected and not report["findings"]
     dump(out/"audit.json",report)
     return 0 if report["passed"] else 1

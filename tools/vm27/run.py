@@ -807,7 +807,13 @@ def exercise(vm,iso,cycles):
         disk, target = select_disposable_storage(vm)
     if not re.search(rf'{gib}[.,]00|{target}',disk) or vm.size!=(1280,800):
         raise RuntimeError(f'no verified blank {gib} GiB device in Calamares')
-    vm.click(334,133)
+    if getattr(vm, 'storage_check', False):
+        from installer_view import disk_option
+        with Image.open(vm.capture('storage-unselected')) as frame:
+            center = disk_option(frame.convert('RGB'))
+        vm.click(*center)
+    else:
+        vm.click(334,133)
     time.sleep(1.7)
     vm.capture('layout')
     if getattr(vm, 'c04_layout_only', False):
