@@ -23,6 +23,8 @@ from gi.repository import Atspi, Gio, GLib
 from dialog_actions import SETUP_PACKAGES, perform_dialog_action, window_title
 from PIL import Image, ImageDraw
 from Xlib import X, Xatom, display, error
+from Xlib.ext import res
+from process_identity import owned_launch_paths
 
 UID = 10001
 HOME = Path('/home/catalogfixture')
@@ -149,12 +151,33 @@ def process_owned(pid, owned):
         process = psutil.Process(pid)
         if process.uids().real != UID:
             return False
-        paths = [process.exe(), *process.cmdline()]
-        # Exact owned file path, including scripts launched by interpreters.
-        return any(value.startswith('/') and (value in owned or os.path.realpath(value) in owned)
-                   for value in paths)
+        executable = process.exe()
+        try:
+            arguments = process.cmdline()
+        except psutil.Error:
+            arguments = []
+        try:
+            directory = process.cwd()
+        except psutil.Error:
+            directory = None
+        return owned_launch_paths(executable, arguments, directory, owned)
     except (OSError, psutil.Error):
         return False
+
+
+def xresource_client_pid(conn, wid):
+    """Query the actual X-server client PID, also for legacy Tk/X11 windows."""
+    query = getattr(conn, 'res_query_client_ids', None)
+    if query is None:
+        return 0
+    try:
+        reply = query([{'client': int(wid), 'mask': res.LocalClientPIDMask}])
+        pids = {int(entry.value[0]) for entry in reply.ids
+                if entry.spec.mask & res.LocalClientPIDMask and len(entry.value) == 1
+                and int(entry.value[0]) > 1}
+        return next(iter(pids)) if len(pids) == 1 else 0
+    except (AttributeError, KeyError, TypeError, ValueError, error.XError):
+        return 0
 
 
 def tree(conn):
@@ -170,7 +193,9 @@ def tree(conn):
                 continue
             classes = {value.casefold() for value in window.get_wm_class() or ()}
             prop = window.get_full_property(conn.intern_atom('_NET_WM_PID'), Xatom.CARDINAL)
-            pid = int(prop.value[0]) if prop and len(prop.value) else 0
+            declared_pid = int(prop.value[0]) if prop and len(prop.value) else 0
+            server_pid = xresource_client_pid(conn, wid)
+            pid = server_pid or declared_pid
             transient = window.get_wm_transient_for()
             types = window.get_full_property(conn.intern_atom('_NET_WM_WINDOW_TYPE'), Xatom.ATOM)
             dialog = conn.intern_atom('_NET_WM_WINDOW_TYPE_DIALOG')
@@ -183,7 +208,8 @@ def tree(conn):
                 setup = 'claws-mail-onboarding'
             elif title == 'Session preferences - New session' and 'x2goclient' in classes:
                 setup = 'x2go-empty-session'
-            entries[int(wid)] = {'pid': pid, 'classes': classes, 'setup': setup,
+            entries[int(wid)] = {'pid': pid, 'pid_source': 'x-resource-client' if server_pid else 'net-wm-pid',
+                                 'classes': classes, 'setup': setup,
                                  'primary': transient is None and (not types or dialog not in types.value)}
         except (error.XError, TypeError, ValueError):
             continue
@@ -339,7 +365,10 @@ def launch(package, conn, path, owned, classes, fixture, label, report, log):
     report['visible_primary_window'] = True
     report['first_run_setup_only'] = found[wid]['setup'] == 'claws-mail-onboarding'
     report['fixture_input'] = fixture.name if fixture else None
-    report['window_attribution'] = 'package-owned-executable' if process_owned(found[wid]['pid'], owned) else 'desktop-window-class'
+    report['window_attribution'] = 'desktop-window-class'
+    if process_owned(found[wid]['pid'], owned):
+        report['window_attribution'] = ('x-resource-package-process' if found[wid]['pid_source'] == 'x-resource-client'
+                                        else 'package-owned-executable')
     processes = {pid: started for pid, started in app_processes(owned).items() if pid not in original_processes}
     for row in found.values():
         pid = row['pid']
@@ -419,6 +448,7 @@ def launch_diagnostics(conn, owned, classes, log, target):
     diagnostics = {
         'visible_managed_windows': len(windows),
         'package_owned_window_pids': sum(process_owned(row['pid'], owned) for row in windows.values()),
+        'xresource_client_pids': sum(row['pid_source'] == 'x-resource-client' for row in windows.values()),
         'matching_desktop_classes': sum(bool(row['classes'] & classes) for row in windows.values()),
         'package_owned_processes': len(app_processes(owned)),
         'window_classes': sorted({value for row in windows.values() for value in row['classes']
