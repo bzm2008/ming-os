@@ -1,0 +1,864 @@
+{
+  "schema": "ming.catalog.community-review-seeds.v1",
+  "review_date": "2026-12-29",
+  "applications": [
+    {
+      "app_id": "readest",
+      "name": "Readest",
+      "repository": "readest/readest",
+      "scenario": "本地电子书/PDF 阅读、双栏阅读和笔记",
+      "zh_search": "电子书 阅读器 双栏 PDF EPUB",
+      "pinyin_search": "dian zi shu yue du qi",
+      "format": "deb",
+      "asset_pattern": "Readest_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "readest"
+      ],
+      "publisher_docs": [
+        "https://readest.com/zh",
+        "https://readest.com/docs/getting-started"
+      ],
+      "locale_evidence_type": "official-Chinese-site",
+      "priority": "preferred",
+      "qa_scope": "只读合成 EPUB/PDF，关闭云同步/AI查询，未授权书籍不访问。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "folo",
+      "name": "Folo（原 Follow）",
+      "repository": "RSSNext/Folo",
+      "scenario": "资讯订阅、学习与技术博客 RSS 阅读",
+      "zh_search": "资讯订阅 RSS 阅读 聚合器",
+      "pinyin_search": "zi xun ding yue",
+      "format": "deb",
+      "asset_pattern": "Folo-[0-9.]+-linux-x64\\.deb",
+      "desktop_release_tag_pattern": "desktop/v\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "folo",
+        "rssnext",
+        "isfollow",
+        "follow-desktop",
+        "com.rssnext.follow"
+      ],
+      "publisher_docs": [
+        "https://app.folo.is",
+        "https://github.com/RSSNext/Folo"
+      ],
+      "locale_evidence_type": "Chinese-translation-feature-official-not-app-ui-proof",
+      "priority": "preferred",
+      "qa_scope": "仅授权 RSS/合成本地 feed，不接真实账号、受限站点或AI收费服务。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "vnote",
+      "name": "VNote",
+      "repository": "vnotex/vnote",
+      "scenario": "本地 Markdown、技术笔记和普通长文",
+      "zh_search": "笔记 Markdown 文档 编辑器",
+      "pinyin_search": "bi ji bian ji qi",
+      "format": "appimage",
+      "asset_pattern": "VNote-[0-9.]+-linux-x64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "vnote",
+        "vnotex"
+      ],
+      "publisher_docs": [
+        "https://docs.vnote.fun",
+        "https://github.com/vnotex/vnote/blob/master/README_zh_CN.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "Qt 本地文档；安全 AppImage FUSE/图形启动待真实隔离验证。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "note-gen",
+      "name": "NoteGen",
+      "repository": "codexu/note-gen",
+      "scenario": "本地临时记录、笔记整理与 Markdown 创作",
+      "zh_search": "AI 笔记 本地 Markdown 整理",
+      "pinyin_search": "bi ji zheng li",
+      "format": "deb",
+      "asset_pattern": "NoteGen_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "note-gen-v\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "note-gen",
+        "notegen"
+      ],
+      "publisher_docs": [
+        "https://notegen.top",
+        "https://github.com/codexu/note-gen/blob/dev/README.zh-CN.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "普通本地笔记不依赖付费AI；不调用第三方代理/模型服务。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "gopeed",
+      "name": "Gopeed",
+      "repository": "GopeedLab/gopeed",
+      "scenario": "浏览器下载补充、文件传输与下载队列",
+      "zh_search": "下载器 下载管理 HTTP 文件",
+      "pinyin_search": "xia zai qi wen jian",
+      "format": "deb",
+      "asset_pattern": "Gopeed-v[0-9.]+-linux-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "gopeed"
+      ],
+      "publisher_docs": [
+        "https://gopeed.com",
+        "https://github.com/GopeedLab/gopeed/blob/main/README_zh-CN.md"
+      ],
+      "locale_evidence_type": "official-README-explicit-Simplified-and-Traditional-Chinese",
+      "priority": "preferred",
+      "qa_scope": "只用自建回环HTTP合成文件检验下载，不测试受保护媒体、BT站点、外部扩展。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "electerm",
+      "name": "Electerm",
+      "repository": "electerm/electerm",
+      "scenario": "开发者终端与本地/已授权SFTP文件管理",
+      "zh_search": "终端 SSH SFTP 文件管理",
+      "pinyin_search": "zhong duan wen jian",
+      "format": "deb",
+      "asset_pattern": "electerm-[0-9.]+-linux-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "electerm"
+      ],
+      "publisher_docs": [
+        "https://electerm.org",
+        "https://github.com/electerm/electerm/blob/master/src/docs/README_cn.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "只用本地合成终端/文件，绝不读取真实SSH配置或连接外部服务器。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "esearch",
+      "name": "eSearch",
+      "repository": "xushengfeng/eSearch",
+      "scenario": "用户主动截屏、本地 OCR、工单标注",
+      "zh_search": "截图 截屏 OCR 文字识别 标注",
+      "pinyin_search": "jie tu wen zi shi bie",
+      "format": "deb",
+      "asset_pattern": "eSearch-[0-9.]+-linux-x64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "esearch",
+        "eSearch"
+      ],
+      "publisher_docs": [
+        "https://esearch-app.netlify.app/",
+        "https://github.com/xushengfeng/eSearch"
+      ],
+      "locale_evidence_type": "official-README-explicit-Chinese-UI",
+      "priority": "preferred",
+      "qa_scope": "仅合成截图与本地 OCR，必须核验屏幕权限、拒绝及清空；不录真实桌面、不调用远程图片搜索/翻译。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "nextai-translator",
+      "name": "NextAI Translator",
+      "repository": "nextai-translator/nextai-translator",
+      "scenario": "主动选取文字的翻译与语言学习",
+      "zh_search": "划词翻译 AI 翻译 学习",
+      "pinyin_search": "hua ci fan yi",
+      "format": "deb",
+      "asset_pattern": "NextAI\\.Translator_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "nextai-translator",
+        "openai-translator",
+        "nextai.translator"
+      ],
+      "publisher_docs": [
+        "https://github.com/nextai-translator/nextai-translator/blob/main/README-CN.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "不请求非授权AI服务/账号、不开启全局划词监控；只有合成文本/合法用户明确授权模型接口可后续检验。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "koodo-reader",
+      "name": "Koodo Reader",
+      "repository": "koodo-reader/koodo-reader",
+      "scenario": "本地电子书整理、阅读、高亮与标注",
+      "zh_search": "电子书 阅读器 书库 EPUB",
+      "pinyin_search": "dian zi shu shu ku",
+      "format": "deb",
+      "asset_pattern": "Koodo-Reader-[0-9.]+-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "koodo-reader",
+        "koodo reader",
+        "koodoreader"
+      ],
+      "publisher_docs": [
+        "https://koodoreader.com",
+        "https://github.com/koodo-reader/koodo-reader/blob/dev/README_cn.md"
+      ],
+      "locale_evidence_type": "official-README-explicit-zh-CN-locale",
+      "priority": "preferred",
+      "qa_scope": "仅合成/用户授权材料与本地标注；云同步和增值功能不测试、不下载外部书籍。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "appflowy",
+      "name": "AppFlowy",
+      "repository": "AppFlowy-IO/AppFlowy",
+      "scenario": "个人项目、任务、文档和知识库",
+      "zh_search": "项目管理 协作 笔记 工作区",
+      "pinyin_search": "xiang mu guan li",
+      "format": "deb",
+      "asset_pattern": "AppFlowy-[0-9.]+-linux-x86_64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "appflowy"
+      ],
+      "publisher_docs": [
+        "https://appflowy.com",
+        "https://github.com/AppFlowy-IO/AppFlowy"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "preferred",
+      "qa_scope": "以后仅合成本地文档和任务，不接云同步、AI或企业账号；需查实际离线模式。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "trilium",
+      "name": "Trilium Notes",
+      "repository": "TriliumNext/Trilium",
+      "scenario": "树形笔记、资料和个人知识库",
+      "zh_search": "树形笔记 知识库 本地资料",
+      "pinyin_search": "shu xing bi ji",
+      "format": "deb",
+      "asset_pattern": "TriliumNotes-v[0-9.]+-linux-x64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "trilium",
+        "trilium-next",
+        "triliumnotes"
+      ],
+      "publisher_docs": [
+        "https://triliumnotes.org/zh-Hans/",
+        "https://docs.triliumnotes.org/developer-guide/concepts/i18n"
+      ],
+      "locale_evidence_type": "official-Chinese-site-and-translation-guide",
+      "priority": "preferred",
+      "qa_scope": "合成本地笔记与导出；不用真实云盘、网页剪藏或收费模型。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "logseq",
+      "name": "Logseq",
+      "repository": "logseq/logseq",
+      "scenario": "大纲日记、双链知识与学习资料",
+      "zh_search": "大纲 日记 双链 知识库",
+      "pinyin_search": "da gang ri ji",
+      "format": "appimage",
+      "asset_pattern": "Logseq-linux-x86_64-[0-9.]+\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "logseq"
+      ],
+      "publisher_docs": [
+        "https://logseq.com",
+        "https://github.com/logseq/logseq"
+      ],
+      "locale_evidence_type": "official-project-Chinese-community-not-ui-proof",
+      "priority": "conditional",
+      "qa_scope": "候选 AppImage 必须保留 Electron 沙盒，不对真实旧图谱迁移；合成图谱测试。",
+      "architecture_evidence": "filename-explicit",
+      "known_security_evidence": {
+        "review_status": "sandbox-runtime-review",
+        "sources": [
+          "https://github.com/logseq/logseq/issues/11873",
+          "https://github.com/logseq/logseq/issues/11544"
+        ],
+        "details": "官方旧版本问题记录有Electron沙盒启动失败；不是当前2.0.x的实测故障，需单独安全启动验证，禁止--no-sandbox。"
+      }
+    },
+    {
+      "app_id": "joplin",
+      "name": "Joplin",
+      "repository": "laurent22/joplin",
+      "scenario": "跨平台本地 Markdown 与个人资料整理",
+      "zh_search": "本地笔记 Markdown 开源",
+      "pinyin_search": "ben di bi ji",
+      "format": "deb",
+      "asset_pattern": "Joplin-[0-9.]+\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "joplin"
+      ],
+      "publisher_docs": [
+        "https://joplinapp.org/help/",
+        "https://github.com/laurent22/joplin"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "reserve",
+      "qa_scope": "官方 DEB 文件名未显式标架构，需先取得明确架构证据；只用本地笔记。",
+      "architecture_evidence": "generic-filename-architecture-unverified"
+    },
+    {
+      "app_id": "anytype",
+      "name": "Anytype",
+      "repository": "anyproto/anytype-ts",
+      "scenario": "本地优先对象式笔记、项目和个人知识",
+      "zh_search": "本地知识库 对象笔记 工作区",
+      "pinyin_search": "zhi shi ku",
+      "format": "deb",
+      "asset_pattern": "anytype_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "anytype"
+      ],
+      "publisher_docs": [
+        "https://anytype.io",
+        "https://github.com/anyproto/anytype-ts"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "conditional",
+      "qa_scope": "可能为非标准源代码许可；独立核实供应商允许范围，保持本地/离线合成资料，不登录账户。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "notesnook",
+      "name": "Notesnook",
+      "repository": "streetwriters/notesnook",
+      "scenario": "隐私导向本地笔记和跨设备资料",
+      "zh_search": "加密笔记 私密笔记",
+      "pinyin_search": "jia mi bi ji",
+      "format": "appimage",
+      "asset_pattern": "notesnook_linux_x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "notesnook"
+      ],
+      "publisher_docs": [
+        "https://notesnook.com/",
+        "https://github.com/streetwriters/notesnook"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "conditional",
+      "qa_scope": "需核查是否无需账户可新建笔记及真实沙盒，用户私密资料不用于测试。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "localsend",
+      "name": "LocalSend",
+      "repository": "localsend/localsend",
+      "scenario": "局域网设备间普通文件传输",
+      "zh_search": "局域网 互传 文件 手机",
+      "pinyin_search": "ju yu wang hu chuan",
+      "format": "deb",
+      "asset_pattern": "LocalSend-[0-9.]+-linux-x86-64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "localsend",
+        "local-send"
+      ],
+      "publisher_docs": [
+        "https://localsend.org",
+        "https://github.com/localsend/localsend/blob/main/support/readme/README_ZH.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "只用隔离网络的两台临时设备和合成文件，不向局域网真实设备发包。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "qtscrcpy",
+      "name": "QtScrcpy",
+      "repository": "barry-ran/QtScrcpy",
+      "scenario": "明确授权手机的投屏与协同操作",
+      "zh_search": "手机 投屏 安卓 控制",
+      "pinyin_search": "shou ji tou ping",
+      "format": "appimage",
+      "asset_pattern": "QtScrcpy-ubuntu-x64-v[0-9.]+\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "qtscrcpy",
+        "qt-scrcpy"
+      ],
+      "publisher_docs": [
+        "https://quickcoder.top",
+        "https://github.com/barry-ran/QtScrcpy/blob/dev/README_zh.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "无需真实手机试运行；后续只接受授权测试设备，普通AppImage启动≠ADB连接通过。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "tabby",
+      "name": "Tabby",
+      "repository": "Eugeny/tabby",
+      "scenario": "本地终端与开发者会话管理",
+      "zh_search": "终端 命令行 开发 SSH",
+      "pinyin_search": "zhong duan kai fa",
+      "format": "deb",
+      "asset_pattern": "tabby-[0-9.]+-linux-x64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "tabby-terminal",
+        "tabby"
+      ],
+      "publisher_docs": [
+        "https://tabby.sh",
+        "https://github.com/Eugeny/tabby"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "preferred",
+      "qa_scope": "仅本地终端合成命令，不连接用户真实 SSH、串口或服务器。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "beekeeper-studio",
+      "name": "Beekeeper Studio",
+      "repository": "beekeeper-studio/beekeeper-studio",
+      "scenario": "本地数据库查看和常规SQL开发",
+      "zh_search": "数据库 SQL SQLite 开发",
+      "pinyin_search": "shu ju ku",
+      "format": "deb",
+      "asset_pattern": "beekeeper-studio_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "beekeeper-studio",
+        "beekeeper studio"
+      ],
+      "publisher_docs": [
+        "https://www.beekeeperstudio.io",
+        "https://github.com/beekeeper-studio/beekeeper-studio"
+      ],
+      "locale_evidence_type": "official-Chinese-README-link-not-UI-proof",
+      "priority": "blocked",
+      "qa_scope": "仅SQLite临时库CRUD，基础免费功能；混合许可另审，不连接真实数据库、试用激活。",
+      "architecture_evidence": "filename-explicit",
+      "known_security_evidence": {
+        "review_status": "sandbox-disable-in-official-launcher",
+        "sources": [
+          "https://github.com/beekeeper-studio/beekeeper-studio/blob/v6.3.7/apps/studio/build/launcher-script.sh",
+          "https://github.com/beekeeper-studio/beekeeper-studio/blob/v6.3.6/apps/studio/build/launcher-script.sh",
+          "https://github.com/mifi/lossless-cut/issues/2614"
+        ],
+        "source_file_sha256_each": "8c7a2de930380fe602c1ef6c20c0f11c9b55b5f5918ad8bd980c151d6a75a375",
+        "file_bytes_each": 1102,
+        "details": "两版官方源码launcher脚本同SHA，含--no-sandbox；维护者公开说明Linux launcher用于默认无沙盒运行。实际二进制行为仍需CI静态确认，但按安全边界暂不列可用。"
+      }
+    },
+    {
+      "app_id": "bruno",
+      "name": "Bruno",
+      "repository": "usebruno/bruno",
+      "scenario": "离线 API 请求编辑、测试与项目保存",
+      "zh_search": "接口调试 API HTTP 开发",
+      "pinyin_search": "jie kou tiao shi",
+      "format": "deb",
+      "asset_pattern": "bruno_[0-9.]+_amd64_linux\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "bruno",
+        "bruno-api"
+      ],
+      "publisher_docs": [
+        "https://www.usebruno.com/",
+        "https://github.com/usebruno/bruno/blob/main/docs/readme/readme_cn.md"
+      ],
+      "locale_evidence_type": "official-Chinese-README-not-UI-proof",
+      "priority": "preferred",
+      "qa_scope": "只用回环HTTP合成端点，清理环境变量，不提供真实Token或数据。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "super-productivity",
+      "name": "Super Productivity",
+      "repository": "super-productivity/super-productivity",
+      "scenario": "离线待办、番茄钟、项目与时间记录",
+      "zh_search": "待办 专注 番茄钟 时间管理",
+      "pinyin_search": "dai ban zhuan zhu",
+      "format": "deb",
+      "asset_pattern": "superProductivity-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "superproductivity",
+        "super-productivity",
+        "super productivity"
+      ],
+      "publisher_docs": [
+        "https://super-productivity.com/",
+        "https://super-productivity.com/download/"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "preferred",
+      "qa_scope": "普通本地待办与定时器；不连接真实日历、GitHub或计费。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "losslesscut",
+      "name": "LosslessCut",
+      "repository": "mifi/lossless-cut",
+      "scenario": "本地视频无损裁剪与素材整理",
+      "zh_search": "视频剪辑 无损 裁剪",
+      "pinyin_search": "shi pin cai jian",
+      "format": "appimage",
+      "asset_pattern": "LosslessCut-linux-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "losslesscut",
+        "lossless-cut"
+      ],
+      "publisher_docs": [
+        "https://losslesscut.app/",
+        "https://github.com/mifi/lossless-cut"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "blocked",
+      "qa_scope": "仅合成视频，无网络受保护媒体；AppImage 必须保留运行沙盒。",
+      "architecture_evidence": "filename-explicit",
+      "known_security_evidence": {
+        "review_status": "publisher-sandbox-workaround",
+        "sources": [
+          "https://github.com/mifi/lossless-cut/blob/master/issues.md#linux-specific-issues",
+          "https://github.com/mifi/lossless-cut/issues/2614"
+        ],
+        "details": "官方已发布禁沙盒变通说明；当前AppImage不借助该变通的正常启动未证实，不推荐进入直装。"
+      }
+    },
+    {
+      "app_id": "shotcut",
+      "name": "Shotcut",
+      "repository": "mltframework/shotcut",
+      "scenario": "本地视频剪辑、字幕和导出",
+      "zh_search": "视频剪辑 字幕 导出",
+      "pinyin_search": "shi pin jian ji",
+      "format": "appimage",
+      "asset_pattern": "shotcut-linux-x86_64-{version}\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "shotcut"
+      ],
+      "publisher_docs": [
+        "https://www.shotcut.org/features/",
+        "https://shotcut.org/blog/new-release-26.01.30/"
+      ],
+      "locale_evidence_type": "official-features-and-release-note-explicit-Chinese-UI",
+      "priority": "conditional",
+      "qa_scope": "合成短视频/字幕，禁远程媒体获取；同标签多个不同版本资产要另核对。",
+      "architecture_evidence": "filename-explicit",
+      "known_security_evidence": {
+        "review_status": "version-history-review",
+        "source": "https://github.com/mltframework/shotcut/releases/tag/v26.9.27",
+        "details": "该稳定标签同时列出26.9.27与26.10.3两份不同版本x86_64 AppImage，资产名与正式标签顺序需要核实；先只按tag对应文件记录，不将其冒称紧邻上一软件版本。"
+      }
+    },
+    {
+      "app_id": "copyq",
+      "name": "CopyQ",
+      "repository": "hluk/CopyQ",
+      "scenario": "可控剪贴板历史与常用片段",
+      "zh_search": "剪贴板 历史 文本片段",
+      "pinyin_search": "jian tie ban",
+      "format": "appimage",
+      "asset_pattern": "CopyQ-[0-9.]+-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "copyq"
+      ],
+      "publisher_docs": [
+        "https://copyq.readthedocs.io/en/latest/translations.html",
+        "https://github.com/hluk/CopyQ"
+      ],
+      "locale_evidence_type": "official-translation-guide-Chinese-example-not-full-UI-proof",
+      "priority": "conditional",
+      "qa_scope": "高隐私要求：不默认常驻，不读取密码/真实剪贴板，先验敏感内容排除、拒绝及清空。",
+      "architecture_evidence": "filename-explicit",
+      "known_security_evidence": {
+        "review_status": "privacy-default-review",
+        "sources": [
+          "https://copyq.readthedocs.io/en/stable/scripting-api.html"
+        ],
+        "details": "剪贴板历史可能读取私密浏览会话复制数据；只有用户明确启用、真实敏感数据排除和清空能力通过后才可作为可选渠道。"
+      }
+    },
+    {
+      "app_id": "deepchat",
+      "name": "DeepChat",
+      "repository": "ThinkInAIXYZ/deepchat",
+      "scenario": "本地桌面 AI 会话管理与受限辅助工作流",
+      "zh_search": "AI 助手 会话 工具",
+      "pinyin_search": "ai zhu shou",
+      "format": "deb",
+      "asset_pattern": "DeepChat-[0-9.]+-linux-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "deepchat"
+      ],
+      "publisher_docs": [
+        "https://deepchat.thinkinai.xyz/",
+        "https://github.com/ThinkInAIXYZ/deepchat/blob/dev/README.zh.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "仅普通界面或零计费合成模型；不连接实际MCP工具/真实资料/账户。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "xournalpp",
+      "name": "Xournal++",
+      "repository": "xournalpp/xournalpp",
+      "scenario": "学生手写笔记、课堂讲义/PDF 批注",
+      "zh_search": "手写 笔记 PDF 批注",
+      "pinyin_search": "shou xie pi zhu",
+      "format": "deb",
+      "asset_pattern": "xournalpp-[0-9.]+-Debian-trixie-x86_64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "xournalpp",
+        "xournal++"
+      ],
+      "publisher_docs": [
+        "https://xournalpp.github.io",
+        "https://github.com/xournalpp/xournalpp"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "preferred",
+      "qa_scope": "Debian trixie 相符的官方包；合成讲义与手写轨迹，不用真实学习资料。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "opencomic",
+      "name": "OpenComic",
+      "repository": "ollm/OpenComic",
+      "scenario": "本地漫画和图文册阅读",
+      "zh_search": "漫画 阅读器 本地图册",
+      "pinyin_search": "man hua yue du",
+      "format": "deb",
+      "asset_pattern": "opencomic_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "opencomic"
+      ],
+      "publisher_docs": [
+        "https://opencomic.app",
+        "https://github.com/ollm/OpenComic"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "conditional",
+      "qa_scope": "仅合成图片CBZ，不接在线漫画来源、不获取受保护内容。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "jitsi-meet",
+      "name": "Jitsi Meet Desktop",
+      "repository": "jitsi/jitsi-meet-electron",
+      "scenario": "桌面会议与远程协作（需自建/授权会议服务）",
+      "zh_search": "会议 视频会议 屏幕分享",
+      "pinyin_search": "hui yi",
+      "format": "deb",
+      "asset_pattern": "jitsi-meet-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "jitsi-meet",
+        "jitsi"
+      ],
+      "publisher_docs": [
+        "https://github.com/jitsi/jitsi-meet-electron",
+        "https://github.com/jitsi/jitsi-meet-electron/blob/master/app/i18n/languages.ts"
+      ],
+      "locale_evidence_type": "official-zh-CN-and-zh-TW-resource-list",
+      "priority": "conditional",
+      "qa_scope": "未来只用隔离会议fixture，不用公共会议、真实账号、摄像头/麦克风/分享权限。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "saber",
+      "name": "Saber",
+      "repository": "saber-notes/saber",
+      "scenario": "手写课堂笔记、作业草图及触控",
+      "zh_search": "手写笔记 学生 课堂 草图",
+      "pinyin_search": "shou xie bi ji",
+      "format": "appimage",
+      "asset_pattern": "Saber-[0-9.]+-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "saber-notes",
+        "saber"
+      ],
+      "publisher_docs": [
+        "https://saber.adil.hanney.org",
+        "https://github.com/saber-notes/saber/blob/main/README-zh-CN.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "preferred",
+      "qa_scope": "合成空白笔记和手写轨迹，不测试账号同步；普通鼠标不能证明压感笔或触控支持。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "lobehub",
+      "name": "LobeHub",
+      "repository": "lobehub/lobehub",
+      "scenario": "桌面AI会话与个人任务辅助",
+      "zh_search": "AI 助手 智能体 工作台",
+      "pinyin_search": "ai zu shou gong zuo tai",
+      "format": "deb",
+      "asset_pattern": "lobehub-desktop_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "lobehub",
+        "lobe-chat",
+        "lobechat"
+      ],
+      "publisher_docs": [
+        "https://lobehub.com",
+        "https://github.com/lobehub/lobehub/blob/canary/README.zh-CN.md"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "conditional",
+      "qa_scope": "先核验官方二进制与自定义源许可证边界，不注册、不付费、不调用外部模型或智能体。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "inknote",
+      "name": "InkNote",
+      "repository": "likehao19/InkNote",
+      "scenario": "轻量本地 Markdown 编辑与普通写作",
+      "zh_search": "轻量 本地 Markdown 编辑器",
+      "pinyin_search": "qing liang bian ji qi",
+      "format": "deb",
+      "asset_pattern": "InkNote-Linux-x86_64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "inknote"
+      ],
+      "publisher_docs": [
+        "https://inknote.likh.cn/",
+        "https://github.com/likehao19/InkNote/blob/main/README.zh-CN.md"
+      ],
+      "locale_evidence_type": "official-README-explicit-Simplified-Chinese-interface",
+      "priority": "preferred",
+      "qa_scope": "新兴轻量编辑器，资料本地保存/重开，中文输入与失焦保护待验。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "noteboard",
+      "name": "NoteBoard",
+      "repository": "CrazyFigure/NoteBoard",
+      "scenario": "本地优先笔记、文件打开与文本资料整理",
+      "zh_search": "本地笔记 文本 文件 工作台",
+      "pinyin_search": "ben di bi ji",
+      "format": "deb",
+      "asset_pattern": "NoteBoard_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "noteboard"
+      ],
+      "publisher_docs": [
+        "https://github.com/CrazyFigure/NoteBoard"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "reserve",
+      "qa_scope": "官方中文README；只用核心本地文本，不下载插件、不同步或连接账号。新兴候选的实际用户规模未证实。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "md-reader",
+      "name": "MD Reader（通用阅读器）",
+      "repository": "zxinyun/md_reader",
+      "scenario": "本地通用文档和资料阅读",
+      "zh_search": "通用阅读器 文档 PDF Markdown",
+      "pinyin_search": "tong yong yue du qi",
+      "format": "deb",
+      "asset_pattern": "_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "md-reader",
+        "md_reader",
+        "mdreader",
+        "通用阅读器"
+      ],
+      "publisher_docs": [
+        "https://github.com/zxinyun/md_reader"
+      ],
+      "locale_evidence_type": "official-project-chinese-documentation",
+      "priority": "reserve",
+      "qa_scope": "新兴低体积文档阅读器，仅合成文档，包名文件名前缀缺失需实际control归属核实。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "5ire",
+      "name": "5ire",
+      "repository": "nanbingxyz/5ire",
+      "scenario": "桌面 AI 会话客户端和本地辅助工具",
+      "zh_search": "AI 助手 客户端 会话",
+      "pinyin_search": "ai zhu shou",
+      "format": "appimage",
+      "asset_pattern": "5ire-[0-9.]+-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "5ire"
+      ],
+      "publisher_docs": [
+        "https://5ire.app",
+        "https://github.com/nanbingxyz/5ire"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "reserve",
+      "qa_scope": "实际源许可证与Electron沙盒需确认；不连接MCP服务器、真实资料、账号或模型服务。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "affine",
+      "name": "AFFiNE",
+      "repository": "toeverything/AFFiNE",
+      "scenario": "白板、文档及项目知识管理",
+      "zh_search": "白板 文档 知识库",
+      "pinyin_search": "bai ban zhi shi ku",
+      "format": "deb",
+      "asset_pattern": "affine-[0-9.]+-stable-linux-x64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "affine",
+        "toeverything"
+      ],
+      "publisher_docs": [
+        "https://affine.pro",
+        "https://github.com/toeverything/AFFiNE"
+      ],
+      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "priority": "conditional",
+      "qa_scope": "稳定发行、源许可证和本地核心功能待确认，不启动团队云或AI。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "wj-markdown",
+      "name": "WJ Markdown Editor",
+      "repository": "nlbwqmz/wj-markdown-editor",
+      "scenario": "本地中文 Markdown 编辑与技术文档",
+      "zh_search": "中文 Markdown 编辑器",
+      "pinyin_search": "wen ben bian ji qi",
+      "format": "deb",
+      "asset_pattern": "wj-markdown-editor-linux-amd64-[0-9.]+\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "wj-markdown-editor",
+        "wjmarkdown"
+      ],
+      "publisher_docs": [
+        "https://github.com/nlbwqmz/wj-markdown-editor"
+      ],
+      "locale_evidence_type": "official-README-explicit-zh-CN-interface",
+      "priority": "reserve",
+      "qa_scope": "新兴轻量文本工作流；须实测中文输入、保存和原文往返。",
+      "architecture_evidence": "filename-explicit"
+    }
+  ]
+}
