@@ -3,6 +3,7 @@
 Never probe with a mount. Never ask UDisks to unlock, force, repair, remount
 or handle an fstab device (fstab would override our read-only options).
 """
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import os
@@ -24,7 +25,166 @@ POOLS = {"e75caf8f-f680-4cee-afa3-b001e56efc2d", "5808c8aa-7e8f-42e0-85d2-e1e904
          "af9b60a0-1431-4f62-bc68-3311714a69ad", "0x42"}
 READ_OPTIONS = {"ext2": "", "ext3": ",noload", "ext4": ",noload",
                 "exfat": "", "vfat": "", "ntfs": ",norecover"}
-NTFS_NOTE = "未验证休眠与脏标志。如有异常，请回 Windows 完全关机或检查卷。"
+NTFS_NOTE = "休眠和卷脏标志未确认。请先在 Windows 完全关机，异常时检查卷。"
+WINDOWS_FILESYSTEMS = frozenset({"ntfs", "ntfs3", "exfat", "vfat", "fat", "fat32"})
+MOUNT_DRIVER = {"ntfs": {"ntfs", "ntfs3", "fuseblk"}, "ntfs3": {"ntfs3"},
+                "vfat": {"vfat"}, "exfat": {"exfat", "fuseblk"}}
+VOLUME_ICONS = {"system": "computer-symbolic", "encrypted": "changes-prevent-symbolic",
+                "recovery": "document-revert-symbolic", "pool": "drive-multidisk-symbolic",
+                "available": "drive-harddisk-symbolic", "unknown": "dialog-question-symbolic",
+                "readonly": "changes-prevent-symbolic", "mounted": "folder-open-symbolic",
+                "blocked": "dialog-warning-symbolic"}
+
+
+def _mount_id(fd):
+    for line in Path("/proc/self/fdinfo/%d" % fd).read_text().splitlines():
+        if line.startswith("mnt_id:"):
+            return int(line.split()[1])
+    raise ValueError("挂载信息不可用。")
+
+
+def _mounted_device(name, point, fs, source=Path("/proc/self/mountinfo")):
+    # The fuseblk device number need not match the backing block number.
+    # Bind aliases and stacked mounts are ambiguous; never infer a root.
+    found = []
+    with source.open(encoding="utf-8", errors="surrogateescape") as stream:
+        for line in stream:
+            head, sep, tail = line.partition(" - ")
+            fields, mount = head.split(), tail.split()
+            if not sep or len(fields) < 6 or len(mount) < 2:
+                continue
+            path = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
+            if path == point:
+                found.append((fields, mount))
+    if len(found) != 1:
+        raise ValueError("挂载点不唯一。")
+    fields, mount = found[0]
+    if (fields[3] != "/" or mount[1] != name or not DEVICE.fullmatch(name)
+            or mount[0] not in MOUNT_DRIVER.get(fs, ())):
+        raise ValueError("无法确认原始分区。")
+    return int(fields[0]), mount[0], "ro" in fields[5].split(",")
+
+
+@contextmanager
+def _open_root(point, mount_id):
+    path = Path(point)
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError("不支持此挂载点。")
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY
+    fd = os.open("/", flags)
+    try:
+        for part in path.parts[1:]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        if _mount_id(fd) != mount_id:
+            raise ValueError("目录所在分区已改变。")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _ntfs3_state(device, root=Path("/proc/fs/ntfs3")):
+    # Linux 6.12 /proc/fs/ntfs3/<device>/volinfo lines 6 and 7 are
+    # respectively the real (at mount) and current in-memory dirty flags.
+    if not DEVICE.fullmatch(device):
+        return None
+    try:
+        with (root / Path(device).name / "volinfo").open("rb") as stream:
+            raw = stream.read(257)
+    except OSError:
+        return None
+    if len(raw) > 256 or not re.fullmatch(rb"ntfs[0-9]+[.][0-9]+\n(?:[0-9]+\n){4}"
+                                          rb"(?:clean|dirty)\n(?:clean|dirty)\n?", raw):
+        return None
+    return tuple(word == b"dirty" for word in raw.splitlines()[5:])
+
+
+def _hibernation_header(fd):
+    # A missing, short or unrecognized file does not prove a clean shutdown.
+    # Never read memory pages, follow links, or inspect a read-write mount.
+    if not os.fstatvfs(fd).f_flag & os.ST_RDONLY:
+        return False
+    try:
+        original = os.stat("hiberfil.sys", dir_fd=fd, follow_symlinks=False)
+        if (not stat.S_ISREG(original.st_mode) or original.st_size < 4096 or
+                original.st_nlink != 1 or original.st_dev != os.fstat(fd).st_dev):
+            return False
+        handle = os.open("hiberfil.sys", os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
+        try:
+            if (os.path.samestat(original, os.fstat(handle)) and _mount_id(fd) == _mount_id(handle)
+                    and os.fstatvfs(handle).f_flag & os.ST_RDONLY):
+                return os.read(handle, 4) in (b"HIBR", b"hibr")
+        finally:
+            os.close(handle)
+    except OSError:
+        pass
+    return False
+
+
+def ntfs_note(device, point, fs):
+    if not point:
+        return NTFS_NOTE
+    try:
+        mount_id, driver, readonly = _mounted_device(device, point, fs)
+        with _open_root(point, mount_id) as fd:
+            flags = _ntfs3_state(device) if driver == "ntfs3" else None
+            hibernation = readonly and _hibernation_header(fd)
+    except (OSError, ValueError):
+        return NTFS_NOTE
+    if not flags and not hibernation:
+        return NTFS_NOTE
+    details = "检测到休眠文件头，可能处于休眠或快速启动。" if hibernation else "休眠状态未确认。"
+    if flags is None:
+        details += "卷脏标志未知。"
+    elif any(flags):
+        details += "卷脏标志已置位（挂载时或当前）。"
+    else:
+        details += "挂载时与当前的卷脏标志均未置位，未验证文件完整性。"
+    return details + "如有异常，请在 Windows 完全关机并检查卷。"
+
+
+def preview_only(volume):
+    return volume["filesystem"] in WINDOWS_FILESYSTEMS and volume["state"] == "mounted"
+
+
+def list_preview(before, volume, parts=(), offset=0, count=80):
+    """Bounded, no-atime listing of a previously mounted Windows directory.
+
+    This is a local preview, not a remount or a system-wide access control.
+    No child launch, content read, thumbnail, symlink or nested mount traversal.
+    """
+    if not preview_only(volume) or not 0 <= offset <= 100000 or not 1 <= count <= 160:
+        raise ValueError("仅支持预览已挂载的 Windows 数据目录。")
+    if len(parts) > 64 or any(not p or "/" in p or p in (".", "..") for p in parts):
+        raise ValueError("目录路径无效。")
+    verify(before, volume, snapshot())
+    name, point = volume["path"], volume["mountpoint"]
+    mount, _, _ = _mounted_device(name, point, volume["filesystem"])
+    rows = []
+    with _open_root(point, mount) as root:
+        flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY | os.O_NOATIME
+        fd = os.open(".", flags, dir_fd=root)
+        try:
+            for part in parts:
+                child = os.open(part, flags, dir_fd=fd)
+                os.close(fd)
+                fd = child
+                if _mount_id(fd) != mount:
+                    raise ValueError("无法跨过其他挂载点。")
+            with os.scandir(fd) as entries:
+                for index, entry in enumerate(entries):
+                    if index < offset:
+                        continue
+                    if index == offset + count:
+                        return rows, True
+                    info = entry.stat(follow_symlinks=False)
+                    kind = "directory" if stat.S_ISDIR(info.st_mode) else (
+                        "file" if stat.S_ISREG(info.st_mode) else "restricted")
+                    rows.append((entry.name, kind, info.st_size))
+        finally:
+            os.close(fd)
+    return rows, False
 
 
 def classify(node, system_disk, mounts):
@@ -117,8 +277,10 @@ def parse(payload, sequence=disk_sequence):
                     state, reason, point = "blocked", "设备离线或挂载点失效", ""
             if state == "available" and not seq:
                 state, reason = "blocked", "无法核实设备连接顺序，请重新连接"
+            if state == "mounted" and fs in WINDOWS_FILESYSTEMS:
+                reason = "已有可写挂载，此处仅预览目录，不改原有权限。"
             if fs in {"ntfs", "ntfs3"}:
-                reason += " " + NTFS_NOTE
+                reason += " " + ntfs_note(name, point, fs)
             volumes.append(dict(path=name, disk=path, size=int(node["size"]), filesystem=fs,
                                 state=state, reason=reason, mountpoint=point, can_mount=state == "available"))
             identities[name] = (seq, node["maj:min"], node.get("uuid"), fs, node["size"])

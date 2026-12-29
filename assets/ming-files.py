@@ -794,6 +794,19 @@ if GTK_AVAILABLE:
                 Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan"], Gio.SubprocessFlags.NONE)
                 return
             if getattr(row, "location_uri", None):
+                local = STORAGE.local_path(row.location_uri)
+                if (local and str(local).startswith(("/mnt/", "/media/", "/run/media/"))
+                        and Path("/usr/local/bin/ming-storage-plan").is_file()):
+                    try:
+                        entry = STORAGE.mounts().get(local)
+                    except OSError:
+                        self.toast("挂载信息不可用，请刷新后再试。")
+                        return
+                    if (entry and entry[2] in {"ntfs", "ntfs3", "fuseblk", "exfat", "vfat"}
+                            and "rw" in entry[3]):
+                        Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan", "--focus", str(local)],
+                                           Gio.SubprocessFlags.NONE)
+                        return
                 self.navigate(row.location_uri)
                 return
             volume = getattr(row, "volume_object", None)
