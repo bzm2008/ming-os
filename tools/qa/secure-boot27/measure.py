@@ -45,6 +45,13 @@ def classify(facts, live, signed):
         return 'firmware-rejected'
     if live and signed and facts['secure_enabled'] and facts['lockdown']:
         return 'secure-live'
+    if live and signed and facts.get('guest_runtime'):
+        from live_state import result
+        record = facts['guest_runtime']
+        if (len(record.get('efivar_hex', [])) == 2 and result(dict(
+                SecureBoot=record['efivar_hex'][0], SetupMode=record['efivar_hex'][1],
+                lockdown=record.get('lockdown'), lockdown_check=record.get('lockdown_cksum','')+'33')) == record):
+            return 'secure-live'
     return 'live-unverified' if live else 'inconclusive'
 
 
@@ -135,7 +142,7 @@ def observe(vm, name, serial):
     return facts, False
 
 
-def measure(vm, name, iso, work, observer=observe):
+def measure(vm, name, iso, work, observer=observe, *, guest_readback=False):
     secure = name == 'enrolled'
     code = OVMF / ('OVMF_CODE_4M.secboot.fd' if secure else 'OVMF_CODE_4M.fd')
     template = OVMF / ('OVMF_VARS_4M.ms.fd' if secure else 'OVMF_VARS_4M.fd')
@@ -144,6 +151,10 @@ def measure(vm, name, iso, work, observer=observe):
     serial = REPORT / (name + '.serial')
     monitor = work / 'monitor'
     args = command(iso, code, nvram, serial, monitor)
+    if guest_readback:
+        if not secure or observer is not observe:
+            raise ValueError('the guest witness is only for signed enrolled Live media')
+        args.extend(['-device','qemu-xhci','-device','usb-tablet'])
     machine = dict(command=args, code_sha256=digest(code), template_sha256=digest(template))
     if secure:
         machine['before'] = enrollment(nvram)
@@ -169,6 +180,14 @@ def measure(vm, name, iso, work, observer=observe):
                 if machine['kvm']['enabled'] is not True:
                     raise ValueError('KVM unavailable')
                 facts, live = observer(vm, name, serial)
+                if (guest_readback and live and not facts['optical_denial']
+                        and not (facts['secure_enabled'] and facts['lockdown'])):
+                    import live_state
+                    try:
+                        facts['guest_runtime'] = live_state.observe(vm,save)
+                    except (ValueError,RuntimeError,subprocess.SubprocessError):
+                        # Preserve both the negative observation and ordinary UEFI comparison.
+                        facts['guest_runtime'] = None
     finally:
         vm.stop()
     machine.update(facts=facts)
@@ -196,9 +215,22 @@ def optical_vm(work):
     return OpticalOnly(work)
 
 
+def approved_readback(profile, path, receipt, pe):
+    if (not path.is_file() or path.is_symlink() or digest(path) != profile.get('live_efi_sha256')
+            or profile['embedded'].get('source_commit') != receipt['source_commit']):
+        return False
+    data = json.loads(path.read_bytes())
+    return (data['commit'] == receipt['source_commit'] and data['schema'] == 1
+            and data['boot_payloads_sha256'] == profile['boot_payloads_sha256']
+            and data['fat_repeat_match'] is True and data['ship_authorized'] is False
+            and all(pe.get(name, {}).get('listed') and pe[name]['sha256'] == data['files'][name]['sha256']
+                    for name in ('BOOTX64.EFI','mmx64.efi','grubx64.efi','kernel')))
+
+
 def main():
     if not Path('/.dockerenv').is_file() or os.geteuid() == 0 or Path.cwd() != Path('/src'):
         raise RuntimeError('requires the isolated non-root QA container')
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     sys.path.insert(0, '/src/tools/vm27')
     from run import verified_iso
     run, commit, sha, size = Path(__file__).with_name('request').read_text().split()
@@ -212,12 +244,16 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         pe = inspect(iso, Path(temp))
     signed = all(pe.get(name, {}).get('listed') for name in ('BOOTX64.EFI', 'grubx64.efi', 'kernel'))
+    approved = signed and approved_readback(json.loads((MEDIA/'profile.json').read_bytes()),
+                                             MEDIA/'live-efi.json', receipt, pe)
     for name in ('enrolled', 'ordinary'):
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
-            facts, live = measure(optical_vm(work), name, iso, work)
+            facts, live = measure(optical_vm(work), name, iso, work,
+                                  guest_readback=approved and name == 'enrolled')
         if name == 'enrolled':
             status = classify(facts, live, signed)
+            report['runtime_evidence'] = facts.get('guest_runtime')
             report.update(secure_boot_result=status, secure_boot_live_verified=status == 'secure-live')
         else:
             report['ordinary_uefi_live'] = live and not facts['optical_denial'] and not facts['secure_enabled']

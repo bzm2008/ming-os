@@ -129,3 +129,70 @@ def test_terminal_commands_only_follow_verified_blank_prompt(monkeypatch):
         view.open_terminal(None,'minglive',lambda *a:None)
     with pytest.raises(RuntimeError):
         view.guard(None,(320,180,960,612),'unverified')
+
+
+def test_no_live_input_without_bound_optical_provenance(tmp_path):
+    import json
+    path = tmp_path/'live-efi.json'
+    digest = 'a'*64
+    receipt = dict(source_commit='a'*40)
+    profile = dict(embedded=receipt, boot_payloads_sha256=digest)
+    pe = {name:dict(listed=True,sha256=digest)
+          for name in ('BOOTX64.EFI','grubx64.efi','mmx64.efi','kernel')}
+    payload = dict(commit=receipt['source_commit'],boot_payloads_sha256=digest,
+                   schema=1,files=pe,fat_repeat_match=True,ship_authorized=False)
+    check = lab.measure.approved_readback
+    assert not check(profile,path,receipt,pe)
+    path.write_text(json.dumps(payload))
+    profile.update(live_efi_sha256=lab.measure.digest(path))
+    assert check(profile,path,receipt,pe)
+    assert not check(profile,path,receipt,dict(pe,kernel=dict(listed=False,sha256=digest)))
+    assert not check(profile,path,receipt,dict(pe,kernel=dict(listed=True,sha256='b'*64)))
+    assert not check(profile,path,dict(source_commit='b'*40),pe)
+    path.write_text('{}')
+    assert not check(profile,path,receipt,pe)
+
+
+def test_direct_live_measurement_requires_each_guest_witness(monkeypatch):
+    import subprocess
+    monkeypatch.syspath_prepend(str(LAB))
+    import live_state as state
+    facts = lab.measure.evidence('UEFI prompt only')
+    classify = lab.measure.classify
+    for name, command in state.READS:
+        assert command.startswith(('od -An -tx1 /sys/', 'cat /sys/', 'cksum < /sys/'))
+        for c in command:
+            lab.keycode(c)
+    for mode, raw in [('integrity', b'none [integrity] confidentiality\n'),
+                      ('confidentiality',b'none integrity [confidentiality]\n')]:
+        check = ''.join(subprocess.check_output(['cksum'],input=raw).decode().split())
+        data = dict(SecureBoot='0600000001',SetupMode='0600000000',lockdown=mode,lockdown_check=check)
+        record = state.result(data)
+        verified = dict(facts,guest_runtime=record)
+        assert classify(verified,True,True)=='secure-live'
+        assert classify(verified,True,False)=='live-unverified'
+        assert classify(verified,False,True)=='inconclusive'
+        assert classify(dict(verified,optical_denial=['denied']),True,True)=='conflicting-evidence'
+        assert classify(dict(facts,guest_runtime=dict(record,SetupMode=1)),True,True)=='live-unverified'
+        for bad in (dict(SecureBoot='0600000000'),dict(SetupMode='0600000001'),dict(lockdown='none'),
+                    dict(lockdown_check='invalid'),dict(lockdown_check=''),dict(lockdown=None)):
+            assert state.result(dict(data,**bad)) is None
+
+
+def test_only_read_one_output_row(monkeypatch):
+    from PIL import Image,ImageDraw
+    monkeypatch.syspath_prepend(str(LAB))
+    import live_state as state
+    image=Image.new('RGB',(640,432),'black')
+    bounds=(0,0,640,432)
+    paint=ImageDraw.Draw(image)
+    paint.rectangle((1,4,540,16),fill='white')
+    assert state.output_row(image,bounds) is None
+    paint.rectangle((9,22,118,34),fill='white')
+    paint.rectangle((1,40,210,52),fill='white')
+    assert state.output_row(image,bounds).size==(110,13)
+    monkeypatch.setattr(state,'recognize',lambda *a,**kw:'0600000001')
+    assert state.parse('SecureBoot',image)=='0600000001'
+    assert state.parse('lockdown',image) is None
+    monkeypatch.setattr(state,'recognize',lambda *a,**kw:'0600000001extra')
+    assert state.parse('SecureBoot',image) is None

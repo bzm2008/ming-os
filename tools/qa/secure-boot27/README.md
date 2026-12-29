@@ -13,9 +13,18 @@ Read `result.json` and both per-machine JSON, PNG and serial files. A green
 firmware explicitly denied the optical loader and ordinary UEFI reached Live.
 It leaves `secure_boot_live_verified` false. Timeouts, missing enrollment,
 ambiguous serial messages and absent control observations fail the job.
-New builds require a signed file inventory, Linux Secure Boot and lockdown
-messages and the Live UI. Quiet boots may lack positive serial evidence and
-must then remain unverified pending a dedicated runtime measurement.
+New builds require the Live UI, signed inventory and direct kernel evidence.
+Normal positive serial messages remain accepted. If quiet boot suppresses
+them, the reader requires the profile-bound optical inventory, unchanged
+OVMF policy, exact terminal glyph, a new Ming terminal window and a verified
+minglive prompt. It reads the five bytes of SecureBoot and SetupMode via od,
+plus the active kernel lockdown mode via cat and a matching POSIX cksum and
+byte length for that same kernel file. The checksum is an OCR cross-check,
+not authentication. The expected state is never typed into the guest.
+Incomplete or contradictory observations do not pass. No terminal content
+or unrecognized output is exported. The structured values go in result.json
+and enrolled.json. The existing unsigned control and ordinary UEFI lane do
+not receive any terminal input. Change checkpoint to retry a pinned request.
 The PE signature list alone does not authenticate a signer.
 
 This probe does not install an OS, verify an installed ESP, attest the

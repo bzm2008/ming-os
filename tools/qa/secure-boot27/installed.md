@@ -4,8 +4,9 @@ After the new signed release image job succeeds, add or replace the single line
 in `tools/qa/secure-boot27/installed-request`. Use its image run ID, 40-digit
 source commit, ISO SHA-256 and byte count separated by single spaces, with a
 trailing newline. This branch deliberately supplies no guessed or historical
-pin. Only a change to that path on the release branch triggers the installed
-test. The earlier unsigned control is documented by run 52526523614 for ISO
+pin. A change to that path or to installed-checkpoint on the release branch
+triggers the installed test. A retry keeps the two historical 05 runs
+52537807181 and 52537807267 separate from any fresh evidence. The earlier unsigned control is documented by run 52526523614 for ISO
 96aee2c10d8a42c7779b904e57022da3fc73706f25af91c2962a14091077f061.
 It failed at the optical loader before reaching Linux.
 
