@@ -50,6 +50,27 @@ def valid_row(phase):
 
 
 class DailyUpgrade(unittest.TestCase):
+    def test_removal_after_update_expects_successor_even_with_old_medium(self):
+        for app in ("motrix", "marktext"):
+            plan = dict(make_item(app), legacy=False)
+            self.assertNotEqual(plan["old"]["version"], plan["new"]["version"])
+            check = guest.local.preflight_version
+            self.assertEqual(check(plan, "remove"), plan["old"]["version"])
+            self.assertEqual(check(plan, "remove", after_update=True), plan["new"]["version"])
+            for change, stage in (({}, "old"), ({}, "reopen"), ({"legacy":True}, "remove"),
+                                  ({"app":"unknown"}, "remove"), ({"old":plan["new"]}, "remove"),
+                                  ({"vendor":dict(plan["vendor"], version=plan["old"]["version"])}, "remove")):
+                with self.assertRaisesRegex(RuntimeError, "bad-catalog"):
+                    check(dict(plan, **change), stage, after_update=True)
+
+    def test_update_page_evidence_has_no_untrusted_text(self):
+        data, plan = {}, make_item("motrix")
+        guest.visible_page(["other-secret","统一更新中心","motrix · "+plan["new"]["version"]+" · 厂商官方"], plan, data)
+        self.assertEqual(data, dict(daily_center=True, daily_meta=True))
+        for text,code in (("页面暂不可用","page-unavailable"),("页面加载超时","page-timeout")):
+            with self.assertRaisesRegex(RuntimeError, code):
+                guest.visible_page([text],plan,data)
+
     def test_only_exact_two_targets_and_fresh_candidate(self):
         with tempfile.TemporaryDirectory() as tmp:
             file = Path(tmp)/"scope"
@@ -113,6 +134,8 @@ class DailyUpgrade(unittest.TestCase):
         events, data = [], {}
         class Row:
             page_name = "updates"
+            def is_selected(self):
+                return "selected" in events
             def get_parent(self):
                 return SimpleNamespace(select_row=lambda _:events.append("selected"))
             def has_css_class(self, name):
@@ -138,6 +161,7 @@ class DailyUpgrade(unittest.TestCase):
             state.review(main)
             state.review(main)
             self.assertEqual(events,["selected","updates","card","clicked"])
+            self.assertTrue(data["daily_selected"])
             self.assertTrue(data["update_clicked"])
             button.store_action = "install"
             with self.assertRaises(RuntimeError):

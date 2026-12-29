@@ -37,10 +37,11 @@ def configure():
     base.WEBKIT = set()
     base.MARKER = base.HOME / "Ming-升级保留.md"
     base.CONTENT = "# 离线回归\n\nMing OS 27 · 合成资料，保留中文和数字 123。\n".encode()
-    base.ERRORS += ("unexpected-network", "not-pristine", "no-card", "no-dialog", "no-update", "consent",
+    base.ERRORS += ("page-timeout", "page-unavailable", "home-busy", "unexpected-network", "not-pristine", "no-card", "no-dialog", "no-update", "consent",
                     "network-failed", "digest-refused", "candidate-changed", "cannot-remove", "dependency-request",
                     "unsafe-process", "wrong-card", "inactive", "window-open", "untrusted-provider", "upgrade-audit")
-    base.FLAGS += ("exact_provider", "localized_card", "updates_page", "update_clicked", "vendor_notice",
+    base.FLAGS += ("daily_home_busy", "daily_home_ready", "daily_selected", "daily_partial", "daily_reading",
+                   "daily_center", "daily_no_updates", "daily_meta", "daily_title", "exact_provider", "localized_card", "updates_page", "update_clicked", "vendor_notice",
                    "no_app_while_downloading", "disconnected", "version_changed", "previous_launcher_verified",
                    "synthetic_readback", "download_observed", "launcher_removed", "request_bound", "cold_reopen")
 
@@ -112,7 +113,10 @@ def preflight(data, plan, phase):
     plan["vendor"] = item
     data["exact_provider"] = True
     if phase in ("old", "remove"):
-        local.preflight(data, plan, phase)
+        local.preflight(data, plan, phase, after_update=(phase == "remove"))
+        if phase == "remove":
+            require(same_version(plan, "new") and base.marker() and data["profile_files"] > 0
+                    and successful_update(base.check["journal"](plan["app"]), plan), "readback")
         return
     media = base.check["run"]("findmnt", "-rn", "-M", str(base.MEDIA), "-o", "FSTYPE,OPTIONS").split()
     require(len(media) == 2 and media[0] == "iso9660"
@@ -193,18 +197,39 @@ def quiet():
             "unsafe-process")
 
 
+def visible_page(labels, plan, data):
+    # Keep only a fixed vocabulary. No window contents or raw errors.
+    for key, text in (("daily_reading", "正在读取软件目录"), ("daily_center", "统一更新中心"),
+                      ("daily_no_updates", "本机目录未发现新版本"), ("daily_partial", "部分软件未能检查更新"),
+                      ("daily_meta", plan["package"] + " · " + plan["new"]["version"] + " · 厂商官方"),
+                      ("daily_title", TITLES[plan["app"]])):
+        if text in labels:
+            data[key] = True
+    require("页面加载超时" not in labels, "page-timeout")
+    require("页面暂不可用" not in labels, "page-unavailable")
+
+
 class Session(local.Session):
     def review(self, main):
         if base.phase == "old":
             return super().review(main)
         quiet()
         ui, plan = base.ui, base.plan
+        labels = ui["labels"](main)
+        visible_page(labels, plan, base.data)
+        if not self.search:
+            if "正在读取软件目录" in labels:
+                base.data["daily_home_busy"] = True
+                self.reason = "home-busy"
+                return None
+            base.data["daily_home_ready"] = "浏览软件目录" in labels
         if base.phase == "remove":
             if not self.search:
                 boxes = [w for w in ui["mapped"](main) if isinstance(w, base.Gtk.SearchEntry)]
                 require(len(boxes) == 1, "cannot-remove")
                 boxes[0].set_text(plan["vendor"]["name"])
                 self.search = True
+                self.start, self.reason = time.monotonic(), "cannot-remove"
                 return None
             candidates = [w for w in ui["mapped"](main) if isinstance(w, base.Gtk.Button)
                           and w.has_css_class("store-shortcut") and TITLES[plan["app"]] in ui["labels"](w)
@@ -226,11 +251,13 @@ class Session(local.Session):
             if len(rows) != 1:
                 return None
             rows[0].get_parent().select_row(rows[0])
+            base.data["daily_selected"] = bool(rows[0].is_selected())
             self.search = True
+            self.start = time.monotonic()
             self.reason = "no-card"
             base.mark("updates")
             return None
-        if "其他已安装软件" not in ui["labels"](main):
+        if "其他已安装软件" not in labels:
             return None
         base.data["updates_page"] = True
         cards = [w for w in ui["mapped"](main) if w.has_css_class("ming-store-app-card")

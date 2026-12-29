@@ -139,7 +139,19 @@ def plan_matches(receipt, plan):
             and bool(re.fullmatch("[a-f0-9]{64}", receipt["digest"])))
 
 
-def preflight(data, plan, phase):
+def preflight_version(plan, phase, *, after_update=False):
+    if after_update:
+        # The separate daily upgrade lab retains *only* old.deb on read-only
+        # media, but the installed binary must now match the audited successor.
+        require(phase == "remove" and plan["app"] in ("marktext", "motrix")
+                and plan["app"] == plan["package"] and not plan["legacy"]
+                and plan["old"]["version"] != plan["new"]["version"]
+                and base.reviewed_removal_entry(plan["vendor"], plan), "bad-catalog")
+        return plan["new"]["version"]
+    return plan["old"]["version"]
+
+
+def preflight(data, plan, phase, *, after_update=False):
     check = base.check
     media = check["run"]("findmnt", "-rn", "-M", str(base.MEDIA), "-o", "FSTYPE,OPTIONS").split()
     require(len(media) == 2 and media[0] == "iso9660"
@@ -150,7 +162,7 @@ def preflight(data, plan, phase):
                 runtime_free_mib=shutil.disk_usage(os.environ["XDG_RUNTIME_DIR"]).free // 1024**2,
                 disk_free_mib=min(100000, shutil.disk_usage("/").free // 1024**2))
     pkg = plan["package"]
-    version = plan["old"]["version"]
+    version = preflight_version(plan, phase, after_update=after_update)
     expected = (dict(installed=True, architecture="amd64", version=version)
                 if phase != "old" else dict(installed=False))
     require(check["package_state"](pkg) == expected and not check["run"]("dpkg", "--audit")
