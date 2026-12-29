@@ -192,3 +192,20 @@ otherwise all five reviewed vendors are selected. The artifact prefix is
 `ming27-release-vendor-*`. No change to the historical candidate, no broad
 network, no real vendor accounts and no automatic acceptance of a vendor's
 first-run agreement is needed.
+
+The optional fifth argument selects a separate application toolkit scaling
+fixture (`100` or `200`) at the same 1024×768 physical X11 display. The script
+sets GTK/Qt scale environment variables, records the requested scale and real
+window geometry/intersection and closes each observed application normally.
+It retains separate screenshots and the exact requested scale in the result.
+This is a toolkit exploration lane; third-party programs may ignore a scale
+variable. It cannot verify Ming's production font scaling, all controls,
+keyboard navigation or actual accessibility from the environment variables.
+Those need native installed-system screenshots and application-specific tests.
+
+```sh
+bash tools/qa/catalog-release27/run 0 1 2g current 200
+```
+
+The evidence directory suffix is `-scale200` so it cannot overwrite the 100%
+results or inflate the count of independent products.
