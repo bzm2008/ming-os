@@ -311,12 +311,17 @@ def launch(package, conn, path, owned, classes, fixture, label, report, log):
     def observed_primary():
         windows = primary()
         if package in SETUP_PACKAGES:
-            for window_id, row in matches().items():
-                if not row['primary']:
-                    action = handle_dialog('setup', window_id, row)
-                    if action:
-                        report.setdefault('verified_local_onboarding_actions', []).append(action)
-                        return None
+            dialogs = {window_id: row for window_id, row in matches().items() if not row['primary']}
+            for window_id, row in dialogs.items():
+                action = handle_dialog('setup', window_id, row)
+                if action:
+                    report.setdefault('verified_local_onboarding_actions', []).append(action)
+                    return None
+            if dialogs:
+                # A main window behind an unhandled modal setup is not yet
+                # available to the ordinary user. Preserve the actual modal
+                # failure instead of counting the obscured main window.
+                return None
         if not windows and time.monotonic() - started > 15 and not app_processes(owned):
             raise RuntimeError('desktop launched but package process exited or never started')
         return windows
