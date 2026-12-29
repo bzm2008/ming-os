@@ -1672,7 +1672,28 @@ def _local_deb_outcome(result):
     return "retry", message or "无法确认安装结果，请检查系统安装状态后重试。"
 
 
-def _present_local_deb(window, controller, path, standalone=False):
+def _wps_helper():
+    location = pathlib.Path(__file__).resolve()
+    base = location.parent if location.parent.name == "assets" else pathlib.Path("/usr/local/lib/ming-os")
+    module = base / "ming_wps_handoff.py"
+    if not module.is_file() or module.is_symlink():
+        raise ValueError("官网交接组件不可用，请检查应用商店更新。")
+    spec = importlib.util.spec_from_file_location("ming_wps_handoff", module)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    return helper
+
+
+def _checked_wps_plan(helper, source, plan):
+    source.check()
+    selected = plan.get("primary", {})
+    if (plan.get("ok") and (selected.get("sha256"), selected.get("name"), selected.get("architecture"),
+            selected.get("version"), selected.get("archive_bytes")) !=
+            (helper.SHA256, helper.PACKAGE, helper.ARCH, helper.VERSION, helper.SIZE)):
+        raise ValueError("文件与商店核验的 WPS 版本不一致，未进入安装。")
+
+
+def _present_local_deb(window, controller, path, standalone=False, wps_transfer=None):
     """Review an untrusted file without touching the install path until confirmation."""
     from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
@@ -1748,9 +1769,11 @@ def _present_local_deb(window, controller, path, standalone=False):
     notice.add_css_class("deb-notice")
     notice.append(Gtk.Image(icon_name="dialog-warning-symbolic", pixel_size=21, valign=Gtk.Align.START))
     notice_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-    notice_text.append(label("请确认软件来源", "deb-caption"))
-    notice_text.append(label("此文件来自本地，尚未验证发布者。请仅安装从可信渠道获取的软件。",
-                             "deb-body", wrap=True))
+    source_title = label("请确认软件来源", "deb-caption")
+    source_hint = label("此文件来自本地，尚未验证发布者。请仅安装从可信渠道获取的软件。",
+                        "deb-body", wrap=True)
+    notice_text.append(source_title)
+    notice_text.append(source_hint)
     notice.append(notice_text)
     content.append(notice)
     description = label("", wrap=True, selectable=True, visible=False)
@@ -1802,6 +1825,8 @@ def _present_local_deb(window, controller, path, standalone=False):
     def closed(_dialog):
         nonlocal phase
         phase = "closed"
+        if wps_transfer:
+            wps_transfer.cleanup()
         if standalone:
             window.close()
 
@@ -1829,7 +1854,7 @@ def _present_local_deb(window, controller, path, standalone=False):
             return False
         reviewed = stamp
         source = pathlib.Path(detail["path"])
-        name.set_text("安装 " + detail["package"])
+        name.set_text("安装 WPS Office（金山办公）" if wps_transfer else "安装 " + detail["package"])
         name.set_tooltip_text(detail["package"])
         version.set_text("版本 " + detail["version"] + "　·　本地安装包")
         fields = (source.name, str(source.parent), GLib.format_size(stamp[-1]),
@@ -1838,6 +1863,13 @@ def _present_local_deb(window, controller, path, standalone=False):
             widget.set_text(value)
             widget.set_tooltip_text(value)
         grid.set_visible(True)
+        if wps_transfer and plan and plan.get("ok"):
+            source_title.set_text("已比对金山官网样本")
+            source_hint.set_text("文件大小、SHA256、包名、版本和架构均与商店记录一致。未验证厂商签名。请自行阅读厂商协议。")
+            values[1].set_text("本次下载的私有暂存目录")
+        if detail["package"] == "uuyc":
+            source_title.set_text("远程服务与数据清理风险")
+            source_hint.set_text("此版本安装后会启动系统级远控服务。厂商卸载脚本还会清理多个本地账户的配置及远程协助资料。")
         if plan is not None:
             policy = controller.core.install_review()
             dependency_box.set_visible(True)
@@ -1889,6 +1921,8 @@ def _present_local_deb(window, controller, path, standalone=False):
                 stamp = _local_deb_stamp(path)
                 detail = controller.local_deb_detail(path)
                 plan, problem = (None, "") if controller.live_mode() else controller.dependency_preview(detail)
+                if wps_transfer:
+                    _checked_wps_plan(_wps_helper(), wps_transfer, plan or {})
                 if stamp != _local_deb_stamp(path):
                     raise ValueError("文件在读取时已变化，请重新读取。")
                 GLib.idle_add(inspected, detail, stamp, "", plan, problem)
@@ -1939,6 +1973,8 @@ def _present_local_deb(window, controller, path, standalone=False):
 
         def worker():
             try:
+                if wps_transfer:
+                    wps_transfer.check()
                 if reviewed != _local_deb_stamp(path):
                     result = {"state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
                 else:
@@ -2980,6 +3016,114 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         except GLib.Error:
             add_message("暂时无法打开浏览器", "请检查默认浏览器后重试。", "warning")
 
+    wps_pending = {"cancel": None}
+
+    def wps_entry(selected=None):
+        """Receive a user-requested website file. The UI never handles a download grant."""
+        if jobs.closed or wps_pending["cancel"] is not None or controller.live_mode():
+            return
+        helper = _wps_helper()
+        stop = threading.Event()
+        wps_pending["cancel"] = stop
+        info = Adw.MessageDialog.new(window, "获取 WPS Office（金山办公）",
+            ("请在临时浏览器窗口中点击金山官网的 64 位 DEB 下载按钮，保持默认保存位置。"
+             "核验后会返回商店，安装前仍需你确认。完成或取消后只关闭这次临时窗口。")
+            if selected is None else "即将核对所选文件是否与本次金山官网的安装包一致。")
+        progress = Gtk.ProgressBar(show_text=True)
+        progress.set_text("等待官网下载" if selected is None else "准备核验")
+        info.set_extra_child(progress)
+        info.add_response("cancel","取消")
+        info.set_close_response("cancel")
+        info.set_default_response("cancel")
+        info.connect("response", lambda *_:stop.set())
+        info.present()
+        application.hold()
+
+        def completed(result, message):
+            accepted = not jobs.closed and not stop.is_set()
+            try:
+                if wps_pending["cancel"] is stop:
+                    wps_pending["cancel"] = None
+                info.close()
+                if result is not None:
+                    if not accepted:
+                        result.cleanup()
+                    else:
+                        try:
+                            result.check()
+                            _present_local_deb(window,controller,result.path,wps_transfer=result)
+                        except Exception:
+                            result.cleanup()
+                            raise
+                elif accepted:
+                    warning = Adw.MessageDialog.new(window,"WPS 下载或核验未完成",message)
+                    warning.add_response("stop","关闭")
+                    warning.add_response("retry","重新获取")
+                    warning.set_default_response("stop")
+                    warning.set_close_response("stop")
+                    warning.connect("response", lambda _, response: wps_entry() if response=="retry" else None)
+                    warning.present()
+            except Exception:
+                if not jobs.closed:
+                    add_message("无法交接 WPS 安装包", "文件已变化或无法读取，请重新获取。", "warning")
+            finally:
+                application.release()
+            return False
+
+        def show_progress(received, total):
+            if not stop.is_set() and wps_pending["cancel"] is stop:
+                progress.set_fraction(max(0.,min(received/total,1.)))
+                progress.set_text(("文件已核验" if received==total else
+                    "%s / %s" % (GLib.format_size(received),GLib.format_size(total))))
+            return False
+
+        def worker():
+            last = [0.]
+            def report(received,total):
+                now = time.monotonic()
+                if received==total or now-last[0]>=.25:
+                    last[0]=now
+                    GLib.idle_add(show_progress,received,total)
+            try:
+                result = (helper.verify_local(selected,cancel=stop,progress=report)
+                          if selected is not None else helper.download(cancel=stop,progress=report))
+                GLib.idle_add(completed,result,"")
+            except helper.HandoffError as error:
+                GLib.idle_add(completed,None,str(error))
+            except Exception:
+                GLib.idle_add(completed,None,"未能完成官网文件核验。请检查网络和可用空间。")
+        try:
+            threading.Thread(target=worker,name="wps-official-review",daemon=False).start()
+        except RuntimeError:
+            completed(None,"无法启动核验任务，请重试。")
+
+    def ask_wps():
+        dialog = Adw.MessageDialog.new(window, "从金山官网获取 WPS？",
+            "将打开独立的临时浏览器窗口，约下载 575 MB。只检查此次下载的 DEB，不读取其他下载。"
+            "若已下载相同版本，也可直接选择本地文件。")
+        dialog.add_response("cancel","取消")
+        dialog.add_response("local","已有 DEB")
+        dialog.add_response("site","前往官网下载")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        def choose(_window, answer):
+            if jobs.closed:
+                return
+            if answer=="site":
+                wps_entry()
+            elif answer=="local":
+                picker=Gtk.FileDialog(title="选择 WPS 官方 64 位 DEB")
+                def finish(obj, result):
+                    try:
+                        local=obj.open_finish(result)
+                        if local and local.get_path():
+                            wps_entry(local.get_path())
+                    except GLib.Error:
+                        pass
+                picker.open(window,None,finish)
+        dialog.connect("response",choose)
+        dialog.present()
+
     def action_button(row, item, forced_action=None):
         installed = item.get("_installed_state") or {"installed": False}
         action = forced_action or ("remove" if installed.get("installed") else "install")
@@ -2987,7 +3131,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button = Gtk.Button(label=labels[action], valign=Gtk.Align.CENTER)
         button.store_action = action
         homepage = official_link(item)
-        if homepage and item.get("source_id") == "vendor-official":
+        branded_wps = (item.get("source_id")=="vendor-official" and item.get("app_id")=="wps"
+                       and homepage=="https://linux.wps.cn/" and item.get("installation_mode")=="user-provided")
+        if homepage and item.get("source_id") == "vendor-official" and not (
+                branded_wps and not installed.get("installed") and not controller.live_mode()):
             website_button = Gtk.Button(label=website_label(item), valign=Gtk.Align.CENTER)
             website_button.set_tooltip_text("在浏览器打开官方页面，软件不会自动安装")
             website_button.connect(
@@ -3022,6 +3169,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             button.set_sensitive(False)
             button.set_label("暂不可安装")
             button.set_tooltip_text(str(item.get("disabled_reason") or "来源身份尚未固定。"))
+        elif branded_wps and not installed.get("installed"):
+            button.set_label("获取 WPS")
+            button.set_tooltip_text("官网获取或核验已下载的 64 位安装包")
+            button.connect("clicked", lambda *_:ask_wps())
         elif (item.get("installation_mode") == "user-provided"
               and not installed.get("installed")):
             button.set_label(
@@ -4007,6 +4158,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         page_generation["value"] += 1
         current_page["name"] = "closed"
         jobs.closed = True
+        if wps_pending["cancel"] is not None:
+            wps_pending["cancel"].set()
         if download_refresh["source"]:
             GLib.source_remove(download_refresh["source"])
             download_refresh["source"] = 0

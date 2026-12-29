@@ -54,6 +54,7 @@ cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installe
 cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
 cmp assets/ming_apt_plan.py "$root/usr/local/lib/ming-os/ming_apt_plan.py"
 cmp assets/ming_market27.py "$root/usr/local/lib/ming-os/ming_market27.py"
+cmp assets/ming_wps_handoff.py "$root/usr/local/lib/ming-os/ming_wps_handoff.py"
 cmp assets/ming_install_review.py "$root/usr/local/lib/ming-os/ming_install_review.py"
 offline="$root/usr/local/lib/ming-os/apt-file-methods"
 test "$(find "$offline" -mindepth 1 -maxdepth 1 | wc -l)" = 2
