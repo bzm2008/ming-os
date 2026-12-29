@@ -19,6 +19,7 @@ with patch.object(sys, "path", sys.path.copy()), patch.dict(sys.modules):
     sys.modules.pop("vm_guest", None)
     sys.modules.pop("vm_scope", None)
     runner = runpy.run_path(str(HERE / "vm_run.py"))
+    feishu = runpy.run_path(str(HERE / "vm_feishu.py"))
 scope = runner["scope"]
 guest = runner["vm_guest"]
 
@@ -89,6 +90,37 @@ class BrandVM(unittest.TestCase):
                 path.write_text(json.dumps(dict(good, **change)))
                 with self.assertRaises(ValueError):
                     scope.request(path)
+
+    def test_feishu_static_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "example"
+            good = dict(mode="static", brands=["feishu"], attempt=1)
+            path.write_text(json.dumps(good))
+            self.assertEqual(scope.request(path), good)
+            for change in (dict(brands=["codebuddy"]), dict(brands=["feishu", "wps"]),
+                           dict(image=scope.IMAGE), dict(attempt=True)):
+                path.write_text(json.dumps(dict(good, **change)))
+                with self.assertRaises(ValueError):
+                    scope.request(path)
+            with self.assertRaises(ValueError):
+                scope.plan("codebuddy", None, scope.OLD)
+
+    def test_feishu_exact_hosts_and_no_publisher_hash_claim(self):
+        pin = feishu["PIN"]
+        fields = {"Package": pin["package"], "Version": pin["version"], "Architecture": "amd64"}
+        entry = dict(name=pin["desktop"], regular=True, root=True, writable=False,
+                     fields={"Exec":pin["command"]}, sha256=pin["desktop_sha256"])
+        report = dict(pin, app="feishu", metadata_read=True, download_verified=True, launchers=[entry],
+                      installed=False, launched=False, release_approved=False, stage="inspected", fields=fields,
+                      project_pin_checked=True, publisher_sha256=None, primary_signature_verified=False, nonroot_files=0)
+        for host in ("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com"):
+            self.assertEqual(feishu["verify"](dict(report,host=host))["host"],host)
+        for change in (dict(host="lf10-ug-sign.feishucdn.com"),dict(host=pin["host"]+".other"),
+                       dict(sha256="8"*64),dict(project_pin_checked=False),dict(publisher_digest_checked=True)):
+            with self.assertRaises(ValueError):
+                feishu["verify"](dict(report, **change))
+        result = feishu["signals"](b"apt-config shell SECRET\n chmod 4755 example\n# not exported")
+        self.assertEqual(result, {"repo":[1], "chmod":[2]})
 
     def test_pinned_evidence(self):
         for app, pin in scope.PINS.items():

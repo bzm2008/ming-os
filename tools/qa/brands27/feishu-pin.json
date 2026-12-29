@@ -1,0 +1,33 @@
+{
+  "host": "lf26-ug-sign.feishucdn.com",
+  "sha256": "5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
+  "bytes": 434777920,
+  "publisher_digest_checked": false,
+  "units": [],
+  "special_modes": 0,
+  "maintainers": {
+    "postinst": {
+      "sha256": "b6de991cca7260deec1f92b178675d0d8d54af537274adf1ccd2da5f2962901c",
+      "features": [
+        "desktop",
+        "distribution"
+      ]
+    },
+    "postrm": {
+      "sha256": "93de4285145e76699780fe66e32872f1165ff0ce3290dee1d842157d7d101ebc",
+      "features": []
+    },
+    "prerm": {
+      "sha256": "003df6558b9f7aa7c93d798b9df64d4b0ed1110d1bfff8545e3d71ca8e3f1260",
+      "features": [
+        "desktop",
+        "distribution"
+      ]
+    }
+  },
+  "package": "bytedance-feishu-stable",
+  "version": "8.4.23-0",
+  "desktop": "bytedance-feishu.desktop",
+  "desktop_sha256": "3709ceb0f70377791deba99c3279dcbde1282ab7f2c0f8567b9442578e8cd0da",
+  "command": "/usr/bin/bytedance-feishu-stable %U"
+}

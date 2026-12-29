@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
+      mode: ${{ steps.selection.outputs.mode }}
       brands: ${{ steps.selection.outputs.brands }}
       image: ${{ steps.selection.outputs.image }}
     steps:
@@ -34,12 +35,14 @@ jobs:
         brand: ${{ fromJSON(needs.scope.outputs.brands) }}
     env:
       BRAND: ${{ matrix.brand }}
+      MODE: ${{ needs.scope.outputs.mode }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Bind the exact image job and audited candidate source
         id: image
+        if: needs.scope.outputs.mode == 'vm'
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_PIN: ${{ needs.scope.outputs.image }}
@@ -66,6 +69,7 @@ jobs:
           jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        if: needs.scope.outputs.mode == 'vm'
         with:
           ref: ${{ steps.image.outputs.sha }}
           path: pinned-brand-source
@@ -82,6 +86,7 @@ jobs:
             assets/ming-store-catalog/vendor-official.json
           sparse-checkout-cone-mode: false
       - name: Install disposable QA tools on the hosted runner
+        if: needs.scope.outputs.mode == 'vm'
         run: |
           set -euo pipefail
           test -c /dev/kvm
@@ -120,6 +125,9 @@ jobs:
             command=(/qa/probe.py inspect "$BRAND" /packet)
             if [[ $mode == launcher ]]; then
               command=(/qa/vm_scope.py inspect "$BRAND")
+              if [[ "$MODE" == static && "$BRAND" == feishu ]]; then
+                command=(/qa/vm_feishu.py)
+              fi
             fi
             timeout --kill-after=6s 410s docker run --rm --network none --read-only --security-opt=no-new-privileges --cap-drop=ALL \
               --user "$(id -u):$(id -g)" --memory=1536m --cpus=2 --pids-limit=100 \
@@ -127,6 +135,12 @@ jobs:
               -v "$PWD/tools/qa/brands27:/qa:ro" -v "$RUNNER_TEMP/packet:/packet:rw" \
               ming-brand-review python3 -IB "${command[@]}"
           done
+          if [[ "$MODE" == static ]]; then
+            test "$BRAND" = feishu && test -f "$RUNNER_TEMP/packet/static.json" && test ! -L "$RUNNER_TEMP/packet/static.json" || exit 1
+            jq -e '.static_only and .project_pin_checked and .publisher_digest_checked == false and .installed == false and .launched == false' "$RUNNER_TEMP/packet/static.json"
+            cp "$RUNNER_TEMP/packet/static.json" "$RUNNER_TEMP/brand-report.json"
+            exit 0
+          fi
           genisoimage -quiet -r -V MINGDOM27 -o "$RUNNER_TEMP/brand.iso" -graft-points "old.deb=$RUNNER_TEMP/packet/official.deb"
       - name: Prefetch only missing dependencies from the ISO's signed Debian indexes
         if: matrix.brand == 'wps'
@@ -145,6 +159,7 @@ jobs:
             -v "$RUNNER_TEMP/dependency-input:/input:ro" -v "$RUNNER_TEMP/deps:/output:rw" \
             ming-brand-review /usr/bin/python3 -IB /qa/brands27/vm_scope.py fetch "$BRAND"
       - name: Fresh isolated KVM and a real local Store transaction per boot
+        if: needs.scope.outputs.mode == 'vm'
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
         run: |

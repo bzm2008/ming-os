@@ -27,6 +27,10 @@ def require(ok, error="unverified"):
 def request(path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024)
     obj = json.loads(path.read_bytes())
+    if type(obj) is dict and obj.get("mode") == "static":
+        require(set(obj) == {"mode", "brands", "attempt"} and obj["brands"] == ["feishu"]
+                and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
+        return obj
     require(type(obj) is dict and set(obj) == {"brands", "image", "attempt"})
     brands = obj["brands"]
     require(type(brands) is list and 1 <= len(brands) <= 3 and all(v in LIVE_BRANDS and v in PINS for v in brands)
@@ -37,8 +41,9 @@ def request(path):
     return obj
 
 
-def verified(app, report):
-    pin = PINS[app]
+def verified(app, report, pin=None):
+    if pin is None:
+        pin = PINS[app]
     require(report["app"] == app and report["metadata_read"] is report["download_verified"] is True
             and report["installed"] is report["launched"] is report["release_approved"] is False
             and report["stage"] == "inspected" and "failure" not in report)
@@ -138,7 +143,8 @@ def main():
     if mode == "select":
         row = request(HERE / "vm-request.json")
         print("brands=" + json.dumps(row["brands"]))
-        print("image=" + row["image"])
+        print("image=" + row.get("image", ""))
+        print("mode=" + row.get("mode", "vm"))
     elif mode == "inspect":
         inspect(sys.argv[2])
     elif mode == "fetch":
