@@ -22,8 +22,14 @@ group=$(sed -n 's/.*ming.group=\([a-z0-9]*\).*/\1/p' /proc/cmdline)
 phase=$(sed -n 's/.*ming.phase=\([a-z]*\).*/\1/p' /proc/cmdline)
 if [[ $phase == prepare || $phase == upgrade ]]; then
     modprobe virtio_net
-    ip addr add 10.0.2.15/24 dev eth0
-    ip link set eth0 up
+    # The distro initrd can rename the one synthetic virtio NIC before PID 1.
+    mapfile -t adapters < <(ls /sys/class/net | grep -vx lo)
+    [[ ${#adapters[@]} == 1 && ${adapters[0]} =~ ^(eth|en)[a-z0-9]+$ ]]
+    nic=${adapters[0]}
+    [[ $(basename "$(readlink -f "/sys/class/net/$nic/device/driver")") == virtio_net ]]
+    echo "MING_STAGE relay $nic"
+    ip address replace 10.0.2.15/24 dev "$nic"
+    ip link set "$nic" up
 else
     [[ $(ls /sys/class/net) == lo ]]
 fi
