@@ -29,10 +29,9 @@ def require(check, label):
         raise RuntimeError(label)
 
 
-def control(temp, relation, arch="all"):
+def control(temp, relation, arch="all", name="ming-qa-preview"):
     src = temp / "qa-root" / "DEBIAN"
     src.mkdir(parents=True, exist_ok=True)
-    name = "ming-qa-preview"
     path = temp / "人工合成 local fixture.deb"
     (src / "control").write_text(
         "Package: %s\nVersion: 1.0\nArchitecture: %s\nInstalled-Size: 4\n"
@@ -198,11 +197,26 @@ def main():
         require(conflict["code"] in ("conflict", "remove"), "conflicts " + conflict["code"])
         control(temp, "Depends: " + name, "arm64")
         require(local()["code"] == "architecture", "foreign architecture")
+        # Two publisher control archives contain a legacy mixed-case Package.
+        # Observe Debian's actual readers before deciding whether to admit it.
+        raw="Ming-QA-Case-Check"
+        mixed=control(temp, "", name=raw)
+        fields=subprocess.check_output(["dpkg-deb","--field",str(mixed),"Package","Version","Architecture"],
+                                       timeout=12,universal_newlines=True).splitlines()
+        show=subprocess.check_output(["dpkg-deb","--show","--showformat=$""{Package}",str(mixed)],
+                                     timeout=12,universal_newlines=True)
+        name_field,=[field.partition(":")[2].strip() for field in fields if field.startswith("Package:")]
+        require(name_field in (raw,raw.lower()) and show in (raw,raw.lower()),"unknown name")
+        normalized=plan.preview(mixed,raw.lower(),"1.0",local=True)
+        observed=dict(archive_input=raw,field=name_field,show=show,
+                      resolver=normalized["code"],raw_accepted=plan.preview(mixed,raw,"1.0",local=True)["ok"])
+        print("Synthetic mixed-case identity",json.dumps(observed),file=sys.stderr)
+        require(observed["raw_accepted"] is False,"unverified package admitted")
         require(before == hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).digest(), "dpkg was modified")
         print(json.dumps(dict(ok=True, package=name, version=pkg.version, download=initial["download_bytes"],
-                              digest=initial["digest"], tests=["trusted-repository", "pre-depends", "path-space",
+                              digest=initial["digest"], mixed_case=observed, tests=["trusted-repository", "pre-depends", "path-space",
                               "offline-cache", "corrupt-cache", "missing", "conflict", "wrong-arch", "dpkg-intact",
-                              "ordinary-root-digest", "ordinary-cache", "unreadable-cache", "ordinary-corrupt"])))
+                              "ordinary-root-digest", "ordinary-cache", "unreadable-cache", "ordinary-corrupt","mixed-case-readback"])))
     cache.close()
 
 

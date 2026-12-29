@@ -81,3 +81,20 @@ def test_linux_client_real_selector_and_bound_redirect_only():
     for bad in (dest.replace("dldir.","new."),dest.replace(".deb",".deb.evil"),redirect):
         with pytest.raises(ValueError):
             gate.redirect_request(request,None,302,"",{},bad)
+
+
+def test_classin_public_selector_requires_current_linux_arch_and_original_download():
+    home,url,size,signature=src["STATIC"]["classin"]
+    assert home=="https://www.classin.com/sysshare/custom/download_conf.json"
+    assert size==490006784 and signature is None
+    version="6.0.11.2387"
+    def select(link=url, target=version):
+        return src["release"]("classin",lambda _:json.dumps(
+            dict(eeocn_linux_amd64_version=target,eeocn_linux_amd64=link,eeocn_linux_arm64=url)))
+    assert select()==(url,url,size,None)
+    for link in (url.replace("amd64","arm64"),url+"?temp=1",url.replace("https","http"),
+                 url.replace("www.eeo.cn","www.eeo.cn.invalid")):
+        with pytest.raises(ValueError):
+            select(link)
+    with pytest.raises(ValueError):
+        select(target="6.0.11.2388")

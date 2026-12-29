@@ -17,6 +17,8 @@ WEB = "https://linux.wps.cn/"
 # Each tuple binds the page/selector, final public path, expected length,
 # and when available the SHA-256 returned directly by the publisher.
 STATIC = {
+    "classin": ("https://www.classin.com/sysshare/custom/download_conf.json",
+                "https://www.eeo.cn/download/client/classin_6.0.11.2387_amd64.deb",490006784,None),
     "workbuddy": (WORKBUDDY, WB_ROOT+"workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
                   450449560, "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22"),
     "wps": (WEB, WPS, None, None),
@@ -89,7 +91,11 @@ def metadata(url):
 def release(app, read=metadata):
     entry,expected,size,sha=STATIC[app]
     url=entry or expected
-    if app=="workbuddy":
+    if app=="classin":
+        doc=json.loads(read(entry))
+        require(doc["eeocn_linux_amd64_version"]=="6.0.11.2387","release-changed")
+        url=validate_url(doc["eeocn_linux_amd64"],expected)
+    elif app=="workbuddy":
         doc=json.loads(read(entry))
         require(doc["version"]==doc["productVersion"]=="5.11.8.45417984" and doc["sha256hash"]==sha,
                 "release-changed")
