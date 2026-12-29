@@ -42,7 +42,7 @@ def wait_for(predicate, name, timeout=16):
     raise TimeoutError(name)
 
 
-def launch(app, files, find_window):
+def launch(app, files, find_window, stderr=subprocess.DEVNULL):
     args = ["flatpak", "run", "--user"]
     if app in (GRAPHS, COMPARE, SWITCH, COLLISION):
         args += ["--file-forwarding", app, "@@", *(str(f) for f in files), "@@"]
@@ -52,7 +52,7 @@ def launch(app, files, find_window):
         args += [app, *(str(f) for f in files)]
     else:
         raise ValueError("unknown workload")
-    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr)
     wait_for(lambda: find_window(app), "application window")
     time.sleep(2)
     require(proc.poll() is None and wait_for(lambda: find_window(app), "stable window", 5), "program exited")
@@ -100,6 +100,18 @@ def save_file(path):
 
 
 def graphs(find_window, capture, close):
+    with tempfile.TemporaryFile() as trace:
+        try:
+            _graph_task(find_window, capture, close, trace)
+        except Exception:
+            trace.seek(0)
+            messages = trace.read(24576).decode("utf-8", "replace").splitlines()
+            event("task_step", app_id=GRAPHS, step="private fixture diagnostics",
+                  log=[line[:180] for line in messages[-10:]])
+            raise
+
+
+def _graph_task(find_window, capture, close, trace):
     root = Path.home() / "ming-graphs"
     root.mkdir(mode=0o700)
     paths = [root / "linear.txt", root / "quadratic.txt"]
@@ -107,7 +119,7 @@ def graphs(find_window, capture, close):
     for path, seq in zip(paths, ys):
         path.write_text("".join(f"{x} {y}\n" for x, y in zip(xs, seq)))
     initial = [digest(path) for path in paths]
-    process = launch(GRAPHS, paths, find_window)
+    process = launch(GRAPHS, paths, find_window, trace)
     event("task_step", app_id=GRAPHS, step="import parameters")
     # Upstream v2.0.10 focuses the Import button for tabular data.
     graph_key("Return")
@@ -120,8 +132,23 @@ def graphs(find_window, capture, close):
     values = [item["data"][:2] for item in data["data"]]
     require(len(values) == 2 and all([xs, seq] in values for seq in ys), "project series mismatch")
     event("task_step", app_id=GRAPHS, step="saved two editable series", sha256=digest(project))
-    event("task_step", app_id=GRAPHS, step="export figure requested", series=values)
+    require([digest(p) for p in paths] == initial, "changed input")
+    saved = digest(project)
+    time.sleep(1.5)
+    event("task_step", app_id=GRAPHS, step="post-save process", status=process.poll(), series=values)
+    if process.poll() is None:
+        window, _, _ = wait_for(lambda: find_window(GRAPHS), "after project save", 6)
+        close(GRAPHS, window)
+    first_status = process.wait(8)
+    event("task_step", app_id=GRAPHS, step="reopen requested", prior_exit=first_status)
+    process = launch(GRAPHS, [project], find_window, trace)
+    window, _, geo = wait_for(lambda: find_window(GRAPHS), "reopened chart")
+    wait_for(lambda: "two-series" in active()[1].lower(), "saved project not reopened", 8)
+    proof = capture(geo, True)
+    event("task_step", app_id=GRAPHS, step="reopened saved project", sha256=digest(project),
+          image_sha256=proof["image_sha256"])
     graph_key("ctrl+e")
+    event("task_step", app_id=GRAPHS, step="export settings", status=process.poll())
     graph_key("Return")
     save_file(image_path)
     with Image.open(image_path) as chart:
@@ -134,16 +161,8 @@ def graphs(find_window, capture, close):
           dimensions=dims, color_pixels=colorful)
     window, _, _ = wait_for(lambda: find_window(GRAPHS), "after export")
     close(GRAPHS, window)
-    require(process.wait(8) == 0, "exit after save")
-    saved = digest(project)
-    event("task_step", app_id=GRAPHS, step="reopen requested")
-    process = launch(GRAPHS, [project], find_window)
-    window, _, geo = wait_for(lambda: find_window(GRAPHS), "reopened chart")
-    wait_for(lambda: "two-series" in active()[1].lower(), "saved project not reopened", 8)
-    proof = capture(geo, True)
-    close(GRAPHS, window)
-    require(process.wait(8) == 0 and digest(project) == saved and [digest(p) for p in paths] == initial,
-            "source or project changed")
+    require(process.wait(8) == 0 and first_status == 0 and digest(project) == saved
+            and [digest(p) for p in paths] == initial, "exit status or source/project changed")
     event("task_result", app_id=GRAPHS, input_sha256=initial, project_sha256=saved, series=values,
           png_sha256=digest(image_path), png_dimensions=dims, color_pixels=colorful, reopen=True, **proof)
 
@@ -236,16 +255,28 @@ def quick_pdf(find_window, capture, close):
     require([digest(path) for path in inputs] == originals, "source changed")
     event("task_step", app_id=QUICK, step="merged PDF readback", pages=2, order=texts,
           originals=originals, output_sha256=digest(output))
-    dialog, title, wm = active()
-    if int(dialog) != int(window, 16):
-        require("quickpdfjoin" in wm and title.lower() == "output pdf file successfully saved",
-                "unrecognized completion window " + title[:90])
-        geometry = command("xdotool", "getwindowgeometry", "--shell", dialog)
-        info = dict(row.split("=", 1) for row in geometry.splitlines() if "=" in row)
-        x, y, w, h = [int(info[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")]
-        require(350 < w < 600 and 90 < h < 220 and active()[0] == dialog, "unexpected success window")
-        command("xdotool", "mousemove", str(x + round(0.87*w)), str(y + round(0.75*h)), "click", "1")
-        wait_for(lambda: int(active()[0]) == int(window, 16), "return to PDF list", 5)
+    # Avalonia publishes the result document before mapping its modal dialog.
+    # Inspect that precise modal, even when the parent still owns X11 focus.
+    def success_dialog():
+        ids = command("xdotool", "search", "--onlyvisible", "--name", "^Output PDF File Successfully Saved$").splitlines()
+        if len(ids) == 1:
+            handle = ids[0]
+            wm_class = command("xprop", "-id", handle, "WM_CLASS").lower()
+            title = command("xdotool", "getwindowname", handle)
+            if "quickpdfjoin" in wm_class and title.lower() == "output pdf file successfully saved":
+                return handle
+    dialog = wait_for(success_dialog, "success modal", 10)
+    geometry = command("xdotool", "getwindowgeometry", "--shell", dialog)
+    info = dict(row.split("=", 1) for row in geometry.splitlines() if "=" in row)
+    w, h = [int(info[k]) for k in ("WIDTH", "HEIGHT")]
+    require(350 < w < 600 and 90 < h < 220 and success_dialog() == dialog, "unexpected success window")
+    event("task_step", app_id=QUICK, step="success notification", geometry=[w, h])
+    command("xdotool", "mousemove", "--window", dialog, str(round(0.87*w)), str(round(0.75*h)))
+    time.sleep(0.25)
+    require(success_dialog() == dialog, "modal changed")
+    command("xdotool", "click", "1")
+    wait_for(lambda: int(active()[0]) == int(window, 16), "return to PDF list", 6)
+    time.sleep(0.4)
     close(QUICK, window)
     require(process.wait(8) == 0 and [digest(path) for path in inputs] == originals, "inputs or exit")
     event("task_result", app_id=QUICK, pages=2, order=texts, input_sha256=originals,
