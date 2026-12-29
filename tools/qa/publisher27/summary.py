@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/ming-compat"))
-from groups import request, select, RUNTIMES
+from groups import select, RUNTIMES
 import publisher27 as channel
 
 MEMORY = {"prepare": 4096, "old": 2048, "upgrade": 4096, "large": 4096, "small": 2048}
@@ -43,8 +43,9 @@ def approval(rows, app, action, runtime):
     fields = {(s, k): v for s, k, v in target["metadata"]}
     check(fields["Application", "name"] == app and fields["Application", "command"]
           and fields["Application", "runtime"] == channel._entry(app)["runtime"], "unexpected metadata")
-    return one(rows, "applied", type="flatpak", ok=True, app_id=app, origin=channel.REMOTE,
-               ref=target["ref"], commit=target["commit"])
+    applied = one(rows, "applied", type="flatpak", ok=True, app_id=app, origin=channel.REMOTE,
+                  ref=target["ref"], commit=target["commit"])
+    return {k: v for k, v in applied.items() if k != "event"}
 
 
 def summarize(out):

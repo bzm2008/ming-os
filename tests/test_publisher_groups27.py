@@ -21,3 +21,22 @@ class PublisherGroupTests(unittest.TestCase):
                         {"gnome51": ["se.sjoerd.Graphs", "se.sjoerd.Graphs"]}, {}, {"$command": []}):
             with self.subTest(invalid=invalid), self.assertRaises((ValueError, KeyError)):
                 groups.request(dict(valid, cohorts=invalid))
+
+    def test_application_record_excludes_only_outer_event_label(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("publisher_summary", Path(groups.__file__).with_name("summary.py"))
+        summary = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(summary)
+        app = "com.github.huluti.Curtail"
+        ch = summary.channel
+        record = dict(type="flatpak", ok=True, app_id=app, origin=ch.REMOTE, version="example",
+                      ref=f"app/{app}/x86_64/stable", commit="a"*64)
+        fields = [("Application", "name", app), ("Application", "command", "fixture"),
+                  ("Application", "runtime", ch._entry(app)["runtime"])]
+        plan = dict(event="review", app_id=app, action="install", fingerprint=ch.FINGERPRINT,
+                    url=ch.URL, remote=ch.REMOTE, runtime_commit="b"*64,
+                    target=dict(ref=record["ref"], commit=record["commit"], metadata=fields, download=1, size=2))
+        log = [plan, dict(record, event="applied")]
+        self.assertEqual(summary.approval(log, app, "install", "b"*64), record)
+        with self.assertRaises(ValueError):
+            summary.approval(log, app, "install", "c"*64)
