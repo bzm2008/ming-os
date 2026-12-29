@@ -351,7 +351,11 @@ class Status(panel.TopBar):
         self.tile_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
         self.tile_scroll.set_child(middle)
         content.append(self.tile_scroll)
-        self.center.connect("closed", lambda *_: self._set_editing(False))
+        from .tray27_gtk import Tray
+        self.tray = Tray(self.owner.application.get_dbus_connection(), self._tray_allowed,
+                         self.center.popdown)
+        content.append(self.tray.group)
+        self.center.connect("closed", self._center_closed)
 
         self.sliders, self.devices, self.readings = {}, {}, {}
         self.pending, self.targets, self.probes = {}, {}, {}
@@ -407,6 +411,14 @@ class Status(panel.TopBar):
         self.center_scroll.set_policy(Gtk.PolicyType.EXTERNAL, Gtk.PolicyType.AUTOMATIC)
         self.center_scroll.set_child(content)
         self.center.set_child(self.center_scroll)
+
+    def _tray_allowed(self):
+        state = getattr(self.owner.application, "shell_state", None)
+        return not self.stopped and self.center.get_mapped() and getattr(state, "locked", None) is False
+
+    def _center_closed(self, *_):
+        self.tray.group.set_expanded(False)
+        self._set_editing(False)
 
     def _build_preferences(self):
         row = Gtk.Box(spacing=8)
@@ -627,6 +639,7 @@ class Status(panel.TopBar):
 
     def stop_controls(self):
         self.stopped = True
+        self.tray.close()
         self._menu_check = None
         if self.clipboard_panel:
             self.clipboard_panel.stop()
