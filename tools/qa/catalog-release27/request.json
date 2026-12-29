@@ -1,1 +1,1 @@
-{"shards":[11],"shard_size":1,"memory":"2g","attempt":14,"mode":"native-history"}
+{"shards":[40,41],"shard_size":6,"memory":"2g","attempt":15,"mode":"current","targets":{"40":["kylin-video","strawberry","phototonic","efte","qgis","tomboy-ng"],"41":["dekko","searchmonkey","zeal","qmapshack","neochat","mupdf"]}}
