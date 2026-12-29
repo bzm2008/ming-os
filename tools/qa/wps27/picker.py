@@ -34,6 +34,9 @@ NOTES = ("native_candidate", "native_dialog", "native_widget", "native_active", 
          "portal_parent", "portal_bus", "portal_dialog", "portal_controls", "portal_location",
          "portal_entry", "portal_bound", "portal_submit", "file_returned", "review_dialog",
          "external_foreground", "native_selected", "native_open", "portal_action",
+         "portal_manager", "portal_init", "portal_user_unit", "portal_pid_unit",
+         "portal_fragment", "portal_start", "portal_rechecked", "ui_permission",
+         "ui_missing", "ui_process", "ui_os", "ui_bus_denied", "ui_bus_missing", "ui_glib",
          "handoff_rejected", "ui_timeout", "ui_type", "ui_attribute", "ui_refused", "ui_other")
 FLAGS = tuple("picker_" + s for s in STEPS + NOTES) + ("picker_private_copy", "picker_media_direct",
                                              "picker_package_unchanged")
@@ -178,8 +181,9 @@ def product_row(item):
 
 PORTAL = Path("/usr/libexec/xdg-desktop-portal-gtk")
 SERVICE = "org.freedesktop.impl.portal.desktop.gtk"
-PARENTS = {Path("/usr/lib/systemd/systemd"), Path("/usr/bin/dbus-daemon"),
-           Path("/usr/bin/dbus-broker-launch"), Path("/usr/libexec/xdg-desktop-portal")}
+SYSTEMD = "org.freedesktop.systemd1"
+UNIT = "xdg-desktop-portal-gtk.service"
+BUS = "org.freedesktop.DBus"
 
 
 def fixed_path(path, cwd):
@@ -197,19 +201,106 @@ def process(pid, allowed):
     return int(info["PPid"])
 
 
-def portal_owner(base):
-    Gio, GLib = base.Gio, base.GLib
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-    service = "org.freedesktop.DBus"
+class IdentityBus:
+    """Read-only requests to the bus and pinned owners; never activate a service."""
 
-    def lookup(method, name, signature):
-        return bus.call_sync(service, "/org/freedesktop/DBus", service, method,
-                             GLib.Variant("(s)", (name,)), GLib.VariantType.new(signature),
-                             Gio.DBusCallFlags.NO_AUTO_START, 600, None).unpack()[0]
+    def __init__(self, base, kind):
+        self.base = base
+        self.bus = base.Gio.bus_get_sync(kind, None)
+        self.deadline = time.monotonic() + 2.5
 
-    owner = lookup("GetNameOwner", SERVICE, "(s)")
-    require(lookup("GetConnectionUnixUser", owner, "(u)") == os.getuid())
-    return owner, lookup("GetConnectionUnixProcessID", owner, "(u)")
+    def call(self, owner, path, interface, method, signature, args, result):
+        Gio, GLib = self.base.Gio, self.base.GLib
+        timeout = min(600, int((self.deadline - time.monotonic()) * 1000))
+        require(timeout > 0)
+        return self.bus.call_sync(owner, path, interface, method, GLib.Variant(signature, args),
+                                  GLib.VariantType.new(result), Gio.DBusCallFlags.NO_AUTO_START,
+                                  timeout, None).unpack()[0]
+
+    def owner(self, name, uid, pid):
+        def lookup(method, arg, result):
+            return self.call(BUS, "/org/freedesktop/DBus", BUS, method, "(s)", (arg,), result)
+        unique = lookup("GetNameOwner", name, "(s)")
+        require(unique.startswith(":") and lookup("GetConnectionUnixUser", unique, "(u)") == uid
+                and lookup("GetConnectionUnixProcessID", unique, "(u)") == pid)
+        return unique
+
+    def unit(self, manager, name, pid, check_pid=False):
+        def lookup(method, signature, arg):
+            return self.call(manager, "/org/freedesktop/systemd1", SYSTEMD + ".Manager",
+                             method, signature, (arg,), "(o)")
+        path = lookup("GetUnit", "(s)", name)
+        if check_pid:
+            require(path == lookup("GetUnitByPID", "(u)", pid))
+
+        def field(interface, key):
+            return self.call(manager, path, "org.freedesktop.DBus.Properties", "Get", "(ss)",
+                             (SYSTEMD + "." + interface, key), "(v)")
+        require(field("Unit", "Id") == name and field("Unit", "LoadState") == "loaded"
+                and field("Unit", "ActiveState") == "active" and field("Service", "MainPID") == pid)
+        return field
+
+
+def standard_fragment(value, expected):
+    # Accept merged-/usr aliases only when they resolve to the packaged path.
+    path = Path(value)
+    require(path.is_absolute() and path.resolve(strict=True) == expected
+            and path in (expected, Path("/") / expected.relative_to("/usr")))
+    info = expected.lstat()
+    require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 65536
+            and os.access(expected, os.R_OK)
+            and all(p.stat().st_uid == 0 and not p.stat().st_mode & 0o022
+                    for p in (expected, *expected.parents)))
+
+
+def portal_identity(base, pid, ppid, note):
+    # systemd --user can be non-dumpable. Do not dereference its /proc/exe.
+    # Bind the portal's real PPid both to the session manager's authenticated
+    # bus connection and to PID 1's active user@UID.service MainPID.
+    uid = os.getuid()
+    require(uid == os.geteuid() and uid >= 1000 and pid > 1 and ppid > 1 and pid != ppid)
+    session = IdentityBus(base, base.Gio.BusType.SESSION)
+    owner = session.owner(SERVICE, uid, pid)
+    note("portal_bus")
+    manager = session.owner(SYSTEMD, uid, ppid)
+    note("portal_manager")
+    system = IdentityBus(base, base.Gio.BusType.SYSTEM)
+    init = system.owner(SYSTEMD, 0, 1)
+    note("portal_init")
+    parent = system.unit(init, "user@%d.service" % uid, ppid)
+    standard_fragment(parent("Unit", "FragmentPath"), Path("/usr/lib/systemd/system/user@.service"))
+    note("portal_user_unit")
+    field = session.unit(manager, UNIT, pid, check_pid=True)
+    note("portal_pid_unit")
+    standard_fragment(field("Unit", "FragmentPath"), Path("/usr/lib/systemd/user") / UNIT)
+    require(not field("Unit", "DropInPaths") and field("Service", "BusName") == SERVICE)
+    note("portal_fragment")
+    commands = field("Service", "ExecStart")
+    require(len(commands) == 1 and commands[0][0] == str(PORTAL)
+            and list(commands[0][1]) == [str(PORTAL)])
+    note("portal_start")
+    require(session.owner(SERVICE, uid, pid) == owner and session.owner(SYSTEMD, uid, ppid) == manager
+            and process(pid, {PORTAL}) == ppid)
+    note("portal_rechecked")
+    return owner, manager
+
+
+def error_label(base, exc):
+    for kind, label in ((PermissionError, "ui_permission"), (FileNotFoundError, "ui_missing"),
+                        (ProcessLookupError, "ui_process"), (TimeoutError, "ui_timeout"),
+                        (OSError, "ui_os"), (AttributeError, "ui_attribute"),
+                        (TypeError, "ui_type"), (RuntimeError, "ui_refused")):
+        if isinstance(exc, kind):
+            return label
+    if isinstance(exc, base.GLib.Error):
+        remote = base.Gio.DBusError.get_remote_error(exc)
+        if remote in (BUS + ".Error.AccessDenied", BUS + ".Error.AuthFailed"):
+            return "ui_bus_denied"
+        if remote in (BUS + ".Error.NameHasNoOwner", BUS + ".Error.ServiceUnknown",
+                      SYSTEMD + ".NoSuchUnit"):
+            return "ui_bus_missing"
+        return "ui_glib"
+    return "ui_other"
 
 
 def portal_session(base, main, note):
@@ -254,11 +345,8 @@ def portal_session(base, main, note):
         pid, = prop(window, "_NET_WM_PID", Xatom.CARDINAL)
         ppid = process(pid, {PORTAL})
         note("portal_executable")
-        process(ppid, PARENTS)
+        owner = portal_identity(base, int(pid), ppid, note)
         note("portal_parent")
-        owner, service_pid = portal_owner(base)
-        require(service_pid == pid)
-        note("portal_bus")
         return wid, int(pid), ppid, owner, store
     finally:
         conn.close()
@@ -528,8 +616,7 @@ class Picker:
             self.advance()
             return STEPS[self.index] != "closed"
         except Exception as exc:
-            self.note({AttributeError: "ui_attribute", TypeError: "ui_type",
-                       RuntimeError: "ui_refused"}.get(type(exc), "ui_other"))
+            self.note(error_label(self.base, exc))
             # Fail closed. No fallback keystrokes or interaction with a foreign
             # portal, polkit prompt, download page or vendor process.
             if self.window:

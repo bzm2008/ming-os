@@ -245,3 +245,110 @@ class NativeOrPortal(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.task.portal_step("selected")
         self.api.Action.do_action.assert_not_called()
+
+
+class PortalManagerIdentity(unittest.TestCase):
+    def setUp(self):
+        self.base = SimpleNamespace(Gio=SimpleNamespace(BusType=SimpleNamespace(SESSION=1, SYSTEM=2)))
+        self.bus = object.__new__(picker.IdentityBus)
+        self.owners = {picker.SERVICE: ":1.8", picker.SYSTEMD: ":1.2"}
+        self.credentials = {":1.8": (1000, 311), ":1.2": (1000, 203), ":1.0": (0, 1)}
+        self.unit = {"Id": picker.UNIT, "LoadState": "loaded", "ActiveState": "active",
+                     "MainPID": 311, "BusName": picker.SERVICE, "DropInPaths": [],
+                     "ExecStart": [(str(picker.PORTAL), [str(picker.PORTAL)])],
+                     "FragmentPath": "/usr/lib/systemd/user/" + picker.UNIT}
+        self.parent = {"Id": "user@1000.service", "LoadState": "loaded",
+                       "ActiveState": "active", "MainPID": 203,
+                       "FragmentPath": "/usr/lib/systemd/system/user@.service"}
+        self.by_pid = "/unit/gtk"
+        self.events = []
+        self.system = object.__new__(picker.IdentityBus)
+        self.bus.call = lambda *args: self.call(False, *args)
+        self.system.call = lambda *args: self.call(True, *args)
+        for patcher in (mock.patch.object(picker, "IdentityBus", side_effect=lambda _, kind:
+                                         self.bus if kind == 1 else self.system),
+                        mock.patch.object(picker.os, "getuid", return_value=1000),
+                        mock.patch.object(picker.os, "geteuid", return_value=1000),
+                        mock.patch.object(picker, "standard_fragment", side_effect=self.fragment),
+                        mock.patch.object(picker, "process", side_effect=self.portal_process)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def call(self, system, owner, path, iface, method, signature, args, result):
+        if method == "GetNameOwner":
+            return ":1.0" if system else self.owners[args[0]]
+        if method in ("GetConnectionUnixUser", "GetConnectionUnixProcessID"):
+            return self.credentials[args[0]][int(method == "GetConnectionUnixProcessID")]
+        self.assertEqual(owner, ":1.0" if system else ":1.2")
+        if method == "GetUnit":
+            self.assertEqual(args, ("user@1000.service" if system else picker.UNIT,))
+            return "/unit/user" if system else "/unit/gtk"
+        if method == "GetUnitByPID":
+            self.assertEqual(args, (311,))
+            return self.by_pid
+        self.assertEqual(method, "Get")
+        return (self.parent if system else self.unit)[args[1]]
+
+    @staticmethod
+    def fragment(value, expected):
+        picker.require(str(expected) == value)
+
+    @staticmethod
+    def portal_process(pid, allowed):
+        if pid == 203:
+            raise PermissionError("protected parent")
+        picker.require(pid == 311 and allowed == {picker.PORTAL})
+        return 203
+
+    def identify(self):
+        return picker.portal_identity(self.base, 311, 203, self.events.append)
+
+    def test_equivalent_parent_binding_never_reads_protected_exe(self):
+        self.assertEqual(self.identify(), (":1.8", ":1.2"))
+        picker.process.assert_called_once_with(311, {picker.PORTAL})
+        self.assertTrue(set(self.events) <= set(picker.NOTES))
+        self.assertIn("portal_rechecked", self.events)
+
+    def test_foreign_bus_pid_or_uid_never_accepted(self):
+        for name in self.credentials:
+            original = self.credentials[name]
+            for index in (0, 1):
+                altered = list(original)
+                altered[index] += 1
+                self.credentials[name] = altered
+                with self.assertRaises(RuntimeError):
+                    self.identify()
+            self.credentials[name] = original
+
+    def test_different_unit_or_override_rejected(self):
+        for unit in (self.unit, self.parent):
+            for key in ("Id", "MainPID", "LoadState", "ActiveState", "FragmentPath"):
+                with mock.patch.dict(unit, {key: "untrusted"}), self.assertRaises(RuntimeError):
+                    self.identify()
+        for change in (dict(ExecStart=[]), dict(ExecStart=[(str(picker.PORTAL), ["other"])]),
+                       dict(DropInPaths=["user override"]), dict(BusName="other")):
+            with mock.patch.dict(self.unit, change), self.assertRaises(RuntimeError):
+                self.identify()
+        self.by_pid = "/unit/other"
+        with self.assertRaises(RuntimeError):
+            self.identify()
+
+    def test_owner_replacement_refused_before_input(self):
+        with mock.patch.object(self.bus, "owner", side_effect=[":1.8", ":1.2", ":1.9"]):
+            with self.assertRaises(RuntimeError):
+                self.identify()
+        self.assertNotIn("portal_rechecked", self.events)
+
+    def test_no_fallback_on_bus_failure_and_only_fixed_error_labels(self):
+        with mock.patch.object(self.system, "unit", side_effect=PermissionError("private")):
+            with self.assertRaises(PermissionError):
+                self.identify()
+        self.base.GLib = SimpleNamespace(Error=ValueError)
+        self.base.Gio.DBusError = mock.Mock()
+        self.base.Gio.DBusError.get_remote_error.return_value = "org.freedesktop.DBus.Error.AccessDenied"
+        for error, flag in ((PermissionError("private"), "ui_permission"),
+                            (ValueError("private"), "ui_bus_denied"),
+                            (ProcessLookupError("private"), "ui_process"),
+                            (FileNotFoundError("private"), "ui_missing")):
+            self.assertEqual(picker.error_label(self.base, error), flag)
+            self.assertIn(flag, picker.NOTES)
