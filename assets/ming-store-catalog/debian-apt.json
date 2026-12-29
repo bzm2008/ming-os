@@ -1424,6 +1424,8 @@
       "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
       "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["imv.desktop"],
       "summary": "X11 和 Wayland 下查看本地图片", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "imv",
+      "launch_mode": "open-file", "file_mime_types": ["image/png", "image/jpeg", "image/gif"],
+      "installation_note": "通过图片选择器打开本地 PNG、JPEG 或 GIF 文件。",
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     },
     {
