@@ -127,6 +127,10 @@ class VM:
             if not (getattr(self, 'typing_check', False) and iso is None and nic == 'none'):
                 raise RuntimeError('typing checks require a private offline test session')
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQATyping'])
+        if name == 'ab':
+            if not (getattr(self, 'ab_check', False) and iso is None and nic == 'none'):
+                raise RuntimeError('application benchmarks require an offline disposable guest')
+            args.extend(['-smbios', 'type=1,manufacturer=QEMU,product=MingQAApps'])
         if name=='workspace':
             if not (getattr(self, 'workspace_check', False) and iso is None and nic == 'none'):
                 raise RuntimeError('desktop workspace checks require an offline disposable guest')
@@ -607,6 +611,10 @@ def cold_boot(vm,secret,cycles):
     if getattr(vm, "typing_check", False):
         from typing_probe import exercise_typing
         exercise_typing(vm, secret)
+        return
+    if getattr(vm, "ab_check", False):
+        from ab_probe import exercise_apps
+        exercise_apps(vm, secret)
         return
     if getattr(vm, "workspace_check", False):
         from workspace_probe import exercise_workspace
