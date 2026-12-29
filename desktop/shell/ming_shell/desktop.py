@@ -8,7 +8,7 @@ import threading
 import time
 
 import gi
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+from gi.repository import Gdk, GLib, Gtk
 
 from . import components_model, dock, x11
 
@@ -82,6 +82,7 @@ def lower_surface(window):
 
 
 def load_background(path, fit, viewport, scale):
+    from gi.repository import GdkPixbuf
     # Bound even old, externally referenced preferences before decoding. A
     # single pinned descriptor protects the dimension check against replacement.
     try:
