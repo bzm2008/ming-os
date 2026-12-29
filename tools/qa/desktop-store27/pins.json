@@ -1,0 +1,107 @@
+{
+  "note-gen": {
+    "name": "NoteGen",
+    "title": "NoteGen（笔记整理）",
+    "static_run": 52564755568,
+    "commit": "d7f3afac1a964ee4336d98d60767267057bb49e5",
+    "review_sha256": "3a24c2380a04be71ffead7d16fc1eacced81a90fe2ef4663a0e6b7174f08c648",
+    "package": "note-gen",
+    "desktop": "NoteGen.desktop",
+    "executable": "/usr/bin/note-gen",
+    "command": "note-gen %U",
+    "roots": [
+      "libwebkit2gtk-4.1-0",
+      "libayatana-appindicator3-1"
+    ],
+    "new": {
+      "fields": {
+        "Package": "note-gen",
+        "Version": "0.43.0",
+        "Architecture": "amd64",
+        "Installed-Size": "52397",
+        "Depends": "libappindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "md5sums": "b23ee4f2dfcdfc0da0bc7edde456faf122d50b6c838989f230cf2a2a01e12143",
+        "control": "2db64dbd74adb47c3f9107a1dfd3f908b7627d7341c322daa257f92c218b56fc"
+      },
+      "sha256": "8f4b46676d0e0b06794a49e6f26364fddbc0e4cf280e9696ca5f9ec535158231",
+      "size": 28637314,
+      "url": "https://github.com/codexu/note-gen/releases/download/note-gen-v0.43.0/NoteGen_0.43.0_amd64.deb",
+      "desktop_sha256": "c43da95f5f7df09ceee43af005ea26f2cfeae0e01adda5f87ff99fff7ab2fb9f",
+      "elf_sha256": "9d000213d7767121bc29a9c9e81326ca04954a3a9fc8dfa735a882a4420269bb",
+      "elf_bytes": 52951952
+    },
+    "old": {
+      "fields": {
+        "Package": "note-gen",
+        "Version": "0.42.0",
+        "Architecture": "amd64",
+        "Installed-Size": "51669",
+        "Depends": "libappindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "md5sums": "7cab11e90fde0fb9edd435a4117a3608977c7d57182ebd967d47225d857ce992",
+        "control": "90cbbdba1ba2085f8c9707500a6917b16e9b9f4d4dbf04d92ab89c13d122fbd5"
+      },
+      "sha256": "15734117b884093ce0eaf4b04de26dd99577883c7318287f84785cc3361da856",
+      "size": 28104824,
+      "url": "https://github.com/codexu/note-gen/releases/download/note-gen-v0.42.0/NoteGen_0.42.0_amd64.deb",
+      "desktop_sha256": "c43da95f5f7df09ceee43af005ea26f2cfeae0e01adda5f87ff99fff7ab2fb9f",
+      "elf_sha256": "ba488346f5dba36074d0377070937accf654255ad48d9aeb612cf2f89007b06c",
+      "elf_bytes": 52207376
+    }
+  },
+  "inknote": {
+    "name": "InkNote",
+    "title": "InkNote（Markdown 写作）",
+    "static_run": 52564755568,
+    "commit": "d7f3afac1a964ee4336d98d60767267057bb49e5",
+    "review_sha256": "687120253619be43263dd3f974ddeaf6ca9b5fc7c069f037fcb3ea51a738f915",
+    "package": "ink-note",
+    "desktop": "InkNote.desktop",
+    "executable": "/usr/bin/inknote",
+    "command": "inknote",
+    "roots": [
+      "libwebkit2gtk-4.1-0"
+    ],
+    "new": {
+      "fields": {
+        "Package": "ink-note",
+        "Version": "0.2.23",
+        "Architecture": "amd64",
+        "Installed-Size": "29309",
+        "Depends": "libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "control": "1391631c1da1bf01a481d899bcd6cf71ebb0c68d6466e45cf60549ac87aeaf50",
+        "md5sums": "e8b83fd70248a51e1f9251f2a51c33bab6f7f00be45ab95603c2476196f601d2"
+      },
+      "sha256": "565d0ed3d25535ad3e2b0cae27f560c7ff357674a68089eb2e210361a51e5a8d",
+      "size": 10648222,
+      "url": "https://github.com/likehao19/InkNote/releases/download/v0.2.23/InkNote-Linux-x86_64.deb",
+      "desktop_sha256": "4c62df991cc2856cc0b86f8f8f3806a81ef1d9bf2854d49b03403c5e8dc9289f",
+      "elf_sha256": "4f5a10f52fc346deef680e5a0df53bfe0600eb0d08f08e8ae94cdb27296ea11e",
+      "elf_bytes": 29880616
+    },
+    "old": {
+      "fields": {
+        "Package": "ink-note",
+        "Version": "0.2.22",
+        "Architecture": "amd64",
+        "Installed-Size": "29303",
+        "Depends": "libwebkit2gtk-4.1-0, libgtk-3-0"
+      },
+      "control": {
+        "control": "2c7cc3700640038f8930155a46efd8af2668a6f3f7a9cdb348f1b7864342014d",
+        "md5sums": "fffc5242ae03c13b8c26d594341572a7a4e5467198a3a0f4092065a2de40a6b7"
+      },
+      "sha256": "e37ce44aa0a7aa589cfeb3dbe5c90d8327482ab2c8223e34e0facec60265b560",
+      "size": 10653032,
+      "url": "https://github.com/likehao19/InkNote/releases/download/v0.2.22/InkNote-Linux-x86_64.deb",
+      "desktop_sha256": "4c62df991cc2856cc0b86f8f8f3806a81ef1d9bf2854d49b03403c5e8dc9289f",
+      "elf_sha256": "c3ede403b58a098e2f27600bd153a7ed117168d069662f9486bae8437bc36de4",
+      "elf_bytes": 29874656
+    }
+  }
+}

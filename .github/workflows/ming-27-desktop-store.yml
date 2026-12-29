@@ -1,0 +1,167 @@
+name: Ming 27 isolated desktop Store install and upgrade
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/desktop-store27/request.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scope:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      matrix: ${{ steps.selection.outputs.matrix }}
+      image: ${{ steps.selection.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: selection
+        run: |
+          set -euo pipefail
+          python3 -IB -m unittest discover -s tests -p test_desktop_store27.py
+          python3 -IB tools/qa/desktop-store27/tx.py select >> "$GITHUB_OUTPUT"
+  store:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include: ${{ fromJSON(needs.scope.outputs.matrix) }}
+    env:
+      APP: ${{ matrix.app }}
+      CASE_MODE: ${{ matrix.mode }}
+      PRIOR_RUN: ${{ matrix.run }}
+      PRIOR_COMMIT: ${{ matrix.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind the original independent audit and the selected release image job
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_PIN: ${{ needs.scope.outputs.image }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test ! -e "$RUNNER_TEMP/store-report.json"
+          echo '{"passed":false,"stage":"candidate"}' > "$RUNNER_TEMP/store-report.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_RUN" | jq -e --arg sha "$PRIOR_COMMIT" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_branch=="codex/ming-os-27-release" and
+            .head_sha==$sha and .event=="push" and .path==".github/workflows/ming-27-desktop-pairs.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRIOR_RUN/jobs?per_page=100" | jq -e --arg job "static ($APP)" '
+            any(.jobs[]; .name==$job and .conclusion=="success")'
+          gh run download "$PRIOR_RUN" -n "ming27-desktop-pair-$APP" --dir "$RUNNER_TEMP/prior"
+          python3 -IB tools/qa/desktop-store27/tx.py prior "$APP" "$RUNNER_TEMP/prior/report.json"
+          read -r run sha digest bytes <<< "$IMAGE_PIN"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json profile.json index-check.json ming-os-27.0.0-amd64.iso; do
+            test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
+          jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          path: pinned-store-source
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store.py
+            assets/ming-package-installer.py
+            assets/ming_apt_plan.py
+            assets/ming_install_review.py
+            assets/ming_market27.py
+            assets/ming_wps_handoff.py
+            assets/ming-store-core.py
+            assets/ming-store-control.py
+            assets/ming-store-catalog/vendor-official.json
+          sparse-checkout-cone-mode: false
+      - name: Verify the exact two publisher release records
+        env:
+          DESKTOP_PAIR_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout -k 5s 90s python3 -IB tools/qa/desktop-store27/prepare_tx.py attest "$APP" "$CASE_MODE" "$RUNNER_TEMP"
+      - name: Recheck tagged license and archive identities with no credentials
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng genisoimage xorriso squashfs-tools
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -yqq --no-install-recommends install linux-image-virtual
+          fi
+          echo '{"passed":false,"stage":"official-preflight"}' > "$RUNNER_TEMP/store-report.json"
+          install -d -m700 "$RUNNER_TEMP/packets" "$RUNNER_TEMP/deps"
+          timeout -k 5s 520s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" /usr/bin/python3 -IB \
+            tools/qa/desktop-store27/prepare_tx.py receive "$APP" "$CASE_MODE" "$RUNNER_TEMP"
+      - name: Offline read-only static recheck, no new vendor archive in guest
+        run: |
+          set -euo pipefail
+          timeout -k 5s 220s docker build --platform linux/amd64 -t ming-store-pair - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3 ca-certificates gpgv
+          DOCKER
+          timeout -k 5s 260s docker run --rm --init --platform linux/amd64 --network none --read-only \
+            --security-opt=no-new-privileges --cap-drop=ALL --user "$(id -u):$(id -g)" \
+            --memory=1800m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -e LANG=C.UTF-8 -v "$PWD/tools/qa:/repo/tools/qa:ro" \
+            -v "$RUNNER_TEMP/packets:/input/packets:ro" -v "$RUNNER_TEMP/prior:/input/prior:ro" \
+            ming-store-pair /usr/bin/python3 -IB /repo/tools/qa/desktop-store27/prepare_tx.py inspect \
+            "$APP" "$CASE_MODE" /input > "$RUNNER_TEMP/pair.json"
+          python3 -IB tools/qa/desktop-store27/prepare_tx.py pack "$APP" "$CASE_MODE" "$RUNNER_TEMP"
+      - name: Prefetch additive dependencies from the signed ISO indexes only
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          echo '{"passed":false,"stage":"signed-dependencies"}' > "$RUNNER_TEMP/store-report.json"
+          python3 -IB tools/qa/domestic27/dependencies.py extract "$RUNNER_TEMP"
+          timeout -k 5s 520s docker run --rm --init --platform linux/amd64 --read-only \
+            --security-opt=no-new-privileges --cap-drop=ALL --user "$(id -u):$(id -g)" \
+            --memory=1600m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=384m \
+            -e LC_ALL=C -v "$PWD/tools/qa:/repo/tools/qa:ro" \
+            -v "$RUNNER_TEMP/dependency-input:/input:ro" -v "$RUNNER_TEMP/deps:/output:rw" \
+            ming-store-pair /usr/bin/python3 -IB /repo/tools/qa/desktop-store27/prepare_tx.py dependencies "$APP"
+      - name: Click through the actual GTK Store in a clean disposable guest
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C pinned-store-source rev-parse HEAD)" = "$CANDIDATE_SHA"
+          echo '{"passed":false,"stage":"boot-validation"}' > "$RUNNER_TEMP/store-report.json"
+          sudo timeout --kill-after=15s 1880s env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -IB tools/qa/desktop-store27/host_tx.py "$RUNNER_TEMP" "$APP" "$CASE_MODE"
+          jq -e '.passed and .stage=="verified" and .release_hold and .release_approved==false and
+                 .store_transaction_verified and .cancellation_verified and .cold_reopen_verified and .normal_exit and
+                 .new.root_journal and .new.dpkg_verified and .new.enabled_after_claim and .new.link_down and
+                 .new.guest.rx_covers_object and .renderer_verified and .profile_preserved and .uninstall_verified and
+                 .remove.root_journal and .agreement_accepted==false' "$RUNNER_TEMP/store-report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-desktop-store-${{ matrix.app }}-${{ matrix.mode }}
+          path: ${{ runner.temp }}/store-report.json
+          if-no-files-found: error
+          retention-days: 14
