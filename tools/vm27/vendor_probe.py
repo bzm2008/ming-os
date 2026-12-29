@@ -138,7 +138,7 @@ def verify_payload(vm, g):
     for path, source in FILES.items():
         require(g.realpath(path) == path and g.is_file(path) and g.statns(path)["st_uid"] == 0
                 and g.read_file(path) == (vm.source / "assets" / source).read_bytes(), "installed source changed")
-    if vm.vendor_check=="tencent-meeting" and vm.report.get("profile")=="release-candidate":
+    if getattr(vm, "vendor_check", None) == "tencent-meeting" and vm.report.get("profile") == "release-candidate":
         for dest,source in (("/usr/local/bin/ming-permissions","ming-permissions.py"),
                 ("/usr/local/lib/ming-os/ming_permissions27.py","ming_permissions27.py"),
                 ("/usr/local/lib/ming-os/ming_portal27.py","ming_portal27.py")):

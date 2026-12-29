@@ -26,6 +26,25 @@ class VendorSession(unittest.TestCase):
                           release_eligible=True, build_id="2700-rc3-aaaaaaaaaaaa-20261227T101112Z")
         self.pin = "12345678901 " + "a"*40 + " " + "b"*64 + " 1800000000\n"
 
+    def test_shared_payload_check_supports_a_domestic_vm_without_vendor_flag(self):
+        vm = types.SimpleNamespace(source=ROOT, report={"profile": "release-candidate"})
+        disk = mock.Mock()
+        disk.realpath.side_effect = lambda path: path
+        disk.is_file.return_value = True
+        disk.statns.return_value = {"st_uid": 0}
+        disk.exists.return_value = False
+        files = dict(host.FILES)
+        settings = str(guest.HOME / ".config/ming/settings.json")
+        disk.read_file.side_effect = lambda path: (b'{"oobe":{"completed":true}}' if path == settings
+                                                    else (ROOT / "assets" / files[path]).read_bytes())
+        host.verify_payload(vm, disk)
+        disk.exists.assert_any_call("/etc/polkit-1/rules.d/47-ming-live.rules")
+        # The new Meeting-specific gate must still be evaluated for a Meeting VM.
+        vm.vendor_check = "tencent-meeting"
+        disk.is_file.side_effect = lambda path: path != "/usr/local/bin/ming-permissions"
+        with self.assertRaisesRegex(RuntimeError, "privacy code mismatch"):
+            host.verify_payload(vm, disk)
+
     def test_exact_rc3_media_only(self):
         result = host.candidate(self.pin, self.build, "a"*40, "qq")
         self.assertFalse(result["passed"])
