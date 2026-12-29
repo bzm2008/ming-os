@@ -1,1 +1,1 @@
-01 measure GIO child session identity on packaged 07 without changing the app
+02 require actual X11 PID, visibility, geometry, identity and painted content
