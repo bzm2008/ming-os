@@ -124,7 +124,7 @@ def prepare(vm):
     require(originals.isdisjoint(identities.values()), 'duplicate UUID')
     with appliance(vm,False) as (g,orig):
         require(build==orig, 'image changed')
-        paths={UNIT:SERVICE,CONFIG:json.dumps(dict(identities,build=build['build_id'])).encode()}
+        paths={UNIT:SERVICE,CONFIG:json.dumps(dict(identities,build=build['build_id'],extent=size)).encode()}
         paths['/etc/xdg/autostart/ming-qa-readonly.desktop'] = b'''[Desktop Entry]
 Type=Application
 Name=Ming storage QA

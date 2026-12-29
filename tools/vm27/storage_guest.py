@@ -28,7 +28,27 @@ def emit(record):
         fp.write('MING_STORAGE:' + json.dumps(record, separators=(',', ':')) + '\n')
 
 
-def mount_extra(uid, target, user, phase, external):
+def verify_scratch(disk, phase, external, expected_size):
+    # Linux virtio enumeration is asynchronous. Derive identity from the
+    # fixed filesystem UUID (caller), bus, serial, extent and root ancestry.
+    virtio = phase == 'joined' and not external
+    require(re.fullmatch('vd[a-z]+' if virtio else 'sd[a-z]+', disk.name))
+    node = Path('/sys/class/block', disk.name).resolve(strict=True)
+    require(any(c.startswith('usb') for c in node.parts) == external)
+    require(not (node/'partition').exists() and (node/'ro').read_text().strip() == '0')
+    require(4*1024**3 <= expected_size <= 24*1024**3 and
+            int((node/'size').read_text()) * 512 == expected_size)
+    for point in ('/', '/boot', '/home'):
+        dev = os.stat(point).st_dev
+        system = Path('/sys/dev/block', f'{os.major(dev)}:{os.minor(dev)}').resolve(strict=True)
+        require(node != system and node not in system.parents)
+    if virtio:
+        require((node/'serial').read_text().strip() == 'MingData')
+    elif not external:
+        require(any(re.fullmatch('ata[0-9]+', c) for c in node.parts))
+
+
+def mount_extra(uid, target, user, phase, external, expected_size):
     require(re.fullmatch('[a-f0-9-]{36}', uid) and target in ('extra', 'rejoined', 'portable', 'cut'))
     link = Path('/dev/disk/by-uuid') / uid
     deadline = time.monotonic() + 35
@@ -37,10 +57,7 @@ def mount_extra(uid, target, user, phase, external):
     disk = link.resolve(strict=True)
     require(stat.S_ISBLK(disk.stat().st_mode))
     # Only standalone filesystems on designated non-boot drives can be used.
-    require(bool(re.fullmatch('sd[a-z]+', disk.name)) if phase in ('cut', 'returned') or external else disk.name == 'vdb')
-    path = Path('/sys/class/block', disk.name).resolve(strict=True)
-    require(any(c.startswith('usb') for c in path.parts) == external)
-    require(not (path/'partition').exists())
+    verify_scratch(disk, phase, external, expected_size)
     directory = Path('/mnt') / target
     require(not directory.exists())
     directory.mkdir()
@@ -77,10 +94,10 @@ def exercise():
         if present:
             step = 'data'
             mount_extra(fixed['data'], {'joined':'extra', 'cut':'cut', 'returned':'rejoined'}[phase],
-                        user, phase, False)
+                        user, phase, False, fixed['extent'])
         if phase == 'joined':
             step = 'usb'
-            mount_extra(fixed['usb'], 'portable', user, phase, True)
+            mount_extra(fixed['usb'], 'portable', user, phase, True, fixed['extent'])
         step = 'check'
         for key, attached in (('data', present), ('usb', phase == 'joined')):
             require((Path('/dev/disk/by-uuid')/fixed[key]).exists() == attached)
