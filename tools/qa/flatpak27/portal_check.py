@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 import dbus
 import ming_portal27 as privacy
@@ -60,20 +61,44 @@ def document(app, other):
         doc = path.parent.name
         assert re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", doc)
 
-        def check_read(identity, allowed):
-            result = subprocess.run(["/usr/bin/flatpak", "run", "--user", identity, doc],
-                                    timeout=15, check=True, universal_newlines=True, stdout=subprocess.PIPE)
-            assert result.stdout.strip() == ("document-readable" if allowed else "no-document-access")
+        launches = set()
+        starts = []
 
-        for identity in (app, other):
-            docs.GrantPermissions(doc, identity, ["read"], signature="ssas", timeout=5)
-            assert store.documents(identity).get(doc) == str(sample)
-            check_read(identity, True)
+        def check_read(identity, stage, allowed):
+            # Never forward the sample or an open fd. Each foreground Flatpak
+            # reads the portal path itself, closes the file and exits before
+            # the next operation. Allow several boot ticks between instances.
+            time.sleep(.05)
+            with subprocess.Popen(["/usr/bin/flatpak", "run", "--user", identity, doc],
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  close_fds=True, universal_newlines=True) as proc:
+                try:
+                    output, _ = proc.communicate(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                    raise
+            assert proc.returncode == 0 and proc.pid not in launches
+            launches.add(proc.pid)
+            verdict, pid, start, error = output.split()
+            assert verdict == ("read" if allowed else "denied") and int(pid) > 0
+            assert int(start) > (starts[-1] if starts else 0)
+            starts.append(int(start))
+            print("DOC:", stage, verdict, proc.pid, int(pid), int(start), int(error), proc.returncode)
+
+        assert app != other and doc not in store.documents(app)
+        docs.GrantPermissions(doc, other, ["read"], signature="ssas", timeout=5)
+        check_read(other, "control_before", True)
+        check_read(app, "before_grant", False)
+        docs.GrantPermissions(doc, app, ["read"], signature="ssas", timeout=5)
+        assert store.documents(app).get(doc) == str(sample)
+        check_read(app, "granted", True)
         store.revoke(app, doc, str(sample))
         assert doc not in store.documents(app) and store.documents(other).get(doc) == str(sample)
-        check_read(app, False)
-        check_read(other, True)
+        check_read(app, "revoked", False)
+        check_read(app, "reopened", False)
+        check_read(other, "control_after", True)
         assert sample.read_bytes() == b"QA document\n"
-        print("PASS: document portal isolated read and revoke, second application and source unaffected")
+        print("PASS: document portal denied, granted, revoked and denied on reopen, control and source unaffected")
     finally:
         store.close()
