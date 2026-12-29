@@ -1,0 +1,1121 @@
+{
+  "schema": "ming.catalog.extra-review-seeds.v1",
+  "review_date": "2026-12-29",
+  "applications": [
+    {
+      "app_id": "ente-photos",
+      "name": "Ente Photos",
+      "repository": "ente/photos-desktop",
+      "scenario": "家庭相册、照片导入和资料整理",
+      "zh_search": "照片 相册 本地导入",
+      "pinyin_search": "zhao pian xiang ce",
+      "aliases": [
+        "ente photos",
+        "ente-photos",
+        "ente"
+      ],
+      "publisher_docs": [
+        "https://ente.com/photos/download/desktop/",
+        "https://github.com/ente/ente/tree/main/desktop",
+        "https://help-content.ente.io/help/photos/getting-started/installation",
+        "https://github.com/ente/photos-desktop",
+        "https://github.com/ente/ente/blob/main/.github/docs/app-release.md"
+      ],
+      "format": "deb",
+      "asset_pattern": "ente-{version}-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只用合成照片和隔离授权环境，不上传用户相册、不接真实云账户。",
+      "architecture_evidence": "filename-explicit",
+      "source_license_scope_review": {
+        "status": "publisher-split-repository-paired-source-tags-reviewed",
+        "publication_process": "https://github.com/ente/ente/blob/main/.github/docs/app-release.md",
+        "source_project": "https://github.com/ente/ente",
+        "source_license_documents": [
+          {
+            "release_tag": "v2.0.1",
+            "source_tag": "photos-desktop-v2.0.1",
+            "source_license_page": "https://github.com/ente/ente/blob/photos-desktop-v2.0.1/LICENSE",
+            "source_license_spdx": "AGPL-3.0",
+            "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+            "bytes": 34523
+          },
+          {
+            "release_tag": "v2.0.0",
+            "source_tag": "photos-desktop-v2.0.0",
+            "source_license_page": "https://github.com/ente/ente/blob/photos-desktop-v2.0.0/LICENSE",
+            "source_license_spdx": "AGPL-3.0",
+            "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+            "bytes": 34523
+          }
+        ],
+        "details": "发布仓与源码仓精确对应版本的许可均为 AGPL-3.0；完整依赖、商标、发行包与源码构建可复现性仍待独立检查。"
+      },
+      "locale_source_evidence": {
+        "details": "官方发布文档指明桌面稳定版独立仓；两个同版本 monorepo source tag 均实际存在共享界面 zh-CN locale。实际桌面运行语言、离线与服务端连接待验。",
+        "source_paths": [
+          {
+            "tag": "v2.0.1",
+            "source_tag": "photos-desktop-v2.0.1",
+            "source_repository": "ente/ente",
+            "url": "https://github.com/ente/ente/blob/photos-desktop-v2.0.1/web/packages/base/locales/zh-CN/translation.json"
+          },
+          {
+            "tag": "v2.0.0",
+            "source_tag": "photos-desktop-v2.0.0",
+            "source_repository": "ente/ente",
+            "url": "https://github.com/ente/ente/blob/photos-desktop-v2.0.0/web/packages/base/locales/zh-CN/translation.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "caesium",
+      "name": "Caesium Image Compressor",
+      "repository": "Lymphatus/caesium-image-compressor",
+      "scenario": "照片压缩、批量缩图和上传前处理",
+      "zh_search": "图片压缩 照片 压缩 批量",
+      "pinyin_search": "tu pian ya suo",
+      "aliases": [
+        "caesium",
+        "caesium-image-compressor"
+      ],
+      "publisher_docs": [
+        "https://saerasoft.com/caesium",
+        "https://github.com/Lymphatus/caesium-image-compressor"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只处理合成照片副本、核查格式/尺寸和保留原图；不运行来历不明的外部插件。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "picview",
+      "name": "PicView",
+      "repository": "Ruben2776/PicView",
+      "scenario": "本地图片查看、照片浏览与基础编辑",
+      "zh_search": "看图 图片 照片 浏览器",
+      "pinyin_search": "kan tu zhao pian",
+      "aliases": [
+        "picview"
+      ],
+      "publisher_docs": [
+        "https://picview.org/",
+        "https://github.com/Ruben2776/PicView"
+      ],
+      "format": "deb",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅本地合成图片并核查格式与缩放。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "nomacs",
+      "name": "nomacs",
+      "repository": "nomacs/nomacs",
+      "scenario": "本地照片浏览和基本图像编辑",
+      "zh_search": "图片 查看 照片 相册",
+      "pinyin_search": "tu pian cha kan",
+      "aliases": [
+        "nomacs"
+      ],
+      "publisher_docs": [
+        "https://nomacs.org/",
+        "https://github.com/nomacs/nomacs"
+      ],
+      "format": "appimage",
+      "asset_pattern": "nomacs-linux-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只处理合成或授权图片，不扫描真实相册。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "Qt 中文界面翻译",
+        "source_paths": [
+          {
+            "tag": "3.22.6",
+            "url": "https://github.com/nomacs/nomacs/blob/3.22.6/ImageLounge/translations/nomacs_zh_CN.ts"
+          },
+          {
+            "tag": "3.22.5",
+            "url": "https://github.com/nomacs/nomacs/blob/3.22.5/ImageLounge/translations/nomacs_zh_CN.ts"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "qview",
+      "name": "qView",
+      "repository": "jurplel/qView",
+      "scenario": "轻量本地看图，适合老硬件",
+      "zh_search": "轻量 看图 图片",
+      "pinyin_search": "qing liang kan tu",
+      "aliases": [
+        "qview"
+      ],
+      "publisher_docs": [
+        "https://interversehq.com/qview/",
+        "https://github.com/jurplel/qView"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅合成图片查看与低资源测试。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "openshot",
+      "name": "OpenShot",
+      "repository": "OpenShot/openshot-qt",
+      "scenario": "本地视频剪辑与课堂操作录制素材编辑",
+      "zh_search": "视频剪辑 本地 视频 编辑",
+      "pinyin_search": "shi pin jian ji",
+      "aliases": [
+        "openshot",
+        "openshot-qt"
+      ],
+      "publisher_docs": [
+        "https://www.openshot.org/",
+        "https://github.com/OpenShot/openshot-qt"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只使用自编合成短片及字幕，不拉取受保护视频或音乐。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "vokoscreenng",
+      "name": "vokoscreenNG",
+      "repository": "vkohaupt/vokoscreenNG",
+      "scenario": "用户主动录制本地操作示范、教学视频",
+      "zh_search": "屏幕录制 录屏 教学",
+      "pinyin_search": "ping mu lu zhi",
+      "aliases": [
+        "vokoscreenng",
+        "vokoscreen"
+      ],
+      "publisher_docs": [
+        "https://linuxecke.volkoh.de/vokoscreen/vokoscreen.html",
+        "https://github.com/vkohaupt/vokoscreenNG"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "测试仅虚拟合成桌面，必须实际授权录屏和拒绝；不录真实屏幕、摄像头或语音。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "webcamoid",
+      "name": "Webcamoid",
+      "repository": "webcamoid/webcamoid",
+      "scenario": "相机录制、照片与虚拟摄像头素材",
+      "zh_search": "相机 摄像头 照片 录制",
+      "pinyin_search": "xiang ji lu zhi",
+      "aliases": [
+        "webcamoid"
+      ],
+      "publisher_docs": [
+        "https://webcamoid.github.io/",
+        "https://github.com/webcamoid/webcamoid"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只用虚拟合成设备，真实相机/麦克风不触碰，权限拒绝及撤回另验；不加载驱动。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "obs-studio",
+      "name": "OBS Studio",
+      "repository": "obsproject/obs-studio",
+      "scenario": "课程录制、直播制作和屏幕演示",
+      "zh_search": "录屏 课程录制 演示",
+      "pinyin_search": "lu ping ke cheng",
+      "aliases": [
+        "obs-studio",
+        "obs studio",
+        "obs"
+      ],
+      "publisher_docs": [
+        "https://obsproject.com/",
+        "https://github.com/obsproject/obs-studio"
+      ],
+      "format": "deb",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "已有录制功能不重复；仅合成桌面及本地录制，不直播、不接真人设备。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "pdfsam-basic",
+      "name": "PDFsam Basic",
+      "repository": "torakiki/pdfsam",
+      "scenario": "本地 PDF 分拆、合并、页面整理",
+      "zh_search": "PDF 合并 拆分 页面 整理",
+      "pinyin_search": "PDF he bing chai fen",
+      "aliases": [
+        "pdfsam",
+        "pdfsam-basic",
+        "pdf sam"
+      ],
+      "publisher_docs": [
+        "https://pdfsam.org/download-pdfsam-basic/",
+        "https://github.com/torakiki/pdfsam"
+      ],
+      "format": "deb",
+      "asset_pattern": "pdfsam.*(?:x86_64|x64|amd64).*\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只使用合成 PDF 副本验证，不购买高级功能、不处理真实文档。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "stirling-pdf",
+      "name": "Stirling PDF Desktop",
+      "repository": "Stirling-Tools/Stirling-PDF",
+      "scenario": "本地 PDF 压缩、转换、拆合与资料管理",
+      "zh_search": "PDF 合并 转换 压缩",
+      "pinyin_search": "PDF zhuan huan chai he",
+      "aliases": [
+        "stirling-pdf",
+        "stirling pdf"
+      ],
+      "publisher_docs": [
+        "https://www.stirlingpdf.com/",
+        "https://github.com/Stirling-Tools/Stirling-PDF",
+        "https://docs.stirlingpdf.com/Desktop/Install/"
+      ],
+      "format": "deb",
+      "asset_pattern": "Stirling-PDF-linux-x86_64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只接受正式桌面端资产，不将服务端容器当桌面，合成本地PDF、不上传。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "桌面 Tauri 共享前端中文资源，实际桌面本地模式切换待验",
+        "source_paths": [
+          {
+            "tag": "v3.6.3",
+            "url": "https://github.com/Stirling-Tools/Stirling-PDF/blob/v3.6.3/frontend/public/locales/zh-CN/translation.toml"
+          },
+          {
+            "tag": "v3.6.2",
+            "url": "https://github.com/Stirling-Tools/Stirling-PDF/blob/v3.6.2/frontend/public/locales/zh-CN/translation.toml"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      },
+      "source_license_scope_review": {
+        "status": "open-core-license-hold",
+        "publisher_docs": [
+          "https://docs.stirlingpdf.com/Contribute/",
+          "https://docs.stirlingpdf.com/Desktop/Install/",
+          "https://docs.stirlingpdf.com/Tools/FAQ/"
+        ],
+        "details": "两个发行标签的根 license 文本以 MIT License 为题，但 API 为 NOASSERTION，项目官方文档明确 open-core。不要推定桌面包全 MIT；需检查 proprietary 子树、付费功能、第三方许可证、品牌条款以及本地工具边界。"
+      }
+    },
+    {
+      "app_id": "pdfarranger",
+      "name": "PDF Arranger",
+      "repository": "pdfarranger/pdfarranger",
+      "scenario": "讲义、证明、扫描附件页面调整",
+      "zh_search": "PDF 页序 合并 裁切",
+      "pinyin_search": "PDF ye xu",
+      "aliases": [
+        "pdfarranger",
+        "pdf arranger"
+      ],
+      "publisher_docs": [
+        "https://github.com/pdfarranger/pdfarranger"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只测合成PDF与另存重开，不覆盖真实文件。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "simple-mind-map",
+      "name": "Simple Mind Map",
+      "repository": "wanglin2/mind-map",
+      "scenario": "本地思维导图、课程知识点与任务框架",
+      "zh_search": "思维导图 思维脑图 笔记",
+      "pinyin_search": "si wei dao tu",
+      "aliases": [
+        "simple-mind-map",
+        "mind-map",
+        "思维导图",
+        "liuchengtu"
+      ],
+      "publisher_docs": [
+        "https://github.com/wanglin2/mind-map"
+      ],
+      "format": "deb",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只接受原项目真实桌面发行，合成导图，不把网页框架或三方打包当原生客户端。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "deskreen",
+      "name": "Deskreen",
+      "repository": "pavlobu/deskreen",
+      "scenario": "用户明确授权局域网屏幕共享、扩展屏展示",
+      "zh_search": "局域网 屏幕共享 投屏",
+      "pinyin_search": "ju yu wang tou ping",
+      "aliases": [
+        "deskreen"
+      ],
+      "publisher_docs": [
+        "https://deskreen.com/",
+        "https://github.com/pavlobu/deskreen"
+      ],
+      "format": "deb",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只用隔离合成桌面和用户主动授权的测试对端，不向真实局域网广播或捕获私密屏幕。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "syncthing-tray",
+      "name": "Syncthing Tray",
+      "repository": "Martchus/syncthingtray",
+      "scenario": "可控设备间同步文件、查看同步状态",
+      "zh_search": "文件同步 局域网 托盘",
+      "pinyin_search": "wen jian tong bu",
+      "aliases": [
+        "syncthingtray",
+        "syncthing-tray",
+        "syncthing tray"
+      ],
+      "publisher_docs": [
+        "https://github.com/Martchus/syncthingtray"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只测隔离合成目录；如依赖 Syncthing 后端须真实匹配，禁止读取真实用户目录。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "landrop",
+      "name": "LANDrop",
+      "repository": "LANDrop/LANDrop",
+      "scenario": "局域网跨平台传递普通文件",
+      "zh_search": "局域网 文件互传 跨设备",
+      "pinyin_search": "ju yu wang hu chuan",
+      "aliases": [
+        "landrop"
+      ],
+      "publisher_docs": [
+        "https://landrop.app/",
+        "https://github.com/LANDrop/LANDrop"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只允许隔离网络测试设备和合成文件；审查公开源与当前官方版许可区别。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "translatelocally",
+      "name": "TranslateLocally",
+      "repository": "XapaJIaMnu/translateLocally",
+      "scenario": "离线本地文本翻译及语言学习",
+      "zh_search": "离线 翻译 文本 多语言",
+      "pinyin_search": "li xian fan yi",
+      "aliases": [
+        "translatelocally",
+        "translate-locally"
+      ],
+      "publisher_docs": [
+        "https://translatelocally.com/downloads/",
+        "https://github.com/XapaJIaMnu/translateLocally"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅用户合成文本；模型数据的语言支持和许可另审，不自动获取模型/外部语料。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "crow-translate",
+      "name": "Crow Translate",
+      "repository": "crow-translate/crow-translate",
+      "scenario": "主动选取文字翻译与语言学习",
+      "zh_search": "翻译 划词 文本",
+      "pinyin_search": "fan yi hua ci",
+      "aliases": [
+        "crow-translate",
+        "crow translate"
+      ],
+      "publisher_docs": [
+        "https://crow-translate.github.io/",
+        "https://invent.kde.org/office/crow-translate"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "核实官方维护仓库迁移，只用用户授权文本与服务，不触碰私密剪贴板/付费服务。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "bitwarden",
+      "name": "Bitwarden",
+      "repository": "bitwarden/clients",
+      "scenario": "开源密码管理客户端官方分发渠道",
+      "zh_search": "密码管理器 本地 客户端",
+      "pinyin_search": "mi ma guan li qi",
+      "aliases": [
+        "bitwarden"
+      ],
+      "publisher_docs": [
+        "https://bitwarden.com/download/",
+        "https://github.com/bitwarden/clients"
+      ],
+      "format": "deb",
+      "asset_pattern": "oss-Bitwarden-{version}-amd64\\.deb",
+      "desktop_release_tag_pattern": "desktop-v\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只查官方 OSS 桌面发布和许可元数据；不研究、读取或测试任何密码、密钥或账户，区分其他商业资产。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "仅官方桌面发行与语言资源路径元数据核验，不阅读密码管理数据",
+        "source_paths": [
+          {
+            "tag": "desktop-v2026.11.2",
+            "url": "https://github.com/bitwarden/clients/blob/desktop-v2026.11.2/apps/desktop/src/locales/zh_CN/messages.json"
+          },
+          {
+            "tag": "desktop-v2026.11.1",
+            "url": "https://github.com/bitwarden/clients/blob/desktop-v2026.11.1/apps/desktop/src/locales/zh_CN/messages.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      },
+      "source_license_scope_review": {
+        "status": "mixed-standard-and-publisher-license-hold",
+        "details": "发行标签根 LICENSE 明确 GPLv3 默认许可与 Bitwarden License v1.0 两层；仅记录官方 oss- asset，仍需核对实际公开 OSS 包构成、品牌使用与分发范围。"
+      }
+    },
+    {
+      "app_id": "authpass",
+      "name": "AuthPass",
+      "repository": "authpass/authpass",
+      "scenario": "开源密码管理客户端官方分发渠道",
+      "zh_search": "密码管理器 开源",
+      "pinyin_search": "mi ma guan li qi",
+      "aliases": [
+        "authpass"
+      ],
+      "publisher_docs": [
+        "https://authpass.app/",
+        "https://github.com/authpass/authpass"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只查公开发行版与许可，不涉及密码/密钥/账户内容。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "buttercup",
+      "name": "Buttercup",
+      "repository": "buttercup/buttercup-desktop",
+      "scenario": "开源密码管理客户端官方分发渠道",
+      "zh_search": "密码管理器 开源",
+      "pinyin_search": "mi ma guan li qi",
+      "aliases": [
+        "buttercup",
+        "buttercup-desktop"
+      ],
+      "publisher_docs": [
+        "https://buttercup.pw/",
+        "https://github.com/buttercup/buttercup-desktop"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只查公开发行版与许可，不研究密码/密钥或用户数据。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "kando",
+      "name": "Kando",
+      "repository": "kando-menu/kando",
+      "scenario": "桌面快捷菜单、常见操作路径和启动器",
+      "zh_search": "环形菜单 桌面 快捷启动",
+      "pinyin_search": "huan xing cai dan",
+      "aliases": [
+        "kando",
+        "kando-menu"
+      ],
+      "publisher_docs": [
+        "https://kando.menu/",
+        "https://github.com/kando-menu/kando"
+      ],
+      "format": "deb",
+      "asset_pattern": "kando_{version}_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只用合成桌面与明示快捷指令；不运行任意系统命令、不自动替换Ming默认桌面。",
+      "architecture_evidence": "filename-explicit",
+      "source_license_scope_review": {
+        "status": "file-level-licensing-review-pending",
+        "details": "当前标签 LICENSE.md 明文源码 MIT，文档、配置、素材可各有许可证，REUSE 规则记录在 LICENSES；不推定完整二进制 MIT。"
+      },
+      "locale_source_evidence": {
+        "details": "两个标签均有桌面界面简体中文 translation.json。",
+        "source_paths": [
+          {
+            "tag": "v3.0.1",
+            "url": "https://github.com/kando-menu/kando/blob/v3.0.1/locales/zh-Hans/translation.json"
+          },
+          {
+            "tag": "v3.0.0",
+            "url": "https://github.com/kando-menu/kando/blob/v3.0.0/locales/zh-Hans/translation.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "ulauncher",
+      "name": "Ulauncher",
+      "repository": "Ulauncher/Ulauncher",
+      "scenario": "桌面应用和本地资料快速查找",
+      "zh_search": "启动器 快捷 搜索",
+      "pinyin_search": "qi dong qi",
+      "aliases": [
+        "ulauncher"
+      ],
+      "publisher_docs": [
+        "https://ulauncher.io/",
+        "https://github.com/Ulauncher/Ulauncher"
+      ],
+      "format": "deb",
+      "asset_pattern": "ulauncher_{version}_all\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "合成本地索引和启动器；不接真实账户、个人历史或在线扩展，不改系统默认。",
+      "architecture_evidence": "architecture-independent-deb-not-explicit-amd64",
+      "source_license_scope_review": {
+        "status": "architecture-and-license-review-hold",
+        "details": "现版 LICENSE 明文 GPLv3 或更新版；GitHub API 为 NOASSERTION，连续资产 filename all，需核对实际包架构与依赖，不能按 amd64 原生入数。"
+      }
+    },
+    {
+      "app_id": "stretchly",
+      "name": "Stretchly",
+      "repository": "hovancik/stretchly",
+      "scenario": "日常专注休息提醒与长时间桌面工作",
+      "zh_search": "休息提醒 桌面 定时",
+      "pinyin_search": "xiu xi ti xing",
+      "aliases": [
+        "stretchly"
+      ],
+      "publisher_docs": [
+        "https://stretchly.net/",
+        "https://github.com/hovancik/stretchly"
+      ],
+      "format": "deb",
+      "asset_pattern": "Stretchly_{version}_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只验证普通提醒/暂停/关闭；非医疗用途，用户可控，不默认常驻。 只在安全配置不变时验证。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "休息提醒界面简体中文",
+        "source_paths": [
+          {
+            "tag": "v1.23.0",
+            "url": "https://github.com/hovancik/stretchly/blob/v1.23.0/app/locales/zh-CN.json"
+          },
+          {
+            "tag": "v1.22.1",
+            "url": "https://github.com/hovancik/stretchly/blob/v1.22.1/app/locales/zh-CN.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      },
+      "known_security_evidence": {
+        "review_status": "sandbox-runtime-review",
+        "url": "https://github.com/hovancik/stretchly",
+        "details": "官方 README 对部分 Linux 发行版建议降低 AppArmor userns 限制，不能照做；Ming 默认安全环境启动待验证，禁止禁用 AppArmor/沙盒或全局调整 sysctl。"
+      }
+    },
+    {
+      "app_id": "mattermost",
+      "name": "Mattermost Desktop",
+      "repository": "mattermost/desktop",
+      "scenario": "小组团队沟通和协作聊天",
+      "zh_search": "团队协作 消息 聊天",
+      "pinyin_search": "tuan dui xie zuo",
+      "aliases": [
+        "mattermost",
+        "mattermost-desktop"
+      ],
+      "publisher_docs": [
+        "https://mattermost.com/download/",
+        "https://github.com/mattermost/desktop"
+      ],
+      "format": "deb",
+      "asset_pattern": "mattermost-desktop_{version}-1_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "需自建或授权测试团队环境，禁止登录真实组织及发送消息。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "桌面壳独立简体中文资源，服务端本身还需单独核验",
+        "source_paths": [
+          {
+            "tag": "v6.4.3",
+            "url": "https://github.com/mattermost/desktop/blob/v6.4.3/i18n/zh-CN.json"
+          },
+          {
+            "tag": "v6.4.2",
+            "url": "https://github.com/mattermost/desktop/blob/v6.4.2/i18n/zh-CN.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "rocketchat",
+      "name": "Rocket.Chat Desktop",
+      "repository": "RocketChat/Rocket.Chat.Electron",
+      "scenario": "小组团队协作通讯",
+      "zh_search": "团队聊天 协同办公",
+      "pinyin_search": "tuan dui liao tian",
+      "aliases": [
+        "rocketchat",
+        "rocketchat-desktop",
+        "rocket.chat"
+      ],
+      "publisher_docs": [
+        "https://www.rocket.chat/install",
+        "https://github.com/RocketChat/Rocket.Chat.Electron"
+      ],
+      "format": "deb",
+      "asset_pattern": "rocketchat-{version}-linux-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只可合成/授权隔离聊天服务器，不登陆现实企业账号。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "桌面壳独立简体中文资源",
+        "source_paths": [
+          {
+            "tag": "4.20.0",
+            "url": "https://github.com/RocketChat/Rocket.Chat.Electron/blob/4.20.0/src/i18n/zh-CN.i18n.json"
+          },
+          {
+            "tag": "4.19.5",
+            "url": "https://github.com/RocketChat/Rocket.Chat.Electron/blob/4.19.5/src/i18n/zh-CN.i18n.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "zulip",
+      "name": "Zulip Desktop",
+      "repository": "zulip/zulip-desktop",
+      "scenario": "学业/技术团队主题式即时讨论",
+      "zh_search": "团队聊天 主题 讨论",
+      "pinyin_search": "tuan dui tao lun",
+      "aliases": [
+        "zulip",
+        "zulip-desktop"
+      ],
+      "publisher_docs": [
+        "https://zulip.com/apps/",
+        "https://github.com/zulip/zulip-desktop"
+      ],
+      "format": "deb",
+      "asset_pattern": "Zulip-{version}-amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "仅合成授权测试组织，不发送真实消息或接入个人邮箱。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "桌面端简体中文翻译资源",
+        "source_paths": [
+          {
+            "tag": "v5.14.3",
+            "url": "https://github.com/zulip/zulip-desktop/blob/v5.14.3/public/translations/zh-Hans.json"
+          },
+          {
+            "tag": "v5.14.2",
+            "url": "https://github.com/zulip/zulip-desktop/blob/v5.14.2/public/translations/zh-Hans.json"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "nextcloud-talk",
+      "name": "Nextcloud Talk Desktop",
+      "repository": "nextcloud/talk-desktop",
+      "scenario": "私有小组聊天、会议和教学协作",
+      "zh_search": "团队 会议 教学 语音",
+      "pinyin_search": "tuan dui hui yi",
+      "aliases": [
+        "nextcloud-talk",
+        "talk-desktop",
+        "nextcloud talk"
+      ],
+      "publisher_docs": [
+        "https://nextcloud.com/talk/",
+        "https://github.com/nextcloud/talk-desktop"
+      ],
+      "format": "deb",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "基于授权自建/隔离Nextcloud测试服务，不触碰真实组、屏幕、麦克风或摄像头。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "deltachat",
+      "name": "Delta Chat",
+      "repository": "deltachat/deltachat-desktop",
+      "scenario": "邮件传输方式的小组消息和个人沟通",
+      "zh_search": "邮件 聊天 消息",
+      "pinyin_search": "you jian liao tian",
+      "aliases": [
+        "deltachat",
+        "delta-chat",
+        "delta chat"
+      ],
+      "publisher_docs": [
+        "https://delta.chat/",
+        "https://github.com/deltachat/deltachat-desktop"
+      ],
+      "format": "deb",
+      "asset_pattern": "deltachat-desktop_{version}_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "two-tagged-mainland-chinese-ui-resource-files",
+      "priority": "conditional",
+      "qa_scope": "只查官方原包；不使用真实邮箱、密码、通讯录或发送消息，未来须隔离账号流程。 使用本地隔离合成组织/会话；可达到登录页仅证启动，不声称真实云服务或跨网络通信已可用。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "details": "桌面壳简体中文资源",
+        "source_paths": [
+          {
+            "tag": "v2.73.1",
+            "url": "https://github.com/deltachat/deltachat-desktop/blob/v2.73.1/_locales/zh_CN.xml"
+          },
+          {
+            "tag": "v2.73.0",
+            "url": "https://github.com/deltachat/deltachat-desktop/blob/v2.73.0/_locales/zh_CN.xml"
+          }
+        ],
+        "binary_runtime_locale_verified": false
+      }
+    },
+    {
+      "app_id": "mumble",
+      "name": "Mumble",
+      "repository": "mumble-voip/mumble",
+      "scenario": "小组语音协作与远程沟通",
+      "zh_search": "语音聊天 语音 协作",
+      "pinyin_search": "yu yin xie zuo",
+      "aliases": [
+        "mumble"
+      ],
+      "publisher_docs": [
+        "https://www.mumble.info/",
+        "https://github.com/mumble-voip/mumble"
+      ],
+      "format": "appimage",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅隔离语音服务和授权虚拟音源，不做游戏渠道或真实通话。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "mailspring",
+      "name": "Mailspring",
+      "repository": "Foundry376/Mailspring",
+      "scenario": "日常邮件管理与工作沟通",
+      "zh_search": "邮件客户端 邮箱 工作沟通",
+      "pinyin_search": "you jian ke hu duan",
+      "aliases": [
+        "mailspring"
+      ],
+      "publisher_docs": [
+        "https://getmailspring.com/",
+        "https://github.com/Foundry376/Mailspring"
+      ],
+      "format": "deb",
+      "asset_pattern": ".*(?:x86_64|x64|amd64).*\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "只保留官方原包证据，未来本地合成邮件服务核验，不登录真实邮箱或发送邮件。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "element",
+      "name": "Element Desktop",
+      "repository": "",
+      "scenario": "Matrix团队消息与协作客户端",
+      "zh_search": "团队聊天 加密消息",
+      "pinyin_search": "tuan dui liao tian",
+      "aliases": [
+        "element-desktop",
+        "element messenger",
+        "element-desktop-client"
+      ],
+      "publisher_docs": [
+        "https://element.io/download",
+        "https://github.com/element-hq/element-desktop"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "原生发布渠道需独立确认，静态元数据；不登录服务器、获取消息或绕过地域限制。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "zoom",
+      "name": "Zoom Workplace",
+      "repository": "",
+      "scenario": "远程会议、国际协作与课堂交流",
+      "zh_search": "会议 远程教学 视频",
+      "pinyin_search": "hui yi yuan cheng jiao xue",
+      "aliases": [
+        "zoom",
+        "zoom workplace"
+      ],
+      "publisher_docs": [
+        "https://zoom.us/download"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "厂商公开合法Linux客户端渠道；不连接真实会议、企业账号或购买服务。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "classin",
+      "name": "ClassIn",
+      "repository": "",
+      "scenario": "互动远程教学与在线课堂",
+      "zh_search": "ClassIn 教学 远程课堂",
+      "pinyin_search": "yuan cheng ke tang",
+      "aliases": [
+        "classin",
+        "classin desktop"
+      ],
+      "publisher_docs": [
+        "https://www.classin.com/",
+        "https://www.eeo.cn/cn/m/download.html",
+        "https://www.classin.com/agreement/classin-user-agreement/"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅核实官方个人客户端Linux公开入口与支持边界，不访问学生课程/账号。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "huawei-welink",
+      "name": "华为 WeLink/会议",
+      "repository": "",
+      "scenario": "企业协作与小组远程会议",
+      "zh_search": "华为 WeLink 华为云会议",
+      "pinyin_search": "hua wei hui yi",
+      "aliases": [
+        "welink",
+        "华为云会议",
+        "huawei meeting",
+        "华为会议"
+      ],
+      "publisher_docs": [
+        "https://www.huaweicloud.com/product/welink.html",
+        "https://www.huaweicloud.com/product/meeting.html"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅公开发行与适用平台审查，企业授权/会议账户不可代办。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "mobile-cloud",
+      "name": "中国移动云盘",
+      "repository": "",
+      "scenario": "照片和普通文件跨设备存储/同步",
+      "zh_search": "中国移动云盘 彩云",
+      "pinyin_search": "yi dong yun pan",
+      "aliases": [
+        "中国移动云盘",
+        "和彩云",
+        "移动云盘",
+        "caiyun"
+      ],
+      "publisher_docs": [
+        "https://yun.139.com/"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅核查公开Linux桌面发行路径，不登录用户手机号或读取真实云文件。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "360-cloud",
+      "name": "360安全云盘",
+      "repository": "",
+      "scenario": "个人/团队文件同步和备份",
+      "zh_search": "360安全云盘 文件同步",
+      "pinyin_search": "360 yun pan",
+      "aliases": [
+        "360安全云盘",
+        "360云盘",
+        "360yunpan"
+      ],
+      "publisher_docs": [
+        "https://yunpan.360.cn/"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "不进入企业/个人账户，官方Linux当前渠道未核实。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "netease-mailmaster",
+      "name": "网易邮箱大师",
+      "repository": "",
+      "scenario": "日常邮件和通讯",
+      "zh_search": "网易邮箱大师 邮件客户端",
+      "pinyin_search": "wang yi you xiang",
+      "aliases": [
+        "网易邮箱大师",
+        "mailmaster",
+        "netease mailmaster"
+      ],
+      "publisher_docs": [
+        "https://mail.163.com/dashi/"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅官方公开个人桌面渠道，不触碰真实邮箱/隐私信息。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "lanxin",
+      "name": "蓝信",
+      "repository": "",
+      "scenario": "组织即时通讯与远程办公",
+      "zh_search": "蓝信 企业协作 远程办公",
+      "pinyin_search": "lan xin",
+      "aliases": [
+        "蓝信",
+        "lanxin"
+      ],
+      "publisher_docs": [
+        "https://www.lanxin.cn/"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅官方公开Linux发行渠道、企业许可边界，不连接真实组织。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "xnviewmp",
+      "name": "XnView MP",
+      "repository": "",
+      "scenario": "本地图片浏览、图片管理与批量转换",
+      "zh_search": "图片浏览 相册 转换",
+      "pinyin_search": "tu pian liu lan",
+      "aliases": [
+        "xnview mp",
+        "xnviewmp",
+        "xnview"
+      ],
+      "publisher_docs": [
+        "https://www.xnview.com/en/xnviewmp/"
+      ],
+      "format": "vendor",
+      "asset_pattern": "",
+      "desktop_release_tag_pattern": "",
+      "locale_evidence_type": "publisher-localization-to-review",
+      "priority": "conditional",
+      "qa_scope": "仅厂商合法个人版公开发行资料，商业授权与许可另核实，不接受协议或重包。",
+      "architecture_evidence": "filename-explicit"
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "schema": "ming.catalog.extra-vendor-review.v1",
+  "review_date": "2026-12-29",
+  "applications": {
+    "classin": {
+      "candidate_status": "official-current-deb-second-version-and-independent-sha256-unverified",
+      "publisher_name": "北京翼鸥教育科技有限公司 / EEO",
+      "publisher_objects": [
+        {
+          "version": "6.0.11.2387",
+          "arch": "amd64",
+          "filename": "classin_6.0.11.2387_amd64.deb",
+          "format": "deb",
+          "url": "https://www.eeo.cn/download/client/classin_6.0.11.2387_amd64.deb",
+          "bytes": 490006784,
+          "sha256": null,
+          "selector_pages": [
+            "https://www.classin.com/download/",
+            "https://www.eeo.cn/cn/m/download.html"
+          ],
+          "selector_configs": [
+            "https://www.classin.com/sysshare/custom/download_conf.json",
+            "https://www.eeo.cn/sysshare/custom/download_conf.json"
+          ],
+          "selector_version_key": "eeocn_linux_amd64_version",
+          "selector_download_key": "eeocn_linux_amd64",
+          "selector_ui_platform": "Linux x86_64",
+          "observed_public_response": {
+            "HEAD": 200,
+            "range_0_15": 206,
+            "content_type": "application/x-debian-package",
+            "file_prefix": "Debian ar archive magic",
+            "last_modified_date": "2026-12-09"
+          },
+          "publisher_sha256_status": "not-found-in-official-selector-or-public-response",
+          "distribution_scope": "official end-user download only; vendor redistribution authorization and complete binary license not established"
+        }
+      ],
+      "previous_version_status": "not-verified-via-public-official-linux-amd64-selector",
+      "previous_version_note": "中国站通用页面显示客户端 6.0.9.94（2026-11-03），同站实际 Linux amd64 下载配置仍返回 6.0.11.2387；通用展示不证明前一个 x86-64 对象。ARM64 6.0.11.2388 是另一架构。",
+      "locale_evidence": "官方简体中文客户端选择器和教学文档。Linux 客户端真实中文界面待隔离启动验证。",
+      "license_terms": [
+        "https://www.classin.com/agreement/classin-user-agreement/",
+        "https://www.classin.com/pricing/",
+        "https://share.classin.com/s/agreement/?lang=en&type=privacy"
+      ],
+      "locale_docs": [
+        "https://www.eeo.cn/cn/m/download.html",
+        "https://docs.eeo.cn/product/zh-hans/function/APPClassIn/wode.html"
+      ],
+      "issues": [
+        {"reason": "official-source-sha256-unavailable"},
+        {"reason": "previous-stable-amd64-package-unavailable"},
+        {"reason": "proprietary-service-user-terms-not-accepted"},
+        {"reason": "app-launch-and-login-unverified"}
+      ]
+    },
+    "huawei-welink": {
+      "candidate_status": "no-current-public-official-linux-desktop-channel-established",
+      "publisher_name": "华为云",
+      "publisher_objects": [],
+      "publisher_channel_evidence": [
+        "https://support.huaweicloud.com/faq-admin-welink/admin_meeting_101.html",
+        "https://support.huaweicloud.com/meeting_faq/app_huawei.html",
+        "https://www.huaweicloud.com/product/meeting/download.html",
+        "https://www.huaweicloud.com/notice/20260629151848638.html"
+      ],
+      "publisher_channel_note": "WeLink 已查的官方 PC 终端文档提供 Windows；华为云会议公开桌面下载提供 Windows/macOS，不能把其 Web 或其他平台版算 Linux 客户端。华为云会议公告从北京时间 2026-12-30 00:00 起停止面向新用户销售。",
+      "issues": [
+        {"reason": "no-official-linux-amd64-fixed-artifact"},
+        {"reason": "no-official-sha256-or-upgrade-pair"},
+        {"reason": "web-meeting-not-counted"}
+      ]
+    },
+    "360-cloud": {
+      "candidate_status": "historical-vendor-linux-test-not-current-official-download-pair",
+      "publisher_name": "360安全云盘",
+      "publisher_objects": [],
+      "publisher_channel_evidence": [
+        "https://yunpan.360.cn/",
+        "https://bbs.360.cn/thread-15756758-1-1.html",
+        "https://weishi.360.cn/pcsoft/360anquanyunpan/"
+      ],
+      "publisher_channel_note": "2019 年官方论坛曾有 Linux x86 适配测试公告，历史分享资源不等于今日公开授信软件包；未访问任何分享链接、未使用提取码，当前官网未建立公开 Linux 固定对象与连续更新链。",
+      "issues": [
+        {"reason": "historical-test-channel-not-current-production-client"},
+        {"reason": "no-official-current-and-previous-amd64-object"},
+        {"reason": "no-official-sha256"}
+      ]
+    }
+  },
+  "not_counted": "No installer body, account registration, online service use, redistribution, or verified app installation in this review."
+}

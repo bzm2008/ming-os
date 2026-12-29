@@ -1,0 +1,510 @@
+{
+  "schema": "ming.catalog.extra-dedup-screen.v1",
+  "review_date": "2026-12-29",
+  "name_scope_sha256": "693a16359bdcef3817ecfe8352b7de28af866dd562ef77a6f9b2086904f2a48b",
+  "deduplication": {
+    "c04_commit": "840c035ac465630abb3e45ed395cd2292239c8bb",
+    "current_release_commit": "092539f6a3904f67ba675ebd07f9fc729505e098",
+    "prior_catalog_results_count": 188,
+    "spark_lists": [
+      {
+        "category": "chat",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/chat/applist.json",
+        "entries": 32,
+        "canonical_sha256": "ec3de480286c89f8d079823413dcfdfef961d01f1bf57ecddbeeefede2f7fe83"
+      },
+      {
+        "category": "development",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/development/applist.json",
+        "entries": 116,
+        "canonical_sha256": "0c5d96e70071352d6a74da9caab323a72c994bf3993456a46f5a5340f3527456"
+      },
+      {
+        "category": "games",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/games/applist.json",
+        "entries": 109,
+        "canonical_sha256": "2a6aa5d569027a00df220d1a0895a194401ba053050d768b72d4a0eef15ab945"
+      },
+      {
+        "category": "image_graphics",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/image_graphics/applist.json",
+        "entries": 45,
+        "canonical_sha256": "bc7ca2197cd1c4f83ac4c37fffe300f82236ff27ac78e6b55f1ab37e743d8d20"
+      },
+      {
+        "category": "music",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/music/applist.json",
+        "entries": 45,
+        "canonical_sha256": "decbd8050e6237bc29e50e0a50cc3f767bebb578b490affe8158383737421616"
+      },
+      {
+        "category": "network",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/network/applist.json",
+        "entries": 121,
+        "canonical_sha256": "5a89d4f7961be5b899bac95dc88e3ddc36a8414b08bda96c079fd46cb30aa60d"
+      },
+      {
+        "category": "office",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/office/applist.json",
+        "entries": 143,
+        "canonical_sha256": "255493a73351457d9aa2818e0b3c93d0de1dd83468d5fec2685f0cae52afff0c"
+      },
+      {
+        "category": "others",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/others/applist.json",
+        "entries": 24,
+        "canonical_sha256": "afef00877cd2b5604fa9c9817ea6900e9ad45425472783c4eb8bf5459e004701"
+      },
+      {
+        "category": "reading",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+        "entries": 35,
+        "canonical_sha256": "26c6d70a270920ba3133397d6f06b395cc996d0378c515ae669c6fcb437308d9"
+      },
+      {
+        "category": "themes",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/themes/applist.json",
+        "entries": 50,
+        "canonical_sha256": "b31794a78bfb49d6974ee713f05498e331979b948f11ba215dcf5ad37cda8421"
+      },
+      {
+        "category": "tools",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/tools/applist.json",
+        "entries": 220,
+        "canonical_sha256": "06635be99dc8f249892493b38601a95894db03537ef3f3d6d1b2264065f5e9e8"
+      },
+      {
+        "category": "video",
+        "source": "https://cdn.d.store.deepinos.org.cn/store/video/applist.json",
+        "entries": 59,
+        "canonical_sha256": "5c56c225efd78cacf2cd798ac86a76b66f518cda991eb5572b32daa3b2edfae1"
+      }
+    ],
+    "spark_total_entries": 999,
+    "spark_review_complete": true,
+    "prior_extra_review_inventories": {
+      "community_source_review_commit": "2141dcd0",
+      "community_source_review_count": 46,
+      "desktop_pair_lock_count": 16,
+      "portable_pair_lock_count": 3
+    }
+  },
+  "screened": [
+    {
+      "app_id": "ente-photos",
+      "name": "Ente Photos",
+      "repository": "ente/photos-desktop",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "caesium",
+      "name": "Caesium Image Compressor",
+      "repository": "Lymphatus/caesium-image-compressor",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "picview",
+      "name": "PicView",
+      "repository": "Ruben2776/PicView",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "nomacs",
+      "name": "nomacs",
+      "repository": "nomacs/nomacs",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "qview",
+      "name": "qView",
+      "repository": "jurplel/qView",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "image_graphics",
+          "name": "qView",
+          "package": "com.interversehq.qview",
+          "version": "7.1.0.0"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "openshot",
+      "name": "OpenShot",
+      "repository": "OpenShot/openshot-qt",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "video",
+          "name": "OpenShot",
+          "package": "org.openshot.spark",
+          "version": "3.3.0spark2"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "vokoscreenng",
+      "name": "vokoscreenNG",
+      "repository": "vkohaupt/vokoscreenNG",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "webcamoid",
+      "name": "Webcamoid",
+      "repository": "webcamoid/webcamoid",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "obs-studio",
+      "name": "OBS Studio",
+      "repository": "obsproject/obs-studio",
+      "existing_brand_matches": [
+        {
+          "kind": "C04-static",
+          "catalog": "debian-apt.json",
+          "name": "OBS Studio",
+          "package": "obs-studio"
+        },
+        {
+          "kind": "C04-static",
+          "catalog": "featured.json",
+          "name": "OBS Studio",
+          "package": ""
+        },
+        {
+          "kind": "current-release-static",
+          "catalog": "debian-apt.json",
+          "name": "OBS Studio",
+          "package": "obs-studio"
+        },
+        {
+          "kind": "current-release-static",
+          "catalog": "featured.json",
+          "name": "OBS Studio",
+          "package": ""
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "pdfsam-basic",
+      "name": "PDFsam Basic",
+      "repository": "torakiki/pdfsam",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "office",
+          "name": "PDFsam Basic",
+          "package": "pdfsam-basic",
+          "version": "6.0.11-1"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "stirling-pdf",
+      "name": "Stirling PDF Desktop",
+      "repository": "Stirling-Tools/Stirling-PDF",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "pdfarranger",
+      "name": "PDF Arranger",
+      "repository": "pdfarranger/pdfarranger",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "simple-mind-map",
+      "name": "Simple Mind Map",
+      "repository": "wanglin2/mind-map",
+      "existing_brand_matches": [
+        {
+          "kind": "prior-domestic27",
+          "app_id": "thoughts"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "deskreen",
+      "name": "Deskreen",
+      "repository": "pavlobu/deskreen",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "tools",
+          "name": "Deskreen投屏工具",
+          "package": "deskreen",
+          "version": "2.0.4"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "syncthing-tray",
+      "name": "Syncthing Tray",
+      "repository": "Martchus/syncthingtray",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "landrop",
+      "name": "LANDrop",
+      "repository": "LANDrop/LANDrop",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "translatelocally",
+      "name": "TranslateLocally",
+      "repository": "XapaJIaMnu/translateLocally",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "crow-translate",
+      "name": "Crow Translate",
+      "repository": "crow-translate/crow-translate",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "bitwarden",
+      "name": "Bitwarden",
+      "repository": "bitwarden/clients",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "authpass",
+      "name": "AuthPass",
+      "repository": "authpass/authpass",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "buttercup",
+      "name": "Buttercup",
+      "repository": "buttercup/buttercup-desktop",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "kando",
+      "name": "Kando",
+      "repository": "kando-menu/kando",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "ulauncher",
+      "name": "Ulauncher",
+      "repository": "Ulauncher/Ulauncher",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "stretchly",
+      "name": "Stretchly",
+      "repository": "hovancik/stretchly",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "mattermost",
+      "name": "Mattermost Desktop",
+      "repository": "mattermost/desktop",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "rocketchat",
+      "name": "Rocket.Chat Desktop",
+      "repository": "RocketChat/Rocket.Chat.Electron",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "zulip",
+      "name": "Zulip Desktop",
+      "repository": "zulip/zulip-desktop",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "nextcloud-talk",
+      "name": "Nextcloud Talk Desktop",
+      "repository": "nextcloud/talk-desktop",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "deltachat",
+      "name": "Delta Chat",
+      "repository": "deltachat/deltachat-desktop",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "mumble",
+      "name": "Mumble",
+      "repository": "mumble-voip/mumble",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "mailspring",
+      "name": "Mailspring",
+      "repository": "Foundry376/Mailspring",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "office",
+          "name": "Mailspring邮件客户端",
+          "package": "mailspring",
+          "version": "2.0.3"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "element",
+      "name": "Element Desktop",
+      "repository": "",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "chat",
+          "name": "element",
+          "package": "element-desktop",
+          "version": "1.12.18"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "zoom",
+      "name": "Zoom Workplace",
+      "repository": "",
+      "existing_brand_matches": [
+        {
+          "kind": "C04-static",
+          "catalog": "vendor-official.json",
+          "name": "Zoom",
+          "package": "zoom"
+        },
+        {
+          "kind": "C04-static",
+          "catalog": "featured.json",
+          "name": "Zoom",
+          "package": ""
+        },
+        {
+          "kind": "current-release-static",
+          "catalog": "vendor-official.json",
+          "name": "Zoom",
+          "package": "zoom"
+        },
+        {
+          "kind": "current-release-static",
+          "catalog": "featured.json",
+          "name": "Zoom",
+          "package": ""
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "classin",
+      "name": "ClassIn",
+      "repository": "",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "huawei-welink",
+      "name": "华为 WeLink/会议",
+      "repository": "",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "mobile-cloud",
+      "name": "中国移动云盘",
+      "repository": "",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "network",
+          "name": "中国移动云盘",
+          "package": "com.139.yun.spark",
+          "version": "7.7.0spark4"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "360-cloud",
+      "name": "360安全云盘",
+      "repository": "",
+      "existing_brand_matches": [],
+      "screening_status": "no-match-in-reviewed-inventories"
+    },
+    {
+      "app_id": "netease-mailmaster",
+      "name": "网易邮箱大师",
+      "repository": "",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "network",
+          "name": "网易邮箱大师（Linux）",
+          "package": "mailmaster",
+          "version": "5.0.2.1011"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "lanxin",
+      "name": "蓝信",
+      "repository": "",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "office",
+          "name": "蓝信",
+          "package": "cn.lanxin",
+          "version": "9.10.0.113166"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    },
+    {
+      "app_id": "xnviewmp",
+      "name": "XnView MP",
+      "repository": "",
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "image_graphics",
+          "name": "XnView MP",
+          "package": "xnview",
+          "version": "1.8.0"
+        }
+      ],
+      "screening_status": "excluded-existing-brand"
+    }
+  ],
+  "new_application_count": 0
+}
