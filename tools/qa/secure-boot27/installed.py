@@ -17,6 +17,7 @@ sys.path[:0] = [str(HERE), str(TOOLS/'vm27'), str(TOOLS/'iso27')]
 import measure
 import run
 import signed_live
+from terminal_view import guard, keycode, open_terminal
 
 CODE = measure.OVMF/'OVMF_CODE_4M.secboot.fd'
 TEMPLATE = measure.OVMF/'OVMF_VARS_4M.ms.fd'
@@ -139,23 +140,17 @@ class EnrolledVM(run.VM):
         return result
 
 
-def keycode(c):
-    if c.isascii() and c.isalnum():
-        return 'shift+'+c.lower() if c.isupper() else c
-    return {' ': 'spc', '/': 'slash', '-': 'minus', '*': 'shift+8', '>': 'shift+dot'}[c]
-
-
 def observe(vm):
     # Actual Ming terminal from the default three-part Dock, ordinary login.
     # Read the efivarfs records in full, including their four attribute bytes.
-    vm.click(*run.layout(vm).center(7))
-    vm.wait('terminal-private', r'Ming终端|mingtester|ming-pc|mingpc', 30, 2)
-    time.sleep(1)
+    view = open_terminal(vm, 'mingtester', measure.save)
     for output, command in OBSERVATIONS.items():
+        guard(vm,*view)
         for c in command + ' > ' + output:
             vm.key(keycode(c))
         vm.key('ret')
         time.sleep(.5)
+    guard(vm,*view)
     for c in 'exit':
         vm.key(c)
     vm.key('ret')

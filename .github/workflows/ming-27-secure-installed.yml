@@ -2,7 +2,7 @@ name: Ming 27 enrolled optical install and disk-only Secure Boot
 on:
   push:
     branches: [codex/ming-os-27-release]
-    paths: ['tools/qa/secure-boot27/installed-request']
+    paths: ['tools/qa/secure-boot27/installed-request', 'tools/qa/secure-boot27/installed-checkpoint']
 permissions:
   actions: read
   contents: read
@@ -78,6 +78,7 @@ jobs:
             ${{ runner.temp }}/report/installed-media.json
             ${{ runner.temp }}/report/after.json
             ${{ runner.temp }}/report/observation-sizes.json
+            ${{ runner.temp }}/report/terminal-status.json
             ${{ runner.temp }}/report/runtime.json
             ${{ runner.temp }}/report/installed-chain.json
             ${{ runner.temp }}/report/installed-result.json

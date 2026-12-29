@@ -100,10 +100,32 @@ def test_readback_rejects_bad_ranges():
 
 def test_no_channel_for_private_artifacts_or_unpinned_images():
     text = (ROOT/'.github/workflows/ming-27-secure-installed.yml').read_text()
-    assert "paths: ['tools/qa/secure-boot27/installed-request']" in text
+    assert "paths: ['tools/qa/secure-boot27/installed-request', 'tools/qa/secure-boot27/installed-checkpoint']" in text
     assert 'ming27-release-$sha' in text and 'ming-27-iso.yml' in text
     assert '--network=none --read-only --cap-drop=ALL' in text and '--privileged' not in text
     assert 'guest-private:/tmp' in text and '32212254720' in text and '--tmpfs /tmp' not in text
     paths = text.split('path: |')[-1]
     assert '/report/installed-chain.json' in paths and '/report/desktop.png' in paths
-    assert not any(s in paths for s in ('/tmp', 'private', 'terminal', '.serial', '*', '.fd', 'account', '.qcow2'))
+    assert not any(s in paths for s in ('/tmp', 'private', 'terminal.png', '.serial', '*', '.fd', 'account', '.qcow2'))
+
+
+def test_terminal_commands_only_follow_verified_blank_prompt(monkeypatch):
+    from PIL import Image, ImageDraw
+    view = sys.modules['terminal_view']
+    picture = Image.new('RGB',(1280,800),'white')
+    paint = ImageDraw.Draw(picture)
+    paint.rectangle((320,180,959,611),fill='black')
+    assert view.body(picture) == (320,180,960,612)
+    assert view.point(picture) is None
+    monkeypatch.setattr(view,'recognize',lambda *a,**k: 'ming终端 mingtester@host')
+    assert all(view.ready(picture,'mingtester').values())
+    assert not all(view.ready(picture,'minglive').values())
+    monkeypatch.setattr(view,'recognize',lambda *a,**k: 'ming终端 mingtester password')
+    assert not all(view.ready(picture,'mingtester').values())
+    paint.rectangle((320,234,534,242),fill='white')
+    assert not all(view.ready(picture,'mingtester').values())
+    monkeypatch.setattr(view,'frame',lambda vm: picture)
+    with pytest.raises(RuntimeError):
+        view.open_terminal(None,'minglive',lambda *a:None)
+    with pytest.raises(RuntimeError):
+        view.guard(None,(320,180,960,612),'unverified')
