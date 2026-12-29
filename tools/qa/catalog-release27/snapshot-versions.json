@@ -3293,6 +3293,504 @@
           "sha256": "7548660477073fcb1a500ebdf58ba3764cafab3fad1bef1713186e9a1c38ac83"
         }
       ]
+    },
+    "apt-offline-gui": {
+      "current_version_at_discovery": "1.8.6-1",
+      "current_sha256_at_discovery": "a8e8f2d4b325f46a0f300b6ac9e051dd01941cbf8bde93d3d4a451d832666b4f",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "1.8.5-1",
+          "sha256": "49a8f69fe92a9a178fc73fbe3faaa7a66e0f56bd8a403bfaa23289ba15a4f83c",
+          "same_source_exact_companions": [
+            {
+              "package": "apt-offline",
+              "version": "1.8.5-1",
+              "sha256": "c0ad8879e213c30fb55fb17c61e20058d9353c8de870df193d60ed0ba6059f2c",
+              "architecture": "all",
+              "source_package": "apt-offline",
+              "download_bytes": 53896
+            }
+          ]
+        }
+      ]
+    },
+    "arandr": {
+      "current_version_at_discovery": "0.1.11-2",
+      "current_sha256_at_discovery": "1d6a2a13bd99a0595c306f26e9a8c7ce24b780ecc2242c7a9376280df2737019",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "0.1.11-1",
+          "sha256": "a44b7e229da125f6d60a87672d5a87cb1aab6b3bca5d4dd89beb7cbf6fe0c99f"
+        }
+      ]
+    },
+    "autorenamer": {
+      "current_version_at_discovery": "0.6-2",
+      "current_sha256_at_discovery": "24510470cb9dc8a080c5f17e65edc2ee821e87c1510f2ede412bd0f2b73ea68f",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "0.6-1",
+          "sha256": "eaa68d98d0df0132e55a758642daa4447c35894cbde698a2838787309b585bd1"
+        }
+      ]
+    },
+    "biglybt": {
+      "current_version_at_discovery": "3.8.0.2-1",
+      "current_sha256_at_discovery": "c6280d82786ed8ef8c423ffead742a1b61c88f170458ea074ca1765b4159d548",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "3.7.0.0-1",
+          "sha256": "219e453a75380dc37e6b5c5b884bf3fc2f70f361a3b35ed1aac9c36f72644902"
+        },
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "3.6.0.0-1",
+          "sha256": "c93c1812916ac39ad5c3cda41c0a0950573cecfc2d195667e8520c36d40d6ac7"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "3.4.0.0-1",
+          "sha256": "4c80b29a11ecfc3677aca82d77b91814bb61b1509ac5165334668ec7e5b7c80d"
+        },
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "3.2.0.0-1",
+          "sha256": "7f00279ed35e3c48d610cb28e2d83c41a650ea500f029b0b04d956f5a785b4ff"
+        }
+      ]
+    },
+    "bkchem": {
+      "current_version_at_discovery": "0.14.0~pre4+git20211228-5",
+      "current_sha256_at_discovery": "7e47b30ba1ecb92b5e748e068283cd4c06583feb6bea7c2370146f05a7abe913",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "0.14.0~pre4+git20211228-4",
+          "sha256": "2856fef221146da3e0d22d8bfe6cdb2da6da8d8a390c8e97b9d4785dadd17af8"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "0.14.0~pre4+git20211228-3",
+          "sha256": "070a63d3aa80ea93afd36b264899249c0357ec6ad970ac91660711aa34582aa8"
+        }
+      ]
+    },
+    "darnwdl": {
+      "current_version_at_discovery": "0.8-1",
+      "current_sha256_at_discovery": "ecede4472e38dd1ecdc8517ef50e4ac17ca971622e17efe595ea705fa27b343b",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "0.5-2+b3",
+          "sha256": "9d39a4c60aaa64c37de5681342b6f21178ffad4997d670103a415a32332a5dc9"
+        }
+      ]
+    },
+    "etm": {
+      "current_version_at_discovery": "3.2.39-1",
+      "current_sha256_at_discovery": "15c941edeb481147fa3a21f0320341f2b7f97dae613579a9f49de0f0ca102382",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "3.2.30-4",
+          "sha256": "dc6ab82a85d7a417fe39b9ef2c0a03469e6f68254d85ed76434d5a597bae4509"
+        }
+      ]
+    },
+    "fastqc": {
+      "current_version_at_discovery": "0.12.1+dfsg-4",
+      "current_sha256_at_discovery": "32a5932c1e5094760c8e7888b61c4f7ec91442b609b18eb3b22c54b0856935ae",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "0.12.1+dfsg-3",
+          "sha256": "240283c2e622f06ef96abca5319bcfd313c64c3352b51445605ec9139efefd84"
+        }
+      ]
+    },
+    "guake": {
+      "current_version_at_discovery": "3.10-2",
+      "current_sha256_at_discovery": "4487c701a385acbc7aa21cb571a47c0b41b2bb526768ca38a4e28d5d7b293b96",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "3.9.0-2",
+          "sha256": "c427bdd94c1acaf6b8be19d79d2bb911a554d39c231718d7f2c578770fa3d008"
+        }
+      ]
+    },
+    "hplip-gui": {
+      "current_version_at_discovery": "3.22.10+dfsg0-8.1+deb13u1",
+      "current_sha256_at_discovery": "a6a5feb28e8c08072b2d6964e12ebae3e6a154c584d0a96306a7e9be266d2337",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250810T000000Z",
+          "version": "3.22.10+dfsg0-8.1",
+          "sha256": "a93a0460db8e7ff24a504d1765c37ed1f153cc01ad688ab6cce3654ba0fb3571"
+        },
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "3.22.10+dfsg0-8",
+          "sha256": "15ff3297d6af85eb5372e2507246607eb51f46df3c74d2100eaafbbe9a808f7f"
+        },
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "3.22.10+dfsg0-5.1",
+          "sha256": "afc9db39528d9a80f885c81441671b960242b86391530b7e3dda8039f5bd88f8"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "3.22.10+dfsg0-4",
+          "sha256": "417bd98300d43e71d6234ad756f5748cff1de81c2d8659a980ae042475738950"
+        },
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "3.22.10+dfsg0-2",
+          "sha256": "28fedfdf32ef0c12d1b284b635adbc16fbbfd2016f223894923468192ee865bb"
+        }
+      ]
+    },
+    "idle-python3.13": {
+      "current_version_at_discovery": "3.13.5-2+deb13u5",
+      "current_sha256_at_discovery": "9c99259c3bf1535eef7f84328948931d413c9c73fa163b809b46149482c59b3e",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250810T000000Z",
+          "version": "3.13.5-2",
+          "sha256": "a64de604c59b61daf1f4a420a90578676254c886179b18dad52d7d95c5eb6ce8"
+        },
+        {
+          "snapshot": "20250601T000000Z",
+          "version": "3.13.3-2",
+          "sha256": "178215e5b32dd965e05aefaa79c4affcd3f57fdb6efaca43ca3ec525d70aefbd"
+        },
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "3.13.2-1",
+          "sha256": "b50f7a0fd54ea349d0a0be5ff7afd93fc15192dca534bcb14e9b282e68037011"
+        },
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "3.13.0~rc1-4",
+          "sha256": "fac4e8905ca5b3755c58bc432c34f338e98c30a16fa95acdae6d857ec489912e"
+        }
+      ]
+    },
+    "javamorph": {
+      "current_version_at_discovery": "0.0.20100201-4",
+      "current_sha256_at_discovery": "0f6dbfe04f37a781fbb46eb6f345d547e8bf465d64730287ce7e6e379f08a4d7",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "0.0.20100201-3",
+          "sha256": "6230de73e5fec44cfb02a59b103a0d9572b8cdc56c64d984dfaac80b39354c17"
+        }
+      ]
+    },
+    "jaxe": {
+      "current_version_at_discovery": "3.5-14",
+      "current_sha256_at_discovery": "e06767b5ec351b18c86a45762f50cf047916d0d255cfd9c235a9fa7c17872c1c",
+      "historical_different_versions": []
+    },
+    "jedit": {
+      "current_version_at_discovery": "5.5.0+dfsg-2",
+      "current_sha256_at_discovery": "ea1d9dae59572bd3796d038221ea07100e806fe25b1256c0c755cb0622ceee54",
+      "historical_different_versions": []
+    },
+    "jxplorer": {
+      "current_version_at_discovery": "3.3.2+dfsg-7",
+      "current_sha256_at_discovery": "4505b7fecac2080587c971338cdfd8c697b7cbef4052faa95a45a4e8e4420970",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "3.3.2+dfsg-6",
+          "sha256": "bdb56064e13614e50bf1b69779113f08cc10c61d7d4c842b20e43f467bee388e"
+        }
+      ]
+    },
+    "linux-show-player": {
+      "current_version_at_discovery": "0.5.3-2",
+      "current_sha256_at_discovery": "8ee6a7cb233f9bdaee6d4c0dda3efffab3853f224d011ffac9abd1bcada6e939",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "0.5.3-1",
+          "sha256": "a8e6380ba61b6167bced623c8c5cd90385385090b69727e417c39b6c8e77c564"
+        }
+      ]
+    },
+    "loook": {
+      "current_version_at_discovery": "0.9.0-1",
+      "current_sha256_at_discovery": "032e2761a9fe6564aeb6146ce7257df59cbc22d96831cf9d9a7fea3748dc6258",
+      "historical_different_versions": []
+    },
+    "magnus": {
+      "current_version_at_discovery": "1:1.0.3-4",
+      "current_sha256_at_discovery": "beaf869627a6b69e3fcf196ddf9cc3e72bb8ded31d802972670bd7206cc1dfab",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "1:1.0.3-3",
+          "sha256": "26c634afdb05613c07443ce1aaa4e4e0d69af77bfc41a8f720eb4b0c1562df0a"
+        }
+      ]
+    },
+    "mapivi": {
+      "current_version_at_discovery": "1.2+svn356-1",
+      "current_sha256_at_discovery": "fc7eae8dab08e10c706dc19bb4dbd281a66ad692accbbe58f67f6089773849ab",
+      "historical_different_versions": []
+    },
+    "nvpy": {
+      "current_version_at_discovery": "2.0.0-2",
+      "current_sha256_at_discovery": "66b5103ea1b508782294ae67ac33a6d8925b58672fbf4c69fb13efef2027aa41",
+      "historical_different_versions": []
+    },
+    "openmcdf": {
+      "current_version_at_discovery": "1.5.4-3.1",
+      "current_sha256_at_discovery": "d2b3ce40ded32f63b50d5d96ef17bed5c86a0e31561a8fe863d7647f8545dbbf",
+      "historical_different_versions": []
+    },
+    "plm": {
+      "current_version_at_discovery": "2.9.2-1.1",
+      "current_sha256_at_discovery": "1dac7fc1f8ad5348967c110cedf1d45a3ade0b35f7f37132bcd4a060c9220161",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "2.9.2-1",
+          "sha256": "6a49e6e3487fc735366e427ea9d1aa24f07b4e5db17a280ef4ddb0216f3089b9"
+        }
+      ]
+    },
+    "puddletag": {
+      "current_version_at_discovery": "2.4.0-1",
+      "current_sha256_at_discovery": "cdb91e148b2f32b0d81cc260ecdd3844c33fab95d6a62b9d9be63fe3eeefb726",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "2.2.0-2",
+          "sha256": "ba793fe557bc2bdd6fbbad421763a376046c73221a1f4d177e5aec52454e046d"
+        }
+      ]
+    },
+    "pycode-browser": {
+      "current_version_at_discovery": "1:1.03-3",
+      "current_sha256_at_discovery": "a28cc24536cffeda28096c27eac962181bf1988533a492e985645255b1615603",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "1:1.03-2",
+          "sha256": "51113d813ba46ee6846c6af29b59cb6b5e0cb70a62a37f1a617845057ad5ba9e"
+        },
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "1:1.03-1",
+          "sha256": "24c6407b6d3b07fdd6589d9d02ecab9deedf176c063a371a903ceaeb499e2c64"
+        }
+      ]
+    },
+    "pymol": {
+      "current_version_at_discovery": "3.1.0+dfsg-1",
+      "current_sha256_at_discovery": "5efd739bd851e543b2b02f28a6ac890c415e43c6cff3633f3cdf4ea0c45e0a45",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "3.0.0+dfsg-3",
+          "sha256": "0e65b97a65fd03f123f254d46fef433e2c1b155009685d2f287f5ecd850d30ed"
+        },
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "3.0.0+dfsg-1",
+          "sha256": "3d2aa9b176c7681931a30e91884f3fe063c690583357c2ec608378054b9ef165"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "2.5.0+dfsg-1",
+          "sha256": "b0455ca57b384650de5b55f80ada08ab08798646d6692a3add4cc1713a7fae73"
+        }
+      ]
+    },
+    "pysatellites": {
+      "current_version_at_discovery": "2.7-4",
+      "current_sha256_at_discovery": "c1a00ae7933c1e282e02913a2540eaa99b82ad4bb01fb0e72ab5eb852c34a8e6",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "2.7-1",
+          "sha256": "dbb16aaa918a9d7d2845274eff415106574ca8a6ca5270b89534cc828ef1c98c"
+        },
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "2.6-1",
+          "sha256": "8451a6375ec0ed59b44bf383014dfa90294848e8a54a923ae2cb9bc41a28099a"
+        }
+      ]
+    },
+    "pyzo": {
+      "current_version_at_discovery": "4.15.0-3",
+      "current_sha256_at_discovery": "87f3ee665eefaf48d449922ce477d22be89ef8876f23483153ee0bab33734ed5",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "4.15.0-1",
+          "sha256": "8915dd7b3beea2f3ad2394fac753f79d23ad14ba2c27fd965f1a1479d79c3375"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "4.12.3-1",
+          "sha256": "5d0c56ca2799b17259396c4929e8a1313b4d732f0658f415f3f7e4452a1d75c5"
+        }
+      ]
+    },
+    "qreator": {
+      "current_version_at_discovery": "16.06.1-7.1",
+      "current_sha256_at_discovery": "4de29c7778ed5db1871a0a023199224fc9f89f15895d125fdf4a83bcb62aebf4",
+      "historical_different_versions": []
+    },
+    "seascope": {
+      "current_version_at_discovery": "0.9+8a669e0e-3",
+      "current_sha256_at_discovery": "55a83b2b6b1f9ee5ffcb75f6d4a23b988a256e2416af081d58d64fee8067bce0",
+      "historical_different_versions": []
+    },
+    "secpanel": {
+      "current_version_at_discovery": "1:0.6.1-3",
+      "current_sha256_at_discovery": "758be9fed7e23ab92d5cdad38515566d24da5fcd13d4f90632096e4eeb7669cb",
+      "historical_different_versions": []
+    },
+    "songwrite": {
+      "current_version_at_discovery": "3-0.2-1",
+      "current_sha256_at_discovery": "7cf4848c9c76b203fcb6aeb47b7465937efa2a647639c874b5347550c3514000",
+      "historical_different_versions": []
+    },
+    "tkabber": {
+      "current_version_at_discovery": "1.1.2+20250413-1",
+      "current_sha256_at_discovery": "60cc34e0f859a778cf60c4c80f35ed11bcd5b72aac9087e7e46a159c8517bfa6",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "1.1.2+20241018-1",
+          "sha256": "21e02ad946f91796b28ca4b796bf92dfb110ce7b2c4ae85490b3847e77e2db0e"
+        },
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "1.1.2+20230226-1",
+          "sha256": "d27ce2a39ebfa74ca6d14e365e5cc2015f306bacb1b1268eef8949ba3ba7a01b"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "1.1.2+20191012-1",
+          "sha256": "b7e959211aba6edb08c090d372eb856d379f7797b85fafaf46adacc13103f415"
+        }
+      ]
+    },
+    "tryton-client": {
+      "current_version_at_discovery": "7.0.24-1",
+      "current_sha256_at_discovery": "be2bd03e894bd7170dee8fe9d507a5b05f6efde9d34e995a69bb28f8d5403f8a",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "7.0.20-1",
+          "sha256": "76703cb59485294110130ca94546d635eb1b6d61c318c9c58167e7358d6fffb4"
+        },
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "6.0.40-2",
+          "sha256": "d55279012358d70a072bbe1f093b3072c57c2dd01c50e39e9ebea2b7f03d00d4"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "6.0.34-1",
+          "sha256": "33454710f3fa3690c2ffd203173e90611050cd53b74cabfc68318809c48050e8"
+        },
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "6.0.27-1",
+          "sha256": "86d8bfc20afeae90e1b5b943773e5591b988ce713f035c818c11fb5d1924145a"
+        }
+      ]
+    },
+    "vitables": {
+      "current_version_at_discovery": "3.1.0-2",
+      "current_sha256_at_discovery": "d2a154501e0ae1b71ee4b59439bc04d7dc2398bf473483b793fd5c0fcd7dfcd8",
+      "historical_different_versions": [
+        {
+          "snapshot": "20250301T000000Z",
+          "version": "3.0.3-1",
+          "sha256": "e5b93dc2fb43851f44af5e8d76e93bce27049725cf66be35648aae4cf4084435"
+        },
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "3.0.2-4",
+          "sha256": "a1c3e3f38b46af3e18d338667ba5d06c96244b5a83af1ab3eeaf1e5af2202218"
+        }
+      ]
+    },
+    "wavesurfer": {
+      "current_version_at_discovery": "1.8.8p5-4",
+      "current_sha256_at_discovery": "7ee99c5e77167f7330e5bbef954a6a14cd99934c2cca9b6ef2bd4daef12653e7",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "1.8.8p5-3",
+          "sha256": "09ee5229cabb55f1c301c33691c492088b340f5343a831b6c64adac84eb739dc"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "1.8.8p5-2",
+          "sha256": "7beb48435477ee7ade67e712ad2f2c7ad7649afb0314f9710f1179d40a3ae04a"
+        },
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "1.8.8p5-1.1",
+          "sha256": "165e09d3ca93849723a2f695686c79d458bbd8e4ce29c0a6ee79247b56fb3baf"
+        }
+      ]
+    },
+    "weka": {
+      "current_version_at_discovery": "3.6.14-4",
+      "current_sha256_at_discovery": "6251dbcd3fd76469a952dc0d7e437b23b4414fc577e05b0073adf9d4e92653b5",
+      "historical_different_versions": [
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "3.6.14-3",
+          "sha256": "58ea5ec3b42ca9719be5756d1bd64ebed0e69d16d6fffa200b3cebf4ccccab16"
+        }
+      ]
+    },
+    "wxglade": {
+      "current_version_at_discovery": "1:1.1.1+repack-1",
+      "current_sha256_at_discovery": "b142aca7655158a5f2c9a6770ab11df416a87aa8a4f75fb129e4ae75ff6bc722",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240901T000000Z",
+          "version": "1.1.0a3+repack-1",
+          "sha256": "deca998301a4d1661022b6537c83677e25e48df1cdd8a479a51d3b95a44be0f6"
+        },
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "1.0.5+repack-2",
+          "sha256": "b379c95de49cbfdec69bea7363d27a1e584bad26d424c533b812b5b614edf2f7"
+        }
+      ]
+    },
+    "xdot": {
+      "current_version_at_discovery": "1.4-1",
+      "current_sha256_at_discovery": "7ced489171e9f6e62600dc76a06bc395dc80f5283d502ba0dce4757f5e365975",
+      "historical_different_versions": [
+        {
+          "snapshot": "20240301T000000Z",
+          "version": "1.3-1",
+          "sha256": "a53822783ccde4ad607b65d643244edaf6d4e248efc46233c77afbdd20becb85"
+        },
+        {
+          "snapshot": "20230701T000000Z",
+          "version": "1.2-3",
+          "sha256": "b3b8145e0680c71c2d15e9260973627ca0516342e2c49edab9c3bb66b1cf667d"
+        }
+      ]
     }
   }
 }
