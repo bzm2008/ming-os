@@ -1,1 +1,1 @@
-03 bounded lifetime and launch path contrast when normal desktop playback fails
+04 bind the exact launched PID to application code and X11 evidence through Gio.AppLaunchContext
