@@ -116,3 +116,29 @@ def test_reader_observe_actual_completion_without_accepting_or_exporting_failure
         code = ui['error_stage'](panel, errors, observed)
         assert observed == [code] and probe.UI_STAGES[code - 10] == 'reader-' + label
     assert capsys.readouterr() == ('', '')
+
+
+def test_reader_only_opens_stdin_for_the_selection_after_confirmation():
+    path = ROOT / 'apps/ming-reader/main.py'
+    import hashlib
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == probe.PRODUCT[
+        '/usr/local/lib/ming-os/ming-reader/main.py']
+    method, = (node for node in ast.walk(ast.parse(path.read_text()))
+               if isinstance(node, ast.FunctionDef) and node.name == 'broker')
+    starts, payloads = [], []
+    def spawn(argv, flags):
+        starts.append((argv[-1],flags))
+        return SimpleNamespace(communicate_utf8_async=lambda data, *_:payloads.append(data))
+    gio = SimpleNamespace(SubprocessFlags=SimpleNamespace(STDIN_PIPE=1, STDOUT_PIPE=2, STDERR_SILENCE=4),
+                          Subprocess=SimpleNamespace(new=spawn))
+    scope = dict(Gio=gio, GLib=SimpleNamespace(Error=OSError),json=json,sys=sys,HERE=path.parent)
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), scope)
+    broker,win=scope['broker'],SimpleNamespace()
+    request=dict(confirmed="仅合成选段",revision="0"*64)
+    broker(win,'account',request,lambda _:None)
+    assert starts == [('account', 6)] and payloads == [None]
+    broker(win,'send',request,lambda _:None)
+    assert starts[-1] == ('send', 7) and json.loads(payloads[-1]) == request
+    with pytest.raises(ValueError):
+        broker(win,'unexpected',request,lambda _:None)
+    assert len(starts)==2

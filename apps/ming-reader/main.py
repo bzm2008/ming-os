@@ -630,9 +630,17 @@ class Window(Adw.ApplicationWindow):
 
     def broker(self, mode, data, done):
         flags = Gio.SubprocessFlags
+        channels = flags.STDOUT_PIPE | flags.STDERR_SILENCE
+        # The local account lookup consumes no request. Never race an
+        # unnecessary write to a helper that may have already closed stdin.
+        payload = None
+        if mode == "send":
+            channels |= flags.STDIN_PIPE
+            payload = json.dumps(data, ensure_ascii=False)
+        elif mode != "account":
+            raise ValueError("unknown reader request")
         try:
-            child = Gio.Subprocess.new([sys.executable, "-I", str(HERE / "summary.py"), mode],
-                                       flags.STDIN_PIPE | flags.STDOUT_PIPE | flags.STDERR_SILENCE)
+            child = Gio.Subprocess.new([sys.executable, "-I", str(HERE / "summary.py"), mode], channels)
         except GLib.Error:
             self.ai_error("无法启动 Ming 账户服务。")
             return
@@ -652,7 +660,7 @@ class Window(Adw.ApplicationWindow):
             except (GLib.Error, KeyError, TypeError, ValueError):
                 self.ai_error("暂时无法获取要点。")
 
-        child.communicate_utf8_async(json.dumps(data, ensure_ascii=False), None, finished)
+        child.communicate_utf8_async(payload, None, finished)
 
     def ai_error(self, message):
         def settings():

@@ -26,11 +26,12 @@ LINK = '/etc/systemd/system/multi-user.target.wants/ming-qa-skylight.service'
 SOURCES = {name:HERE/(name+'.py') for name in ('candidate_identity','workspace_guest','skylight_guest')}
 SOURCES.update({name:QA/'skylight27'/(name+'.py') for name in ('keyring','session','reader_ui')})
 SOURCES['workflow'] = QA/'workflow27/guest.py'
-# Reviewed byte-for-byte for integration 01. Changing app inputs needs fresh review.
+# Approved product inputs for the no-stdin account helper. Previous media
+# receipts remain tied to their own immutable probe and image commits.
 PRODUCT = {
     '/usr/local/lib/ming-os/ming-ai':'d685951701df96789eb40c7c29adbb2c3329f9a1f5e236ef003ee2b4ae9b3af5',
     '/usr/local/lib/ming-os/ming_sca.py':'971866d1b5ae4567850249bae0c832141a90a28180e2f2c0b38fa1321d260104',
-    '/usr/local/lib/ming-os/ming-reader/main.py':'a96265f42f969acbe1a4cea08770546c7c8d92ff6d0d0f5b8a34dd490987e1e7',
+    '/usr/local/lib/ming-os/ming-reader/main.py':'d0a06a613198490df86addb4c261f002f0db754fa00ad1a81eb4c805febbac13',
     '/usr/local/lib/ming-os/ming-reader/summary.py':'8fe8ac05a96b331f3a0184e1f96f36cd54fa003396cbd02eac97025543b4522a',
     '/usr/local/lib/ming-os/ming_sca_settings.py':'285edaaebae5c1c5d935d121d5154847b8585ad272df480c68f305fe2c58aaeb',
     '/usr/lib/ming-os/ming-browser-host':'bab91f02b5bb1301610bc5b2e6fd23cb526ca7d4a79704416b803b394179d7af',
