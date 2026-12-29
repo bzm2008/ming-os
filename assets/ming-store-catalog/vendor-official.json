@@ -9,13 +9,15 @@
   "applications": [
     {
       "app_id": "feishu", "name": "飞书", "package_name": "bytedance-feishu",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://www.feishu.cn/download",
-      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
+      "installation_note": "飞书官网提供 Linux 安装包。请自行选择对应架构的 DEB，经本地安装器确认。商店未核实当前版本摘要。",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
       "app_id": "tencent-meeting", "name": "腾讯会议", "package_name": "wemeet",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "version": "3.26.10.401", "architectures": ["amd64"], "install_method": "vendor-deb",
       "dependencies": ["libnss3", "libx11-6", "desktop-file-utils", "libpulse0", "libgcrypt20", "libdbus-1-3", "libsystemd0", "libudev1"],
       "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://meeting.tencent.com/download/",
@@ -27,38 +29,308 @@
     },
     {
       "app_id": "baidunetdisk", "name": "百度网盘", "package_name": "baidunetdisk",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://pan.baidu.com/download",
-      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
+      "installation_note": "可从百度官网下载 Linux DEB 后交给本地安装器检查。尚未核实当前分发路径和软件包摘要。",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
-      "app_id": "alipan", "name": "阿里云盘", "package_name": "alipan",
-      "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
-      "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://www.alipan.com/download",
-      "installation_note": "仅提供官网入口。请核对厂商当前是否提供适合本机的 Linux DEB，兼容性尚未验证。",
-      "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
+      "app_id": "uuyc", "name": "网易UU远程", "categories": ["远程控制"],
+      "vendor_homepage": "https://uuyc.163.com/", "link_role": "publisher",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅供实验室评估。厂商安装脚本限 Ubuntu，软件会启用远控后台服务和套接字，需单独授权。"
+    },
+    {
+      "app_id": "workbuddy", "name": "WorkBuddy", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.workbuddy.cn/", "link_role": "publisher",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "已核对厂商 Linux DEB 摘要，安装和运行仍需验证。AI 功能可能需要登录和付费。"
+    },
+    {
+      "app_id": "todesk", "name": "ToDesk", "categories": ["远程控制"],
+      "vendor_homepage": "https://www.todesk.com/linux.html?v=5", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官方 DEB 下载长度未通过核验。远控功能和商业用途另受厂商许可限制。"
+    },
+    {
+      "app_id": "sunlogin", "name": "贝锐向日葵", "categories": ["远程控制"],
+      "vendor_homepage": "https://sunlogin.oray.com/download/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "个人版提供 Linux DEB，当前版本和远控服务未通过核验。请区分个人版与企业版。"
+    },
+    {
+      "app_id": "wecom", "name": "企业微信", "categories": ["会议协作"],
+      "vendor_homepage": "https://work.weixin.qq.com/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "未确认普通版 Linux 客户端。私有版和政务版安装包不适用于普通账号。"
+    },
+    {
+      "app_id": "qqmusic", "name": "QQ音乐", "categories": ["影音娱乐"],
+      "vendor_homepage": "https://y.qq.com/download/index.html", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商 Linux 下载地址已变化，当前安装包未通过核验。播放权限以平台授权为准。"
+    },
+    {
+      "app_id": "netease-cloud-music", "name": "网易云音乐", "categories": ["影音娱乐"],
+      "vendor_homepage": "https://music.163.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "旧版 Linux 包未能通过 HTTPS 获取。请在网页版按平台授权使用。"
+    },
+    {
+      "app_id": "tencent-docs", "name": "腾讯文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://docs.qq.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可访问网页版。当前 Linux 桌面安装包尚未核实。"
+    },
+    {
+      "app_id": "quark", "name": "夸克网盘", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://pan.quark.cn/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网盘网页版，未确认原生 Linux 发行包。"
+    },
+    {
+      "app_id": "alipan", "name": "阿里云盘", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://www.alipan.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版，未确认原生 Linux 发行包。"
+    },
+    {
+      "app_id": "youdao-note", "name": "有道云笔记", "categories": ["办公文档"],
+      "vendor_homepage": "https://note.youdao.com/download.html", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "8.2.100 版启动入口关闭了渲染沙盒，已暂停接入。"
+    },
+    {
+      "app_id": "tianyi-cloud", "name": "天翼云盘", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://cloud.189.cn/web/static/download-client/index.html", "link_role": "download",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "查到的个人版 Linux 客户端限统信 UOS ARM，未确认通用 amd64 版。"
+    },
+    {
+      "app_id": "foxit", "name": "福昕 PDF 版式软件", "categories": ["办公文档"],
+      "vendor_homepage": "https://www.foxitsoftware.cn/pdf-editor-linux", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "当前厂商 DEB 面向指定的统信及麒麟版本，未验证本机兼容性。使用前请核对产品授权。"
+    },
+    {
+      "app_id": "sogou-pinyin", "name": "搜狗输入法", "categories": ["输入法与系统工具"],
+      "vendor_homepage": "https://pinyin.sogou.com/linux/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官方 DEB 下载和输入框架兼容性未通过核验。保留现有输入法设置。"
+    },
+    {
+      "app_id": "thunder", "name": "迅雷", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://www.xunlei.com/download/linux.html", "link_role": "download",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "未确认当前通用 Linux 桌面包。NAS 版本不适用于普通桌面安装。"
+    },
+    {
+      "app_id": "bilibili", "name": "哔哩哔哩", "categories": ["影音娱乐"],
+      "vendor_homepage": "https://www.bilibili.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版。第三方移植版未纳入厂商渠道。"
+    },
+    {
+      "app_id": "codebuddy", "name": "WorkBuddy Code（原 CodeBuddy IDE）", "categories": ["开发编程"],
+      "vendor_homepage": "https://www.codebuddy.cn/docs/ide/release-notes/release-notes", "link_role": "publisher",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "同一编程工具更名，保留原包身份。安装和升级仍需验证，区别于 WorkBuddy 办公助手。"
+    },
+    {
+      "app_id": "trae", "name": "TRAE 中国版", "categories": ["开发编程"],
+      "vendor_homepage": "https://www.trae.cn/ide/download", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网列有 Linux 版，尚未核实固定版本安装包和文件摘要。"
+    },
+    {
+      "app_id": "qwenwork", "name": "千问办公", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.dingtalk.com/download", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "钉钉下载页提供独立的千问办公包。文件会随版本更新，尚未完成安装和运行验证。"
+    },
+    {
+      "app_id": "rustdesk", "name": "RustDesk", "categories": ["远程控制"],
+      "vendor_homepage": "https://rustdesk.com/zh-cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供项目官网。后台远程访问、登录界面控制和升级尚未验证。"
+    },
+    {
+      "app_id": "crossdesk", "name": "CrossDesk", "categories": ["远程控制"],
+      "vendor_homepage": "https://www.crossdesk.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供项目官网。Linux 客户端和远控授权尚未验证。"
+    },
+    {
+      "app_id": "kimi", "name": "Kimi", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.kimi.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版，请自行核对上传资料和账号额度。"
+    },
+    {
+      "app_id": "doubao", "name": "豆包", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.doubao.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版，请自行核对上传资料和账号额度。"
+    },
+    {
+      "app_id": "deepseek", "name": "DeepSeek", "categories": ["AI效率"],
+      "vendor_homepage": "https://chat.deepseek.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版，请自行核对上传资料和账号额度。"
+    },
+    {
+      "app_id": "qianwen", "name": "千问", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.qianwen.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版。千问办公桌面客户端另列。"
+    },
+    {
+      "app_id": "ima", "name": "腾讯 ima", "categories": ["AI效率"],
+      "vendor_homepage": "https://ima.qq.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版，上传资料前请检查知识库共享范围。"
+    },
+    {
+      "app_id": "youku", "name": "优酷", "categories": ["影音娱乐"],
+      "vendor_homepage": "https://www.youku.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版。播放权限和浏览器支持以平台说明为准。"
+    },
+    {
+      "app_id": "iqiyi", "name": "爱奇艺", "categories": ["影音娱乐"],
+      "vendor_homepage": "https://www.iqiyi.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版。播放权限和浏览器支持以平台说明为准。"
+    },
+    {
+      "app_id": "tencent-video", "name": "腾讯视频", "categories": ["影音娱乐"],
+      "vendor_homepage": "https://v.qq.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版。播放权限和浏览器支持以平台说明为准。"
+    },
+    {
+      "app_id": "seewo", "name": "希沃白板", "categories": ["学习教育"],
+      "vendor_homepage": "https://easinote.seewo.com/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供产品官网。未验证本机课件编辑和交互设备支持。"
+    },
+    {
+      "app_id": "chaoxing", "name": "超星学习通", "categories": ["学习教育"],
+      "vendor_homepage": "https://www.chaoxing.com/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网提供学习通移动端入口，未确认通用 Linux 桌面包。"
+    },
+    {
+      "app_id": "zhihuishu", "name": "智慧树", "categories": ["学习教育"],
+      "vendor_homepage": "https://www.zhihuishu.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方学习网站。课程和考试设备要求请咨询学校。"
+    },
+    {
+      "app_id": "meitu", "name": "美图秀秀", "categories": ["创作设计"],
+      "vendor_homepage": "https://xiuxiu.meitu.com/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供产品官网，未确认通用 Linux 桌面包。"
+    },
+    {
+      "app_id": "jianying", "name": "剪映", "categories": ["创作设计"],
+      "vendor_homepage": "https://www.capcut.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供产品官网，未验证本机视频编辑和导出。"
     },
     {
       "app_id": "google-chrome", "name": "Chrome", "package_name": "google-chrome-stable",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "publisher",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["浏览器"], "vendor_homepage": "https://www.google.com/chrome/",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
       "app_id": "microsoft-edge", "name": "Edge", "package_name": "microsoft-edge-stable",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["浏览器"], "vendor_homepage": "https://www.microsoft.com/edge/download",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
       "app_id": "vscode", "name": "VS Code", "package_name": "code",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["开发"], "vendor_homepage": "https://code.visualstudio.com/Download",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
       "app_id": "dbeaver", "name": "DBeaver", "package_name": "dbeaver-ce",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "version": "26.3.1", "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "Apache-2.0（社区版）", "categories": ["开发"], "vendor_homepage": "https://dbeaver.io/download/",
       "download_url": "https://github.com/dbeaver/dbeaver/releases/download/26.3.1/dbeaver-ce-26.3.1-linux-x86_64.deb",
@@ -69,18 +341,21 @@
     },
     {
       "app_id": "obsidian", "name": "Obsidian", "package_name": "obsidian",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "publisher",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["办公"], "vendor_homepage": "https://obsidian.md/download",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
       "app_id": "zoom", "name": "Zoom", "package_name": "zoom",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "publisher",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://zoom.us/download",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
       "app_id": "spark-store",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "name": "星火应用商店（项目主页）",
       "package_name": "spark-store",
       "version": null,
@@ -97,6 +372,7 @@
     },
     {
       "app_id": "wechat", "name": "微信", "package_name": "wechat",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "publisher",
       "version": "4.1.13.29", "architectures": ["amd64"], "install_method": "vendor-deb",
       "dependencies": ["fonts-noto-cjk"], "license": "厂商许可协议", "categories": ["社交"],
       "vendor_homepage": "https://linux.weixin.qq.com/",
@@ -108,6 +384,7 @@
     },
     {
       "app_id": "wps",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "name": "WPS Office",
       "package_name": "wps-office",
       "version": null,
@@ -124,6 +401,7 @@
     },
     {
       "app_id": "qq", "name": "QQ", "package_name": "linuxqq",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "version": "3.2.36-55723", "architectures": ["amd64"], "install_method": "vendor-deb",
       "dependencies": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0"],
       "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://im.qq.com/linuxqq/index.shtml",
@@ -135,6 +413,7 @@
     },
     {
       "app_id": "dingtalk",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "name": "钉钉",
       "package_name": "com.alibabainc.dingtalk",
       "version": null,
@@ -142,15 +421,16 @@
       "install_method": "vendor-deb",
       "dependencies": [],
       "license": "厂商许可协议",
-      "vendor_homepage": "https://www.dingtalk.com/",
+      "vendor_homepage": "https://www.dingtalk.com/download",
       "identity": {"type": "sha256", "sha256": null},
       "enabled": true,
       "installation_mode": "user-provided",
-      "installation_note": "请从官方渠道取得安装文件后，通过 Ming Store 或 Ming Wine 工具箱确认安装。",
+      "installation_note": "可从官网自行取得 Linux DEB，经本地安装器确认。商店直装尚在验证。",
       "protected": false
     },
     {
       "app_id": "youdao-dict", "name": "网易有道词典", "package_name": "youdao-dict",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["办公", "学习"], "vendor_homepage": "https://fanyi.youdao.com/download-multi",
       "installation_note": "官网 Linux 版提供 Ubuntu amd64 DEB。依赖旧版 Qt WebKit 和多个 OCR 组件，安装前请核对依赖，当前系统兼容性未验证。",
@@ -158,6 +438,7 @@
     },
     {
       "app_id": "nutstore", "name": "坚果云", "package_name": "nautilus-nutstore-public",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["工具", "网盘"], "vendor_homepage": "https://www.jianguoyun.com/s/downloads/linux",
       "installation_note": "官网 Debian 包用于 Nautilus 集成，依赖特定桌面组件。请查阅厂商桌面环境说明，Ming OS 同步功能未验证。",
@@ -165,6 +446,7 @@
     },
     {
       "app_id": "cocomusic",
+      "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "name": "CoCo Music",
       "package_name": "cocomusic",
       "architectures": ["amd64"],
@@ -182,6 +464,7 @@
     },
     {
       "app_id": "xmind", "name": "Xmind", "package_name": "xmind-vana",
+      "vendor_channel": "official-deb", "availability": "hold", "link_role": "download",
       "version": "27.2.4042-202612282018", "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["办公"], "vendor_homepage": "https://xmind.com/download",
       "download_url": "https://dl3.xmind.app/Xmind-for-Linux-amd64bit-27.02.04042-202612282018.deb",
@@ -191,6 +474,7 @@
     },
     {
       "app_id": "utools", "name": "uTools", "package_name": "utools",
+      "vendor_channel": "official-deb", "availability": "hold", "link_role": "download",
       "version": "8.1.1", "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://www.u-tools.cn/download/",
       "download_url": "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb",
@@ -200,6 +484,7 @@
     },
     {
       "app_id": "switchhosts",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "name": "SwitchHosts",
       "package_name": "switch-hosts",
       "version": "5.0.4",
@@ -229,6 +514,7 @@
     },
     {
       "app_id": "tiny-rdm",
+      "vendor_channel": "official-deb", "availability": "hold", "link_role": "download",
       "name": "Tiny RDM",
       "package_name": "tinyrdm",
       "version": "1.2.7",
@@ -259,6 +545,7 @@
     },
     {
       "app_id": "rubick",
+      "vendor_channel": "official-deb", "availability": "hold", "link_role": "download",
       "name": "Rubick",
       "package_name": "rubick",
       "version": "4.3.8",
@@ -289,6 +576,7 @@
     },
     {
       "app_id": "picgo",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "name": "PicGo",
       "package_name": "picgo",
       "version": "3.1.0",
@@ -318,6 +606,7 @@
     },
     {
       "app_id": "yank-note",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "name": "Yank Note",
       "package_name": "yank.note",
       "version": "3.93.1",
@@ -347,6 +636,7 @@
     },
     {
       "app_id": "openlist-desktop",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "name": "OpenList Desktop",
       "package_name": "open-list-desktop",
       "version": "0.9.1",
@@ -376,6 +666,7 @@
     },
     {
       "app_id": "motrix",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "name": "Motrix",
       "package_name": "motrix",
       "version": "2.7.2",
@@ -405,6 +696,7 @@
     },
     {
       "app_id": "marktext",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "name": "MarkText",
       "package_name": "marktext",
       "version": "0.24.0",
@@ -434,6 +726,7 @@
     },
     {
       "app_id": "drawio-desktop",
+      "vendor_channel": "official-deb", "availability": "direct", "link_role": "download",
       "name": "draw.io Desktop",
       "package_name": "draw.io",
       "version": "33.0.9",

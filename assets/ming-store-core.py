@@ -951,6 +951,82 @@ class MingOfficialProvider(CatalogProvider):
         }
 
 
+# Only these exact public pages can be opened from the relevant catalog row.
+# An HTTPS publisher page is not an installer or evidence of compatibility.
+VENDOR_REVIEWED_PAGES = {
+    "alipan": "https://www.alipan.com/",
+    "baidunetdisk": "https://pan.baidu.com/download",
+    "bilibili": "https://www.bilibili.com/",
+    "chaoxing": "https://www.chaoxing.com/",
+    "cocomusic": "https://github.com/markcxx/CoCoMusic/releases/tag/v0.1.8",
+    "codebuddy": "https://www.codebuddy.cn/docs/ide/release-notes/release-notes",
+    "crossdesk": "https://www.crossdesk.cn/",
+    "dbeaver": "https://dbeaver.io/download/",
+    "deepseek": "https://chat.deepseek.com/",
+    "dingtalk": "https://www.dingtalk.com/download",
+    "doubao": "https://www.doubao.com/",
+    "drawio-desktop": "https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9",
+    "feishu": "https://www.feishu.cn/download",
+    "foxit": "https://www.foxitsoftware.cn/pdf-editor-linux",
+    "google-chrome": "https://www.google.com/chrome/",
+    "ima": "https://ima.qq.com/",
+    "iqiyi": "https://www.iqiyi.com/",
+    "jianying": "https://www.capcut.cn/",
+    "kimi": "https://www.kimi.com/",
+    "marktext": "https://github.com/marktext/marktext/releases/tag/v0.24.0",
+    "meitu": "https://xiuxiu.meitu.com/",
+    "microsoft-edge": "https://www.microsoft.com/edge/download",
+    "motrix": "https://github.com/agalwood/Motrix/releases/tag/v2.7.2",
+    "netease-cloud-music": "https://music.163.com/",
+    "nutstore": "https://www.jianguoyun.com/s/downloads/linux",
+    "obsidian": "https://obsidian.md/download",
+    "openlist-desktop": "https://github.com/OpenListTeam/OpenList-Desktop/releases/tag/v0.9.1",
+    "picgo": "https://github.com/Molunerfinn/PicGo/releases/tag/v3.1.0",
+    "qianwen": "https://www.qianwen.com/",
+    "qq": "https://im.qq.com/linuxqq/index.shtml",
+    "qqmusic": "https://y.qq.com/download/index.html",
+    "quark": "https://pan.quark.cn/",
+    "qwenwork": "https://www.dingtalk.com/download",
+    "rubick": "https://github.com/rubickCenter/rubick/releases/tag/v4.3.8",
+    "rustdesk": "https://rustdesk.com/zh-cn/",
+    "seewo": "https://easinote.seewo.com/",
+    "sogou-pinyin": "https://pinyin.sogou.com/linux/",
+    "spark-store": "https://github.com/spark-store-project/spark-store/releases",
+    "sunlogin": "https://sunlogin.oray.com/download/",
+    "switchhosts": "https://github.com/oldj/SwitchHosts/releases/tag/v5.0.4",
+    "tencent-docs": "https://docs.qq.com/",
+    "tencent-meeting": "https://meeting.tencent.com/download/",
+    "tencent-video": "https://v.qq.com/",
+    "thunder": "https://www.xunlei.com/download/linux.html",
+    "tianyi-cloud": "https://cloud.189.cn/web/static/download-client/index.html",
+    "tiny-rdm": "https://github.com/tiny-craft/tiny-rdm/releases/tag/v1.2.7",
+    "todesk": "https://www.todesk.com/linux.html?v=5",
+    "trae": "https://www.trae.cn/ide/download",
+    "utools": "https://www.u-tools.cn/download/",
+    "uuyc": "https://uuyc.163.com/",
+    "vscode": "https://code.visualstudio.com/Download",
+    "wechat": "https://linux.weixin.qq.com/",
+    "wecom": "https://work.weixin.qq.com/",
+    "workbuddy": "https://www.workbuddy.cn/",
+    "wps": "https://linux.wps.cn/",
+    "xmind": "https://xmind.com/download",
+    "yank-note": "https://github.com/purocean/yn/releases/tag/v3.93.1",
+    "youdao-dict": "https://fanyi.youdao.com/download-multi",
+    "youdao-note": "https://note.youdao.com/download.html",
+    "youku": "https://www.youku.com/",
+    "zhihuishu": "https://www.zhihuishu.com/",
+    "zoom": "https://zoom.us/download",
+}
+VENDOR_PAGE_IDS = frozenset({
+    "uuyc", "workbuddy", "todesk", "sunlogin", "wecom", "qqmusic",
+    "netease-cloud-music", "tencent-docs", "quark", "alipan", "youdao-note", "tianyi-cloud",
+    "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",
+    "qwenwork", "rustdesk", "crossdesk", "kimi", "doubao", "deepseek",
+    "qianwen", "ima", "youku", "iqiyi", "tencent-video", "seewo",
+    "chaoxing", "zhihuishu", "meitu", "jianying",
+})
+
+
 # Direct DEB sources that do not publish a signed APT index here. Bind the
 # amd64 package, version and exact website release URL independently of the
 # catalog. Each catalog SHA256 is a project pin, not a publisher signature.
@@ -1107,8 +1183,42 @@ class VendorOfficialProvider(CatalogProvider):
         super().__init__("vendor-official", catalog_root=catalog_root)
         self.runner = _default_runner
 
+    def _validate_item(self, raw):
+        if not isinstance(raw, dict) or not isinstance(raw.get("app_id"), str):
+            raise InvalidCatalog("厂商条目缺少软件标识。")
+        key = raw["app_id"]
+        if key not in VENDOR_REVIEWED_PAGES or raw.get("vendor_homepage") != VENDOR_REVIEWED_PAGES[key]:
+            raise InvalidCatalog("厂商官网与核验地址不符。")
+        if key not in VENDOR_PAGE_IDS:
+            if raw.get("install_method") != "vendor-deb":
+                raise InvalidCatalog("厂商软件安装方式无效。")
+            return super()._validate_item(raw)
+
+        # These records deliberately have no dpkg identity, even when a
+        # community package uses the same label. Never accept package fields.
+        fixed = {"package_name": "", "version": None, "architectures": [], "dependencies": [],
+                 "identity": {"type": "website"}, "installation_mode": "website", "install_method": "website"}
+        channel = raw.get("vendor_channel")
+        if (set(raw) != set(fixed) | {"app_id", "name", "categories", "vendor_homepage", "link_role",
+                                      "vendor_channel", "availability", "disabled_reason", "license",
+                                      "enabled", "protected"}
+                or raw["enabled"] is not False or raw["protected"] is not True
+                or any(raw[k] != v for k, v in fixed.items())
+                or channel not in ("official-deb", "official-other", "website")
+                or raw["availability"] != ("website" if channel == "website" else "hold")
+                or raw["link_role"] not in ("web", "download", "publisher")
+                or not isinstance(raw["categories"], list) or not raw["categories"]
+                or not all(isinstance(s, str) and s.strip() for s in
+                           [raw["name"], raw["license"], raw["disabled_reason"], *raw["categories"]])):
+            raise InvalidCatalog("官网入口仅供浏览，不得绑定安装、更新或卸载操作。")
+        item = copy.deepcopy(raw)
+        item["installation_note"] = raw["disabled_reason"]
+        return item
+
     def resolve(self, app_id):
         item = self.get(app_id)
+        if app_id in VENDOR_PAGE_IDS or item.get("installation_mode") == "website":
+            raise ProviderUnavailable(item.get("disabled_reason") or "仅提供官网入口。")
         if not item.get("enabled"):
             raise ProviderUnavailable(item.get("disabled_reason") or "此版本尚未通过兼容检查。")
         if item.get("installation_mode") == "user-provided":
@@ -1150,6 +1260,8 @@ class VendorOfficialProvider(CatalogProvider):
                     sha256=digest, artifact_filename=filename)
 
     def installed_state(self, app_id):
+        if app_id in VENDOR_PAGE_IDS:
+            return super().installed_state(app_id)
         return MingOfficialProvider.installed_state(self, app_id)
 
 
