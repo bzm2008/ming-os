@@ -19,6 +19,9 @@ HERE = Path(__file__).resolve()
 TREE = HERE.parents[3]
 AI = TREE / "system/ming-ai"
 HOST = TREE / "apps/ming-browser/native-host/ming-browser-host"
+if HERE == Path('/usr/local/lib/ming-qa-skylight/session.py'):
+    AI = Path('/usr/local/lib/ming-os')
+    HOST = Path('/usr/lib/ming-os/ming-browser-host')
 PYTHON = [sys.executable, "-IB"]
 NAME = "os.ming.AI1"
 
