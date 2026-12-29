@@ -30,7 +30,7 @@ def report():
         paths[purpose] = str(target.root.path / name) if target else None
     return {"schema": 1, "enabled": data["enabled"], "pinned": bool(data["preferred"]),
             "offline": len(set(data["approved"]) - {t.uuid for t in choices
-                            if data["approved"].get(t.uuid) == t.root.inode}),
+                            if routes.authorized(data, t)}),
             "paths": paths, "pending": bool((data["transfer"] or {}).get("pending"))}
 
 
@@ -215,13 +215,14 @@ def window(focus):
                 path, root = str(t.root.path), t.root
                 details = " · ".join(("固态" if root.fast else "机械", "可分配 " + GLib.format_size(t.budget),
                     "健康检查未报告故障" if t.healthy else "无健康读数"))
-                if approved.get(t.uuid) != root.inode:
+                if not routes.authorized(data, t):
                     def allow(target=t):
                         self.confirm("允许应用自动保存并开启分配？",
                                      str(target.root.path) + "\n若蘅下载、铭录、相册、互传和软件包缓存可以在此建立私有目录。"
+                                     "会在所选目录创建私有标识 .ming-storage-id，以便重连时核对。"
                                      "不会移动系统组件、应用配置或已有个人文件。",
                                      lambda: self.change("approve", target))
-                    add(path, details, "授权", allow)
+                    add(path, details, "重新授权" if t.uuid in approved else "授权", allow)
                 else:
                     del approved[t.uuid]
                     pinned = data["preferred"] == t.uuid
@@ -246,7 +247,7 @@ def window(focus):
                 page.append(self.progress)
             transfer = data["transfer"]
             if transfer:
-                target = next((t for t in choices if t.uuid == transfer["uuid"]), None)
+                target = next((t for t in choices if t.uuid == transfer["uuid"] and routes.authorized(data, t)), None)
                 destination = (str(target.root.path / routes.FOLDERS[transfer["purpose"]] / transfer["name"])
                                if target else "请重新连接原目标盘查看")
                 add("上次转存可能中断，请核实" if transfer["pending"] else "已校验并保存",

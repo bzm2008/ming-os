@@ -224,3 +224,100 @@ def test_segment_budget_and_explicit_fd(pool, monkeypatch):
         with pytest.raises(ValueError, match="授权"):
             timeline.encode_segment("in", clip, "out", ["-c:v", "mpeg4"], False, scratch)
         assert run.call_count == 1
+
+
+def test_transfer_rechecks_before_publication(pool, monkeypatch):
+    import io
+    home, choices = pool
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "apps/ming-share"))
+    import ming_share
+    session = ming_share.Session()
+    session.approve(session.pair("127.0.0.1", session.invite)["code"])
+    key = session.offer("readme.txt", 1)
+    r.configure(home, "approve", choices[0])
+    with r.lease(home, "downloads", 1) as folder:
+        path = folder.path / "readme.txt"
+        session.accept(key, path, directory=folder.directory, verify_location=folder.validate_transfer)
+
+    def read(size):
+        r.configure(home, "disable")
+        return io.BytesIO(b"a").read(size)
+    with pytest.raises(ming_share.ShareError, match="授权位置"):
+        session.upload(key, 1, read)
+    assert not path.exists() and not list(path.parent.iterdir())
+
+
+def test_private_subfolder_rejects_replaced_alias(pool):
+    home, choices = pool
+    r.configure(home, "approve", choices[0])
+    with r.lease(home, "cache") as folder:
+        with folder.child(home, "app") as child:
+            assert os.fstat(child.directory).st_ino == child.path.stat().st_ino
+            child.path.rename(folder.path / "moved")
+            child.path.symlink_to(home)
+            with pytest.raises(OSError):
+                child.verify(home)
+        with pytest.raises(OSError):
+            with folder.child(home, "app"):
+                pytest.fail("followed symbolic link")
+
+
+@pytest.mark.parametrize("fault", ["absent", "tamper", "alias", "shared", "mode"])
+def test_marker_detects_reused_directory_and_never_repairs_without_consent(pool, fault):
+    home, choices = pool
+    target = choices[0]
+    marker = target.root.path / r.MARKER
+    assert not marker.exists()
+    r.configure(home, "prefer", target)
+    original = marker.read_bytes()
+    assert len(original) == 64 and marker.stat().st_mode & 0o077 == 0
+    assert r.authorized(r.policy(home), target)
+    if fault == "absent":
+        marker.unlink()
+    if fault == "tamper":
+        marker.write_bytes(b"0"*64)
+    if fault == "alias":
+        marker.rename(home / "duplicate")
+        marker.symlink_to(home / "duplicate")
+    if fault == "shared":
+        os.link(marker, home / "duplicate")
+    if fault == "mode":
+        marker.chmod(0o644)
+    assert r.route(home, "cache") is None
+    with pytest.raises(ValueError, match="身份"):
+        r.configure(home, "prefer", target)
+    with pytest.raises(ValueError, match="授权盘"):
+        with r.lease(home, "cache"):
+            pytest.fail()
+    assert not (target.root.path / r.FOLDERS["cache"]).exists()
+    if fault == "absent":
+        assert not marker.exists()
+        r.configure(home, "approve", target)
+        assert marker.read_bytes() != original and r.route(home, "cache") == target
+    if fault == "alias":
+        with pytest.raises(OSError):
+            r.configure(home, "approve", target)
+        assert (home / "duplicate").read_bytes() == original
+
+
+def test_inode_only_policy_readable_but_cannot_regrant_until_user_approves(pool):
+    import json
+    home, choices = pool
+    target = choices[0]
+    config = home/".config/ming-os"/r.POLICY
+    config.parent.mkdir(parents=True)
+    legacy = dict(version=1, enabled=True, approved={ID: target.root.inode}, preferred=ID, transfer=None)
+    config.write_text(json.dumps(legacy))
+    config.chmod(0o600)
+    assert r.policy(home)["preferred"] == ID
+    assert r.route(home, "photos") is None
+    assert json.loads(config.read_text()) == legacy
+    assert not (target.root.path/r.MARKER).exists()
+    r.configure(home, "approve", target)
+    assert r.route(home, "photos") == target
+    r.storage._write_preferences(home, {ID: target.root.path.name})
+    r.leave(home, ID, target.root.path.name)
+    assert not r.policy(home)["approved"] and not r.policy(home)["bindings"]
+    assert (target.root.path/r.MARKER).exists()
+    assert r.route(home, "photos") is None

@@ -171,6 +171,7 @@ class Transfer:
     stamp: tuple = ()
     done: int = 0
     interrupt: Callable | None = None
+    verify_location: Callable | None = None
 
     def public(self):
         return {key: getattr(self, key) for key in ("id", "direction", "name", "size", "state", "done")}
@@ -273,7 +274,7 @@ class Session:
         check(item and item.id == key and (state is None or item.state == state), "文件已撤销或状态已改变。")
         return item
 
-    def accept(self, key, path, *, directory=None):
+    def accept(self, key, path, *, directory=None, verify_location=None):
         name = validate_name(path.name)
         with self.lock:
             size = self.item(key, "offered").size
@@ -283,6 +284,7 @@ class Session:
             with self.lock:
                 item = self.item(key, "offered")
                 item.fd, item.dest, item.state = fd, name, "ready"
+                item.verify_location = verify_location
         except BaseException:
             os.close(fd)
             raise
@@ -347,18 +349,32 @@ class Session:
 
     def upload(self, key, length, read, interrupt=None):
         with self.stream(key, "upload", interrupt, length) as (item, folder):
+            def verify(size):
+                if item.verify_location:
+                    try:
+                        item.verify_location(folder, size)
+                    except (OSError, ValueError) as exc:
+                        raise ShareError("授权位置已变化，请重新选择。") from exc
+
+            verify(length)
             temp = ".ming-share-" + token()
             fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+            created = os.fstat(fd)
             try:
                 with os.fdopen(fd, "wb") as out:
                     self.copy(item, read, out.write)
                     out.flush()
                     os.fsync(out.fileno())
+                verify(0)
                 with self.lock:
                     self.item(key, "active")
+                    check(os.path.samestat(created, os.stat(temp, dir_fd=folder, follow_symlinks=False)),
+                          "暂存文件已更改，未发布。")
                     # Publish only a complete file. link fails atomically on any existing name.
                     os.link(temp, item.dest, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
                     self.clear()
                     self.notice = "文件已保存到电脑。"
             finally:
-                os.unlink(temp, dir_fd=folder)
+                if os.path.samestat(created, os.stat(temp, dir_fd=folder, follow_symlinks=False)):
+                    os.unlink(temp, dir_fd=folder)
+                    os.fsync(folder)

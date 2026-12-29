@@ -13,6 +13,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import stat
 import sys
@@ -34,7 +35,8 @@ FOLDERS = {"browser": "Ming Downloads", "photos": "Ming 图片", "scratch": ".mi
            "downloads": "Ming 下载", "videos": "Ming 录屏", "pictures": "Ming 截图",
            "music": "Ming 音乐", "packages": "Ming 安装包", "cache": ".ming-app-cache"}
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-DEFAULT = {"version": 1, "enabled": False, "approved": {}, "preferred": "", "transfer": None}
+MARKER = ".ming-storage-id"
+DEFAULT = {"version": 1, "enabled": False, "approved": {}, "bindings": {}, "preferred": "", "transfer": None}
 
 
 def _mount_id(fd):
@@ -111,17 +113,24 @@ def _load(directory):
     try:
         fd = os.open(POLICY, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     except FileNotFoundError:
-        return dict(DEFAULT, approved={})
+        return dict(DEFAULT, approved={}, bindings={})
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid()
                 or info.st_nlink != 1 or info.st_size > 65536):
             raise ValueError("保存策略权限异常。")
         data = json.loads(stream.read(65537))
+    if isinstance(data, dict):
+        # Experimental inode-only grants remain visible, but inactive. Only
+        # renewed consent may bind them to a particular private directory.
+        data.setdefault("bindings", {})
     if (not isinstance(data, dict) or set(data) != set(DEFAULT) or data["version"] != 1
             or type(data["enabled"]) is not bool or not isinstance(data["approved"], dict)
             or len(data["approved"]) > 16 or any(not storage.UUID.fullmatch(key) or type(inode) is not int
                                                for key, inode in data["approved"].items())
+            or not isinstance(data["bindings"], dict) or not data["bindings"].keys() <= data["approved"].keys()
+            or any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
+                   for v in data["bindings"].values())
             or not isinstance(data["preferred"], str)
             or data["preferred"] and data["preferred"] not in data["approved"]):
         raise ValueError("无法识别保存策略。")
@@ -142,7 +151,7 @@ def policy(home):
         with _state_dir(home, False) as folder:
             return _load(folder)
     except FileNotFoundError:
-        return dict(DEFAULT, approved={})
+        return dict(DEFAULT, approved={}, bindings={})
 
 
 def _store(folder, state):
@@ -271,6 +280,63 @@ def targets(home):
     return results
 
 
+def _root_ok(target, fd):
+    info = os.fstat(fd)
+    return ((info.st_dev, info.st_ino) == (target.root.device, target.root.inode)
+            and (not target.mount_id or _mount_id(fd) == target.mount_id)
+            and info.st_uid == os.getuid() and not info.st_mode & 0o077)
+
+
+def _identity(fd, create=False):
+    """Opaque directory identity only, never a credential or a device serial.
+
+    An ext4 inode number can be reused after deletion. Never recreate a lost
+    marker on a background write. Only explicit enrollment may create it.
+    """
+    try:
+        marker = os.open(MARKER, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=fd)
+    except FileNotFoundError:
+        if not create:
+            raise
+        with storage._temporary_copy(fd) as (stream, temporary):
+            stream.write(secrets.token_hex(32).encode("ascii"))
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.link(temporary, MARKER, src_dir_fd=fd, dst_dir_fd=fd,
+                    follow_symlinks=temporary.startswith("/"))
+        os.fsync(fd)
+        return _identity(fd)
+    with os.fdopen(marker, "rb") as stream:
+        info = os.fstat(marker)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or info.st_mode & 0o077 or info.st_size != 64 or info.st_dev != os.fstat(fd).st_dev
+                or _mount_id(fd) != _mount_id(marker)):
+            raise ValueError("目录标识权限或类型异常。")
+        value = stream.read(65)
+        if not re.fullmatch(b"[0-9a-f]{64}", value):
+            raise ValueError("目录标识无效。")
+        return value.decode("ascii")
+
+
+def authorized(state, target):
+    if (state["approved"].get(target.uuid) != target.root.inode
+            or target.uuid not in state["bindings"]):
+        return False
+    try:
+        with _directory(target.root.path) as fd:
+            return _root_ok(target, fd) and _identity(fd) == state["bindings"][target.uuid]
+    except (OSError, ValueError):
+        return False
+
+
+def leave(home, uuid, name):
+    # Removal also revokes the automatic write grant. A new membership must
+    # not restore an old grant without a separate explicit approval.
+    if uuid in policy(home)["approved"]:
+        configure(home, "revoke", uuid)
+    storage.leave_folder(home, uuid, name)
+
+
 def configure(home, action, target=None):
     with _lock(home) as (folder, state):
         approved = state["approved"]
@@ -283,12 +349,21 @@ def configure(home, action, target=None):
         elif action == "clear":
             state["transfer"] = None
         elif action in ("approve", "prefer") and target and any(t.key == target.key for t in targets(home)):
+            if target.uuid not in approved and len(approved) >= 16:
+                raise ValueError("已达到自动保存授权上限，请先撤销不再使用的目录。")
+            if action == "prefer" and target.uuid in approved and not authorized(state, target):
+                raise ValueError("目录身份已变化，请重新授权。")
+            with _directory(target.root.path) as fd:
+                if not _root_ok(target, fd):
+                    raise ValueError("目录或挂载已改变。")
+                state["bindings"][target.uuid] = _identity(fd, create=True)
             approved[target.uuid] = target.root.inode
             state["enabled"] = True
             if action == "prefer":
                 state["preferred"] = target.uuid
         elif action == "revoke" and target in approved:
             del approved[target]
+            state["bindings"].pop(target, None)
             if target == state["preferred"]:
                 state["preferred"] = ""
             if not approved:
@@ -303,7 +378,7 @@ def choose(state, choices, purpose, size=0):
         raise ValueError("不支持此保存类型或大小。")
     if not state["enabled"]:
         return None
-    candidates = [t for t in choices if state["approved"].get(t.uuid) == t.root.inode
+    candidates = [t for t in choices if authorized(state, t)
                   and t.healthy is not False and t.budget >= max(size, MIB)]
     if state["preferred"]:
         # Never silently substitute a different disk for the user's pin.
@@ -335,6 +410,21 @@ class Lease:
     def pinned(self):
         return Path("/proc/self/fd") / str(self.directory)
 
+    @contextmanager
+    def child(self, home, name):
+        self.verify(home)
+        fd = _child(self.directory, name, create=True, private=True)
+        try:
+            child = Lease(fd, self.path / name, self.target, self.purpose)
+            child.verify(home)
+            yield child
+        finally:
+            os.close(fd)
+
+    def validate_transfer(self, fd, size):
+        # The receiver duplicated the descriptor before the chooser closed.
+        Lease(fd, self.path, self.target, self.purpose).verify(Path.home(), size)
+
     def space(self, size=0):
         fs = os.fstatvfs(self.directory)
         available = fs.f_bavail * (fs.f_frsize or fs.f_bsize)
@@ -344,7 +434,7 @@ class Lease:
     def verify(self, home, size=0):
         state = policy(home)
         fresh = next((t for t in targets(home) if t.key == self.target.key), None)
-        if (not fresh or not state["enabled"] or state["approved"].get(fresh.uuid) != fresh.root.inode
+        if (not fresh or not state["enabled"] or not authorized(state, fresh)
                 or state["preferred"] and state["preferred"] != fresh.uuid):
             raise ValueError("设备已离线或不再授权，已停止写入。")
         with _directory(self.path) as fd:
@@ -369,10 +459,7 @@ def lease(home, purpose, size=0, expected=None):
         return
     root = target.root
     with _directory(root.path) as folder:
-        info = os.fstat(folder)
-        if ((info.st_dev, info.st_ino) != (root.device, root.inode)
-                or (target.mount_id and _mount_id(folder) != target.mount_id)
-                or info.st_uid != os.getuid() or info.st_mode & 0o077):
+        if not _root_ok(target, folder) or _identity(folder) != state["bindings"][target.uuid]:
             raise ValueError("目标目录身份或权限已变化。")
         fd = _child(folder, FOLDERS[purpose], True, True)
         try:

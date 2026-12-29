@@ -228,7 +228,8 @@ def automatic(routes):
     session.approve(session.pair("127.0.0.1", session.invite)["code"])
     key = session.offer(RECEIVED, len(PAYLOAD))
     with routes.lease(HOME, "downloads", len(PAYLOAD), target) as folder:
-        session.accept(key, folder.path/RECEIVED, directory=folder.directory)
+        guard = {"verify_location": folder.validate_transfer} if hasattr(folder, "validate_transfer") else {}
+        session.accept(key, folder.path/RECEIVED, directory=folder.directory, **guard)
     session.upload(key, len(PAYLOAD), io.BytesIO(PAYLOAD).read)
     verified(copied.parent / RECEIVED)
     session.close()

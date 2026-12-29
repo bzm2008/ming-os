@@ -2804,7 +2804,8 @@ class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
 class SecureDownloader:
     def __init__(self, opener=None, sleeper=None, attempts=3, timeout=30,
                  chunk_size=1024 * 256, max_bytes=8 * 1024 * 1024 * 1024,
-                 allowed_hosts=None, redirect_hosts=(), progress=None, reserve_bytes=0):
+                 allowed_hosts=None, redirect_hosts=(), progress=None, reserve_bytes=0, pinned_fd=None):
+        self.pinned_fd = pinned_fd
         self.progress = progress
         self.reserve_bytes = reserve_bytes
         self.sleeper = sleeper or time.sleep
@@ -2871,7 +2872,17 @@ class SecureDownloader:
         expected = self._validate(url, expected_sha256)
         destination = pathlib.Path(destination)
         partial = destination.with_suffix(destination.suffix + ".part")
-        self._ensure_destination_parent(destination)
+        if self.pinned_fd is None:
+            self._ensure_destination_parent(destination)
+        else:
+            # A held FD from a verified private lease, never a caller-selected
+            # symlink. Neither an intermediate directory nor a second path is
+            # accepted under this capability.
+            info = os.fstat(self.pinned_fd)
+            if (destination.parent != pathlib.Path("/proc/self/fd") / str(self.pinned_fd)
+                    or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or not os.path.samestat(info, destination.parent.stat())):
+                raise DownloadRejected("软件包缓存已变化。")
         if destination.is_symlink() or partial.is_symlink():
             raise DownloadRejected("下载目标不能是符号链接。")
         last_error = None
@@ -2946,6 +2957,10 @@ class SecureDownloader:
                             total += len(chunk)
                             if total > self.max_bytes:
                                 raise DownloadRejected("下载文件超过允许大小。")
+                            if self.reserve_bytes:
+                                space = os.fstatvfs(stream.fileno())
+                                if space.f_bavail * (space.f_frsize or space.f_bsize) < self.reserve_bytes + len(chunk):
+                                    raise InsufficientSpace("下载时剩余空间不足，已停止写入。")
                             stream.write(chunk)
                             digest.update(chunk)
                             if self.progress:
