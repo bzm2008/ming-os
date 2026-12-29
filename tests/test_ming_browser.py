@@ -189,7 +189,10 @@ def test_browser_install_layout_and_policy(tmp_path, browser_source, install_mod
     assert policies["FirefoxHome"]["SponsoredStories"] is False
     assert policies["DisableSetDesktopBackground"] is False
     assert policies["NoDefaultBookmarks"] is False
-    assert policies["PromptForDownloadLocation"] is False
+    if install_mode == "standalone":
+        assert policies["PromptForDownloadLocation"] is False
+    else:
+        assert "PromptForDownloadLocation" not in policies
     assert "xpinstall.signatures.required" not in policies["Preferences"]
     search = policies["SearchEngines"]
     assert search["Default"] == search["Add"][0]["Name"] == "必应中国"

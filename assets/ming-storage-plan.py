@@ -218,7 +218,7 @@ def window(focus):
                 if approved.get(t.uuid) != root.inode:
                     def allow(target=t):
                         self.confirm("允许应用自动保存并开启分配？",
-                                     str(target.root.path) + "\n铭录、相册、互传和软件包缓存可以在此建立私有目录。"
+                                     str(target.root.path) + "\n若蘅下载、铭录、相册、互传和软件包缓存可以在此建立私有目录。"
                                      "不会移动系统组件、应用配置或已有个人文件。",
                                      lambda: self.change("approve", target))
                     add(path, details, "授权", allow)
@@ -238,8 +238,9 @@ def window(focus):
                     target = routes.choose(data, choices, purpose)
                     if target:
                         path = target.root.path / name
-                        add({"cache": "软件包缓存", "scratch": "铭录剪辑缓存"}.get(purpose, name), str(path))
-                add("转存已有文件", "只读回校验成功后发布，保留源文件。不会改变浏览器或第三方应用的默认目录。",
+                        add({"cache": "软件包缓存", "scratch": "铭录剪辑缓存", "browser": "若蘅下载"}.get(purpose, name), str(path))
+                add("若蘅下载设置", "重启若蘅后生效。下载前确认保存位置，已有手动设置优先。若授权盘离线，请另选目录。")
+                add("转存已有文件", "只读回校验成功后发布，保留源文件。原件保留在原位置。",
                     "选文件", self.migrate)
                 self.progress = Gtk.ProgressBar(show_text=True, visible=False)
                 page.append(self.progress)

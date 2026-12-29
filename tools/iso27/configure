@@ -158,8 +158,9 @@ systemctl disable ming-update-check.timer ming-update-boot-check.timer
 # Refresh signed APT indexes only; package installation is always separate.
 printf 'APT::Periodic::Enable "1";\nAPT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "0";\n' >/etc/apt/apt.conf.d/25ming-indexes
 bash apps/ming-browser/install.sh --image
-printf '#!/bin/sh\nexec firefox-esr "$@"\n' > /usr/local/bin/ming-firefox
-chmod 755 /usr/local/bin/ming-firefox
+install -m755 apps/ming-browser/storage-launch.py /usr/local/bin/ming-firefox
+install -Dm644 apps/ming-browser/storage-prefs.js /usr/lib/firefox-esr/defaults/pref/ming-storage.js
+install -m644 apps/ming-browser/ming-storage.cfg /usr/lib/firefox-esr/ming-storage.cfg
 mv /usr/share/applications/ming-firefox.desktop /usr/share/applications/ming-browser.desktop
 bash modules/09_ai_services.sh
 # The browser's activation path has the same system-account contract.
