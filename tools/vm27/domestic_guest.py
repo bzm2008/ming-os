@@ -6,6 +6,8 @@ from pathlib import Path
 import pwd
 import re
 import runpy
+import shlex
+import shutil
 import socket
 import struct
 import subprocess
@@ -33,12 +35,19 @@ ERRORS = ("identity", "media", "session-invalid", "not-clean", "dependency", "ap
           "no-candidate", "missing-archive", "bad-archive", "apt-conflict", "apt-permission", "negative",
           "no-catalog", "bad-catalog", "review-timeout", "request", "agent", "message", "user", "entry",
           "focus-lost", "authorization-timeout", "install-failed", "transaction-timeout", "readback",
-          "desktop", "process", "no-window", "renderer", "sandbox-disabled", "state", "unexpected")
-FLAGS = ("cache_verified", "dependency_plan_exact", "media_readonly", "offline", "input_verified", "apt_only_target", "bad_archive_rejected",
+          "desktop", "desktop-owner", "desktop-invisible", "desktop-command", "desktop-dbus",
+          "desktop-shadow", "desktop-digest", "binary-owner", "binary-path", "binary-mode", "binary-digest",
+          "process", "no-window", "renderer", "sandbox-disabled", "state", "unexpected")
+ENTRY_FLAGS = ("desktop_owned", "desktop_root", "desktop_no_shadow", "desktop_regular", "desktop_digest",
+               "gio_visible", "gio_created", "gio_command_exact", "gio_command_tokens", "gio_dbus",
+               "gio_executable_exact", "desktop_sandbox_disabled", "binary_found", "binary_owned",
+               "binary_root", "binary_safe_mode", "binary_executable", "binary_digest", "binary_path",
+               "binary_is_link", "desktop_dpkg_search", "binary_dpkg_search")
+FLAGS = ENTRY_FLAGS + ("cache_verified", "dependency_plan_exact", "media_readonly", "offline", "input_verified", "apt_only_target", "bad_archive_rejected",
          "previous_intact", "authenticated", "package_readback", "store_journal", "entry_verified",
          "window_stable", "renderer_restricted", "sandbox_disabled", "exited_after_close",
          "marker_retained", "profile_retained", "audit_clean", "catalog_hit", "removed")
-COUNTS = ("cache_count", "profile_files", "width", "height", "process_count", "renderer_count", "filtered",
+COUNTS = ("desktop_mode", "binary_mode", "cache_count", "profile_files", "width", "height", "process_count", "renderer_count", "filtered",
           "no_new_privs", "window_ms", "apt_actions")
 LIBS = ("libwebkit2gtk-4.1-0", "libwebkit2gtk-4.0-37", "libgtk-3-0", "libgtk-3-0t64",
         "libayatana-appindicator3-1", "libappindicator3-1", "libnotify4", "libnss3", "libxtst6", "libxss1")
@@ -71,7 +80,7 @@ def guarded(build, app):
     phase = (dmi / "product_version").read_text().strip()
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     plan = json.loads((ROOT / "plan.json").read_bytes())
-    require(phase in PHASES and app == plan["app"] and app in ("switchhosts", "tiny-rdm", "rubick")
+    require(phase in PHASES and app == plan["app"] and app in ("switchhosts", "tiny-rdm")
             and receipt["profile"] == "release-candidate" and receipt["architecture"] == "amd64"
             and receipt["release_eligible"] is True and receipt["xiahai_included"] is False
             and receipt["version"] == "27.0.0" and receipt["build_id"] == build
@@ -211,7 +220,9 @@ def preflight(data, plan, phase):
         args = ["--no-remove", "--no-install-recommends", "install", str(MEDIA / (phase + ".deb"))]
     dependencies = plan.get("dependencies") if phase == "old" else None
     if dependencies:
-        require(plan["app"] == "tiny-rdm", "cache")
+        roots = {"tiny-rdm": {"libwebkit2gtk-4.1-0"},
+                 "switchhosts": {"libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"}}
+        require(plan["app"] in roots and roots[plan["app"]] <= {r["package"] for r in dependencies}, "cache")
         cache_preflight(data, dependencies)
     sim = subprocess.run(["/usr/bin/apt-get", "-s", "--no-download", *args], timeout=30,
                          env=dict(os.environ, LC_ALL="C"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -389,16 +400,79 @@ def status_counts(processes, app):
                 renderer_restricted=0 < total == nnp == filtered)
 
 
+def single_owner(path, package):
+    rows = check["run"]("dpkg-query", "-S", str(path), allowed=(0, 1)).splitlines()
+    return rows in ([package + ": " + str(path)], [package + ":amd64: " + str(path)])
+
+
+def payload_matches(path, original):
+    return (original.get("regular") is True and original.get("path") == str(path)
+            and path.is_file() and not path.is_symlink() and path.stat().st_size <= 128 * 1024**2
+            and digest(path) == original.get("sha256"))
+
+
+def entry_checks(data):
+    # All conditions are mandatory. Token equivalence is a diagnostic only.
+    require(data["desktop_owned"] and data["desktop_root"] and data["desktop_regular"]
+            and data["desktop_dpkg_search"], "desktop-owner")
+    require(data["desktop_no_shadow"], "desktop-shadow")
+    require(data["desktop_digest"], "desktop-digest")
+    require(data["binary_found"] and data["binary_path"] and not data["binary_is_link"], "binary-path")
+    require(data["binary_owned"] and data["binary_root"] and data["binary_dpkg_search"], "binary-owner")
+    require(data["binary_safe_mode"] and data["binary_executable"], "binary-mode")
+    require(data["binary_digest"], "binary-digest")
+    require(data["gio_created"] and data["gio_visible"], "desktop-invisible")
+    require(not data["desktop_sandbox_disabled"], "sandbox-disabled")
+    require(data["gio_command_exact"] and data["gio_executable_exact"], "desktop-command")
+    require(not data["gio_dbus"], "desktop-dbus")
+
+
+def launcher(data, plan, owned, payload):
+    desktop = Path("/usr/share/applications") / plan["desktop"]
+    package = plan["package"]
+    data.update(dict.fromkeys(ENTRY_FLAGS, False))
+    data.update(desktop_owned=str(desktop) in owned, desktop_regular=desktop.is_file() and desktop.resolve() == desktop,
+                desktop_no_shadow=not os.path.lexists(Path("/usr/local/share/applications") / plan["desktop"]),
+                desktop_dpkg_search=single_owner(desktop, package))
+    if data["desktop_regular"]:
+        stat = desktop.stat()
+        data.update(desktop_root=stat.st_uid == 0, desktop_mode=stat.st_mode & 0o7777,
+                    desktop_digest=payload_matches(desktop, payload.get("desktop", {})))
+    # Check the reviewed binary even if GIO rejects the desktop file. Do not
+    # resolve or run a command supplied by a modified desktop entry.
+    args = shlex.split(plan["command"])
+    expected = payload.get("program", {})
+    found = shutil.which(args[0])
+    data["binary_found"] = bool(found)
+    target = ""
+    if found:
+        path = Path(found)
+        target = str(path.resolve())
+        data.update(binary_path=target == expected.get("path"), binary_owned=target in owned,
+                    binary_is_link=path.is_symlink(), binary_executable=os.access(path, os.X_OK))
+        if data["binary_path"] and path.is_file():
+            stat = path.stat()
+            data.update(binary_root=stat.st_uid == 0, binary_mode=stat.st_mode & 0o7777,
+                        binary_safe_mode=not stat.st_mode & 0o6022, binary_dpkg_search=single_owner(path, package),
+                        binary_digest=payload_matches(path, expected))
+    info = Gio.DesktopAppInfo.new_from_filename(str(desktop)) if data["desktop_digest"] else None
+    if info:
+        command = info.get_commandline() or ""
+        data.update(gio_created=True, gio_visible=bool(info.should_show()), gio_dbus=bool(info.get_boolean("DBusActivatable")),
+                    gio_command_exact=command == plan["command"], gio_executable_exact=info.get_executable() == args[0],
+                    desktop_sandbox_disabled=diagnostics["unsafe_flags"](command.encode()))
+        try:
+            data["gio_command_tokens"] = shlex.split(command) == args
+        except ValueError:
+            pass
+    entry_checks(data)
+    return info, target
+
+
 def launch(data, plan):
     app, package = plan["app"], plan["package"]
     owned = set(check["run"]("dpkg-query", "-L", package).splitlines())
-    desktop = Path("/usr/share/applications") / plan["desktop"]
-    info = Gio.DesktopAppInfo.new_from_filename(str(desktop))
-    fields, target = diagnostics["desktop_entry"](Gio, plan["desktop"], owned)
-    require(info and fields["entry_owned"] and fields["entry_visible"] and fields["exec_owned"]
-            and not fields["entry_disables_sandbox"] and info.get_commandline() == plan["command"]
-            and not info.get_boolean("DBusActivatable") and Path(target).stat().st_uid == 0
-            and not Path(target).stat().st_mode & 0o6022 and os.access(target, os.X_OK), "desktop")
+    info, target = launcher(data, plan, owned, plan[phase]["payload"])
     data["entry_verified"] = True
     require(not check["vendor_processes"](app) and not owner["focused_agent"](), "process")
     start = time.monotonic()

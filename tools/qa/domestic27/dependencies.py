@@ -13,6 +13,7 @@ import time
 
 
 ROOT = "libwebkit2gtk-4.1-0"
+TARGETS = {"tiny-rdm": (ROOT,), "switchhosts": (ROOT, "libayatana-appindicator3-1")}
 SUITES = ("trixie", "trixie-updates", "trixie-security")
 KEYRING = "/usr/share/keyrings/debian-archive-keyring.gpg"
 SHA = re.compile("[a-f0-9]{64}")
@@ -129,7 +130,7 @@ def verify_lists(source, lists, sources):
     return evidence
 
 
-def planned(text, baseline):
+def planned(text, baseline, app="tiny-rdm"):
     require(not re.search(r"^(Remv|Purg) ", text, re.M), "removals")
     versions = {}
     for line in text.splitlines():
@@ -138,11 +139,11 @@ def planned(text, baseline):
             require(hit and hit[1] not in baseline and hit[1] not in versions and PKG.fullmatch(hit[1])
                     and VER.fullmatch(hit[2]), "non-additive")
             versions[hit[1]] = hit[2]
-    require(ROOT in versions and len(versions) <= 64, "resolver-scope")
+    require(app in TARGETS and set(TARGETS[app]) <= versions.keys() and len(versions) <= 64, "resolver-scope")
     return versions
 
 
-def validate_archives(rows, baseline):
+def validate_archives(rows, baseline, app="tiny-rdm"):
     require(type(rows) is list and 1 <= len(rows) <= 64, "cache-count")
     names = set()
     for row in rows:
@@ -155,17 +156,18 @@ def validate_archives(rows, baseline):
         stem = name + "_" + row["version"].replace(":", "%3a") + "_" + row["architecture"] + ".deb"
         require(row["file"] == stem, "cache-filename")
         names.add(name)
-    require(ROOT in names and sum(r["size"] for r in rows) <= LIMIT, "cache-scope")
+    require(app in TARGETS and set(TARGETS[app]) <= names and sum(r["size"] for r in rows) <= LIMIT,
+            "cache-scope")
 
 
-def fetch():
+def fetch(app):
     source, out = Path("/input"), Path("/output")
     require(sys.platform == "linux" and Path("/.dockerenv").exists() and os.geteuid() != 0
             and Path("/etc/debian_version").read_text().startswith("13.")
             and Path(KEYRING).is_file() and not list(out.iterdir()) and os.environ.get("LC_ALL") == "C",
             "container")
     packages = inventory((source / "status").read_bytes())
-    require(len(packages) >= 1000 and ROOT not in packages, "baseline")
+    require(app in TARGETS and len(packages) >= 1000 and not set(TARGETS[app]) & packages.keys(), "baseline")
     work = Path("/tmp/apt-qa")
     lists, sources = work / "lists", work / "debian.list"
     lists.mkdir(parents=True)
@@ -178,11 +180,11 @@ def fetch():
                     "Acquire::https::AllowRedirect=false", "APT::Get::AllowUnauthenticated=false",
                     "Acquire::AllowInsecureRepositories=false"):
         options += ["-o", setting]
-    # The resolver receives only one Debian package name. The vendor archive
+    # The resolver receives only fixed Debian package names. The vendor archive
     # is never mounted into this process or parsed in a networked guest.
     plan = subprocess.check_output(["apt-get", *options, "-s", "--no-install-recommends",
-                                    "--no-remove", "install", ROOT], text=True, timeout=60)
-    versions = planned(plan, packages)
+                                    "--no-remove", "install", *TARGETS[app]], text=True, timeout=60)
+    versions = planned(plan, packages, app)
     rows = []
     for name, version in sorted(versions.items()):
         record = subprocess.check_output(["apt-cache", *options, "show", name + "=" + version],
@@ -193,7 +195,7 @@ def fetch():
         arch = fields["Architecture"]
         rows.append(dict(package=name, version=version, architecture=arch, sha256=fields["SHA256"],
                          size=int(fields["Size"]), file=f"{name}_{version.replace(':', '%3a')}_{arch}.deb"))
-    validate_archives(rows, packages)
+    validate_archives(rows, packages, app)
     subprocess.run(["apt-get", *options, "download", *[f"{n}={v}" for n, v in sorted(versions.items())]],
                    cwd=out, check=True, timeout=250)
     for row in rows:
@@ -203,7 +205,7 @@ def fetch():
         fields = subprocess.check_output(["dpkg-deb", "--showformat=${Package}\t${Version}\t${Architecture}",
                                           "--show", str(path)], text=True, timeout=15)
         require(fields.split("\t") == [row[k] for k in ("package", "version", "architecture")], "archive-fields")
-    report = dict(iso_sha256=(source / "iso").read_text(), keyring_sha256=sha(Path(KEYRING)),
+    report = dict(app=app, requested=list(TARGETS[app]), iso_sha256=(source / "iso").read_text(), keyring_sha256=sha(Path(KEYRING)),
                   baseline_sha256=fingerprint(packages), package_count=len(packages),
                   indexes=indexes, archives=rows)
     with (out / "verified.json").open("x") as stream:
@@ -212,8 +214,8 @@ def fetch():
 
 if __name__ == "__main__":
     try:
-        if sys.argv[1:] == ["fetch"]:
-            fetch()
+        if len(sys.argv) == 3 and sys.argv[1] == "fetch" and sys.argv[2] in TARGETS:
+            fetch(sys.argv[2])
         elif len(sys.argv) == 3 and sys.argv[1] == "extract":
             extract(Path(sys.argv[2]))
         else:

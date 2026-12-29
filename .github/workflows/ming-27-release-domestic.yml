@@ -94,7 +94,7 @@ jobs:
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             /usr/bin/python3 -IB tools/qa/domestic27/media.py "$DOMESTIC_APP" "$RUNNER_TEMP/objects"
       - name: Prefetch the optional WebKitGTK closure from signed indexes in this exact ISO
-        if: needs.scope.outputs.dependencies == 'webkit41' && matrix.app == 'tiny-rdm'
+        if: needs.scope.outputs.dependencies == 'webkit41' && (matrix.app == 'tiny-rdm' || matrix.app == 'switchhosts')
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
         run: |
@@ -115,7 +115,7 @@ jobs:
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=384m -e LC_ALL=C \
             -v "$PWD/tools/qa/domestic27/dependencies.py:/dependencies.py:ro" \
             -v "$RUNNER_TEMP/dependency-input:/input:ro" -v "$RUNNER_TEMP/deps:/output:rw" \
-            ming-domestic-apt /usr/bin/python3 -IB /dependencies.py fetch
+            ming-domestic-apt /usr/bin/python3 -IB /dependencies.py fetch "$DOMESTIC_APP"
       - name: Fresh isolated KVM and a real local Store transaction per boot
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}

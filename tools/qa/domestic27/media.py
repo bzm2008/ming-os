@@ -7,6 +7,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 
@@ -22,6 +23,10 @@ PILOT = {
                  ("1.2.6", "1.2.7")),
     "rubick": ("rubickCenter/rubick", "rubick", "rubick.desktop", "/opt/rubick/rubick %U", ("4.3.7", "4.3.8")),
 }
+# Rubick's signed-off static identity is historical evidence only. Its
+# runtime disabled sandboxing in 52516277224, so never select or stage it.
+EXECUTABLES = {"tiny-rdm": ("usr/local/bin/tiny-rdm",),
+               "switchhosts": ("usr/bin/switchhosts", "usr/local/bin/switchhosts")}
 INVALID = b"not an installable archive\n"
 
 
@@ -34,9 +39,9 @@ def request(path):
         and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 9999, "image pin")
     apps = obj["apps"]
     require(type(apps) is list and 1 <= len(apps) <= len(PILOT)
-            and all(type(app) is str and app in PILOT for app in apps)
+            and all(type(app) is str and app in EXECUTABLES for app in apps)
             and len(set(apps)) == len(apps), "application selection")
-    require("dependencies" not in obj or (obj["dependencies"] == "webkit41" and apps == ["tiny-rdm"]),
+    require("dependencies" not in obj or (obj["dependencies"] == "webkit41" and set(apps) <= {"tiny-rdm", "switchhosts"}),
             "dependency selection")
     return obj
 
@@ -67,8 +72,45 @@ def validate_identity(identity, data, stage):
             and entry["Type"] == "Application", "unreviewed launcher")
 
 
+def inspect_payload(archive, data):
+    """Record mode and file digests for both versions, never extract or execute."""
+    desktop = "usr/share/applications/" + data["desktop"]
+    fields = {}
+    for member in archive:
+        relative = str(Path(member.name))
+        if relative != desktop and relative not in EXECUTABLES[data["app"]]:
+            continue
+        kind = "desktop" if relative == desktop else "program"
+        require(kind not in fields, "ambiguous payload")
+        row = dict(path="/" + relative, regular=member.isfile(), mode=oct(member.mode & 0o7777),
+                   uid_root=member.uid == 0, gid_root=member.gid == 0, symlink=member.issym())
+        if member.isfile():
+            require(0 < member.size <= (65536 if kind == "desktop" else 128 * 1024**2), "payload size")
+            h = hashlib.sha256()
+            with archive.extractfile(member) as source:
+                for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                    h.update(chunk)
+            row["sha256"] = h.hexdigest()
+        fields[kind] = row
+    return fields
+
+
+def payload(path, data):
+    with subprocess.Popen(["timeout", "100s", "dpkg-deb", "--fsys-tarfile", str(path)],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as child:
+        try:
+            with tarfile.open(fileobj=child.stdout, mode="r|") as stream:
+                fields = inspect_payload(stream, data)
+            while child.stdout.read(65536):
+                pass
+        finally:
+            child.stdout.close()
+        require(child.wait(timeout=10) == 0, "unreadable archive")
+    return fields
+
+
 def prepare(app_id, root):
-    require(__debug__ and sys.platform == "linux" and os.geteuid() != 0
+    require(app_id in EXECUTABLES and __debug__ and sys.platform == "linux" and os.geteuid() != 0
             and os.environ.get("GITHUB_ACTIONS") == os.environ.get("CI") == "true"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
@@ -87,7 +129,7 @@ def prepare(app_id, root):
             transfer = AUDIT["download"](release, path)
             validate_identity(AUDIT["inspect_deb"](path), data, stage)
             report[stage] = dict(asset_id=release["asset_id"], url=release["url"], source_license=release["source_license"],
-                                 download=transfer)
+                                 download=transfer, payload=payload(path, data))
         subprocess.run(["dpkg", "--compare-versions", data["new"]["version"], "gt", data["old"]["version"]],
                        check=True, timeout=10)
         # A separate deliberately invalid object tests refusal without changing

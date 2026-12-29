@@ -1,5 +1,8 @@
 """Synthetic host, schema and failure-path checks. Never execute third-party code."""
 import copy
+import hashlib
+import io
+import tarfile
 import json
 from pathlib import Path
 import sys
@@ -23,7 +26,7 @@ def complete_result():
     for phase in guest.PHASES:
         data = dict.fromkeys(guest.FLAGS, True)
         data.update(outcome="done", apt_actions=1 if phase == "remove" else 2, process_count=3,
-                    sandbox_disabled=False, width=460, height=330, renderer_count=2,
+                    sandbox_disabled=False, desktop_sandbox_disabled=False, binary_is_link=False, gio_dbus=False, width=460, height=330, renderer_count=2,
                     no_new_privs=2, filtered=2, profile_files=3)
         result[phase] = dict(events=host.order(phase), guest=data, qmp_readonly=True,
                              disk_readback=True, hosts_and_policy_unchanged=True, root_journal_confirmed=True)
@@ -64,7 +67,7 @@ class OfflineDomesticTest(unittest.TestCase):
             path.write_text(json.dumps(obj))
             self.assertEqual(media["request"](path), obj)
             for change in (dict(image=obj["image"]+"\n"), dict(apps=["tiny-rdm", "tiny-rdm"]),
-                           dict(apps=["another-redis-desktop-manager"]), dict(extra="argv"),
+                           dict(apps=["another-redis-desktop-manager"]), dict(apps=["rubick"]), dict(extra="argv"),
                            dict(attempt=True), dict(apps=[])):
                 path.write_text(json.dumps(dict(obj, **change)))
                 with self.assertRaises(ValueError):
@@ -136,14 +139,17 @@ class OfflineDomesticTest(unittest.TestCase):
 
 
 class WebKitDependencyTest(unittest.TestCase):
-    def test_cache_request_is_opt_in_only_for_one_approved_target(self):
+    def test_cache_request_is_opt_in_only_for_approved_targets(self):
         obj = dict(image="52510475308 " + "a"*40 + " " + "b"*64 + " 1869520896",
                    apps=["tiny-rdm"], attempt=2, dependencies="webkit41")
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "input"
             path.write_text(json.dumps(obj))
             self.assertEqual(media["request"](path), obj)
-            for change in (dict(apps=["switchhosts"]), dict(apps=["rubick", "tiny-rdm"]),
+            for apps in (["switchhosts"], ["switchhosts", "tiny-rdm"]):
+                path.write_text(json.dumps(dict(obj, apps=apps)))
+                self.assertEqual(media["request"](path)["apps"], apps)
+            for change in (dict(apps=["rubick"]), dict(apps=["rubick", "tiny-rdm"]),
                            dict(dependencies="anything"), dict(dependencies=None)):
                 path.write_text(json.dumps(dict(obj, **change)))
                 with self.assertRaises(ValueError):
@@ -212,3 +218,68 @@ class WebKitDependencyTest(unittest.TestCase):
         report["new"]["expected_installed_set"] = True
         report["dependency_cache"]["installed_by_store_transaction"] = False
         self.assertFalse(host.complete(report))
+
+    def test_switchhosts_uses_both_exact_roots(self):
+        deps = host.DEPS
+        targets = ("libwebkit2gtk-4.1-0", "libayatana-appindicator3-1")
+        self.assertEqual(deps["TARGETS"], {"tiny-rdm": targets[:1], "switchhosts": targets})
+        rows = [dict(package=k, architecture="amd64", sha256="a"*64, version="3.2", size=100,
+                     file=k+"_3.2_amd64.deb") for k in targets]
+        lines = [f"Inst {k} (3.2 Debian:13 [amd64])" for k in targets]
+        for i in (0, 1):
+            with self.assertRaises(RuntimeError):
+                deps["planned"](lines[i], {}, "switchhosts")
+            with self.assertRaises(RuntimeError):
+                deps["validate_archives"]([rows[i]], {}, "switchhosts")
+        self.assertEqual(set(deps["planned"]("\n".join(lines), {}, "switchhosts")), set(targets))
+        deps["validate_archives"](rows, {}, "switchhosts")
+        with self.assertRaises(RuntimeError):
+            deps["validate_archives"](rows, {}, "rubick")
+
+
+class LaunchEvidenceTest(unittest.TestCase):
+    def test_immutable_launcher_modes_and_digests_from_tar_stream(self):
+        plan = media["plan"]("tiny-rdm")[2]
+        raw = io.BytesIO()
+        with tarfile.open(mode="w", fileobj=raw) as out:
+            for path in ("./usr/share/applications/tiny-rdm.desktop", "./usr/local/bin/tiny-rdm",
+                         "ignored/token"):
+                member = tarfile.TarInfo(path)
+                member.size, member.mode = 4, 0o775
+                out.addfile(member, io.BytesIO(b"abcd"))
+        raw.seek(0)
+        with tarfile.open(mode="r|", fileobj=raw) as archive:
+            result = media["inspect_payload"](archive, plan)
+        self.assertEqual(set(result), {"desktop", "program"})
+        self.assertEqual(result["program"]["path"], "/usr/local/bin/tiny-rdm")
+        self.assertEqual(result["program"]["mode"], "0o775")
+        self.assertEqual(result["program"]["sha256"], hashlib.sha256(b"abcd").hexdigest())
+
+    def test_diagnostic_equivalence_never_satisfies_command_or_mode(self):
+        data = complete_result()["old"]["guest"]
+        guest.entry_checks(data)
+        for key, reason in (("desktop_owned", "desktop-owner"), ("desktop_no_shadow", "desktop-shadow"),
+                            ("desktop_digest", "desktop-digest"), ("binary_owned", "binary-owner"),
+                            ("binary_root", "binary-owner"), ("binary_digest", "binary-digest"),
+                            ("binary_path", "binary-path"), ("binary_safe_mode", "binary-mode"),
+                            ("desktop_sandbox_disabled", "sandbox-disabled"), ("gio_command_exact", "desktop-command"),
+                            ("gio_created", "desktop-invisible"), ("gio_dbus", "desktop-dbus"),
+                            ("gio_executable_exact", "desktop-command"), ("binary_dpkg_search", "binary-owner")):
+            changed = dict(data, **{key: not data[key]})
+            with self.assertRaisesRegex(RuntimeError, reason):
+                guest.entry_checks(changed)
+            self.assertFalse(host.accepted(changed, "old"))
+
+    def test_only_single_package_owner_accepted(self):
+        path = "/usr/local/bin/tiny-rdm"
+        for prefix, ok in (("tinyrdm", True), ("tinyrdm:amd64", True), ("other", False),
+                           ("tinyrdm, other", False), ("tinyrdm:arm64", False)):
+            with patch.object(guest, "check", {"run": lambda *a, **kw: prefix + ": " + path}, create=True):
+                self.assertEqual(guest.single_owner(path, "tinyrdm"), ok)
+
+    def test_both_switchhosts_and_tiny_rdm_request_signed_dependencies(self):
+        workflow = (ROOT / ".github/workflows/ming-27-release-domestic.yml").read_text()
+        self.assertIn("install --no-install-recommends squashfs-tools xorriso", workflow)
+        self.assertIn("matrix.app == 'switchhosts'", workflow)
+        self.assertIn('/dependencies.py fetch "$DOMESTIC_APP"', workflow)
+        self.assertEqual(set(media["EXECUTABLES"]), {"tiny-rdm", "switchhosts"})

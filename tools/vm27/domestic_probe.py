@@ -59,16 +59,17 @@ def verify_indexes(g, proof):
 def stage_cache(vm, g):
     save(vm, "dependency-baseline")
     location = vm.cache / "verified.json"
-    require(vm.plan["app"] == "tiny-rdm" and location.is_file() and location.resolve() == location
+    require(vm.plan["app"] in DEPS["TARGETS"] and location.is_file() and location.resolve() == location
             and location.stat().st_size < 65536, "dependency input")
     proof = json.loads(location.read_bytes())
     vm.baseline = DEPS["inventory"](g.read_file("/var/lib/dpkg/status"))
-    require(proof["iso_sha256"] == vm.report["iso_sha256"] and DEPS["SHA"].fullmatch(proof["keyring_sha256"])
+    require(proof["app"] == vm.plan["app"] and proof["requested"] == list(DEPS["TARGETS"][vm.plan["app"]])
+            and proof["iso_sha256"] == vm.report["iso_sha256"] and DEPS["SHA"].fullmatch(proof["keyring_sha256"])
             and proof["baseline_sha256"] == DEPS["fingerprint"](vm.baseline)
             and proof["package_count"] == len(vm.baseline), "installed baseline")
     save(vm, "dependency-index-check")
     verify_indexes(g, proof)
-    DEPS["validate_archives"](proof["archives"], vm.baseline)
+    DEPS["validate_archives"](proof["archives"], vm.baseline, vm.plan["app"])
     save(vm, "dependency-cache")
     cache = DEPS["CACHE"]
     for directory in ("/var/cache/apt", cache):
@@ -285,6 +286,10 @@ def accepted(data, phase, dependencies=0):
         return False
     if phase == "remove":
         return data.get("removed") is True and data.get("catalog_hit") is True and data.get("apt_actions") == 1
+    try:
+        guest.entry_checks(data)
+    except (KeyError, RuntimeError):
+        return False
     return (phase in ("old", "new") and data.get("entry_verified") is True and data.get("window_stable") is True
             and data.get("apt_actions") == 2 * (1 + (dependencies if phase == "old" else 0))
             and 180 <= data.get("width", 0) <= 4096
@@ -308,10 +313,16 @@ def inspect(vm, phase, completed):
         row["installed_on_disk"] = len(installed) == 1
         if vm.cache:
             cache_readback(vm, g, phase, "transaction" in row["events"])
-        if not completed:
+        # Successful installation is independently audited even if the
+        # launcher's ownership or execution check stops a later stage.
+        if "transaction" not in row["events"]:
+            require(not completed, "missing transaction")
             return
-        require(row["events"] == order(phase) and row["submitted"]
-                and accepted(data, phase, len(plan.get("dependencies", []))), "cycle")
+        require(row["submitted"] and data.get("store_journal") and data.get("package_readback")
+                and data.get("authenticated") and data.get("audit_clean"), "transaction")
+        if completed:
+            require(row["events"] == order(phase)
+                    and accepted(data, phase, len(plan.get("dependencies", []))), "cycle")
         desktop = "/usr/share/applications/" + plan["desktop"]
         if phase == "remove":
             require(not installed and not g.exists(desktop), "not removed")
@@ -345,7 +356,8 @@ def inspect(vm, phase, completed):
         require(g.is_file(mark) and g.realpath(mark) == mark and g.filesize(mark) == len(guest.CONTENT)
                 and g.read_file(mark) == guest.CONTENT and g.statns(mark)["st_mode"] & 0o777 == 0o600
                 and g.statns(mark)["st_uid"] == g.statns(str(guest.HOME))["st_uid"], "document")
-        row["disk_readback"] = True
+        row["transaction_disk_readback"] = True
+        row["disk_readback"] = completed
 
 
 def complete(report):
@@ -421,6 +433,8 @@ def main(folder, app):
     require(medium.resolve() == medium and medium.is_file() and audit["plan"] == plan
             and audit["metadata_verified"] is True and audit["source_license_hashes_verified"] is True
             and guest.digest(medium) == audit["media_sha256"], "media")
+    for phase in ("old", "new"):
+        plan[phase]["payload"] = audit[phase]["payload"]
     report.update(app=app, package=plan["package"], desktop=plan["desktop"], source_audit=audit,
                   profile=build["profile"], attempt=selected["attempt"], install_entry="ming-store --local-deb",
                   online_store_tested=False, vendor_functionality_tested=False, agreement_accepted=False,
