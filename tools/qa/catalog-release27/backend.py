@@ -169,6 +169,49 @@ def check_readback(item, metadata, operation):
     return state
 
 
+def history_prepare(item, report):
+    """Select only a genuinely older version from a pinned official snapshot."""
+    package = item['package_name']
+    discovery = json.loads((ROOT / 'snapshot-versions.json').read_text())
+    current = candidate(package)
+    report['current_signed_candidate'] = current
+    previous = discovery['packages'].get(package, {}).get('historical_different_versions', [])
+    older = next((row for row in previous if command([
+        'dpkg', '--compare-versions', row['version'], 'lt', current['version'],
+    ], check=False).returncode == 0), None)
+    if older is None:
+        report['history_status'] = 'no-known-older-version'
+        return
+    stamp = older['snapshot']
+    reference = discovery['snapshots'][stamp]
+    require(re.fullmatch(r'[0-9]{8}T[0-9]{6}Z', stamp)
+            and reference['origin'] == f'https://snapshot.debian.org/archive/debian/{stamp}/'
+            and re.fullmatch('[0-9a-f]{64}', reference['inrelease_sha256'])
+            and re.fullmatch('[0-9a-f]{64}', older['sha256']), 'invalid pinned snapshot reference')
+    source = Path('/etc/apt/sources.list.d/qa.sources')
+    backup = ROOT / 'current.sources'
+    require(not backup.exists(), 'historical fixture already initialized')
+    backup.write_bytes(source.read_bytes())
+    # Only this pinned, signed historical source permits a past Valid-Until.
+    # Other APT sources and the shipping client retain normal freshness checks.
+    source.write_text(f'Types: deb\nURIs: {reference["origin"]}\nSuites: trixie\nComponents: main\n'
+                      'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\nCheck-Valid-Until: no\n')
+    report['refresh'] = transaction(package, 'refresh', timeout=360)
+    require(report['refresh']['ok'] and report['refresh']['exit_code'] == 0,
+            'authenticated historical APT refresh failed')
+    releases = [file for file in Path('/var/lib/apt/lists').glob('*snapshot.debian.org*InRelease')
+                if stamp in file.name and file.is_file()]
+    require(len(releases) == 1 and sha256(releases[0]) == reference['inrelease_sha256'],
+            'historical signed InRelease digest does not match the chosen snapshot')
+    report['verified_inrelease_sha256'] = reference['inrelease_sha256']
+    historical = candidate(package)
+    require(historical['version'] == older['version'] and historical['source'] == item['source_package']
+            and historical['sha256'] == older['sha256'], 'historical signed package identity does not match the pin')
+    report['historical_candidate'] = historical
+    report['snapshot'] = stamp
+    report['history_status'] = 'verified-older-candidate'
+
+
 def install(item, report):
     package = item['package_name']
     dynamic = json.loads((ROOT / 'dynamic.json').read_text())
@@ -181,6 +224,12 @@ def install(item, report):
     require(not before['installed'], 'baseline package already installed')
     metadata = candidate(package)
     report['candidate'] = metadata
+    history_path = EVIDENCE / 'history-prepare.json'
+    if history_path.exists():
+        history = json.loads(history_path.read_text())
+        require(history.get('passed') and history['history_status'] == 'verified-older-candidate'
+                and history['historical_candidate'] == metadata, 'historical candidate changed after review')
+        report['historic_install'] = True
     status_digest = sha256(Path('/var/lib/dpkg/status'))
     report['wrong_version_rejection'] = transaction(package, 'install', '0~ming-qa-invalid')
     report['preflight_preserved_dpkg'] = sha256(Path('/var/lib/dpkg/status')) == status_digest
@@ -209,6 +258,10 @@ def update(item, report):
     before = provider().installed_state(package)
     require(before['installed'], 'update needs initial installed state')
     report['previous_version'] = before['version']
+    history_backup = ROOT / 'current.sources'
+    if history_backup.exists():
+        Path('/etc/apt/sources.list.d/qa.sources').write_bytes(history_backup.read_bytes())
+        report['historic_to_current_upgrade'] = True
     source = Path('/etc/apt/sources.list.d/qa-update.sources')
     source.write_text(
         'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-updates\nComponents: main\n'
@@ -222,7 +275,11 @@ def update(item, report):
     if metadata['version'] == before['version']:
         report['update_status'] = 'no-new-version'
         report['readback'] = provider().installed_state(package)
-        require(before == report['readback'], 'package changed during refresh alone')
+        require(before == report['readback'] and not report.get('historic_to_current_upgrade'),
+                'package changed during refresh alone or historical fixture has no current upgrade')
+        report['same_version_rejection'] = transaction(package, 'update', metadata['version'])
+        require(report['same_version_rejection']['state'] == 'candidate_not_newer'
+                and before == provider().installed_state(package), 'same version update was not safely rejected')
         return
     require(command(['dpkg', '--compare-versions', metadata['version'], 'gt', before['version']],
                     check=False).returncode == 0, 'candidate would be a downgrade')
@@ -231,6 +288,13 @@ def update(item, report):
     report['download'] = archive(package, metadata)
     require(report['download']['matches_signed_index'], 'updated archive did not match signed package metadata')
     report['desktop'] = owned_desktop(item).name
+    status_digest = sha256(Path('/var/lib/dpkg/status'))
+    report['stale_old_version_rejection'] = transaction(package, 'update', before['version'])
+    report['same_version_rejection'] = transaction(package, 'update', metadata['version'])
+    report['rejected_requests_preserved_dpkg'] = sha256(Path('/var/lib/dpkg/status')) == status_digest
+    require(report['stale_old_version_rejection']['state'] == 'candidate_changed'
+            and report['same_version_rejection']['state'] == 'candidate_not_newer'
+            and report['rejected_requests_preserved_dpkg'], 'old/same candidate update was not safely rejected')
     report['update_status'] = 'updated'
 
 
@@ -250,7 +314,7 @@ def remove(item, report):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('stage', choices=['request', 'install', 'update', 'remove'])
+    parser.add_argument('stage', choices=['request', 'history-prepare', 'install', 'update', 'remove'])
     parser.add_argument('package')
     parser.add_argument('request_fields', nargs='*')
     args = parser.parse_args()
@@ -264,7 +328,7 @@ def main():
               'real_ming_store_backend': True, 'graphical_polkit_tested': False}
     try:
         item = entry(args.package)
-        {'install': install, 'update': update, 'remove': remove}[args.stage](item, report)
+        {'history-prepare': history_prepare, 'install': install, 'update': update, 'remove': remove}[args.stage](item, report)
         report['passed'] = True
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         report['failure'] = str(error) if type(error) is RuntimeError else type(error).__name__
