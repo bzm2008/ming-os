@@ -1,0 +1,80 @@
+{
+  "schema": "ming.catalog.spark-presentation-review.v1",
+  "review_date": "2026-12-29",
+  "scope": "Public presentation listings only; not an authenticated availability or binary verification",
+  "listings": [
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/chat/applist.json",
+      "entries": 32,
+      "sha256": "96b2152b7b7057d96cbbca5b5bbfb4dd94ffc823a9084d0118361687ffd01593"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/development/applist.json",
+      "entries": 116,
+      "sha256": "851ad7940df39830e780d4ecb625bad0e56152a752662c998248a42b9bc36561"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/games/applist.json",
+      "entries": 109,
+      "sha256": "647546dc1cddf55b6e8da79cb09a145a60b71700002ac2fd944ebd0d5c960268"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/image_graphics/applist.json",
+      "entries": 45,
+      "sha256": "4b281fd8beb0ad178857890dd3a90b96a24d81c1771f2f90bc62d2b15717737c"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/music/applist.json",
+      "entries": 45,
+      "sha256": "d1a9cb7dc319510503585226ffd068b689242b88f4ab6849b986f5865f4f35eb"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/network/applist.json",
+      "entries": 121,
+      "sha256": "5c0d927131dbea2f304796f035e44c8919fb053735f93dfc85b7d3b20255e413"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/office/applist.json",
+      "entries": 143,
+      "sha256": "36d82fc5f0591edd28ec4faa24a9c961f08e6ab1e17dc484c2bea0d8994e3d98"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/others/applist.json",
+      "entries": 24,
+      "sha256": "b250776792423f70773da7f49c85b5552520547a78fe6db6a4bb741b55682f9f"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+      "entries": 35,
+      "sha256": "a11c6c1ec4c69e84b405ef233ddf1cff9a78e8421f5777d3add3c8dceb47493d"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/themes/applist.json",
+      "entries": 50,
+      "sha256": "01dd3c9a3d6ab4584c40fcc35c0f6c9500a4ee5b4f158924244f36358a26e0ef"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/tools/applist.json",
+      "entries": 220,
+      "sha256": "72d8b2eea7e01f481f27afbbf98c5b812e62d67fea8f5e786c22484237c0096f"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/video/applist.json",
+      "entries": 59,
+      "sha256": "19e46e303d3e2f2b9c27372acf18cf056b25c8f73b93f0d4ae0747ba3d8e4817"
+    }
+  ],
+  "entry_count": 999,
+  "same_brand_existing_listings": {
+    "cpu-x": {
+      "spark_package": "cpux",
+      "name": "CPU-X",
+      "website": "https://github.com/TheTumultuousUnicornOfDarkness/CPU-X"
+    },
+    "deskflow": {
+      "spark_package": "deskflow",
+      "name": "流动鼠标",
+      "website": "https://deskflow.org"
+    }
+  }
+}

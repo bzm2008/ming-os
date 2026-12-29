@@ -28,19 +28,25 @@ def channels():
             raise RuntimeError(f'duplicate software identity: {key}')
     if len(selected) < 100:
         raise RuntimeError('catalog additions below target')
-    groups = defaultdict(deque)
+    batches = defaultdict(lambda: defaultdict(deque))
     for item in selected:
         if (item['package_name'] in old_names or item['app_id'] in old_ids
                 or set(item['desktop_ids']) & old_desktops or len(item['desktop_ids']) != 1
                 or item['architectures'] != ['amd64'] or item['version'] != 'candidate'
                 or item['identity'] != {'type': 'apt-repository-signature', 'required': True}):
             raise RuntimeError(f'invalid new identity: {item["app_id"]}')
-        groups[item['categories'][0]].append(item['package_name'])
+        batch = item.get('catalog_batch', 1)
+        if type(batch) is not int or batch < 1:
+            raise RuntimeError('invalid catalog batch')
+        batches[batch][item['categories'][0]].append(item['package_name'])
+    # Appending a new batch must not renumber previously assigned shards.
     result = []
-    while any(groups.values()):
-        for group in groups.values():
-            if group:
-                result.append(group.popleft())
+    for batch in sorted(batches):
+        groups = batches[batch]
+        while any(groups.values()):
+            for group in groups.values():
+                if group:
+                    result.append(group.popleft())
     return result
 
 

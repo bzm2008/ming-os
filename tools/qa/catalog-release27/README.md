@@ -58,7 +58,7 @@ pilot. The independent plan can be inspected without mutating the host:
 python3 tools/qa/catalog-release27/plan.py --shard 0 --shard-size 6
 ```
 
-With six packages per shard the entire inventory spans indexes 0–22. CI shards
+With six packages per shard the first 138 entries span indexes 0–22. The twelve additional practical applications form a separate second batch in indexes 23–24, preserving every original assignment. CI shards
 are independent; launch failures, mismatched package identities and missing
 artifacts never pass automatically. To avoid excess runtime, run the pilot
 before dispatching the wider matrix. No download/installation can run from
@@ -99,7 +99,7 @@ A point-release archive frequently has no higher candidate available after
 refresh. `snapshot-versions.json` contains independently read official Debian
 Snapshot metadata for six exact trixie archive times between 2023-07-01 and
 2025-08-10. Discovery found a differently versioned package of matching source
-identity for 132 of the first 138 entries. Six had no different version at
+identity for 132 of the first 138 entries and all twelve entries in the second batch. Six had no different version at
 these times: `dekko`, `efte`, `hexwalk`, `prerex`, `vimb`, `xcrysden`.
 The manifest contains the InRelease and Packages-file hashes for each date and
 the exact previous package version and SHA256 for each candidate; a difference

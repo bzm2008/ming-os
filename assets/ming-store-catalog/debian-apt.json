@@ -1335,6 +1335,90 @@
       "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["xtrkcad.desktop"],
       "summary": "绘制轨道布局设计图", "origin": "debian-main", "catalog_round": "27-release", "source_package": "xtrkcad",
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-log-viewer", "name": "深度日志查看器", "package_name": "deepin-log-viewer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["deepin-log-viewer.desktop"],
+      "summary": "查阅系统和应用诊断日志", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "deepin-log-viewer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "deepin-picker", "name": "深度取色器", "package_name": "deepin-picker",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["deepin-picker.desktop"],
+      "summary": "拾取屏幕颜色供图像和界面设计使用", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "deepin-picker",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "yasw", "name": "Yet Another Scan Wizard", "package_name": "yasw",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["yasw.desktop"],
+      "summary": "批量整理和校正扫描文档图片", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "yasw",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kdrill", "name": "KDrill 日语汉字练习", "package_name": "kdrill",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["教育"], "desktop_ids": ["kdrill.desktop"],
+      "summary": "日语汉字字典和学习练习", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "kdrill",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "zutty", "name": "Zutty 终端", "package_name": "zutty",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["zutty.desktop"],
+      "summary": "轻量 GPU 加速 X11 终端", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "zutty",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "xvkbd", "name": "xvkbd 屏幕键盘", "package_name": "xvkbd",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["工具"], "desktop_ids": ["xvkbd.desktop"],
+      "summary": "使用鼠标输入的 X11 辅助键盘", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "xvkbd",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "keditbookmarks", "name": "KDE 书签编辑器", "package_name": "keditbookmarks",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["办公"], "desktop_ids": ["org.kde.keditbookmarks.desktop"],
+      "summary": "查看整理和编辑 XBEL 书签文档", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "keditbookmarks",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "dlt-viewer", "name": "DLT Viewer", "package_name": "dlt-viewer",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["org.genivi.DLTViewer.desktop"],
+      "summary": "查看分析车载及嵌入式设备日志", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "dlt-viewer",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "faustworks", "name": "FaustWorks", "package_name": "faustworks",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["faustworks.desktop"],
+      "summary": "Faust 音频信号处理语言集成开发环境", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "faustworks",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "iannix", "name": "IanniX", "package_name": "iannix",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["iannix.desktop"],
+      "summary": "用于数字艺术的交互图形序列编辑器", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "iannix",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "stterm", "name": "st 终端", "package_name": "stterm",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["开发"], "desktop_ids": ["st.desktop"],
+      "summary": "简洁轻量的 X11 终端模拟器", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "stterm",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "imv", "name": "imv 图片查看器", "package_name": "imv",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "Debian main 自由软件；具体许可见已安装包的版权说明", "categories": ["设计"], "desktop_ids": ["imv.desktop"],
+      "summary": "X11 和 Wayland 下查看本地图片", "origin": "debian-main", "catalog_round": "27-release", "catalog_batch": 2, "source_package": "imv",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     }
   ]
 }
