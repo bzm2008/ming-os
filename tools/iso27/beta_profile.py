@@ -115,9 +115,16 @@ def validate(root, src, build, mapping):
             and not mapping['missing_notices'] and not mapping['missing_sources']
             and not mapping['summary']['public_release_authorized'], 'unbound source inventory')
     packages = {row['binary']:row for row in mapping['installed']}
-    require(packages['ming-recorder']['version'] == '27.0.0~rc3-2' and
-            packages['ming-tea']['version'].startswith('26.4.7~ming27rc3.') and
-            all(row['copyright_sha256'] for name, row in packages.items() if name.startswith('ming-')),
+    expected = {
+        'ming-recorder': '27.0.0-1',
+        'ming-share': '27.0.0-1',
+        'ming-music': '0.1.8+ming2-1',
+        'ming-papyrus-workbench': '0.2.0-1',
+        'ming-checksum': '0.1.0-1',
+    }
+    require(all(packages[name]['version'] == version for name, version in expected.items())
+            and packages['ming-tea']['version'].startswith('26.4.7~ming27release.')
+            and all(row['copyright_sha256'] for name, row in packages.items() if name.startswith('ming-')),
             'native version or notice missing')
     require(not set(packages).intersection({'cocomusic','linuxqq','wemeet','wechat','weixin',
                                            'onlyoffice-desktopeditors','xfce4','xfce4-session','xfwm4'}),

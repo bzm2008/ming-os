@@ -30,7 +30,7 @@ install -d -m700 -o nobody -g nogroup "$work/home"
 install -d -m755 -o nobody -g nogroup "$out"
 tea_version=$(python3 -I -B "$helpers/stage.py" "$tree" "$src")
 readonly tea_version
-[[ $tea_version =~ ^26\.4\.7~ming27rc3\.[0-9a-f]{12}$ ]]
+[[ $tea_version =~ ^26\.4\.7~ming27release\.[0-9a-f]{12}$ ]]
 
 # Install runtime libraries from the existing signed Debian sources. No global
 # Node, npm, pip, developer toolchain or background AI session is installed.
@@ -77,13 +77,13 @@ runuser -u nobody -- env -i PATH="$work/runtime/bin:/usr/bin:/bin" HOME="$work/h
         bash bin/package-linux.sh desktop 26.4.7 "$2" "$3/ming-tea.deb"
         bash "$4/build-music" "$5/apps/ming-music" "$3"
         cd "$1/apps/papyrus"
-        sh build-workbench-deb.sh --version 0.2.0~beta1-1 "$MING_OFFICE_PPTX_WHEEL" "$3"
+        sh build-workbench-deb.sh --version 0.2.0-1 "$MING_OFFICE_PPTX_WHEEL" "$3"
     ' bash "$src" "$inputs" "$out" "$helpers" "$tree"
 
-readonly music="$out/ming-music_0.1.8+ming1-1_all.deb"
-[[ $(dpkg-deb -f "$music" Package) == ming-music && $(dpkg-deb -f "$music" Version) == 0.1.8+ming1-1 ]]
+readonly music="$out/ming-music_0.1.8+ming2-1_all.deb"
+[[ $(dpkg-deb -f "$music" Package) == ming-music && $(dpkg-deb -f "$music" Version) == 0.1.8+ming2-1 ]]
 readonly tea="$out/ming-tea.deb"
-readonly papyrus="$out/ming-papyrus-workbench_0.2.0~beta1-1_all.deb"
+readonly papyrus="$out/ming-papyrus-workbench_0.2.0-1_all.deb"
 [[ $(dpkg-deb -f "$tea" Package) == ming-tea && $(dpkg-deb -f "$tea" Version) == "$tea_version" ]]
 [[ $(dpkg-deb -f "$papyrus" Package) == ming-papyrus-workbench ]]
 apt-get install --no-install-recommends -yq "$tea" "$papyrus" "$music"

@@ -6,7 +6,7 @@ umask 022
 [[ $# == 2 && $EUID != 0 && -d "$1/ming" && -d "$2" ]]
 src=$(realpath -e "$1")
 out=$(realpath -e "$2")
-version=0.1.8+ming1-1
+version=0.1.8+ming2-1
 dest="$out/ming-music_${version}_all.deb"
 [[ ! -e "$dest" && ! -L "$dest" ]]
 work=$(mktemp -d "${TMPDIR:-/tmp}/ming-music.XXXXXXXX")

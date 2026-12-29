@@ -173,7 +173,7 @@ install -Dm644 iso27/ming-beta-scratch.conf /usr/lib/tmpfiles.d/ming-beta-scratc
 install -Dm644 system/ming-ai/org.mingos.beta-stage.policy /usr/share/polkit-1/actions/org.mingos.beta-stage.policy
 export MING_IMAGE_NOTICE=/tmp/ming-build/tools/iso27-apps/copyright
 sh apps/ming-checksum/build-deb.sh /tmp/ming-build/checksum-deb
-apt-get install -yqq --no-install-recommends /tmp/ming-build/checksum-deb/ming-checksum_0.1.0_all.deb
+apt-get install -yqq --no-install-recommends /tmp/ming-build/checksum-deb/ming-checksum_0.1.0-1_all.deb
 repo=/usr/share/ming-os/packages
 install -d -m755 "$repo"
 install -m644 checksum-deb/*.deb "$repo/"

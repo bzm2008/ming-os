@@ -23,7 +23,7 @@ class ImageApps(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "inputs"
             version = STAGE.stage(TREE, output)
-            self.assertRegex(version, r"^26\.4\.7~ming27rc3\.[a-f0-9]{12}$")
+            self.assertRegex(version, r"^26\.4\.7~ming27release\.[a-f0-9]{12}$")
             copied = {str(p.relative_to(output)) for p in output.rglob("*") if p.is_file()}
             self.assertEqual(set(inputs), copied)
             for location in ("apps/ming-agent", "apps/ming-agent/app-editor"):
@@ -40,8 +40,8 @@ class ImageApps(unittest.TestCase):
             builder = output / "apps/ming-agent/bin/package-linux.sh"
             subprocess.run(["bash", "-n", str(builder)], check=True)
             staged = builder.read_text()
-            self.assertIn("version: v + '-ming27rc3.", staged)
-            self.assertIn('"${version}~ming27rc3.', staged)
+            self.assertIn("version: v + '-ming27release.", staged)
+            self.assertIn('"${version}~ming27release.', staged)
             self.assertIn('if ! grep -Eq', staged)
             self.assertIn("npm ci --omit=dev --ignore-scripts", staged)
             self.assertEqual(2, staged.count("shasum -a 256 -c -"))
@@ -89,7 +89,7 @@ class ImageApps(unittest.TestCase):
                       if line.startswith("readonly pptx_digest="))
         self.assertIn(digest, (TREE / "apps/ming-agent/bin/stage-office.sh").read_text())
         self.assertIn(digest, (TREE / "apps/papyrus/build-workbench-deb.sh").read_text())
-        self.assertIn("0.2.0~beta1-1", (TREE / "apps/papyrus/build-workbench-deb.sh").read_text())
+        self.assertIn("0.2.0-1", (TREE / "apps/papyrus/build-workbench-deb.sh").read_text())
 
     def test_changed_package_template_is_rejected(self):
         with self.assertRaises(ValueError):

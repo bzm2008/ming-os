@@ -11,7 +11,7 @@ install -d "$stage/DEBIAN" "$stage/usr/bin" "$stage/usr/share/ming-checksum" \
   "$stage/usr/share/doc/ming-checksum"
 cat >"$stage/DEBIAN/control" <<'CONTROL'
 Package: ming-checksum
-Version: 0.1.0
+Version: 0.1.0-1
 Section: utils
 Priority: optional
 Architecture: all
@@ -29,4 +29,4 @@ if [ -n "${MING_IMAGE_NOTICE:-}" ]; then
     install -m 644 "$MING_IMAGE_NOTICE" "$stage/usr/share/doc/ming-checksum/copyright"
 fi
 install -m 644 README.md "$stage/usr/share/doc/ming-checksum/"
-dpkg-deb --root-owner-group --build "$stage" "$out/ming-checksum_0.1.0_all.deb"
+dpkg-deb --root-owner-group --build "$stage" "$out/ming-checksum_0.1.0-1_all.deb"

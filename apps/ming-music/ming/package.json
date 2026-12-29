@@ -1,7 +1,7 @@
 {
   "name": "ming-music",
   "productName": "听岚音乐",
-  "version": "0.1.8-ming.1",
+  "version": "0.1.8-ming.2",
   "description": "Ming OS 本地音乐播放器，基于 CoCo Music",
   "main": "main.cjs",
   "license": "GPL-3.0-only",
