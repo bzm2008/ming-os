@@ -193,6 +193,34 @@ def close(app_id, window):
     raise RuntimeError("no normal exit")
 
 
+def diagnose_display(app_id, phase):
+    # Never treat a diagnostic launch as acceptance. The ordinary launcher must
+    # still independently yield a visible, correctly attributed window.
+    windows = re.findall(r"0x[0-9a-fA-F]+", command("xprop", "-root", "_NET_CLIENT_LIST_STACKING"))
+    classes = []
+    for handle in windows[:10]:
+        try:
+            classes.append(command("xprop", "-id", handle, "WM_CLASS")[:140])
+        except subprocess.CalledProcessError:
+            pass
+    running = app_id in process_list()
+    event("display_diagnostic", app_id=app_id, phase=phase, running=running, classes=classes)
+    if not running and phase == "large":
+        with tempfile.TemporaryFile() as output:
+            process = subprocess.Popen(["flatpak", "run", "--user", app_id], stdout=subprocess.DEVNULL,
+                                       stdin=subprocess.DEVNULL, stderr=output)
+            try:
+                process.wait(5)
+            except subprocess.TimeoutExpired:
+                subprocess.run(["flatpak", "kill", app_id], timeout=8, check=False)
+                process.wait(5)
+            output.seek(0)
+            lines = output.read(16384).decode("utf-8", "replace").splitlines()
+            diagnostics = [line[:200] for line in lines if re.search(
+                r"error|failed|egl|opengl|qt|mesa|loader|missing|xcb|runtime|module|fatal|not found", line, re.I)]
+            event("launch_diagnostic", app_id=app_id, phase=phase, status=process.returncode, errors=diagnostics[:8])
+
+
 def offline(app_id, phase):
     record = before(app_id)
     digest = persistence(app_id)
@@ -209,6 +237,7 @@ def offline(app_id, phase):
                 pass
             time.sleep(0.2)
         else:
+            diagnose_display(app_id, phase)
             raise RuntimeError("no matching visible application window")
         elapsed = int(1000*(time.monotonic()-started))
         time.sleep(1.25)

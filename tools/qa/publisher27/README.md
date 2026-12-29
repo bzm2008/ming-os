@@ -190,3 +190,40 @@ brief. X11, PulseAudio, device nodes, host file visibility and prior overrides
 can exceed portal boundaries. Preserving a denial record does not prove the
 absence of every direct access path. None of these records authorizes Store
 publication or indicates a market-share ranking.
+
+### Explicit predecessor runtime and task options
+
+The default request leaves both options below off. Neither adds a production
+code path. An opted-in isolated example is
+
+```json
+{"cohorts":{"gnome51":["com.github.huluti.Curtail","se.sjoerd.Graphs"]},"attempt":4,"preceding_runtime":true,"tasks":true}
+```
+
+* **preceding_runtime** permits an older upstream release to use exactly
+  GNOME 50 when the current app requires 51, or Freedesktop 25.08 when it
+  requires 26.08. The current reviewed catalogs contain those branches.
+  An independent existing GTK runtime review through Collision or Sticky
+  Notes must find the exact branch and pass all signature, end-of-life,
+  source, size, permission, current-state and user confirmation checks.
+  The test verifies that this review did **not** install the other application.
+  A different branch, changed policy or unavailable release remains blocked.
+* **tasks** enables two specific offline workflows after the 4 GiB checks.
+  Curtail receives a generated PNG from an isolated synthetic home. The
+  test requires an independent compressed sibling, smaller size, preserved
+  dimensions, bounded pixel difference and unchanged original digest.
+  Graphs receives two whitespace-delimited series through Flatpak's document
+  forwarding, saves a project, reads back both arrays, exports a PNG with
+  colored content, reopens the project, and verifies the original inputs.
+  These actions target the [Graphs 2.0.10 interface](https://gitlab.gnome.org/World/Graphs/-/tree/v2.0.10/data/ui)
+  and [project format](https://gitlab.gnome.org/World/Graphs/-/blob/v2.0.10/graphs/item.py).
+  Missing or failed task evidence is no feature pass. No other app gains
+  business-feature coverage by membership in the same batch.
+
+The batch writes evidence to a root-owned report in the fresh guest image.
+After each shutdown, debugfs reads only that report in read-only mode. The host compares the complete phase digest
+with the separate console marker before reading it. Never reconstruct a
+truncated PNG or infer a missing pass. The isolated guest requests software
+Qt Quick rendering. If a standard launch lacks a matching window, a separate
+diagnostic may capture its WM_CLASS or display-library error. That probe
+cannot convert the original failure to a pass.

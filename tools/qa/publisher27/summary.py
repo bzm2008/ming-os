@@ -108,6 +108,8 @@ def summarize(out):
             output["upgraded"].append(app)
         except (ValueError, KeyError, TypeError) as exc:
             output["failures"].append(dict(app_id=app, phase="evidence", reason=str(exc)[:120]))
+    output["diagnostics"] = [row for rows in stages.values() for row in rows
+                             if row["event"] in ("launch_diagnostic", "display_diagnostic")]
     output["local_tasks"] = []
     for row in stages["large"]:
         if row["event"] == "task_result" and row["app_id"] in apps:
