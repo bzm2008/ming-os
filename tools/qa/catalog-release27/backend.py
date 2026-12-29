@@ -146,14 +146,27 @@ def candidate(package):
                         for source in version.origins if source.archive != 'now']}
 
 
-def archive(package, metadata):
+def archive_inventory():
+    """Inspect archive identities once, not once per historical dependency."""
+    result = {}
     for path in Path('/var/cache/apt/archives').glob('*.deb'):
+        require(path.is_file() and not path.is_symlink(), 'unexpected APT archive type')
         fields = command(['dpkg-deb', '--showformat=${Package}\t${Architecture}\t${Version}',
                           '--show', str(path)], timeout=10, check=False).stdout.split('\t')
-        if fields == [package, metadata['architecture'], metadata['version']]:
-            checksum = sha256(path)
-            return {'bytes': path.stat().st_size, 'sha256': checksum, 'matches_signed_index': checksum == metadata['sha256']}
-    return {'matches_signed_index': False, 'reason': 'archive-not-retained'}
+        if len(fields) == 3:
+            result.setdefault(tuple(fields), []).append(path)
+    return result
+
+
+def archive(package, metadata, inventory=None):
+    inventory = archive_inventory() if inventory is None else inventory
+    paths = inventory.get((package, metadata['architecture'], metadata['version']), [])
+    if len(paths) != 1:
+        return {'matches_signed_index': False,
+                'reason': 'archive-not-retained' if not paths else 'ambiguous-archive-identity'}
+    path = paths[0]
+    checksum = sha256(path)
+    return {'bytes': path.stat().st_size, 'sha256': checksum, 'matches_signed_index': checksum == metadata['sha256']}
 
 
 def owned_desktop(item):
@@ -434,7 +447,8 @@ def install(item, report):
     report['transaction'] = transaction(package, 'install', metadata['version'])
     report['readback'] = check_readback(item, metadata, report['transaction'])
     verify_inventory(initial_inventory, report)
-    report['download'] = archive(package, metadata)
+    archives = archive_inventory()
+    report['download'] = archive(package, metadata, archives)
     require(report['download']['matches_signed_index'] and 'downloading' in report['transaction']['phases'],
             'the real Store download did not leave a matching signed-index archive and progress')
     if report.get('historic_install'):
@@ -445,7 +459,7 @@ def install(item, report):
             require(after.get((name, row['architecture'])) == row['version'],
                     'actual historical package plan does not match installed dependency versions')
             if row['historical_only']:
-                proof = archive(name, row)
+                proof = archive(name, row, archives)
                 require(proof['matches_signed_index'], 'historical dependency archive did not match signed index')
                 evidence.append({'package': name, 'version': row['version'], 'sha256': proof['sha256']})
         report['historical_dependency_archives'] = evidence
