@@ -140,6 +140,9 @@ def read_evidence(vm, g, phase):
         if key in data:
             require(type(data[key]) is bool, "non-boolean evidence")
             record[key] = data[key]
+    if phase == "install" and "path_audit" in data:
+        record["path_audit"]=case.path_evidence(data["path_audit"])
+        print("Install path audit",json.dumps(record["path_audit"],sort_keys=True),flush=True)
     record.update(screenshots={}, plans={})
     for label, digest in data["screenshots"].items():
         require(label in case.SHOTS[phase] and case.SHA.fullmatch(digest), "screenshot")

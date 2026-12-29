@@ -176,6 +176,17 @@ def unchanged(old, new):
     require(old == new, "mutation")
 
 
+def path_evidence(item):
+    fixed = ("run", "run_users", "run_account", "run_ming", "run_store", "run_deb", "staged",
+             "home", "cache", "cache_ming", "cache_store")
+    require(type(item) is dict and set(item) <= set(fixed+("reason",))
+            and item.get("reason") in ("accepted","refused","digest","other","unreadable")
+            and all(k in item for k in fixed[:8]), "path evidence")
+    require(all(type(v) is list and len(v)==2 and type(v[0]) is int and 0 <= v[0] <= 511
+                and type(v[1]) is bool for k,v in item.items() if k in fixed), "invalid permission")
+    return {k: [oct(v[0]),v[1]] if k!="reason" else v for k,v in item.items()}
+
+
 def journal_reason(log):
     """Return one fixed family for the matching synthetic transaction, never the log."""
     if not log or len(log)>2*1024**2:

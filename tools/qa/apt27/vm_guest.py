@@ -176,10 +176,35 @@ def local_input(label):
 
 def matching_request():
     paths = staged_files()
-    return (phase == "install" and len(paths) == 1 and paths[0].parent == STAGING
+    matched = (phase == "install" and len(paths) == 1 and paths[0].parent == STAGING
             and STAGING.stat().st_uid == os.getuid() and not STAGING.stat().st_mode & 0o077
             and case.matches_stage(paths[0], os.getuid(), data["plans"]["review"], plan["fixtures"]["valid"])
             and helpers["owned_pkexec"]([INSTALLER, "install", paths[0]]))
+    if matched and "path_audit" not in data:
+        # Independently observe the normal desktop's directory creation modes.
+        # No filesystem changes or privileged reads. Never export an identity,
+        # filename, challenge, journal text or random request token.
+        path = paths[0]
+        policy = runpy.run_path("/usr/local/lib/ming-os/ming_install_review.py")
+        audit = {}
+        for key, node in (("run", STAGING.parents[4]), ("run_users", STAGING.parents[3]),
+                          ("run_account", STAGING.parents[2]), ("run_ming", STAGING.parents[1]),
+                          ("run_store", STAGING.parents[0]), ("run_deb", STAGING),
+                          ("staged",path), ("home", HOME), ("cache",HOME / ".cache"),
+                          ("cache_ming", CACHE_STAGE.parents[1]), ("cache_store",CACHE_STAGE.parent)):
+            if node.exists():
+                info = node.lstat()
+                audit[key] = [info.st_mode & 0o777,info.st_uid in (0,os.getuid())]
+        try:
+            fd, _, expected = policy["private_source"](path,os.getuid(),HOME)
+            os.close(fd)
+            audit["reason"] = "accepted" if expected == path.stem[33:] else "digest"
+        except policy["Refused"] as error:
+            audit["reason"] = "refused" if error.code=="file_changed" else "other"
+        except OSError:
+            audit["reason"] = "unreadable"
+        data["path_audit"] = audit
+    return matched
 
 
 def error_text(label, text):

@@ -94,6 +94,15 @@ class AptVMTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     case.plan_check(changed, local, dep, cached)
 
+    def test_path_audit_is_fixed_shape_and_has_no_guest_paths(self):
+        record = {k:[0o755,True] for k in ("run","run_users","run_account","run_ming","run_store","run_deb","staged","home")}
+        record.update(reason="refused",run_store=[0o775,True])
+        self.assertEqual(case.path_evidence(record)["run_store"],["0o775",True])
+        for change in (dict(staged=[True,True]),dict(reason="private"),dict(home=[0o777,0]),
+                       dict(cache=["private",True]),dict(extra="other")):
+            with self.assertRaises(RuntimeError):
+                case.path_evidence(dict(record, **change))
+
     def test_actual_review_text_must_show_expected_cost_and_source(self):
         plan = dict(needs_network=True, download_bytes=2048, installed_bytes=73728)
         text = "依赖检查\n需补齐 1 个依赖包  ·  需要联网\n下载 2.0 KiB  ·  预计新增占用 72.0 KiB"
