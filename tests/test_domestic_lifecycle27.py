@@ -34,6 +34,16 @@ def complete_result():
 
 
 class OfflineDomesticTest(unittest.TestCase):
+    def test_raw_catalog_default_requires_reviewed_publisher_identity(self):
+        catalog = json.loads((ROOT / 'assets/ming-store-catalog/vendor-official.json').read_text())
+        item = next(row for row in catalog['applications'] if row['app_id'] == 'switchhosts')
+        _, _, plan = media['plan']('switchhosts')
+        self.assertTrue(guest.reviewed_removal_entry(item, plan))
+        self.assertTrue(guest.reviewed_removal_entry(dict(item, installation_mode='catalog'), plan))
+        for changed in (dict(item, installation_mode='user-provided'), dict(item, protected=True),
+                        dict(item, enabled=False), dict(item, identity={'type': 'sha256', 'sha256': '0'*64})):
+            self.assertFalse(guest.reviewed_removal_entry(changed, plan))
+
     def test_explicit_scope_only_and_consecutive_pins(self):
         self.assertEqual({"switchhosts", "picgo", "yank-note", "motrix", "marktext", "drawio-desktop",
                           "openlist-desktop"}, set(media["PILOT"]))

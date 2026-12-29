@@ -183,6 +183,18 @@ def apt_error(output):
     return "apt-plan"
 
 
+def reviewed_removal_entry(item, plan):
+    # The real Store catalog loader defaults a missing installation_mode to
+    # catalog. All other reviewed publisher identity fields must match.
+    return (item.get('app_id') == plan['app'] and item.get('package_name') == plan['package']
+            and item.get('version') == plan['new']['version']
+            and item.get('identity', {}).get('type') == 'sha256'
+            and item['identity'].get('sha256') == plan['new']['sha256']
+            and item.get('desktop_ids') == [plan['desktop']] and item.get('architectures') == ['amd64']
+            and item.get('installation_mode', 'catalog') == 'catalog'
+            and item.get('enabled') is True and not item.get('protected'))
+
+
 def preflight(data, plan, phase):
     media = check["run"]("findmnt", "-rn", "-M", str(MEDIA), "-o", "FSTYPE,OPTIONS").split()
     require(len(media) == 2 and media[0] == "iso9660"
@@ -222,10 +234,7 @@ def preflight(data, plan, phase):
         data["catalog_hit"] = len(selected) == 1
         require(data["catalog_hit"], "no-catalog")
         item, = selected
-        require(item["package_name"] == package and item["version"] == plan["new"]["version"]
-                and item["identity"]["sha256"] == plan["new"]["sha256"]
-                and item["desktop_ids"] == [plan["desktop"]] and item["architectures"] == ["amd64"]
-                and item["installation_mode"] == "catalog" and not item.get("protected"), "bad-catalog")
+        require(reviewed_removal_entry(item, plan), "bad-catalog")
         plan["name"] = item["name"]
         args = ["--no-auto-remove", "remove", package]
     else:
@@ -588,7 +597,7 @@ class Session:
             return None
         cards = [w for w in ui["mapped"](main) if isinstance(w, Gtk.Button)
                  and w.has_css_class("store-shortcut") and plan["name"] in ui["labels"](w)
-                 and button(w.get_parent(), "卸载")]
+                 and button(w.get_parent(), "打开")]
         if len(cards) == 1:
             ui["activate"](cards[0])
             return None
