@@ -29,7 +29,7 @@ def emit(record):
 
 
 def mount_extra(uid, target, user, phase, external):
-    require(re.fullmatch('[a-f0-9-]{36}', uid) and target in ('extra', 'rejoined', 'portable'))
+    require(re.fullmatch('[a-f0-9-]{36}', uid) and target in ('extra', 'rejoined', 'portable', 'cut'))
     link = Path('/dev/disk/by-uuid') / uid
     deadline = time.monotonic() + 35
     while not link.exists() and time.monotonic() < deadline:
@@ -37,7 +37,7 @@ def mount_extra(uid, target, user, phase, external):
     disk = link.resolve(strict=True)
     require(stat.S_ISBLK(disk.stat().st_mode))
     # Only standalone filesystems on designated non-boot drives can be used.
-    require(disk.name == ('sda' if phase == 'returned' or external else 'vdb'))
+    require(bool(re.fullmatch('sd[a-z]+', disk.name)) if phase in ('cut', 'returned') or external else disk.name == 'vdb')
     path = Path('/sys/class/block', disk.name).resolve(strict=True)
     require(any(c.startswith('usb') for c in path.parts) == external)
     require(not (path/'partition').exists())
@@ -59,13 +59,13 @@ def exercise():
     require((DMI/'product_name').read_text().strip() == 'MingQAStorage')
     mark('started')
     phase = (DMI/'product_serial').read_text().strip()
-    require(phase in ('joined', 'absent', 'returned') and set(os.listdir('/sys/class/net')) == {'lo'})
+    require(phase in ('joined', 'cut', 'absent', 'returned') and set(os.listdir('/sys/class/net')) == {'lo'})
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     fixed = json.loads(DATA.read_bytes())
-    require(receipt['profile'] == 'beta-candidate' and receipt['release_eligible'] is True
-            and receipt['version'] == '27.0.0-rc.3' and receipt['architecture'] == 'amd64'
+    require(receipt['profile'] == 'release-candidate' and receipt['release_eligible'] is True
+            and receipt['version'] == '27.0.0' and receipt['architecture'] == 'amd64'
             and re.fullmatch('[0-9a-f]{40}',receipt['source_commit'])
-            and re.fullmatch('2700-rc3-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
+            and re.fullmatch('2700-release-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
             and receipt['build_id'] == fixed['build'] and not Path('/run/live/medium').exists()
             and Path('/etc/ming-ota-slot').read_text().strip() == 'A')
     user = pwd.getpwnam('mingtester')
@@ -76,7 +76,8 @@ def exercise():
         present = phase != 'absent'
         if present:
             step = 'data'
-            mount_extra(fixed['data'], 'extra' if phase == 'joined' else 'rejoined', user, phase, False)
+            mount_extra(fixed['data'], {'joined':'extra', 'cut':'cut', 'returned':'rejoined'}[phase],
+                        user, phase, False)
         if phase == 'joined':
             step = 'usb'
             mount_extra(fixed['usb'], 'portable', user, phase, True)
@@ -85,11 +86,18 @@ def exercise():
             require((Path('/dev/disk/by-uuid')/fixed[key]).exists() == attached)
         step = 'program'
         mark('mounted')
-        process = subprocess.run(['runuser', '-u', 'mingtester', '--', '/usr/bin/env', '-i',
+        command = ['runuser', '-u', 'mingtester', '--', '/usr/bin/env', '-i',
                                   'HOME=/home/mingtester', 'USER=mingtester', 'PATH=/usr/bin:/bin',
                                   'LC_ALL=C.UTF-8', '/usr/bin/python3', '-IB',
-                                  '/usr/lib/ming-os/storage-user.py', phase], timeout=70,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                  '/usr/lib/ming-os/storage-user.py', phase]
+        if phase == 'cut':
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as writer:
+                line = writer.stdout.readline(3072)
+                require(line.strip() == b'MIDWRITE')
+                mark('midwrite')
+                writer.wait(timeout=50)
+                raise RuntimeError('host did not interrupt')
+        process = subprocess.run(command, timeout=105, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         mark('completed')
         require(0 < len(process.stdout) < 3072)
         result = json.loads(process.stdout)
@@ -98,6 +106,8 @@ def exercise():
         require(all(re.fullmatch('[a-z_0-9]+', key) and (type(value) in (bool,int) or
             (key == 'phase' and value == phase) or (key.endswith('_sha256') and
             re.fullmatch('[a-f0-9]{64}', value))) for key,value in result.items()))
+        if phase == 'joined' and result['passed']:
+            Path('/run/ming-storage-joined').touch(exist_ok=False)
         os.sync()
         emit(result)
     except Exception as exc:

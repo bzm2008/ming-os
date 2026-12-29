@@ -4,6 +4,7 @@ Only use the newly installed, powered-down, authenticated CI test disk as a
 read-only source for the empty filesystem template. Never operate on a host
 disk, a partition device, the actual inactive slot or an existing file.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +13,8 @@ import stat
 import subprocess
 import time
 
-from run import normal_power
+from run import normal_power, signin
+import storage_media
 from update_fixture import appliance, identity, require
 
 
@@ -32,7 +34,7 @@ TimeoutStartSec=175
 StandardOutput=null
 StandardError=null
 """
-PHASES = ('joined','absent','returned')
+PHASES = ('joined','cut','absent','returned')
 
 
 def checked(vm, phase):
@@ -42,6 +44,36 @@ def checked(vm, phase):
             and not any([vm.online_check,vm.usb_check,vm.wifi_check,vm.update_check,vm.interaction_check])
             and vm.memory==4096, 'unexpected storage setup')
     return build
+
+
+def windows_count(vm):
+    checked(vm, 'setup')
+    return len(storage_media.SIZES)
+
+
+def verify_windows(vm, label):
+    checked(vm, 'setup')
+    require(re.fullmatch('[a-z0-9-]{1,48}', label), 'invalid media evidence name')
+    now = storage_media.digests(vm.work)
+    original = vm.original_windows
+    (vm.out / ('storage-' + label + '-hashes.json')).write_text(json.dumps(
+        dict(original=original, actual=now, unchanged=original == now), indent=2))
+    require(now == original, 'synthetic read-only disk changed')
+    return now
+
+
+def windows_arguments(vm):
+    checked(vm, 'setup')
+    if not hasattr(vm, 'original_windows'):
+        vm.original_windows = storage_media.create(vm.work)
+        verify_windows(vm, 'before')
+    require(vm.original_windows == storage_media.digests(vm.work), 'fixture was modified')
+    return storage_media.devices(vm.work)
+
+
+def extra_devices(vm, phase):
+    checked(vm, phase)
+    return {'joined': 2 + windows_count(vm), 'cut': 1 + windows_count(vm), 'absent': 0, 'returned': 1 + windows_count(vm)}[phase]
 
 
 def image(vm, name):
@@ -93,7 +125,13 @@ def prepare(vm):
     with appliance(vm,False) as (g,orig):
         require(build==orig, 'image changed')
         paths={UNIT:SERVICE,CONFIG:json.dumps(dict(identities,build=build['build_id'])).encode()}
-        for role in ('guest','user'):
+        paths['/etc/xdg/autostart/ming-qa-readonly.desktop'] = b'''[Desktop Entry]
+Type=Application
+Name=Ming storage QA
+Exec=/usr/bin/python3 -IB /usr/lib/ming-os/storage-readonly.py
+OnlyShowIn=Ming;
+'''
+        for role in ('guest','user','readonly'):
             path='/usr/lib/ming-os/storage-'+role+'.py'
             paths[path]=Path(__file__).with_name('storage_'+role+'.py').read_bytes()
         for path,data in paths.items():
@@ -114,18 +152,24 @@ def arguments(vm, phase):
                    '-drive','file='+str(image(vm,'usb'))+',if=none,id=portable,format=raw',
                    '-device','usb-storage,drive=portable,serial=MingPortable,removable=on']
         else:
-            args+=['-device','virtio-scsi-pci,id=data_scsi',
-                   '-device','scsi-hd,drive=dataset,bus=data_scsi.0,serial=MingData']
+            args+=['-device','ide-hd,drive=dataset,bus=ide.0,serial=MingData']
+        args+=windows_arguments(vm)
     return args
 
 
-def exercise(vm):
+def exercise(vm, secret):
     check = checked(vm,'setup')
     normal_power(vm,'shutdown')
+    if hasattr(vm, 'original_windows'):
+        verify_windows(vm, 'after-install')
     prepare(vm)
     results = {}
     for phase in PHASES:
         vm.boot('storage-'+phase)
+        drives = {Path(d['inserted']['file']).name: d['inserted']['ro']
+                  for d in vm.call('query-block') if 'inserted' in d}
+        require(all(drives.get(key + '.raw') is (None if phase == 'absent' else True)
+                    for key in storage_media.SIZES), 'wrong read-only media')
         path = vm.work/('storage-'+phase+'.serial')
         deadline = time.monotonic()+195
         logged=set()
@@ -136,6 +180,14 @@ def exercise(vm):
                 if marker not in logged:
                     print('Storage',phase,marker.decode(),flush=True)
                     logged.add(marker)
+            if phase == 'cut' and b'midwrite' in logged:
+                vm.stop()
+                vm.stream.close()
+                vm.sock.close()
+                verify_windows(vm, phase)
+                (vm.out/'storage-cut.json').write_text(json.dumps(dict(
+                    phase=phase, midwrite=True, qemu_terminated=True, guest_shutdown=False)))
+                break
             if record:
                 break
             if time.monotonic()>deadline-130 and not logged:
@@ -144,16 +196,40 @@ def exercise(vm):
             time.sleep(1)
         else:
             raise RuntimeError('missing storage result '+phase)
+        if phase == 'cut':
+            require(b'midwrite' in logged and vm.proc.poll() is not None, 'power loss not exercised')
+            continue
         item = json.loads(record[1])
         (vm.out/('storage-'+phase+'.json')).write_text(json.dumps(item,indent=2))
         require(item['phase']==phase and item.get('passed') is True, 'guest storage test failed '+phase)
         print('Verified storage phase',phase,flush=True)
         results[phase]=item
-        vm.wait('storage-'+phase+'-ready','欢迎回来|mingtester|切换用户|输入登录密码',95,2)
-        vm.call('system_powerdown')
-        require(vm.proc.wait(timeout=100)==0, 'guest did not shut down')
-        vm.stream.close()
-        vm.sock.close()
+        if phase == 'joined':
+            signin(vm, secret, False)
+            vm.wait('storage-active-user', 'Storagecheckcomplete', 110, 2)
+            vm.key('ret')
+            time.sleep(1)
+            normal_power(vm, 'shutdown')
+            with appliance(vm, True) as (g, current):
+                require(current == check, 'identity changed')
+                evidence = '/home/mingtester/.qa-storage-readonly.json'
+                require(g.is_file(evidence) and not g.is_symlink(evidence) and g.filesize(evidence) < 1024,
+                        'missing active account result')
+                result = json.loads(g.read_file(evidence))
+            require(set(result) <= {'passed', 'stage', 'ntfs_sha256', 'vfat_sha256', 'error'}
+                    and all(type(value) is bool or re.fullmatch('[a-zA-Z0-9_-]{1,64}', value)
+                            for value in result.values()), 'bad evidence')
+            (vm.out/'storage-readonly.json').write_text(json.dumps(result, indent=2))
+            digest = hashlib.sha256(storage_media.TEXT).hexdigest()
+            require(result == dict(passed=True, stage='verified', ntfs_sha256=digest, vfat_sha256=digest),
+                    'active user could not verify synthetic Windows files read-only')
+        else:
+            vm.wait('storage-'+phase+'-ready','欢迎回来|mingtester|切换用户|输入登录密码',95,2)
+            vm.call('system_powerdown')
+            require(vm.proc.wait(timeout=100)==0, 'guest did not shut down')
+            vm.stream.close()
+            vm.sock.close()
+        verify_windows(vm, phase)
     require(len({r['source_sha256'] for r in results.values()})==1,'changed document')
     require(checked(vm,'setup')==check,'identity changed')
     (vm.out/'passed.txt').write_text('Separate ext4 volumes, one USB disk, disconnect, reattach by UUID and restore\n')
