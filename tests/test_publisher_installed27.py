@@ -67,3 +67,31 @@ class InstalledPublisherTests(unittest.TestCase):
                        "10.0.2.101 dev other src 10.0.2.15", "10.0.2.101 dev enp0s2 src 10.0.2.3", ""):
             with patch.object(guest, "command", side_effect=[local[0], unsafe]):
                 self.assertFalse(guest.relay_routes())
+
+    def test_export_must_resolve_inside_reviewed_flatpak_deployment(self):
+        from unittest.mock import Mock
+        fs = Mock()
+        target = (guest.HOME / ".local/share/flatpak" / guest.APP_REF / guest.APP_COMMIT /
+                  "export/share/applications" / (guest.APP + ".desktop"))
+        fs.realpath.return_value = str(target)
+        fs.is_symlink.side_effect = lambda path: path == str(guest.DESKTOP)
+        fs.is_file.side_effect = lambda path: path == str(target)
+        fs.statns.return_value = {"st_uid": 1000}
+        fs.filesize.return_value = 243
+        text = (f"[Desktop Entry]\nType=Application\nName={guest.TITLE}\n"
+                f"Exec=/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=QuickPdfJoin {guest.APP}\n"
+                f"X-Flatpak={guest.APP}\n")
+        fs.read_file.return_value = text.encode()
+        probe.verify_launcher(fs)
+        fs.read_file.assert_called_once_with(str(target))
+        for changed in (text.replace("--branch=stable", "--branch=beta"),
+                        text.replace(guest.APP, "org.test.Unrelated"), text.replace("flatpak run", "false run")):
+            fs.read_file.return_value = changed.encode()
+            with self.assertRaises(RuntimeError):
+                probe.verify_launcher(fs)
+        fs.read_file.reset_mock()
+        for wrong in ("/tmp/other.desktop", str(target).replace(guest.APP_COMMIT, "a"*64)):
+            fs.realpath.return_value = wrong
+            with self.assertRaises(RuntimeError):
+                probe.verify_launcher(fs)
+        fs.read_file.assert_not_called()

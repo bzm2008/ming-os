@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import shlex
 import socket
 import sys
 import tempfile
@@ -122,6 +123,29 @@ StandardError=null
         vm.report["pinned_installed_store"] = True
 
 
+def verify_launcher(g):
+    # Flatpak 1.16.6's export is a symlink through current/active. libguestfs
+    # is_file() defaults to not following symlinks. Do not follow arbitrary
+    # entries: resolve first and require the exact approved app deployment.
+    desktop = str(guest.DESKTOP)
+    expected = (guest.HOME / ".local/share/flatpak" / guest.APP_REF / guest.APP_COMMIT /
+                "export/share/applications" / (guest.APP + ".desktop"))
+    resolved = g.realpath(desktop)
+    require(g.is_symlink(desktop) and resolved == str(expected) and g.is_file(resolved)
+            and g.statns(resolved)["st_uid"] == g.statns(str(guest.HOME))["st_uid"]
+            and 0 < g.filesize(resolved) <= 1024**2, "untrusted launcher target")
+    section = g.read_file(resolved).decode().split("[Desktop Entry]", 1)
+    require(len(section) == 2, "missing desktop entry")
+    fields = section[1].split("\n[", 1)[0].splitlines()
+    execs = [row[5:] for row in fields if row.startswith("Exec=")]
+    require([row for row in fields if row.startswith("X-Flatpak=")] == ["X-Flatpak=" + guest.APP]
+            and len(execs) == 1, "launcher identity")
+    args = shlex.split(execs[0])
+    require(len(args) >= 3 and args[0] in ("flatpak", "/usr/bin/flatpak") and args[1] == "run"
+            and guest.APP in args[2:] and "--branch=stable" in args and "--arch=x86_64" in args,
+            "launcher command")
+
+
 def disk_readback(vm):
     offline = vm.phase == "offline"
     with appliance(vm, offline) as (g, build):
@@ -152,7 +176,8 @@ def disk_readback(vm):
                 require(item["commit"] == (guest.APP_COMMIT if name == "app" else guest.RUNTIME_COMMIT),
                         "unreviewed build")
                 vm.report[name] = item
-            require(g.is_file(desktop) and guest.APP.encode() in g.read_file(desktop), "exported launcher")
+            save(vm, "install-verifying-launcher")
+            verify_launcher(g)
             vm.report["launcher_on_disk"] = True
         else:
             require(not g.exists(desktop) and not g.is_symlink(desktop) and not g.exists(app + "/active")
@@ -265,6 +290,7 @@ def session(vm, secret, phase):
         data = counters(vm)
         require(all(data[k].get("received", 0) for k in relay.HOSTS)
                 and data["dl.flathub.org"].get("mib", 0) > 0, "no genuine delivery")
+    save(vm, phase + "-verifying-disk")
     disk_readback(vm)
 
 
