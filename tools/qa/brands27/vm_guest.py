@@ -13,6 +13,9 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import domestic_guest as base
+if HERE != base.ROOT:
+    sys.path.insert(0, str(HERE.parent / "wps27"))
+import picker
 
 require = base.require
 ENTRY_SCRIPT = base.ROOT / "vm_guest.py"
@@ -28,6 +31,8 @@ REFUSALS = ("missing", "conflict", "dpkg_broken", "identity", "protected", "untr
 def configure():
     # Extend only the QA fixture. No modifications to the Store, desktop or policy.
     base.PHASES = ("old", "retry", "reopen", "remove")
+    base.FLAGS += picker.FLAGS
+    base.ERRORS += picker.ERRORS
     base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed",
                     "package-state", "package-audit", "staging-residue", "wrong-stage")
     base.FLAGS += ("alias_verified", "libgcc_s1_installed", "libgcc1_provided", "pulse_tools_installed")
@@ -498,6 +503,9 @@ def main():
         Atspi.init()
         time.sleep(5)
         session = Session()
+        if observed == "old" and app == "wps" and not base.plan["legacy"]:
+            picker.before_install(base, build)
+            session.start = time.monotonic()
         if observed == "reopen":
             launch(base.data, base.plan)
             require(base.marker() and set(os.listdir("/sys/class/net")) == {"lo"}, "state")

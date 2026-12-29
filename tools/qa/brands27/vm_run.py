@@ -153,6 +153,12 @@ def prepare(vm):
         g.write(path, body)
         g.chmod(0o644, path)
         require(g.read_file(path) == body and g.statns(path)["st_uid"] == 0, "fixture readback")
+        picker = str(guest.ROOT / "picker.py")
+        require(not g.exists(picker) and not g.is_symlink(picker), "picker target")
+        source = (HERE.parent / "wps27/picker.py").read_bytes()
+        g.write(picker, source)
+        g.chmod(0o644, picker)
+        require(g.read_file(picker) == source and g.statns(picker)["st_uid"] == 0, "picker readback")
         if vm.plan["app"] == "feishu":
             vm.before_sensitive = sensitive_inventory(g)
             for path in (vm.plan["executable"], "/etc/alternatives/bytedance-feishu-stable",
@@ -228,6 +234,11 @@ def inspect(vm, phase, complete):
                     and (not deployment["present"] or deployment["file_verified"]), "unexpected deployment plugin")
         if not plan["legacy"] and complete:
             require(row["disk_evidence"]["root_staging_left"] == 0, "root staging residue")
+            if plan["app"] == "wps" and phase == "old":
+                require(all(data.get("picker_" + step) is True for step in vm_guest.picker.STEPS)
+                        and data.get("picker_package_unchanged") is True
+                        and (data.get("picker_private_copy"),data.get("picker_media_direct"))
+                        in ((True,False),(False,True)), "WPS selection and cancellation")
         if row["success_journal"] and not row["transaction_marked"]:
             row["readback_incomplete"] = True
         require(data["outcome"] == ("done" if complete else row.get("failure")), "mismatched outcome")

@@ -231,7 +231,9 @@ def authorize(vm, phase, secret):
 def observe(vm, phase, secret):
     row = vm.report[phase]
     for event in order(phase):
-        deadline = time.monotonic() + (285 if event == "transaction" else 100)
+        picker = (event == "review" and phase == "old" and getattr(vm, "plan", {}).get("app") == "wps"
+                  and vm.plan.get("legacy") is False)
+        deadline = time.monotonic() + (285 if event == "transaction" else 175 if picker else 100)
         previous = time.monotonic()
         while True:
             vm.alive()
