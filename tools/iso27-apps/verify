@@ -54,6 +54,7 @@ tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/build-music | cmp - /tm
 tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/ming/main.cjs | cmp - /usr/share/ming-music/main.cjs
 ! dpkg-query -W cocomusic 2>/dev/null || exit 1
 test -s "$tea/app-chat/main.mjs"
+test ! -e "$tea/app-chat/assets/connector-mapbox.png"
 test -s "$tea/app-chat/release-public.pem"
 test -s "$tea/app-editor/dist/editor-ui.js"
 test -s "$tea/app-editor/dist/editor.worker.js"

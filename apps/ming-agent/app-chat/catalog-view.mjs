@@ -4,7 +4,6 @@ const categories = ['全部', '金融', '地图与生活', '办公与知识', '�
 
 const bundledIcons = Object.freeze({
   coingecko: './assets/connector-coingecko.png',
-  mapbox: './assets/connector-mapbox.png',
   stripe: './assets/connector-stripe.png',
   todoist: './assets/connector-todoist.png',
   paypal: './assets/connector-paypal.png',

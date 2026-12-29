@@ -15,6 +15,12 @@ test('connector icons provide a local data fallback for every catalog category',
   }
 });
 
+test('the map connector uses its local category mark', () => {
+  const icon = connectorIcon({id: 'mapbox', name: 'Mapbox', category: '地图与生活'});
+  assert.match(icon, /^data:image\/svg\+xml;charset=utf-8,/u);
+  assert.match(decodeURIComponent(icon), /aria-label="Mapbox"/u);
+});
+
 test('connector icon ignores remote icon sources', () => {
   const icon = connectorIcon({id: 'example', name: 'Example', category: '开发', icon: {src: 'https://example.test/logo.svg'}});
   assert.match(icon, /^data:image\/svg\+xml;charset=utf-8,/u);
