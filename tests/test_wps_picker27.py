@@ -197,23 +197,27 @@ class NativeOrPortal(unittest.TestCase):
                 mock.patch.object(picker, "stamp", return_value=self.task.original),
                 mock.patch.object(picker.os, "write"),
                 mock.patch.object(picker, "portal_session", return_value=self.bound),
+                mock.patch.object(picker, "reveal_location"),
                 mock.patch.object(picker, "portal_widgets", return_value=(self.opener, self.entry))):
             patcher.start()
             self.addCleanup(patcher.stop)
 
     def choose(self):
+        picker.portal_widgets.return_value = (self.opener, None)
         self.task.portal_step("chooser")
-        self.run.assert_called_once_with("/usr/bin/xdotool", "key", "--window", "774", "ctrl+l")
+        picker.reveal_location.assert_called_once_with(self.bound, self.task.note)
+        picker.portal_widgets.return_value = (self.opener, self.entry)
         self.task.portal_step("chooser")
         self.api.EditableText.set_text_contents.assert_called_once_with(
             self.entry.get_editable_text_iface.return_value, str(picker.MEDIA))
         self.api.Action.do_action.assert_not_called()
 
-    def test_bound_entry_round_trip_and_no_global_key(self):
+    def test_bound_entry_round_trip_and_single_location_shortcut(self):
         self.choose()
         self.task.portal_step("selected")
         self.api.Action.do_action.assert_called_once_with(self.action, 0)
-        self.assertEqual(self.run.call_count, 1)
+        self.run.assert_not_called()
+        picker.reveal_location.assert_called_once()
         self.assertEqual(picker.STEPS[self.task.index], "preview")
 
     def test_foreign_parent_or_service_cannot_receive_input(self):
@@ -227,6 +231,42 @@ class NativeOrPortal(unittest.TestCase):
         self.run.assert_not_called()
         self.api.EditableText.set_text_contents.assert_not_called()
         self.api.Action.do_action.assert_not_called()
+
+    def test_no_repeat_shortcut_when_entry_fails_to_show(self):
+        picker.portal_widgets.return_value = self.opener, None
+        self.task.portal_step("chooser")
+        self.task.portal_step("chooser")
+        self.task.location_until = 0
+        with self.assertRaisesRegex(RuntimeError, "picker-chooser"):
+            self.task.portal_step("chooser")
+        self.assertIn("portal_location_timeout", self.task.notes)
+        picker.reveal_location.assert_called_once()
+        self.api.EditableText.set_text_contents.assert_not_called()
+
+    def test_explicit_existing_location_not_toggled_or_replaced(self):
+        self.entry.get_name.return_value = "位置："
+        self.task.portal_step("chooser")
+        self.task.portal_step("chooser")
+        picker.reveal_location.assert_not_called()
+        picker.portal_widgets.return_value = (self.opener, mock.Mock())
+        with self.assertRaisesRegex(RuntimeError, "picker-selected"):
+            self.task.portal_step("selected")
+        self.api.Action.do_action.assert_not_called()
+
+    def test_location_replaced_before_input_is_not_written(self):
+        self.entry.get_name.return_value = "Location"
+        self.task.portal_step("chooser")
+        picker.portal_widgets.return_value = self.opener, mock.Mock()
+        with self.assertRaisesRegex(RuntimeError, "picker-chooser"):
+            self.task.portal_step("chooser")
+        self.api.EditableText.set_text_contents.assert_not_called()
+
+    def test_unrecognized_initial_field_refused(self):
+        self.entry.get_name.return_value = "other"
+        with self.assertRaises(RuntimeError):
+            self.task.portal_step("chooser")
+        picker.reveal_location.assert_not_called()
+        self.api.EditableText.set_text_contents.assert_not_called()
 
     def test_replaced_entry_or_focus_prevents_open(self):
         self.choose()
@@ -352,3 +392,52 @@ class PortalManagerIdentity(unittest.TestCase):
                             (FileNotFoundError("private"), "ui_missing")):
             self.assertEqual(picker.error_label(self.base, error), flag)
             self.assertIn(flag, picker.NOTES)
+
+
+class FocusCheckedLocation(unittest.TestCase):
+    def setUp(self):
+        self.conn, self.focused, self.idle = mock.Mock(), mock.Mock(), mock.Mock()
+        self.events, self.notes = [], []
+        self.binding = (774, 8001, 912, ":1.67", 773)
+
+    def send(self):
+        picker.shortcut_events(self.conn, self.binding, self.focused,
+                               lambda press, key: self.events.append((press, key)),
+                               [37, 46], self.idle, self.notes.append)
+
+    def test_reverify_each_press_and_reverse_releases(self):
+        self.send()
+        self.assertEqual(self.focused.call_args_list, [mock.call(self.conn, self.binding)] * 2)
+        self.assertEqual(self.events, [(True, 37), (True, 46), (False, 46), (False, 37)])
+        self.assertEqual(self.notes, ["portal_shortcut"])
+        self.conn.sync.assert_called_once()
+
+    def test_focus_moves_during_chord_only_release_held_modifier(self):
+        self.focused.side_effect = [True, False]
+        with self.assertRaises(RuntimeError):
+            self.send()
+        self.assertEqual(self.events, [(True, 37), (False, 37)])
+        self.assertEqual(self.notes, ["portal_focus_lost"])
+
+    def test_no_press_with_foreign_focus_or_existing_keys(self):
+        self.focused.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.send()
+        self.idle.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.send()
+        self.assertEqual(self.events, [])
+        self.assertEqual(self.notes, ["portal_focus_lost", "portal_keys_busy"])
+
+    def test_only_one_focused_editable_non_search_text_field(self):
+        api = mock.Mock()
+        node, state = mock.Mock(), mock.Mock()
+        node.get_name.return_value = "搜索"
+        with self.assertRaises(RuntimeError):
+            picker.focused_entry(api.Role.TEXT, state, node, api, self.notes.append)
+        self.assertIn("portal_search_refused", self.notes)
+        node.get_name.return_value = "Location"
+        self.assertTrue(picker.focused_entry(api.Role.ENTRY, state, node, api, self.notes.append))
+        state.contains.side_effect = lambda flag: flag != api.StateType.FOCUSED
+        self.assertFalse(picker.focused_entry(api.Role.ENTRY, state, node, api, self.notes.append))
+        self.assertTrue(set(self.notes) <= set(picker.NOTES))

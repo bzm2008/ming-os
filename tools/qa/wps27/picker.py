@@ -33,6 +33,10 @@ NOTES = ("native_candidate", "native_dialog", "native_widget", "native_active", 
          "external_title", "external_parent", "external_focus", "portal_executable",
          "portal_parent", "portal_bus", "portal_dialog", "portal_controls", "portal_location",
          "portal_entry", "portal_bound", "portal_submit", "file_returned", "review_dialog",
+         "portal_text_visible", "portal_text_editable", "portal_text_focused", "portal_not_sensitive",
+         "portal_search_refused", "portal_ambiguous", "portal_location_timeout",
+         "portal_focus_lost", "portal_keys_busy", "portal_shortcut", "portal_changed",
+         "portal_entry_visible", "portal_entry_written", "portal_entry_mismatch",
          "external_foreground", "native_selected", "native_open", "portal_action",
          "portal_manager", "portal_init", "portal_user_unit", "portal_pid_unit",
          "portal_fragment", "portal_start", "portal_rechecked", "ui_permission",
@@ -356,7 +360,92 @@ def named_button(name, label, shortcut):
     return name.replace("_", "") in (label, label + "(" + shortcut + ")")
 
 
-def portal_widgets(api, pid):
+def shortcut_events(conn, binding, focused, emit, codes, idle, note):
+    """Single Ctrl+L, only on the empty test seat, never a path or Return."""
+    if not idle():
+        note("portal_keys_busy")
+        raise RuntimeError("picker-chooser")
+    require(len(codes) == 2 and all(codes) and codes[0] != codes[1])
+    held = []
+    try:
+        for key in codes:
+            if not focused(conn, binding):
+                note("portal_focus_lost")
+                raise RuntimeError("picker-chooser")
+            emit(True, key)
+            held.append(key)
+    finally:
+        for key in reversed(held):
+            emit(False, key)
+        conn.sync()
+    note("portal_shortcut")
+
+
+def reveal_location(binding, note):
+    # XSendEvent to a toplevel does not establish the real modifier state.
+    # Use normal XTEST input in this networkless disposable X11 session,
+    # checking the exact owner, transient parent and input focus before
+    # both key-downs. No activation, focus stealing or repeated shortcuts.
+    from Xlib import X, XK, Xatom, display
+    from Xlib.ext import xtest
+
+    def focused(conn, expected):
+        wid, pid, _, _, store = expected
+        root = conn.screen().root
+        win = conn.create_resource_object("window", wid)
+
+        def matches(window, name, kind, value):
+            prop = window.get_full_property(conn.intern_atom(name), kind)
+            return prop is not None and list(prop.value) == [value]
+
+        if not (win.get_attributes().map_state == X.IsViewable
+                and matches(root, "_NET_ACTIVE_WINDOW", Xatom.WINDOW, wid)
+                and matches(win, "_NET_WM_PID", Xatom.CARDINAL, pid)
+                and matches(win, "WM_TRANSIENT_FOR", Xatom.WINDOW, store)):
+            return False
+        focus = conn.get_input_focus().focus
+        for _ in range(8):
+            if getattr(focus, "id", 0) in (0, 1, root.id, wid):
+                break
+            focus = focus.query_tree().parent
+        return getattr(focus, "id", 0) == wid
+
+    conn = display.Display()
+    try:
+        codes = [conn.keysym_to_keycode(XK.string_to_keysym(k)) for k in ("Control_L", "l")]
+
+        def idle():
+            mask = conn.screen().root.query_pointer().mask
+            return not any(conn.query_keymap()) and not mask & ~(X.LockMask | X.Mod2Mask)
+
+        def emit(pressed, code):
+            xtest.fake_input(conn, X.KeyPress if pressed else X.KeyRelease, code)
+
+        shortcut_events(conn, binding, focused, emit, codes, idle, note)
+    finally:
+        conn.close()
+
+
+def focused_entry(kind, state, node, api, note):
+    if kind not in (api.Role.TEXT, api.Role.ENTRY):
+        return False
+    note("portal_text_visible")
+    if not state.contains(api.StateType.EDITABLE):
+        return False
+    note("portal_text_editable")
+    if not state.contains(api.StateType.FOCUSED):
+        return False
+    note("portal_text_focused")
+    if not state.contains(api.StateType.SENSITIVE):
+        note("portal_not_sensitive")
+        return False
+    if re.search("搜索|查找|search|filter", node.get_name() or "", re.I):
+        note("portal_search_refused")
+        raise RuntimeError("picker-chooser")
+    return True
+
+
+def portal_widgets(api, pid, note):
     # Do not read the file list, other dialogs or typed contents on discovery.
     desktop = api.get_desktop(0)
     R, S = api.Role, api.StateType
@@ -387,15 +476,15 @@ def portal_widgets(api, pid):
                     openers.append(node)
                 if named_button(label, "取消", "C") or named_button(label, "Cancel", "C"):
                     cancels.append(node)
-            if (kind in (R.TEXT, R.ENTRY) and state.contains(S.FOCUSED)
-                    and state.contains(S.EDITABLE) and state.contains(S.SENSITIVE)):
-                require(not re.search("搜索|查找|search|filter", node.get_name() or "", re.I))
+            if focused_entry(kind, state, node, api, note):
                 entries.append(node)
         if kind not in (R.TABLE, R.TREE, R.TREE_TABLE, R.LIST):
             count = node.get_child_count()
             require(count <= 80)
             queue.extend((node.get_child_at_index(i), inside) for i in range(count))
-    require(not queue and len(scopes) <= 1 and len(entries) <= 1)
+    if queue or any(len(items) > 1 for items in (scopes, entries, openers, cancels)):
+        note("portal_ambiguous")
+        raise RuntimeError("picker-chooser")
     if len(scopes) == len(openers) == len(cancels) == 1:
         return openers[0], entries[0] if entries else None
     return None
@@ -406,7 +495,7 @@ class Picker:
         self.base, self.fd, self.hints = base, fd, hints
         self.index = 0
         self.window = self.chooser = self.dialog = self.chooser_window = None
-        self.portal = self.location_until = None
+        self.portal = self.location_until = self.location_entry = None
         self.notes = set()
         self.start = time.monotonic()
 
@@ -442,32 +531,48 @@ class Picker:
         if self.portal is None:
             self.portal = current
             self.note("portal_dialog")
-        require(current == self.portal and fixed_path(self.path, Path.cwd())
-                and stamp(self.path) == self.original)
-        widgets = portal_widgets(api, current[1])
+        if current != self.portal:
+            self.note("portal_changed")
+            raise RuntimeError("picker-chooser")
+        require(fixed_path(self.path, Path.cwd()) and stamp(self.path) == self.original)
+        if self.location_until is not None and time.monotonic() >= self.location_until:
+            self.note("portal_location_timeout")
+            raise RuntimeError("picker-chooser")
+        widgets = portal_widgets(api, current[1], self.note)
         if not widgets:
             return
         self.note("portal_controls")
         opener, entry = widgets
         if self.location_until is None:
-            # One explicit location shortcut addressed to the bound chooser
-            # window, never the global focus. No text injection or Return key.
-            require(portal_session(self.base, self.window, self.note) == current)
-            self.base.check["run"]("/usr/bin/xdotool", "key", "--window", str(current[0]), "ctrl+l")
+            require(step == "chooser" and portal_session(self.base, self.window, self.note) == current)
+            if entry is None:
+                reveal_location(current, self.note)
+                self.note("portal_location")
+            else:
+                # Do not toggle an existing entry shut. Only recognize an
+                # explicitly named location field, never an arbitrary input.
+                require((entry.get_name() or "").strip().rstrip(":：") in ("位置", "Location"))
+                self.location_entry = entry
+                self.note("portal_entry_visible")
             self.location_until = time.monotonic() + 6
-            self.note("portal_location")
             return
         if entry is None:
-            require(time.monotonic() < self.location_until)
             return
-        require(time.monotonic() < self.location_until and
-                portal_session(self.base, self.window, self.note) == current)
+        if self.location_entry is not None and entry != self.location_entry:
+            self.note("portal_entry_mismatch")
+            raise RuntimeError("picker-" + step)
+        require(portal_session(self.base, self.window, self.note) == current
+                and entry.get_state_set().contains(api.StateType.FOCUSED)
+                and stamp(self.path) == self.original)
         self.note("portal_entry")
         if step == "chooser":
             iface = entry.get_editable_text_iface()
             require(iface and api.EditableText.set_text_contents(iface, str(self.path)))
+            self.location_entry = entry
+            self.note("portal_entry_written")
             self.mark(step)
             return
+        require(entry == self.location_entry)
         text = entry.get_text_iface()
         if not text or text.get_character_count() != len(str(self.path)):
             return
