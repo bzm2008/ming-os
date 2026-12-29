@@ -1,1 +1,1 @@
-{"shards":[67,68,69,70,71],"shard_size":6,"memory":"4g","attempt":28,"mode":"native-history","targets":{"67":["cantor","umbrello"],"68":["equalx","xtrkcad"],"69":["notedeln","darnwdl"],"70":["apitrace-gui"],"71":["itinerary","qttools5-dev-tools"]}}
+{"shards":[72],"shard_size":6,"memory":"2g","attempt":29,"mode":"current","targets":{"72":["wiredpanda","noblenote","krusader","gworldclock","gtkterm"]}}
