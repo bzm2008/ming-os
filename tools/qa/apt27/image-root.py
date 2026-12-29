@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import runpy
 import shutil
+import secrets
+import time
 import subprocess
 import sys
 
@@ -107,6 +109,29 @@ def main():
     require(p.returncode==0 and reply.get('ok') and reply.get('version')==version and
             driver.installed_state('git')['installed'],'local execution')
     require(invoke(['git','--version']).returncode==0,'git')
+    require(Path('/run/user').stat().st_dev != Path('/run').stat().st_dev, 'private request volume')
+    control=runpy.run_path('/usr/local/sbin/ming-store-control')['StoreControl']()
+    owner=pwd.getpwnam('nobody')
+    uid=owner.pw_uid
+    folder=Path('/run/user')
+    for name in (str(uid),'ming-os','store','requests'):
+        folder=folder/name
+        folder.mkdir(mode=0o700)
+        os.chown(folder,uid,owner.pw_gid)
+    for action in ('remove','install','remove'):
+        key=secrets.token_hex(16)
+        path=folder/(key+'.json')
+        path.write_text(json.dumps(dict(schema=core['TRANSACTION_SCHEMA'], request_id=key, uid=uid,
+                             action=action, provider='debian-apt', app_id='git',expected_version=version,
+                             created_at=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()))))
+        path.chmod(0o600)
+        os.chown(path,uid,owner.pw_gid)
+        with control._claim_request(uid, key):
+            reply=control._execute_request(uid, owner, action, key)
+        print('store',action,json.dumps({k:reply.get(k) for k in ('ok','state','error_code')}))
+        require(reply['ok'] and reply['state']=='succeeded' and not path.exists(),'store '+action)
+        require(driver.installed_state('git')['installed']==(action=='install'),'package-state')
+        require(bool(shutil.which('git'))==(action=='install'),'executable-state')
     audit=invoke(['dpkg','--audit'])
     require(audit.returncode==0 and not audit.stdout.strip(),'dpkg audit')
     print('PASS: exact earlier root with current packaging code. Not a new ISO or desktop approval test.')

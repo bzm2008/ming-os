@@ -53,6 +53,6 @@ jobs:
           d=$(mktemp -d)
           cp tools/qa/apt27/image-root.py assets/{ming_apt_plan,ming_install_review,ming-store-core,ming-package-installer,ming-store-control}.py "$d/"
           timeout -k 10s 6m docker run --rm --security-opt=no-new-privileges --cap-drop NET_RAW --memory 3g \
-            --pids-limit 300 -e MING_PROBE_ROOT=1 -e BASE_COMMIT -e LC_ALL=zh_CN.UTF-8 -e DEBIAN_FRONTEND=noninteractive \
+            --pids-limit 300 --tmpfs /run/user:rw,nosuid,nodev,mode=755,size=2m -e MING_PROBE_ROOT=1 -e BASE_COMMIT -e LC_ALL=zh_CN.UTF-8 -e DEBIAN_FRONTEND=noninteractive \
             -e PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin -v "$d:/qa:ro" -w /tmp \
             ming-apt-disposable:test /usr/bin/python3 -IBu /qa/image-root.py
