@@ -144,3 +144,43 @@ class SafeReport(unittest.TestCase):
         self.assertEqual(report.clean(data, True)["reason"], "consent_or_prompt")
         with self.assertRaises(ValueError):
             report.clean(dict(data, reason="unreviewed error detail"), True)
+
+
+class OfflineDiagnostics(unittest.TestCase):
+    def test_outer_kill_keeps_only_enum_progress(self):
+        import io
+        data = (b"WPS27@container\nWPS27@private_home\nWPS27@profile_private\n"
+                b"WPS27@fixture_page\nWPS27@fixture_page\nWPS27@unreviewed-secret\n"
+                b"unreviewed-secret\nWPS27@container_timeout\n")
+        result = report.collect(io.BytesIO(data), False)
+        self.assertEqual(result["events"], ["container", "private_home", "profile_private",
+                                            "fixture_page", "container_timeout"])
+        self.assertEqual(result["reason"], "container_timeout")
+        self.assertFalse(result["passed"])
+        self.assertNotIn("unreviewed", json.dumps(result))
+
+    def test_session_kill_cannot_convert_partial_success(self):
+        import io
+        complete = b"WPS27 " + json.dumps(SafeReport().success(False)).encode() + b"\n"
+        for suffix in (b"", b"WPS27@session_timeout\nWPS27@container_error\n",
+                       b"WPS27@session_exit\nWPS27@container_timeout\n",
+                       complete + b"WPS27@session_exit\nWPS27@container_ok\n"):
+            self.assertFalse(report.collect(io.BytesIO(complete + suffix), False)["passed"])
+        ok = complete + b"WPS27@session_exit\nWPS27@container_ok\n"
+        self.assertTrue(report.collect(io.BytesIO(ok), False)["passed"])
+        self.assertFalse(report.collect(io.BytesIO(ok), True)["passed"])
+
+    def test_single_idle_connection_cannot_block_fixture(self):
+        self.assertTrue(site.ThreadingHTTPServer.daemon_threads)
+        self.assertLessEqual(site.LocalPage.timeout, 5)
+
+    def test_bootstrap_and_event_allowlist(self):
+        import re
+        launch = (QA / "launch.sh").read_text()
+        self.assertIn('stat -c', launch)
+        self.assertIn('mkdir -m700 "$XDG_RUNTIME_DIR"', launch)
+        self.assertIn('timeout -k 3s', launch)
+        self.assertIn('--init', FLOW)
+        tokens = re.findall(r"WPS27@([a-z_]+)", launch + FLOW)
+        tokens += re.findall(r'mark\("([a-z_]+)"', (QA / "site.py").read_text())
+        self.assertFalse(set(tokens) - report.EVENTS)

@@ -10,7 +10,7 @@ REASONS = {
     "cleanup_failed", "file_changed", "cancelled", "timeout", "insufficient_space",
     "origin_mismatch", "invalid_package", "identity_mismatch", "size_mismatch",
     "integrity_failed", "browser_unavailable", "browser_busy", "wrong_user",
-    "unsafe_cache", "io_error"
+    "unsafe_cache", "io_error", "tree_timeout", "profile_permissions"
 }
 PINS = dict(package="wps-office", version="12.1.2.30327.AK.preread.sw", architecture="amd64",
             bytes=574534378, sha256="7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be")
@@ -47,13 +47,56 @@ def clean(value, online):
     return data
 
 
+# These are fixed event identifiers, never paths, titles, URLs or error text.
+EVENTS = frozenset("""
+container private_home display desktop python_ready isolated bus_connected a11y_enabled
+atspi_ready fixture banner deb display_connected desktop_lookup native_app browser_found
+web_document document_found document_no_url internal_page page_checked enabled_link
+control_found hit_test sandbox_observed target_stable native_retry download_clicked
+deb_clicked fixture_page fixture_file starting_esr esr_started profile_private
+fixture_received closing_esr esr_closed profile_removed receiving settling
+stopping_endpoint endpoint_stopped session_timeout session_exit container_ok
+container_error container_timeout container_start_failed
+""".split())
+
+
+def collect(stream, online):
+    events = []
+    final = None
+    malformed = False
+    while True:
+        line = stream.readline(2048)
+        if not line:
+            break
+        if len(line) == 2048:
+            while line and not line.endswith(b"\n"):
+                line = stream.readline(2048)
+            continue
+        if line.startswith(b"WPS27@"):
+            event = line[6:].strip()
+            if event.isascii():
+                token = event.decode("ascii")
+                if token in EVENTS and token not in events:
+                    events.append(token)
+        elif line.startswith(b"WPS27 "):
+            if final is not None:
+                malformed = True
+            try:
+                final = clean(json.loads(line[6:]), online)
+            except (ValueError, TypeError, KeyError, RecursionError):
+                malformed = True
+    failure = next((event for event in ("session_timeout", "container_timeout",
+                    "container_start_failed") if event in events), None)
+    if failure or malformed or final is None or (final["passed"] and (
+            "container_ok" not in events or "session_exit" not in events
+            or "container_error" in events)):
+        final = {"passed": False, "reason": failure or "no_valid_report",
+                 "mode": "official" if online else "offline"}
+    final["events"] = events
+    return final
+
+
 if __name__ == "__main__":
-    output = {"passed": False, "reason": "no_valid_report"}
-    try:
-        lines = [line[6:] for line in sys.stdin.buffer if line.startswith(b"WPS27 ") and len(line) < 2048]
-        if len(lines) == 1:
-            output = clean(json.loads(lines[0]), sys.argv[1] == "official")
-    except (KeyError, ValueError, TypeError):
-        pass
+    output = collect(sys.stdin.buffer, sys.argv[1] == "official")
     print(json.dumps(output, sort_keys=True))
     sys.exit(0 if output["passed"] else 1)

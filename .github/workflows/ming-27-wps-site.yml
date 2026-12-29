@@ -24,7 +24,7 @@ jobs:
           case "$(cat "$d/site-request")" in offline|official) ;; *) exit 2 ;; esac
           python3 -B -m unittest discover -s tests -p test_wps_site27.py
           build=$(mktemp -d)
-          cp "$d"/{Dockerfile,policies.json,gate.py,site.py} assets/ming_wps_handoff.py "$build/"
+          cp "$d"/{Dockerfile,policies.json,gate.py,site.py,launch.sh} assets/ming_wps_handoff.py "$build/"
           timeout -k 5s 5m docker build -t ming-wps-esr "$build"
       - name: Offline first, then the reviewed publisher controls if requested
         run: |
@@ -40,13 +40,21 @@ jobs:
           probe() {
             local mode="$1" duration="$2"
             shift 2
-            timeout -k 8s "$duration" docker run --rm --name ming-wps-browser --network none \
+            {
+              rc=0
+              timeout -k 8s "$duration" docker run --rm --init --name ming-wps-browser --network none \
               --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 1000:1000 \
               --memory=3584m --cpus=2 --pids-limit=360 --shm-size=384m --log-driver=none \
               --tmpfs /tmp:rw,noexec,nodev,nosuid,size=192m,mode=1777 \
               --tmpfs /home/qa:rw,noexec,nodev,nosuid,size=1536m,uid=1000,gid=1000,mode=0700 \
-              "$@" ming-wps-esr "$mode" 2>/dev/null | \
-              python3 -IB "$d/report.py" "$mode" > "$RUNNER_TEMP/wps-report/$mode.json"
+              "$@" ming-wps-esr "$mode" container 2>/dev/null || rc=$?
+              case "$rc" in
+                0) echo WPS27@container_ok ;;
+                124|137) echo WPS27@container_timeout ;;
+                125|126|127) echo WPS27@container_start_failed ;;
+                *) echo WPS27@container_error ;;
+              esac
+            } | python3 -IB "$d/report.py" "$mode" > "$RUNNER_TEMP/wps-report/$mode.json"
           }
           probe offline 100s
           if test "$(cat "$d/site-request")" = official; then

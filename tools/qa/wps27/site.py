@@ -3,7 +3,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -29,6 +29,18 @@ REPORT = dict(stage="environment", passed=False, sandbox_observed=False,
               installed=False, launched=False, publisher_signature_verified=False)
 
 
+_milestones = set()
+_marker_lock = threading.Lock()
+
+
+def mark(token):
+    # Flush each event once before potentially blocking native calls/cleanup.
+    with _marker_lock:
+        if token not in _milestones:
+            _milestones.add(token)
+            print("WPS27@" + token, flush=True)
+
+
 class Stop(Exception):
     pass
 
@@ -39,16 +51,22 @@ def require(value, reason):
 
 
 class LocalPage(BaseHTTPRequestHandler):
+    # Firefox can preconnect without sending a request. Such a socket must
+    # neither monopolize the HTTP server nor prevent shutdown.
+    timeout = 4
+
     def log_message(self, *_):
         pass
 
     def do_GET(self):
         if self.path == "/":
+            mark("fixture_page")
             content = (b"<title>Offline fixture</title>"
                        b'<a href="/sample.deb" download>Download fixture</a>')
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
         elif self.path == "/sample.deb":
+            mark("fixture_file")
             content = SAMPLE
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
@@ -63,15 +81,18 @@ class LocalPage(BaseHTTPRequestHandler):
 
 @contextmanager
 def endpoint(online):
-    with (gate.server() if online else HTTPServer(("127.0.0.1", 0), LocalPage)) as srv:
+    with (gate.server() if online else ThreadingHTTPServer(("127.0.0.1", 0), LocalPage)) as srv:
+        srv.daemon_threads = True
         srv.handle_error = lambda *_: None
-        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread = threading.Thread(target=srv.serve_forever, args=(.1,), daemon=True)
         thread.start()
         try:
             yield wps.SITE if online else "http://127.0.0.1:%d/" % srv.server_port
         finally:
+            mark("stopping_endpoint")
             srv.shutdown()
             thread.join(2)
+            mark("endpoint_stopped")
 
 
 def offline(url, cancel):
@@ -84,16 +105,28 @@ def offline(url, cancel):
         downloads.mkdir(mode=0o700)
         fd = os.open(downloads, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
+            mark("starting_esr")
             browser = wps._start(root, downloads)
             try:
+                mark("esr_started")
+                for directory in (root, downloads, root / "profile"):
+                    info = directory.lstat()
+                    require(directory.is_dir() and not directory.is_symlink()
+                            and info.st_uid == os.getuid() and info.st_mode & 0o777 == 0o700
+                            and os.access(directory, os.W_OK | os.X_OK), "profile_permissions")
+                mark("profile_private")
                 path, stamp = wps._receive(browser, downloads, fd, cancel, None, time.monotonic()+70)
+                mark("fixture_received")
                 require(path == downloads / "sample.deb" and path.read_bytes() == SAMPLE
                         and wps._inspect(path) == stamp, "fixture_mismatch")
             finally:
+                mark("closing_esr")
                 wps._close(browser)
+                mark("esr_closed")
         finally:
             os.close(fd)
     require(not root.exists(), "cleanup_failed")
+    mark("profile_removed")
 
 
 @dataclass
@@ -174,17 +207,23 @@ def observe(site, stage):
         if not GLib.MainContext.default().pending():
             break
         GLib.MainContext.default().iteration(False)
+    mark("desktop_lookup")
     desktop = Atspi.get_desktop(0)
     queue = deque()
     role = Atspi.Role
     for i in range(min(desktop.get_child_count(), 16)):
         app = desktop.get_child_at_index(i)
+        if app:
+            mark("native_app")
         if app and Path("/proc/%d/exe" % app.get_process_id()).resolve() == BROWSER.resolve():
+            mark("browser_found")
             REPORT["browser_found"] = True
             queue.append((app, False, 0))
     controls = []
     docs = []
+    budget = time.monotonic() + 6
     for index in range(1, 1501):
+        require(time.monotonic() < budget, "tree_timeout")
         if not queue:
             break
         node, inside, group = queue.popleft()
@@ -196,13 +235,17 @@ def observe(site, stage):
         if visible and kind in (role.DIALOG, role.PASSWORD_TEXT):
             raise Stop("consent_or_prompt")
         if kind == role.DOCUMENT_WEB:
+            mark("web_document")
             if not visible:
                 continue
+            mark("document_found")
             REPORT["document_found"] = True
             url = document_url(node)
             if not url or url.startswith("about:"):
+                mark("document_no_url" if not url else "internal_page")
                 continue
             require(page_allowed(url, site), "unexpected_site")
+            mark("page_checked")
             REPORT["page_checked"] = True
             docs.append(node)
             inside = True
@@ -220,6 +263,7 @@ def observe(site, stage):
                 link = kind == role.LINK and states.contains(Atspi.StateType.ENABLED)
                 bounds = ()
                 if link:
+                    mark("enabled_link")
                     box = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
                     bounds = (box.x, box.y, box.width, box.height)
                 controls.append(Control("link" if link else "text", label, group, bounds, node))
@@ -233,6 +277,7 @@ def observe(site, stage):
     target = choose(controls, stage)
     if not target:
         return None
+    mark("control_found")
     REPORT["control_found"] = True
     x, y, width, height = target.rect
     require(width >= 8 and height >= 8 and 0 <= x <= 1680-width and 0 <= y <= 1050-height,
@@ -263,7 +308,9 @@ def click(site, stage, task):
     from Xlib.ext import xtest
     REPORT.update(stage=stage, control_found=False)
     until = time.monotonic() + (38 if stage != "deb" else 17)
+    mark(stage)
     display_conn = display.Display()
+    mark("display_connected")
     try:
         while time.monotonic() < until:
             if task.done():
@@ -272,18 +319,21 @@ def click(site, stage, task):
             try:
                 point = observe(site, stage)
                 if point:
+                    mark("hit_test")
                     require(sandbox_seen(), "sandbox_not_observed")
+                    mark("sandbox_observed")
                     REPORT["sandbox_observed"] = True
                     xtest.fake_input(display_conn, X.MotionNotify, x=point[0], y=point[1])
                     display_conn.sync()
                     time.sleep(.3)
                     if observe(site, stage) == point and not task.done():
+                        mark("target_stable")
                         xtest.fake_input(display_conn, X.ButtonPress, detail=1)
                         xtest.fake_input(display_conn, X.ButtonRelease, detail=1)
                         display_conn.sync()
                         return
             except GLib.Error:
-                pass
+                mark("native_retry")
             time.sleep(.35)
         raise Stop("control_not_found")
     finally:
@@ -300,24 +350,31 @@ def session(online):
             and not any(k.startswith("MOZ_DISABLE_") for k in os.environ)
             and {p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}
             and Path("/gate/edge").is_socket() == online, "isolation")
+    mark("isolated")
     bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    mark("bus_connected")
     bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties",
                   "Set", GLib.Variant("(ssv)", ("org.a11y.Status", "IsEnabled",
                                                 GLib.Variant("b", True))),
                   None, Gio.DBusCallFlags.NONE, 3000, None)
+    mark("a11y_enabled")
     Atspi.init()
     Atspi.set_timeout(800, 1500)
     Atspi.get_desktop(0)
+    mark("atspi_ready")
     cancel = threading.Event()
     with endpoint(online) as site, ThreadPoolExecutor(max_workers=1) as pool:
         task = (pool.submit(wps.download, cancel=cancel, timeout=365) if online
                 else pool.submit(offline, site, cancel))
         try:
             click(site, "banner" if online else "fixture", task)
+            mark("download_clicked")
             REPORT.update(website=online, download_clicked=True)
             if online:
                 click(site, "deb", task)
+                mark("deb_clicked")
                 REPORT["deb_clicked"] = True
+            mark("receiving")
             REPORT["stage"] = "receiving"
             result = task.result()
             if online:
@@ -333,6 +390,7 @@ def session(online):
             require(not any((Path.home()/".cache").glob("ming-wps-*")), "cleanup_failed")
             REPORT.update(cleaned=True, passed=True, stage="complete")
         finally:
+            mark("settling")
             cancel.set()
             if online and not REPORT["passed"]:
                 try:
@@ -342,6 +400,7 @@ def session(online):
 
 
 if __name__ == "__main__":
+    mark("python_ready")
     try:
         require(sys.argv[1:] in (["offline"], ["official"]), "mode")
         session(sys.argv[1] == "official")

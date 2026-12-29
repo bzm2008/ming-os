@@ -10,3 +10,5 @@
 产物 `ming27-wps-browser` 只含字段白名单处理后的 JSON。离线成功只证明配置和保存位置。官网成功止于交接和清理，不证明安装、启动、更新或许可已批准。模式间不共享文件。若浏览器环境或网站状态变化，应查看失败阶段与布尔字段，保留失败结果，另行审查，不放宽来源或摘要。
 
 本地静态和合成检查可执行 `python3 -B -m unittest discover -s tests -p 'test_wps*27.py'`，无需网络和浏览器。
+
+即使桌面进程遭超时终止，报告也只保留已刷出的固定事件名。依次检查 `private_home`、`display`、`atspi_ready`、`profile_private`、`fixture_page`、`page_checked`、`control_found`、`hit_test`、`sandbox_observed`、`fixture_file`、`fixture_received` 和清理阶段。由于浏览器和控件探测并发，事件之间可能交错。网页服务使用短超时的多线程连接以容纳浏览器的预连接。只有完整报告与会话进程、容器正常退出同时满足才算通过。
