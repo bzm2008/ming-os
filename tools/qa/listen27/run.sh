@@ -18,7 +18,37 @@ lab=tools/qa/listen27
 work=$(mktemp -d "$RUNNER_TEMP/tinglan.XXXXXXXX")
 server=tinglan-server-${work##*.}
 client=tinglan-client-${work##*.}
+# Emit only known labels, even if the server died before the client started.
+# Do not request server logs, inspect the process environment, or print raw errors.
+diagnose() {
+    local state listener category
+    state=$(timeout 4s docker inspect --format '{{.State.Status}}:{{.State.OOMKilled}}:{{.State.ExitCode}}' "$server" 2>/dev/null) || state=unknown
+    case "$state" in
+        running:false:*)
+            listener=$(timeout 4s docker exec "$server" /bin/sh -c '
+                if grep -Eq "^[[:space:]]*[0-9]+: [[:xdigit:]]+:1FA0 [[:xdigit:]]+:0000 0A " /proc/net/tcp /proc/net/tcp6 2>/dev/null; then
+                    echo listening
+                else
+                    echo not-listening
+                fi' 2>/dev/null) || listener=unknown
+            case "$listener" in
+                listening) category=running-listen-8096 ;;
+                not-listening) category=running-no-listener ;;
+                *) category=running-no-probe ;;
+            esac ;;
+        *:true:*) category=out-of-memory ;;
+        exited:false:71) category=wrong-uid ;;
+        exited:false:72) category=unexpected-paths ;;
+        exited:false:73) category=write-probe-failed ;;
+        exited:false:74) category=insufficient-capacity ;;
+        exited:false:75) category=missing-entrypoint ;;
+        exited:false:*) category=server-exited ;;
+        *) category=container-unavailable ;;
+    esac
+    echo "Jellyfin server state: $category"
+}
 cleanup() {
+    diagnose
     docker rm -fv "$client" "$server" >/dev/null 2>&1 || :
     rm -rf -- "${work:?}"
 }
@@ -32,14 +62,17 @@ install -m644 "$lab/verify.cjs" "$work/verify.cjs"
 [[ -z $(find "$work" -type l -print -quit) ]]
 common=(--pull=never --platform=linux/amd64 --log-driver=none --no-healthcheck
         --user=10001:10001 --read-only --cap-drop=ALL --security-opt=no-new-privileges
-        --pids-limit=384 --memory=1536m --cpus=2 --ulimit core=0:0
+        --pids-limit=384 --cpus=2 --ulimit core=0:0
         --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
-        --tmpfs /config:rw,nosuid,nodev,noexec,size=256m,uid=10001,gid=10001
-        --tmpfs /cache:rw,nosuid,nodev,noexec,size=128m,uid=10001,gid=10001
         --env HOME=/tmp)
+# tmpfs size is a ceiling. Actual usage remains cgroup bounded. DataPath
+# (/config/data) and ProgramDataPath (/config) reside on the same mount.
 docker run -d --network=none --name "$server" "${common[@]}" \
+    --memory=3584m --entrypoint /bin/sh \
+    --tmpfs /config:rw,nosuid,nodev,noexec,size=3072m,uid=10001,gid=10001 \
+    --tmpfs /cache:rw,nosuid,nodev,noexec,size=3072m,uid=10001,gid=10001 \
     --tmpfs /tones:rw,nosuid,nodev,noexec,size=1m,uid=10001,gid=10001 \
-    "$image" >/dev/null
+    "$image" -ec "$(cat "$lab/server-start.sh")" >/dev/null
 docker inspect "$server" | python3 -IB "$lab/receipt.py" inspect
 # One known WAV. No host files, media URLs or host credentials are supplied.
 node -e 'process.stdout.write(require("./apps/ming-music/ming/test/signal.cjs")(2))' |
@@ -49,7 +82,10 @@ node -e 'process.stdout.write(require("./apps/ming-music/ming/test/signal.cjs")(
 # credential, docker socket, host mount, writable layer or runtime install.
 tar -C "$work" -cf - node source verify.cjs |
     timeout --kill-after=5s 230s docker run --rm -i --network="container:$server" --name "$client" \
-        "${common[@]}" --tmpfs /lab:rw,exec,nosuid,nodev,size=192m,uid=10001,gid=10001 \
+        "${common[@]}" --memory=1536m \
+        --tmpfs /config:rw,nosuid,nodev,noexec,size=32m,uid=10001,gid=10001 \
+        --tmpfs /cache:rw,nosuid,nodev,noexec,size=32m,uid=10001,gid=10001 \
+        --tmpfs /lab:rw,exec,nosuid,nodev,size=192m,uid=10001,gid=10001 \
         --entrypoint /bin/sh "$image" -ec \
         'umask 077; cd /lab; tar --no-same-owner -xf -; exec ./node --no-warnings verify.cjs' 2>/dev/null |
     python3 -IB "$lab/receipt.py" accept "$image" "$GITHUB_SHA" "$RUNNER_TEMP"

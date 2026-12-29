@@ -37,10 +37,13 @@ def inspect(rows):
 
 def receipt(raw, image, commit):
     require(image == IMAGE and re.fullmatch('[0-9a-f]{40}', commit))
-    require(type(raw) is dict and set(raw) == {'passed', 'checks', 'status'})
+    require(type(raw) is dict and set(raw) == {'passed', 'checks', 'status', 'boot'})
+    require(raw['boot'] in ('pending', 'connection-refused', 'startup-timeout', 'setup-pending',
+                            'wrong-version', 'not-empty', 'startup-response', 'ready'))
     require(type(raw['checks']) is list)
     count, status = len(raw['checks']), raw['status']
     require(raw['checks'] == list(CHECKS[:count]))
+    require((count >= 2) == (raw['boot'] == 'ready'))
     require(type(status) is int and status in {0, 200, 201, 204, 206, 302, 400, 401, 403,
                                               404, 405, 409, 415, 416, 429, 500, 502, 503})
     require(raw['passed'] is (count == len(CHECKS)))
@@ -48,7 +51,7 @@ def receipt(raw, image, commit):
         require(status == 204)
     return {'source': commit, 'image': IMAGE, 'expected_server': '10.11.5', 'passed': raw['passed'],
             'completed': list(CHECKS[:count]), 'failed_at': None if raw['passed'] else CHECKS[count],
-            'last_http': status, 'synthetic_identity_and_wav': True, 'network': 'loopback-only',
+            'startup': raw['boot'], 'last_http': status, 'synthetic_identity_and_wav': True, 'network': 'loopback-only',
             'injected_transport_cases': ['redirect-denied', 'transport-failure'],
             'client': 'production-node-adapter', 'electron_ui': False, 'public_music_platform': False}
 
@@ -67,7 +70,7 @@ def main():
     with (dest / 'receipt.json').open('x', encoding='utf8') as f:
         json.dump(safe, f, indent=2)
         f.write('\n')
-    print('Jellyfin lab:', safe['failed_at'] or 'passed', 'HTTP', safe['last_http'])
+    print('Jellyfin lab:', safe['startup'], safe['failed_at'] or 'passed', 'HTTP', safe['last_http'])
     return int(not safe['passed'])
 
 

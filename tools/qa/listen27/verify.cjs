@@ -10,7 +10,7 @@ const {randomBytes,randomUUID}=require('node:crypto')
 const {execFileSync}=require('node:child_process')
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 const checks=[]
-let status=0
+let status=0,boot='pending'
 function requireTrue(ok) {
   if (!ok) throw Error('check failed')
 }
@@ -24,10 +24,10 @@ function account() {
     auth:'MediaBrowser Client="LibraryLab", Device="PrivateLab", DeviceId="'+id+'", Version="1.0"'}
 }
 const root='http://127.0.0.1:8096'
-async function api(route,user,body,method=body?'POST':'GET') {
+async function api(route,user,body,method=body?'POST':'GET',timeout=9000) {
   const headers={'Content-Type':'application/json'}
   if (user) headers.Authorization=user.auth
-  const response=await fetch(root+route,{method,headers,redirect:'error',signal:AbortSignal.timeout(9000),
+  const response=await fetch(root+route,{method,headers,redirect:'error',signal:AbortSignal.timeout(timeout),
     body:body?JSON.stringify(body):undefined})
   status=response.status
   requireTrue(response.ok)
@@ -41,7 +41,8 @@ async function login(user,admin) {
   user.id=result.User.Id
 }
 async function waitFor(read) {
-  for (let i=0;i<60;i++) {
+  const end=Date.now()+60000
+  while (Date.now()<end) {
     if (await read()) return true
     await sleep(1000)
   }
@@ -50,7 +51,24 @@ async function waitFor(read) {
 async function setup(admin,owner) {
   let info
   const started=await waitFor(async()=>{
-    try { info=await api('/System/Info/Public'); return !!info.Version } catch {return false}
+    try {
+      info=await api('/System/Info/Public',null,null,'GET',2200)
+      if (info.Version!=='10.11.5') {boot='wrong-version';return false}
+      // The temporary SetupServer returns the same version before migration.
+      // Wait for a real wizard GET before sending any mutation to the service.
+      if (info.StartupWizardCompleted!==false) {boot='not-empty';return false}
+      boot='setup-pending'
+      const config=await api('/Startup/Configuration',null,null,'GET',2200)
+      if (typeof config?.ServerName!=='string') return false
+      boot='ready'
+      return true
+    } catch(e) {
+      if (e.cause?.code==='ECONNREFUSED') boot='connection-refused'
+      else if (e.name==='TimeoutError') boot='startup-timeout'
+      else if (status===503) boot='setup-pending'
+      else boot='startup-response'
+      return false
+    }
   })
   pass('server-10.11.5',started && info.Version==='10.11.5')
   pass('empty-setup',info.StartupWizardCompleted===false)
@@ -232,6 +250,6 @@ async function run() {
 }
 function finish(passed) {
   // Nothing from HTTP, the process environment, auth or exceptions is printed.
-  process.stdout.write(JSON.stringify({passed,checks,status}),()=>process.exit(passed?0:1))
+  process.stdout.write(JSON.stringify({passed,checks,status,boot}),()=>process.exit(passed?0:1))
 }
 run().then(()=>finish(true),()=>finish(false))

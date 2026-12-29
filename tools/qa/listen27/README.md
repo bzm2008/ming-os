@@ -21,3 +21,9 @@
 - 此项不涉及图形界面、真实私人账户、其他平台、物理扬声器、公开服务或端到端公网 TLS。既有 `ming/test/providers-probe.cjs` 仍用于 Electron 界面及合成服务验证，两条证据分开记录。
 
 本地仅做离线检查，可在仓库根目录运行 `python3 -IB tests/test_listen_provider27.py`、`node --check tools/qa/listen27/verify.cjs` 和 `bash -n tools/qa/listen27/run.sh`。这些检查不代表服务端已联通。
+
+## 启动诊断
+
+首次运行 `52547808555` 仅通过回环隔离检查，未取得 HTTP 响应。原先 `/config` 256 MiB、`/cache` 128 MiB 均低于 [10.11.5 StorageHelper](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Server.Implementations/StorageHelpers/StorageHelper.cs) 启动时检查的 2,147,483,647 字节可用空间。服务端现为这两个 tmpfs 各设 3 GiB 上限，容器整体内存限制为 3584 MiB，不预写或填满挂载。普通用户先校验身份、挂载路径、写入和真实可用空间，再执行同一官方服务器。客户端仍在独立容器中，仅共享回环网络。
+
+[SetupServer](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Server/ServerSetupApp/SetupServer.cs) 在迁移结束前也能返回版本号。最多等待约 60 秒，确认首次设置配置 GET 可读后才提交配置。回执的 `startup` 区分未连接、超时、临时启动页、版本错误、非空实例及就绪状态。清理前额外用最多两次各 4 秒的检查，向 CI 控制台输出固定的容器退出原因或 8096 监听枚举。不读取服务器日志、不导出监听地址和配置。

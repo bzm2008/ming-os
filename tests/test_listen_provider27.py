@@ -15,7 +15,7 @@ GATES = runpy.run_path(str(LAB / 'receipt.py'))
 IMAGE = GATES['IMAGE']
 CHECKS = GATES['CHECKS']
 SHA = 'd' * 40
-ACCEPT = {'passed': True, 'checks': list(CHECKS), 'status': 204}
+ACCEPT = {'passed': True, 'boot':'ready', 'checks': list(CHECKS), 'status': 204}
 
 
 class PrivateLibrary(unittest.TestCase):
@@ -55,6 +55,23 @@ class PrivateLibrary(unittest.TestCase):
         self.assertNotIn('synthetic.cjs', driver)
         self.assertEqual(driver.count('process.stdout.write('), 1)
 
+    def test_startup_capacity_and_diagnostics(self):
+        script = (LAB / 'run.sh').read_text().split('docker inspect "$server" |')[0]
+        for path in ['/config', '/cache']:
+            self.assertIn('--tmpfs ' + path + ':rw,nosuid,nodev,noexec,size=3072m,uid=10001,gid=10001', script)
+        preflight = (LAB / 'server-start.sh').read_text()
+        self.assertIn('for p in /config /config/data /cache; do', preflight)
+        self.assertIn('df -Pk', preflight)
+        self.assertIn('-ge 2097152', preflight)
+        self.assertIn('exec /jellyfin/jellyfin', preflight)
+        self.assertIn('running-no-listener', script)
+        self.assertIn('insufficient-capacity', script)
+        failed = dict(passed=False, checks=['loopback-only'], status=0, boot='connection-refused')
+        self.assertEqual(GATES['receipt'](failed, IMAGE, SHA)['startup'], 'connection-refused')
+        for invalid in [dict(failed, boot='ready'),dict(failed, boot='private'),dict(ACCEPT, boot='pending')]:
+            with self.assertRaises(ValueError):
+                GATES['receipt'](invalid, IMAGE, SHA)
+
     def test_accepts_only_exact_success(self):
         safe = GATES['receipt'](ACCEPT, IMAGE, SHA)
         self.assertEqual(safe['completed'], list(CHECKS))
@@ -70,7 +87,7 @@ class PrivateLibrary(unittest.TestCase):
                 GATES['receipt'](ACCEPT, pin, sha)
 
     def test_failure_is_safe_and_not_success(self):
-        raw = {'passed': False, 'checks': list(CHECKS[:CHECKS.index('range-206')]), 'status': 403}
+        raw = {'passed': False, 'boot':'ready', 'checks': list(CHECKS[:CHECKS.index('range-206')]), 'status': 403}
         with tempfile.TemporaryDirectory() as tmp:
             cmd = [sys.executable, '-IB', str(LAB / 'receipt.py'), 'accept', IMAGE, SHA, tmp]
             path = Path(tmp) / 'listen27-validated/receipt.json'
