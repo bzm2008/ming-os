@@ -221,6 +221,8 @@ class StoreControl:
 
     def _apt_install(self, request, target):
         command = ("apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3",
+                   "-o", "Acquire::AllowInsecureRepositories=false",
+                   "-o", "APT::Get::AllowUnauthenticated=false",
                    "--no-remove", "--no-install-recommends", "install", target)
         if self.streaming:
             self._apt_download(command)

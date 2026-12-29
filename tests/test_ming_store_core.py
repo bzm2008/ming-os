@@ -8,6 +8,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -81,8 +82,9 @@ class MingStoreCatalogTests(unittest.TestCase):
         self.assertEqual([], provider.refresh_catalog())
 
     def test_debian_catalog_contains_curated_desktop_and_command_line_apps(self):
-        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT)
-        packages = {item["package_name"] for item in provider.refresh_catalog()}
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        entries = provider.refresh_catalog()
+        packages = {item["package_name"] for item in entries if item.get("origin") != "debian-main"}
         self.assertEqual(
             {
                 "vlc", "libreoffice", "gimp", "inkscape", "audacity",
@@ -96,7 +98,12 @@ class MingStoreCatalogTests(unittest.TestCase):
             },
             packages,
         )
-        for item in provider.refresh_catalog():
+        additions = [item for item in entries if item.get("origin") == "debian-main"]
+        self.assertGreaterEqual(len(additions), 100)
+        self.assertEqual(len(additions), len({item["source_package"] for item in additions}))
+        self.assertEqual(len(entries), len({item["package_name"] for item in entries}))
+        self.assertTrue(all(item["desktop_ids"] and item["catalog_round"] == "27-release" for item in additions))
+        for item in entries:
             self.assertEqual("apt", item["install_method"])
             self.assertEqual("candidate", item["version"])
             self.assertEqual(["amd64"], item["architectures"])
@@ -214,6 +221,34 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
         self.assertEqual("amd64", resolved["resolved_architecture"])
         self.assertEqual("vlc=3.0.21-0+deb13u1", resolved["apt_target"])
         self.assertEqual(("apt-cache", "policy", "vlc"), calls[0])
+
+    def test_curated_debian_main_candidate_requires_trust_and_source_identity(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        item = provider.get("cherrytree")
+        origin = types.SimpleNamespace(archive="stable", is_trusted=True, origin="Debian",
+                                       label="Debian", codename="trixie", component="main")
+        local = types.SimpleNamespace(archive="now")
+        candidate = types.SimpleNamespace(version="1.0", source_name="cherrytree",
+                                          record={"SHA256": "a" * 64}, origins=[local, origin])
+        cache = {"cherrytree": types.SimpleNamespace(candidate=candidate)}
+        valid = provider._debian_main_candidate
+        self.assertTrue(valid(item, "1.0", cache))
+        for field, invalid in (("is_trusted", False), ("origin", "Elsewhere"),
+                               ("codename", "sid"), ("component", "contrib")):
+            original = getattr(origin, field)
+            setattr(origin, field, invalid)
+            self.assertFalse(valid(item, "1.0", cache))
+            setattr(origin, field, original)
+        candidate.origins = [local]
+        self.assertFalse(valid(item, "1.0", cache))
+        candidate.origins = [origin]
+        candidate.source_name = "another-source"
+        self.assertFalse(valid(item, "1.0", cache))
+        candidate.source_name = "cherrytree"
+        self.assertFalse(valid(item, "2.0", cache))
+        candidate.record = {}
+        self.assertFalse(valid(item, "1.0", cache))
+        self.assertFalse(valid(item, "1.0", None))
 
     def test_installed_state_reads_dpkg_status_and_version(self):
         def runner(command, timeout=15):
