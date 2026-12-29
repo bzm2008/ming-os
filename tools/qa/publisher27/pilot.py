@@ -22,7 +22,7 @@ def event(kind, **details):
 
 
 def command(*args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=10).strip()
+    return subprocess.check_output(args, universal_newlines=True, stderr=subprocess.DEVNULL, timeout=10).strip()
 
 
 def wait_for(pane, choices, timeout):

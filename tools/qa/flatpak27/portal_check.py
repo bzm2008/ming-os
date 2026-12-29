@@ -55,14 +55,14 @@ def document(app, other):
         # Use the packaged export client to pass the newly created regular
         # file with descriptor flags supported by this document portal.
         path = Path(subprocess.check_output(["/usr/bin/flatpak", "document-export", str(sample)],
-                                            timeout=10, text=True).strip())
+                                            timeout=10, universal_newlines=True).strip())
         assert path.is_absolute() and path.name == sample.name
         doc = path.parent.name
         assert re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", doc)
 
         def check_read(identity, allowed):
             result = subprocess.run(["/usr/bin/flatpak", "run", "--user", identity, doc],
-                                    timeout=15, check=True, text=True, stdout=subprocess.PIPE)
+                                    timeout=15, check=True, universal_newlines=True, stdout=subprocess.PIPE)
             assert result.stdout.strip() == ("document-readable" if allowed else "no-document-access")
 
         for identity in (app, other):

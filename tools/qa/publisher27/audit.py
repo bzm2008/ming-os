@@ -93,7 +93,7 @@ def baseline(args):
 def extract(app_id, category, summary, raw):
     d = json.loads(raw)
     metadata = d["metadata"]
-    identity = {key.removeprefix("flathub::verification::"): val for key, val in metadata.items()
+    identity = {key[len("flathub::verification::"):]: val for key, val in metadata.items()
                 if key.startswith("flathub::verification::")}
     require(d["id"] == app_id and d["type"] == "desktop-application" and d["is_eol"] is False
             and identity["verified"] is True and d["is_free_license"] is True, app_id)

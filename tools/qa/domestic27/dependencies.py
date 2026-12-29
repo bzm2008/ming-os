@@ -183,12 +183,12 @@ def fetch(app):
     # The resolver receives only fixed Debian package names. The vendor archive
     # is never mounted into this process or parsed in a networked guest.
     plan = subprocess.check_output(["apt-get", *options, "-s", "--no-install-recommends",
-                                    "--no-remove", "install", *TARGETS[app]], text=True, timeout=60)
+                                    "--no-remove", "install", *TARGETS[app]], universal_newlines=True, timeout=60)
     versions = planned(plan, packages, app)
     rows = []
     for name, version in sorted(versions.items()):
         record = subprocess.check_output(["apt-cache", *options, "show", name + "=" + version],
-                                         text=True, timeout=25)
+                                         universal_newlines=True, timeout=25)
         fields = dict(re.findall(r"^(Package|Version|Architecture|SHA256|Size|Filename): (.+)$", record, re.M))
         require(fields["Package"] == name and fields["Version"] == version
                 and fields["Filename"].startswith(("pool/main/", "pool/updates/main/")), "non-main")
@@ -203,7 +203,7 @@ def fetch(app):
         require(path.is_file() and path.resolve() == path and path.stat().st_size == row["size"]
                 and sha(path) == row["sha256"], "archive-hash")
         fields = subprocess.check_output(["dpkg-deb", "--showformat=${Package}\t${Version}\t${Architecture}",
-                                          "--show", str(path)], text=True, timeout=15)
+                                          "--show", str(path)], universal_newlines=True, timeout=15)
         require(fields.split("\t") == [row[k] for k in ("package", "version", "architecture")], "archive-fields")
     report = dict(app=app, requested=list(TARGETS[app]), iso_sha256=(source / "iso").read_text(), keyring_sha256=sha(Path(KEYRING)),
                   baseline_sha256=fingerprint(packages), package_count=len(packages),
