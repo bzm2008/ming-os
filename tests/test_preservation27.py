@@ -1,0 +1,231 @@
+"""Pin, failure and state checks for the completely disconnected release upgrade lab."""
+import copy
+import hashlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from PIL import Image
+
+from test_settings_beta27 import load_module
+
+ROOT = Path(__file__).resolve().parents[1]
+VM = ROOT / "tools/vm27"
+NEW = "52300000001 " + "a"*40 + " " + "f"*64 + " 1940134912"
+RECEIPT = dict(version="27.0.0", architecture="amd64", profile="release-candidate", release_eligible=True,
+               build_id="2700-release-aaaaaaaaaaaa-20261229T101500Z", xiahai_included=False, source_commit="a"*40,
+               iso_sha256="f"*64, iso_size=1940134912)
+
+
+@pytest.fixture
+def qa(monkeypatch):
+    monkeypatch.syspath_prepend(str(VM))
+    monkeypatch.syspath_prepend(str(ROOT / "desktop/shell"))
+    monkeypatch.syspath_prepend(str(ROOT / "apps/ming-tools"))
+    monkeypatch.syspath_prepend(str(ROOT / "assets"))
+    monkeypatch.setitem(sys.modules, "guestfs", SimpleNamespace())
+    monkeypatch.delitem(sys.modules, "transition", raising=False)
+    monkeypatch.delitem(sys.modules, "journal", raising=False)
+    import preservation as qa
+    return qa
+
+
+def test_release_only_and_fixed_c04_signature(qa, tmp_path):
+    pin = qa.pin
+    path = tmp_path / "request"
+    path.write_text(NEW + "\n")
+    assert pin.request(path) == NEW and pin.identity(RECEIPT, NEW)["run"] == "52300000001"
+    doc = (VM / "preservation-c04.json").read_bytes()
+    assert hashlib.sha256(doc).hexdigest() == "3c2ae4cd9a833d0cc4c1777237df10dfc3d34464fbc27790d84b17df137c0641"
+    signed = json.loads(doc)
+    _, source, digest, size = pin.C04.split()
+    assert signed["checksum"] == digest and signed["size"] == int(size)
+    c04 = dict(RECEIPT, source_commit=source, version=signed["version"], build_id=signed["build_id"],
+               iso_sha256=digest, iso_size=int(size), profile="beta-candidate")
+    assert pin.identity(c04, pin.C04)["build_id"] == pin.C04_BUILD
+    for invalid in (pin.C04, NEW + "\n" + NEW, NEW.replace("f"*64, digest), NEW.replace("a"*40, source),
+                    NEW.replace("1940134912", "97"), NEW.replace("52300000001", "052300000001")):
+        path.write_text(invalid)
+        with pytest.raises(ValueError):
+            pin.request(path)
+    for key, value in dict(version=c04["version"], source_commit=source, build_id=c04["build_id"],
+                           profile="beta-candidate", iso_size=int(size), iso_sha256=digest, architecture="arm64",
+                           xiahai_included=True, release_eligible=False).items():
+        with pytest.raises(ValueError):
+            pin.identity(dict(RECEIPT, **{key: value}), NEW)
+    assert not qa.guard()
+
+
+@pytest.mark.parametrize("source", ("c04", "preview1"))
+def test_guest_scripts_bind_the_real_staging_parent_and_never_authorize_a_release(qa, source):
+    old = dict(version=qa.pin.LEGACY if source == "preview1" else "27.0.0-rc.3", source_commit="b"*40)
+    vm = SimpleNamespace(old=old, new=RECEIPT, baseline=source, test_secret="synthetic-only",
+                         original_windows={"windows": "c"*64})
+    for slot in ("A", "B"):
+        g = MagicMock()
+        g.exists.return_value = g.is_symlink.return_value = False
+        qa.guest.install(g, vm, slot)
+        files = {path: data for _, (path, data), _ in g.write.mock_calls}
+        for path, raw in files.items():
+            assert path.startswith(("/var/lib/ming-previous/", "/etc/systemd/system/ming-preserve-"))
+            if raw.startswith(b"#!/bin/bash"):
+                subprocess.run(["bash", "-n"], input=raw, check=True)
+                assert b"synthetic-only" not in raw
+                assert b"MingQAPrevious" in raw and b"ota-release.minisign.pub" in raw
+            if path.endswith(".py"):
+                compile(raw, path, "exec")
+        if slot == "A":
+            compiled = {"__name__": "test"}
+            exec(files[qa.guest.ROOT + "/cut_watch.py"], compiled)
+            parent = ["bash", "/usr/local/sbin/ming-ota-ab-stage", "--iso", qa.guest.MEDIA + "/next.iso",
+                      "--version", RECEIPT["version"], "--build-id", RECEIPT["build_id"],
+                      "--checksum", RECEIPT["iso_sha256"]]
+            child = ["unsquashfs", "-f", "-d", "/run/ming-ota-inactive", "/run/ming-ota-iso.abc123/live/filesystem.squashfs"]
+            doc = json.loads(files[qa.guest.ROOT + "/release.json"])
+            assert compiled["verified_args"](child, parent, doc)
+            for n in (1, 2, 3, 5, 7, 9):
+                bad = parent.copy()
+                bad[n] = "different"
+                assert not compiled["verified_args"](child, bad, doc)
+            assert (qa.guest.ROOT + "/account" in files) == (source == "preview1")
+        else:
+            assert qa.guest.ROOT + "/stage" not in files
+
+
+def test_real_extraction_io_and_order_required(qa):
+    stream = (b"PRESERVE_DAMAGED_REFUSED\nCUT_ARMED\nPRESERVE_STAGING\nCUT_EXTRACTOR\n"
+              b"CUT_WRITING:134217728:4096:134217728:150;")
+    assert qa.cut_proof(stream)["B_sectors"] == 4096
+    for corrupt in (stream + b"CUT_MISSED", stream.replace(b":4096:", b":1:"),
+                    stream.replace(b"CUT_EXTRACTOR", b"CUT_REFUSED"), stream + b"PRESERVE_STAGED",
+                    stream.replace(b"CUT_ARMED\n", b"") + b"CUT_ARMED", stream.replace(b"DAMAGED", b"OTHER")):
+        with pytest.raises(AssertionError):
+            qa.cut_proof(corrupt)
+
+
+class Stopped:
+    def __init__(self, home):
+        self.home = home
+
+    def path(self, key):
+        return self.home / Path(key).relative_to("/mingtester")
+
+    def lstatns(self, key):
+        info = self.path(key).lstat()
+        return dict(st_mode=info.st_mode, st_uid=1000, st_gid=1000, st_nlink=info.st_nlink, st_ino=info.st_ino)
+
+    def realpath(self, key):
+        return str(Path("/mingtester") / self.path(key).resolve().relative_to(self.home))
+
+    def ls(self, key):
+        return [item.name for item in self.path(key).iterdir()]
+
+    def read_file(self, key):
+        raw = self.path(key).read_bytes()
+        if key.endswith("/settings.json"):
+            return raw.replace(str(self.home).encode(), b"/home/mingtester")
+        return raw
+
+    def checksum(self, algorithm, key):
+        return hashlib.new(algorithm, self.read_file(key)).hexdigest()
+
+
+def test_c04_to_new_profile_and_reread(qa, tmp_path, monkeypatch):
+    # Offline host test of the shipping Journal, grid, settings and placement
+    # readers/writers. Linux process and USB assertions stay in the VM job.
+    import ming_storage_routes as routes
+    import ming_storage_disks as disks
+    from ming_shell import oobe_launch
+    import preservation_user as user
+    import os
+    if os.getuid() == 0:
+        pytest.skip("use an ordinary account for the personal migration probe")
+    module = load_module(tmp_path.resolve(), monkeypatch)
+    for variable in ("XDG_CONFIG_HOME", "XDG_DATA_HOME"):
+        monkeypatch.delenv(variable)
+    home = Path.home()
+    view = Stopped(home)
+    for key in (qa.checks.ANSWER, user.SETTINGS, user.PORTABLE, user.FOLDER, user.PACKAGE_STATE):
+        (home / key).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    (home / user.FOLDER).parent.chmod(0o750)
+    (home / user.FOLDER).mkdir(mode=0o700)
+    for name, body in ((qa.checks.ANSWER, b"configured\n"), (user.PACKAGE_STATE, b'{"view":"private"}\n'),
+                       (user.SETTINGS, b'{"oobe":{"completed":true}}'), (user.SOURCE, user.picture()),
+                       (user.STATE, b'{"document": "A"}'), (user.BEFORE, user.DOCUMENTS[0])):
+        user.write(home / name, body, 0o600)
+    user.write(home / user.PORTABLE, user.APP, 0o700)
+    with Image.open(io.BytesIO(user.picture())) as image:
+        assert image.getpixel((36, 75)) == (33, 88, 91)
+    monkeypatch.setattr(user.runpy, "run_path", lambda _: vars(module))
+    monkeypatch.setattr(oobe_launch, "fresh_install_pending", lambda: False)
+    monkeypatch.setattr(user.time, "sleep", lambda *_: None)
+    save = module.save_native_appearance
+    monkeypatch.setattr(module, "save_native_appearance",
+                        lambda k, v: module.save_preference(home / user.SETTINGS, "appearance.wallpaper", v))
+    user.native(home, "seed", False)
+    user.native(home, "recovered", False)
+    before = qa.checks.read_profile(view, False, xfce=False)
+    monkeypatch.setattr(module, "save_native_appearance", save)
+    assert module.migrate_previous_wallpaper()
+    monkeypatch.setattr(disks, "snapshot", lambda: SimpleNamespace(
+        disks=[dict(transport="usb", removable=True, size=128*1024**2, path="usb")],
+        volumes=[dict(filesystem=fs, disk="usb") for fs in ("ntfs", "vfat")]))
+    monkeypatch.setattr(routes, "targets", lambda *_: [])
+    user.write(home / user.AFTER, user.DOCUMENTS[1], 0o640)
+    (home / user.STATE).write_bytes(b'{"document":"B"}')
+    user.native(home, "upgraded", False)
+    current = qa.checks.read_profile(view, True, xfce=False)
+    qa.checks.compare_edits(before, current)
+    for phase in ("returned", "persisted"):
+        user.native(home, phase, False)
+        assert qa.checks.read_profile(view, True, xfce=False) == current
+    stale = copy.deepcopy(current)
+    stale["entries"][user.STATE] = before["entries"][user.STATE]
+    with pytest.raises(AssertionError):
+        qa.checks.compare_edits(before, stale)
+    (home / user.AFTER).chmod(0o600)
+    with pytest.raises(AssertionError):
+        qa.checks.read_profile(view, True, xfce=False)
+
+
+@pytest.mark.parametrize("scope,c04,preview1", [
+    ("", (True, True), (True, False)), ("tree", (False, True), (False, False)),
+    ("preview1", (False, False), (True, False)), ("c04", (True, False), (False, False))])
+def test_retry_keeps_the_same_media_request(qa, scope, c04, preview1, tmp_path):
+    request = tmp_path / "request"
+    request.write_text(NEW + ("\n" + scope if scope else "") + "\n")
+    pin, mode = qa.pin.selection(request)
+    assert qa.pin.request(request) == pin == NEW
+    assert qa.pin.plan("c04", mode) == c04 and qa.pin.plan("preview1", mode) == preview1
+
+
+def test_signed_tree_requires_independent_boot_evidence(qa):
+    import preservation_tree as tree
+    reference = dict(alpha=dict(iso_sha256="old", kernel="A", root_sha256={"marker": "left"}),
+                     beta=dict(iso_sha256="new", kernel="B", root_sha256={"marker": "right"}))
+    sums = {"trees.iso": "lab", "alpha-kernel": "A", "beta-kernel": "B"}
+    data = dict(scope="full-root", repo_mode="bare", production_ota=False, native_ostree_admin=False,
+                verified=dict(signatures=True, fsck=True, parent=True, checkouts=True), shared_regular_paths=2)
+    boots = dict(mode="isolated-direct-kernel-squashfs", same_physical_install=False, iso_replaced=False,
+                 persistent_home=False, native_ostree_admin=False, transport_sha256="lab", starts=[])
+    for label in ("alpha", "beta"):
+        data[label] = dict(commit=label, parent=None if label == "alpha" else "alpha",
+                           signature_verified=True, checkout_verified=True, identity=reference[label])
+    for phase, label in tree.ORDER:
+        boots["starts"].append(dict(phase=phase, deployment=label, commit=label, kvm=True,
+                                    readonly=True, network=False, files_opened=True, disks=1, **reference[label]))
+    assert tree.verify(data, boots, sums, reference)["passed"]
+    for field, invalid in dict(network=True, disks=2, readonly=False, files_opened=False, root_sha256={},
+                               commit="alpha", deployment="alpha", iso_sha256="old").items():
+        broken = copy.deepcopy(boots)
+        broken["starts"][-1][field] = invalid
+        with pytest.raises(AssertionError):
+            tree.verify(data, broken, sums, reference)
+    data["alpha"]["signature_verified"] = False
+    with pytest.raises(AssertionError):
+        tree.verify(data, boots, sums, reference)

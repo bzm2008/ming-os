@@ -22,7 +22,15 @@ for branch in alpha beta; do
     rootfs=$root/deploy/$branch
     [[ -f "$rootfs/etc/ming-os-build.json" && -f "$rootfs/usr/bin/ming-wm" && -f "$rootfs/usr/local/bin/ming-files" ]]
     sha256sum "$rootfs/etc/ming-os-build.json" "$rootfs/usr/bin/ming-wm" "$rootfs/usr/local/bin/ming-files"       | cut -d' ' -f1 > "$out/$branch-root.sha256"
-    disks=( "$RUNNER_TEMP/$branch/"*.iso )
+    media="$branch"
+    if [[ ${MING_PRESERVATION_TREE:-} == 1 ]]; then
+        if [[ "$branch" == alpha ]]; then media=c04; else media=candidate; fi
+        jq -e --arg ref "$branch" --slurpfile receipt "$RUNNER_TEMP/$media/build.json" \
+            '.verified.signatures and .verified.fsck and .verified.checkouts and .verified.parent and
+             .[$ref].identity.iso_sha256==$receipt[0].iso_sha256 and .[$ref].identity.build_id==$receipt[0].build_id' \
+            "$out/compose.json" >/dev/null
+    fi
+    disks=( "$RUNNER_TEMP/$media/"*.iso )
     [[ ${#disks[@]} == 1 && -f ${disks[0]} && ! -L ${disks[0]} ]]
     xorriso -osirrox on -indev "${disks[0]}"       -extract /live/vmlinuz "$out/$branch-kernel"       -extract /live/initrd.img "$root/$branch-initrd"
     padding=$(( (4-$(stat -c %s "$root/$branch-initrd")%4)%4 ))

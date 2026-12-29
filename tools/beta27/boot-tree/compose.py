@@ -21,6 +21,9 @@ LAB = RUNNER / 'boot-lab'
 REPO = LAB / 'repo'
 DEPLOY = LAB / 'deploy'
 VERSIONS = {'alpha': '27.0.0-alpha.4', 'beta': '27.0.0-rc.3'}
+# The two names used in the lab initramfs are internal deployment aliases.
+# Keep the historical Alpha/Beta task and its pins independent.
+RELEASE_PAIR = {'alpha': ('c04', '27.0.0-rc.3'), 'beta': ('candidate', '27.0.0')}
 BUILD_KEYS = ('version', 'architecture', 'source_commit', 'profile', 'build_id',
               'release_eligible', 'xiahai_included')
 
@@ -53,8 +56,8 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def inspect_image(name, version):
-    folder = RUNNER / name
+def inspect_image(name, version, *, preservation=False):
+    folder = RUNNER / (RELEASE_PAIR[name][0] if preservation else name)
     require(stat.S_ISDIR(folder.lstat().st_mode), 'Invalid input directory')
     receipt = folder / 'build.json'
     image = folder / f'ming-os-{version}-amd64.iso'
@@ -62,13 +65,23 @@ def inspect_image(name, version):
             all(stat.S_ISREG(p.lstat().st_mode) and p.lstat().st_nlink == 1
                 for p in (receipt, image)), 'Expected one regular ISO and build.json')
     data = json.loads(receipt.read_bytes())
-    require(data['version'] == version and data['architecture'] == 'amd64' and
+    if preservation:
+        # Bind both exact CI receipts, the public C04 build and the candidate
+        # selected by the same four-field request used by the staging VM.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'vm27'))
+        import preservation_pin as gate
+        pinned = gate.C04 if name == 'alpha' else gate.request()
+        info = gate.identity(data, pinned)
+        gate.provenance(folder, info)
+        require(data['version'] == version == RELEASE_PAIR[name][1], 'Wrong release pair')
+    else:
+        require(data['version'] == version and data['architecture'] == 'amd64' and
             ((version == '27.0.0-alpha.4' and data['profile'] == 'vm-test' and data['release_eligible'] is False)
                  or (version == '27.0.0-rc.3' and data['profile'] == 'beta-candidate'
                      and data['release_eligible'] is True and data['xiahai_included'] is False)) and
             data['xiahai_included'] is False and re.fullmatch('[0-9a-f]{40}', data['source_commit']),
             'Unexpected build identity')
-    label = version.split('-')[1].replace('.', '')
+    label = 'release' if version == '27.0.0' else version.split('-')[1].replace('.', '')
     prefix = f"2700-{label}-{data['source_commit'][:12]}-"
     require(re.fullmatch(prefix + r'\d{8}T\d{6}Z', data['build_id']), 'Invalid build ID')
     require(image.stat().st_size == data['iso_size'] and sha256(image) == data['iso_sha256'],
@@ -230,8 +243,10 @@ def allocated(*paths):
     return int(run('du', '-s', '-B1', '--total', *paths).splitlines()[-1].split()[0])
 
 
-def evaluate(home):
-    images = {name: inspect_image(name, version) for name, version in VERSIONS.items()}
+def evaluate(home, *, preservation=False):
+    versions = {name: item[1] for name, item in RELEASE_PAIR.items()} if preservation else VERSIONS
+    images = {name: inspect_image(name, version, preservation=preservation)
+              for name, version in versions.items()}
     key = make_key(home)
     ostree('init', '--mode=bare')
     consume = '--consume' in ostree('commit', '--help')
@@ -265,6 +280,12 @@ def main():
             os.environ.get('RUNNER_TEMP') == str(RUNNER) and
             RUNNER.resolve(strict=True) == RUNNER and RUNNER.is_dir(),
             'Only for a disposable GitHub-hosted Linux boot QA job')
+    preservation = os.environ.get("MING_PRESERVATION_TREE") == "1"
+    if preservation:
+        require(os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+                and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-release"
+                and os.stat("/proc/self/ns/net").st_ino != os.stat("/proc/1/ns/net").st_ino,
+                "Detached release runner required")
     os.umask(0o077)
     LAB.mkdir(mode=0o700)  # Fail closed on reruns and pre-existing paths, including links.
     os.chdir(LAB)
@@ -274,7 +295,10 @@ def main():
     with tempfile.TemporaryDirectory(dir=LAB, prefix='sign-') as tmp:
         os.environ['GNUPGHOME'] = tmp
         try:
-            result = evaluate(Path(tmp))
+            result = evaluate(Path(tmp), preservation=preservation)
+            if preservation:
+                result.update(aliases={"alpha": "public RC3 C04", "beta": "release candidate"},
+                              production_ota=False, native_ostree_admin=False)
         finally:
             run('gpgconf', '--homedir', tmp, '--kill', 'gpg-agent')
     with (LAB / 'compose.json').open('x') as stream:

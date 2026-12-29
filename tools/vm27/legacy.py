@@ -39,10 +39,11 @@ def old_install(vm,iso):
     vm.key('spc')
     time.sleep(5)
     vm.capture('old-selected')
-    disk=vm.wait('old-partition',r'/dev/vda|48[.,]00GiB|抹除磁盘|引导加载程序',40)
-    assert re.search('48[.,]00|/dev/vda',disk)
+    gib = str(vm.disk_gib)
+    disk=vm.wait('old-partition',rf'/dev/vda|{gib}[.,]00GiB|抹除磁盘|引导加载程序',40)
+    assert re.search(rf'{gib}[.,]00|/dev/vda',disk)
     # This preview maximizes Calamares. Only one blank target and its automatically selected layout.
-    assert 'vda' in disk.lower() and '48' in disk and vm.size==(1280,800)
+    assert 'vda' in disk.lower() and gib in disk and vm.size==(1280,800)
     time.sleep(2)
     with Image.open(vm.capture('old-layout')) as image:
         next_button=preview_button(image)

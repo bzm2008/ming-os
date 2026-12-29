@@ -1,0 +1,33 @@
+{
+  "schema": "ming.update.discovery.v1",
+  "channel": "preview",
+  "prerelease": true,
+  "version": "27.0.0-rc.3",
+  "build_id": "2700-rc3-840c035ac465-20261228T071309Z",
+  "capability": "transactional-slot-v1",
+  "ready": true,
+  "available": true,
+  "has_update": true,
+  "delivery": "iso",
+  "update_type": "major",
+  "architecture": "amd64",
+  "filename": "ming-os-27.0.0-rc.3-amd64.iso",
+  "size": 1859053568,
+  "checksum": "83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad",
+  "download_url": "https://downloads.sca-hub.cn/ota/83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad.iso",
+  "source_archive": {
+    "filename": "Ming-OS-27-RC3-04-source-and-notices.tar",
+    "size": 5629102080,
+    "checksum": "5f6914725db0c10e5faa4974fc192a8ee3444f62819cb1eda131e68050364c36",
+    "download_url": "https://downloads.sca-hub.cn/source/5f6914725db0c10e5faa4974fc192a8ee3444f62819cb1eda131e68050364c36.tar"
+  },
+  "notices_archive": {
+    "filename": "C04-notices.zip",
+    "size": 7268862,
+    "checksum": "0f4f47f7c7e6ed36b7a4c8073f6f69584b144471ae3a49a2fce5e899616c0b5f",
+    "download_url": "https://downloads.sca-hub.cn/source/0f4f47f7c7e6ed36b7a4c8073f6f69584b144471ae3a49a2fce5e899616c0b5f.zip"
+  },
+  "trusted_comment": "Ming OS OTA 27.0.0 RC3 public preview",
+  "notes": "Ming OS 27「青岚流光」27.0.0-rc.3，amd64 公开测试候选。安装或升级前请备份重要资料。旧版升级、虚拟机和硬件测试范围见对应验收记录。正式稳定版仍沿用既有更新配置。",
+  "signature": "untrusted comment: signature from minisign secret key\nRURzZYmZS9i0ByHZLb/m10nMJg1zmIF+yqwdSIA5avxDgnPTDyB3XGc6lKWaAceR/k8yJ95fiSuDF21vdwNpqmfKv9Z+jLF5eg8=\ntrusted comment: Ming OS OTA 27.0.0 RC3 public preview\nzvhUOaRR5jtDZC+FzwQC2dECjajngWcC8xrixkRa/jCvlPNcJvpOXA1IlfCO51GFbJbnDe8S1dUrKgmHibA+Bg==\n"
+}
