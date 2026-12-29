@@ -37,11 +37,24 @@ def run():
     time.sleep(7)
     result = {"passed": False, "stage": "inventory"}
     try:
+        if hasattr(disks, "ntfs_note"):
+            inventory = disks.snapshot()
+            nvme, = [d for d in inventory.disks if d["transport"] == "nvme" and d["size"] == 216*1024**2]
+            members = [v for v in inventory.volumes if v["disk"] == nvme["path"]]
+            ntfs = [v for v in members if v["filesystem"] == "ntfs"]
+            # The actual bits were read back while constructing the synthetic
+            # files. The desktop cannot infer them on unmounted data volumes.
+            check(len(ntfs) == 2 and all(not v["mountpoint"] and v["can_mount"]
+                  and "未确认" in v["reason"] and "只读" in v["reason"] for v in ntfs))
+            locked, = [v for v in members if v["filesystem"] == "bitlocker"]
+            check(locked["state"] == "encrypted" and not locked["can_mount"] and not locked["mountpoint"])
+            result.update(signature_locked=True, nvme_ntfs_count=len(ntfs), nvme_ntfs_unmounted_unknown=True)
         for fs in ("ntfs", "vfat"):
             result["stage"] = fs
             inventory = disks.snapshot()
-            volume, = [v for v in inventory.volumes if v["filesystem"] == fs and v["can_mount"]]
-            drive, = [d for d in inventory.disks if d["path"] == volume["disk"]]
+            drive, = [d for d in inventory.disks if d["transport"] == "usb" and d["size"] == 128*1024**2]
+            volume, = [v for v in inventory.volumes if v["filesystem"] == fs and v["can_mount"]
+                       and v["disk"] == drive["path"]]
             check(drive["size"] == 128*1024**2 and drive["transport"] == "usb" and drive["removable"])
             check((Path("/sys/class/block") / Path(drive["path"]).name / "ro").read_text().strip() == "1")
             result["stage"] = fs + "-mount"

@@ -186,7 +186,7 @@ def topology(phase):
         check(not any(v["filesystem"] in ("ntfs", "exfat", "vfat") for v in volumes if v["can_mount"]))
         return {}
     disks = {d["path"]: d for d in report["disks"]}
-    ntfs, = [v for v in volumes if v["filesystem"] == "ntfs"]
+    ntfs, = [v for v in volumes if v["filesystem"] == "ntfs" and disks[v["disk"]]["transport"] == "usb"]
     legacy, = [v for v in volumes if v["filesystem"] == "exfat"]
     check(disks[ntfs["disk"]]["partition_table"] == "gpt" and disks[ntfs["disk"]]["transport"] == "usb")
     check(disks[legacy["disk"]]["partition_table"] == "mbr" and disks[legacy["disk"]]["transport"] == "nvme")
@@ -197,7 +197,20 @@ def topology(phase):
     check(any(v["filesystem"] == "vfat" and v["can_mount"] for v in volumes))
     if phase == "returned":
         check(any(d["transport"] in ("sata", "ata") for d in disks.values()))
-    return dict(gpt_usb=True, mbr_nvme=True, sata=phase == "returned", blank_seen=True,
+    extended = {}
+    if disks[legacy["disk"]]["size"] == 216*1024**2:
+        sections = {v["path"]: v for v in volumes if v["disk"] == legacy["disk"]}
+        check(len(sections) == 4)
+        for number in (2, 3):
+            candidate = sections[legacy["disk"] + "p" + str(number)]
+            check(candidate["filesystem"] == "ntfs" and candidate["can_mount"]
+                  and candidate["state"] == "available" and not candidate["mountpoint"]
+                  and "未确认" in candidate["reason"] and "只读" in candidate["reason"])
+        locked = sections[legacy["disk"] + "p4"]
+        check(locked["filesystem"] == "bitlocker" and locked["state"] == "encrypted"
+              and not locked["mountpoint"] and not locked["can_mount"])
+        extended = dict(two_ntfs_variants=True, bitlocker_signature_blocked=True)
+    return dict(**extended, gpt_usb=True, mbr_nvme=True, sata=phase == "returned", blank_seen=True,
                 efi_recovery_pool_excluded=True, ntfs_fat_exfat=True)
 
 

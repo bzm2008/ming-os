@@ -373,13 +373,26 @@ def configure(home, action, target=None):
         _store(folder, state)
 
 
+def allows_programs(fd):
+    return not os.fstatvfs(fd).f_flag & (os.ST_RDONLY | getattr(os, "ST_NOEXEC", 8))
+
+
+def _executable_target(target):
+    try:
+        with _directory(target.root.path) as fd:
+            return _root_ok(target, fd) and allows_programs(fd)
+    except (OSError, ValueError):
+        return False
+
+
 def choose(state, choices, purpose, size=0):
     if purpose not in FOLDERS or type(size) is not int or size < 0:
         raise ValueError("不支持此保存类型或大小。")
     if not state["enabled"]:
         return None
     candidates = [t for t in choices if authorized(state, t)
-                  and t.healthy is not False and t.budget >= max(size, MIB)]
+                  and t.healthy is not False and t.budget >= max(size, MIB)
+                  and (purpose != "applications" or _executable_target(t))]
     if state["preferred"]:
         # Never silently substitute a different disk for the user's pin.
         candidates = [t for t in candidates if t.uuid == state["preferred"]]

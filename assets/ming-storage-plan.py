@@ -293,6 +293,8 @@ def window(focus):
                     if target:
                         path = target.root.path / name
                         add({"applications": "受管 AppImage（需要允许执行）", "cache": "软件包缓存", "scratch": "铭录剪辑缓存", "browser": "若蘅下载"}.get(purpose, name), str(path))
+                    elif purpose == "applications":
+                        add("受管 AppImage 暂不可用", "需要连接有足够空间且允许执行的授权内盘。不会更改挂载选项。")
                 add("若蘅下载设置", "重启若蘅后生效。下载前确认保存位置，已有手动设置优先。若授权盘离线，请另选目录。")
                 add("转存已有文件", "回读校验成功后发布副本，保留原件。",
                     "选文件", self.migrate)

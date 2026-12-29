@@ -652,6 +652,14 @@ def main(argv=None, installer=None, stdout=None):
     else:
         command_args = args.arguments[1:] if args.arguments[:1] == ["--"] else args.arguments
         result = installer.run(args.app_id, command_args)
+        if not result["ok"] and os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            import subprocess
+            try:
+                subprocess.Popen(["/usr/bin/notify-send", "应用未启动",
+                                  "请检查安装盘连接、应用文件与执行权限。可在软件安装中查看详情。"],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                pass
     print(json.dumps(result, ensure_ascii=False, sort_keys=True), file=stdout or sys.stdout)
     return 0 if result["ok"] else 3 if result["state"] == "permission_denied" else 2
 

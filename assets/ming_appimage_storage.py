@@ -65,7 +65,7 @@ def same_volume(target, state, record):
 
 
 def executable(fd):
-    return not os.fstatvfs(fd).f_flag & (os.ST_RDONLY | getattr(os, "ST_NOEXEC", 8))
+    return routes.allows_programs(fd)
 
 
 class Managed:
@@ -87,14 +87,7 @@ class Managed:
         self._unsafe()
 
     def _select(self, state, size):
-        choices = []
-        for target in routes.targets(self.home):
-            if not routes.authorized(state, target):
-                continue
-            with routes._directory(target.root.path) as fd:
-                if routes._root_ok(target, fd) and executable(fd):
-                    choices.append(target)
-        target = routes.choose(state, choices, "applications", size)
+        target = routes.choose(state, routes.targets(self.home), "applications", size)
         if target is None:
             raise self.error("授权盘离线、禁止执行或空间不足。请检查首选盘或关闭自动保存后重新预览。",
                              "storage_unavailable")
@@ -316,6 +309,8 @@ class Managed:
                 created = not os.path.lexists(desktop)
                 self.app._ensure_desktop(entry)
                 try:
+                    with routes._directory(desktop.parent) as launchers:
+                        os.fsync(launchers)
                     self._check_mount(target, directory, entry)
                     if not routes.policy(self.home)["enabled"] and (not old or old["sha256"] != digest):
                         self._unsafe()
@@ -372,9 +367,25 @@ class Managed:
                 self._write(dict(record, removing=True))
             for entry in entries:
                 self._clean(directory, entry)
-            desktop.unlink(missing_ok=True)
+            if os.path.lexists(desktop):
+                with routes._directory(desktop.parent) as launchers:
+                    fd = os.open(desktop.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=launchers)
+                    with os.fdopen(fd, "rb") as stream:
+                        info = os.fstat(fd)
+                        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                                or info.st_nlink != 1 or info.st_mode & 0o022
+                                or stream.read(16385) != self.app._desktop_contents(record)
+                                or not os.path.samestat(info, os.stat(
+                                    desktop.name, dir_fd=launchers, follow_symlinks=False))):
+                            self._unsafe()
+                        os.unlink(desktop.name, dir_fd=launchers)
+                        os.fsync(launchers)
             local = self.app._app_dir(app_id)
-            (local / "metadata.json").unlink()
+            with routes._directory(local) as app_fd:
+                if self.app._read_metadata(app_id) != dict(record, removing=True):
+                    self._unsafe()
+                os.unlink("metadata.json", dir_fd=app_fd)
+                os.fsync(app_fd)
             try:
                 local.rmdir()
             except OSError:

@@ -27,7 +27,7 @@ def lab(tmp_path, monkeypatch):
     disk = routes.storage.Root(root, uid.st_dev, uid.st_ino, 4096*routes.MIB, 2048*routes.MIB, True, True)
     devices = [routes.Target(ID, disk, 19, None)]
     monkeypatch.setattr(routes, "targets", lambda _: devices)
-    monkeypatch.setattr(backend, "executable", lambda fd: True)
+    monkeypatch.setattr(routes, "allows_programs", lambda fd: True)
     routes.configure(home, "prefer", devices[0])
     module = contracts.load_module("appimage_on_disk", contracts.APPIMAGE_PATH)
     manager = module.AppImageInstaller(home=home, uid_getter=lambda: 1000, architecture="amd64")
@@ -93,7 +93,7 @@ def test_plan_does_not_cross_device_or_fallback(lab, monkeypatch, case):
     elif case == "low":
         devices[0] = replace(disk, root=replace(disk.root, available=127*routes.MIB))
     elif case == "noexec":
-        monkeypatch.setattr(backend, "executable", lambda _: False)
+        monkeypatch.setattr(routes, "allows_programs", lambda _: False)
     elif case == "changed_marker":
         (disk.root.path / routes.MARKER).unlink()
     else:
@@ -172,3 +172,64 @@ def test_no_untrusted_alias_or_record(lab, attack):
     assert not manager.list_installed()["apps"][0]["ok"]
     assert not manager.remove(app)["ok"]
     assert target.read_bytes() == sources[0].read_bytes()
+
+
+def test_noexec_is_not_advertised_as_an_application_destination(lab, monkeypatch):
+    manager, devices, sources = lab
+    monkeypatch.setattr(routes, "allows_programs", lambda _: False)
+    assert routes.route(manager.home, "applications") is None
+    assert routes.route(manager.home, "downloads") == devices[0]
+    assert manager.inspect(sources[0])["state"] == "storage_unavailable"
+
+
+def test_symlinked_source_parent_and_changed_placement_are_refused(lab):
+    manager, devices, sources = lab
+    linked = manager.home / "linked"
+    linked.symlink_to(sources[0].parent)
+    assert not install(manager, linked / sources[0].name)["ok"]
+    assert not (devices[0].root.path / backend.STORE).exists()
+
+
+def test_interrupted_first_manifest_never_publishes_an_unusable_launcher(lab):
+    manager, devices, sources = lab
+    original = manager._atomic_write
+
+    def fail_manifest(path, *args):
+        if path.name == "metadata.json":
+            raise OSError("full")
+        return original(path, *args)
+
+    with patch.object(manager, "_atomic_write", side_effect=fail_manifest):
+        assert not install(manager, sources[0])["ok"]
+    assert not list(manager.desktop_dir.glob("ming-appimage-*.desktop"))
+    assert install(manager, sources[0])["ok"]
+
+
+def test_application_probe_stays_in_its_disposable_vm(tmp_path, monkeypatch):
+    import runpy
+    probe = runpy.run_path(str(ROOT / "tools/vm27/storage_app_probe.py"))
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    with pytest.raises(RuntimeError):
+        probe["fixture_files"](tmp_path)
+    with pytest.raises(RuntimeError):
+        probe["exercise"]("other")
+    assert not list(tmp_path.iterdir())
+
+
+def test_no_program_or_unknown_hint_from_an_unreviewed_plan(lab, monkeypatch):
+    import importlib.util
+    manager, devices, sources = lab
+    spec = importlib.util.spec_from_file_location("app_pkgs", ROOT/"apps/ming-compat/packages.py")
+    packages = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(packages)
+    preview = manager.inspect(sources[0])
+    with patch.object(packages, "read_object", return_value=preview) as read:
+        plan = packages.inspect(sources[0])
+        assert read.call_count == 1 and read.call_args.args[0][1] == "inspect"
+        assert plan.install_directory == preview["install_directory"]
+        packages.install_appimage(plan)
+        assert read.call_args.args[0] == [packages.APPIMAGE, "install", "--sha256", plan.digest,
+                                         "--placement", preview["placement"], "--", str(sources[0])]
+    with patch.object(packages, "read_object", return_value=dict(preview, placement="../../unexpected")):
+        with pytest.raises(packages.Problem):
+            packages.inspect(sources[0])
