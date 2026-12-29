@@ -40,6 +40,8 @@ class Preview:
     route: str
     digest: str = ""
     member: str = ""
+    placement: str = ""
+    install_directory: str = ""
 
 
 def stamp(st):
@@ -186,12 +188,12 @@ def snap_info(file):
     return data["name"], "需要 snapd 和 "+base[:64]+" 运行环境。当前系统不支持安装独立 Snap，建议查找原生版。"
 
 
-def inspect(path):
+def inspect(path, *, replacing=None):
     file = Path(os.path.abspath(path))
     before, header = content(file)
     kind = identify(file, header)
     name, description, route = file.name, "", kind
-    digest = member = ""
+    digest = member = placement = install_directory = ""
     if kind == "deb":
         obj = read_object([DEB, "inspect", str(file), "--json"])
         name = obj["package"]+" "+obj["version"]
@@ -203,7 +205,13 @@ def inspect(path):
         description = obj["architecture"]+" · 由兼容助手检查 Wine 环境。"
         route = "windows"
     elif kind == "appimage":
-        obj = read_object([APPIMAGE,"inspect","--",str(file)])
+        target = ["--for-app", replacing] if replacing else []
+        obj = read_object([APPIMAGE,"inspect",*target,"--",str(file)])
+        placement = obj.get("placement", "")
+        install_directory = obj.get("install_directory", "")
+        if (placement or install_directory) and not (re.fullmatch("[a-f0-9]{64}", placement)
+                and Path(install_directory).is_absolute() and install_directory.isprintable()):
+            raise Problem("无法核实副盘安装位置。")
         digest = obj["sha256"]
         if not re.fullmatch("[0-9a-f]{64}",digest) or obj.get("size") != before[2]:
             raise Problem("文件校验失败。")
@@ -227,9 +235,22 @@ def inspect(path):
     else:
         from flatpak27 import inspect_ref
         name, description, route, digest = inspect_ref(file,kind)
-    plan = Preview(file,kind,before,name,description,route,digest,member)
+    plan = Preview(file,kind,before,name,description,route,digest,member,placement,install_directory)
     check(plan)
     return plan
+
+
+def install_appimage(plan, replacing=None):
+    check(plan)
+    if plan.route != "appimage":
+        raise Problem("请先预览要安装的 AppImage。")
+    command = [APPIMAGE, "upgrade" if replacing else "install", "--sha256", plan.digest]
+    if plan.placement:
+        command.extend(["--placement", plan.placement])
+    command.append("--")
+    if replacing:
+        command.append(replacing)
+    return read_object(command + [str(plan.file)])
 
 
 def unpack(plan, destination):

@@ -209,8 +209,12 @@ def show(filename):
                 for item in results.get("apps",[]):
                     if item.get("ok"):
                         row(item["name"],"AppImage · 当前账户","管理",lambda value=item:self.manage(value))
+                    elif item.get("state") == "removal_pending":
+                        row("上次卸载中断", item["app_id"][:12], "继续卸载",
+                            lambda value=item:self.work("正在移除…", lambda:pkg.read_object(
+                                [pkg.APPIMAGE,"remove",value["app_id"]]), lambda _:self.library()))
                     else:
-                        self.label("部分个人应用的记录不完整。请检查原始文件。","dim-label")
+                        self.label(item.get("error") or "部分个人应用的记录不完整。请检查原始文件。","dim-label")
                 for item in results.get("flatpaks", []):
                     row(item["name"],"Flatpak · "+item["version"],"管理",
                         lambda value=item:self.flatpak_item(value))
@@ -273,13 +277,26 @@ def show(filename):
             self.heading(item["name"],"AppImage · 已安装到当前账户。更新前请关闭正在使用的窗口。",
                          "application-x-executable-symbolic")
             self.label(item["sha256"],"dim-label",True)
+            self.label(item["installed_file"],"pack-status",True)
+            previous = item.get("previous_sha256")
+            if previous:
+                def review():
+                    self.heading("恢复上一个版本？","将切换到此前已确认的程序文件，保留当前版本和个人数据。",
+                                 "document-revert-symbolic")
+                    self.label("SHA256  "+previous,"caption",True)
+                    self.button("确认恢复",lambda:self.work("正在校验此前版本…",lambda:pkg.read_object(
+                        [pkg.APPIMAGE,"rollback","--sha256",previous,"--",item["app_id"]]),self.manage))
+                    self.button("取消",lambda:self.manage(item)).grab_focus()
+                restore = Gtk.Button(label="恢复上一版本…",halign=Gtk.Align.START)
+                restore.connect("clicked",lambda *_:review())
+                self.content_box.append(restore)
             self.button("打开",launch,True)
             self.button("选择新版本…",lambda:self.choose(item))
             self.button("卸载…",confirm)
             self.button("返回",self.library)
 
         def load(self, file, replace=None):
-            self.work("正在检查软件包…",lambda:pkg.inspect(file),lambda plan:self.preview(plan,replace))
+            self.work("正在检查软件包…",lambda:pkg.inspect(file, replacing=replace["app_id"] if replace else None),lambda plan:self.preview(plan,replace))
 
         def preview(self, plan, replace=None):
             if replace and plan.route!="appimage":
@@ -298,12 +315,11 @@ def show(filename):
                 self.label("无法确认发布者。应用运行后可以访问个人文件，请确认来源可信。","pack-warning")
                 if replace:
                     self.label("更新将替换「"+replace["name"]+"」的程序文件，保留原来的图标入口。")
+                if plan.placement:
+                    self.label("安装到已授权内盘，需要连接原盘才能运行。","pack-detail")
+                    self.label(plan.install_directory,"pack-status",True)
                 def apply():
-                    pkg.check(plan)
-                    command = [pkg.APPIMAGE,"upgrade" if replace else "install","--sha256",plan.digest,"--"]
-                    if replace:
-                        command.append(replace["app_id"])
-                    return pkg.read_object(command+[str(plan.file)])
+                    return pkg.install_appimage(plan, replace["app_id"] if replace else None)
                 self.button("确认替换" if replace else "安装到我的账户",
                     lambda:self.work("正在复制并校验…",apply,self.manage),True)
             elif plan.route=="unpack":

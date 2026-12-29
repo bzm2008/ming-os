@@ -271,7 +271,7 @@ def window(focus):
                 if not routes.authorized(data, t):
                     def allow(target=t):
                         self.confirm("允许应用自动保存并开启分配？",
-                                     str(target.root.path) + "\n若蘅下载、铭录、相册、互传和软件包缓存可以在此建立私有目录。"
+                                     str(target.root.path) + "\n若蘅下载、铭录、相册、互传和软件包缓存可以在此建立私有目录。AppImage 安装另行确认。"
                                      "会在所选目录创建私有标识 .ming-storage-id，以便重连时核对。"
                                      "不会移动系统组件、应用配置或已有个人文件。",
                                      lambda: self.change("approve", target))
@@ -292,7 +292,7 @@ def window(focus):
                     target = routes.choose(data, choices, purpose)
                     if target:
                         path = target.root.path / name
-                        add({"cache": "软件包缓存", "scratch": "铭录剪辑缓存", "browser": "若蘅下载"}.get(purpose, name), str(path))
+                        add({"applications": "受管 AppImage（需要允许执行）", "cache": "软件包缓存", "scratch": "铭录剪辑缓存", "browser": "若蘅下载"}.get(purpose, name), str(path))
                 add("若蘅下载设置", "重启若蘅后生效。下载前确认保存位置，已有手动设置优先。若授权盘离线，请另选目录。")
                 add("转存已有文件", "回读校验成功后发布副本，保留原件。",
                     "选文件", self.migrate)

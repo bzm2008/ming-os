@@ -19,6 +19,7 @@ grep -Fxq 'doAutologin: false' "$root/etc/calamares/modules/users.conf"
 cmp apps/ming-compat/center.py "$root/usr/local/lib/ming-os/ming-compat/center.py"
 cmp apps/ming-compat/packages.py "$root/usr/local/lib/ming-os/ming-compat/packages.py"
 cmp apps/ming-compat/ming-open-package.desktop "$root/usr/share/applications/ming-open-package.desktop"
+cmp assets/ming_appimage_storage.py "$root/usr/local/lib/ming-os/ming_appimage_storage.py"
 cmp assets/ming-appimage-installer.py "$root/usr/local/bin/ming-appimage-installer"
 cmp assets/ming-wine-installer.py "$root/usr/local/bin/ming-wine-installer"
 for module in ming_sca ming_beta ming_beta_manifest; do
