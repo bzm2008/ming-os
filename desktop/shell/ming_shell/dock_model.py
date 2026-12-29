@@ -138,12 +138,12 @@ class DesktopEntry:
     __slots__ = ("app_id", "desktop_file", "name", "generic_name", "icon",
                  "exec_argv", "startup_wm_class", "no_display", "terminal",
                  "type", "missing_name", "missing_icon", "hidden",
-                 "keywords", "only_show_in", "not_show_in")
+                 "keywords", "only_show_in", "not_show_in", "categories", "try_exec")
 
     def __init__(self, app_id=None, desktop_file=None, name="", generic_name="",
                  icon="", exec_argv=None, startup_wm_class="", no_display=False,
                  terminal=False, type_="Application", hidden=False,
-                 keywords=None, only_show_in=None, not_show_in=None):
+                 keywords=None, only_show_in=None, not_show_in=None, categories=None, try_exec=""):
         self.app_id = app_id or ""
         self.desktop_file = desktop_file or ""
         self.name = name
@@ -170,6 +170,8 @@ class DesktopEntry:
         # 过滤，但**必须解析出来**，否则呈现层会自己 split，两处规则就分叉了。
         self.only_show_in = list(only_show_in or [])
         self.not_show_in = list(not_show_in or [])
+        self.categories = list(categories or [])
+        self.try_exec = try_exec
 
     @property
     def display_name(self):
@@ -273,7 +275,8 @@ def parse_desktop(text, app_id=None, desktop_file=None):
         app_id=app_id or desktop_stem(desktop_file),
         desktop_file=desktop_file or "",
         name=fields.get("name", ""),
-        generic_name=fields.get("genericname", ""),
+        generic_name=fields.get("genericname[zh_cn]") or fields.get("genericname[zh]")
+                     or fields.get("genericname", ""),
         icon=fields.get("icon", ""),
         exec_argv=parse_exec(fields.get("exec", "")),
         startup_wm_class=fields.get("startupwmclass", ""),
@@ -281,7 +284,10 @@ def parse_desktop(text, app_id=None, desktop_file=None):
         terminal=_as_bool(fields.get("terminal", "")),
         type_=fields.get("type", "Application") or "Application",
         hidden=_as_bool(fields.get("hidden", "")),
-        keywords=parse_list(fields.get("keywords", "")),
+        keywords=parse_list(fields.get("keywords", "")) + parse_list(
+            fields.get("keywords[zh_cn]") or fields.get("keywords[zh]", "")),
+        categories=parse_list(fields.get("categories", "")),
+        try_exec=fields.get("tryexec", ""),
         only_show_in=parse_list(fields.get("onlyshowin", "")),
         not_show_in=parse_list(fields.get("notshowin", "")),
     )

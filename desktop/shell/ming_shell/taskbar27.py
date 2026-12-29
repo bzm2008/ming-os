@@ -9,7 +9,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import dock, dock_model as model, jade27, layout27, panel, tokens, topbar_model, x11
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
-from . import dock_updates27, launcher_model, shell_model, status_collect, status_model
+from . import catalog27, dock_updates27, launcher_model, shell_model, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
 from .dock_settings27 import sync_dnd, write_dnd, write_dock_options
 from .menus27 import PowerPanel, column, fade_in, focus_window, link_button, text
@@ -948,21 +948,10 @@ class Taskbar(dock.Dock):
         self._timer = None
         self._busy = {}
         self.overview = None
+        self.catalog_watch = catalog27.Watch(self._catalog_update)
         entries = dock.read_desktop_entries()
-        installed = {item.app_id: item for item in entries
-                     if item.exec_argv and not item.hidden and item.type == "Application"}
-        self.apps = {}
-        self.art = {model.TRASH_KEY: "app-bin"}
-        for name, stems in APPS:
-            for stem in stems:
-                item = installed.get(dock.derive_app_id(stem))
-                if item:
-                    self.apps[name] = item
-                    if name == "tea":
-                        self.art[item.app_id] = "tea"
-                    elif stem == stems[0]:
-                        self.art[item.app_id] = "app-" + name
-                    break
+        self.art = {}
+        self._index_apps(entries)
         config = settings.get("dock")
         config = config if isinstance(config, dict) else {}
         self.reveal = Reveal(edge_enabled=config.get("fullscreen_edge") is not False)
@@ -1165,6 +1154,37 @@ class Taskbar(dock.Dock):
         target.connect("drop", self._drop_app)
         self.window.add_controller(target)
 
+    def _index_apps(self, entries):
+        installed = {item.app_id: item for item in entries
+                     if item.exec_argv and not item.hidden and item.type == "Application"}
+        self.apps = {}
+        self.art.clear()
+        self.art[model.TRASH_KEY] = "app-bin"
+        for name, stems in APPS:
+            for stem in stems:
+                item = installed.get(dock.derive_app_id(stem))
+                if item:
+                    self.apps[name] = item
+                    if name == "tea":
+                        self.art[item.app_id] = "tea"
+                    elif stem == stems[0]:
+                        self.art[item.app_id] = "app-" + name
+                    break
+
+    def _catalog_update(self, entries):
+        if entries is None:
+            return
+        self._entries = entries
+        self._entries_loaded = True
+        self._index_apps(entries)
+        self.refresh()
+        grid = getattr(self.desktop, "grid", None)
+        if grid:
+            grid.update_catalog(entries, redraw=True)
+        menu = getattr(self.application, "launcher", None)
+        if menu and hasattr(menu, "replace_catalog"):
+            menu.replace_catalog(entries)
+
     def _drop_app(self, target, value, x, y):
         """开始菜单或桌面可以把应用拖到中间栏，外部文本和整个文件夹均拒绝。"""
         if target is not None and self.plan.joined:
@@ -1180,7 +1200,7 @@ class Taskbar(dock.Dock):
             return False
         if key in model.UNREMOVABLE_APP_IDS or key in dict(self._pinned):
             return False
-        entries = dock.read_desktop_entries()
+        entries = self._entries if hasattr(self, "_entries") else dock.read_desktop_entries()
         entry = next((item for item in entries if item.app_id == key and item.exec_argv
                       and not item.hidden and item.type == "Application"), None)
         if not entry:
@@ -1247,11 +1267,28 @@ class Taskbar(dock.Dock):
         return overlay
 
     def open_app(self, name):
-        entry = self.apps[name]
+        entry = self.apps.get(name)
+        if not entry:
+            return self._unavailable()
         item = next((i for i in self._items if i.key == entry.app_id), None)
         if item:
             return self._on_item_clicked(None, item)
-        return dock.launch_argv(entry.exec_argv)
+        return self._launch_item(entry.app_id, entry.exec_argv)
+
+    def _unavailable(self):
+        self.catalog_watch.request()
+        grid = getattr(self.desktop, "grid", None)
+        if grid:
+            grid.notice("应用已更改或不可用，请重新选择")
+        return False
+
+    def _launch_item(self, key, argv):
+        if key == model.TRASH_KEY:
+            return super()._launch_item(key, argv)
+        entry = next((e for e in self._entries if e.app_id == key and e.exec_argv == argv), None)
+        if entry and catalog27.launch(launcher_model.app_from_entry(entry)):
+            return True
+        return self._unavailable()
 
     def _on_item_clicked(self, widget, item):
         if not item.running and not item.overflow and not item.invalid:
@@ -1463,10 +1500,8 @@ class Taskbar(dock.Dock):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self._desktop_key)
         self.desktop.window.add_controller(keys)
-        if self.desktop.grid and any(key not in self.art for key, _, _ in shortcuts):
-            # Third-party fallback launchers keep their original .desktop icons.
-            self.desktop.grid.update_catalog(self._entries)
-            self.desktop.grid.render()
+        if self.desktop.grid:
+            self.desktop.grid.update_catalog(self._entries, redraw=True)
         for surface, rect in zip(self.surfaces, self.plan.rectangles):
             map_surface(surface, rect)
         self._xid = self.window.ming_xid
@@ -1478,6 +1513,7 @@ class Taskbar(dock.Dock):
         return True
 
     def stop(self):
+        self.catalog_watch.close()
         if self.preview:
             self.preview.close()
         if self._text_listener is not None:

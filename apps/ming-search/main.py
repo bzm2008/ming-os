@@ -22,6 +22,22 @@ import broker
 import pictures
 
 
+def shell_catalog():
+    # An independently upgraded search package may still be running on RC3.
+    root = Path("/usr/lib/ming-os") if HERE.parent == LIB else HERE.parents[1] / "desktop/shell"
+    if not (root / "ming_shell/catalog27.py").is_file():
+        return None
+    sys.path.insert(0, str(root))
+    try:
+        from ming_shell import catalog27
+        return catalog27
+    finally:
+        sys.path.pop(0)
+
+
+CATALOG = shell_catalog()
+
+
 IDLE_MS = 50_000
 MIN_AVAILABLE_KIB = 768 * 1024
 
@@ -130,6 +146,24 @@ class Desktop:
                             self.home / "Desktop")
         self.icons, self.infos = {}, {}
         self.recent = []
+        self.loading = CATALOG is not None
+        if self.loading:
+            # Do not launch a lower-ranked file on Enter while apps are loading.
+            self.apps = []
+
+    def replace_apps(self, entries):
+        icons, infos, hits = {}, {}, []
+        for app in CATALOG.model.build_apps(entries):
+            key = os.path.basename(app.desktop_file)
+            if key == "ming-search.desktop":
+                continue
+            infos[key] = app
+            icons[key] = (Gio.FileIcon.new(Gio.File.new_for_path(app.icon))
+                          if os.path.isabs(app.icon) else Gio.ThemedIcon.new(app.icon))
+            terms = " ".join([app.generic_name, *app.keywords])
+            hits.append(Hit(app.name, app.category, "app", key, app.icon, terms))
+        self.infos, self.icons, self.apps = infos, icons, hits
+        self.loading = False
 
     @cached_property
     def apps(self):
@@ -145,7 +179,7 @@ class Desktop:
             apps.append(Hit(name, info.get_description() or key.removesuffix(".desktop"),
                             "app", key, "application-x-executable-symbolic"))
             icon = info.get_icon()
-            if isinstance(icon, Gio.ThemedIcon):
+            if isinstance(icon, (Gio.ThemedIcon, Gio.FileIcon)):
                 self.icons[key] = icon
         return sorted(apps, key=lambda item: item.title.casefold())
 
@@ -166,6 +200,8 @@ class Desktop:
 
     def open(self, hit):
         if hit.kind == "app":
+            if CATALOG is not None:
+                return CATALOG.launch(self.infos.get(hit.target))
             return self.infos[hit.target].launch([], None)
         if hit.kind in ("file", "recent"):
             kind, target = file_action(self.home, hit)
@@ -205,6 +241,8 @@ class SearchWindow(Adw.ApplicationWindow):
         self.set_default_size(696, 526)
         self.add_css_class("ming-search")
         self.desktop = desktop
+        self.catalog_watch = None
+        self.file_results = []
         self.pending = self.job = self.cancel_request = None
         self.worker = None
         self.notice = ""
@@ -285,6 +323,7 @@ class SearchWindow(Adw.ApplicationWindow):
         self.tabs["全部"].set_active(True)
         self.theme = Adw.StyleManager.get_default()
         self.bind_signal(self.theme, "notify::dark", self.dark)
+        self.bind_signal(self.theme, "notify::high-contrast", self.dark)
         self.dark()
         self.catalog_source = None
         self.catalog_tick = self.add_tick_callback(self.queue_catalog) if isinstance(desktop, Desktop) else None
@@ -303,12 +342,30 @@ class SearchWindow(Adw.ApplicationWindow):
         if (self.desktop.recent and not self.job and not self.entry.get_text().strip()
                 and self.scope in ("全部", "文件") and self.stack.get_visible_child() == self.main):
             self.refresh()
-        # Access the same per-window snapshot used by immediate keyboard input.
-        _ = self.desktop.apps
+        if getattr(self.desktop, "loading", False):
+            self.catalog_watch = CATALOG.Watch(self.update_apps)
+            self.catalog_watch.request(1)
+        else:
+            _ = self.desktop.apps
         return False
+
+    def update_apps(self, entries):
+        if self.closed:
+            return
+        if entries is None:
+            self.desktop.loading = False
+            self.inform("暂时无法读取应用，请稍后重新打开搜索")
+            return
+        self.desktop.replace_apps(entries)
+        if (self.stack.get_visible_child() == self.main and
+                (self.scope == "应用" or self.scope == "全部" and self.entry.get_text().strip())):
+            # Rebuild rows on icon-only upgrades too. Do not repeat file I/O.
+            self.hits = []
+            self.render(self.file_results)
 
     def dark(self, *_):
         (self.add_css_class if self.theme.get_dark() else self.remove_css_class)("night")
+        (self.add_css_class if self.theme.get_high_contrast() else self.remove_css_class)("contrast")
 
     def clear_query(self, entry, position):
         if position == Gtk.EntryIconPosition.SECONDARY:
@@ -381,8 +438,12 @@ class SearchWindow(Adw.ApplicationWindow):
     def render(self, files):
         query = self.entry.get_text()
         use_apps = self.scope == "应用" or (self.scope == "全部" and query.strip())
-        hits = search(query, self.scope, self.desktop.apps if use_apps else (), files)
-        if self.notice:
+        self.file_results = files
+        loading = use_apps and getattr(self.desktop, "loading", False)
+        hits = [] if loading else search(query, self.scope, self.desktop.apps if use_apps else (), files)
+        if loading:
+            self.status.set_label("正在读取本机应用…")
+        elif self.notice:
             self.status.set_label(self.notice)
         elif self.job:
             self.status.set_label("正在本机匹配文件名…")
@@ -392,10 +453,10 @@ class SearchWindow(Adw.ApplicationWindow):
             self.status.set_label("试试「连不上 Wi-Fi」或「下载微信」")
         else:
             self.status.set_label(f"{len(hits)} 项结果  ·  文件只匹配名称")
-        self.empty.set_label("正在本机查找…" if self.job else
+        self.empty.set_label("正在读取应用列表…" if loading else "正在本机查找…" if self.job else
                              "输入文件名开始搜索" if self.scope == "文件" and not query.strip()
                              else "没有找到匹配项，请换个关键词或搜索商店")
-        if self.hits == hits:
+        if self.hits == hits and (hits or not self.results.get_row_at_index(0)):
             return
         # A file worker often appends results below the already selectable
         # application and settings rows. Preserve their icons and selection.
@@ -517,6 +578,10 @@ class SearchWindow(Adw.ApplicationWindow):
         if self.catalog_source:
             GLib.source_remove(self.catalog_source)
             self.catalog_source = None
+        if self.catalog_watch:
+            self.catalog_watch.close()
+            self.catalog_watch = None
+        self.file_results = []
         self.cancel_files()
         self.cancel_ai()
         for widget, handler in reversed(self.handlers):

@@ -6,7 +6,7 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import dock, dock_model, launcher, launcher_model, x11
+from . import catalog27, dock, dock_model, launcher, launcher_model, x11
 from .desktop import button, icon, map_surface, position
 
 
@@ -237,21 +237,8 @@ class StartMenu(launcher.Launcher):
         self.documents = []
         self.preedit = self.confirming = False
         self._catalog = []
-        self._rescan_after = 0
-        self._monitors = []
-        if self._entries_provider is None:
-            for folder in launcher_model.applications_dirs():
-                try:
-                    monitor = Gio.File.new_for_path(folder).monitor_directory(
-                        Gio.FileMonitorFlags.WATCH_MOVES, None)
-                    monitor.connect("changed", self._catalog_changed)
-                    self._monitors.append(monitor)
-                except GLib.Error:
-                    # 目录尚未创建或不支持监视时，下一次打开仍会定期重取。
-                    pass
-
-    def _catalog_changed(self, *_):
-        self._rescan_after = 0
+        self._checked_at = time.monotonic()
+        self._snapshot = None
 
     def _apply_tokens(self):
         # 和三段栏共用 art27/shell.css。
@@ -309,11 +296,19 @@ class StartMenu(launcher.Launcher):
         links = Gtk.Box()
         links.append(self.apps_link)
         links.append(self.search_link)
-        body.append(self._header(self.app_heading, links))
+        headings = Gtk.Box(hexpand=True)
+        headings.append(self.app_heading)
+        self.category = Gtk.DropDown.new_from_strings(launcher_model.CATEGORY_NAMES)
+        self.category.set_tooltip_text("按类别浏览应用 · Ctrl+1 至 Ctrl+9")
+        self.category.add_css_class("app-category")
+        self.category.set_visible(False)
+        self.category.connect("notify::selected", self._category_changed)
+        headings.append(self.category)
+        body.append(self._header(headings, links))
         self.flow = Gtk.FlowBox(homogeneous=True, row_spacing=8, column_spacing=4)
         self.flow.set_selection_mode(Gtk.SelectionMode.NONE)
         body.append(self.flow)
-        self.empty_label = text("没有匹配的应用", "muted")
+        self.empty_label = text("没有匹配的应用", "muted", wrap=True, xalign=0)
         body.append(self.empty_label)
         self.recent = column()
         self.recent.add_css_class("recent27")
@@ -391,6 +386,15 @@ class StartMenu(launcher.Launcher):
         self.confirming = self.preedit and code in (Gdk.KEY_Return, Gdk.KEY_KP_Enter)
         if self.preedit:
             return False
+        if (modifiers & Gdk.ModifierType.CONTROL_MASK and Gdk.KEY_1 <= code <= Gdk.KEY_9
+                and not self.search_entry.get_text()):
+            self.all_apps = True
+            index = code - Gdk.KEY_1
+            if self.category.get_selected() == index:
+                self._render()
+            else:
+                self.category.set_selected(index)
+            return True
         if code == Gdk.KEY_Menu or (code == Gdk.KEY_F10 and modifiers & Gdk.ModifierType.SHIFT_MASK):
             app = self.selected_app
             if app and not app.app_id.startswith("settings:"):
@@ -428,8 +432,14 @@ class StartMenu(launcher.Launcher):
         elif self.matches:
             self._open_file(self.matches[0][2])
 
+    def _category_changed(self, *_):
+        if self.all_apps:
+            self._render()
+
     def _toggle_apps(self):
         self.all_apps = not self.all_apps
+        if not self.all_apps:
+            self.category.set_selected(0)
         self._render()
         self._focus_search()
 
@@ -450,20 +460,47 @@ class StartMenu(launcher.Launcher):
             # 最近文件数据库损坏或 GTK 构建未提供该接口时仍应能启动应用。
             self.documents = []
         self._fit()
-        # 登录预扫和连续开关复用同一份目录。安装、删除、改名后下次打开即刷新。
-        if self._entries_provider is not None or time.monotonic() >= self._rescan_after:
-            try:
-                entries = list(self._provider()())
-                apps = launcher_model.build_apps(entries)
-            except (OSError, ValueError, TypeError):
-                return self._catalog
-            self._entries = entries
-            self._catalog = [app for app in apps if app.can_launch]
-            self._rescan_after = time.monotonic() + (60 if self._monitors else 5)
-            grid = getattr(self.owner.desktop, "grid", None)
-            if grid:
-                grid.update_catalog(entries)
+        if self._entries_provider is not None:
+            self._set_snapshot(list(self._entries_provider()))
+        elif self._snapshot is not self.owner._entries:
+            self._set_snapshot(self.owner._entries)
+        elif time.monotonic() - self._checked_at >= 60:
+            # A stale or unsupported directory monitor cannot block menu opening.
+            self._checked_at = time.monotonic()
+            self.owner.catalog_watch.request()
         return self._catalog
+
+    def _set_snapshot(self, entries):
+        self._entries = self._snapshot = entries
+        self._catalog = launcher_model.build_apps(entries)
+        self._checked_at = time.monotonic()
+
+    def replace_catalog(self, entries):
+        if self._entries_provider is not None or not self._built:
+            return
+        self._set_snapshot(entries)
+        if self.visible:
+            previous = self.selected_app
+            offset = self.viewport.get_vadjustment().get_value()
+            self._render()
+            if previous:
+                index = next((n for n, app in enumerate(self._apps)
+                              if app.app_id == previous.app_id), None)
+                if index is not None:
+                    self._select(index)
+                    self.viewport.get_vadjustment().set_value(offset)
+
+    def activate_selected(self):
+        app = self.selected_app
+        if self._launcher is not None or not app or app.app_id.startswith("settings:"):
+            return super().activate_selected()
+        if catalog27.launch(app):
+            GLib.idle_add(self._hide_after_launch)
+            return True
+        self.empty_label.set_text("应用已更改或无法启动，请重新选择")
+        self.empty_label.set_visible(True)
+        self.owner.catalog_watch.request()
+        return False
 
     def _pin(self, key):
         grid = getattr(self.owner.desktop, "grid", None)
@@ -481,7 +518,14 @@ class StartMenu(launcher.Launcher):
         if route:
             self._apps.insert(0, route)
         self.app_heading.set_text("搜索结果" if query else "全部应用" if self.all_apps else "常用应用")
-        self.apps_link.set_visible(not query and len(self._apps) > self.limit)
+        grouped = self.all_apps and not query
+        self.category.set_visible(grouped)
+        self.app_heading.set_visible(not grouped)
+        selected = self.category.get_selected()
+        if grouped and 0 < selected < len(launcher_model.CATEGORY_NAMES):
+            label = launcher_model.CATEGORY_NAMES[selected]
+            self._apps = [a for a in self._apps if a.category == label]
+        self.apps_link.set_visible(not query and (self.all_apps or bool(self._apps)))
         set_link(self.apps_link, "返回常用" if self.all_apps else "全部应用", not self.all_apps)
         self.search_link.set_visible(bool(query and os.access("/usr/local/bin/ming-search", os.X_OK)))
         if not query and not self.all_apps:
@@ -490,7 +534,8 @@ class StartMenu(launcher.Launcher):
             # remain accessible from All Apps and normal search.
             self._apps = launcher_model.frequent_apps(self._apps, pinned)
             self._apps = self._apps[:self.limit]
-        self.empty_label.set_text("没有匹配的应用")
+        self.empty_label.set_text("没有匹配的应用" if query else
+                                  "此类别还没有应用" if grouped and selected else "暂无可用应用")
         super()._render()
         self._render_docs()
         self.viewport.get_vadjustment().set_value(0)
@@ -515,7 +560,6 @@ class StartMenu(launcher.Launcher):
         if updated == current:
             return
         owner._pinned = updated
-        owner._entries = self._entries
         owner._persist_pinned()
         owner.refresh()
         self._render()
@@ -527,7 +571,11 @@ class StartMenu(launcher.Launcher):
 
     def _row_menu(self, widget, app, index):
         from .desktop_grid_gtk import popup
-        actions = [("打开", lambda: self._on_row_clicked(None, index))]
+        def open_selected():
+            if index < len(self._apps) and self._apps[index] is app:
+                self._on_row_clicked(None, index)
+
+        actions = [("打开", open_selected)]
         if getattr(self.owner.desktop, "grid", None):
             actions.append(("固定到桌面　Ctrl+D", lambda: self._pin(app.app_id)))
         ids = [key for key, _ in self.owner._pinned]
@@ -548,7 +596,7 @@ class StartMenu(launcher.Launcher):
         theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
         if art:
             image = icon(art, 44)
-        elif app.icon and (theme.has_icon(app.icon) or os.path.isfile(app.icon)):
+        elif app.icon and (os.path.isfile(app.icon) if os.path.isabs(app.icon) else theme.has_icon(app.icon)):
             image = dock.make_icon(app.icon, 44)
         else:
             image = icon("app-mark", 44)
@@ -643,9 +691,7 @@ class StartMenu(launcher.Launcher):
         return super()._unpresent_window()
 
     def stop(self):
-        for monitor in getattr(self, "_monitors", ()):
-            monitor.cancel()
-        self._monitors = []
+        self._built = False
         if self.window:
             self._unpresent_window()
             self.window.destroy()

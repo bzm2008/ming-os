@@ -79,6 +79,11 @@ window.ming27-desktop { background: #173132; }
 .ming27 .section { font-size: 16px; font-weight: 600; }
 .ming27 .section-row button { color: #087358; font-size: 14px; padding: 4px; }
 .ming27 .muted { font-size: 13px; color: #627672; }
+.ming27 .app-category > button { padding: 5px 10px; border-radius: 10px; background: rgba(8,136,106,.09); }
+.ming27 .app-category > button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.ming27 .app-category popover > contents { padding: 5px; border-radius: 14px; }
+.ming27 .app-category row { padding: 6px 12px; border-radius: 8px; color: inherit; }
+.ming27 .app-category row:selected { background: #087358; color: white; }
 .ming27 .start27 flowboxchild { margin: 0; padding: 0; }
 .ming27 .app27 { padding: 4px 1px; font-size: 13px; }
 .ming27 .app27.ming-launcher-item-selected { background: rgba(0,125,101,.09); }
