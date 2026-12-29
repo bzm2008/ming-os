@@ -12,7 +12,7 @@ from time import monotonic, sleep
 ROOT = Path('/usr/local/lib/ming-qa-listening')
 HOME = Path('/home/mingtester')
 OUT = HOME / '.cache/ming-qa-listening'
-SOURCES = ('candidate_identity', 'workspace_guest', 'tinglan_guest', 'coco_guest', 'listening_guest')
+SOURCES = ('candidate_identity', 'workspace_guest', 'tinglan_guest', 'coco_guest', 'listening_guest', 'ab_guest')
 COMMIT = '440aedc03eaa275eddc9db274a25287a568b6c40'
 VERSION = '0.1.8+ming3-1'
 TESTS = ('probe.cjs', 'providers-probe.cjs', 'signal.cjs', 'synthetic.cjs')
@@ -75,7 +75,8 @@ def monitor():
 
 
 TRACE = ("runtime", "application", "arguments", "desktop_tag", "adopted", "own_session",
-         "class_first", "viewable", "other_switch", "profile", "session_member", "main_process")
+         "class_first", "viewable", "other_switch", "profile", "session_member", "main_process",
+         "x11_pid", "x11_visible", "x11_bounds", "x11_title", "x11_class", "x11_painted", "profile_written")
 
 
 def same_arguments(raw, args):
@@ -87,7 +88,40 @@ def same_arguments(raw, args):
     return actual == args[:-1] or actual == [args[0], args[2], args[1], *args[3:-1]]
 
 
-def find_window(session, args, profile, status):
+def music_frame(screen, pid, observed):
+    # Read the numeric X11 properties directly. Do not parse a localised
+    # wmctrl column, or accept the title / process / splash screen by itself.
+    from Xlib import X, error
+    from ab_guest import painted
+    for id_ in screen.ids(screen.root, 'CLIENT_LIST'):
+        try:
+            w = screen.display.create_resource_object('window', id_)
+            if screen.ids(w,'WM_PID') != [pid]:
+                continue
+            observed['x11_pid'] = True
+            if w.get_attributes().map_state != X.IsViewable:
+                continue
+            observed['x11_visible'] = True
+            size = w.get_geometry()
+            if not 340 <= size.width <= 2000 or not 360 <= size.height <= 1400:
+                continue
+            observed['x11_bounds'] = True
+            atom = screen.display.intern_atom('_NET_WM_NAME')
+            prop = w.get_full_property(atom, X.AnyPropertyType)
+            title = bytes(prop.value).decode('utf8','replace') if prop and prop.format == 8 else ''
+            observed['x11_title'] = '听岚音乐' in title
+            observed['x11_class'] = 'ming-music' in {s.lower() for s in (w.get_wm_class() or ())}
+            if not (observed['x11_title'] or observed['x11_class']):
+                continue
+            observed['x11_painted'] = bool(painted(screen.pixels(w)))
+            if observed['x11_painted']:
+                return hex(id_)
+        except error.XError:
+            continue
+    return None
+
+
+def find_window(session, args, profile, status, screen):
     import tinglan_guest as native
     # GIO may place the desktop program in its own session. The test is
     # a subreaper, so an orphan from the launcher is a direct child. Only
@@ -124,7 +158,8 @@ def find_window(session, args, profile, status):
                           adopted=parent == os.getpid(), own_session=sid == pid,
                           class_first=argv[1:2] == args[2:3], session_member=sid == session,
                           other_switch=any(a.startswith(b'--') and a != args[2] for a in argv))
-            wid = native.window(pid)
+            status['profile_written'] = (profile/'config/os.ming.Music/music.db').is_file()
+            wid = music_frame(screen, pid, status)
             if not wid:
                 continue
             status['viewable'] = True
@@ -138,7 +173,7 @@ def find_window(session, args, profile, status):
     return candidates[0] if candidates else None
 
 
-def launch(profile, row, audio=None):
+def launch(profile, row, screen, audio=None):
     import tinglan_guest as native
     files = [str(audio)] if audio else []
     args = list(map(os.fsencode, (native.RUNTIME, native.APP, '--class=ming-music', *files, '')))
@@ -150,7 +185,7 @@ def launch(profile, row, audio=None):
         session = launcher.pid
     diagnostics = {}
     while True:
-        window = find_window(session, args, profile, diagnostics)
+        window = find_window(session, args, profile, diagnostics, screen)
         if window:
             break
         if monotonic() - start > 55:
@@ -170,12 +205,12 @@ def launch(profile, row, audio=None):
         deadline = monotonic() + 24
         hits = 0
         while hits < 3:
-            check(monotonic() < deadline and native.window(pid) == wid)
+            check(monotonic() < deadline and music_frame(screen, pid, diagnostics) == wid)
             left, right = monitor()
             if min(left, right) > 30:
                 hits += 1
                 row.update(signal_samples=hits, left_peak=left, right_peak=right)
-    check(native.window(pid) == wid and 'WM_DELETE_WINDOW' in native.cmd('xprop', '-id', wid, 'WM_PROTOCOLS'))
+    check(music_frame(screen, pid, diagnostics) == wid and 'WM_DELETE_WINDOW' in native.cmd('xprop', '-id', wid, 'WM_PROTOCOLS'))
     native.cmd('wmctrl', '-i', '-c', wid)
     deadline = monotonic() + 20
     while monotonic() < deadline:
@@ -194,6 +229,7 @@ def launch(profile, row, audio=None):
 def desktop(data, stage):
     import tinglan_guest as native
     from coco_guest import test_wave
+    from ab_guest import Screen
     from gi.repository import Gio
     info = Gio.DesktopAppInfo.new(native.DESKTOP.name)
     check(info and info.should_show() and info.get_filename() == str(native.DESKTOP)
@@ -208,6 +244,7 @@ def desktop(data, stage):
     tone = profile / 'Calibration.wav'
     test_wave(tone, 95)
     stage('audio-route')
+    screen = Screen()
     module = native.cmd('pactl', 'load-module', 'module-null-sink', 'sink_name=' + SINK, 'channels=2')
     check(re.fullmatch('[0-9]{1,10}', module))
     try:
@@ -218,7 +255,7 @@ def desktop(data, stage):
         for label in ('first', 'warm', 'play', 'retained'):
             stage(label)
             data[label] = {}
-            launch(profile, data[label], tone if label == 'play' else None)
+            launch(profile, data[label], screen, tone if label == 'play' else None)
             check(native.data_files(profile))
             if label == 'play':
                 track = native.retained_track(profile, tone)
@@ -226,6 +263,7 @@ def desktop(data, stage):
                 check(native.retained_track(profile, tone) == track)
         stage('release-route')
     finally:
+        screen.display.close()
         native.cmd('pactl', 'unload-module', module)
 
 

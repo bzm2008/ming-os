@@ -79,6 +79,37 @@ class Listening(unittest.TestCase):
                     raw.replace(b'/data/tone.wav',b''), raw.replace(b'\0--class',b'\0\0--class')):
             self.assertFalse(guest.same_arguments(bad, expected))
 
+    def test_real_pid_visible_painted_application_required(self):
+        import types
+        from unittest.mock import MagicMock
+        import ab_guest
+        X=types.SimpleNamespace(IsViewable=2,AnyPropertyType=0)
+        xlib=types.SimpleNamespace(X=X,error=types.SimpleNamespace(XError=OSError))
+        w=MagicMock()
+        screen=MagicMock()
+        screen.display.create_resource_object.return_value=w
+        owner=[42]
+        screen.ids.side_effect=lambda win,key: [37] if key=='CLIENT_LIST' else owner
+        w.get_attributes.return_value.map_state=2
+        w.get_geometry.return_value=types.SimpleNamespace(width=1024,height=700)
+        w.get_full_property.return_value=types.SimpleNamespace(value='听岚音乐'.encode(),format=8)
+        w.get_wm_class.return_value=('app','Ming-Music')
+        with patch.dict(sys.modules,{'Xlib':xlib}), patch.object(ab_guest,'painted',return_value=True) as paint:
+            self.assertEqual(guest.music_frame(screen,42,{}),hex(37))
+            self.assertIsNone(guest.music_frame(screen,43,{}))
+            paint.return_value=False
+            self.assertIsNone(guest.music_frame(screen,42,{}))
+            paint.return_value=True
+            w.get_attributes.return_value.map_state=0
+            self.assertIsNone(guest.music_frame(screen,42,{}))
+            w.get_attributes.return_value.map_state=2
+            w.get_geometry.return_value.width=80
+            self.assertIsNone(guest.music_frame(screen,42,{}))
+            w.get_geometry.return_value.width=600
+            w.get_wm_class.return_value=('another','app')
+            w.get_full_property.return_value.value=b'Other'
+            self.assertIsNone(guest.music_frame(screen,42,{}))
+
     def test_closed_mode_dispatch(self):
         vm = type('Fake', (), {'ab_check': 'listening'})()
         with patch.object(probe, 'exercise_listening') as fn:
