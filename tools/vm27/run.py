@@ -591,7 +591,7 @@ def cold_boot(vm,secret,cycles):
     else:
         vm.stream.close()
         vm.sock.close()
-    if vm.storage_check:
+    if getattr(vm, 'storage_check', False):
         from storage_probe import verify_windows
         verify_windows(vm, 'after-live')
     vm.boot('installed')
@@ -656,7 +656,7 @@ def cold_boot(vm,secret,cycles):
         from input_gui import exercise as check_input
         check_input(vm)
         return
-    if vm.storage_check:
+    if getattr(vm, 'storage_check', False):
         from storage_probe import exercise as check_storage
         check_storage(vm, secret)
         return
