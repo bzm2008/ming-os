@@ -49,7 +49,11 @@ def test_feishu_uses_fresh_official_selector_and_fixed_object_not_a_saved_query(
     def select(**changes):
         return src["release"]("feishu",lambda _:json.dumps(dict(code=0,data=dict(data,**changes))))
     assert select()==(data["download_link"],url,size,None)
+    secondary = data["download_link"].replace("lf26-","lf9-")
+    assert select(download_link=secondary)[1]==secondary.split("?")[0]
+    assert set(src["FEISHU_HOSTS"])=={"lf9-ug-sign.feishucdn.com","lf26-ug-sign.feishucdn.com"}
     for change in (dict(hash="0"*32),dict(version_number="new"),
+                   dict(download_link=secondary.replace("lf9-","lf8-")),
                    dict(download_link="https://another.test/sample.deb"),dict(download_link=url+".exe")):
         with pytest.raises(ValueError):
             select(**change)

@@ -42,6 +42,13 @@ STATIC = {
 }
 
 
+# Two observed nodes of the same official Linux beta selector, with the
+# same path. The project pin comes from the first full byte-for-byte review,
+# not the selector's 32-digit metadata and not a publisher signature.
+FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com"))
+REVIEWED = {"feishu":"5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46"}
+
+
 def require(condition, label):
     if not condition:
         raise ValueError(label)
@@ -89,6 +96,9 @@ def release(app, read=metadata):
         data=reply["data"]
         require(data.get("version_number")=="Linux-x64-deb@V8.4.23" and
                 data.get("hash")=="4e52660e001fb4aaf1f6f53bce493342", "release-changed")
+        host=urlsplit(data["download_link"]).netloc
+        require(host in FEISHU_HOSTS,"source-changed")
+        expected=urlsplit(expected)._replace(netloc=host).geturl()
         url=validate_url(data["download_link"],expected,True)
     elif app=="qqmusic":
         # Interpret only the public JSONP data. No evaluation of downloaded scripts.
@@ -136,5 +146,8 @@ def acquire(app, dest, report):
         stream.seek(0)
         actual=hashlib.file_digest(stream,"sha256").hexdigest()
     require(not sha or sha==actual,"hash-mismatch")
+    if app in REVIEWED:
+        require(REVIEWED[app]==actual,"hash-mismatch")
+        report["project_pin_checked"]=True
     report.update(sha256=actual, bytes=dest.stat().st_size,seconds=round(time.monotonic()-start,2),
                   publisher_digest_checked=bool(sha),stage="downloaded",download_verified=True)
