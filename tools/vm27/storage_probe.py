@@ -213,7 +213,38 @@ def browser_download(vm):
             and not re.search('MingQA|来自Windows|Ming录屏', text, re.I), 'not the target save picker')
     time.sleep(.5)
     vm.key('ret')
-    vm.wait('storage-browser-done', 'Browserstorageverified', 45, 1)
+    # The QA receipt is the authoritative proof, and we still require the
+    # synthetic GTK completion dialog. The full-screen bilingual OCR used
+    # for the desktop can merge the line with the tab behind it. Read the
+    # English label in its own small region too, without editing the capture.
+    from io import BytesIO
+    from PIL import Image
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        path = vm.capture("storage-browser-done")
+        with Image.open(path) as image:
+            if image.size != (1280,800):
+                raise RuntimeError("unexpected storage desktop size")
+            # The installer and the desktop can place a transient at center
+            # or at the origin. Only a positive match is allowed to close it.
+            for rect in ((0,0,300,150), (488,282,792,436), (0,0,1280,800)):
+                crop = image.crop(rect).convert("L")
+                if rect[2]-rect[0] < 400:
+                    crop = crop.resize((crop.width*3,crop.height*3))
+                stream = BytesIO()
+                crop.save(stream,format="PNG")
+                text = subprocess.check_output(
+                    ["tesseract","stdin","stdout","-l","eng","--psm","11"],
+                    input=stream.getvalue(),stderr=subprocess.DEVNULL,timeout=8)
+                if b"browserstorageverified" in re.sub(rb"\s+",b"",text.lower()):
+                    break
+            else:
+                continue
+        print("Observed storage-browser-done",flush=True)
+        break
+    else:
+        raise RuntimeError("missing local Firefox result dialog")
     vm.key('ret')
     time.sleep(1)
     vm.key('esc')
