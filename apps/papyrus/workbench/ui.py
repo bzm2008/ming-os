@@ -116,6 +116,13 @@ class Workbench(Gtk.ApplicationWindow):
         self.content.set_transition_duration(150)
         self.add(self.content)
         self.kind_filter = None
+        self._history_generation = 0
+        self._history_source = None
+        self._history_next = None
+        self._history_busy = False
+        self._history_enter = None
+        self._history_shown = []
+        self._history_filter = None
         self.build_library()
         self.build_editor()
         self.build_assistant()
@@ -203,7 +210,8 @@ class Workbench(Gtk.ApplicationWindow):
         self.query.set_max_length(120)
         self.query.set_width_chars(28)
         self.query.get_accessible().set_name("搜索草稿标题")
-        self.query.connect("search-changed", lambda *_: self.reload_history())
+        self.query.connect("changed", self._cancel_history_enter)
+        self.query.connect("search-changed", self._search_history)
         self.query.connect("activate", self.open_first)
         header.pack_start(self.query, False, False, 0)
         refresh = style(Gtk.Button.new_from_icon_name("view-refresh-symbolic", Gtk.IconSize.MENU), "pap-quiet")
@@ -271,11 +279,17 @@ class Workbench(Gtk.ApplicationWindow):
         self.kind_filter = kind
         self.reload_history()
 
+    def _cancel_history_enter(self, *_):
+        self._history_enter = None
+
+    def _search_history(self, *_):
+        # SearchEntry can debounce this signal until after Return.
+        if self._history_enter is None and self.content.get_visible_child_name() == "home":
+            self.reload_history()
+
     def open_first(self, *_):
-        self.reload_history()
-        row = self.documents.get_row_at_index(0)
-        if row:
-            self.open(row.doc_id)
+        # Never activate a row left over from a previous query.
+        self.reload_history(open_first=True)
 
     def build_editor(self):
         page = style(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=18), "pap-paper")
@@ -381,6 +395,8 @@ class Workbench(Gtk.ApplicationWindow):
         self.chat_body.pack_start(chat, False, False, 0)
 
     def enter_page(self, target):
+        if target != "home":
+            self._cancel_history()
         parent = self.chat_panel.get_parent()
         container = self.home_chat if target == "home" else self.right_chat
         if parent != container:
@@ -415,6 +431,7 @@ class Workbench(Gtk.ApplicationWindow):
 
     def on_close(self, *_):
         self.closed = True
+        self._cancel_history()
 
     def tell(self, role, reply):
         self.welcome.hide()
@@ -446,9 +463,18 @@ class Workbench(Gtk.ApplicationWindow):
         self.enter_page("home")
         self.reload_history()
 
-    def reload_history(self):
-        for old in self.documents.get_children():
-            self.documents.remove(old)
+    def _cancel_history(self):
+        self._history_generation += 1
+        self._history_enter = None
+        self._history_next = None
+        if self._history_source is not None:
+            GLib.source_remove(self._history_source)
+            self._history_source = None
+
+    def reload_history(self, *, open_first=False):
+        if self.closed:
+            return
+        self._cancel_history()
         for kind, item in self.filters.items():
             context = item.get_style_context()
             if kind == self.kind_filter:
@@ -458,38 +484,114 @@ class Workbench(Gtk.ApplicationWindow):
         query = self.query.get_text()
         heading = NAMES.get(self.kind_filter, "最近编辑")
         self.history_heading.set_text("搜索结果" if query else heading)
-        try:
-            docs = self.library.list(query, kind=self.kind_filter)
-        except (OSError, WorkbenchError, sqlite3.Error) as error:
-            docs = []
+        if open_first:
+            self._history_enter = self._history_generation
+        if self._history_filter != (query, self.kind_filter):
+            # Retire old results before allowing a click on a new search.
+            self._clear_history()
+            self.history_count.set_text("")
+            self.library_views.set_visible_child_name("list")
+        self._history_next = (self._history_generation, query, self.kind_filter)
+        if not self._history_busy:
+            self._read_history()
+
+    def _clear_history(self):
+        for old in self.documents.get_children():
+            self.documents.remove(old)
+        self._history_shown.clear()
+
+    def _read_history(self):
+        # Library.list creates and closes its own SQLite connection. Only one
+        # worker can be blocked on a writer; retain just the latest request.
+        generation, query, kind = self._history_next
+        self._history_next = None
+        self._history_busy = True
+
+        def loaded(docs, error):
+            self._history_busy = False
+            if self.closed:
+                return
+            if self._history_next is not None:
+                self._read_history()
+                return
+            if (generation != self._history_generation or query != self.query.get_text()
+                    or kind != self.kind_filter):
+                return
+            activate = self._history_enter == generation
+            self._history_enter = None
+            if activate and docs and self.content.get_visible_child_name() == "home":
+                self.open(docs[0]["id"])
+                return
+            self._display_history(docs or [], error, query, kind, generation)
+
+        run_async(lambda: self.library.list(query, kind=kind), loaded)
+
+    def _display_history(self, docs, error, query, kind, generation):
+        self._history_filter = (query, kind)
+        if error:
             self.empty_title.set_text("暂时无法读取草稿")
-            self.empty_note.set_text(str(error))
+            self.empty_note.set_text(error)
+        elif query:
+            self.empty_title.set_text("未找到匹配的草稿")
+            self.empty_note.set_text("换个标题关键词，或清空搜索后查看全部。")
         else:
-            if query:
-                self.empty_title.set_text("未找到匹配的草稿")
-                self.empty_note.set_text("换个标题关键词，或清空搜索后查看全部。")
-            else:
-                self.empty_title.set_text("还没有" + NAMES.get(self.kind_filter, "") + "草稿")
-                self.empty_note.set_text("在上方选择格式，新建后就能在这里继续编辑。")
+            self.empty_title.set_text("还没有" + NAMES.get(kind, "") + "草稿")
+            self.empty_note.set_text("在上方选择格式，新建后就能在这里继续编辑。")
         self.history_count.set_text(str(len(docs)) + ("+" if len(docs) == 250 else ""))
-        for doc in docs:
-            row = Gtk.Box(spacing=13, margin_top=5, margin_bottom=5)
-            row.pack_start(illustration(doc["kind"], 29), False, False, 0)
-            title = style(label(doc["title"]), "pap-list-title")
-            title.set_ellipsize(Pango.EllipsizeMode.END)
-            title.set_tooltip_text(doc["title"])
-            row.pack_start(title, True, True, 0)
-            changed = datetime.fromisoformat(doc["updated"]).astimezone()
-            stamp = changed.strftime("今天 %H:%M" if changed.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
-            row.pack_start(style(label(f"版本 {doc['revision']}"), "pap-small"), False, False, 0)
-            row.pack_start(style(label(stamp), "pap-small"), False, False, 0)
-            style(compact_button(row, "打开", lambda _, key=doc["id"]: self.open(key)), "pap-secondary")
-            item = Gtk.ListBoxRow()
-            item.doc_id = doc["id"]
-            item.add(row)
-            self.documents.insert(item, -1)
-        self.documents.show_all()
         self.library_views.set_visible_child_name("list" if docs else "empty")
+        # Reuse already displayed rows when refreshing the very same list.
+        # This also preserves focus, scroll position and accessible objects.
+        restore = None
+        if self._history_shown != docs[:len(self._history_shown)]:
+            focus = self.get_focus()
+            if focus and focus.is_ancestor(self.documents):
+                row = focus if isinstance(focus, Gtk.ListBoxRow) else focus.get_ancestor(Gtk.ListBoxRow)
+                if row:
+                    restore = (row.doc_id, isinstance(focus, Gtk.Button))
+                    self.query.grab_focus()
+            self._clear_history()
+        if len(self._history_shown) == len(docs):
+            return
+
+        def append_batch():
+            if self.closed or generation != self._history_generation:
+                return False
+            deadline = time.monotonic() + .004
+            for doc in docs[len(self._history_shown):len(self._history_shown)+12]:
+                item, button = self._history_row(doc)
+                self._history_shown.append(doc)
+                if restore and doc["id"] == restore[0] and self.query.is_focus():
+                    (button if restore[1] else item).grab_focus()
+                if time.monotonic() >= deadline:
+                    break
+            if len(self._history_shown) < len(docs):
+                return True
+            self._history_source = None
+            return False
+
+        # Paint the first visible rows immediately; yield between further
+        # batches so keypresses, drawing and cancellation stay responsive.
+        if append_batch():
+            self._history_source = GLib.idle_add(append_batch)
+
+    def _history_row(self, doc):
+        row = Gtk.Box(spacing=13, margin_top=5, margin_bottom=5)
+        row.pack_start(illustration(doc["kind"], 29), False, False, 0)
+        title = style(label(doc["title"]), "pap-list-title")
+        title.set_ellipsize(Pango.EllipsizeMode.END)
+        title.set_tooltip_text(doc["title"])
+        row.pack_start(title, True, True, 0)
+        changed = datetime.fromisoformat(doc["updated"]).astimezone()
+        stamp = changed.strftime("今天 %H:%M" if changed.date() == datetime.now().date() else "%Y-%m-%d %H:%M")
+        row.pack_start(style(label(f"版本 {doc['revision']}"), "pap-small"), False, False, 0)
+        row.pack_start(style(label(stamp), "pap-small"), False, False, 0)
+        button = style(compact_button(row, "打开", lambda _, key=doc["id"]: self.open(key)), "pap-secondary")
+        item = Gtk.ListBoxRow()
+        item.doc_id = doc["id"]
+        item.add(row)
+        self.documents.insert(item, -1)
+        item.show_all()
+        return item, button
 
     def dirty(self):
         return (self.content.get_visible_child_name() == "edit" and self.record is not None

@@ -1,0 +1,57 @@
+name: Ming 27 native list pressure
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/lists27/request']
+permissions:
+  contents: read
+jobs:
+  paired:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 76028a786eafe86c5ad17f5680fbd52f06326d76
+          path: old
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /assets/ming-files.py
+            /apps/papyrus/workbench/ui.py
+      - name: Measure identical event and database workloads without network access
+        run: |
+          set -euo pipefail
+          docker build --build-arg QA_UID="$(id -u)" -t lists27 - <tools/qa/lists27/Dockerfile
+          mkdir "$RUNNER_TEMP/lists"
+          sha256sum {old/,}assets/ming-files.py {old/,}apps/papyrus/workbench/ui.py > "$RUNNER_TEMP/lists/modules.txt"
+          status=0
+          for variant in old new; do
+            overrides=()
+            if [[ "$variant" == old ]]; then
+              overrides=(-v "$PWD/old/assets/ming-files.py:/src/assets/ming-files.py:ro"
+                         -v "$PWD/old/apps/papyrus/workbench/ui.py:/src/apps/papyrus/workbench/ui.py:ro")
+            fi
+            for module in files papyrus; do
+              docker run --rm --network none --cpus 2 --memory 2048m --memory-swap 2048m \
+                --cap-drop=ALL --security-opt=no-new-privileges \
+                -v "$PWD/assets:/src/assets:ro" -v "$PWD/apps/papyrus:/src/apps/papyrus:ro" \
+                -v "$PWD/tools/qa/lists27:/qa:ro" -v "$RUNNER_TEMP/lists:/out:rw" \
+                "${overrides[@]}" lists27 sh -ec '
+                  export HOME="$(mktemp -d)" XDG_RUNTIME_DIR="$(mktemp -d)"
+                  timeout 70 xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session -- \
+                    /usr/bin/python3 -IB "/qa/$1.py" "$2"
+                ' sh "$module" "$variant" || status=1
+            done
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: ming27-lists
+          path: ${{ runner.temp }}/lists/
+          retention-days: 7
