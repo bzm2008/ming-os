@@ -313,6 +313,15 @@ class LaunchEvidenceTest(unittest.TestCase):
 
 
 class PublisherStaticGate(unittest.TestCase):
+    def test_http_diagnostic_never_copies_private_error_context(self):
+        from urllib.error import HTTPError
+        error = HTTPError('https://example.invalid/private-test-token', 429, 'private-test-body', {}, None)
+        output = {}
+        media['record_failure'](output, 'release-metadata', error)
+        self.assertEqual(output, {'failure': 'HTTPError', 'failure_stage': 'release-metadata',
+                                  'rejections': ['verification-failed'], 'http_status': 429})
+
+
     def test_static_request_has_no_image_and_excludes_blocked_apps(self):
         obj = dict(mode="static", apps=sorted(media["REVIEW"]), attempt=1)
         with tempfile.TemporaryDirectory() as temp:

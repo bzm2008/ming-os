@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.error import HTTPError
 
 
 HERE = Path(__file__).resolve().parent
@@ -232,6 +233,14 @@ def prior_proof(path, app_id):
     return verify_report(json.loads(path.read_bytes()), app_id, True)
 
 
+def record_failure(row, stage, error):
+    # Preserve only the reviewed operation and an HTTP status, never a raw
+    # error string, redirect URL, response body or authorization detail.
+    row.update(failure=type(error).__name__, failure_stage=stage, rejections=['verification-failed'])
+    if isinstance(error, HTTPError) and type(error.code) is int and 100 <= error.code <= 599:
+        row['http_status'] = error.code
+
+
 def prepare(app_id, root, static=False):
     require(app_id in EXECUTABLES and __debug__ and sys.platform == "linux" and os.geteuid() != 0
             and os.environ.get("GITHUB_ACTIONS") == os.environ.get("CI") == "true"
@@ -257,18 +266,22 @@ def prepare(app_id, root, static=False):
                 path = temp / (stage + ".deb")
                 row = report[stage] = dict(asset_id=release["asset_id"], url=release["url"],
                                           source_license=release["source_license"])
+                operation = "release-metadata"
                 try:
                     AUDIT["check_release_metadata"](app, release)
+                    operation = "source-license"
                     AUDIT["check_license"](release)
+                    operation = "archive-download"
                     row["download"] = AUDIT["download"](release, path)
+                    operation = "archive-identity"
                     validate_identity(AUDIT["inspect_deb"](path), data, stage)
+                    operation = "archive-payload"
                     row["payload"] = payload(path, data)
                     row["rejections"] = payload_rejections(row["payload"], data)
                     if prior and row["payload"] != prior[stage]["payload"]:
                         row["rejections"].append("static-proof-mismatch")
                 except Exception as exc:
-                    row["failure"] = type(exc).__name__
-                    row["rejections"] = ["verification-failed"]
+                    record_failure(row, operation, exc)
             if any(report[k]["rejections"] for k in ("old", "new")):
                 raise ValueError("static rejection")
             subprocess.run(["dpkg", "--compare-versions", data["new"]["version"], "gt", data["old"]["version"]],
