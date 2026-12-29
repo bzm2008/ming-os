@@ -276,6 +276,64 @@ def verified_onboarding(package, conn, wid, label):
             'no_account_or_license_accepted': True}
 
 
+def verified_quit_prompt(package, conn, wid, label):
+    """Confirm only the apps' known local-save or normal-exit questions."""
+    if package not in {'gworldclock', 'wiredpanda'}:
+        return None
+    target = OUT / f'{label}-quit.png'
+    if target.exists():
+        return None
+    box = geometry(wid)
+    if not box['fits_screen']:
+        return None
+    window = conn.create_resource_object('window', wid)
+    title = str(window.get_wm_name() or '').casefold()
+    if package == 'wiredpanda' and not ('exit' in title and 'wiredpanda' in title):
+        return None
+    with tempfile.TemporaryDirectory(prefix='catalog-quit-') as directory:
+        image = Path(directory) / 'screen.png'
+        if run(['scrot', str(image)]).returncode != 0:
+            return None
+        with Image.open(image) as screenshot:
+            x, y = box['x'], box['y']
+            screenshot.crop((x, y, x + box['width'], y + box['height'])).save(target)
+    ocr = run(['tesseract', str(target), 'stdout', '-l', 'chi_sim+eng', '--psm', '6', 'tsv'], 20)
+    if ocr.returncode != 0:
+        return None
+    words = []
+    for line in ocr.stdout.splitlines():
+        fields = line.split('\t', 11)
+        if len(fields) == 12 and fields[0] == '5' and fields[11].strip():
+            words.append(fields)
+    text = ''.join(word[11].casefold() for word in words)
+    forbidden = ('license', 'agreement', 'termsandconditions', 'privacy', 'signin', 'login', 'payment',
+                 '许可', '协议', '隐私', '登录', '付款', '购买')
+    if any(word in text for word in forbidden):
+        return None
+    if package == 'gworldclock':
+        # Debian main.c worldclock_quit: save the local modified timezone list.
+        verified = 'saveyourmodifiedzonelist' in text and 'cancel' in text and 'no' in text
+        action = 'save-synthetic-local-timezone-list-and-quit'
+    else:
+        # Debian MainWindow::closeEvent: explicit normal exit confirmation.
+        verified = 'areyousure' in text and 'cancel' in text
+        action = 'confirm-normal-WiRedPanda-exit'
+    matches = [word for word in words if word[11].casefold() in {'yes', '是'}]
+    if not verified or len(matches) != 1:
+        return None
+    button = matches[0]
+    left, top, width, height = map(int, button[6:10])
+    require(width > 0 and height > 0, 'quit button geometry unavailable')
+    run(['wmctrl', '-ia', hex(wid)])
+    if run(['xdotool', 'getactivewindow']).stdout.strip() != str(wid) or wid not in tree(conn):
+        return None
+    x, y = box['x'] + left + width//2, box['y'] + top + height//2
+    require(run(['xdotool', 'mousemove', '--sync', str(x), str(y), 'click', '1']).returncode == 0,
+            'verified normal quit action failed')
+    return {'action': action, 'screenshot_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+            'no_account_or_license_accepted': True}
+
+
 def launch_desktop(path, fixture, log):
     # Match the real installed Store's DesktopAppInfo.launch() entry point.
     # Redirect descriptors only during the asynchronous launch, so the actual
@@ -297,7 +355,7 @@ def launch_desktop(path, fixture, log):
         os.close(stderr)
 
 
-def launch(conn, path, owned, classes, fixture, label, report, log):
+def launch(package, conn, path, owned, classes, fixture, label, report, log):
     report.update({'visible_primary_window': False, 'normal_window_close': False,
               'normal_application_exit': False, 'passed': False})
     baseline = set(tree(conn))
@@ -322,7 +380,7 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
         windows = primary()
         for window_id, row in matches().items():
             if not row['primary'] and process_owned(row['pid'], owned):
-                action = verified_onboarding(path.stem.rsplit('.', 1)[-1], conn, window_id, label)
+                action = verified_onboarding(package, conn, window_id, label)
                 if action:
                     report.setdefault('verified_local_onboarding_actions', []).append(action)
                     return None
@@ -394,9 +452,23 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
         run(['wmctrl', '-ia', hex(primary_id)])
         run(['xdotool', 'key', 'ctrl+q'])
         time.sleep(1)
-        for window_id in matches():
-            run(['wmctrl', '-ic', hex(window_id)])
-    require(wait_until(lambda: not matches(), 15), 'application window did not close normally')
+        if package not in {'gworldclock', 'wiredpanda'}:
+            for window_id in matches():
+                run(['wmctrl', '-ic', hex(window_id)])
+        elif set(matches()) == {wid}:
+            run(['wmctrl', '-ic', hex(wid)])
+
+    def close_confirmed():
+        remaining_windows = matches()
+        for window_id, row in remaining_windows.items():
+            if (not row['primary'] or window_id != wid) and process_owned(row['pid'], owned):
+                action = verified_quit_prompt(package, conn, window_id, label)
+                if action:
+                    report.setdefault('verified_normal_quit_actions', []).append(action)
+                    return False
+        return not remaining_windows
+
+    require(wait_until(close_confirmed, 15), 'application window did not close normally')
     report['normal_window_close'] = True
     require(wait_until(lambda: not any(process_alive(pid, created) for pid, created in processes.items()), 15),
             'primary application process remained running after window close')
@@ -508,7 +580,7 @@ def main():
             label = f'{stage}-{index}'
             with tempfile.TemporaryFile() as app_log:
                 try:
-                    launch(conn, path, owned, classes, fixture, label, launch_report, app_log)
+                    launch(package, conn, path, owned, classes, fixture, label, launch_report, app_log)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as failure:
                     launch_report['failure'] = str(failure) if type(failure) is RuntimeError else type(failure).__name__
                     observed = OUT / f'{label}.png'
