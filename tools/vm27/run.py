@@ -798,6 +798,9 @@ def exercise(vm,iso,cycles):
         observe(vm)
     gib = str(vm.disk_gib)
     disk=vm.wait('partition',rf'/dev/vda|{gib}[.,]00GiB|引导加载程序|抹除磁盘',30)
+    if getattr(vm, "storage_check", False):
+        from installer_view import select_disposable_storage
+        disk = select_disposable_storage(vm)
     if not re.search(rf'{gib}[.,]00|/dev/vda',disk) or vm.size!=(1280,800):
         raise RuntimeError(f'no verified blank {gib} GiB device in Calamares')
     vm.click(334,133)

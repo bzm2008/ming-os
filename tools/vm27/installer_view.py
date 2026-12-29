@@ -1,5 +1,6 @@
 """Closed-loop mode selection for the empty 48 GiB disk in the installer lab."""
 import json
+import re
 from pathlib import Path
 import time
 
@@ -53,6 +54,37 @@ def inspect_disks(vm, origin, expected):
     time.sleep(.5)
     with Image.open(vm.capture('storage-after-discovery')) as im:
         require(mode(im.convert('RGB'), origin) == 'empty', 'disk review changed installation policy')
+
+
+def select_disposable_storage(vm):
+    """Choose the disk by the visible selection, never by relative disk order."""
+    media = json.loads((vm.out / 'live-media.json').read_bytes())
+    writable = [disk['name'] for disk in media['drives'] if not disk['readonly']]
+    require(vm.storage_check and vm.disk == vm.work / "disposable.qcow2"
+            and vm.disk_gib == 48 and media["network"] == "none" and vm.size == (1280, 800)
+            and writable == ["disposable.qcow2"] and len(media["drives"]) == 5,
+            "refusing a non-lab or ambiguous installation target")
+    for attempt in range(6):
+        time.sleep(.65)
+        with Image.open(vm.capture("storage-partition-" + str(attempt))) as frame:
+            fields = [ocr(frame, (497, 72, 859, 107), lang="eng", mode=7, scale=k) for k in (3, 5)]
+        observed = next((value for value in fields if re.search(r"48[.,]00GiB", value, re.I)
+                         and re.search(r"/dev/vda(?![a-zA-Z0-9])", value)), None)
+        if observed:
+            (vm.out / "storage-install-target.json").write_text(json.dumps(
+                dict(device="/dev/vda", size_gib=48, selection_attempt=attempt, other_drives_readonly=True)))
+            return observed
+        if attempt == 5:
+            break
+        # The list contains only the private test disk and read-only synthetic drives.
+        # Selecting a row does not apply the erase policy or confirm installation.
+        vm.click(566, 89)
+        time.sleep(.3)
+        vm.key("home")
+        for _ in range(attempt):
+            vm.key("down")
+        vm.key("ret")
+    raise RuntimeError("could not identify the 48 GiB vda from the partition selector")
 
 
 def select(vm,iso):
