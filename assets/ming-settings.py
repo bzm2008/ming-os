@@ -155,7 +155,7 @@ def settings_measures(width, scale, label_width):
     return narrow, compact, sidebar, search
 
 
-def save_preference(path, key, value, *, wallpaper_fit=None):
+def save_preference(path, key, value, *, wallpaper_fit=None, expected_settings=None):
     """Share the shell/OOBE lock across read, merge, atomic replacement and verification."""
     import fcntl
     if wallpaper_fit is not None and (key != "appearance.wallpaper" or wallpaper_fit not in ("cover", "contain", "center")):
@@ -171,6 +171,8 @@ def save_preference(path, key, value, *, wallpaper_fit=None):
     with os.fdopen(lock, "r") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         data = read_preferences(path)
+        if expected_settings is not None and data != expected_settings:
+            raise ValueError("导入期间设置已变更，已保留新选择。")
         section, _, name = key.rpartition(".")
         target = data.setdefault(section, {}) if section else data
         if not isinstance(target, dict):
@@ -235,6 +237,59 @@ def native_appearance():
             "font_size": size if type(size) is int and 10 <= size <= 24 else 14,
             "wallpaper": data.get("appearance.wallpaper", appearance.get("wallpaper")),
             "wallpaper_fit": data.get("appearance.wallpaper_fit", appearance.get("wallpaper_fit", "cover"))}
+
+
+def migrate_previous_wallpaper():
+    """Called only in a migrated user's session. Never alter the fallback slot's files."""
+    import stat
+    uid = os.getuid()
+    home = Path.home()
+    path = native_config("settings.json")
+    if (not uid or uid != os.geteuid() or home.stat().st_uid != uid or home.resolve() != home
+            or path != home / ".config/ming/settings.json" or path.parent.resolve() != path.parent):
+        return False
+
+    def owned(item):
+        info = item.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1
+                and not info.st_mode & 0o022 and item.resolve(strict=True) == item)
+
+    if path.exists() and not owned(path):
+        return False
+    data = read_preferences(path)
+    appearance = data.get("appearance", {})
+    if not isinstance(appearance, dict):
+        return False
+    module = native_page_module("ming_wallpaper27")
+    if "appearance.wallpaper" in data or "wallpaper" in appearance:
+        # RC3 kept an absolute path. Never replace an explicit choice with
+        # a different, older wallpaper when the selected source is missing.
+        value = data.get("appearance.wallpaper", appearance.get("wallpaper"))
+        if not isinstance(value, str) or not value:
+            return False
+        source = Path(value)
+        if (module.official(source) or source.parent == module.personal_dir()
+                or not any(root in source.parents for root in (home, Path("/media"), Path("/run/media")))):
+            return False
+    else:
+        # XFCE copied a selected file into this exact personal directory.
+        legacy = path.with_name("appearance.json")
+        if not legacy.exists() or not owned(legacy):
+            return False
+        previous = read_preferences(legacy)
+        if previous.get("version") != 2 or not isinstance(previous.get("wallpaper"), str):
+            return False
+        source = Path(previous["wallpaper"])
+        if (source.parent != home / ".local/share/backgrounds/ming-os"
+                or source.stem != "custom-wallpaper"):
+            return False
+    if ".." in source.parts or not owned(source):
+        return False
+    imported = module.import_image(source)
+    # Decode and sync the private PNG outside the settings lock. Compare
+    # again under the same flock used by the picker, Shell and onboarding.
+    save_preference(path, "appearance.wallpaper", imported, expected_settings=data)
+    return True
 
 
 def save_native_appearance(argument, value, fit=None, digest=None):
@@ -6992,6 +7047,15 @@ class MingSettingsApp(Adw.Application):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--restore-upgraded-wallpaper"]:
+        if not Path("/etc/ming-update/account-migration.json").is_file():
+            sys.exit(1)
+        try:
+            migrate_previous_wallpaper()
+        except (OSError, ValueError, RuntimeError, MemoryError, RecursionError):
+            # Leave missing media and unreadable settings intact for a later login.
+            sys.exit(1)
+        sys.exit(0)
     Adw.init()
     app = MingSettingsApp()
     app.run(sys.argv)

@@ -280,8 +280,40 @@ class ShellApplication(Gtk.Application):
         # 仅全新安装的拥有者可自动进入尚未完成的引导。
         # 放在最后：OOBE 是独立进程，且它要覆盖屏幕，不该和顶栏抢首帧。
         self._attach_oobe()
+        if os.getuid() and os.path.isfile("/etc/ming-update/account-migration.json"):
+            GLib.idle_add(self._restore_upgraded_wallpaper)
         self.startup_done = True
         self._refresh_ready()
+
+    def _restore_upgraded_wallpaper(self):
+        # Never decode, wait on a detached disk, or import GTK/Pillow workers
+        # on the hot login path. The settings directory monitor repaints.
+        from pathlib import Path
+        import subprocess
+        import threading
+
+        def restore():
+            try:
+                conf = Path(oobe_launch_mod.settings_path())
+                data = oobe_launch_mod.read_settings()
+                appearance = data.get("appearance", {})
+                if not isinstance(appearance, dict):
+                    return
+                selected = data.get("appearance.wallpaper", appearance.get("wallpaper"))
+                if not selected:
+                    if not conf.with_name("appearance.json").is_file():
+                        return
+                elif (not isinstance(selected, str) or Path(selected).parent in (
+                        Path("/usr/share/backgrounds/ming"), Path.home() / ".local/share/ming/wallpapers")):
+                    return
+                subprocess.run(["/usr/bin/python3", "-IB", "/usr/local/bin/ming-settings",
+                                "--restore-upgraded-wallpaper"], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+
+        threading.Thread(target=restore, name="wallpaper-upgrade", daemon=True).start()
+        return False
 
     def _apply_desktop_effects(self, settings):
         update_dock = getattr(getattr(self, "_dock", None), "apply_preferences", None)
