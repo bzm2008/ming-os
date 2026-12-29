@@ -1,6 +1,7 @@
 FROM debian:13
 RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/apt.conf.d/docker-clean \
  && printf '%s\n' 'Types: deb' 'URIs: http://deb.debian.org/debian' 'Suites: trixie' 'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' > /etc/apt/sources.list.d/qa.sources \
+ && printf '%s\n' 'Types: deb' 'URIs: http://deb.debian.org/debian' 'Suites: trixie-updates' 'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' '' 'Types: deb' 'URIs: http://security.debian.org/debian-security' 'Suites: trixie-security' 'Components: main' 'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' > /etc/apt/sources.list.d/qa-update.sources \
  && printf '%s\n' 'Acquire::AllowInsecureRepositories "false";' 'APT::Get::AllowUnauthenticated "false";' 'Acquire::Retries "2";' 'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/99-qa-signature \
  && printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d \
  && apt-get update -q \
@@ -26,6 +27,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/
  && printf 'configured\n' > /home/catalogfixture/.config/ming-os/oobe-account-done \
  && chown catalogfixture:catalogfixture /home/catalogfixture/.config/ming-os/oobe-account-done \
  && touch /etc/ming-catalog-release27-disposable \
+ && sed -i 's@URIs: http://@URIs: https://@' /etc/apt/sources.list.d/qa.sources /etc/apt/sources.list.d/qa-update.sources \
  && apt-get clean && apt-get update -q
 COPY assets/ming-store-core.py assets/ming-store-control.py /opt/catalog/
 COPY assets/ming-store-catalog/ /usr/share/ming-os/store/catalog/

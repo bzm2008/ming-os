@@ -71,8 +71,7 @@ artifacts never pass automatically. To avoid excess runtime, run the pilot
 before dispatching the wider matrix. No download/installation can run from
 this script outside the guarded repository's GitHub-hosted runner.
 
-For each package the backend first installs from the signed trixie main
-archive, verifies the actual retained downloaded package bytes against that
+For each current-lane package the backend first installs using all three signed trixie main, updates and security archives (matching the installed system default), verifies the actual retained downloaded package bytes against that
 signed index, validates the catalog desktop entry is owned by the installed
 package and verifies a wrong version request left the actual dpkg database
 unchanged. The application is launched via its actual desktop entry twice in
@@ -80,9 +79,7 @@ a private X11 session, with a stable attributable primary window observed
 and normal window closure. Each launch records resource samples, first-window
 time and a review screenshot. Window startup is separate from feature coverage.
 
-The signed trixie-updates and trixie-security suites are enabled only in the
-fixture after the initial install. The Store's actual refresh updates the
-candidate. A newer candidate must undergo genuine update/readback and a fresh
+The signed current suites are already enabled for current-lane direct install and remain available for ordinary historical-lane dependencies. Historical targets use the explicitly pinned snapshot below. The Store's actual refresh updates the candidate. A newer candidate must undergo genuine update/readback and a fresh
 second private launch test; equal versions are recorded `no-new-version` and
 no reinstallation is treated as an upgrade. Uninstallation uses the Store's
 real removal path with package/desktop readback and an original synthetic
