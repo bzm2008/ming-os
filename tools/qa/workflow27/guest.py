@@ -96,8 +96,10 @@ def firefox(root):
     phase('system_extension')
     with zipfile.ZipFile(XPI) as archive:
         manifest = json.loads(archive.read('manifest.json'))
-        check(manifest['version'] == '0.7.6' and b'prepare-citation' in archive.read('background.js')
-              and b'citation-workflow' in archive.read('sidebar/index.html'))
+        check(manifest['version'] == '0.7.7' and b'prepare-citation' in archive.read('background.js')
+              and b'citation-workflow' in archive.read('sidebar/index.html')
+              and b'Scallion' in archive.read('sidebar/index.html')
+              and b'SiliconCloud' not in archive.read('sidebar/index.html'))
     config = json.loads(Path('/etc/firefox-esr/policies/policies.json').read_bytes())
     prefs = config['policies']['Preferences']
     check('xpinstall.signatures.required' not in prefs)

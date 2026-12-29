@@ -20,6 +20,7 @@ ERRORS = {"auth": "请先在设置 → Ming 账户登录。",
           "denied": "请求未获准。请检查设置 → Ming 账户 → 应用与云服务。",
           "preferences": "无法读取本机云服务偏好，请打开设置 → Ming 账户检查。",
           "offline": "Scallion 暂不可用，请检查网络。",
+          "billing_blocked": "暂不能仅使用套餐或免费次数，未使用按量余额。",
           "quota": "当前额度或请求频率已达上限。",
           "credit_balance_empty": "Scallion 余额不足。",
           "keyring": "系统密钥环不可用，请解锁桌面会话。"}

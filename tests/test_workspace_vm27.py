@@ -67,7 +67,7 @@ def test_papyrus_readback_rejects_untrusted_fields():
 def test_workflow_readback_requires_both_synthetic_previews_and_no_saved_files():
     data = dict(report_base(), input='synthetic citation envelopes', not_tested=probe.WORKFLOW_LIMITS,
                 ordinary_offline_before=True, ordinary_offline_after=True, firefox_active=True,
-                extension_version='0.7.6', extension_sha256=HASH, first_verified=True,
+                extension_version='0.7.7', extension_sha256=HASH, first_verified=True,
                 second_verified=True, same_window=True, no_automatic_files=True,
                 first_sha256=HASH, second_sha256='c'*64)
     assert probe.validated('workflow', data, SHA, 4096) == data
