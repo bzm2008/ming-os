@@ -55,6 +55,11 @@ def main():
             result = run_case(screen, percent, page, source)
             sizes = [font["px"] for label in result["labels"] for font in label["runs"]]
             row = {"font_px": sizes, "errors": result["errors"], "screenshot": f"{tag}/page.png"}
+            # C04 shipped 13 px launcher names. The release should match
+            # the 15 px Settings labels without double-scaling fractional sizes.
+            wanted = (13 if source == "c04" and page == "start" else 15) * percent / 100
+            if not sizes or any(abs(px - wanted) > .1 for px in sizes):
+                row["errors"].append(f"expected {wanted:g}px, measured {sizes}")
             if percent != 100:
                 initial = notes["cases"][f"{screen}-100-{page}-{source}"]["font_px"]
                 if not initial or not sizes or any(abs(px / initial[0] - percent / 100) > .085 for px in sizes):

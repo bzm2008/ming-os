@@ -1,6 +1,7 @@
 """面板状态回归。无需图形环境、会话服务或真实硬件。"""
 
 import os
+from pathlib import Path
 import sys
 import unittest
 from types import SimpleNamespace
@@ -15,6 +16,15 @@ from ming_shell import status_model, layout27
 
 
 class Menus27Tests(unittest.TestCase):
+    def test_launcher_labels_use_settings_body_size_at_each_text_factor(self):
+        css = (Path(_HERE).parent / "ming_shell/art27/shell.css").read_text()
+        for factor in (1, 1.25, 1.5, 1.75, 2):
+            with self.subTest(factor=factor):
+                rendered = layout27.text_styles(css, factor)
+                caption = rendered.split(".ming27 .app27 {", 1)[1].split("}", 1)[0]
+                self.assertIn('font-family: "Noto Sans CJK SC", sans-serif;', caption)
+                self.assertIn(f"font-size: {15 * factor:g}px;", caption)
+
     def test_status_popovers_clear_the_whole_tray_not_only_the_button(self):
         plan = layout27.layout((0, 0, 1280, 800), 10)
         target = SimpleNamespace(window=Mock(), owner=SimpleNamespace(plan=plan, reduced=True))

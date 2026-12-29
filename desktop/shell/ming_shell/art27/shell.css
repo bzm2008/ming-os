@@ -85,7 +85,11 @@ window.ming27-desktop { background: #173132; }
 .ming27 .app-category row { padding: 6px 12px; border-radius: 8px; color: inherit; }
 .ming27 .app-category row:selected { background: #087358; color: white; }
 .ming27 .start27 flowboxchild { margin: 0; padding: 0; }
-.ming27 .app27 { padding: 4px 1px; font-size: 13px; }
+.ming27 .app27 {
+    padding: 4px 1px;
+    font-family: "Noto Sans CJK SC", sans-serif;
+    font-size: 15px;
+}
 .ming27 .app27 .app-label { margin: 0 2px 2px; }
 .ming27 .app27.ming-launcher-item-selected { background: rgba(0,125,101,.09); }
 .ming27 .recent27 { margin-top: 14px; border-top: 1px solid rgba(23,46,49,.11); }
