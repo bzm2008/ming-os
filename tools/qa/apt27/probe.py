@@ -96,6 +96,23 @@ def main():
         temp.chmod(0o755)
         file = control(temp, "Pre-Depends: " + name)
 
+        file.chmod(0o644)
+
+        def ordinary():
+            # Exercise the same worker without inherited root or supplementary groups.
+            def unprivileged():
+                os.setgroups([])
+                os.setgid(65534)
+                os.setuid(65534)
+
+            proc = subprocess.run(["/usr/bin/python3", "-IB", plan.__file__, "local",
+                                   str(file), "ming-qa-preview", "1.0"],
+                                  preexec_fn=unprivileged, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=55,
+                                  cwd="/", env={"LC_ALL": "C", "PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
+            require(proc.returncode == 0, "ordinary worker failed")
+            return json.loads(proc.stdout)
+
         def local(path=file):
             return plan.preview(path, "ming-qa-preview", "1.0", local=True)
 
@@ -130,24 +147,46 @@ def main():
                 and initial["installed_bytes"] == 4096 + pkg.installed_size, "exact closure")
         copy = temp / "staged.deb"
         shutil.copyfile(str(file), str(copy))
-        require(local(copy)["digest"] == initial["digest"], "staging changed digest")
+        copy.chmod(0o600)
+        staged = local(copy)
+        user = ordinary()
+        success(user, "ordinary pre-depends")
+        require(staged["digest"] == initial["digest"] == user["digest"] and user["needs_network"],
+                "staging changed digest")
         subprocess.run(["apt-get", "-o", "Acquire::Retries=1", "download", target],
                        cwd=str(temp), check=True, timeout=60, stdout=subprocess.DEVNULL)
         src = temp / archive.name
         require(hashlib.sha256(src.read_bytes()).hexdigest() == pkg.record["SHA256"], "archive hash")
         with archive.open("xb") as output:
             try:
-                output.write(src.read_bytes())
+                archive.chmod(0o644)
+                original = src.read_bytes()
+                output.write(original)
                 output.flush()
                 cached = local()
                 success(cached, "checked archive")
                 require(cached["digest"] == initial["digest"] and not cached["needs_network"]
                         and cached["dependencies"][0]["cached"] and cached["download_bytes"] == 0,
                         "offline closure")
-                output.seek(0)
-                output.write(b"!")
+                user_cached = ordinary()
+                success(user_cached, "ordinary checked archive")
+                require(user_cached["digest"] == cached["digest"] and not user_cached["needs_network"],
+                        "ordinary cache differs")
+                archive.chmod(0o600)
+                require(ordinary()["code"] == "cache_invalid" and local()["digest"] == cached["digest"],
+                        "restricted archive must not be trusted without reading")
+                archive.chmod(0o644)
+                # A DEB already starts with '!<arch>'. Flip a payload bit,
+                # leave size and magic intact, and prove the mutation happened.
+                output.seek(-1, os.SEEK_END)
+                output.write(bytes([original[-1] ^ 1]))
                 output.flush()
-                require(local()["code"] == "cache_invalid", "corrupt cache")
+                require(archive.stat().st_size == len(original)
+                        and hashlib.sha256(archive.read_bytes()).hexdigest() != pkg.record["SHA256"],
+                        "cache mutation failed")
+                rejected = local()
+                require(rejected["code"] == "cache_invalid", "corrupt cache " + rejected["code"])
+                require(ordinary()["code"] == "cache_invalid", "ordinary corrupt cache")
             finally:
                 archive.unlink()
         control(temp, "Depends: ming-qa-does-not-exist")
@@ -162,7 +201,8 @@ def main():
         require(before == hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).digest(), "dpkg was modified")
         print(json.dumps(dict(ok=True, package=name, version=pkg.version, download=initial["download_bytes"],
                               digest=initial["digest"], tests=["trusted-repository", "pre-depends", "path-space",
-                              "offline-cache", "corrupt-cache", "missing", "conflict", "wrong-arch", "dpkg-intact"])))
+                              "offline-cache", "corrupt-cache", "missing", "conflict", "wrong-arch", "dpkg-intact",
+                              "ordinary-root-digest", "ordinary-cache", "unreadable-cache", "ordinary-corrupt"])))
     cache.close()
 
 
