@@ -1282,12 +1282,14 @@ class StoreController:
 
     @staticmethod
     def _stream_transaction(command, progress_callback):
-        # The helper accepts two fixed bytes: opt in, then optionally pause a
-        # download. Never apply a UI timeout to a live package installation.
+        # v2 can accept a single digest-bound dependency decision. The only
+        # other input is the v1 pause byte. No command or URL crosses stdin.
+        ask = getattr(progress_callback, "confirm_dependencies", None)
+        reviewed = False
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, shell=False) as process:
             try:
-                process.stdin.write(b"1")
+                process.stdin.write(b"2" if callable(ask) else b"1")
                 process.stdin.flush()
             except BrokenPipeError:
                 pass
@@ -1305,7 +1307,7 @@ class StoreController:
                         pause = None
                     elif not select.select([process.stdout], [], [], .15)[0]:
                         continue
-                line = process.stdout.readline(16384)
+                line = process.stdout.readline(524416)
                 if not line:
                     break
                 try:
@@ -1313,6 +1315,24 @@ class StoreController:
                 except (ValueError, UnicodeError, RecursionError):
                     continue
                 if not isinstance(event, dict):
+                    continue
+                if event.get("event") == "dependency-review":
+                    downloading = False
+                    answer = b"n"
+                    try:
+                        packet = event.get("plan")
+                        if (not reviewed and callable(ask) and type(packet) is dict
+                                and re.fullmatch("[0-9a-f]{64}", packet.get("approval", ""))
+                                and ask(packet) is True):
+                            answer = b"y" + packet["approval"].encode("ascii")
+                    except Exception:
+                        answer = b"n"
+                    reviewed = True
+                    try:
+                        process.stdin.write(answer)
+                        process.stdin.flush()
+                    except BrokenPipeError:
+                        pass
                     continue
                 if event.get("event") == "progress" and event.get("state") in TRANSACTION_PHASE_LABELS:
                     downloading = event["state"] == "downloading"
@@ -1453,6 +1473,16 @@ class StoreController:
         terminal = result.get("state") if result.get("state") in TRANSACTION_PHASE_LABELS else "failed"
         self._report_progress(progress_callback, terminal, result=result)
         return result
+
+    def repository_preview(self, item):
+        policy = self.core.install_review()
+        provider = self.catalog.registry.get("debian-apt")
+        selected = provider.resolve(item["app_id"])
+        target = selected["apt_target"]
+        name, split, version = target.partition("=")
+        if not split or name != item.get("package_name"):
+            raise ValueError("无法确认安装版本，请刷新软件源。")
+        return policy.review(target, name, version, local=False)
 
     def dependency_preview(self, detail):
         policy = self.core.install_review()
@@ -2193,6 +2223,7 @@ class StoreJobs:
         self.jobs = []
         self.active = None
         self.closed = False
+        self.review_handler = None
 
     def pending(self, item):
         key = item.get("package_name") or item["app_id"]
@@ -2319,11 +2350,38 @@ class StoreJobs:
 
         progress.pause_requested = job["pause_requested"]
 
+        def should_confirm(packet):
+            if self.closed or self.active is not job or job.get("result"):
+                return False
+            if packet["primary"]["name"] != item.get("package_name"):
+                return False
+            if "approved" in job:
+                return packet["approval"] == job["approved"]
+            return bool(self.review_handler and self.review_handler(job,packet))
+
+        def transact():
+            if self.review_handler and job["action"] in ("install","update"):
+                progress.confirm_dependencies = should_confirm
+                if item["source_id"] == "debian-apt" and self.controller.command_runner is subprocess.run:
+                    policy = self.controller.core.install_review()
+                    try:
+                        plan = self.controller.repository_preview(item)
+                        packet = policy.confirm_packet(plan)
+                    except (policy.Refused, ValueError, RuntimeError, OSError) as failure:
+                        return {"state":getattr(failure,"code","dependency_failed"),"ok":False,
+                                "message":str(failure)[:260]}
+                    if plan["dependencies"] and not should_confirm(packet):
+                        return {"state":"authorization_cancelled","ok":False,
+                                "message":"已取消安装，没有更改系统。"}
+                    job["approved"] = packet["approval"]
+            if self.closed:
+                return {"state":"cancelled","ok":False,"message":"商店已关闭，尚未开始安装。"}
+            return self.controller.run_transaction(job["action"], item["source_id"], item["app_id"],
+                                                   progress_callback=progress)
+
         def worker():
             try:
-                result = self.controller.run_transaction(
-                    job["action"], item["source_id"], item["app_id"],
-                    progress_callback=progress)
+                result = transact()
             except Exception as exc:
                 result = {"state": "failed", "message": "操作未完成：%s" % exc}
             if not isinstance(result, dict):
@@ -2631,6 +2689,62 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             download_refresh["source"] = GLib.idle_add(render_download_changes)
 
     jobs = StoreJobs(controller, GLib.idle_add, job_changed, GLib.timeout_add_seconds)
+
+    def dependency_dialog(packet, answer=None):
+        policy = controller.core.install_review()
+        report = Adw.MessageDialog.new(window,
+            "补齐依赖并继续安装？" if answer else "依赖检查", policy.summary(packet))
+        region = Gtk.ScrolledWindow(vexpand=False, min_content_height=80, max_content_height=210,
+                                    propagate_natural_height=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        details = Gtk.Label(label=policy.detail_lines(packet), xalign=0, wrap=True, selectable=True)
+        details.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        details.set_max_width_chars(42)
+        region.set_child(details)
+        report.set_extra_child(region)
+        report.add_response("cancel", "取消" if answer else "关闭")
+        report.set_close_response("cancel")
+        report.set_default_response("cancel")
+        if answer:
+            report.add_response("install", "补齐依赖并安装")
+            report.connect("response", lambda _dialog, key: answer(key == "install"))
+        report.present()
+        return report
+
+    def approve_dependencies(job, packet):
+        # The waiting thread owns no GTK widgets and cannot acknowledge the
+        # plan itself. Timeout, loss of the originating job and close all deny.
+        done = threading.Event()
+        result = []
+        def decide(accepted):
+            if not done.is_set():
+                result.append(bool(accepted) and not jobs.closed and jobs.active is job)
+                done.set()
+        def present():
+            if jobs.closed or jobs.active is not job or done.is_set():
+                decide(False)
+                return False
+            try:
+                jobs._progress(job, {"state":"dependencies","label":"等待确认安装依赖"})
+                dialog = dependency_dialog(packet, decide)
+                def expire():
+                    if not done.is_set() or jobs.closed:
+                        decide(False)
+                        dialog.close()
+                    return False
+                GLib.timeout_add_seconds(150, expire)
+            except Exception:
+                decide(False)
+            return False
+        GLib.idle_add(present)
+        for _ in range(320):
+            if done.wait(.5):
+                return bool(result and result[0] and not jobs.closed)
+            if jobs.closed:
+                break
+        decide(False)
+        return False
+
+    jobs.review_handler = approve_dependencies
 
     def confirm_or_enqueue(item, action, notify=None):
         if (item.get("source_id") != "vendor-official" or action not in ("install", "update")
@@ -2972,23 +3086,30 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 primary_action.set_sensitive(False)
                 primary_action.set_label("检查中")
 
-            def apply_plan(available, message):
+            def apply_plan(available, message, packet=None):
                 if page_generation["value"] == generation:
                     preview.set_subtitle(message)
+                    if available and packet and packet["dependencies"]:
+                        row_button(preview, "查看依赖明细", lambda: dependency_dialog(packet))
                     if checking and not jobs.pending(item):
                         primary_action.set_label("安装" if available else "暂不可安装")
                         primary_action.set_sensitive(available)
                         if not available:
+                            row_button(preview, "重新检查", lambda: build_detail(item))
                             row_button(preview, "检查软件源", lambda: navigate("sources"))
                 return False
 
             def plan():
+                packet = None
                 try:
-                    provider = controller.catalog.registry.get("debian-apt")
-                    available, message = provider.install_plan(item["app_id"])
-                except (KeyError, RuntimeError, OSError, ValueError, subprocess.SubprocessError):
-                    available, message = False, "暂时无法预估。请检查软件源后重试。"
-                GLib.idle_add(apply_plan, available, message)
+                    policy = controller.core.install_review()
+                    receipt = controller.repository_preview(item)
+                    packet = policy.confirm_packet(receipt)
+                    available, message = True, policy.summary(packet)
+                except (KeyError, RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+                    available = False
+                    message = str(error)[:260] if isinstance(error, ValueError) else "暂时无法预估。请检查软件源后重试。"
+                GLib.idle_add(apply_plan, available, message, packet)
 
             threading.Thread(target=plan, name="ming-store-apt-plan", daemon=True).start()
         for variant in [item] + item.get("_alternatives", []):

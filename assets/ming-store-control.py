@@ -119,6 +119,7 @@ class StoreControl:
             redirect_hosts={"release-assets.githubusercontent.com"})
         self.artifact_root = pathlib.Path(artifact_root)
         self.streaming = False
+        self.supports_review = False
         self.last_report = 0.0
 
     def _emit(self, phase, **values):
@@ -219,7 +220,28 @@ class StoreControl:
                     except subprocess.TimeoutExpired:
                         os.killpg(proc.pid, signal.SIGKILL)
 
-    def _apt_install(self, request, target):
+    def _confirm_dependencies(self, policy, plan):
+        if not plan["dependencies"] and not (self.supports_review and
+                                               plan["primary"]["source"].startswith("Debian")):
+            return
+        if not self.supports_review:
+            if self.environ.get("PKEXEC_UID"):
+                raise StoreControlError("dependency_failed", "本次安装需要检查额外依赖。请在新版商店中重新确认。")
+            return
+        # A signed repository or approved vendor authorizes the artifact
+        # identity. Only the desktop user can accept the resulting cost.
+        if not self.streaming:
+            raise StoreControlError("authorization_cancelled", "商店连接已结束，尚未安装。")
+        packet = policy.confirm_packet(plan)
+        try:
+            print(json.dumps(dict(event="dependency-review", plan=packet), ensure_ascii=True), flush=True)
+            approved = policy.confirmed(0, packet["approval"])
+        except (OSError, ValueError):
+            approved = False
+        if not approved:
+            raise StoreControlError("authorization_cancelled", "已取消依赖安装或确认已超时。未更改已安装软件。")
+
+    def _apt_install(self, request, target, *, package=None, version=None):
         command = ("apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3",
                    "-o", "Acquire::AllowInsecureRepositories=false",
                    "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
@@ -227,7 +249,30 @@ class StoreControl:
                    "-o", "APT::Get::AllowDowngrades=false",
                    "-o", "APT::Get::AllowChangeHeldPackages=false",
                    "--no-remove", "--no-install-recommends", "install", target)
-        if self.streaming:
+        if self.runner is default_runner:
+            policy = self.core.install_review()
+            local = target.startswith("/")
+            if not local:
+                package, separator, version = target.partition("=")
+                if not separator:
+                    raise StoreControlError("candidate_changed", "软件包版本尚未确定，请刷新软件源。")
+            def resolve():
+                return policy.review(target, package, version, local=local)
+            try:
+                plan = resolve()
+                self._confirm_dependencies(policy, plan)
+                # A user can leave the dialog open while APT metadata or
+                # package state changes. Never download or apply a new plan.
+                if plan["dependencies"] and self.supports_review:
+                    if policy.approval(plan) != policy.approval(resolve()):
+                        raise policy.Refused(policy.CHANGED, "candidate_changed")
+                if plan["needs_network"]:
+                    self._apt_download(command)
+                policy.checked_after_download(plan, resolve())
+                command = policy.secure_target(command, cached=True)
+            except policy.Refused as error:
+                raise StoreControlError(error.code, str(error)) from error
+        elif self.streaming:
             self._apt_download(command)
         self._journal(request, "installing")
         rc, _output, error = self._call(command, timeout=None)
@@ -607,7 +652,7 @@ class StoreControl:
             raise StoreControlError(
                 "legacy_dependency", "该星火软件包依赖已退役的 Spark/APM/ACE 运行时，已拒绝安装。", 9)
         self._journal(request, "awaiting_authorization")
-        self._apt_install(request, str(destination))
+        self._apt_install(request, str(destination), package=package_name, version=expected_version)
         self._journal(request, "readback")
         state = self._installed(package_name)
         if (not state["installed"] or state["version"] != expected_version
@@ -696,7 +741,7 @@ class StoreControl:
         if self._has_legacy_spark_dependency("\n".join(metadata.get("dependencies") or [])):
             raise StoreControlError("legacy_dependency", "软件包依赖已退役运行时，已拒绝安装。", 9)
         self._journal(request, "awaiting_authorization")
-        self._apt_install(request, str(destination))
+        self._apt_install(request, str(destination), package=package_name, version=version)
         self._journal(request, "readback")
         state = self._installed(package_name)
         if (not state["installed"] or state["version"] != version
@@ -984,7 +1029,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     control = StoreControl()
     if stat.S_ISFIFO(os.fstat(0).st_mode) and select.select([0], [], [], 0)[0]:
-        control.streaming = os.read(0, 1) == b"1"
+        mode = os.read(0, 1)
+        control.supports_review = mode == b"2"
+        control.streaming = mode in (b"1", b"2")
     try:
         result = control.execute(args.action, args.request_id)
     except StoreControlError as exc:

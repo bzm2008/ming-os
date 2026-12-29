@@ -1,0 +1,71 @@
+"""Run a real post-authorization transaction in a disposable, root-owned, offline container."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+
+
+def check(cond, where):
+    if not cond:
+        raise RuntimeError(where)
+
+
+def output(*args):
+    return subprocess.check_output(args, timeout=30, universal_newlines=True).strip()
+
+
+def main():
+    check(Path("/.dockerenv").is_file() and Path.cwd() == Path("/code")
+          and os.environ.get("MING_APT27_DISPOSABLE") == "1" and os.geteuid() == 0
+          and not os.environ.get("PKEXEC_UID") and set(os.listdir("/sys/class/net"))=={"lo"}
+          and Path("/.ming-apt27-throwaway").read_bytes()==b"empty-container\n", "requires disposable container")
+    sys.path.insert(0,"/code/assets")
+    import ming_install_review as policy
+    import ming_apt_plan as apt
+    installer = runpy.run_path("/code/assets/ming-package-installer.py",run_name="package_qa")["PackageInstaller"]()
+    name="ming-demo-graphical27"
+    check(not output("dpkg","--audit") and not Path("/usr/bin/hello").exists(),"not a clean fixture")
+    with tempfile.TemporaryDirectory(prefix="local apt ") as tmp:
+        root = Path(tmp)
+        tree=root/"pkg"
+        control=tree/"DEBIAN/control"
+        control.parent.mkdir(parents=True)
+        control.write_text("Package: "+name+"\nVersion: 2.1\nArchitecture: all\n"
+                           "Maintainer: QA <test@example.invalid>\nInstalled-Size: 8\n"
+                           "Depends: hello\nDescription: Synthetic application\n")
+        desktop=tree/"usr/share/applications/ming-demo-graphical27.desktop"
+        desktop.parent.mkdir(parents=True)
+        desktop.write_text("[Desktop Entry]\nType=Application\nName=Fixture\nExec=/usr/bin/hello\n")
+        archive=root/"依赖测试 文件.deb"
+        output("dpkg-deb","--build",str(tree),str(archive))
+        first=apt.preview(archive,name,"2.1",local=True)
+        check(first.get("ok") and not first["needs_network"] and len(first["dependencies"])==1 and
+              first["dependencies"][0]["name"]=="hello" and first["dependencies"][0]["cached"],"offline closure")
+        before=hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).digest()
+        try:
+            policy.review(str(archive),name,"2.1",local=True,expected="0"*64)
+            raise RuntimeError("stale approval accepted")
+        except policy.Refused as error:
+            check(error.code=="candidate_changed","wrong rejection")
+        check(hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).digest()==before,"dpkg changed on rejection")
+        check(policy.review(str(archive),name,"2.1",local=True,expected=policy.approval(first))==first,"review")
+        reply=installer.install(str(archive))
+        print("Local transaction",reply["state"],reply["error_code"],flush=True,file=sys.stderr)
+        check(reply["installed"] and reply["package"]==name and reply["version"]=="2.1","not installed")
+        for pkg in (name,"hello"):
+            check(output("dpkg-query","-W","-f=${db:Status-Status}",pkg)=="installed","package readback")
+        check(output("/usr/bin/hello","--version").startswith("hello (GNU Hello)") and
+              "hello" in output("apt-mark","showauto").splitlines() and
+              not output("dpkg","--audit"),"runtime")
+        print(json.dumps(dict(passed=True,dependency="hello",version=first["dependencies"][0]["version"],
+                              cold_cache=False,stale_refused=True,apt_mark_auto=True,network="none",
+                              release_target=False,gui_tested=False,pkexec_tested=False,
+                              dpkg_audit_clean=True,install_result=reply["state"])))
+
+
+if __name__=="__main__":
+    main()

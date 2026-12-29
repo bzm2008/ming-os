@@ -29,7 +29,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/
  && touch /etc/ming-catalog-release27-disposable \
  && sed -i 's@URIs: http://@URIs: https://@' /etc/apt/sources.list.d/qa.sources /etc/apt/sources.list.d/qa-update.sources \
  && apt-get clean && apt-get update -q
-COPY assets/ming-store-core.py assets/ming-store-control.py /opt/catalog/
+COPY assets/ming-store-core.py assets/ming-store-control.py assets/ming_install_review.py assets/ming_apt_plan.py /opt/catalog/
 COPY assets/ming-store-catalog/ /usr/share/ming-os/store/catalog/
 COPY tools/qa/catalog-release27/backend.py tools/qa/catalog-release27/dynamic.py tools/qa/catalog-release27/session.py tools/qa/catalog-release27/process_identity.py tools/qa/catalog-release27/dialog_actions.py tools/qa/catalog-release27/dialog_rules.py tools/qa/catalog-release27/snapshot-versions.json tools/qa/catalog-release27/native-history-targets.json /opt/catalog/
 # The runner stages the Docker context with umask 077. Allow only reading the

@@ -47,7 +47,7 @@ cleanup() {
 }
 trap cleanup EXIT
 install -d "$context/assets" "$context/tools/qa/catalog-release27"
-cp -- "$root/assets/ming-store-core.py" "$root/assets/ming-store-control.py" "$context/assets/"
+cp -- "$root/assets/ming-store-core.py" "$root/assets/ming-store-control.py" "$root/assets/ming_install_review.py" "$root/assets/ming_apt_plan.py" "$context/assets/"
 cp -R -- "$root/assets/ming-store-catalog" "$context/assets/"
 cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$script/process_identity.py" "$script/dialog_actions.py" "$script/dialog_rules.py" "$script/snapshot-versions.json" "$script/native-history-targets.json" "$context/tools/qa/catalog-release27/"
 if [[ $mode == native-history ]]; then
