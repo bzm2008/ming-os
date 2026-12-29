@@ -23,6 +23,14 @@ WEB = "https://linux.wps.cn/"
 # Each tuple binds the page/selector, final public path, expected length,
 # and when available the SHA-256 returned directly by the publisher.
 STATIC = {
+    # Static discovery only. No redistribution or publisher signature claim.
+    "115life": ("", "https://down.115.com/client/115pc/lin/115Life_37.3.3.deb",83554944,None),
+    "115life-previous": ("", "https://down.115.com/client/115pc/lin/115Life_37.3.2.deb",80812232,None),
+    "dida": ("https://dida365.com/static/getApp/download?type=linux_deb_x64",
+             "https://cdn.dida365.cn/download/linux/linux_deb_x64/dida-8.0.30-amd64.deb",99743774,None),
+    "dida-previous": ("", "https://cdn.dida365.cn/download/linux/linux_deb_x64/dida-8.0.20-amd64.deb",99332550,None),
+    "eudic": ("https://www.eudic.net/download/eudic.deb?v=26.11.4",
+              "https://static.frdic.com/pkg/eudic.deb",264276708,None),
     "classin": ("https://www.classin.com/sysshare/custom/download_conf.json",
                 "https://www.eeo.cn/download/client/classin_6.0.11.2387_amd64.deb",490006784,None),
     "workbuddy": (WORKBUDDY, WB_ROOT+"workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",

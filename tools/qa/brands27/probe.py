@@ -72,6 +72,8 @@ def check_tree(path, kind, result):
                     if p.suffix in (".service",".socket") and "systemd" in p.parts:
                         if len(result["units"])<20 and re.fullmatch("[a-zA-Z0-9_+@.-]{1,128}",p.name):
                             result["units"].append(p.name)
+                    if member.isfile() and member.mode & 0o111 and member.mode & 0o022:
+                        result["writable_executables"]=result.get("writable_executables",0)+1
                     if result.get("app")=="dingtalk" and p.suffix==".desktop":
                         # Classify resource copies separately from XDG launchers.
                         paths=result.setdefault("desktop_layout", [])
