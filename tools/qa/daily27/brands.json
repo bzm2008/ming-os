@@ -1,0 +1,425 @@
+{
+  "schema": "ming.catalog.daily-brand-review.v1",
+  "review_date": "2026-12-29",
+  "c04_source_commit": "840c035ac465630abb3e45ed395cd2292239c8bb",
+  "scope": "国产高频品牌发行渠道核验，不是安装合格列表；网页、第三方或历史包不计新增。本记录没有完整下载包、运行任何程序、安装、账号登录或音乐获取。",
+  "source_integrity": "发行资料来源为厂商公开页面、静态下载配置、公开下载选取入口和有界HTTP HEAD/Range。ETag或CRC64不充当SHA256；未找到厂商独立摘要的对象禁止直接标成可信可安装。",
+  "deduplication_scope": "C04厂商/DEB/Wine目录按名称和包名；星火当前12类公开列表共999条，人工按品牌排重。DEP-11实际包名/安装去重尚待统一CI。",
+  "applications": [
+    {
+      "app_id": "uuyc",
+      "name": "网易UU远程",
+      "publisher_page": "https://uuyc.163.com/",
+      "additional_evidence_urls": [
+        "https://uuyc.163.com/install.sh"
+      ],
+      "status": "official-deb-metadata",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": "4.53.0.8311-1",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://api.nrd.nie.163.com/api/v1/release/dl/8?channel=gwqd",
+          "observed_final_url_without_query": "https://a56.gdl.netease.com/nrd-uuyc_4.53.0.8311-1_amd64.deb",
+          "size_bytes": 54139980,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "HEAD 200; application/x-debian-package; Last-Modified 2026-12-24",
+          "allowed_hosts": [
+            "api.nrd.nie.163.com",
+            "a56.gdl.netease.com"
+          ],
+          "mode": "direct"
+        }
+      ],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "当前官网描述已包含Linux。仅静态读取厂商脚本（12519字节、SHA256 fc832adebee87a95f9da336d1d08fbe315894d7c75c7e617bfb24e5f62cc2d57）：脚本声明 Ubuntu≥18.04、检查ID=ubuntu、包名uuyc、自带socket/service启用，并明确没有SHA/厂商签名验证。禁止执行脚本、禁止启用锁屏远控GNOME扩展。直接包仅在隔离VM静态审计，Debian安装与远程业务均未验。"
+    },
+    {
+      "app_id": "todesk",
+      "name": "ToDesk",
+      "publisher_page": "https://www.todesk.com/linux.html?v=5",
+      "additional_evidence_urls": [],
+      "status": "official-deb-metadata",
+      "native_formats_advertised": [
+        "deb",
+        "rpm"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "todesk",
+        "todeskhost"
+      ],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": "5.2.5.0",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://dl.todesk.com/linux/todesk-v5.2.5.0-amd64.deb",
+          "observed_final_url_without_query": "https://dl.todesk.com/linux/todesk-v5.2.5.0-amd64.deb",
+          "size_bytes": 120383888,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "HEAD 200 text/plain; Range 0-15 206 ar magic; Last-Modified 2026-12-11",
+          "allowed_hosts": [
+            "dl.todesk.com"
+          ],
+          "mode": "direct"
+        },
+        {
+          "version_from_filename_or_page": "5.2.4.0",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://dl.todesk.com/linux/todesk-v5.2.4.0-amd64.deb",
+          "observed_final_url_without_query": "https://dl.todesk.com/linux/todesk-v5.2.4.0-amd64.deb",
+          "size_bytes": 119875128,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "HEAD 200 text/plain; Range 0-15 206 ar magic; Last-Modified 2026-11-19",
+          "allowed_hosts": [
+            "dl.todesk.com"
+          ],
+          "mode": "direct"
+        }
+      ],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "公开官网内有两固定版本原生DEB。使用普通Linux浏览器UA，HEAD长度及Range 0–15的206 Debian ar魔数均已读回。无UA的单次HEAD曾返回HTML/小长度，不把200视为正确对象。远控服务、托管更新、许可证和依赖均待隔离审计。已有星火品牌。"
+    },
+    {
+      "app_id": "sunlogin",
+      "name": "贝锐向日葵",
+      "publisher_page": "https://sunlogin.oray.com/download/",
+      "additional_evidence_urls": [
+        "https://service.oray.com/question/8364.html"
+      ],
+      "status": "official-deb-advertised",
+      "native_formats_advertised": [
+        "deb",
+        "rpm"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "awesun",
+        "sunloginenterprise",
+        "sunloginremote"
+      ],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官方个人图形版帮助确认 Debian/Ubuntu DEB、包名 awesun。官方企业版和CLI也有Linux，但不是个人桌面版。当前本机直接访问下载页TLS失败；公开浏览结果确认选择器，无确定版本对象或摘要。保持官网手动获取候选，不能从星火或未授权镜像冒充官方。"
+    },
+    {
+      "app_id": "wecom",
+      "name": "企业微信",
+      "publisher_page": "https://work.weixin.qq.com/",
+      "additional_evidence_urls": [
+        "https://work.weixin.qq.com/server"
+      ],
+      "status": "official-private-linux-only-compatibility-pending",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "com.qq.wecom.spark"
+      ],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "公共主页普通客户端只有Windows/macOS/Android/iOS；官方server页Linux DEB/RPM/AppImage明确给企业微信私有版及政务微信，提供x86/ARM/LoongArch选择，不能与普通公共企微混用。普通版仅允许从官方Windows入口取得后独立Wine隔离测试；未获取普通Linux原生包，未做登录。星火已有非官方封装。"
+    },
+    {
+      "app_id": "feishu",
+      "name": "飞书",
+      "publisher_page": "https://www.feishu.cn/download",
+      "additional_evidence_urls": [
+        "https://www.feishu.cn/hc/en-US/articles/360025035993-download-and-install-the-feishu-app",
+        "https://www.feishu.cn/hc/zh-CN/articles/360043828013-查看或升级飞书版本"
+      ],
+      "status": "official-deb-advertised",
+      "native_formats_advertised": [
+        "deb",
+        "rpm"
+      ],
+      "c04_catalog_entries": [
+        "vendor-official/feishu"
+      ],
+      "spark_listed_packages": [
+        "bytedance-feishu-stable"
+      ],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官方选择器有DEB/RPM、X64/ARM64/龙芯，安装帮助列出Ubuntu18.04+、UOS、麒麟、Deepin、CentOS；当前公开HTML与可读脚本未得到版本化DEB及厂商摘要。部分Linux应用内更新只下载包人工安装。已有C04和星火入口。"
+    },
+    {
+      "app_id": "dingtalk",
+      "name": "钉钉",
+      "publisher_page": "https://www.dingtalk.com/download",
+      "additional_evidence_urls": [
+        "https://g.alicdn.com/dingding/h5-home-download/2.1.25/js/index.js"
+      ],
+      "status": "official-deb-metadata",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [
+        "vendor-official/dingtalk",
+        "wine-official/dingtalk-wine"
+      ],
+      "spark_listed_packages": [
+        "com.alibabainc.dingtalk"
+      ],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": "9.0.0.261201001",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://www.dingtalk.com/win/d/qd=linux_amd64",
+          "observed_final_url_without_query": "https://dtapp-pub.dingtalk.com/dingtalk-desktop/xc_dingtalk_update/linux_deb/Release/com.alibabainc.dingtalk_9.0.0.261201001_amd64.deb",
+          "size_bytes": 395944872,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "GET selector 302; DEB HEAD 200 application/vnd.debian.binary-package; Last-Modified 2026-12-07",
+          "allowed_hosts": [
+            "www.dingtalk.com",
+            "dtapp-pub.dingtalk.com"
+          ],
+          "mode": "direct"
+        }
+      ],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官网页面公开静态 JS 2.1.25 明文给出 x86_64 Linux 选择入口，GET 302 指向固定DEB，选择器HEAD 405。DEB HEAD 200；仅amd64文件名，未读回包内控制字段或测试运行。已有C04及星火品牌。"
+    },
+    {
+      "app_id": "baidunetdisk",
+      "name": "百度网盘",
+      "publisher_page": "https://pan.baidu.com/download",
+      "additional_evidence_urls": [],
+      "status": "official-download-entry-artifact-unverified",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [
+        "vendor-official/baidunetdisk"
+      ],
+      "spark_listed_packages": [],
+      "candidate_assets": [],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "公开官方网页版下载入口200，初始HTML/下载静态脚本未取得固定、可校验当前 Linux 包；既有C04厂商入口保留。等待厂商公开选择器实际取得响应，未获取文件或账号。"
+    },
+    {
+      "app_id": "tencent-docs",
+      "name": "腾讯文档",
+      "publisher_page": "https://docs.qq.com/home/download",
+      "additional_evidence_urls": [
+        "https://security.tencent.com/index.php/blog/msg/296",
+        "https://www.ubuntukylin.com/news/1737-cn.html"
+      ],
+      "status": "official-linux-history-current-artifact-unverified",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "tdappdesktop"
+      ],
+      "candidate_assets": [],
+      "web_entry": "https://docs.qq.com/",
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "腾讯官方2022年公告确认桌面Linux版；优麒麟官方2022年有适配认证。当前公开下载页仅前端壳，未核实本轮版本化DEB；星火已列tdappdesktop 3.13.4，但不算厂商发行。Web另记，未试账号或编辑。"
+    },
+    {
+      "app_id": "quark",
+      "name": "夸克",
+      "publisher_page": "https://www.quark.cn/",
+      "additional_evidence_urls": [
+        "https://www.quark.cn/documents/help/get-started",
+        "https://www.quark.cn/documents/help/quark-drive"
+      ],
+      "status": "official-web-or-compatible-pending",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "cn.quarkclouddrive.spark",
+        "cn.quark.quark-cloud-drive",
+        "quark-cloud-drive",
+        "quark-drive-lite"
+      ],
+      "candidate_assets": [],
+      "web_entry": "https://pan.quark.cn/",
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官方新手文档列出Windows、macOS、iOS/iPadOS、Android、HarmonyOS；未列Linux。官方网盘文档指引可访问网页版及登录。无合规原生DEB发行证据，星火兼容/精简包不计官方。"
+    },
+    {
+      "app_id": "aliyundrive",
+      "name": "阿里云盘",
+      "publisher_page": "https://www.aliyundrive.com/download",
+      "additional_evidence_urls": [
+        "https://www.aliyundrive.com/protocol/service"
+      ],
+      "status": "official-web-or-compatible-pending",
+      "native_formats_advertised": [],
+      "c04_catalog_entries": [
+        "vendor-official/alipan"
+      ],
+      "spark_listed_packages": [
+        "com.aliyundrive.spark",
+        "xbyyunpan"
+      ],
+      "candidate_assets": [],
+      "web_entry": "https://www.aliyundrive.com/",
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "官方桌面下载页仅列Windows、Mac Apple芯片、Mac Intel芯片，同时列官方网页版；无Linux官方DEB公开证据。星火兼容包或第三方小白羊不是原版。既有C04厂商入口。"
+    },
+    {
+      "app_id": "netease-cloud-music",
+      "name": "网易云音乐",
+      "publisher_page": "https://music.163.com/download",
+      "additional_evidence_urls": [],
+      "status": "historical-official-deb-currently-unavailable",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "netease-cloud-music",
+        "netease.cloud.music.otohime",
+        "netease-cloud-music-gtk",
+        "netease-music-qt"
+      ],
+      "candidate_assets": [],
+      "web_entry": "https://music.163.com/",
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "公开官方HTML包含历史Deepin 15 1.2.0、Ubuntu18.04 1.2.1 HTTP DEB，均是2019年版。仅核查相同公开对象的HTTPS头，两包均返回403。禁止降级为HTTP、禁止猜测或第三方封装冒充原版。无用户授权音乐、账号或在线功能测试。"
+    },
+    {
+      "app_id": "qqmusic",
+      "name": "QQ音乐",
+      "publisher_page": "https://y.qq.com/download/index.html",
+      "additional_evidence_urls": [
+        "https://y.qq.com/download/download.js"
+      ],
+      "status": "official-deb-metadata",
+      "native_formats_advertised": [
+        "deb",
+        "appimage"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "qqmusic",
+        "com.qq.y.spark",
+        "com.qqmusic.deepin"
+      ],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": "1.1.8",
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://y.qq.com/download/download.js",
+          "observed_final_url_without_query": "https://dldir.y.qq.com/ecosfile_plink/music_clntupate/linux/other/qqmusic_1.1.8_amd64.deb",
+          "size_bytes": 75662164,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "Official public JSONP record Flink1; HEAD 302 then 200 application/x-debian-package; Last-Modified 2025-09-18",
+          "allowed_hosts": [
+            "y.qq.com",
+            "c.y.qq.com",
+            "dldir.y.qq.com"
+          ],
+          "mode": "qqmusic-public-json",
+          "record_id": 18,
+          "link_field": "Flink1"
+        },
+        {
+          "version_from_filename_or_page": "1.1.8",
+          "architecture_from_filename_or_page": null,
+          "format_from_filename_or_page": "appimage",
+          "discovery_url": "https://y.qq.com/download/download.js",
+          "observed_final_url_without_query": "https://dldir.y.qq.com/ecosfile_plink/music_clntupate/linux/other/qqmusic-1.1.8.AppImage",
+          "size_bytes": 83092500,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "Official public JSONP record Flink2; HEAD 302 then 200 application/octet-stream; Last-Modified 2025-09-18; actual arch unverified",
+          "allowed_hosts": [
+            "y.qq.com",
+            "c.y.qq.com",
+            "dldir.y.qq.com"
+          ],
+          "mode": "qqmusic-public-json",
+          "record_id": 18,
+          "link_field": "Flink2"
+        }
+      ],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "厂商公开静态发布数据 Linux 1.1.8，2025-09-18。只解析记录的Flink1/Flink2并取得当次签发的公开二进制下载跳转；不留签名参数，不记为安装通过。星火已列含nosandbox变体，不使用；原版须验证渲染隔离，不访问受保护音乐。"
+    },
+    {
+      "app_id": "qwenwork",
+      "name": "千问办公",
+      "publisher_page": "https://www.dingtalk.com/download",
+      "additional_evidence_urls": [
+        "https://g.alicdn.com/dingding/h5-home-download/2.1.25/js/index.js",
+        "https://qwenwork.cn/"
+      ],
+      "status": "official-deb-metadata-unversioned",
+      "native_formats_advertised": [
+        "deb"
+      ],
+      "c04_catalog_entries": [],
+      "spark_listed_packages": [
+        "qwen-work-cn"
+      ],
+      "candidate_assets": [
+        {
+          "version_from_filename_or_page": null,
+          "architecture_from_filename_or_page": "amd64",
+          "format_from_filename_or_page": "deb",
+          "discovery_url": "https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",
+          "observed_final_url_without_query": "https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",
+          "size_bytes": 373091976,
+          "publisher_sha256": null,
+          "publisher_signature": null,
+          "observation": "HEAD 200 application/vnd.debian.binary-package; Last-Modified 2026-12-28; mutable latest",
+          "allowed_hosts": [
+            "assets.qwenwork.cn"
+          ],
+          "mode": "direct"
+        }
+      ],
+      "web_entry": null,
+      "publisher_license_status": "专有软件，用户需按厂商协议使用；本次未取得重分发、联合推广或商标许可",
+      "install_test": "not-run",
+      "new_application_count": 0,
+      "notes": "同一公开钉钉/千问办公页面静态资产给出独立公开千问办公包。latest地址可变，无固定版或独立SHA；星火已有同品牌；不进行登录、模型调用或收费。"
+    }
+  ]
+}
