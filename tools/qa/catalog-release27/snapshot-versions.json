@@ -113,22 +113,62 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "11.1+repack-2",
-          "sha256": "ce2d419470e2fd164ad2a35229b2d5eff41179e5cb3e646cd474a6ba010cc6fa"
+          "sha256": "ce2d419470e2fd164ad2a35229b2d5eff41179e5cb3e646cd474a6ba010cc6fa",
+          "same_source_exact_companions": [
+            {
+              "package": "apitrace",
+              "version": "11.1+repack-2",
+              "sha256": "928aa933b4f771e487164c07c0b98a68870e49414b1d368009d12bfc295f939c",
+              "architecture": "amd64",
+              "source_package": "apitrace",
+              "download_bytes": 1397080
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "11.1+repack-1.2+b3",
-          "sha256": "70dd998539f2e2f97c7c197ba379c030f7cfd58ed5e9cfdb3e5779ddc79326b4"
+          "sha256": "70dd998539f2e2f97c7c197ba379c030f7cfd58ed5e9cfdb3e5779ddc79326b4",
+          "same_source_exact_companions": [
+            {
+              "package": "apitrace",
+              "version": "11.1+repack-1.2+b3",
+              "sha256": "5d4fe5e051c4e2f09a80fefb2b8cfa0c1216512c9cfdcc158bacecabe580dff5",
+              "architecture": "amd64",
+              "source_package": "apitrace",
+              "download_bytes": 1398868
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "11.1+repack-1.2+b1",
-          "sha256": "94b02d1312c1627af88e048bf7bc679b786745305aad4bc7b38d455b9c3904d0"
+          "sha256": "94b02d1312c1627af88e048bf7bc679b786745305aad4bc7b38d455b9c3904d0",
+          "same_source_exact_companions": [
+            {
+              "package": "apitrace",
+              "version": "11.1+repack-1.2+b1",
+              "sha256": "7ba25cdc6bf276e36fdf648c117423f206593e04f7bd80271565f79ae128988a",
+              "architecture": "amd64",
+              "source_package": "apitrace",
+              "download_bytes": 1386384
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "11.1+repack-1.1+b2",
-          "sha256": "48ae32997b1c20bac310abae9cc7e4a88fa7026766802d12952a8b92d4270cac"
+          "sha256": "48ae32997b1c20bac310abae9cc7e4a88fa7026766802d12952a8b92d4270cac",
+          "same_source_exact_companions": [
+            {
+              "package": "apitrace",
+              "version": "11.1+repack-1.1+b2",
+              "sha256": "b2b940b24b8fe8378d93899df28486ce27ea1d981ae3e8698bdd2253eb494872",
+              "architecture": "amd64",
+              "source_package": "apitrace",
+              "download_bytes": 1409660
+            }
+          ]
         }
       ]
     },
@@ -166,7 +206,17 @@
         {
           "snapshot": "20240301T000000Z",
           "version": "0.11.9-7.1",
-          "sha256": "298b76d2e84f06b7871d9ff58fbdc9adf4693fac2583cb33cecd107ec3bb73c4"
+          "sha256": "298b76d2e84f06b7871d9ff58fbdc9adf4693fac2583cb33cecd107ec3bb73c4",
+          "same_source_exact_companions": [
+            {
+              "package": "bomberclone-data",
+              "version": "0.11.9-7.1",
+              "sha256": "c97919932d4799234e4735f60b3eb00bcae26a1f8412ea268f115d44d4206cc1",
+              "architecture": "all",
+              "source_package": "bomberclone",
+              "download_bytes": 7425916
+            }
+          ]
         }
       ]
     },
@@ -236,22 +286,94 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "1.26.3-1+b2",
-          "sha256": "2bf830ca50508d9ac3e231ffe138818829cf2f2cf6bd5776f392635f32113d03"
+          "sha256": "2bf830ca50508d9ac3e231ffe138818829cf2f2cf6bd5776f392635f32113d03",
+          "same_source_exact_companions": [
+            {
+              "package": "caja-common",
+              "version": "1.26.3-1",
+              "sha256": "89bd4bad7eeaa5e357b76b00971c195b7403dbdbbdf0bb9851cd79749c93a4c4",
+              "architecture": "all",
+              "source_package": "caja",
+              "download_bytes": 2344644
+            },
+            {
+              "package": "libcaja-extension1",
+              "version": "1.26.3-1+b2",
+              "sha256": "348ae436c04141769b184af25c27aa3491effef57ddb52e034d47c28ead78ff0",
+              "architecture": "amd64",
+              "source_package": "caja",
+              "download_bytes": 29844
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "1.26.3-1+b1",
-          "sha256": "00df7f61a2bcc8e5c4733187c21e04f15753109e6104fe5b5bcd50c58fae49c0"
+          "sha256": "00df7f61a2bcc8e5c4733187c21e04f15753109e6104fe5b5bcd50c58fae49c0",
+          "same_source_exact_companions": [
+            {
+              "package": "caja-common",
+              "version": "1.26.3-1",
+              "sha256": "89bd4bad7eeaa5e357b76b00971c195b7403dbdbbdf0bb9851cd79749c93a4c4",
+              "architecture": "all",
+              "source_package": "caja",
+              "download_bytes": 2344644
+            },
+            {
+              "package": "libcaja-extension1",
+              "version": "1.26.3-1+b1",
+              "sha256": "b899870fdc2e0a0921282dc44c4c7bb2c34f367c91806b94d7dd6d289bb1cfe1",
+              "architecture": "amd64",
+              "source_package": "caja",
+              "download_bytes": 29864
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "1.26.3-1",
-          "sha256": "d31eed199a912510c894661341cbc78952bbaf201ab96b9399478f58717127a9"
+          "sha256": "d31eed199a912510c894661341cbc78952bbaf201ab96b9399478f58717127a9",
+          "same_source_exact_companions": [
+            {
+              "package": "caja-common",
+              "version": "1.26.3-1",
+              "sha256": "89bd4bad7eeaa5e357b76b00971c195b7403dbdbbdf0bb9851cd79749c93a4c4",
+              "architecture": "all",
+              "source_package": "caja",
+              "download_bytes": 2344644
+            },
+            {
+              "package": "libcaja-extension1",
+              "version": "1.26.3-1",
+              "sha256": "65c9d8a4be89305ec9cd27d21771d627dcc1f6f24fcc2751801deacb64742454",
+              "architecture": "amd64",
+              "source_package": "caja",
+              "download_bytes": 29560
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "1.26.1-1",
-          "sha256": "f7a65be9e40e159595b36bee163243b466475771ef1a9f1a1df25eee474a3c31"
+          "sha256": "f7a65be9e40e159595b36bee163243b466475771ef1a9f1a1df25eee474a3c31",
+          "same_source_exact_companions": [
+            {
+              "package": "caja-common",
+              "version": "1.26.1-1",
+              "sha256": "3afbca00ec477decec711b3fabe09cf7aafe3e7ef9bf36585dd2ba12da464af6",
+              "architecture": "all",
+              "source_package": "caja",
+              "download_bytes": 2347560
+            },
+            {
+              "package": "libcaja-extension1",
+              "version": "1.26.1-1",
+              "sha256": "9e1153010695ae43f4051169128d01e38eb908b3928441af66caedf5ebbe1ba1",
+              "architecture": "amd64",
+              "source_package": "caja",
+              "download_bytes": 34844
+            }
+          ]
         }
       ]
     },
@@ -262,22 +384,62 @@
         {
           "snapshot": "20250601T000000Z",
           "version": "4:25.04.0-1",
-          "sha256": "a0ca46c69c61733386358a3aac2fafcad387e0d5fa4750280f357127464fab57"
+          "sha256": "a0ca46c69c61733386358a3aac2fafcad387e0d5fa4750280f357127464fab57",
+          "same_source_exact_companions": [
+            {
+              "package": "libcantorlibs28abi2",
+              "version": "4:25.04.0-1",
+              "sha256": "f9da3cedb22cc3050f18a090a120c6251727260d99ceca552f28a0616c7a62aa",
+              "architecture": "amd64",
+              "source_package": "cantor",
+              "download_bytes": 169020
+            }
+          ]
         },
         {
           "snapshot": "20250301T000000Z",
           "version": "4:22.12.3-1.1+b4",
-          "sha256": "b15f4a3ec526b4928d9c1126cf30c122a04a9163351e1d616109892bf352e2c0"
+          "sha256": "b15f4a3ec526b4928d9c1126cf30c122a04a9163351e1d616109892bf352e2c0",
+          "same_source_exact_companions": [
+            {
+              "package": "libcantorlibs28abi1t64",
+              "version": "4:22.12.3-1.1+b4",
+              "sha256": "841c17d6722d7650b2fe08d4ad13549d00981d3539e95448dc9d45abb1e25be3",
+              "architecture": "amd64",
+              "source_package": "cantor",
+              "download_bytes": 142272
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "4:22.12.3-1.1+b3",
-          "sha256": "14a8b0e34b4074fa4489c33d1801468597c104e45314be8e838e562dab0edad6"
+          "sha256": "14a8b0e34b4074fa4489c33d1801468597c104e45314be8e838e562dab0edad6",
+          "same_source_exact_companions": [
+            {
+              "package": "libcantorlibs28abi1t64",
+              "version": "4:22.12.3-1.1+b3",
+              "sha256": "e39a34fe50b85daa13781d0ea38a1166cf975dff3705bbea756e2beb7efac3f0",
+              "architecture": "amd64",
+              "source_package": "cantor",
+              "download_bytes": 141360
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "4:22.12.3-1",
-          "sha256": "42d7d015596adb101c2c35942265439ffbfcd60be14871f30d9f944903671e2d"
+          "sha256": "42d7d015596adb101c2c35942265439ffbfcd60be14871f30d9f944903671e2d",
+          "same_source_exact_companions": [
+            {
+              "package": "libcantorlibs28abi1",
+              "version": "4:22.12.3-1",
+              "sha256": "f8ef8bb458e913277804a5e8366eac267361336a4191ff89b6ce9c9f6209612d",
+              "architecture": "amd64",
+              "source_package": "cantor",
+              "download_bytes": 138356
+            }
+          ]
         }
       ]
     },
@@ -772,22 +934,62 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "1.4.0-3",
-          "sha256": "6b2156ea213df8131635acce4456cfbf35ae312c89110dc8207eeb4b33af5e19"
+          "sha256": "6b2156ea213df8131635acce4456cfbf35ae312c89110dc8207eeb4b33af5e19",
+          "same_source_exact_companions": [
+            {
+              "package": "gnumail.app-common",
+              "version": "1.4.0-3",
+              "sha256": "799f07db3c4643efacc1aaae210b8e2db5e4606e79b9103634a84be91e3c5d81",
+              "architecture": "all",
+              "source_package": "gnumail",
+              "download_bytes": 603840
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "1.4.0-2+b1",
-          "sha256": "1ec27ef630aac9358c3943a9edbe20f132bd72f68bacc5397734c2e97539474b"
+          "sha256": "1ec27ef630aac9358c3943a9edbe20f132bd72f68bacc5397734c2e97539474b",
+          "same_source_exact_companions": [
+            {
+              "package": "gnumail.app-common",
+              "version": "1.4.0-2",
+              "sha256": "95e4add3c6fcc3f0dc6111c268db47ba8fbf2541a300999ebafded803f8070c3",
+              "architecture": "all",
+              "source_package": "gnumail",
+              "download_bytes": 604576
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "1.4.0-2",
-          "sha256": "8fc8244e40c06e96d23f42f83bf1c65a416cff6ffd7d7b1362a02ffae067d207"
+          "sha256": "8fc8244e40c06e96d23f42f83bf1c65a416cff6ffd7d7b1362a02ffae067d207",
+          "same_source_exact_companions": [
+            {
+              "package": "gnumail.app-common",
+              "version": "1.4.0-2",
+              "sha256": "95e4add3c6fcc3f0dc6111c268db47ba8fbf2541a300999ebafded803f8070c3",
+              "architecture": "all",
+              "source_package": "gnumail",
+              "download_bytes": 604576
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "1.3.0-1+b5",
-          "sha256": "1f10b88cc6e279354152e90bfeb1df51a97aba363e1a1029dd1f30ba5ed5177a"
+          "sha256": "1f10b88cc6e279354152e90bfeb1df51a97aba363e1a1029dd1f30ba5ed5177a",
+          "same_source_exact_companions": [
+            {
+              "package": "gnumail.app-common",
+              "version": "1.3.0-1",
+              "sha256": "7b4ed9bf1bdd51e072cce277bd98770fba6a68e3ee0bd297f93a0da528994f30",
+              "architecture": "all",
+              "source_package": "gnumail",
+              "download_bytes": 439524
+            }
+          ]
         }
       ]
     },
@@ -809,17 +1011,71 @@
         {
           "snapshot": "20240901T000000Z",
           "version": "1.9.0+ds-3",
-          "sha256": "772c54144b32e1de8876847812462be99a3cbaccbfece1806fcf690737867ad2"
+          "sha256": "772c54144b32e1de8876847812462be99a3cbaccbfece1806fcf690737867ad2",
+          "same_source_exact_companions": [
+            {
+              "package": "gpsbabel",
+              "version": "1.9.0+ds-3",
+              "sha256": "74c4deb0450eb1bb90ade19a019949b9fb2bc998062cfaf0ad3c75cd2074b27c",
+              "architecture": "amd64",
+              "source_package": "gpsbabel",
+              "download_bytes": 726168
+            },
+            {
+              "package": "gpsbabel-doc",
+              "version": "1.9.0+ds-3",
+              "sha256": "e26cd7a219f0e945ed15fc526aed20d1dc92c79833f4a7f7ae8a17375741d318",
+              "architecture": "all",
+              "source_package": "gpsbabel",
+              "download_bytes": 604372
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "1.9.0+ds-2+b1",
-          "sha256": "6b934c7442d4f85214f7937b056dd4c8d3a5d14fe83cf26e8b9900ba3c486f70"
+          "sha256": "6b934c7442d4f85214f7937b056dd4c8d3a5d14fe83cf26e8b9900ba3c486f70",
+          "same_source_exact_companions": [
+            {
+              "package": "gpsbabel",
+              "version": "1.9.0+ds-2+b1",
+              "sha256": "924f8ac5311f6ce7941ec5b8a7f2d99bd53876e8ac7ca58737c5b0d08f3810f0",
+              "architecture": "amd64",
+              "source_package": "gpsbabel",
+              "download_bytes": 723428
+            },
+            {
+              "package": "gpsbabel-doc",
+              "version": "1.9.0+ds-2",
+              "sha256": "7b48ce753a5ea55b16b59c71c70b8ada60a9f1420855ece1455b019167b45aec",
+              "architecture": "all",
+              "source_package": "gpsbabel",
+              "download_bytes": 604328
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "1.8.0+ds-5",
-          "sha256": "814aa6e72aeeaf77787f5ae915a81896af0bf8c3f01505690cc0f287e475e7a8"
+          "sha256": "814aa6e72aeeaf77787f5ae915a81896af0bf8c3f01505690cc0f287e475e7a8",
+          "same_source_exact_companions": [
+            {
+              "package": "gpsbabel",
+              "version": "1.8.0+ds-5",
+              "sha256": "e2734ce570fed88e88f1604c8b1a3bc3b4152dd70b883885b3d0252702ff00ca",
+              "architecture": "amd64",
+              "source_package": "gpsbabel",
+              "download_bytes": 735656
+            },
+            {
+              "package": "gpsbabel-doc",
+              "version": "1.8.0+ds-5",
+              "sha256": "f2ce3dcb2141cfc719750b0dbbc231205ebf8728aa88cd906ededb274e807068",
+              "architecture": "all",
+              "source_package": "gpsbabel",
+              "download_bytes": 768716
+            }
+          ]
         }
       ]
     },
@@ -926,7 +1182,17 @@
         {
           "snapshot": "20240301T000000Z",
           "version": "0.6.1-7.1",
-          "sha256": "15515e6c736ce6a9ea0924ae76ae45c613430fdccb25f1796e275ad836d28a91"
+          "sha256": "15515e6c736ce6a9ea0924ae76ae45c613430fdccb25f1796e275ad836d28a91",
+          "same_source_exact_companions": [
+            {
+              "package": "jigzo-data",
+              "version": "0.6.1-7.1",
+              "sha256": "fd586fef4a099b471b69036b79d347b6ec416ab12588fcb4e68cdb1f0b042c35",
+              "architecture": "all",
+              "source_package": "jigzo",
+              "download_bytes": 3974236
+            }
+          ]
         }
       ]
     },
@@ -1232,17 +1498,47 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "24.12.1-1",
-          "sha256": "2f95e8e05c4fecdacbee08338403b1d7bd41e68fc27cfe530c5ef487d005e3f4"
+          "sha256": "2f95e8e05c4fecdacbee08338403b1d7bd41e68fc27cfe530c5ef487d005e3f4",
+          "same_source_exact_companions": [
+            {
+              "package": "minuet-data",
+              "version": "24.12.1-1",
+              "sha256": "d348600efab2d49edf207ffc843f0fd2cca049e896f06b778a95e1e5615b1d74",
+              "architecture": "all",
+              "source_package": "minuet",
+              "download_bytes": 27069964
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "22.12.3-1+b1",
-          "sha256": "ac6360130e16d9fc61c575133d3c2de2bb20808c1d7906cf968a0f3f403e651e"
+          "sha256": "ac6360130e16d9fc61c575133d3c2de2bb20808c1d7906cf968a0f3f403e651e",
+          "same_source_exact_companions": [
+            {
+              "package": "minuet-data",
+              "version": "22.12.3-1",
+              "sha256": "ebcfe09eb16ceeeaea998427b671784ff6a5f0b0e2aecb1e1ad9ef0da6ded5fb",
+              "architecture": "all",
+              "source_package": "minuet",
+              "download_bytes": 27057444
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "22.12.3-1",
-          "sha256": "cdfb112e67ee3cb0b54f4161482bb32a8719e07d89139a5af0f28d1bc25cb6bc"
+          "sha256": "cdfb112e67ee3cb0b54f4161482bb32a8719e07d89139a5af0f28d1bc25cb6bc",
+          "same_source_exact_companions": [
+            {
+              "package": "minuet-data",
+              "version": "22.12.3-1",
+              "sha256": "ebcfe09eb16ceeeaea998427b671784ff6a5f0b0e2aecb1e1ad9ef0da6ded5fb",
+              "architecture": "all",
+              "source_package": "minuet",
+              "download_bytes": 27057444
+            }
+          ]
         }
       ]
     },
@@ -1269,12 +1565,32 @@
         {
           "snapshot": "20250810T000000Z",
           "version": "1.25.1+ds1-6",
-          "sha256": "030de60984bf4160c14751486744723a4ece579469db23d014a62bcd5725b736"
+          "sha256": "030de60984bf4160c14751486744723a4ece579469db23d014a62bcd5725b736",
+          "same_source_exact_companions": [
+            {
+              "package": "libmupdf25.1",
+              "version": "1.25.1+ds1-6",
+              "sha256": "4babeb9d1874da5a5c97eae7231e48273e65062f0061fe4b543b0cefc24d3aef",
+              "architecture": "amd64",
+              "source_package": "mupdf",
+              "download_bytes": 30654540
+            }
+          ]
         },
         {
           "snapshot": "20250301T000000Z",
           "version": "1.25.1+ds1-5+b2",
-          "sha256": "7c7b4e93077e03235656409e994aa4faece8ea51219c129a662218519ae4bdf6"
+          "sha256": "7c7b4e93077e03235656409e994aa4faece8ea51219c129a662218519ae4bdf6",
+          "same_source_exact_companions": [
+            {
+              "package": "libmupdf25.1",
+              "version": "1.25.1+ds1-5+b2",
+              "sha256": "dd6cda7e51bbfbeda856bffe0aa54a1e27f1e1b15412f7a0a96682b974ddbd2d",
+              "architecture": "amd64",
+              "source_package": "mupdf",
+              "download_bytes": 31283696
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
@@ -1438,12 +1754,48 @@
         {
           "snapshot": "20240901T000000Z",
           "version": "4.0.0.1-1+b3",
-          "sha256": "cc76c6ba61fc066cb23a1f3591431e7d2c6208ff0bedc08c2d07c9eb5dc504e3"
+          "sha256": "cc76c6ba61fc066cb23a1f3591431e7d2c6208ff0bedc08c2d07c9eb5dc504e3",
+          "same_source_exact_companions": [
+            {
+              "package": "libpeony3t64",
+              "version": "4.0.0.1-1+b3",
+              "sha256": "011dc2219bcf23521d592f8353df8c596537a0114f36c46451df0879c82061ab",
+              "architecture": "amd64",
+              "source_package": "peony",
+              "download_bytes": 1123652
+            },
+            {
+              "package": "peony-common",
+              "version": "4.0.0.1-1",
+              "sha256": "e1bda4f151a89eb09bd90e3af8931799cc43fdfaabb11497bc40f5ccf333b602",
+              "architecture": "all",
+              "source_package": "peony",
+              "download_bytes": 4108264
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "3.2.4-2+b1",
-          "sha256": "66a9d071923bd3ad832878d63c849d5ac78400d2f2926dfd86208c204d32ca05"
+          "sha256": "66a9d071923bd3ad832878d63c849d5ac78400d2f2926dfd86208c204d32ca05",
+          "same_source_exact_companions": [
+            {
+              "package": "libpeony3",
+              "version": "3.2.4-2+b1",
+              "sha256": "c269f1339ef91cd8fa360dbceafc1a5666ae0916e6e787282aa611fde049240c",
+              "architecture": "amd64",
+              "source_package": "peony",
+              "download_bytes": 839016
+            },
+            {
+              "package": "peony-common",
+              "version": "3.2.4-2",
+              "sha256": "e91a53ec8a26ac511ec57b62155a20112ccc1e444360a1d21be7ea1c6d716c35",
+              "architecture": "all",
+              "source_package": "peony",
+              "download_bytes": 2064680
+            }
+          ]
         }
       ]
     },
@@ -1555,22 +1907,126 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "3.34.15+dfsg-2+b1",
-          "sha256": "f9ab22996c5115b71a47fd92de210a99472bc839cc067fcf1ef2571f247029a0"
+          "sha256": "f9ab22996c5115b71a47fd92de210a99472bc839cc067fcf1ef2571f247029a0",
+          "same_source_exact_companions": [
+            {
+              "package": "python3-qgis",
+              "version": "3.34.15+dfsg-2+b1",
+              "sha256": "f0a00af9857ce11d6471751d0d874aed8c9408e61b07a5f5a30945d3a475b5e2",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 17147696
+            },
+            {
+              "package": "qgis-common",
+              "version": "3.34.15+dfsg-2",
+              "sha256": "808d1c0906bf2b57ee0eaf67a1e898a42e1ad177e0cf6090c513dcdde006b67d",
+              "architecture": "all",
+              "source_package": "qgis",
+              "download_bytes": 24814580
+            },
+            {
+              "package": "qgis-providers",
+              "version": "3.34.15+dfsg-2+b1",
+              "sha256": "93c1e3a172cb4ef49bca57b5b1d56f31e443c2ea77b7ff4912191356e42c0375",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 6103016
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "3.34.10+dfsg-1",
-          "sha256": "5f9a3bdef3ee7de8e756a49e36eaaa809e926d9a58baa63444e62f2b3fa9821a"
+          "sha256": "5f9a3bdef3ee7de8e756a49e36eaaa809e926d9a58baa63444e62f2b3fa9821a",
+          "same_source_exact_companions": [
+            {
+              "package": "python3-qgis",
+              "version": "3.34.10+dfsg-1",
+              "sha256": "b22180cbb77d6e70e410610a441a220e78b5d13de35ea897e6d6ac29ff74b0cc",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 17140556
+            },
+            {
+              "package": "qgis-common",
+              "version": "3.34.10+dfsg-1",
+              "sha256": "f181d0877ccf9989d0905e9ff20a1feaf46d3c6a7302a554886ca3a876719a0d",
+              "architecture": "all",
+              "source_package": "qgis",
+              "download_bytes": 24771344
+            },
+            {
+              "package": "qgis-providers",
+              "version": "3.34.10+dfsg-1",
+              "sha256": "47c56f98dd9390a90e8377eef1af572726966291a90b4b52a141802018ed45a8",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 6089264
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "3.28.15+dfsg-1",
-          "sha256": "e680bbf9fe10cee6d9a91cdf2ce00a17a18f858d443a3ca337d5e31e7bb328c2"
+          "sha256": "e680bbf9fe10cee6d9a91cdf2ce00a17a18f858d443a3ca337d5e31e7bb328c2",
+          "same_source_exact_companions": [
+            {
+              "package": "python3-qgis",
+              "version": "3.28.15+dfsg-1",
+              "sha256": "2b61eab8c6f2170784b32feca2bfb33de54b785e311273f72a36977c2d777add",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 15849648
+            },
+            {
+              "package": "qgis-common",
+              "version": "3.28.15+dfsg-1",
+              "sha256": "ffc93b5c7c220517961e435b1680394a5a1a9833edc414fc4c90e03c38119351",
+              "architecture": "all",
+              "source_package": "qgis",
+              "download_bytes": 23405636
+            },
+            {
+              "package": "qgis-providers",
+              "version": "3.28.15+dfsg-1",
+              "sha256": "c4cd25e27fefcf39d13fa2876a7e4c161606e19b734f51a5e38d7185395d732f",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 5874812
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "3.28.7+dfsg-1+b1",
-          "sha256": "45e167965fafd0783f27602ca4b61745518c952ad4c2996f93d9ae794978db39"
+          "sha256": "45e167965fafd0783f27602ca4b61745518c952ad4c2996f93d9ae794978db39",
+          "same_source_exact_companions": [
+            {
+              "package": "python3-qgis",
+              "version": "3.28.7+dfsg-1+b1",
+              "sha256": "b899b409092f409bf8d81228420bfbe5bd379ba8fe8bff4b63a88f14a1fd5f16",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 15660600
+            },
+            {
+              "package": "qgis-common",
+              "version": "3.28.7+dfsg-1",
+              "sha256": "4a064fc55545ee01a3102664dccfeb649315efd73f522b652ccdcdca2831d577",
+              "architecture": "all",
+              "source_package": "qgis",
+              "download_bytes": 23095940
+            },
+            {
+              "package": "qgis-providers",
+              "version": "3.28.7+dfsg-1+b1",
+              "sha256": "6c2ce4c4d39594d213c8cbfdaaa9c72048dbe49e86a484bf34263922720b4554",
+              "architecture": "amd64",
+              "source_package": "qgis",
+              "download_bytes": 5788740
+            }
+          ]
         }
       ]
     },
@@ -1639,17 +2095,119 @@
         {
           "snapshot": "20240901T000000Z",
           "version": "5.15.13-4",
-          "sha256": "8e4bf6cd0fe189a54bfa30af974075b6f61c8901c16179bd2a484e9bb2934b14"
+          "sha256": "8e4bf6cd0fe189a54bfa30af974075b6f61c8901c16179bd2a484e9bb2934b14",
+          "same_source_exact_companions": [
+            {
+              "package": "qdoc-qt5",
+              "version": "5.15.13-4",
+              "sha256": "1110534a424693117040c647dc26817695280adba7b6f88a3925798ec0d6eccc",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 593700
+            },
+            {
+              "package": "qhelpgenerator-qt5",
+              "version": "5.15.13-4",
+              "sha256": "83fd3b5fbf7c2ca927be92ca8836ce702e9cbe16928e5609b15b49bde9226834",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 61044
+            },
+            {
+              "package": "qt5-assistant",
+              "version": "5.15.13-4",
+              "sha256": "f864714ab585fd13af8ed90048cc58de68be64f54b639a075e660f80d6feed7a",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 351276
+            },
+            {
+              "package": "qtattributionsscanner-qt5",
+              "version": "5.15.13-4",
+              "sha256": "d8cef3b9b475eddd08033be6ae200281aeb894b3fef95491a46e5d9a2415c850",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 32840
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "5.15.10-6",
-          "sha256": "328aee940dc6397aed5667272eeb4e760a208fdae840c8baf46ef943b4987af0"
+          "sha256": "328aee940dc6397aed5667272eeb4e760a208fdae840c8baf46ef943b4987af0",
+          "same_source_exact_companions": [
+            {
+              "package": "qdoc-qt5",
+              "version": "5.15.10-6",
+              "sha256": "5cf8a0a7391786c7028361be6d3a2ebb507da06406ebac3d066f7cc28ecdda7f",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 588940
+            },
+            {
+              "package": "qhelpgenerator-qt5",
+              "version": "5.15.10-6",
+              "sha256": "ed8173b06d619325f82a4c8620c2b0dbc0810105351881bcd1075cf62f4a9fb6",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 58188
+            },
+            {
+              "package": "qt5-assistant",
+              "version": "5.15.10-6",
+              "sha256": "96e3d349c2bb20492f2955e24670368a962145b57ac15fea4d25a72303a9fc28",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 349720
+            },
+            {
+              "package": "qtattributionsscanner-qt5",
+              "version": "5.15.10-6",
+              "sha256": "5609ec3e0d827b8b50cc96aec7edac688cfebbf7b3e2e14c77230a93dab6d726",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 30804
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "5.15.8-2",
-          "sha256": "b1deedbe358a0b58df86e4f8638840b406ff4e8c5e171cc8c7c1720be5bae767"
+          "sha256": "b1deedbe358a0b58df86e4f8638840b406ff4e8c5e171cc8c7c1720be5bae767",
+          "same_source_exact_companions": [
+            {
+              "package": "qdoc-qt5",
+              "version": "5.15.8-2",
+              "sha256": "6dbf1a98c040fb5c0ee6d219d472415c3027f88e6c6f47818b15ebc930657f34",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 588572
+            },
+            {
+              "package": "qhelpgenerator-qt5",
+              "version": "5.15.8-2",
+              "sha256": "058070c84a6ce01f3fc42fd9df7f653de4fe129acb10bd9ed828860c30301449",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 57464
+            },
+            {
+              "package": "qt5-assistant",
+              "version": "5.15.8-2",
+              "sha256": "a85bec8941ca38afd80eaa2cf489f0e78a8e9860e803409a27fefe56c071629a",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 349180
+            },
+            {
+              "package": "qtattributionsscanner-qt5",
+              "version": "5.15.8-2",
+              "sha256": "d315ba821ffc2a33dab252cfc06f90a462f4f4e664d976548461d8845ed4df05",
+              "architecture": "amd64",
+              "source_package": "qttools-opensource-src",
+              "download_bytes": 30680
+            }
+          ]
         }
       ]
     },
@@ -1660,27 +2218,77 @@
         {
           "snapshot": "20250601T000000Z",
           "version": "8.16+dfsg1-2",
-          "sha256": "47c10c05ab77d4e7c9c6e3ff82aeb923dec795117dd90cbe57cbb967f98499a9"
+          "sha256": "47c10c05ab77d4e7c9c6e3ff82aeb923dec795117dd90cbe57cbb967f98499a9",
+          "same_source_exact_companions": [
+            {
+              "package": "racket-common",
+              "version": "8.16+dfsg1-2",
+              "sha256": "65a855b68b7b8766868b1a55703f9b680479024e518b0d2de1ac229c776eeb6b",
+              "architecture": "all",
+              "source_package": "racket",
+              "download_bytes": 15734456
+            }
+          ]
         },
         {
           "snapshot": "20250301T000000Z",
           "version": "8.14+dfsg1-1",
-          "sha256": "7e0408424677c05d4637a472615d073f43979d6ea8432bdd6482cbd70f0b8914"
+          "sha256": "7e0408424677c05d4637a472615d073f43979d6ea8432bdd6482cbd70f0b8914",
+          "same_source_exact_companions": [
+            {
+              "package": "racket-common",
+              "version": "8.14+dfsg1-1",
+              "sha256": "f8d8589a24b1fab54f5e45284a375fe539e60424b059ecca9cbc63dda71984e6",
+              "architecture": "all",
+              "source_package": "racket",
+              "download_bytes": 15700396
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "8.13+dfsg1-2",
-          "sha256": "6ba54336102d4d88fec5fb44c0155242684d47ffdf59b350b9973b274005df89"
+          "sha256": "6ba54336102d4d88fec5fb44c0155242684d47ffdf59b350b9973b274005df89",
+          "same_source_exact_companions": [
+            {
+              "package": "racket-common",
+              "version": "8.13+dfsg1-2",
+              "sha256": "9712477e902359e7a501103c005a5e18623b57b91d10627f6dfa68c851df2e5f",
+              "architecture": "all",
+              "source_package": "racket",
+              "download_bytes": 15675224
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "8.10+dfsg1-2",
-          "sha256": "ac1025b3fcd207520d47bad2908b3301dbd0cc8fa12d8deaa10c573cf47746d0"
+          "sha256": "ac1025b3fcd207520d47bad2908b3301dbd0cc8fa12d8deaa10c573cf47746d0",
+          "same_source_exact_companions": [
+            {
+              "package": "racket-common",
+              "version": "8.10+dfsg1-2",
+              "sha256": "36dedda6a311a2e25b9c76c8fefff2b5c44455ad978dbc6f3cfc3ca8d3883927",
+              "architecture": "all",
+              "source_package": "racket",
+              "download_bytes": 14953868
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "8.7+dfsg1-1",
-          "sha256": "9333aa6e632c0f42b7d9d0643150789d4a1d15f7db1bcddaf75c5e08698014ed"
+          "sha256": "9333aa6e632c0f42b7d9d0643150789d4a1d15f7db1bcddaf75c5e08698014ed",
+          "same_source_exact_companions": [
+            {
+              "package": "racket-common",
+              "version": "8.7+dfsg1-1",
+              "sha256": "aa3c71cb62588aa4ccc959806c123d2719f655e99369b2122d30128461731ce3",
+              "architecture": "all",
+              "source_package": "racket",
+              "download_bytes": 14856888
+            }
+          ]
         }
       ]
     },
@@ -1728,7 +2336,17 @@
         {
           "snapshot": "20240901T000000Z",
           "version": "1:4.7.4+dfsg1-2",
-          "sha256": "9dc76f4c6eee05d1930919a42544e9aa88f368a02b335319e22506ae83598bcb"
+          "sha256": "9dc76f4c6eee05d1930919a42544e9aa88f368a02b335319e22506ae83598bcb",
+          "same_source_exact_companions": [
+            {
+              "package": "scid-data",
+              "version": "1:4.7.4+dfsg1-2",
+              "sha256": "8310db911ec7b3f501fac1a696b58dcb93e53d0544a4529af6f1d95f08f926ec",
+              "architecture": "all",
+              "source_package": "scid",
+              "download_bytes": 8205832
+            }
+          ]
         }
       ]
     },
@@ -1787,7 +2405,17 @@
         {
           "snapshot": "20230701T000000Z",
           "version": "1.0.6-5+b1",
-          "sha256": "e183e8244b40eabf1a614ae276c4bea582319b43251e18a54a50ba4f1b8351b0"
+          "sha256": "e183e8244b40eabf1a614ae276c4bea582319b43251e18a54a50ba4f1b8351b0",
+          "same_source_exact_companions": [
+            {
+              "package": "spacefm-common",
+              "version": "1.0.6-5",
+              "sha256": "69e9af14956ba35d2eb3f032d27c1c4cba07946d3163ce643e4612d572a72830",
+              "architecture": "all",
+              "source_package": "spacefm",
+              "download_bytes": 689916
+            }
+          ]
         }
       ]
     },
@@ -1845,12 +2473,32 @@
         {
           "snapshot": "20240301T000000Z",
           "version": "2.1+repack-6",
-          "sha256": "9dddde602999b48126d3b0ec6cd1555bc92935db595d5a6bc8a1617c66172fe5"
+          "sha256": "9dddde602999b48126d3b0ec6cd1555bc92935db595d5a6bc8a1617c66172fe5",
+          "same_source_exact_companions": [
+            {
+              "package": "tkgate-data",
+              "version": "2.1+repack-6",
+              "sha256": "29b37739c0a8908ca7ac97b92e2bacf59370a5b74963afa4dbdbff39607ce3be",
+              "architecture": "all",
+              "source_package": "tkgate",
+              "download_bytes": 1135504
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "2.1+repack-5",
-          "sha256": "ebbfd333e290a5420a5d59676f634d1dfb9abea35b7a8d7910d9ec5c9d3bcfe1"
+          "sha256": "ebbfd333e290a5420a5d59676f634d1dfb9abea35b7a8d7910d9ec5c9d3bcfe1",
+          "same_source_exact_companions": [
+            {
+              "package": "tkgate-data",
+              "version": "2.1+repack-5",
+              "sha256": "1434500afa022f106542b25fd0662ef276d494e4c232db17011bc0e249e7edbb",
+              "architecture": "all",
+              "source_package": "tkgate",
+              "download_bytes": 1136160
+            }
+          ]
         }
       ]
     },
@@ -1958,7 +2606,17 @@
         {
           "snapshot": "20240301T000000Z",
           "version": "2.0.3-9",
-          "sha256": "1ab391d4826712e89e998a7ee82e197174425c150e3a7d40cfca354f07141c41"
+          "sha256": "1ab391d4826712e89e998a7ee82e197174425c150e3a7d40cfca354f07141c41",
+          "same_source_exact_companions": [
+            {
+              "package": "tuxmath-data",
+              "version": "2.0.3-9",
+              "sha256": "7b928f122983074e06aee51a0b6f333926a3a475c1fc12485a8c040ca1cb9e75",
+              "architecture": "all",
+              "source_package": "tuxmath",
+              "download_bytes": 8811596
+            }
+          ]
         }
       ]
     },
@@ -1969,12 +2627,32 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "1:0.9.28-sdl2-1.1+b1",
-          "sha256": "18aeb88aaec19c40090a33b5ee225fd60194d35ff31f37c1efdfe47c5e559640"
+          "sha256": "18aeb88aaec19c40090a33b5ee225fd60194d35ff31f37c1efdfe47c5e559640",
+          "same_source_exact_companions": [
+            {
+              "package": "tuxpaint-data",
+              "version": "1:0.9.28-sdl2-1.1",
+              "sha256": "73b5bf9c6d49765be2fd7cdab3155ef8cc62d01da2ec77a09de554731ccdccd1",
+              "architecture": "all",
+              "source_package": "tuxpaint",
+              "download_bytes": 7853184
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "1:0.9.28-sdl2-1",
-          "sha256": "9353916234bf24c0c9a4a8fcb1bde2c8a17b082289f57a2fa94b3a4a6d433b3d"
+          "sha256": "9353916234bf24c0c9a4a8fcb1bde2c8a17b082289f57a2fa94b3a4a6d433b3d",
+          "same_source_exact_companions": [
+            {
+              "package": "tuxpaint-data",
+              "version": "1:0.9.28-sdl2-1",
+              "sha256": "f5d0de8f9a70d2efc1241d19f26168cb8bf279f1b77abd3631e7a1a55c40e5e5",
+              "architecture": "all",
+              "source_package": "tuxpaint",
+              "download_bytes": 7855540
+            }
+          ]
         }
       ]
     },
@@ -2234,12 +2912,32 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "0.6.2+repack-2+b1",
-          "sha256": "9ee497abc9659209dc4391901d342b8b9f4be85d05a9a0a6f27e1975f0c238b1"
+          "sha256": "9ee497abc9659209dc4391901d342b8b9f4be85d05a9a0a6f27e1975f0c238b1",
+          "same_source_exact_companions": [
+            {
+              "package": "xmoto-data",
+              "version": "0.6.2+repack-2",
+              "sha256": "22fad1cda04e0c5c45f2e357388fdf8d24baf722d0ab69faeba1ad2f175fa33c",
+              "architecture": "all",
+              "source_package": "xmoto",
+              "download_bytes": 32261740
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "0.6.2+repack-2",
-          "sha256": "bf88052bb83a9bda813186dfaa384f1868dd3c44aa35fd6fff7bc2dcb420f9cc"
+          "sha256": "bf88052bb83a9bda813186dfaa384f1868dd3c44aa35fd6fff7bc2dcb420f9cc",
+          "same_source_exact_companions": [
+            {
+              "package": "xmoto-data",
+              "version": "0.6.2+repack-2",
+              "sha256": "22fad1cda04e0c5c45f2e357388fdf8d24baf722d0ab69faeba1ad2f175fa33c",
+              "architecture": "all",
+              "source_package": "xmoto",
+              "download_bytes": 32261740
+            }
+          ]
         }
       ]
     },
@@ -2277,7 +2975,17 @@
         {
           "snapshot": "20240301T000000Z",
           "version": "1:5.2.0Beta2.1-1+b1",
-          "sha256": "da1be795c2f7c281430fc487eb96771285d0527aac8753efc955ef559bf3f4b8"
+          "sha256": "da1be795c2f7c281430fc487eb96771285d0527aac8753efc955ef559bf3f4b8",
+          "same_source_exact_companions": [
+            {
+              "package": "xtrkcad-common",
+              "version": "1:5.2.0Beta2.1-1",
+              "sha256": "2985179b7d8a8a89fb3e86af5332e2ba4d8b7736d177af284fb90c03ff9e914b",
+              "architecture": "all",
+              "source_package": "xtrkcad",
+              "download_bytes": 3413868
+            }
+          ]
         }
       ]
     },
@@ -2309,22 +3017,62 @@
         {
           "snapshot": "20250301T000000Z",
           "version": "0.23.93-7",
-          "sha256": "caf453b739ca312992c730786af294e8886e87aced0660c4f4569b90602a05b7"
+          "sha256": "caf453b739ca312992c730786af294e8886e87aced0660c4f4569b90602a05b7",
+          "same_source_exact_companions": [
+            {
+              "package": "libzbarqt0t64",
+              "version": "0.23.93-7",
+              "sha256": "5710fa5bc8221f48b7b22a089c7da34d29899712f64b83b600268d954032eeff",
+              "architecture": "amd64",
+              "source_package": "zbar",
+              "download_bytes": 45732
+            }
+          ]
         },
         {
           "snapshot": "20240901T000000Z",
           "version": "0.23.93-5",
-          "sha256": "eb0600563c47888bbb1b5f9633fe6a3aff3b7b21bd03641afc9087afa3a9490b"
+          "sha256": "eb0600563c47888bbb1b5f9633fe6a3aff3b7b21bd03641afc9087afa3a9490b",
+          "same_source_exact_companions": [
+            {
+              "package": "libzbarqt0t64",
+              "version": "0.23.93-5",
+              "sha256": "0510379184aa9ed2a13f57cb1f26136ae398282b733fb688b3d3bfcdec2c6438",
+              "architecture": "amd64",
+              "source_package": "zbar",
+              "download_bytes": 45592
+            }
+          ]
         },
         {
           "snapshot": "20240301T000000Z",
           "version": "0.23.93-1+b1",
-          "sha256": "571455241dca4503aa2ccf2a46e278303a1ec0575d28786beea24d1cbe19f36a"
+          "sha256": "571455241dca4503aa2ccf2a46e278303a1ec0575d28786beea24d1cbe19f36a",
+          "same_source_exact_companions": [
+            {
+              "package": "libzbarqt0",
+              "version": "0.23.93-1+b1",
+              "sha256": "a8011313f3f6d98623763e0b8995bff01e3ed25712eaff2b29f4eeb8f1e1336e",
+              "architecture": "amd64",
+              "source_package": "zbar",
+              "download_bytes": 44944
+            }
+          ]
         },
         {
           "snapshot": "20230701T000000Z",
           "version": "0.23.92-7",
-          "sha256": "8e0a7735bce3dcaf662b6851dfb3336f178b48a0e5a473701b4430e6601f5b4b"
+          "sha256": "8e0a7735bce3dcaf662b6851dfb3336f178b48a0e5a473701b4430e6601f5b4b",
+          "same_source_exact_companions": [
+            {
+              "package": "libzbarqt0",
+              "version": "0.23.92-7",
+              "sha256": "97e488901b6ed9a83a79eeeaf322a512caa1216955460f67d425fab1612f1b50",
+              "architecture": "amd64",
+              "source_package": "zbar",
+              "download_bytes": 43112
+            }
+          ]
         }
       ]
     },
