@@ -77,6 +77,7 @@ def aggregate(roots, excluded=()):
     expected_set = set(expected)
     reviews = read(Path(__file__).with_name('spark-listing-review.json'))
     previous_brands = reviews.get('same_brand_existing_listings', {})
+    audience = read(Path(__file__).with_name('catalog-audience-review.json')).get('applications', {})
     by_package = defaultdict(list)
     ignored = []
     for path in discover(roots):
@@ -123,7 +124,8 @@ def aggregate(roots, excluded=()):
                                  and row['observed_after_current_refresh'] and row['current_version'] == observed_version
                                  and not row['current_direct_lifecycle_passed']]
         usable = bool(current) and not later_direct_failures
-        results.append({'package': package, 'new_debian_channel_verified': usable,
+        classification = audience.get(package, {'tier': 'unclassified', 'priority': False})
+        results.append({'package': package, 'audience_review': classification, 'new_debian_channel_verified': usable,
                         'new_software_identity_verified': (usable and reviews.get('schema') == 'ming.catalog.spark-presentation-review.v1'
                                                            and package not in previous_brands),
                         'preexisting_spark_brand': previous_brands.get(package),
@@ -138,12 +140,20 @@ def aggregate(roots, excluded=()):
                         'evidence': records})
     retry = [row['package'] for row in results if not row['new_debian_channel_verified'] and row['package'] not in excluded]
     batches = [retry[start:start+6] for start in range(0, len(retry), 6)]
+    priority_retry = [package for package in retry if audience.get(package, {}).get('priority') is True]
+    priority_batches = [priority_retry[start:start+6] for start in range(0, len(priority_retry), 6)]
+    verified_by_tier = defaultdict(int)
+    for row in results:
+        if row['new_software_identity_verified']:
+            verified_by_tier[row['audience_review']['tier']] += 1
     return {'schema': 'ming.catalog.release27.aggregate.v1', 'baseline': BASELINE,
-            'next_current_target_batches': batches, 'targeted_retry_excluded': list(excluded),
+            'next_current_target_batches': batches, 'priority_current_target_batches': priority_batches,
+            'targeted_retry_excluded': list(excluded), 'verified_by_audience_tier': dict(verified_by_tier),
             'scope': 'verified archived 100% toolkit lifecycle and history shards; separate from official vendor VM tests',
             'candidate_count': len(results), 'attempted_identity_count': sum(bool(row['evidence']) for row in results),
             'new_debian_channel_verified_count': sum(row['new_debian_channel_verified'] for row in results),
             'new_software_identity_verified_count': sum(row['new_software_identity_verified'] for row in results),
+            'priority_new_identity_verified_count': sum(row['new_software_identity_verified'] and row['audience_review']['priority'] for row in results),
             'current_direct_lifecycle_verified_count': sum(row['current_direct_lifecycle_verified'] for row in results),
             'full_historical_upgrade_verified_count': sum(row['full_historical_upgrade_verified'] for row in results),
             'signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] for row in results),

@@ -287,3 +287,15 @@ bash tools/qa/catalog-release27/run 11 1 2g native-history
 This emits separate `-native-history` evidence. It is bounded to one test to
 avoid repeatedly rebuilding historical environments. Dependency transitions
 that require an installed package removal/downgrade remain explicit failures.
+
+The independent `catalog-audience-review.json` records a transparent audience
+and task priority for each of the 188 entries. Seven explicitly Chinese
+publisher projects, 92 general desktop tasks and 44 professional/educational
+specialty tools form the 143-entry priority lane. The remaining 19 recreational,
+17 niche/legacy, eight hardware-assisted entries, and one security-review hold
+are distinct candidates with lower release priority. This is a curated fit
+assessment, not a measured popularity ranking. The aggregate reports actual
+verified identities by tier and `priority_current_target_batches` in original
+order, excluding the already complete and any explicitly held/scheduled
+identities. Optional games must not substitute for the requested useful
+software coverage. A hidden or hardware-only window is not a feature pass.

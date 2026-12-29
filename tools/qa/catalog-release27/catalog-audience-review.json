@@ -1,0 +1,1151 @@
+{
+  "schema": "ming.catalog.audience-review.v1",
+  "scope": "任务/发布者来源分级，不等同中国市场份额或下载排行；任何条目仍须实际生命周期验证。",
+  "candidate_count": 188,
+  "tiers": {
+    "security-review": 1,
+    "china-publisher": 7,
+    "general-desktop-task": 92,
+    "professional-specialty": 44,
+    "niche-or-legacy": 17,
+    "hardware-assisted": 8,
+    "optional-recreation": 19
+  },
+  "priority_packages": 143,
+  "applications": {
+    "cherrytree": {
+      "category": "办公",
+      "tier": "security-review",
+      "reason": "当前 Debian trixie 版本 CVE 尚未修复，待安全版本与正常启动回归。",
+      "priority": false
+    },
+    "ukui-notebook": {
+      "category": "办公",
+      "tier": "china-publisher",
+      "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
+      "priority": true
+    },
+    "noblenote": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "tomboy-ng": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "treesheets": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "zanshin": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "dde-calendar": {
+      "category": "办公",
+      "tier": "china-publisher",
+      "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
+      "priority": true
+    },
+    "gworldclock": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "pdf-presenter-console": {
+      "category": "办公",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "dspdfviewer": {
+      "category": "办公",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "mupdf": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "viewpdf.app": {
+      "category": "办公",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "equalx": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "itinerary": {
+      "category": "办公",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "claws-mail": {
+      "category": "社交",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "astroid": {
+      "category": "社交",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "gnumail.app": {
+      "category": "社交",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "dekko": {
+      "category": "社交",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "neochat": {
+      "category": "社交",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "x2goclient": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "links2": {
+      "category": "浏览器",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "vimb": {
+      "category": "浏览器",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "kylin-video": {
+      "category": "影音",
+      "tier": "china-publisher",
+      "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
+      "priority": true
+    },
+    "strawberry": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "xine-ui": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "gmerlin": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "mp3diags": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "ripperx": {
+      "category": "影音",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "xcfa": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "transcriber": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "kwave": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "freewheeling": {
+      "category": "影音",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "ams": {
+      "category": "影音",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "gmidimonitor": {
+      "category": "影音",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "stopmotion": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "darktable": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "kphotoalbum": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "phototonic": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "lazpaint-qt5": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "pikopixel.app": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "rgbpaint": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "pixelize": {
+      "category": "设计",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "grafx2": {
+      "category": "设计",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "nip2": {
+      "category": "设计",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "simple-image-filter": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "feh": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "nsxiv": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "wings3d": {
+      "category": "设计",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "colmap": {
+      "category": "设计",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "prusa-slicer": {
+      "category": "设计",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "qosmic": {
+      "category": "设计",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "fracplanet": {
+      "category": "设计",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "evolvotron": {
+      "category": "设计",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "codelite": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "nedit": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "efte": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "zeal": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "hexwalk": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "ansifilter-gui": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "fldiff": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "bdbvu": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "umbrello": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "seergdb": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "kernelshark": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "massif-visualizer": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "apitrace-gui": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "vite": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "traceshark": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "bossa": {
+      "category": "开发",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "gtkterm": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "tkgate": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "wiredpanda": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "qgis": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "qmapshack": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "cantor": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "euler": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "xmaxima": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "coqide": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "minizinc-ide": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "racket": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "notedeln": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "easychem": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "golly": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "kst": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "littlewizard": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "minuet": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "prerex": {
+      "category": "教育",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "gcompris-qt": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "tuxmath": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "tuxpaint": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "ucblogo": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "xoscope": {
+      "category": "教育",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "clustalx": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "xcrysden": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "treeviewx": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "cgoban": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "mah-jong": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "brutalchess": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "scid": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "ace-of-penguins": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "kcheckers": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "2048-qt": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "einstein": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "glpeces": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "warmux": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "boswars": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "torcs": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "trigger-rally": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "xmoto": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "xshisen": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "jigzo": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "dupeguru": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "qdirstat": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "searchmonkey": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "spacefm": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "krusader": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "caja": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "peony": {
+      "category": "工具",
+      "tier": "china-publisher",
+      "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
+      "priority": true
+    },
+    "cpu-x": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "ukui-system-monitor": {
+      "category": "工具",
+      "tier": "china-publisher",
+      "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
+      "priority": true
+    },
+    "mate-system-monitor": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "gwaterfall": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "vmg": {
+      "category": "工具",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "gpsbabel-gui": {
+      "category": "工具",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "zbarcam-qt": {
+      "category": "工具",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "brightnesspicker": {
+      "category": "工具",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "projecteur": {
+      "category": "工具",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "qnetstatview": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "deskflow": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "espeakedit": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "paje.app": {
+      "category": "开发",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "gargoyle-free": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "qttools5-dev-tools": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "bomberclone": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "mancala": {
+      "category": "游戏",
+      "tier": "optional-recreation",
+      "reason": "独立休闲应用，优先级低于办公、通讯及学习，不用于替代主要实用覆盖。",
+      "priority": false
+    },
+    "imview": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "gkrellm": {
+      "category": "工具",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "xtrkcad": {
+      "category": "设计",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "deepin-log-viewer": {
+      "category": "工具",
+      "tier": "china-publisher",
+      "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
+      "priority": true
+    },
+    "deepin-picker": {
+      "category": "设计",
+      "tier": "china-publisher",
+      "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
+      "priority": true
+    },
+    "yasw": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "kdrill": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "zutty": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "xvkbd": {
+      "category": "工具",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "keditbookmarks": {
+      "category": "办公",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "dlt-viewer": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "faustworks": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "iannix": {
+      "category": "设计",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "stterm": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "imv": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "autorenamer": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "darnwdl": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "loook": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "nvpy": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "puddletag": {
+      "category": "影音",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "qreator": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "pyzo": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "idle-python3.13": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "jedit": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "guake": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "jaxe": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "jxplorer": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "secpanel": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "seascope": {
+      "category": "开发",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "wxglade": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "xdot": {
+      "category": "开发",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "openmcdf": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "bkchem": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "plm": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "weka": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "fastqc": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "pymol": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "vitables": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "apt-offline-gui": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "arandr": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "magnus": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "hplip-gui": {
+      "category": "工具",
+      "tier": "hardware-assisted",
+      "reason": "完整能力需要相应真实设备或数据，离线窗口验证不足以证明硬件功能。",
+      "priority": false
+    },
+    "biglybt": {
+      "category": "工具",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "linux-show-player": {
+      "category": "影音",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "wavesurfer": {
+      "category": "影音",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "songwrite": {
+      "category": "设计",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "mapivi": {
+      "category": "设计",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "javamorph": {
+      "category": "设计",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "pysatellites": {
+      "category": "教育",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "pycode-browser": {
+      "category": "教育",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    },
+    "tryton-client": {
+      "category": "办公",
+      "tier": "professional-specialty",
+      "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
+      "priority": true
+    },
+    "tkabber": {
+      "category": "社交",
+      "tier": "niche-or-legacy",
+      "reason": "老牌或较专门用途的独立桌面应用，需明确实际可用性和维护情况。",
+      "priority": false
+    },
+    "etm": {
+      "category": "办公",
+      "tier": "general-desktop-task",
+      "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
+      "priority": true
+    }
+  },
+  "security_review_sources": {
+    "cherrytree": [
+      "https://security-tracker.debian.org/tracker/CVE-2026-118692",
+      "https://security-tracker.debian.org/tracker/CVE-2026-118693"
+    ]
+  }
+}
