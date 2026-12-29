@@ -55,6 +55,34 @@ def answer(parent, response):
     pump()
 
 
+def children(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child:
+        yield from children(child)
+        child = child.get_next_sibling()
+
+
+def choose_share(center, decision, confirm):
+    """Go through the real selector, alert and async readback, not the policy helper."""
+    menu, = [item for item in children(center.body) if isinstance(item, Gtk.DropDown)]
+    options = [menu.get_model().get_string(i) for i in range(menu.get_model().get_n_items())]
+    assert options == ["每次询问", "允许", "拒绝"]
+    menu.set_selected(options.index(decision))
+    wait(lambda: center.get_visible_dialog() is not None)
+    pump()
+    dialog = center.get_visible_dialog()
+    assert isinstance(dialog, Adw.AlertDialog) and dialog.get_default_response() == "cancel"
+    label = "确认更改" if confirm else "取消"
+    button, = [item for item in children(dialog) if isinstance(item, Gtk.Button) and item.get_label() == label]
+    before = center.body.get_first_child()
+    button.emit("clicked")
+    wait(lambda: center.get_visible_dialog() is None and center.box.get_sensitive()
+         and center.body.get_first_child() and center.body.get_first_child() != before)
+    current, = [item for item in children(center.body) if isinstance(item, Gtk.DropDown)]
+    assert current.get_selected_item().get_string() == (decision if confirm else "每次询问")
+
+
 def exercise(home):
     os.environ.update(HOME=str(home), XDG_DATA_HOME=str(home / "data"), XDG_CONFIG_HOME=str(home / "config"),
                       XDG_CACHE_HOME=str(home / "cache"), XDG_SESSION_TYPE="x11", GSETTINGS_BACKEND="memory")
@@ -82,6 +110,21 @@ def exercise(home):
     assert not app.capture and app.screenshot_cancel is None and "拒绝" in app.message.get_text()
     app.window.close()
     pump()
+    # The desktop catalog alone is synthetic. The application windows, decisions
+    # and policy file are those used by the installed apps.
+    panel.installed = lambda: ([
+        *(("native", key, value[0]) for key, value in access.NATIVE.items()),
+        ("ordinary", "demo", "示例常规软件"),
+    ], None)
+    center = panel.Center(app)
+    center.present()
+    wait(lambda: center.selected and center.body.get_first_child() and center.box.get_sensitive())
+    pump()
+    capture("access")
+    center.picker.set_selected(1)
+    wait(lambda: center.selected[1] == "ming-share" and center.box.get_sensitive())
+    choose_share(center, "拒绝", False)
+    assert access.rule(access.read(), "ming-share", "listen")["decision"] == "ask"
     # No real interface, LAN connection, QR or invite leaves this temporary session.
     network = Network("lo", ipaddress.ip_interface("127.0.0.1/8"))
     peer = share.Window(app, addresses=lambda: [network])
@@ -95,7 +138,7 @@ def exercise(home):
     port = peer.host.server_address[1]
     with socket.create_connection(("127.0.0.1", port), timeout=2):
         pass
-    access.set_access("ming-share", "listen", "deny")
+    choose_share(center, "拒绝", True)
     wait(lambda: not peer.host)
     pump()
     with socket.socket() as client:
@@ -105,23 +148,41 @@ def exercise(home):
     assert not peer.host and not peer.starting
     peer.close()
     pump()
-    # Same GTK center code as Settings. The only catalog is the two source apps.
-    panel.installed = lambda: ([("native", key, value[0]) for key, value in access.NATIVE.items()], None)
-    center = panel.Center(app)
-    center.present()
-    wait(lambda: center.selected and center.body.get_first_child() and center.box.get_sensitive())
-    pump()
-    capture("access")
-    center.picker.set_selected(1)
+    center.reload()
     wait(lambda: center.selected[1] == "ming-share" and center.box.get_sensitive())
     pump()
     capture("share-after-revoke")
-    assert not any("127.0.0.1" in str(event) for event in access.read()["events"])
+    # A fresh app window must honour refusal without reopening the listener
+    # or asking again. Restoring "ask" must never itself start a session.
+    peer = share.Window(app, addresses=lambda: [network])
+    peer.present()
+    pump()
+    peer.enable.emit("clicked")
+    pump()
+    assert not peer.host and not peer.starting
+    events = access.read()["events"]
+    assert [event[-1] for event in events if event[1] == "ming-share"] == ["once", "use", "deny", "deny", "deny"]
+    assert not any("127.0.0.1" in str(event) for event in events)
+    choose_share(center, "每次询问", True)
+    assert not peer.host and not peer.starting
+    peer.enable.emit("clicked")
+    answer(peer, Gtk.ResponseType.DELETE_EVENT)
+    assert not peer.host and not peer.starting
+    assert access.rule(access.read(), "ming-share", "listen")["decision"] == "ask"
+    peer.close()
+    center.picker.set_selected(2)
+    wait(lambda: center.selected[0] == "ordinary" and center.box.get_sensitive())
+    assert not any(isinstance(item, Gtk.DropDown) for item in children(center.body))
+    assert any(isinstance(item, Adw.ActionRow) and "无法监控" in item.get_subtitle() for item in children(center.body))
+    pump()
+    capture("ordinary-app-boundary")
     center.close()
     (output / "access.json").write_text(json.dumps(
         dict(recorder_denied=True, x11_fallback_stopped=True, real_loopback_listener=True,
              closed_after_revoke=True, next_start_denied=True, isolated_xvfb=True,
-             microphone_device_accessed=False, real_lan=False), indent=2))
+             gtk_cancel_preserved=True, gtk_revoke_readback=True, refusal_on_reopen=True,
+             ask_restored_and_dismissed=True, ordinary_app_no_controls=True,
+             real_desktop_catalog=False, microphone_device_accessed=False, real_lan=False), indent=2))
 
 
 if __name__ == "__main__":
