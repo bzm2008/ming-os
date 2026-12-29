@@ -46,6 +46,7 @@ cmp apps/ming-recorder/lib/encoder.py "$root/usr/local/lib/ming-os/ming-recorder
 cmp apps/ming-recorder/lib/timeline.py "$root/usr/local/lib/ming-os/ming-recorder/lib/timeline.py"
 cmp apps/ming-recorder/lib/capture.py "$root/usr/local/lib/ming-os/ming-recorder/lib/capture.py"
 cmp assets/ming-storage-plan.py "$root/usr/local/bin/ming-storage-plan"
+cmp assets/ming_storage_routes.py "$root/usr/local/lib/ming-os/ming_storage_routes.py"
 cmp assets/ming_storage_disks.py "$root/usr/local/lib/ming-os/ming_storage_disks.py"
 test -x "$root/usr/local/bin/ming-storage-plan"
 cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"

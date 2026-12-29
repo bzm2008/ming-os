@@ -11,6 +11,27 @@ import threading
 LIB = Path("/usr/local/lib/ming-os")
 sys.path.insert(0, str(LIB if Path(__file__).parent == Path("/usr/local/bin") else Path(__file__).parent))
 import ming_storage_disks as disks
+import ming_storage_routes as routes
+
+HOME = Path.home()
+
+
+def state():
+    data = routes.policy(HOME)
+    choices = routes.targets(HOME)
+    return data, choices
+
+
+def report():
+    data, choices = state()
+    paths = {}
+    for purpose, name in routes.FOLDERS.items():
+        target = routes.choose(data, choices, purpose)
+        paths[purpose] = str(target.root.path / name) if target else None
+    return {"schema": 1, "enabled": data["enabled"], "pinned": bool(data["preferred"]),
+            "offline": len(set(data["approved"]) - {t.uuid for t in choices
+                            if data["approved"].get(t.uuid) == t.root.inode}),
+            "paths": paths, "pending": bool((data["transfer"] or {}).get("pending"))}
 
 
 def window(focus):
@@ -59,7 +80,14 @@ def window(focus):
             threading.Thread(target=work, daemon=True).start()
 
         def reload(self, *_):
-            self.task(disks.snapshot, self.render)
+            def inspect():
+                before = disks.snapshot()
+                try:
+                    policy, choices = state()
+                except (OSError, ValueError, RuntimeError):
+                    policy, choices = None, []
+                return before, policy, choices
+            self.task(inspect, self.render)
 
         def action(self, row, text, fn):
             button = Gtk.Button(label=text, valign=Gtk.Align.CENTER)
@@ -88,7 +116,144 @@ def window(focus):
             subprocess.Popen(["/usr/local/bin/ming-files", Path(point).as_uri()])
             self.reload()
 
-        def render(self, before):
+        def confirm(self, title, details, fn):
+            dialog = Adw.MessageDialog(transient_for=self, heading=title, body=details)
+            dialog.add_response("no", "取消")
+            dialog.add_response("yes", "确认")
+            dialog.set_close_response("no")
+            dialog.connect("response", lambda _, key: fn() if key == "yes" else None)
+            dialog.present()
+
+        def change(self, action, target=None):
+            self.task(lambda: routes.configure(HOME, action, target), lambda _: self.reload())
+
+        def join(self):
+            chooser = Gtk.FileChooserNative(title="选择已挂载内置盘根目录下的私有文件夹",
+                transient_for=self, action=Gtk.FileChooserAction.SELECT_FOLDER, accept_label="选择")
+
+            def selected(dialog, result):
+                item = dialog.get_file() if result == Gtk.ResponseType.ACCEPT else None
+                dialog.destroy()
+                if item and item.get_path():
+                    path = Path(item.get_path())
+                    self.confirm("加入我的存储？", str(path) + "\n仅供浏览、搜索和手动复制，自动保存需要另行授权。",
+                                 lambda: self.task(lambda: routes.storage.join_folder(HOME, path),
+                                                   lambda _: self.reload()))
+            chooser.connect("response", selected)
+            chooser.show()
+
+        def migrate(self):
+            chooser = Gtk.FileDialog(title="选择要转存的个人文件")
+
+            def selected(dialog, result):
+                try:
+                    path = dialog.open_finish(result).get_path()
+                except GLib.Error:
+                    return
+                if not path:
+                    return
+                source = Path(path)
+                kind = routes.storage.category(source)
+                if kind not in routes.FOLDERS:
+                    kind = "downloads"
+
+                def preview():
+                    target = routes.route(HOME, kind, source.lstat().st_size)
+                    if not target:
+                        raise ValueError("授权目录不可用或空间不足，请检查磁盘。")
+                    return target
+
+                def ready(target):
+                    def begin():
+                        self.progress.set_fraction(0)
+                        self.progress.set_visible(True)
+                        step = [0]
+
+                        def update(done, total):
+                            percent = done * 100 // max(total, 1)
+                            if percent != step[0]:
+                                step[0] = percent
+                                GLib.idle_add(self.progress.set_fraction, percent / 100)
+
+                        def copy():
+                            try:
+                                return routes.migrate(HOME, source, kind, target, update)
+                            finally:
+                                GLib.idle_add(self.progress.set_visible, False)
+                        self.task(copy, lambda _: self.reload())
+
+                    self.confirm("校验并转存此文件？", str(source) + "\n→ " +
+                                 str(target.root.path / routes.FOLDERS[kind] / source.name) +
+                                 "\n原件保留，不替换同名文件。副本仅本人可读写，不复制扩展属性或执行权限。", begin)
+                self.task(preview, ready)
+            chooser.open(self, None, selected)
+
+        def controls(self, page, data, choices):
+            group = Adw.PreferencesGroup(title="自动保存", description=(
+                "仅使用另行授权的内置 ext4 或 XFS 私有目录。每盘保留至少 10% 和 512 MiB。"
+                "按用途和可用空间选择，首选盘不可用时，新文件回到原应用默认位置。"))
+            page.append(group)
+
+            def add(title, subtitle, label=None, fn=None):
+                row = Adw.ActionRow(title=title, subtitle=subtitle, use_markup=False)
+                group.add(row)
+                if label:
+                    self.action(row, label, fn)
+                return row
+
+            if data is None:
+                add("保存策略不可用", "请检查主目录权限和存储设置文件。未启用自动写入。")
+                return
+            add("已挂载的内置数据盘", "加入已有的个人私有文件夹。不会挂载为可写、格式化或修改分区。",
+                "加入", self.join)
+            approved = dict(data["approved"])
+            if approved:
+                active = data["enabled"]
+                add("已启用" if active else "已关闭", "应用新建内容按需分配，旧文件留在原处。",
+                    "关闭" if active else "开启", lambda: self.change("disable" if active else "enable"))
+            for t in choices:
+                path, root = str(t.root.path), t.root
+                details = " · ".join(("固态" if root.fast else "机械", "可分配 " + GLib.format_size(t.budget),
+                    "健康检查未报告故障" if t.healthy else "无健康读数"))
+                if approved.get(t.uuid) != root.inode:
+                    def allow(target=t):
+                        self.confirm("允许应用自动保存并开启分配？",
+                                     str(target.root.path) + "\n铭录、互传和软件包缓存可以在此建立私有目录。"
+                                     "不会移动系统组件、应用配置或已有个人文件。",
+                                     lambda: self.change("approve", target))
+                    add(path, details, "授权", allow)
+                else:
+                    del approved[t.uuid]
+                    pinned = data["preferred"] == t.uuid
+                    add(path, details, "取消首选" if pinned else "设为首选",
+                        lambda target=t, off=pinned: self.change("unpin" if off else "prefer", target))
+                    add("已授权 · " + root.path.name, "撤销后保留原文件。", "撤销",
+                        lambda key=t.uuid: self.change("revoke", key))
+            for key in approved:
+                add(("首选盘" if key == data["preferred"] else "已授权目录") + "暂不可用",
+                    "设备离线、健康告警、权限或身份变化。请按原样连接后刷新。标识尾号 " + key[-6:],
+                    "撤销", lambda uid=key: self.change("revoke", uid))
+            if data["enabled"]:
+                for purpose, name in routes.FOLDERS.items():
+                    target = routes.choose(data, choices, purpose)
+                    if target:
+                        path = target.root.path / name
+                        add("软件包缓存" if purpose == "cache" else name, str(path))
+                add("转存已有文件", "只读回校验成功后发布，保留源文件。不会改变浏览器或第三方应用的默认目录。",
+                    "选文件", self.migrate)
+                self.progress = Gtk.ProgressBar(show_text=True, visible=False)
+                page.append(self.progress)
+            transfer = data["transfer"]
+            if transfer:
+                target = next((t for t in choices if t.uuid == transfer["uuid"]), None)
+                destination = (str(target.root.path / routes.FOLDERS[transfer["purpose"]] / transfer["name"])
+                               if target else "请重新连接原目标盘查看")
+                add("上次转存可能中断，请核实" if transfer["pending"] else "已校验并保存",
+                    transfer["source"] + "\n→ " + destination + "\n清除记录不删除文件。",
+                    "清除记录", lambda: self.change("clear"))
+
+        def render(self, result):
+            before, data, choices = result
             self.before = before
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, margin_start=18,
                            margin_end=18, margin_top=12, margin_bottom=18)
@@ -98,6 +263,7 @@ def window(focus):
             page.append(info)
             if not before.disks:
                 page.append(Adw.StatusPage(title="未发现可识别的磁盘", icon_name="drive-harddisk-symbolic"))
+            self.controls(page, data, choices)
             for disk in before.disks:
                 group = Adw.PreferencesGroup(title=disk["path"], description="  ·  ".join((
                     GLib.format_size(disk["size"]), disk["transport"].upper(),
@@ -124,12 +290,12 @@ def window(focus):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["inventory", "show"], nargs="?", default="show")
+    parser.add_argument("action", choices=["inventory", "status", "show"], nargs="?", default="show")
     parser.add_argument("--focus")
     args = parser.parse_args()
-    if args.action == "inventory":
+    if args.action in ("inventory", "status"):
         try:
-            print(json.dumps(disks.snapshot().public(), ensure_ascii=False))
+            print(json.dumps(disks.snapshot().public() if args.action == "inventory" else report(), ensure_ascii=False))
             return 0
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             print('{"schema":1,"disks":[],"volumes":[],"error":"无法确认磁盘状态"}')
