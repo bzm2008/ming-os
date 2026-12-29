@@ -330,3 +330,69 @@ class PublisherStaticGate(unittest.TestCase):
                 altered[kind].update(change)
                 self.assertTrue(media["payload_rejections"](altered, plan))
         self.assertTrue(media["payload_rejections"](dict(fields, parents_safe=False), plan))
+
+    def test_vm_requires_matching_static_run(self):
+        sample = dict(image="52510475308 " + "c"*40 + " " + "d"*64 + " 1869520896",
+                      apps=["yank-note", "marktext"], attempt=1)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "request"
+            for bad in ({}, {"static_run": "12345678"}, {"static_run": True},
+                        {"static_run": 22222222, "apps": ["tiny-rdm"]},
+                        {"static_run": 22222222, "apps": ["switchhosts", "motrix"]}):
+                path.write_text(json.dumps(dict(sample, **bad)))
+                with self.assertRaises(ValueError):
+                    media["request"](path)
+            path.write_text(json.dumps(dict(sample, static_run=52520270218)))
+            self.assertEqual(media["request"](path)["apps"], sample["apps"])
+        flow = (ROOT / ".github/workflows/ming-27-release-domestic.yml").read_text()
+        self.assertIn('gh run download "$STATIC_RUN"', flow)
+        self.assertIn('.name==$job and .conclusion=="success"', flow)
+        self.assertLess(flow.index('proof "$DOMESTIC_APP"'), flow.index('gh run download "$run"'))
+
+    def test_prior_evidence_is_per_application_and_rejects_changed_release(self):
+        app, releases, data = media["plan"]("picgo")
+        proof = dict(plan=data, static_only=True, eligible=True, metadata_verified=True,
+                     host_executed_packages=False, installed=False, runtime_tested=False,
+                     source_license_hashes_verified=True)
+        for key, release in zip(("old", "new"), releases):
+            row = dict(regular=True, symlink=False, uid_root=True, gid_root=True, sha256="e"*64)
+            proof[key] = dict(asset_id=release["asset_id"], url=release["url"], rejections=[],
+                              source_license=release["source_license"],
+                              download=dict(bytes=data[key]["size"], sha256=data[key]["sha256"],
+                                            final_host="release-assets.githubusercontent.com"),
+                              payload=dict(parents_safe=True,
+                                           desktop=dict(row, mode="0o644", exact_entry=True,
+                                                        path="/usr/share/applications/PicGo.desktop"),
+                                           program=dict(row, mode="0o755", amd64_elf=True, path=data["executable"])))
+        self.assertTrue(media["verify_report"](proof, "picgo", True)["eligible"])
+        with self.assertRaises(ValueError):
+            media["verify_report"](proof, "motrix", True)
+        for change in (dict(asset_id=13), dict(url="https://example.net"),
+                       dict(rejections=["desktop-owner"]), dict(failure="unknown"),
+                       dict(download=dict(proof["new"]["download"], sha256="0"*64))):
+            modified = copy.deepcopy(proof)
+            modified["new"].update(change)
+            with self.assertRaises(ValueError):
+                media["verify_report"](modified, "picgo", True)
+
+    def test_electron_renderer_is_measured_and_not_assumed(self):
+        self.assertEqual(guest.ELECTRON | guest.WEBKIT, set(media["EXECUTABLES"]))
+        self.assertFalse(guest.WEBKIT & guest.ELECTRON)
+        for values in ({}, {"unreadable": 1}, {"no_new_privs": 1}, {"filtered": 1}, {"disabled": 1}):
+            counts = dict(no_new_privs=2, filtered=2, unreadable=0, disabled=0, renderer_comm=2)
+            counts.update(values)
+            response = dict(renderer_count=2, renderer_restricted=True, process_diagnostics=counts)
+            with patch.object(guest, "driver", {"renderer_status": Mock(return_value=response)}, create=True):
+                self.assertEqual(guest.status_counts({12: "fixture"}, "picgo")["renderer_restricted"], not values)
+        with self.assertRaises(RuntimeError):
+            guest.status_counts({}, "rubick")
+
+    def test_gio_launch_keeps_the_quoted_official_path(self):
+        plan = media["plan"]("yank-note")[2]
+        self.assertEqual(plan["executable"], "/opt/Yank Note/yank-note")
+        self.assertEqual(plan["command"], '"/opt/Yank Note/yank-note" %U')
+        source = (ROOT / "tools/vm27/domestic_guest.py").read_text()
+        self.assertNotIn("shlex", source)
+        self.assertNotIn("shell=True", source)
+        self.assertIn("info.launch([], None)", source)
+        self.assertIn("info.get_executable() == program", source)

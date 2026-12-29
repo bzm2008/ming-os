@@ -407,6 +407,9 @@ def exercise_domestic(vm, secret):
         if not completed:
             save(vm, phase + "-failed")
             return
+        if phase == "new":
+            vm.report["normal_exit_verified"] = all(
+                vm.report[k]["guest"].get("exited_after_close") is True for k in ("old", "new"))
         save(vm, phase + "-readback")
     vm.report["passed"] = complete(vm.report)
     save(vm, "verified" if vm.report["passed"] else "incomplete-evidence")
@@ -420,7 +423,7 @@ def main(folder, app):
 
     require(owner_probe.ci_only() and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "CI only")
     selected = MEDIA["request"](HERE / "domestic-request")
-    require(app in selected["apps"], "selection")
+    require(selected.get("mode") != "static" and app in selected["apps"], "selection")
     _, _, plan = MEDIA["plan"](app)
     media = folder / "media"
     build = json.loads((media / "build.json").read_bytes())
@@ -430,6 +433,13 @@ def main(folder, app):
     iso = run.verified_iso(media)
     medium = folder / "objects/domestic.iso"
     audit = json.loads((folder / "objects/audit.json").read_bytes())
+    MEDIA["verify_report"](audit, app, False)
+    if app in MEDIA["REVIEW"]:
+        prior = folder / "prior/audit.json"
+        original = MEDIA["prior_proof"](prior, app)
+        require(audit["static_run"] == selected["static_run"] and audit["static_sha256"] == guest.digest(prior)
+                and all(original[stage]["payload"] == audit[stage]["payload"] for stage in ("old", "new")),
+                "changed preflight")
     require(medium.resolve() == medium and medium.is_file() and audit["plan"] == plan
             and audit["metadata_verified"] is True and audit["source_license_hashes_verified"] is True
             and guest.digest(medium) == audit["media_sha256"], "media")
@@ -437,7 +447,7 @@ def main(folder, app):
         plan[phase]["payload"] = audit[phase]["payload"]
     report.update(app=app, package=plan["package"], desktop=plan["desktop"], source_audit=audit,
                   profile=build["profile"], attempt=selected["attempt"], install_entry="ming-store --local-deb",
-                  online_store_tested=False, vendor_functionality_tested=False, agreement_accepted=False,
+                  normal_exit_verified=False, online_store_tested=False, vendor_functionality_tested=False, agreement_accepted=False,
                   account_login_tested=False, real_accounts=False, publisher_signature_verified=False,
                   negative_scope="invalid archive inspection before retry; no interrupted dpkg mutation",
                   fixture="one fresh installed disk per application, reboot between phases")

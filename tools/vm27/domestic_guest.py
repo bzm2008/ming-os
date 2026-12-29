@@ -6,7 +6,6 @@ from pathlib import Path
 import pwd
 import re
 import runpy
-import shlex
 import shutil
 import socket
 import struct
@@ -30,6 +29,8 @@ JOURNAL = HOME / ".local/state/ming-os/store/transactions.jsonl"
 MARKER = HOME / "domestic-qa-document.txt"
 CONTENT = "Ming OS 27 合成测试资料\n".encode()
 PHASES = ("old", "new", "remove")
+ELECTRON = {"picgo", "yank-note", "motrix", "drawio-desktop", "marktext"}
+WEBKIT = {"switchhosts", "openlist-desktop"}
 EVENTS = ("session", "review", "authorization", "transaction", "launched", "done")
 ERRORS = ("identity", "media", "session-invalid", "not-clean", "dependency", "apt-plan", "cache", "apt-origin",
           "no-candidate", "missing-archive", "bad-archive", "apt-conflict", "apt-permission", "negative",
@@ -39,7 +40,7 @@ ERRORS = ("identity", "media", "session-invalid", "not-clean", "dependency", "ap
           "desktop-shadow", "desktop-digest", "binary-owner", "binary-path", "binary-mode", "binary-digest",
           "process", "no-window", "renderer", "sandbox-disabled", "state", "unexpected")
 ENTRY_FLAGS = ("desktop_owned", "desktop_root", "desktop_no_shadow", "desktop_regular", "desktop_digest",
-               "gio_visible", "gio_created", "gio_command_exact", "gio_command_tokens", "gio_dbus",
+               "gio_visible", "gio_created", "gio_command_exact", "gio_dbus",
                "gio_executable_exact", "desktop_sandbox_disabled", "binary_found", "binary_owned",
                "binary_root", "binary_safe_mode", "binary_executable", "binary_digest", "binary_path",
                "binary_is_link", "desktop_dpkg_search", "binary_dpkg_search")
@@ -47,7 +48,7 @@ FLAGS = ENTRY_FLAGS + ("cache_verified", "dependency_plan_exact", "media_readonl
          "previous_intact", "authenticated", "package_readback", "store_journal", "entry_verified",
          "window_stable", "renderer_restricted", "sandbox_disabled", "exited_after_close",
          "marker_retained", "profile_retained", "audit_clean", "catalog_hit", "removed")
-COUNTS = ("desktop_mode", "binary_mode", "cache_count", "profile_files", "width", "height", "process_count", "renderer_count", "filtered",
+COUNTS = ("renderer_unreadable", "desktop_mode", "binary_mode", "cache_count", "profile_files", "width", "height", "process_count", "renderer_count", "filtered",
           "no_new_privs", "window_ms", "apt_actions")
 LIBS = ("libwebkit2gtk-4.1-0", "libwebkit2gtk-4.0-37", "libgtk-3-0", "libgtk-3-0t64",
         "libayatana-appindicator3-1", "libappindicator3-1", "libnotify4", "libnss3", "libxtst6", "libxss1")
@@ -80,7 +81,7 @@ def guarded(build, app):
     phase = (dmi / "product_version").read_text().strip()
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     plan = json.loads((ROOT / "plan.json").read_bytes())
-    require(phase in PHASES and app == plan["app"] and app in ("switchhosts", "tiny-rdm")
+    require(phase in PHASES and app == plan["app"] and app in ELECTRON | WEBKIT
             and receipt["profile"] == "release-candidate" and receipt["architecture"] == "amd64"
             and receipt["release_eligible"] is True and receipt["xiahai_included"] is False
             and receipt["version"] == "27.0.0" and receipt["build_id"] == build
@@ -188,6 +189,17 @@ def preflight(data, plan, phase):
             and {"ro", "nosuid", "nodev", "noexec"} <= set(media[1].split(",")), "media")
     data.update(media_readonly=True, offline=True)
     require(all(verify_file(MEDIA / (s + ".deb"), plan[s]) for s in ("old", "new")), "media")
+    for stage in ("old", "new"):
+        payload = plan[stage]["payload"]
+        require(payload["parents_safe"] is True, "media")
+        for k, path in (("desktop", "/usr/share/applications/" + plan["desktop"]), ("program", plan["executable"])):
+            row = payload[k]
+            mode = int(row["mode"], 8)
+            require(row["path"] == path and row["uid_root"] is True and row["gid_root"] is True
+                    and row["regular"] is True and row["symlink"] is False and not mode & 0o7022
+                    and mode & 0o004 and re.fullmatch("[0-9a-f]{64}", row["sha256"])
+                    and (row["exact_entry"] is True if k == "desktop" else
+                         row["amd64_elf"] is True and mode & 0o111 == 0o111), "media")
     data["input_verified"] = True
     package = plan["package"]
     prior = {"new": "old", "remove": "new"}.get(phase)
@@ -220,8 +232,7 @@ def preflight(data, plan, phase):
         args = ["--no-remove", "--no-install-recommends", "install", str(MEDIA / (phase + ".deb"))]
     dependencies = plan.get("dependencies") if phase == "old" else None
     if dependencies:
-        roots = {"tiny-rdm": {"libwebkit2gtk-4.1-0"},
-                 "switchhosts": {"libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"}}
+        roots = {"switchhosts": {"libwebkit2gtk-4.1-0", "libayatana-appindicator3-1"}}
         require(plan["app"] in roots and roots[plan["app"]] <= {r["package"] for r in dependencies}, "cache")
         cache_preflight(data, dependencies)
     sim = subprocess.run(["/usr/bin/apt-get", "-s", "--no-download", *args], timeout=30,
@@ -249,7 +260,8 @@ def profile(app):
         if not root.is_dir() or root.resolve() != root:
             continue
         for base in root.iterdir():
-            if (app.replace("-", "") not in re.sub("[^a-z0-9]", "", base.name.lower())
+            name = "drawio" if app == "drawio-desktop" else app.replace("-", "")
+            if (name not in re.sub("[^a-z0-9]", "", base.name.lower())
                     or base.resolve() != base or not base.is_dir() or base.stat().st_uid != os.getuid()):
                 continue
             for index, path in enumerate(base.rglob("*")):
@@ -363,12 +375,17 @@ def journal(plan, phase):
 
 def status_counts(processes, app):
     """Observe actual child restrictions, never add flags or enable helpers."""
-    if app == "rubick":
+    if app in ELECTRON:
         info = driver["renderer_status"](processes, details=True)
         counts = info["process_diagnostics"]
-        return dict(renderer_count=info["renderer_count"], filtered=counts["filtered"],
-                    no_new_privs=counts["no_new_privs"], renderer_restricted=info["renderer_restricted"])
-    # Wails and Tauri use system WebKitGTK helpers outside the vendor package.
+        total = info["renderer_count"]
+        return dict(renderer_count=total, filtered=counts["filtered"], renderer_unreadable=counts["unreadable"],
+                    no_new_privs=counts["no_new_privs"],
+                    renderer_restricted=(info["renderer_restricted"] is True and not counts["unreadable"]
+                                         and not counts["disabled"] and counts["renderer_comm"] <= total
+                                         and total > 0 and counts["filtered"] == total == counts["no_new_privs"]))
+    require(app in WEBKIT, "renderer")
+    # Tauri use system WebKitGTK helpers outside the vendor package.
     # Follow only current descendants, never attribute unrelated WebKit apps.
     parents = set(processes)
     nnp = filtered = total = 0
@@ -407,7 +424,7 @@ def single_owner(path, package):
 
 def payload_matches(path, original):
     return (original.get("regular") is True and original.get("path") == str(path)
-            and path.is_file() and not path.is_symlink() and path.stat().st_size <= 128 * 1024**2
+            and path.is_file() and not path.is_symlink() and path.stat().st_size <= 512 * 1024**2
             and digest(path) == original.get("sha256"))
 
 
@@ -436,13 +453,16 @@ def launcher(data, plan, owned, payload):
                 desktop_dpkg_search=single_owner(desktop, package))
     if data["desktop_regular"]:
         stat = desktop.stat()
-        data.update(desktop_root=stat.st_uid == 0, desktop_mode=stat.st_mode & 0o7777,
+        data.update(desktop_root=stat.st_uid == stat.st_gid == 0 and not stat.st_mode & 0o7022,
+                    desktop_mode=stat.st_mode & 0o7777,
                     desktop_digest=payload_matches(desktop, payload.get("desktop", {})))
     # Check the reviewed binary even if GIO rejects the desktop file. Do not
     # resolve or run a command supplied by a modified desktop entry.
-    args = shlex.split(plan["command"])
-    expected = payload.get("program", {})
-    found = shutil.which(args[0])
+    # GIO interprets the exact desktop Exec (including quoted paths with
+    # spaces). Never split a shell command or translate its file placeholders.
+    expected = payload["program"]
+    program = Path(plan["executable"]).name if plan["app"] in WEBKIT else plan["executable"]
+    found = shutil.which(program)
     data["binary_found"] = bool(found)
     target = ""
     if found:
@@ -452,19 +472,15 @@ def launcher(data, plan, owned, payload):
                     binary_is_link=path.is_symlink(), binary_executable=os.access(path, os.X_OK))
         if data["binary_path"] and path.is_file():
             stat = path.stat()
-            data.update(binary_root=stat.st_uid == 0, binary_mode=stat.st_mode & 0o7777,
-                        binary_safe_mode=not stat.st_mode & 0o6022, binary_dpkg_search=single_owner(path, package),
+            data.update(binary_root=stat.st_uid == stat.st_gid == 0, binary_mode=stat.st_mode & 0o7777,
+                        binary_safe_mode=not stat.st_mode & 0o7022, binary_dpkg_search=single_owner(path, package),
                         binary_digest=payload_matches(path, expected))
     info = Gio.DesktopAppInfo.new_from_filename(str(desktop)) if data["desktop_digest"] else None
     if info:
         command = info.get_commandline() or ""
         data.update(gio_created=True, gio_visible=bool(info.should_show()), gio_dbus=bool(info.get_boolean("DBusActivatable")),
-                    gio_command_exact=command == plan["command"], gio_executable_exact=info.get_executable() == args[0],
+                    gio_command_exact=command == plan["command"], gio_executable_exact=info.get_executable() == program,
                     desktop_sandbox_disabled=diagnostics["unsafe_flags"](command.encode()))
-        try:
-            data["gio_command_tokens"] = shlex.split(command) == args
-        except ValueError:
-            pass
     entry_checks(data)
     return info, target
 
@@ -503,7 +519,7 @@ def launch(data, plan):
         pid, wid, size = sample
         data.update(window_stable=True, width=size[0], height=size[1], sandbox_disabled=False)
         data.update(status_counts(pids, app))
-        if app == "rubick":
+        if app in ELECTRON:
             require(data["renderer_restricted"], "renderer")
         require(check["run"]("xdotool", "getwindowpid", wid) == pid, "process")
         # Only WM_DELETE_WINDOW. No simulated vendor acceptance, forced exit

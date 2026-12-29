@@ -51,14 +51,20 @@ def request(path):
                 and all(type(k) is str and k in REVIEW for k in obj["apps"])
                 and len(set(obj["apps"])) == len(obj["apps"]), "static selection")
         return obj
-    require(set(obj) in ({"image", "apps", "attempt"}, {"image", "apps", "attempt", "dependencies"})
+    require(set(obj) in ({"image", "apps", "attempt"}, {"image", "apps", "attempt", "dependencies"},
+                         {"image", "apps", "attempt", "static_run"})
             and type(obj["image"]) is str and re.fullmatch(
         r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", obj["image"])
         and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 9999, "image pin")
     apps = obj["apps"]
     require(type(apps) is list and 1 <= len(apps) <= len(PILOT)
-            and all(type(app) is str and app == "switchhosts" for app in apps)
+            and all(type(app) is str and app in EXECUTABLES for app in apps)
             and len(set(apps)) == len(apps), "application selection")
+    if set(apps) & REVIEW:
+        require(set(apps) <= REVIEW and type(obj.get("static_run")) is int
+                and 100000 <= obj["static_run"] < 10**16, "approved static run required")
+    else:
+        require("static_run" not in obj, "unexpected static run")
     require("dependencies" not in obj or (obj["dependencies"] == "webkit41" and apps == ["switchhosts"]),
             "dependency selection")
     return obj
@@ -203,6 +209,29 @@ def payload(path, data):
     return fields
 
 
+def verify_report(audit, app_id, static):
+    _, releases, data = plan(app_id)
+    require(audit["static_only"] is static and audit["eligible"] is True
+            and audit["metadata_verified"] is True and audit["source_license_hashes_verified"] is True
+            and audit["host_executed_packages"] is False and audit["installed"] is False
+            and audit["runtime_tested"] is False and audit["plan"] == data, "audit identity")
+    for stage, release in zip(("old", "new"), releases):
+        row = audit[stage]
+        require("failure" not in row and row["rejections"] == [] and row["asset_id"] == release["asset_id"]
+                and row["url"] == release["url"] and row["source_license"] == release["source_license"]
+                and row["download"]["sha256"] == data[stage]["sha256"]
+                and row["download"]["bytes"] == data[stage]["size"]
+                and row["download"]["final_host"] in AUDIT["DOWNLOAD_HOSTS"]
+                and not payload_rejections(row["payload"], data), "unverified publisher object")
+    return audit
+
+
+def prior_proof(path, app_id):
+    require(app_id in REVIEW and path.is_file() and path.resolve() == path and 0 < path.stat().st_size <= 65536,
+            "static proof missing")
+    return verify_report(json.loads(path.read_bytes()), app_id, True)
+
+
 def prepare(app_id, root, static=False):
     require(app_id in EXECUTABLES and __debug__ and sys.platform == "linux" and os.geteuid() != 0
             and os.environ.get("GITHUB_ACTIONS") == os.environ.get("CI") == "true"
@@ -216,6 +245,11 @@ def prepare(app_id, root, static=False):
     report = dict(plan=data, metadata_verified=False, publisher_signature_verified=False,
                   source_license_hashes_verified=False, host_executed_packages=False,
                   static_only=static, eligible=False, installed=False, runtime_tested=False)
+    prior = None
+    if not static and app_id in REVIEW:
+        path = root.parent / "prior/audit.json"
+        prior = prior_proof(path, app_id)
+        report.update(static_run=selection["static_run"], static_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
     try:
         with tempfile.TemporaryDirectory(dir=root) as directory:
             temp = Path(directory)
@@ -230,6 +264,8 @@ def prepare(app_id, root, static=False):
                     validate_identity(AUDIT["inspect_deb"](path), data, stage)
                     row["payload"] = payload(path, data)
                     row["rejections"] = payload_rejections(row["payload"], data)
+                    if prior and row["payload"] != prior[stage]["payload"]:
+                        row["rejections"].append("static-proof-mismatch")
                 except Exception as exc:
                     row["failure"] = type(exc).__name__
                     row["rejections"] = ["verification-failed"]
@@ -238,6 +274,7 @@ def prepare(app_id, root, static=False):
             subprocess.run(["dpkg", "--compare-versions", data["new"]["version"], "gt", data["old"]["version"]],
                            check=True, timeout=10)
             report.update(metadata_verified=True, source_license_hashes_verified=True, eligible=True)
+            verify_report(report, app_id, static)
             if static:
                 return
             medium = root / "domestic.iso"
@@ -258,7 +295,10 @@ if __name__ == "__main__":
             print("apps=" + json.dumps(obj["apps"], separators=(",", ":")))
             print("image=" + obj.get("image", ""))
             print("mode=" + obj.get("mode", "vm"))
+            print("static_run=" + str(obj.get("static_run", "")))
             print("dependencies=" + obj.get("dependencies", "none"))
+        elif len(sys.argv) == 4 and sys.argv[1] == "proof":
+            prior_proof(Path(sys.argv[3]), sys.argv[2])
         else:
             require(sys.argv[3:] in ([], ["--static"]), "mode")
             prepare(sys.argv[1], Path(sys.argv[2]), static=bool(sys.argv[3:]))

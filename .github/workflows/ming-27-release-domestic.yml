@@ -14,6 +14,7 @@ jobs:
     outputs:
       apps: ${{ steps.selection.outputs.apps }}
       mode: ${{ steps.selection.outputs.mode }}
+      static_run: ${{ steps.selection.outputs.static_run }}
       image: ${{ steps.selection.outputs.image }}
       dependencies: ${{ steps.selection.outputs.dependencies }}
     steps:
@@ -78,11 +79,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_PIN: ${{ needs.scope.outputs.image }}
+          STATIC_RUN: ${{ needs.scope.outputs.static_run }}
         run: |
           set -euo pipefail
           umask 077
           test ! -e "$RUNNER_TEMP/domestic-report.json"
           echo '{"passed":false,"stage":"candidate"}' > "$RUNNER_TEMP/domestic-report.json"
+          if [[ -n "$STATIC_RUN" ]]; then
+            echo '{"passed":false,"stage":"static-proof"}' > "$RUNNER_TEMP/domestic-report.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STATIC_RUN" | jq -e '
+              .head_repository.full_name=="bzm2008/ming-os" and .head_branch=="codex/ming-os-27-release"
+              and .event=="push" and .path==".github/workflows/ming-27-release-domestic.yml"'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STATIC_RUN/jobs" | jq -e --arg job "inspect ($DOMESTIC_APP)" '
+              any(.jobs[]; .name==$job and .conclusion=="success")'
+            gh run download "$STATIC_RUN" -n "ming27-domestic-static-$DOMESTIC_APP" --dir "$RUNNER_TEMP/prior"
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 /usr/bin/python3 -IB tools/qa/domestic27/media.py \
+              proof "$DOMESTIC_APP" "$RUNNER_TEMP/prior/audit.json"
+          fi
           read -r run sha digest bytes <<< "$IMAGE_PIN"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
             .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
