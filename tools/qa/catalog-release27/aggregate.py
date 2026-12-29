@@ -174,7 +174,12 @@ def aggregate(roots, excluded=()):
             'priority_new_identity_verified_count': sum(row['new_software_identity_verified'] and row['audience_review']['priority'] for row in results),
             'current_direct_lifecycle_verified_count': sum(row['current_direct_lifecycle_verified'] for row in results),
             'full_historical_upgrade_verified_count': sum(row['full_historical_upgrade_verified'] for row in results),
+            'new_identity_full_historical_upgrade_verified_count': sum(row['new_software_identity_verified'] and row['full_historical_upgrade_verified'] for row in results),
+            'priority_new_identity_full_historical_upgrade_verified_count': sum(row['new_software_identity_verified'] and row['full_historical_upgrade_verified'] and row['audience_review']['priority'] for row in results),
+            'new_identity_current_direct_lifecycle_verified_count': sum(row['new_software_identity_verified'] and row['current_direct_lifecycle_verified'] for row in results),
             'signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] for row in results),
+            'new_identity_signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] and row['preexisting_spark_brand'] is None and reviews.get('schema') == 'ming.catalog.spark-presentation-review.v1' for row in results),
+            'priority_new_identity_signed_backend_upgrade_verified_count': sum(row['signed_backend_upgrade_verified'] and row['preexisting_spark_brand'] is None and row['audience_review']['priority'] and reviews.get('schema') == 'ming.catalog.spark-presentation-review.v1' for row in results),
             'current_no_new_version_observed_count': sum(row['current_no_new_version_observed'] for row in results),
             'later_direct_lifecycle_failure_count': sum(row['later_direct_lifecycle_failure'] for row in results),
             'results': results, 'ignored_shards_or_identities': ignored}
