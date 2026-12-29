@@ -67,7 +67,7 @@ def packaged_tests(archive, expected):
                     and item.name == str(Path(item.name)), 'unexpected source path')
             if item.isdir():
                 continue
-            name = item.name.removeprefix('source/')
+            name = item.name[len('source/'):]
             require(item.isfile() and item.name.startswith('source/') and 0 < item.size <= 512 * 1024
                     and name not in files and name in set(expected) | {'BUILDING', 'ming/.gitignore'},
                     'unexpected source member')

@@ -92,11 +92,13 @@ class PrivateLibrary(unittest.TestCase):
             cmd = [sys.executable, '-IB', str(LAB / 'receipt.py'), 'accept', IMAGE, SHA, tmp]
             path = Path(tmp) / 'listen27-validated/receipt.json'
             for invalid in [json.dumps(dict(raw, data='private')), 'private', 'private' * 10000]:
-                failure = subprocess.run(cmd, text=True, input=invalid, capture_output=True)
+                failure = subprocess.run(cmd, universal_newlines=True, input=invalid,
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
                 self.assertNotEqual(failure.returncode, 0)
                 self.assertFalse(path.exists())
                 self.assertNotIn('private', failure.stdout + failure.stderr)
-            failure = subprocess.run(cmd, text=True, input=json.dumps(raw), capture_output=True)
+            failure = subprocess.run(cmd, universal_newlines=True, input=json.dumps(raw),
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             self.assertNotEqual(failure.returncode, 0)
             safe = json.loads(path.read_text())
             self.assertFalse(safe['passed'])

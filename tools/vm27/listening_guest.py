@@ -101,7 +101,10 @@ def launch(profile, row, audio=None):
                           start_new_session=True, **QUIET) as launcher:
         check(launcher.wait(timeout=12) == 0)
         session = launcher.pid
-    while not (window := find_window(session, args)):
+    while True:
+        window = find_window(session, args)
+        if window:
+            break
         if monotonic() - start > 55:
             raise TimeoutError()
         sleep(.2)
