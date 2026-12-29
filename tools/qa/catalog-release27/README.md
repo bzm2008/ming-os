@@ -230,3 +230,24 @@ The intersection is empty. The shard plan independently checks that its exact
 candidate set still matches this readback review. This is a pinned evidence
 reference rather than a copy of the prior ISO or an assumption made from the
 curated catalog alone.
+
+### Pack unresolved identities into targeted retry batches
+
+The aggregate tool is read-only and retains every previous result. Its
+`next_current_target_batches` contains groups of at most six unresolved package
+identities, in the same canonical order as the original plans. Use `--exclude`
+for each deliberately held or already scheduled identity. A fully verified
+current or historical lifecycle is skipped by default; old ABI-only failures
+remain eligible for independent current-release acceptance.
+
+```sh
+python3 tools/qa/catalog-release27/aggregate.py ../release27 --output /tmp/catalog-aggregate.json
+python3 tools/qa/catalog-release27/plan.py --shard 42 --shard-size 6 --targets-json '["mupdf","tkgate"]'
+```
+
+A guarded Linux CI invocation may pass the exact target array to the existing
+runner via `MING_CATALOG_TARGETS` with a unique batch ID. It validates the names
+against the same static baseline review and current catalog, sorts them back
+into canonical order, records each original index, and preserves the same
+per-package directories and signature/transaction/runtime evidence. Standard
+shards remain unchanged and targeted batches never accept arbitrary packages.

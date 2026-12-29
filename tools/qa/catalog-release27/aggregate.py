@@ -70,8 +70,10 @@ def run_number(path):
     return 0
 
 
-def aggregate(roots):
+def aggregate(roots, excluded=()):
     expected = channels()
+    if any(package not in expected for package in excluded):
+        raise ValueError('unknown excluded catalog package')
     expected_set = set(expected)
     reviews = read(Path(__file__).with_name('spark-listing-review.json'))
     previous_brands = reviews.get('same_brand_existing_listings', {})
@@ -134,7 +136,10 @@ def aggregate(roots):
                         'current_no_new_version_observed': any(row['no_new_version'] for row in records),
                         'later_direct_lifecycle_failure': bool(later_direct_failures),
                         'evidence': records})
+    retry = [row['package'] for row in results if not row['new_debian_channel_verified'] and row['package'] not in excluded]
+    batches = [retry[start:start+6] for start in range(0, len(retry), 6)]
     return {'schema': 'ming.catalog.release27.aggregate.v1', 'baseline': BASELINE,
+            'next_current_target_batches': batches, 'targeted_retry_excluded': list(excluded),
             'scope': 'verified archived 100% toolkit lifecycle and history shards; separate from official vendor VM tests',
             'candidate_count': len(results), 'attempted_identity_count': sum(bool(row['evidence']) for row in results),
             'new_debian_channel_verified_count': sum(row['new_debian_channel_verified'] for row in results),
@@ -151,8 +156,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('roots', nargs='+', type=Path, help='Archived shard summary files and/or parent folders')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--exclude', action='append', default=[], help='Already scheduled or deliberately held package identity')
     args = parser.parse_args()
-    result = aggregate(args.roots)
+    result = aggregate(args.roots, args.exclude)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n')
     print(json.dumps({key: value for key, value in result.items() if key.endswith('_count')}, ensure_ascii=False))
 

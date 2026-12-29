@@ -51,6 +51,15 @@ def channels():
     return result
 
 
+def targeted_packages(packages, requested):
+    if (not isinstance(requested, list) or not 1 <= len(requested) <= 6
+            or not all(isinstance(package, str) and package in packages for package in requested)
+            or len(set(requested)) != len(requested)):
+        raise ValueError('target batch requires one to six distinct catalog identities')
+    wanted = set(requested)
+    return [package for package in packages if package in wanted]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--shard-size', type=int, default=6)
@@ -58,12 +67,25 @@ def main():
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--mode', choices=['current', 'history'], default='current')
     parser.add_argument('--toolkit-scale', type=int, choices=[100, 200], default=100)
+    parser.add_argument('--targets-json', help='A bounded JSON array of precise unresolved catalog package names')
     args = parser.parse_args()
     packages = channels()
-    if not 1 <= args.shard_size <= 12 or not 0 <= args.shard < (len(packages) + args.shard_size - 1) // args.shard_size:
-        parser.error('shard outside the bounded catalog plan')
+    targeted = args.targets_json is not None
+    if targeted:
+        try:
+            if not 0 <= args.shard <= 999 or not 1 <= args.shard_size <= 6:
+                raise ValueError('targeted batch id or size is out of bounds')
+            selected = targeted_packages(packages, json.loads(args.targets_json))
+            if len(selected) > args.shard_size:
+                raise ValueError('target batch size exceeds shard size')
+        except (TypeError, ValueError) as error:
+            parser.error(str(error))
+    else:
+        if not 1 <= args.shard_size <= 12 or not 0 <= args.shard < (len(packages) + args.shard_size - 1) // args.shard_size:
+            parser.error('shard outside the bounded catalog plan')
+        selected = packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]
     if args.list:
-        print('\n'.join(packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]))
+        print('\n'.join(selected))
     else:
         proof = json.loads(Path(__file__).with_name('c04-installed-review.json').read_text())
         identity = hashlib.sha256('\n'.join(sorted(packages)).encode()).hexdigest()
@@ -75,7 +97,8 @@ def main():
                           'shard_size': args.shard_size, 'mode': args.mode, 'toolkit_scale_percent': args.toolkit_scale,
                           'c04_installed_readback_review_matches_catalog': matches_review,
                           'c04_installed_readback_sha256': proof.get('readback_sha256'),
-                          'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
+                          'targeted': targeted, 'canonical_indices': [packages.index(package) for package in selected],
+                          'packages': selected}))
 
 
 if __name__ == '__main__':

@@ -20,8 +20,12 @@ output="${RUNNER_TEMP:?}/catalog-release27-${shard}-${memory}"
 if [[ $mode == history ]]; then output="$output-history"; fi
 if [[ $scale == 200 ]]; then output="$output-scale200"; fi
 install -d -m700 "$output"
-python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --mode "$mode" --toolkit-scale "$scale" > "$output/plan.json"
-mapfile -t packages < <(python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --list)
+plan_args=(--shard "$shard" --shard-size "$shard_size" --mode "$mode" --toolkit-scale "$scale")
+if [[ -n ${MING_CATALOG_TARGETS:-} ]]; then
+  plan_args+=(--targets-json "$MING_CATALOG_TARGETS")
+fi
+python3 "$script/plan.py" "${plan_args[@]}" > "$output/plan.json"
+mapfile -t packages < <(python3 "$script/plan.py" "${plan_args[@]}" --list)
 [[ ${#packages[@]} -gt 0 ]]
 lab="ming-catalog-r27-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$shard-$memory-$mode-$scale"
 image="$lab-base"
