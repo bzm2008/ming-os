@@ -1,0 +1,141 @@
+"""Storage placement on synthetic per-test private directories only."""
+import dataclasses
+import hashlib
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets"))
+import ming_storage_routes as r
+sys.path.pop(0)
+
+ID = "626b7786-5e87-4c2f-847d-768650b14f22"
+ID2 = "47f1c12a-7971-4606-8af1-c5cac0671770"
+
+
+def target(path, uid=ID, fast=True, available=2048, healthy=None):
+    path.mkdir(mode=0o700)
+    info = path.stat()
+    return r.Target(uid, r.storage.Root(path, info.st_dev, info.st_ino, 8192*r.MIB, available*r.MIB,
+                                       fast, True), 11, healthy)
+
+
+@pytest.fixture
+def pool(tmp_path, monkeypatch):
+    folder = tmp_path.resolve()
+    home = folder / "home"
+    home.mkdir(mode=0o700)
+    choices = [target(folder/"SSD"), target(folder/"HDD", ID2, False, 5120)]
+    monkeypatch.setattr(r, "targets", lambda _: choices)
+    monkeypatch.setattr(r.storage, "mounts", lambda: {})
+    return home, choices
+
+
+def test_defaults_approval_ranking_pin_revoke(pool):
+    home, choices = pool
+    fast, large = choices
+    assert r.route(home, "cache") is None and not (home/".config").exists()
+    for t in choices:
+        r.configure(home, "approve", t)
+    assert r.route(home, "cache") == fast
+    assert r.route(home, "videos") == large
+    assert r.route(home, "downloads", 1000*r.MIB) == large
+    assert r.route(home, "videos", 6000*r.MIB) is None
+    r.configure(home, "prefer", fast)
+    assert r.route(home, "videos") == fast
+    choices.remove(fast)
+    assert r.route(home, "cache") is None
+    assert r.policy(home)["preferred"] == ID
+    r.configure(home, "revoke", ID)
+    assert r.route(home, "videos") == large
+    choices[0] = dataclasses.replace(large, healthy=False)
+    assert r.route(home, "downloads") is None
+    r.configure(home, "disable")
+    assert not r.policy(home)["enabled"]
+
+
+def test_never_trust_different_inode_or_symlink(pool):
+    home, choices = pool
+    fast = choices[0]
+    r.configure(home, "approve", fast)
+    choices[0] = dataclasses.replace(fast, root=dataclasses.replace(fast.root, inode=5))
+    assert r.route(home, "downloads") is None
+    choices[0] = fast
+    folder = fast.root.path / r.FOLDERS["downloads"]
+    folder.symlink_to(home)
+    with pytest.raises(OSError):
+        with r.lease(home, "downloads"):
+            pytest.fail()
+    assert folder.is_symlink()
+
+
+def test_migrate_readback_exclusive_and_no_source_damage(pool):
+    home, choices = pool
+    fast = choices[0]
+    r.configure(home, "prefer", fast)
+    source = home / "文件.zip"
+    source.write_bytes(os.urandom(r.MIB + 17))
+    events = []
+    saved = r.migrate(home, source, "downloads", fast, lambda done, total: events.append((done, total)))
+    assert events[-1][0] == events[-1][1] and saved.read_bytes() == source.read_bytes()
+    assert saved.parent == fast.root.path / r.FOLDERS["downloads"]
+    record = r.policy(home)["transfer"]
+    assert not record["pending"] and record["digest"] == hashlib.sha256(source.read_bytes()).hexdigest()
+    with pytest.raises(FileExistsError):
+        r.migrate(home, source, "downloads", fast, lambda *_: None)
+    r.configure(home, "clear")
+    assert saved.read_bytes() == source.read_bytes() and not r.policy(home)["transfer"]
+
+
+@pytest.mark.parametrize("case", ["offline", "replug", "full", "source", "swap", "tamper", "pause"])
+def test_interrupted_or_replaced(pool, case):
+    home, choices = pool
+    fast = choices[0]
+    r.configure(home, "approve", fast)
+    source = home / "草稿.pdf"
+    source.write_bytes(b"x" * (r.MIB + 10))
+    folder = fast.root.path / r.FOLDERS["downloads"]
+
+    def interrupt(done, total):
+        if done != r.MIB:
+            return
+        if case == "offline":
+            choices.clear()
+        elif case == "replug":
+            choices[0] = dataclasses.replace(fast, generation=12)
+        elif case == "source":
+            source.write_bytes(b"y")
+        elif case == "swap":
+            folder.rename(folder.with_name("旧"))
+            folder.symlink_to(home)
+        elif case == "full":
+            raise OSError(28, "ENOSPC")
+        elif case == "pause":
+            raise InterruptedError()
+        elif case == "tamper":
+            source.rename(home / "新")
+            source.symlink_to(home / "新")
+
+    with pytest.raises((OSError, ValueError)):
+        r.migrate(home, source, "downloads", fast, interrupt)
+    assert r.policy(home)["transfer"]["pending"] and source.exists()
+    assert not list(folder.glob(".ming-copy-*"))
+    if not folder.is_symlink():
+        assert not (folder/source.name).exists()
+    with pytest.raises(ValueError, match="上次"):
+        r.migrate(home, source, "downloads", fast, lambda *_: None)
+
+
+def test_hidden_and_linked_files_are_not_migrated(pool):
+    home, choices = pool
+    r.configure(home, "approve", choices[0])
+    hidden = home / ".key"
+    hidden.write_text("fixture")
+    link = home / "public"
+    link.symlink_to(hidden)
+    for path in (hidden, link, Path("/etc/os-release")):
+        with pytest.raises((OSError, ValueError)):
+            r.migrate(home, path, "downloads", choices[0], lambda *_: None)
+    assert not r.policy(home)["transfer"]
