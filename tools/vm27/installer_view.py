@@ -1,4 +1,5 @@
 """Closed-loop mode selection for the empty 48 GiB disk in the installer lab."""
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -56,6 +57,20 @@ def inspect_disks(vm, origin, expected):
         require(mode(im.convert('RGB'), origin) == 'empty', 'disk review changed installation policy')
 
 
+# Exact pixels of the entire selected name, size, unit and device node in
+# the two reviewed BIOS and UEFI runs. The 48 MiB decoy has another digest.
+# This recognizer is only used on the fixed-size, synthetic writable test.
+SYSTEM_LABELS = {
+    "3fed8cf37c38067bd9064c029eff8e847f9d71da3bf4ee13a2ef8c5eabcf627f": "/dev/vdb",
+    "5bfdb4242a9b07c96d5541faeffe1ae938756bbb32a43fe9a751da65b6a28be3": "/dev/vda",
+}
+
+
+def selected_label(frame):
+    require(frame.size == (1280,800), 'wrong storage geometry')
+    return hashlib.sha256(frame.convert("RGB").crop((517,79,674,101)).tobytes()).hexdigest()
+
+
 def select_disposable_storage(vm):
     """Choose the disk by the visible selection, never by relative disk order."""
     media = json.loads((vm.out / 'live-media.json').read_bytes())
@@ -73,19 +88,34 @@ def select_disposable_storage(vm):
         move(vm, 1200, 695)
         time.sleep(.65)
         with Image.open(vm.capture("storage-partition-" + str(attempt))) as frame:
+            if cow:
+                digest = selected_label(frame)
+                target = SYSTEM_LABELS.get(digest)
+                if target:
+                    require(attempt > 0 and target == "/dev/vdb", "exercise a reversed, non-first system disk")
+                    # Confirm the independent partition bar capacity label, in
+                    # addition to QMP's exact 48 GiB virtual-size and device map.
+                    sizes = [ocr(frame, (382,582,452,611), lang="eng", mode=7, scale=k) for k in (3,5)]
+                    readback = next((v for v in sizes if re.search(r"48[.,]00GiB", v, re.I)), None)
+                    require(readback is not None, "the filesystem size label disagrees with QMP")
+                    with Image.open(vm.capture("storage-confirmed-device")) as second:
+                        require(selected_label(second)==digest, "selection changed")
+                    (vm.out/"storage-install-target.json").write_text(json.dumps(dict(
+                        device=target, size_gib=48, selection_attempt=attempt, other_drives_readonly=False,
+                        exact_visible_label_sha256=digest, independent_size_read=True,
+                        device_serial="MingSystem", qmp_file="disposable.qcow2")))
+                    return readback, target
             fields = [ocr(frame, (497, 72, 859, 107), lang="eng", mode=7, scale=k) for k in (3, 5)]
         for observed in fields:
             match = re.search(r"48[.,]00GiB\(/dev/(vd[ab])\)", observed, re.I)
-            if match:
-                if cow:
-                    require(attempt > 0, 'fixture requires a different initial disk')
+            if match and not cow:
                 target = "/dev/" + match.group(1).lower()
                 (vm.out / "storage-install-target.json").write_text(json.dumps(
                     dict(device=target, size_gib=48, selection_attempt=attempt, other_drives_readonly=not cow)))
                 return observed, target
         if attempt == 5:
             break
-        # The list contains only the private test disk and read-only synthetic drives.
+        # The list contains only validated temporary images. No host disks.
         # Selecting a row does not apply the erase policy or confirm installation.
         vm.click(566, 89)
         time.sleep(.3)
