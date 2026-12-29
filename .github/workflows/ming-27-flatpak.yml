@@ -1,17 +1,17 @@
 name: Ming 27 Flatpak transaction lab
 on:
   push:
-    branches: [codex/ming-os-27-rc2]
-    paths: ['tools/qa/flatpak27/request']
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/flatpak27/release-request']
 permissions:
   contents: read
 jobs:
   flatpak:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc2'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Check signatures, pinned revisions and real sandbox launch inside a disconnected VM
@@ -19,7 +19,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -yqq --no-install-recommends qemu-system-x86
           bash tools/qa/flatpak27/kvm
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: ming27-flatpak

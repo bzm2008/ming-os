@@ -1,20 +1,21 @@
 #!/bin/bash
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == bzm2008/ming-os ]]
-[[ ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-rc2 && -c /dev/kvm && -d ${RUNNER_TEMP:?} ]]
+[[ ${GITHUB_REF:-} == refs/heads/codex/ming-os-27-release && -c /dev/kvm && -d ${RUNNER_TEMP:?} ]]
 guest=$(mktemp -d "$RUNNER_TEMP/flatpak27.XXXXXXXX")
 output="$RUNNER_TEMP/flatpak27.json"
 printf '%s\n' '{"passed":false,"step":"prepare"}' > "$output"
 trap 'sudo rm -f -- "$guest/kernel" "$guest/root.cpio.gz" "$guest/console";rmdir "$guest"' EXIT
 timeout --kill-after=10s 480s docker run --rm -v "$PWD/apps/ming-compat:/src/app:ro" \
-    -v "$PWD/tools/qa/flatpak27:/src/qa:ro" -v "$guest:/out:rw" debian:13 bash -euo pipefail -c '
+    -v "$PWD/assets:/src/assets:ro" -v "$PWD/tools/qa/flatpak27:/src/qa:ro" -v "$guest:/out:rw" debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash -euo pipefail -c '
     apt-get update -qq
     DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends -o Acquire::Retries=3 \
         linux-image-cloud-amd64 busybox cpio gzip iproute2 passwd python3 ca-certificates \
-        dbus dbus-daemon flatpak gir1.2-flatpak-1.0 python3-gi ostree gnupg gcc libc6-dev libc-bin
+        dbus dbus-daemon python3-dbus xdg-desktop-portal flatpak gir1.2-flatpak-1.0 python3-gi ostree gnupg gcc libc6-dev libc-bin
     useradd -m -u 1000 -s /bin/bash sandboxuser
     install -d /lab/apps/ming-compat /lab/tools/qa/flatpak27
     install -m644 /src/app/{flatpak27,packages}.py /lab/apps/ming-compat/
+    install -m644 /src/assets/{ming_permissions27,ming_portal27}.py /lab/apps/ming-compat/
     install -m644 /src/qa/offline.sh /lab/tools/qa/flatpak27/
     install -m755 /src/qa/kvm-init /init
     cp /boot/vmlinuz-* /out/kernel
@@ -29,5 +30,6 @@ sudo timeout --kill-after=5s 260s qemu-system-x86_64 -machine q35,accel=kvm -cpu
     -initrd "$guest/root.cpio.gz" -append 'console=ttyS0 quiet panic=1 rdinit=/init' > "$guest/console"
 tr -d '\r' <"$guest/console" | tail -37
 grep -q '^MING_FLATPAK_OK' "$guest/console"
-test "$(grep -c '^PASS:' "$guest/console")" = 2
-printf '%s\n' '{"passed":true,"scope":"diskless Debian 13 KVM / no NIC / synthetic user and private temporary repository","install":true,"verified_update":true,"launch":true,"remove":true}' > "$output"
+test "$(grep -c '^PASS:' "$guest/console")" = 3
+grep -q '^PASS: personal portal decisions and sandbox isolation' "$guest/console"
+printf '%s\n' '{"passed":true,"scope":"diskless Debian 13 KVM / no NIC / synthetic user and private temporary repository","install":true,"verified_update":true,"portal_changes":true,"filesystem_access_revoked":true,"network_namespace_revoked":true,"rechecked_after_upgrade":true,"launch":true,"remove":true}' > "$output"

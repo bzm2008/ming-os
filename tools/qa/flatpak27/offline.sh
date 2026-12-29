@@ -48,6 +48,8 @@ EOF
   cat > "$folder/program.c" <<'EOF'
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
 int main(void) {
     const char *data = getenv("XDG_DATA_HOME");
     if (!data) return 10;
@@ -56,7 +58,17 @@ int main(void) {
     FILE *marker = fopen(path, "w");
     if (!marker) return 12;
     fputs(VERSION "\n", marker);
-    return fclose(marker) == 0 ? 0 : 13;
+    if (fclose(marker)) return 13;
+    struct stat space;
+    if (stat("/proc/self/ns/net", &space)) return 14;
+    const char *home = getenv("HOME");
+    if (!home || snprintf(path, sizeof(path), "%s/Documents/permission-fixture", home) >= (int)sizeof(path)) return 15;
+    int readable = access(path, R_OK) == 0;
+    if (snprintf(path, sizeof(path), "%s/ming-access", data) >= (int)sizeof(path)) return 16;
+    FILE *state = fopen(path, "w");
+    if (!state) return 17;
+    fprintf(state, "%llu %d\n", (unsigned long long)space.st_ino, readable);
+    return fclose(state) == 0 ? 0 : 18;
 }
 EOF
   gcc -static -Os -DVERSION=\""$version"\" "$folder/program.c" -o "$folder/files/bin/fixture"
@@ -67,7 +79,7 @@ Name=Ming Fixture
 Exec=fixture
 Categories=Utility;
 EOF
-  flatpak build-finish --command=fixture "$folder"
+  flatpak build-finish --command=fixture --share=network --filesystem=xdg-documents:ro "$folder"
   flatpak build-export "$@" "$repository" "$folder" stable
 }
 build_app org.ming.RemoteFixture v1 "$fixture/repo" --gpg-sign="$key" --gpg-homedir="$GNUPGHOME"
@@ -85,6 +97,9 @@ SuggestRemoteName=should-not-exist
 GPGKey=not-a-trust-anchor
 EOF
 sed "s|Url=file://$fixture/repo|Url=https://example.invalid/untrusted|" "$fixture/remote.flatpakref" > "$fixture/unknown.flatpakref"
+mkdir -m700 "$HOME/Documents"
+printf '%s\n' 'XDG_DOCUMENTS_DIR="$HOME/Documents"' > "$XDG_CONFIG_HOME/user-dirs.dirs"
+printf '%s\n' "retained data" > "$HOME/Documents/permission-fixture"
 export PYTHONPATH="$root/apps/ming-compat" MING_FLATPAK_FIXTURE="$fixture"
 
 # Use a temporary D-Bus session for each phase of the application lifecycle.
@@ -98,6 +113,7 @@ import json
 
 import flatpak27 as fp
 from packages import Problem, inspect
+import ming_portal27 as privacy
 
 folder = Path(os.environ['MING_FLATPAK_FIXTURE'])
 
@@ -112,6 +128,35 @@ def run_and_read(item, expected):
             return
         time.sleep(0.1)
     raise RuntimeError('The sandboxed fixture did not write its expected marker: ' + expected)
+
+def check_access(item, expected, version):
+    state = marker(item).with_name("ming-access")
+    state.unlink(missing_ok=True)
+    marker(item).unlink(missing_ok=True)
+    run_and_read(item, version)
+    for _ in range(40):
+        if state.exists() and state.read_text().endswith("\n"):
+            break
+        time.sleep(.05)
+    current, can_read = map(int, state.read_text().split())
+    assert (current == os.stat("/proc/self/ns/net").st_ino) == expected, "network namespace"
+    assert bool(can_read) == expected, "document access"
+    assert (Path.home() / "Documents/permission-fixture").read_text() == "retained data\n"
+
+
+def check_portals(app_id):
+    store = privacy.Portal()
+    try:
+        for key in privacy.PORTALS:
+            original = store.get(app_id, key)
+            assert not original
+            store.change(app_id, key, "deny")
+            assert store.get(app_id, key) == (("NONE", "0") if key == "location" else ("no",))
+            store.change(app_id, key, "ask")
+            assert store.get(app_id, key) == original
+    finally:
+        store.close()
+
 
 def install(filename):
     review = inspect(folder / filename)
@@ -135,10 +180,17 @@ if phase == 'first':
     assert not any(candidate['ref'] == local['ref'] for candidate in fp.list_apps())
     remote = install('remote.flatpakref')
     assert remote['can_update']
-    run_and_read(remote, 'v1')
+    check_access(remote, True, "v1")
+    app_id = remote["app_id"]
+    check_portals(app_id)
+    privacy.set_static(app_id, "network", False)
+    privacy.revoke_folder(app_id, "xdg-documents")
+    check_access(remote, False, "v1")
+    assert "network" not in privacy.effective(app_id)["shared"]
+    print("PASS: personal portal decisions and sandbox isolation before and after revocation")
     assert not fp.inspect_update(remote)['available']
     (folder/'installed.json').write_text(json.dumps(remote))
-    assert not any('should-not-exist' in r for r in subprocess.check_output(['flatpak', 'remotes', '--user', '--columns=name'], text=True).splitlines())
+    assert not any('should-not-exist' in r for r in subprocess.check_output(['flatpak', 'remotes', '--user', '--columns=name'], universal_newlines=True).splitlines())
     print('PASS: unknown source, origin bundle rejection, user-scoped bundle and signed reference, sandbox launch, removal and personal data retention')
 else:
     item = json.loads((folder/'installed.json').read_text())
@@ -152,7 +204,7 @@ else:
         raise RuntimeError('A changed version review was accepted')
     updated = fp.update_app(review)
     assert updated['commit'] == review['commit'] and updated['commit'] != item['commit']
-    run_and_read(updated, 'v2')
+    check_access(updated, False, 'v2')
     fp.remove_app(updated)
     assert marker(updated).read_text().strip() == 'v2'
     assert fp.list_apps() == []
