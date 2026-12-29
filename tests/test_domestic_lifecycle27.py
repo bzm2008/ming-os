@@ -133,3 +133,82 @@ class OfflineDomesticTest(unittest.TestCase):
         self.assertIn('owner["inspect_prompt"]', source)
         self.assertIn('["/usr/bin/apt-get", "-s", "--no-download"', source)
         self.assertIn('os.listdir("/sys/class/net")', source)
+
+
+class WebKitDependencyTest(unittest.TestCase):
+    def test_cache_request_is_opt_in_only_for_one_approved_target(self):
+        obj = dict(image="52510475308 " + "a"*40 + " " + "b"*64 + " 1869520896",
+                   apps=["tiny-rdm"], attempt=2, dependencies="webkit41")
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "input"
+            path.write_text(json.dumps(obj))
+            self.assertEqual(media["request"](path), obj)
+            for change in (dict(apps=["switchhosts"]), dict(apps=["rubick", "tiny-rdm"]),
+                           dict(dependencies="anything"), dict(dependencies=None)):
+                path.write_text(json.dumps(dict(obj, **change)))
+                with self.assertRaises(ValueError):
+                    media["request"](path)
+
+    def test_signed_index_requires_expected_suite_validity_and_amd64_packages(self):
+        sample = ("Origin: Debian\nCodename: trixie-security\nArchitectures: all amd64 arm64\n"
+                  "Date: Tue, 29 Dec 2026 00:00:00 UTC\nValid-Until: Tue, 05 Jan 2027 00:00:00 UTC\n"
+                  "SHA256:\n " + "a"*64 + "      321 main/binary-amd64/Packages\n"
+                  " " + "b"*64 + " 32 main/binary-amd64/Packages.xz\n")
+        parse = host.DEPS["signed_index"]
+        now = 1798544221
+        self.assertEqual(parse(sample, "trixie-security", now)[:2], ("a"*64, 321))
+        for value in (sample.replace("Debian", "unknown"), sample.replace("trixie-security", "trixie"),
+                      sample.replace("05 Jan 2027", "05 Jan 2026"), sample.replace("amd64", "i386"),
+                      sample.replace("Valid-Until:", "Unknown:")):
+            with self.assertRaises(RuntimeError):
+                parse(value, "trixie-security", now)
+
+    def test_additive_solver_and_cache_files_cannot_replace_existing_packages(self):
+        deps = host.DEPS
+        before = deps["inventory"](b"Package: libc6\nStatus: install ok installed\nVersion: 2.41-1\nArchitecture: amd64\n")
+        self.assertEqual(before, {"libc6": ["2.41-1", "amd64"]})
+        root = deps["ROOT"]
+        text = f"Inst {root} (2.50 Debian-Security:13/stable-security [amd64])\n"
+        self.assertEqual(deps["planned"](text, before), {root: "2.50"})
+        for extra in ("Remv libc6", "Purg other", "Inst libc6 (2.42 x)", "Inst libc6 [2.41-1] (2.42 x)", text):
+            with self.assertRaises(RuntimeError):
+                deps["planned"](text + extra, before)
+        row = dict(package=root, architecture="amd64", sha256="a"*64, version="2.50", size=124,
+                   file=root+"_2.50_amd64.deb")
+        deps["validate_archives"]([row], before)
+        for delta in (dict(architecture="arm64"), dict(file="../other.deb"), dict(size=0),
+                      dict(sha256="a"*63), dict(version="2.51"), dict(file=root+"_2.50_amd64.deb/..")):
+            with self.assertRaises(RuntimeError):
+                deps["validate_archives"]([dict(row, **delta)], before)
+        with self.assertRaises(RuntimeError):
+            deps["validate_archives"]([row, row], before)
+
+    def test_guest_requires_matching_actions_and_versions_for_each_package(self):
+        expected = {"tinyrdm": "1.2.6", "libwebkit2gtk-4.1-0": "2.50"}
+        lines = [f"{action} {n} ({v} local [amd64])" for action in ("Inst", "Conf") for n, v in expected.items()]
+        text = "\n".join(lines)
+        self.assertTrue(guest.cache_plan(text, expected))
+        for bad in (text+"\nRemv libc6", text.replace("2.50", "2.51"), "\n".join(lines[1:]),
+                    text+"\n"+lines[-1], text+"\nInst extra (1.0 test)", text.replace(" (2.50", " [2.49] (2.50")):
+            self.assertFalse(guest.cache_plan(bad, expected))
+        self.assertEqual(guest.apt_error("Depends: library but it is not installable"), "no-candidate")
+        self.assertEqual(guest.apt_error("E: Unable to fetch some archives"), "missing-archive")
+
+    def test_prefetch_never_substitutes_for_authorized_on_demand_install(self):
+        report = complete_result()
+        report["dependency_cache"] = dict(archives=[{}], installed_by_store_transaction=True)
+        for stage in guest.PHASES:
+            report[stage]["expected_installed_set"] = True
+        old = report["old"]["guest"]
+        old.update(apt_only_target=False, cache_count=1, apt_actions=4,
+                   cache_verified=True, dependency_plan_exact=True)
+        self.assertTrue(host.complete(report))
+        for key in ("cache_verified", "dependency_plan_exact", "authenticated"):
+            old[key] = False
+            self.assertFalse(host.complete(report))
+            old[key] = True
+        report["new"]["expected_installed_set"] = False
+        self.assertFalse(host.complete(report))
+        report["new"]["expected_installed_set"] = True
+        report["dependency_cache"]["installed_by_store_transaction"] = False
+        self.assertFalse(host.complete(report))

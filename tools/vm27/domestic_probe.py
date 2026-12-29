@@ -15,6 +15,7 @@ from update_fixture import appliance, identity, require
 
 HERE = Path(__file__).resolve().parent
 MEDIA = runpy.run_path(str(HERE.parent / "qa/domestic27/media.py"))
+DEPS = runpy.run_path(str(HERE.parent / "qa/domestic27/dependencies.py"))
 DMI = "type=1,manufacturer=QEMU,product=MingQADomestic,version="
 MOUNT = "run-mingdom27.mount"
 RELAY = "ming-qa-domestic.service"
@@ -40,6 +41,79 @@ def host_files(vm, g):
             "/usr/share/polkit-1/actions/org.mingos.store.manage.policy")}
 
 
+def verify_indexes(g, proof):
+    require(set(proof["indexes"]) == set(DEPS["SUITES"]), "index set")
+    for suite, index in proof["indexes"].items():
+        prefix = DEPS["prefix"](suite)
+        require(index["filename"] in [prefix + DEPS["SUFFIX"] + s for s in ("", ".lz4", ".gz", ".xz", ".zst")]
+                and DEPS["SHA"].fullmatch(index["packages_sha256"])
+                and ((suite == "trixie" and index["valid_until"] is None) or index["valid_until"] > time.time()),
+                "index identity")
+        for filename, expected in ((prefix + "_InRelease", index["inrelease"]),
+                                   (index["filename"], index["packed_sha256"])):
+            path = DEPS["LISTS"] + filename
+            require(g.is_file(path) and g.realpath(path) == path and g.statns(path)["st_uid"] == 0
+                    and g.checksum("sha256", path) == expected, "candidate signed index mismatch")
+
+
+def stage_cache(vm, g):
+    save(vm, "dependency-baseline")
+    location = vm.cache / "verified.json"
+    require(vm.plan["app"] == "tiny-rdm" and location.is_file() and location.resolve() == location
+            and location.stat().st_size < 65536, "dependency input")
+    proof = json.loads(location.read_bytes())
+    vm.baseline = DEPS["inventory"](g.read_file("/var/lib/dpkg/status"))
+    require(proof["iso_sha256"] == vm.report["iso_sha256"] and DEPS["SHA"].fullmatch(proof["keyring_sha256"])
+            and proof["baseline_sha256"] == DEPS["fingerprint"](vm.baseline)
+            and proof["package_count"] == len(vm.baseline), "installed baseline")
+    save(vm, "dependency-index-check")
+    verify_indexes(g, proof)
+    DEPS["validate_archives"](proof["archives"], vm.baseline)
+    save(vm, "dependency-cache")
+    cache = DEPS["CACHE"]
+    for directory in ("/var/cache/apt", cache):
+        if not g.exists(directory):
+            require(not g.is_symlink(directory) and g.realpath(str(Path(directory).parent)) == str(Path(directory).parent),
+                    "cache parent")
+            g.mkdir(directory)
+            g.chmod(0o755, directory)
+        info = g.statns(directory)
+        require(g.is_dir(directory) and g.realpath(directory) == directory and info["st_uid"] == 0
+                and not info["st_mode"] & 0o022, "cache directory")
+    require(not any(item.endswith(".deb") for item in g.ls(cache)), "non-empty cache")
+    for row in proof["archives"]:
+        path = vm.cache / row["file"]
+        target = cache + "/" + row["file"]
+        require(path.is_file() and path.resolve() == path and path.stat().st_nlink == 1
+                and path.stat().st_size == row["size"] and guest.digest(path) == row["sha256"]
+                and not g.exists(target) and not g.is_symlink(target), "dependency asset")
+        g.upload(str(path), target)
+        g.chmod(0o644, target)
+        require(g.statns(target)["st_uid"] == 0 and g.checksum("sha256", target) == row["sha256"],
+                "cache changed")
+    vm.plan["dependencies"] = proof["archives"]
+    vm.report["dependency_cache"] = dict(proof, mode="prefetched-only", installed_before_authorization=False,
+                                         signed_indexes_match=True, baseline_exact=True)
+    save(vm, "dependency-cache-verified")
+
+
+def cache_readback(vm, g, phase, completed):
+    proof = vm.report["dependency_cache"]
+    verify_indexes(g, proof)
+    current = DEPS["inventory"](g.read_file("/var/lib/dpkg/status"))
+    expected = dict(vm.baseline)
+    if phase != "old" or completed:
+        expected.update({r["package"]: [r["version"], r["architecture"]] for r in proof["archives"]})
+    if completed and phase != "remove":
+        expected[vm.plan["package"]] = [vm.plan[phase]["version"], "amd64"]
+    elif not completed and phase != "old":
+        previous = "old" if phase == "new" else "new"
+        expected[vm.plan["package"]] = [vm.plan[previous]["version"], "amd64"]
+    vm.report[phase]["expected_installed_set"] = current == expected
+    vm.report[phase]["installed_set_sha256"] = DEPS["fingerprint"](current)
+    require(current == expected, "unexpected package changes")
+
+
 def prepare(vm):
     with appliance(vm, False) as (g, build):
         vm.original = host_files(vm, g)
@@ -48,6 +122,8 @@ def prepare(vm):
         prefix = b"Package: " + vm.plan["package"].encode() + b"\n"
         require(not any(p.startswith(prefix) for p in g.read_file("/var/lib/dpkg/status").split(b"\n\n")),
                 "package not absent")
+        if vm.cache:
+            stage_cache(vm, g)
         systems = "/etc/systemd/system/"
         link = systems + "multi-user.target.wants/" + RELAY
         for path in (guest.ENTRY, str(guest.ROOT), link, systems + MOUNT, systems + RELAY,
@@ -196,15 +272,22 @@ def checked(data):
     return data
 
 
-def accepted(data, phase):
-    common = ("media_readonly", "offline", "input_verified", "apt_only_target", "authenticated",
+def accepted(data, phase, dependencies=0):
+    common = ("media_readonly", "offline", "input_verified", "authenticated",
               "package_readback", "store_journal", "marker_retained", "audit_clean")
     if data.get("outcome") != "done" or not all(data.get(k) is True for k in common):
+        return False
+    if phase == "old" and dependencies:
+        if (data.get("apt_only_target") is not False or data.get("cache_count") != dependencies
+                or not data.get("cache_verified") or not data.get("dependency_plan_exact")):
+            return False
+    elif data.get("apt_only_target") is not True:
         return False
     if phase == "remove":
         return data.get("removed") is True and data.get("catalog_hit") is True and data.get("apt_actions") == 1
     return (phase in ("old", "new") and data.get("entry_verified") is True and data.get("window_stable") is True
-            and data.get("apt_actions") == 2 and 180 <= data.get("width", 0) <= 4096
+            and data.get("apt_actions") == 2 * (1 + (dependencies if phase == "old" else 0))
+            and 180 <= data.get("width", 0) <= 4096
             and 100 <= data.get("height", 0) <= 4096 and data.get("process_count", 0) > 0
             and data.get("sandbox_disabled") is False
             and (phase == "old" or data.get("bad_archive_rejected") and data.get("previous_intact")))
@@ -223,9 +306,12 @@ def inspect(vm, phase, completed):
                    if r.startswith(b"Package: " + package + b"\n")]
         installed = [r for r in entries if b"Status: install ok installed" in r]
         row["installed_on_disk"] = len(installed) == 1
+        if vm.cache:
+            cache_readback(vm, g, phase, "transaction" in row["events"])
         if not completed:
             return
-        require(row["events"] == order(phase) and row["submitted"] and accepted(data, phase), "cycle")
+        require(row["events"] == order(phase) and row["submitted"]
+                and accepted(data, phase, len(plan.get("dependencies", []))), "cycle")
         desktop = "/usr/share/applications/" + plan["desktop"]
         if phase == "remove":
             require(not installed and not g.exists(desktop), "not removed")
@@ -253,6 +339,8 @@ def inspect(vm, phase, completed):
                         for line in g.read_file(logfile).splitlines()), "dpkg action")
             row["dpkg_action"] = "install" if phase == "old" else "upgrade"
             row["version"] = plan[phase]["version"]
+            if vm.cache and phase == "old":
+                vm.report["dependency_cache"]["installed_by_store_transaction"] = True
         mark = str(guest.MARKER)
         require(g.is_file(mark) and g.realpath(mark) == mark and g.filesize(mark) == len(guest.CONTENT)
                 and g.read_file(mark) == guest.CONTENT and g.statns(mark)["st_mode"] & 0o777 == 0o600
@@ -261,11 +349,15 @@ def inspect(vm, phase, completed):
 
 
 def complete(report):
+    cache = report.get("dependency_cache", {})
+    if cache and not cache.get("installed_by_store_transaction"):
+        return False
     for phase in guest.PHASES:
         row = report.get(phase, {})
         data = row.get("guest", {})
         if (not row.get("disk_readback") or row.get("events") != order(phase) or not row.get("qmp_readonly")
-                or not accepted(data, phase) or not row.get("hosts_and_policy_unchanged")):
+                or (cache and not row.get("expected_installed_set"))
+                or not accepted(data, phase, len(cache.get("archives", []))) or not row.get("hosts_and_policy_unchanged")):
             return False
         if phase != "old" and (not data.get("profile_retained") or not 0 < data.get("profile_files", 0) <= 64):
             return False
@@ -360,6 +452,7 @@ def main(folder, app):
         vm.owner_check = True
         vm.interaction_check = vm.metrics = vm.extended = vm.observe_display = False
         vm.plan, vm.report, vm.medium = plan, report, medium
+        vm.cache = folder / "deps" if selected.get("dependencies") == "webkit41" else None
         vm.source = HERE.parents[1] / "pinned-domestic-source"
         vm.report_path = folder / "domestic-report.json"
         try:

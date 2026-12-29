@@ -28,13 +28,16 @@ INVALID = b"not an installable archive\n"
 def request(path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size < 1024, "request")
     obj = json.loads(path.read_bytes())
-    require(set(obj) == {"image", "apps", "attempt"} and type(obj["image"]) is str and re.fullmatch(
+    require(set(obj) in ({"image", "apps", "attempt"}, {"image", "apps", "attempt", "dependencies"})
+            and type(obj["image"]) is str and re.fullmatch(
         r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", obj["image"])
         and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 9999, "image pin")
     apps = obj["apps"]
     require(type(apps) is list and 1 <= len(apps) <= len(PILOT)
             and all(type(app) is str and app in PILOT for app in apps)
             and len(set(apps)) == len(apps), "application selection")
+    require("dependencies" not in obj or (obj["dependencies"] == "webkit41" and apps == ["tiny-rdm"]),
+            "dependency selection")
     return obj
 
 
@@ -105,6 +108,7 @@ if __name__ == "__main__":
             obj = request(HERE.parents[1] / "vm27/domestic-request")
             print("apps=" + json.dumps(obj["apps"], separators=(",", ":")))
             print("image=" + obj["image"])
+            print("dependencies=" + obj.get("dependencies", "none"))
         else:
             prepare(sys.argv[1], Path(sys.argv[2]))
     except Exception as exc:

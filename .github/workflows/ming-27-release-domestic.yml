@@ -14,6 +14,7 @@ jobs:
     outputs:
       apps: ${{ steps.selection.outputs.apps }}
       image: ${{ steps.selection.outputs.image }}
+      dependencies: ${{ steps.selection.outputs.dependencies }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -92,6 +93,29 @@ jobs:
           timeout --kill-after=5s 720s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true CI=true \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             /usr/bin/python3 -IB tools/qa/domestic27/media.py "$DOMESTIC_APP" "$RUNNER_TEMP/objects"
+      - name: Prefetch the optional WebKitGTK closure from signed indexes in this exact ISO
+        if: needs.scope.outputs.dependencies == 'webkit41' && matrix.app == 'tiny-rdm'
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          echo '{"passed":false,"stage":"dependency-extraction"}' > "$RUNNER_TEMP/domestic-report.json"
+          sudo apt-get -yqq --no-install-recommends squashfs-tools xorriso
+          /usr/bin/python3 -IB tools/qa/domestic27/dependencies.py extract "$RUNNER_TEMP"
+          echo '{"passed":false,"stage":"dependency-trust"}' > "$RUNNER_TEMP/domestic-report.json"
+          timeout 240s docker build --platform linux/amd64 -t ming-domestic-apt - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update -qq && \
+              apt-get install --no-install-recommends -yqq ca-certificates gpgv python3
+          DOCKER
+          install -d -m700 "$RUNNER_TEMP/deps"
+          echo '{"passed":false,"stage":"dependency-download"}' > "$RUNNER_TEMP/domestic-report.json"
+          timeout --kill-after=8s 450s docker run --rm --init --platform linux/amd64 --user "$(id -u):$(id -g)" \
+            --read-only --cap-drop=ALL --security-opt=no-new-privileges --memory=1536m --cpus=2 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=384m -e LC_ALL=C \
+            -v "$PWD/tools/qa/domestic27/dependencies.py:/dependencies.py:ro" \
+            -v "$RUNNER_TEMP/dependency-input:/input:ro" -v "$RUNNER_TEMP/deps:/output:rw" \
+            ming-domestic-apt /usr/bin/python3 -IB /dependencies.py fetch
       - name: Fresh isolated KVM and a real local Store transaction per boot
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}

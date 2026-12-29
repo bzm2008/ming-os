@@ -29,15 +29,16 @@ MARKER = HOME / "domestic-qa-document.txt"
 CONTENT = "Ming OS 27 合成测试资料\n".encode()
 PHASES = ("old", "new", "remove")
 EVENTS = ("session", "review", "authorization", "transaction", "launched", "done")
-ERRORS = ("identity", "media", "session-invalid", "not-clean", "dependency", "apt-plan", "negative",
+ERRORS = ("identity", "media", "session-invalid", "not-clean", "dependency", "apt-plan", "cache", "apt-origin",
+          "no-candidate", "missing-archive", "bad-archive", "apt-conflict", "apt-permission", "negative",
           "no-catalog", "bad-catalog", "review-timeout", "request", "agent", "message", "user", "entry",
           "focus-lost", "authorization-timeout", "install-failed", "transaction-timeout", "readback",
           "desktop", "process", "no-window", "renderer", "sandbox-disabled", "state", "unexpected")
-FLAGS = ("media_readonly", "offline", "input_verified", "apt_only_target", "bad_archive_rejected",
+FLAGS = ("cache_verified", "dependency_plan_exact", "media_readonly", "offline", "input_verified", "apt_only_target", "bad_archive_rejected",
          "previous_intact", "authenticated", "package_readback", "store_journal", "entry_verified",
          "window_stable", "renderer_restricted", "sandbox_disabled", "exited_after_close",
          "marker_retained", "profile_retained", "audit_clean", "catalog_hit", "removed")
-COUNTS = ("profile_files", "width", "height", "process_count", "renderer_count", "filtered",
+COUNTS = ("cache_count", "profile_files", "width", "height", "process_count", "renderer_count", "filtered",
           "no_new_privs", "window_ms", "apt_actions")
 LIBS = ("libwebkit2gtk-4.1-0", "libwebkit2gtk-4.0-37", "libgtk-3-0", "libgtk-3-0t64",
         "libayatana-appindicator3-1", "libappindicator3-1", "libnotify4", "libnss3", "libxtst6", "libxss1")
@@ -123,6 +124,55 @@ def apt_plan(output, package, version, removing):
                       + r"(?:\s|\))", output, re.M) is not None)
 
 
+def cache_plan(output, expected):
+    observed = {"Inst": {}, "Conf": {}}
+    for line in output.splitlines():
+        if not line.startswith(("Inst ", "Conf ", "Remv ", "Purg ")):
+            continue
+        hit = re.match(r"^(Inst|Conf) ([a-z0-9+.-]+)(?::amd64)? \(([^ )]+)", line)
+        if not hit or hit[2] in observed[hit[1]]:
+            return False
+        observed[hit[1]][hit[2]] = hit[3]
+    return observed["Inst"] == expected == observed["Conf"]
+
+
+def cache_preflight(data, rows):
+    import apt
+    cache = apt.Cache(memonly=True)
+    data["cache_count"] = 0
+    try:
+        for row in rows:
+            path = Path("/var/cache/apt/archives") / row["file"]
+            require(verify_file(path, row) and path.stat().st_uid == 0 and not path.stat().st_mode & 0o022, "cache")
+            require(row["package"] in cache, "no-candidate")
+            item = cache[row["package"]]
+            candidate = item.candidate
+            require(not item.is_installed and candidate is not None, "no-candidate")
+            origins = [o for o in candidate.origins if o.archive != "now"]
+            require(origins and all(o.trusted is True and o.origin == "Debian"
+                    and o.label in ("Debian", "Debian-Security") and o.component == "main"
+                    and o.codename in ("trixie", "trixie-updates", "trixie-security") for o in origins)
+                    and candidate.version == row["version"] and candidate.architecture == row["architecture"]
+                    and candidate.record["SHA256"] == row["sha256"] and candidate.size == row["size"], "apt-origin")
+            data["cache_count"] += 1
+    finally:
+        cache.close()
+    data["cache_verified"] = True
+
+
+def apt_error(output):
+    text = output.lower()
+    for reason, fragments in (("no-candidate", ("no installation candidate", "not installable", "unable to locate")),
+                              ("missing-archive", ("unable to fetch", "failed to fetch", "download is disabled")),
+                              ("bad-archive", ("invalid archive", "unsupported file", "not a debian format")),
+                              ("apt-permission", ("permission denied", "could not get lock")),
+                              ("apt-conflict", ("conflicts:", "breaks:", "held broken packages")),
+                              ("dependency", ("depends:", "depends on", "unmet dependencies"))):
+        if any(part in text for part in fragments):
+            return reason
+    return "apt-plan"
+
+
 def preflight(data, plan, phase):
     media = check["run"]("findmnt", "-rn", "-M", str(MEDIA), "-o", "FSTYPE,OPTIONS").split()
     require(len(media) == 2 and media[0] == "iso9660"
@@ -159,14 +209,24 @@ def preflight(data, plan, phase):
         args = ["--no-auto-remove", "remove", package]
     else:
         args = ["--no-remove", "--no-install-recommends", "install", str(MEDIA / (phase + ".deb"))]
+    dependencies = plan.get("dependencies") if phase == "old" else None
+    if dependencies:
+        require(plan["app"] == "tiny-rdm", "cache")
+        cache_preflight(data, dependencies)
     sim = subprocess.run(["/usr/bin/apt-get", "-s", "--no-download", *args], timeout=30,
                          env=dict(os.environ, LC_ALL="C"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, errors="replace")
     data["apt_actions"] = len(re.findall(r"^(?:Inst|Remv|Purg|Conf) ", sim.stdout, re.M))
     data["mentioned_libraries"] = [lib for lib in LIBS if lib in set(re.findall(r"[\w.+-]+", sim.stdout))]
-    require(sim.returncode == 0, "dependency" if "Depends:" in sim.stdout else "apt-plan")
-    require(apt_plan(sim.stdout, package, plan.get(phase, {}).get("version"), phase == "remove"), "apt-plan")
-    data["apt_only_target"] = True
+    require(sim.returncode == 0, apt_error(sim.stdout))
+    if dependencies:
+        expected = {r["package"]: r["version"] for r in dependencies}
+        expected[package] = plan["old"]["version"]
+        require(cache_plan(sim.stdout, expected), "apt-plan")
+        data.update(apt_only_target=False, dependency_plan_exact=True)
+    else:
+        require(apt_plan(sim.stdout, package, plan.get(phase, {}).get("version"), phase == "remove"), "apt-plan")
+        data["apt_only_target"] = True
 
 
 def profile(app):
