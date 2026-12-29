@@ -121,3 +121,72 @@ cannot be promoted by a JSON file alone.
 python3 tools/qa/publisher27/verify_pilot.py publisher27.jsonl --commit "$GITHUB_SHA"
 python3 -m unittest discover -s tests -p 'test_publisher*27.py'
 ```
+
+## Grouped history and memory checks
+
+The separate `ming-27-publisher-batch.yml` is triggered only by the coordinator
+on the release branch by changing `tools/qa/publisher27/batch-request.json`.
+For example, a narrowly selected group is
+
+```json
+{"cohorts":{"gnome51":["com.github.huluti.Curtail","se.sjoerd.Graphs"]},"attempt":1}
+```
+
+The five allowed group keys are `gnome51`, `gnome50`, `kde611`, `fd25` and
+`fd26`. An empty ID list selects an entire runtime, including any candidates
+on hold. Prefer an explicit subset after review. Mixed-runtime, duplicate and
+unlisted app IDs are rejected. The ingestion order follows the checked-in
+catalog, and no URL or shell arguments are supplied through the request.
+
+The batch uses a fresh sparse ordinary image file created by genext2fs
+inside a disposable job. No host disk, existing OS image or user profile is
+attached. The five separate boots per group are:
+
+1. At 4 GiB, use the real GTK confirmations to install the signed runtime
+   once, then install each signed app. In this guest only, ask the existing
+   trusted remote for up to five successive parent commits. Require matching
+   app ID, architecture, runtime and security policy. A transaction targeting
+   the explicit historical digest must read back that digest. No old binary
+   ever enters the shipping image. Record the synthetic document and set
+   camera and notification denials through the Ming permission service.
+2. At 2 GiB without a NIC, verify a visible window, nonblank content and
+   normal exit for the seeded version. This is an old-version test only if a
+   distinct human-readable version was found.
+3. At 4 GiB, reread the exact old commit and invoke the GTK update action.
+   Require matching before and after identity, original latest commit, stable
+   document digest, UID and mode 0600, plus both portal denials on a fresh bus.
+4. At 4 GiB without a NIC, require two launches, visible X11 windows,
+   normal exits and retained decisions.
+5. At 2 GiB without a NIC, repeat the two launches, then remove the user
+   app and read back the retained document.
+
+Each offline observation records the visible area, WM_CLASS, elapsed time
+to first window, content entropy excluding the title bar, full capture hash
+and a PNG preview. Timings include polling and are unsuitable for precision
+latency claims. Review previews for blocked first-run choices, dialogs or
+missing content. The fixture does not click an agreement, log in or interact
+with third-party services. Do not infer business-feature
+success from a nonblank window. No synthetic data is a user document.
+An absent old release, changed permission set, unresolved dependency,
+ambiguous window, abnormal exit or unverified historical version prevents a
+full pass. Successful current lifecycles and validated upgrades are separate
+arrays in the summary. Failed jobs retain per-boot JSONL and can be audited
+with `python3 tools/qa/publisher27/summary.py /path/to/extracted-artifact`.
+The script also writes PNG previews and a derived summary in that directory.
+Keep original evidence intact by using a separate copy for re-analysis.
+
+## Priority and privacy
+
+[privacy-review.json](privacy-review.json) records the API digest, official
+public summary metadata and review limitations for each applicant. These
+HTTPS responses are useful for triage. The signed Flatpak plan is decisive
+for any transaction. [priority.tsv](priority.tsv) distinguishes useful
+offline work with relatively narrow static grants, extra integration review,
+online-only core features, and holds for broad device or storage exposure.
+Recheck using `python3 tools/qa/publisher27/permissions_report.py` and review
+source changes before explicitly regenerating the report. The signed source
+and all requested access remain visible even when the derived notices are
+brief. X11, PulseAudio, device nodes, host file visibility and prior overrides
+can exceed portal boundaries. Preserving a denial record does not prove the
+absence of every direct access path. None of these records authorizes Store
+publication or indicates a market-share ranking.
