@@ -90,6 +90,26 @@ def select_disposable_storage(vm):
     raise RuntimeError("could not identify the unique 48 GiB virtual disk from the partition selector")
 
 
+def historical_loader(vm, target):
+    require(vm.c04_layout_only and vm.storage_check and vm.firmware == 'bios'
+            and target in ('/dev/vda', '/dev/vdb'), 'incorrect historical witness')
+    with Image.open(vm.out / 'layout.png') as frame:
+        require(frame.size == (1280, 800), 'layout changed')
+        # Extract device names only. Distinct variants may include punctuation.
+        fields = [ocr(frame, rect, lang='eng', mode=7, scale=n) for rect in
+                  [(560, 592, 820, 617), (545, 586, 882, 621)] for n in (3, 5)]
+    visible = set()
+    for field in fields:
+        visible.update(re.findall(r'/dev/(?:vd[a-b]|sd[a-z]|nvme[0-9]+n[0-9]+)\b', field))
+    visible_target = next(iter(visible)) if len(visible) == 1 else None
+    outcome = 'indeterminate' if not visible_target else 'matched' if target == visible_target else 'mismatched'
+    (vm.out/'storage-c04-layout.json').write_text(json.dumps(dict(
+        source='published-c04', firmware='bios', system_target=target, loader_target=visible_target,
+        outcome=outcome, entered_account=False, installation_started=False, live_ui_only=True,
+        all_secondary_disks_readonly=True, default_loader_unchanged=True), indent=2))
+    print('C04 BIOS layout observation:', outcome, flush=True)
+
+
 def select(vm,iso):
     require(vm.disk==vm.work/'disposable.qcow2' and vm.proc.poll() is None
             and vm.work.parent==Path('/tmp') and iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
@@ -124,7 +144,7 @@ def select(vm,iso):
         require(mode(im,origin)=='empty','installer default must not erase anything')
         break
     x,y=origin
-    if getattr(vm, 'storage_check', False):
+    if getattr(vm, 'storage_check', False) and not getattr(vm, 'c04_layout_only', False):
         inspect_disks(vm, origin, drive_count - 1)
     for attempt in range(2):
         vm.click(x+495,y+364)

@@ -810,6 +810,11 @@ def exercise(vm,iso,cycles):
     vm.click(334,133)
     time.sleep(1.7)
     vm.capture('layout')
+    if getattr(vm, 'c04_layout_only', False):
+        # The published ISO is a witness only. Do not even open the account form.
+        from installer_view import historical_loader
+        historical_loader(vm, target)
+        return
     vm.click(1009,632)
     form=vm.wait('account',r'姓名|名字|登录名|密码|全名|password|[Uu]sername',15)
     if not re.search(r'密码|password',form,re.I):
@@ -913,6 +918,7 @@ def main():
     specialized.add_argument('--player-check', choices=('cctv1','cctv13'))
     specialized.add_argument('--input-check', action='store_true')
     specialized.add_argument('--storage-check', action='store_true')
+    specialized.add_argument('--c04-layout-only', action='store_true')
     specialized.add_argument('--lightweight-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
@@ -927,7 +933,15 @@ def main():
         vm.controls_check = args.controls_check
         vm.player_check = args.player_check
         vm.input_check = args.input_check
-        vm.storage_check = args.storage_check
+        vm.c04_layout_only = args.c04_layout_only
+        vm.storage_check = args.storage_check or args.c04_layout_only
+        if args.c04_layout_only:
+            from ab_probe import BASE
+            expected = json.loads((out/'build.json').read_bytes())
+            if (args.firmware != 'bios' or args.memory != 4096 or
+                    expected['source_commit'] != BASE[1] or expected['iso_sha256'] != BASE[2]
+                    or expected['iso_size'] != BASE[3] or expected['version'] != '27.0.0-rc.3'):
+                raise RuntimeError('wrong historical media or firmware')
         vm.lightweight_check = args.lightweight_check
         vm.interaction_check = args.interaction_check
         vm.observe_display = args.interaction_check and os.environ.get("OBSERVE_DISPLAY")=="1"
@@ -943,6 +957,9 @@ def main():
             exercise(vm,iso,args.cycles)
         finally:
             vm.stop()
+            if vm.storage_check and hasattr(vm, 'original_windows'):
+                from storage_probe import verify_windows
+                verify_windows(vm, 'final')
             for serial in vm.work.glob('*.serial'):
                 rows=[s[:220] for s in serial.read_text(errors='replace').splitlines()
                       if re.search(r'Linux version|panic|error|failed|MING27|Unable to|squashfs|live-boot',s,re.I)]
