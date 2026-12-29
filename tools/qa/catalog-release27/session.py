@@ -69,7 +69,7 @@ def package_entry(package):
 
 def make_fixture(package):
     """Only generated non-personal material, and only for apps needing an input."""
-    if package not in {'feh', 'nsxiv', 'imview', 'mupdf', 'viewpdf.app', 'pdf-presenter-console',
+    if package not in {'feh', 'nsxiv', 'imv', 'imview', 'mupdf', 'viewpdf.app', 'pdf-presenter-console',
                        'dspdfviewer', 'xine-ui', 'gmerlin', 'kylin-video'}:
         return None
     image = Image.new('RGB', (480, 320))
@@ -204,7 +204,16 @@ def main():
     wm = conn = None
     try:
         path, owned, classes = package_entry(package)
-        require(run(['xdg-user-dirs-update']).returncode == 0, 'private user folders failed to initialize')
+        config = HOME / '.config'
+        report['home_owned_by_fixture'] = HOME.stat().st_uid == UID
+        report['config_owned_by_fixture'] = config.is_dir() and config.stat().st_uid == UID
+        report['evidence_dir_writable'] = os.access(str(OUT), os.W_OK)
+        require(report['home_owned_by_fixture'] and report['config_owned_by_fixture']
+                and report['evidence_dir_writable'], 'private user or evidence directories not accessible')
+        initialized = run(['xdg-user-dirs-update'])
+        report['user_dirs_init_exit_code'] = initialized.returncode
+        require(initialized.returncode == 0 and (config / 'user-dirs.dirs').is_file(),
+                'private user folders failed to initialize')
         fixture = make_fixture(package)
         wm = subprocess.Popen(['openbox'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         require(wait_until(lambda: run(['wmctrl', '-m']).returncode == 0, 8), 'window manager unavailable')
