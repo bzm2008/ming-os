@@ -1,9 +1,9 @@
 name: Ming 27 installer view
 on:
   push:
-    branches: [codex/ming-os-27-dev]
+    branches: [codex/ming-os-27-release]
     paths:
-      - 'tools/iso27/package-check'
+      - 'assets/ming_disk_preview.py'
       - '.github/workflows/ming-27-installer-view.yml'
       - 'tools/qa/installer27_view.py'
       - 'tools/vm27/installer_view.py'
@@ -14,7 +14,7 @@ jobs:
   layout:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
-    container: debian:13
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
     steps:
       - name: Prepare a private display without any install or disk tools
         run: |
@@ -26,7 +26,7 @@ jobs:
             dbus-x11 xvfb xauth scrot xdotool tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng
           useradd -m -s /bin/bash mingpreview
           install -d -m700 -o mingpreview -g mingpreview /home/mingpreview/proof /home/mingpreview/runtime
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - name: Verify installer controls, reading order, help and selection in Xvfb
@@ -40,7 +40,7 @@ jobs:
               xvfb-run -a -s "-screen 0 ${size}x24" dbus-run-session -- python3 -IB tools/qa/installer27_view.py || fail=1
           done
           test "$fail" -eq 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: ming27-installer

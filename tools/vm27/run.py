@@ -86,8 +86,15 @@ class VM:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingQAPlayer',
                          '-audiodev','none,id=silent','-device','intel-hda','-device','hda-output,audiodev=silent'])
         extra=0
+        probe_disks = name in ('live', 'installed') and getattr(self, 'storage_check', False)
+        if probe_disks:
+            from storage_probe import windows_arguments, windows_count
+            if nic != 'none' or bool(iso) != (name == 'live') or self.firmware != 'bios':
+                raise ValueError('unexpected multi-disk fixture environment')
+            args.extend(windows_arguments(self))
+            extra = windows_count(self)
         if name.startswith('storage-'):
-            from storage_probe import arguments, PHASES
+            from storage_probe import arguments, extra_devices, PHASES
             phase = name[8:]
             if not getattr(self, 'storage_check',False) or iso or phase not in PHASES or nic!='none':
                 raise ValueError('expected disconnected storage test')
@@ -100,7 +107,7 @@ class VM:
                 '-drive', f'file={self.disk},if=none,format=qcow2,id=installed',
                 '-device','virtio-blk-pci,drive=installed,bootindex=1']
             args.extend(arguments(self, phase))
-            extra={'joined':2,'absent':0,'returned':1}[phase]
+            extra=extra_devices(self, phase)
         if name=='performance':
             if not (self.performance_check in ('short','hour','limited','pilot') and iso is None and nic=='none'):
                 raise ValueError('performance test requires an isolated offline guest')
@@ -183,7 +190,11 @@ class VM:
                  phase=name,physical_gpu=False,isolated=True,verified_by='QMP')))
         disks = [d['inserted'] for d in self.call('query-block') if 'inserted' in d]
         disks = [d for d in disks if not d['file'].endswith('.fd')]
-        if sorted(d['drv'] for d in disks)!= (['qcow2','raw'] if iso else ['qcow2']+['raw']*extra):
+        if probe_disks:
+            writable = [item['file'] for item in disks if not item['ro']]
+            if writable != [str(self.disk)]:
+                raise RuntimeError('the disposable system disk must be the only writable disk')
+        if sorted(d['drv'] for d in disks) != ['qcow2'] + ['raw'] * (extra + int(bool(iso))):
             raise RuntimeError('unexpected virtual media')
         (self.out/f'{name}-media.json').write_text(json.dumps({
             'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update or name in ('compat-hardware','vendor-session') else ('user-nat' if net else 'none'),
@@ -576,6 +587,9 @@ def cold_boot(vm,secret,cycles):
     else:
         vm.stream.close()
         vm.sock.close()
+    if vm.storage_check:
+        from storage_probe import verify_windows
+        verify_windows(vm, 'after-live')
     vm.boot('installed')
     signin(vm,secret,True)
     if getattr(vm, "vendor_check", False):
@@ -636,7 +650,7 @@ def cold_boot(vm,secret,cycles):
         return
     if vm.storage_check:
         from storage_probe import exercise as check_storage
-        check_storage(vm)
+        check_storage(vm, secret)
         return
     if vm.lightweight_check:
         from lightweight_gui import exercise as check_lightweight

@@ -84,6 +84,17 @@ def main():
             and not next_button.get_sensitive() and trial.get_sensitive(),'unsafe default')
     report=dict(name=name,window=g,choices=[geom(w,window) for w in checks],
                 accept=geom(next_button,window),trial=geom(trial,window),safe_default=True)
+    disks, = [w for w in widgets(window) if isinstance(w, Gtk.MenuButton)
+              and w.get_label() == '查看磁盘']
+    report['disk_control'] = geom(disks, window)
+    disks.popup()
+    settle(.5)
+    require('无法读取磁盘信息' in label(disks.get_popover()), 'unexpected inventory without tools')
+    shot('disk-unavailable')
+    disks.popdown()
+    settle(.25)
+    require(not any(item.get_active() for item in checks) and not next_button.get_sensitive(),
+            'reading the disk list must never select a target')
     checks[0].set_active(True)
     settle()
     require(checks[0].get_active() and not checks[1].get_active() and next_button.get_sensitive(),'choice A')

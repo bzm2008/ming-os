@@ -60,6 +60,10 @@ jobs:
               npm ci --fetch-retries=2 --prefix "$prefix" --ignore-scripts --no-audit --no-fund
           done
 
+      - name: Check Scallion browser integration in a private user bus
+        shell: bash
+        run: |
+          runuser -u ming-ci -- /usr/bin/python3 -IB tools/qa/skylight27/session.py
       - name: Run top-level unit and contract tests
         shell: bash
         run: |

@@ -43,6 +43,18 @@ def mode(im,origin):
     return 'clean' if selected[1] else 'preserve'
 
 
+def inspect_disks(vm, origin, expected):
+    """Open the read-only toolbar popover before selecting an installation policy."""
+    x, y = origin
+    vm.click(x + 715, y + 29)
+    message = vm.wait('storage-before-install', r'检测到[0-9]+块磁盘|无法读取磁盘信息', 20, 1)
+    require(f'检测到{expected}块磁盘' in message, 'incomplete disk inventory before installation')
+    vm.key('esc')
+    time.sleep(.5)
+    with Image.open(vm.capture('storage-after-discovery')) as im:
+        require(mode(im.convert('RGB'), origin) == 'empty', 'disk review changed installation policy')
+
+
 def select(vm,iso):
     require(vm.disk==vm.work/'disposable.qcow2' and vm.proc.poll() is None
             and vm.work.parent==Path('/tmp') and iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
@@ -53,7 +65,11 @@ def select(vm,iso):
                               'ming-os-27.0.0-amd64.iso'),
             'new Ming 27 installer test outside its disposable disk')
     media=json.loads((vm.out/'live-media.json').read_bytes())
-    require(media['network']=='none' and len(media['drives'])==2 and
+    drive_count = 2
+    if getattr(vm, 'storage_check', False):
+        from storage_probe import windows_count
+        drive_count += windows_count(vm)
+    require(media['network']=='none' and len(media['drives']) == drive_count and
             [d['name'] for d in media['drives'] if not d['readonly']]==['disposable.qcow2'],
             'unexpected writable media')
     time.sleep(1)
@@ -73,6 +89,8 @@ def select(vm,iso):
         require(mode(im,origin)=='empty','installer default must not erase anything')
         break
     x,y=origin
+    if getattr(vm, 'storage_check', False):
+        inspect_disks(vm, origin, drive_count - 1)
     for attempt in range(2):
         vm.click(x+495,y+364)
         # The WM can still be painting the focus/selection transition on
