@@ -189,6 +189,9 @@ def build_page(window, compact, uefi, graphics_hint):
         toolbar.append(_icon("computer-symbolic", 24, "app-mark.svg"))
         toolbar.append(_label("Ming OS  27", "strong"))
     toolbar.append(Gtk.Box(hexpand=True))
+    import runpy
+    disks = runpy.run_path(str(Path(__file__).with_name("ming_disk_preview.py")))
+    toolbar.append(disks["disk_button"](Gtk, GLib))
     toolbar.append(_help())
     close = Gtk.Button(child=_icon("window-close-symbolic", 16), tooltip_text="关闭安装向导")
     close.update_property([Gtk.AccessibleProperty.LABEL], ["关闭安装向导"])

@@ -729,6 +729,15 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             elif step == model.STEP_STORAGE:
                 self._add_heading(step)
                 self._content.append(label("从任务栏打开「我的存储」，查找文档、图片和下载。", "oobe-body"))
+                self._content.append(label("旧硬盘中的资料可在「磁盘与保存位置」里只读打开。", "oobe-body"))
+                source = pathlib.Path(__file__).resolve().parents[2] / "assets"
+                if (not ART.with_name("ming_disk_preview.py").is_file()
+                        and (source / "ming_disk_preview.py").is_file() and str(source) not in sys.path):
+                    sys.path.insert(0, str(source))
+                from ming_disk_preview import disk_button
+                disks = disk_button(Gtk, GLib)
+                disks.set_halign(Gtk.Align.START)
+                self._content.append(disks)
                 self._content.append(label("你可以离线使用本机，无需登录云账户。", "oobe-body"))
                 report = Gtk.Button(label="查看本机兼容性", halign=Gtk.Align.START)
                 report.connect("clicked", self._compatibility)

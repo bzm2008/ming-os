@@ -10,7 +10,7 @@ cmp assets/developer27/org.mingos.Developer1.conf "$root/usr/share/dbus-1/system
 cmp assets/developer27/org.mingos.Developer1.service "$root/usr/share/dbus-1/system-services/org.mingos.Developer1.service"
 cmp assets/developer27/org.mingos.developer.policy "$root/usr/share/polkit-1/actions/org.mingos.developer.policy"
 cmp assets/developer27/ming-developer.service "$root/usr/lib/systemd/system/ming-developer.service"
-for file in ming_dock_layout27.py ming_compat_report27.py; do
+for file in ming_dock_layout27.py ming_compat_report27.py ming_disk_preview.py; do
   cmp "assets/$file" "$root/usr/local/lib/ming-os/$file"
   cmp "assets/$file" "$root/usr/lib/ming-os/$file"
 done
