@@ -1,5 +1,6 @@
 """No real browser, D-Bus session, user profile, volume or network access."""
 from contextlib import nullcontext
+import fcntl
 import importlib.util
 import json
 import os
@@ -73,14 +74,21 @@ def test_portal_requires_v4_directory_descriptor_no_recipient_no_persistence(tmp
     name = "Ming Downloads"
     target = root/name
     target.mkdir()
-    fd = os.open(target, os.O_DIRECTORY | os.O_RDONLY)
+    fd = os.open(target, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         folder = SimpleNamespace(directory=fd, path=target, verify=Mock())
         doc = Mock()
         doc.Get.return_value = 4
         doc.GetMountPoint.return_value = b"/run/user/1000/doc\0"
         doc.AddFull.return_value = (["f00f"], {})
-        inspect = Mock(return_value=123)
+        def inspect(fd_number):
+            flags = fcntl.fcntl(fd_number, fcntl.F_GETFL)
+            assert fd_number != fd and not os.get_inheritable(fd_number)
+            assert os.path.samestat(os.fstat(fd_number), os.fstat(fd))
+            assert flags & os.O_ACCMODE == os.O_RDONLY
+            if sys.platform == "linux":
+                assert flags & os.O_NOFOLLOW and not flags & os.O_PATH
+            return 123
         dbus = SimpleNamespace(SessionBus=Mock(), Interface=lambda *_: doc, types=SimpleNamespace(UnixFd=inspect))
         resolved = Mock(return_value=nullcontext(fd))
         mount = Path("/run/user/1000/doc")
@@ -108,3 +116,38 @@ def test_portal_requires_v4_directory_descriptor_no_recipient_no_persistence(tmp
                 browser.export(folder, root)
     finally:
         os.close(fd)
+
+
+def test_portal_descriptor_never_reopens_replaced_name(tmp_path):
+    folder = tmp_path/"held"
+    folder.mkdir()
+    original = os.open(folder, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        folder.rename(tmp_path/"moved")
+        folder.symlink_to(tmp_path)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(os, "open", lambda *_args, **_kw: pytest.fail("reopened name"))
+            duplicate = browser.portal_descriptor(original)
+        try:
+            assert os.path.samestat(os.fstat(duplicate), os.fstat(original))
+            assert not os.path.samestat(os.fstat(duplicate), folder.stat())
+        finally:
+            os.close(duplicate)
+    finally:
+        os.close(original)
+
+
+def test_portal_descriptor_refuses_regular_file_and_path_only(tmp_path, monkeypatch):
+    path = tmp_path/"not-a-directory"
+    path.touch()
+    with path.open("rb") as stream, pytest.raises(ValueError):
+        browser.portal_descriptor(stream.fileno())
+    root = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        flag = getattr(os, "O_PATH", 1 << 28)
+        monkeypatch.setattr(os, "O_PATH", flag, raising=False)
+        monkeypatch.setattr(fcntl, "fcntl", lambda *_: flag | os.O_NOFOLLOW)
+        with pytest.raises(ValueError):
+            browser.portal_descriptor(root)
+    finally:
+        os.close(root)

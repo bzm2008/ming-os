@@ -5,6 +5,7 @@ Accept no path from the environment, the desktop file or web content. Only
 the fixed directory and access already held by this ordinary user are exported.
 No sharing with sandboxed applications, no persistent export or profile edits.
 """
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,27 @@ LIB = Path("/usr/local/lib/ming-os")
 sys.path.insert(0, str(LIB))
 VARIABLE = "MING_ESR_DOWNLOAD_PORTAL"
 INTERFACE = "org.freedesktop.portal.Documents"
+
+
+def portal_descriptor(directory):
+    """Duplicate the ordinary, O_NOFOLLOW-pinned directory, never reopen a path.
+
+    xdg-desktop-portal 1.20 xdp_app_info_get_path_for_fd rejects an O_PATH
+    descriptor with O_NOFOLLOW. Its ordinary O_RDONLY branch accepts a host
+    directory and independently checks the descriptor against the real file.
+    """
+    duplicate = os.dup(directory)
+    try:
+        flags = fcntl.fcntl(duplicate, fcntl.F_GETFL)
+        info = os.fstat(duplicate)
+        if (not stat.S_ISDIR(info.st_mode) or not os.path.samestat(info, os.fstat(directory))
+                or flags & getattr(os, "O_PATH", 0)
+                or flags & os.O_ACCMODE != os.O_RDONLY):
+            raise ValueError("无法核实下载目录描述符。")
+        return duplicate
+    except BaseException:
+        os.close(duplicate)
+        raise
 
 
 def export(folder, home):
@@ -39,7 +61,7 @@ def export(folder, home):
     if int(props.Get(INTERFACE, "version", signature="ss", timeout=4)) < 4:
         raise ValueError("当前文件门户不支持目录。")
     portal = dbus.Interface(obj, INTERFACE)
-    directory = os.open(".", os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder.directory)
+    directory = portal_descriptor(folder.directory)
     try:
         # reuse_existing | export_directory. Do not set the persistent bit.
         ids, _ = portal.AddFull([dbus.types.UnixFd(directory)], 1 | 8, "", [],
