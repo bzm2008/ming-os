@@ -20,7 +20,7 @@ jobs:
             gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 libx11-6 libxcb1 gir1.2-gdkpixbuf-2.0 gir1.2-vte-3.91 \
             gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good python3-reportlab \
             xauth xvfb x11-utils dbus-x11 imagemagick fonts-noto-cjk adwaita-icon-theme \
-            procps librsvg2-common xdotool gsettings-desktop-schemas
+            procps librsvg2-common xdotool gsettings-desktop-schemas qrencode openssl
           useradd -m -s /bin/bash mingci
           install -d -m700 -o mingci -g mingci /home/mingci/{runtime,evidence,tmp}
         shell: bash
@@ -58,6 +58,8 @@ jobs:
           qinglan_test devices 1024x768 python3 -m pytest -q -p no:cacheprovider tests/test_settings_surface27.py --tb=short
           qinglan_test setup 1024x768 python3 desktop/oobe/tests/native27.py
           qinglan_test entrypoints 1024x768 python3 -IB tools/qa/entrypoints27_gtk.py --output /home/mingci/evidence/entrypoints
+          qinglan_test privacy 1024x768 python3 -IB tests/native_permissions27.py
+          qinglan_test privacy-small 1440x1080 env GDK_SCALE=2 python3 -IB tests/native_permissions27.py
           qinglan_test wallpaper 1366x768 python3 tests/native_wallpaper27.py
           qinglan_test wallpaper-small 800x600 python3 tests/native_wallpaper27.py
           qinglan_test wallpaper-hidpi 2560x1440 env GDK_SCALE=2 python3 tests/native_wallpaper27.py

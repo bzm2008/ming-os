@@ -422,6 +422,31 @@ def interact(screen, win, name, item, launched, iteration):
         sleep(.008)
 
 
+def terminal_paint(screen, win, proc):
+    # A fresh VTE window only has a one-line prompt at the very top. Check
+    # unsubmitted text followed by Ctrl+U, without executing a shell command.
+    import psutil
+    if not screen.active(win):
+        return False
+    if not any(child.name() in ("bash", "sh", "zsh", "dash") for child in proc.children(recursive=True)
+               if child.is_running() and child.status() != psutil.STATUS_ZOMBIE):
+        return False
+    def prompt():
+        image = screen.pixels(win)
+        return image.crop((10, 30, image.width - 10, min(142, image.height)))
+    before = prompt()
+    check(screen.active(win) and owns("terminal", proc.cmdline()))
+    run_command("/usr/bin/xdotool", "key", "--delay", "30", *"mingterminal")
+    sleep(.25)
+    typed = prompt()
+    check(screen.active(win) and owns("terminal", proc.cmdline()))
+    run_command("/usr/bin/xdotool", "key", "ctrl+u")
+    sleep(.25)
+    cleared = prompt()
+    check(change(before, typed) > 180 and change(typed, cleared) > 180)
+    return True
+
+
 def attempt(screen, name, iteration, item):
     from gi.repository import Gio
     item['stage'] = 'entry'
@@ -446,8 +471,9 @@ def attempt(screen, name, iteration, item):
     try:
         item['stage'] = 'paint'
         while ms(start) < 31000:
-            if painted(screen.pixels(win)):
-                item['paint_ms'] = ms(start)
+            before_probe = ms(start)
+            if (terminal_paint(screen, win, p) if name == 'terminal' else painted(screen.pixels(win))):
+                item['paint_ms'] = before_probe if name == 'terminal' else ms(start)
                 break
             sleep(.02)
         check('paint_ms' in item)
@@ -458,7 +484,8 @@ def attempt(screen, name, iteration, item):
         check(screen.active(win) and owns(name, p.cmdline()))
         item['stage'] = 'measure'
         image = screen.pixels(win)
-        check(painted(image))
+        if name != "terminal":
+            check(painted(image))
         item.update(family(p))
         gpu = gpu_busy()
         if gpu is not None:
