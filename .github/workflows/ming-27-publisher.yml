@@ -1,0 +1,31 @@
+name: Ming 27 verified publisher pilot
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/publisher27/request']
+permissions:
+  contents: read
+jobs:
+  pilot:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 27
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Review, install and launch signed Flathub applications in a disposable guest
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p 'test_publisher27.py'
+          python3 -m unittest discover -s tests -p 'test_flatpak27.py'
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends qemu-system-x86 socat
+          bash tools/qa/publisher27/kvm
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-publisher-pilot
+          path: ${{ runner.temp }}/publisher27.jsonl
+          if-no-files-found: error
+          retention-days: 7
