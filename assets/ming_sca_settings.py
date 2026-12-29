@@ -41,6 +41,8 @@ ACCOUNT_ERRORS = {
     "timeout": "Scallion 响应超时，请重试。",
     "denied": "授权被拒绝，请重试。",
     "quota": "额度或请求频率已达上限，请稍后重试。",
+    "chat_unavailable": "站点暂未提供桌面聊天，未切换到其他收费接口。",
+    "text_only": "当前只支持纯文字，请移除非文字内容。",
     "billing_blocked": "暂不能仅使用套餐或免费次数，未使用按量余额。",
     "broker_unavailable": "系统 Scallion 服务暂不可用。",
 }

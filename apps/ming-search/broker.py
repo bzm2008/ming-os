@@ -92,6 +92,8 @@ def run(mode, source, broker):
     except broker.AccountError as error:
         messages = {"auth": "请先登录 Ming 账户。", "expired": "登录已过期，请在 Ming 账户重新登录。",
                     "conflict": CONFLICT, "denied": "请求未获准，请在 Ming 账户中检查授权。",
+                    "chat_unavailable": "站点暂未提供桌面聊天，未切换到其他收费接口。",
+                    "text_only": "当前只支持纯文字，请移除非文字内容。",
                     "billing_blocked": "暂不能仅使用套餐或免费次数，未使用按量余额。本机搜索仍然可用。",
                     "credit_balance_empty": "当前账户余额不足。", "quota": "额度或请求频率已达上限。",
                     "keyring": "请先解锁系统密钥环。", "preferences": "无法核对授权，请检查 Ming 账户。"}

@@ -136,14 +136,14 @@ async def check(site, directory):
                 await local(settings._request, "POST", "/v1/chat/completions",
                             {"model": "auto", "messages": [{"role": "user", "content": "合成"}]}, revision=revision)
             except settings.AccountError as exc:
-                assert exc.code == "billing_blocked"
+                assert exc.code == ("chat_unavailable" if mode=="paid" else "billing_blocked")
             else:
                 raise AssertionError("unexpected paid post")
         assert (await command(mode="free"))["requests"] == len(timings)
         await local(settings.logout, revision)
         assert ring.entry is None and not (await local(settings.session))["loggedIn"]
         return {"fixture":"scallion-local", "site_controllers":True, "synthetic_model":True, "synthetic_storage":True,
-                "real_login":False, "legacy_paid_blocked":True, "payg_blocked":True, "free_requests":len(calls),
+                "real_login":False, "legacy_paid_blocked":True, "payg_blocked":True, "free_requests":calls.count("free"), "legacy_fixture_shim":True,
                 "local_ms":timings, "total_ms":round((time.monotonic()-started)*1000)}
     finally:
         if broker:

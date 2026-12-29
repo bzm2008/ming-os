@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 const exec = promisify(execFile);
 const devicePattern = /^[A-Za-z0-9_-]{1,128}$/;
 const publicErrors = new Set([
-  'auth', 'bad_request', 'billing_blocked', 'broker_unavailable', 'busy', 'conflict', 'denied', 'expired',
+  'auth', 'bad_request', 'chat_unavailable', 'text_only', 'billing_blocked', 'broker_unavailable', 'busy', 'conflict', 'denied', 'expired',
   'software_tools_unavailable', 'keyring', 'not_found', 'offline', 'quota', 'credit_balance_empty', 'search_balance_empty', 'server', 'timeout', 'too_large',
 ]);
 
@@ -18,6 +18,8 @@ export class ScaError extends Error {
   constructor(code) {
     super({
       broker_unavailable: 'SCA 本地服务不可用。',
+      chat_unavailable: '站点暂未提供桌面聊天，未切换到其他收费接口。',
+      text_only: '当前只支持纯文字，请移除非文字内容。',
       billing_blocked: '暂不能仅使用套餐或免费次数，未使用按量余额。',
       auth: '请先登录 SCA 账户。',
       keyring: '无法访问系统密钥环。',

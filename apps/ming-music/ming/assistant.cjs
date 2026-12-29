@@ -9,6 +9,7 @@ const exec = promisify(require('node:child_process').execFile)
 const errors = {
   auth:'请先在设置中登录 Ming 账户', expired:'登录已过期，请重新登录',
   keyring:'请先解锁系统密钥环', denied:'请检查「Ming 账户 → 应用与云服务」中的听岚权限',
+  chat_unavailable:'站点暂未提供桌面聊天，未切换到其他收费接口',
   billing_blocked:'暂不能仅使用套餐或免费次数，未使用按量余额',
   quota:'额度或请求频率已达上限', conflict:'账户已变化，请重新确认',
   timeout:'请求超时', offline:'云服务暂不可用', server:'无法解析建议，请调整搜索词'
