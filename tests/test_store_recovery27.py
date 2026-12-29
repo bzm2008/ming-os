@@ -52,8 +52,11 @@ def test_personal_catalog_is_local_and_excludes_unreviewed_apps():
     with patch.object(store.os, "uname", return_value=type("Machine",(),{"machine":"x86_64"})()), \
             patch.object(store.subprocess,"run",side_effect=AssertionError("no remote reads")):
         assert {row["app_id"] for row in store._publisher_search("Flatpak")}==store.PUBLISHER_RELEASES
-        assert store._publisher_search("Graphs")[0]["source_id"]=="publisher-flatpak"
+        assert store._publisher_search("Quick PDF Join")[0]["source_id"]=="publisher-flatpak"
         assert not store._publisher_search("unreviewed_software")
         assert not store._publisher_search("NormCap")
+        assert not store._publisher_search("Graphs")
+    with pytest.raises(ValueError):
+        store._publisher_panel("se.sjoerd.Graphs")
     with pytest.raises(ValueError):
         store._publisher_panel("com.example.NotReviewed")

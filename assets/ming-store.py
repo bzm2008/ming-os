@@ -1894,7 +1894,9 @@ def _store_packages(runner=subprocess.run):
 
 # These are separate, unprivileged Flatpak plans. They must not enter the
 # DEB queue, the system transaction helper, or automatic bulk updates.
-PUBLISHER_RELEASES = frozenset(("com.github.huluti.Curtail", "se.sjoerd.Graphs",
+# The review catalog also holds candidates. Graphs remains off the shelf
+# after a nonzero exit when saving a real project in the isolated task lab.
+PUBLISHER_RELEASES = frozenset(("com.github.huluti.Curtail",
                                "io.github.mihnea_radulescu.quickpdfjoin"))
 
 

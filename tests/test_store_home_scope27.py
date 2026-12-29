@@ -149,12 +149,12 @@ class HomeScope(unittest.TestCase):
         with mock.patch.object(self.controller,"live_mode", return_value=False), \
                 mock.patch.object(self.controller,"create_transaction",side_effect=AssertionError("no root transaction")), \
                 mock.patch("urllib.request.OpenerDirector.open",side_effect=AssertionError("no remote request")):
-            window=store._build_window(app,self.controller,initial_query="Graphs")
+            window=store._build_window(app,self.controller,initial_query="Quick PDF Join")
             self.addCleanup(window.destroy)
             window.present()
-            result=wait(lambda w:isinstance(w,Gtk.Button) and "Graphs · Flatpak" in (w.get_tooltip_text() or ""))
+            result=wait(lambda w:isinstance(w,Gtk.Button) and "Quick PDF Join · Flatpak" in (w.get_tooltip_text() or ""))
             result.emit("clicked")
             wait(lambda w:isinstance(w,Gtk.Button) and w.get_label()=="检查软件源与安装计划")
             self.assertTrue(any(isinstance(w,Gtk.Label) and "Flathub" in w.get_text() for w in walk(window)))
             wait(lambda w:isinstance(w,Gtk.Button) and w.get_tooltip_text()=="后退").emit("clicked")
-            wait(lambda w:isinstance(w,Gtk.Button) and "Graphs · Flatpak" in (w.get_tooltip_text() or ""))
+            wait(lambda w:isinstance(w,Gtk.Button) and "Quick PDF Join · Flatpak" in (w.get_tooltip_text() or ""))
