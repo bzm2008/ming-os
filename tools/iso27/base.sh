@@ -6,10 +6,11 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
 apt-get install -yqq --no-install-recommends debootstrap ca-certificates zstd
 debootstrap --force-check-gpg --variant=minbase --include=ca-certificates trixie /target https://deb.debian.org/debian
+test -s /target/usr/share/keyrings/debian-archive-keyring.gpg
 cat > /target/etc/apt/sources.list <<'SOURCES'
-deb https://deb.debian.org/debian trixie main contrib non-free-firmware
-deb https://deb.debian.org/debian trixie-updates main contrib non-free-firmware
-deb https://security.debian.org/debian-security trixie-security main contrib non-free-firmware
+deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main contrib non-free-firmware
+deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie-updates main contrib non-free-firmware
+deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://security.debian.org/debian-security trixie-security main contrib non-free-firmware
 SOURCES
 printf '#!/bin/sh\nexit 101\n' > /target/usr/sbin/policy-rc.d
 chmod 755 /target/usr/sbin/policy-rc.d
