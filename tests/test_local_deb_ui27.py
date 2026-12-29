@@ -141,7 +141,7 @@ class LocalDebGtkReview(unittest.TestCase):
     def widget(self, css):
         return next(item for item in descendants(self.body) if item.has_css_class(css))
 
-    def open_review(self):
+    def open_review(self, risk=False):
         self.window = STORE._build_window(self.app, self.controller, local_deb=str(self.source))
         self.addCleanup(self.window.destroy)
         self.window.present()
@@ -150,7 +150,27 @@ class LocalDebGtkReview(unittest.TestCase):
         self.body = self.dialog.get_child()
         self.confirm = self.widget("deb-confirm")
         self.cancel = self.widget("deb-cancel")
-        self.wait(lambda: self.confirm.get_sensitive() and self.confirm.get_mapped())
+        if risk:
+            self.wait(lambda: self.widget("deb-risk-ack").get_mapped())
+        else:
+            self.wait(lambda: self.confirm.get_sensitive() and self.confirm.get_mapped())
+
+    def test_local_remote_control_warning_is_required_for_each_read(self):
+        read = self.controller.local_deb_detail
+        self.controller.local_deb_detail = lambda path: dict(read(path), package="uuyc", version="4.53.0.8311-1")
+        self.open_review(risk=True)
+        self.assertIn("远程服务与数据清理风险", self.labels())
+        check = self.widget("deb-risk-ack")
+        self.assertFalse(check.get_active())
+        self.assertFalse(self.confirm.get_sensitive())
+        self.confirm.emit("clicked")
+        self.assertFalse(self.calls)
+        check.set_active(True)
+        self.assertTrue(self.confirm.get_sensitive())
+        check.set_active(False)
+        self.assertFalse(self.confirm.get_sensitive())
+        self.cancel.emit("clicked")
+        self.assertFalse(self.calls)
 
     def test_deb_preview_real_fields_details_and_cancel_without_staging(self):
         self.open_review()

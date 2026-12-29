@@ -226,6 +226,8 @@ window.ming-store .store-title { font-size: 15px; font-weight: 700; color: #1c37
 window.ming-store .store-summary { color: #536e66; font-size: 13px; font-weight: 400; }
 window.ming-store button.store-pill { color: #04674e; background: #e6f3ee; border-radius: 22px; font-weight: 700; min-width: 42px; padding: 5px 11px; }
 window.ming-store button.store-pill:hover { background: #cceadd; }
+window.ming-store button.store-pill.store-reference { background: #eef2f6; color: #405569; }
+window.ming-store button.store-pill.store-reference:hover { background: #dde7f0; }
 window.ming-store .store-section { padding: 0; }
 window.ming-store .store-job { padding: 10px 0; border-bottom: 1px solid #e2ece8; }
 .ming-low-resource, .ming-reduced-motion { box-shadow: none; }
@@ -1800,6 +1802,10 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
                         "deb-body", wrap=True)
     notice_text.append(source_title)
     notice_text.append(source_hint)
+    risk_ack = Gtk.CheckButton(visible=False)
+    risk_ack.set_child(label("我了解远控服务会自启，卸载可能清理其他用户的配置", wrap=True))
+    risk_ack.add_css_class("deb-risk-ack")
+    notice_text.append(risk_ack)
     notice.append(notice_text)
     content.append(notice)
     description = label("", wrap=True, selectable=True, visible=False)
@@ -1840,6 +1846,16 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
     phase = "loading"
     reviewed = None
     approval = None
+
+    def can_submit():
+        return (phase == "review" and not controller.live_mode()
+                and (not risk_ack.get_visible() or risk_ack.get_active()))
+
+    def risk_changed(_check):
+        if phase == "review":
+            confirm.set_sensitive(can_submit())
+
+    risk_ack.connect("toggled", risk_changed)
 
     def toggle_details(button):
         expanded = button.get_active()
@@ -1895,7 +1911,9 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
             values[1].set_text("本次下载的私有暂存目录")
         if detail["package"] == "uuyc":
             source_title.set_text("远程服务与数据清理风险")
-            source_hint.set_text("此版本安装后会启动系统级远控服务。厂商卸载脚本还会清理多个本地账户的配置及远程协助资料。")
+            source_hint.set_text("已核查的 UU 远程 4.53.0.8311-1 安装后会启动系统级远控服务。"
+                                 "厂商卸载脚本还会清理多个本地账户的配置及远程协助资料。请核对版本并先备份。")
+            risk_ack.set_visible(True)
         if plan is not None:
             policy = controller.core.install_review()
             dependency_box.set_visible(True)
@@ -1922,7 +1940,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         confirm_text.set_text("授权并安装")
         live = controller.live_mode()
         set_status("Live 模式只能浏览，请先安装系统并完成账户设置。" if live else "")
-        confirm.set_sensitive(not live)
+        confirm.set_sensitive(can_submit())
         if live:
             phase = "blocked"
         return False
@@ -1931,6 +1949,10 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         nonlocal phase, approval
         phase = "loading"
         approval = None
+        risk_ack.set_visible(False)
+        risk_ack.set_active(False)
+        source_title.set_text("请确认软件来源")
+        source_hint.set_text("此文件来自本地，尚未验证发布者。请仅安装从可信渠道获取的软件。")
         dependency_box.set_visible(False)
         expansion.set_expanded(False)
         expansion.set_visible(False)
@@ -1969,6 +1991,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         cancel.set_sensitive(True)
         outcome, message = _local_deb_outcome(result)
         if outcome == "retry":
+            risk_ack.set_sensitive(True)
             changed = result.get("state") in ("file_changed","candidate_changed","network_failed",
                                                "dependency_failed","insufficient_space")
             phase = "inspection_failed" if changed else "review"
@@ -1988,9 +2011,10 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         if phase in ("inspection_failed", "dependency_failed"):
             inspect()
             return
-        if phase != "review":
+        if not can_submit():
             return
         phase = "installing"
+        risk_ack.set_sensitive(False)
         dialog.set_can_close(False)
         for button in (cancel, confirm, close):
             button.set_sensitive(False)
@@ -2069,10 +2093,33 @@ STORE_COPY = {
     "obs-studio": ("video", "录屏与直播推流"),
     "thunderbird": ("mail", "收发邮件与管理日程"),
     "wechat": ("chat", "微信 Linux 版，聊天与文件传输"),
-    "qq": ("chat", "QQ Linux 版，消息与群聊"),
+    "qq": ("messages", "QQ Linux 版，消息与群聊"),
     "tencent-meeting": ("video", "腾讯会议 Linux 版，参加和安排会议"),
     "wps": ("doc", "文档、表格与演示文稿"),
+    "tencent-docs": ("sheets", "多人协作编辑表格与文档"),
+    "dingtalk": ("messages", "团队沟通与考勤"),
+    "thunder": ("archive", "文件下载管理"),
+    "qqmusic": ("music", "音乐播放"),
+    "netease-cloud-music": ("music", "音乐播放"),
 }
+
+# Bundled topic symbols, never a remote path or an imitation of a publisher logo.
+_TOPIC_ART = {
+    MARKET.OFFICE: "note", MARKET.CHAT: "chat", MARKET.TEAM: "team", MARKET.AI: "assistant",
+    MARKET.REMOTE: "remote", MARKET.CLOUD: "cloud", MARKET.MEDIA: "play", MARKET.BROWSER: "world",
+    MARKET.LEARN: "learning", MARKET.DEV: "code", MARKET.DESIGN: "image", MARKET.GAME: "media",
+}
+
+
+def fallback_art(item):
+    known = STORE_COPY.get(item.get("app_id"))
+    return known[0] if known else _TOPIC_ART.get(MARKET.groups(item)[0], "tools")
+
+
+def _wps_handoff_available(item):
+    return (item.get("source_id") == "vendor-official" and item.get("app_id") == "wps"
+            and item.get("installation_mode") == "user-provided"
+            and official_link(item) == "https://linux.wps.cn/")
 
 
 def _store_packages(runner=subprocess.run):
@@ -3193,8 +3240,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button = Gtk.Button(label=labels[action], valign=Gtk.Align.CENTER)
         button.store_action = action
         homepage = official_link(item)
-        branded_wps = (item.get("source_id")=="vendor-official" and item.get("app_id")=="wps"
-                       and homepage=="https://linux.wps.cn/" and item.get("installation_mode")=="user-provided")
+        branded_wps = _wps_handoff_available(item)
         if homepage and item.get("source_id") == "vendor-official" and not (
                 branded_wps and not installed.get("installed") and not controller.live_mode()):
             website_button = Gtk.Button(label=website_label(item), valign=Gtk.Align.CENTER)
@@ -3504,7 +3550,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         theme = Gtk.IconTheme.get_for_display(window.get_display())
         if name != "application-x-executable" and theme.has_icon(name):
             return Gtk.Image(icon_name=name, pixel_size=48, valign=Gtk.Align.CENTER)
-        return art(STORE_COPY.get(item.get("app_id"), ("tools", ""))[0], 48)
+        return art(fallback_art(item), 48)
 
     def heading(title_text, more=None, lightweight=False):
         line = Gtk.Box(spacing=12)
@@ -3572,11 +3618,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     caption = "网页版" if item.get("link_role")=="web" else (
                         "待验证" if item.get("availability")=="hold" else "官网")
                 elif item.get("installation_mode") == "user-provided":
-                    caption = "兼容" if item["source_id"] == "wine-official" else "官网"
+                    caption = ("兼容" if item["source_id"] == "wine-official" else
+                               "获取" if _wps_handoff_available(item) and not controller.live_mode() else "详情")
                 elif not item.get("enabled") or state.get("state") == "status_unavailable" or controller.live_mode():
                     caption = "详情"
                 else:
                     caption = "安装"
+                if caption in ("官网", "网页版", "待验证", "兼容"):
+                    button.add_css_class("store-reference")
                 button.set_label(caption)
                 button.connect("clicked", lambda _button, selected=item: build_detail(selected))
             row.append(button)

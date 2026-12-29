@@ -60,6 +60,27 @@ class Store27Tests(unittest.TestCase):
         for name, _summary in store.STORE_COPY.values():
             ET.parse(store.STORE_ART / (name + ".svg"))
 
+    def test_store_preview_symbols_are_local_and_distinguish_tasks(self):
+        for key, symbol in (("wps","doc"),("qq","messages"),("wechat","chat"),
+                            ("uuyc","remote"),("workbuddy","assistant"),("feishu","team"),
+                            ("baidunetdisk","cloud"),("youdao-dict","learning"),
+                            ("tencent-docs","sheets"),("trae","code"),("unknown","tools")):
+            self.assertEqual(store.fallback_art({"app_id":key,"icon":"../../unexpected"}), symbol)
+        for symbol in set(store._TOPIC_ART.values()) | {"messages","sheets"}:
+            path = store.STORE_ART / (symbol + ".svg")
+            self.assertFalse(path.is_symlink())
+            for elem in ET.parse(path).iter():
+                self.assertNotIn(elem.tag.split("}")[-1], ("script","image","foreignObject","use"))
+                self.assertFalse(any(attr.split("}")[-1].startswith(("on", "href")) for attr in elem.attrib))
+
+    def test_wps_acquire_action_requires_validated_publisher_channel(self):
+        item = dict(app_id="wps", source_id="vendor-official", installation_mode="user-provided",
+                    vendor_homepage="https://linux.wps.cn/")
+        self.assertTrue(store._wps_handoff_available(item))
+        for change in (dict(app_id="other"), dict(installation_mode="website"),
+                       dict(vendor_homepage="https://wps.cn.invalid/"), dict(source_id="spark-public")):
+            self.assertFalse(store._wps_handoff_available(dict(item, **change)))
+
     def test_product_detail_requires_an_exact_readback_for_its_own_package(self):
         item = {"app_id": "filezilla", "source_id": "debian-apt"}
         result = dict(action="install", state="succeeded", ok=True, app_id="filezilla",
