@@ -159,6 +159,9 @@ if GTK_AVAILABLE:
             self.current_popover = None
             self.volume_monitor = Gio.VolumeMonitor.get()
             self.volume_signal_ids = []
+            self._volume_source = None
+            self._volume_reload = False
+            self._watchers_stopped = False
             self.media_root_monitor = None
             self.user_media_monitor = None
             self._build_ui()
@@ -169,6 +172,11 @@ if GTK_AVAILABLE:
             self.reload(initial_uri)
 
         def _stop_watchers(self, *_args):
+            self._watchers_stopped = True
+            self._volume_reload = False
+            if self._volume_source is not None:
+                GLib.source_remove(self._volume_source)
+                self._volume_source = None
             if self.query_token:
                 self.query_token.cancel()
             if self.operation_token:
@@ -611,6 +619,10 @@ if GTK_AVAILABLE:
             return True
 
         def refresh_sidebar(self):
+            focus = self.get_focus()
+            previous = None
+            if focus and focus.is_ancestor(self.sidebar):
+                previous = focus if isinstance(focus, Gtk.ListBoxRow) else focus.get_ancestor(Gtk.ListBoxRow)
             while True:
                 row = self.sidebar.get_row_at_index(0)
                 if row is None:
@@ -688,6 +700,22 @@ if GTK_AVAILABLE:
                     )
 
             self._sync_sidebar_selection()
+            if previous:
+                uri = getattr(previous, "location_uri", None)
+                volume = getattr(previous, "volume_object", None)
+                row = self.sidebar.get_first_child()
+                while row:
+                    if ((uri and getattr(row, "location_uri", None) == uri)
+                            or (volume and getattr(row, "volume_object", None) == volume)):
+                        end = row.get_child().get_last_child()
+                        if isinstance(focus, Gtk.Button) and isinstance(end, Gtk.Button):
+                            end.grab_focus()
+                        else:
+                            row.grab_focus()
+                        break
+                    row = row.get_next_sibling()
+                if row is None:
+                    (self.sidebar.get_selected_row() or self.sidebar.get_row_at_index(0)).grab_focus()
 
         @staticmethod
         def _external_volume(volume):
@@ -748,28 +776,39 @@ if GTK_AVAILABLE:
                 "volume-added",
                 "volume-removed",
             ):
-                self.volume_signal_ids.append(
-                    self.volume_monitor.connect(
-                        signal, lambda *_args: GLib.idle_add(self._volumes_changed)
-                    )
-                )
+                self.volume_signal_ids.append(self.volume_monitor.connect(signal, self._queue_volume_refresh))
+
+        def _queue_volume_refresh(self, *_args):
+            # A single device can raise mount, volume and directory events.
+            # Keep the first deadline so a continuous stream cannot starve the UI.
+            if self._watchers_stopped:
+                return
+            self._volume_reload = True
+            if self._volume_source is None:
+                self._volume_source = GLib.timeout_add(85, self._volumes_changed)
 
         def _volumes_changed(self):
-            self.refresh_sidebar()
-            if self.has_location and self.model.current_uri in STORAGE.TITLES and not self.pending_query:
-                self.reload()
+            self._volume_source = None
+            if not self._watchers_stopped:
+                self.refresh_sidebar()
+                self._reload_changed_volumes()
             return False
 
-        def _watch_user_media(self):
-            def changed(*_args):
-                GLib.idle_add(self._watch_user_media_directory)
-                return GLib.idle_add(self.refresh_sidebar)
+        def _reload_changed_volumes(self):
+            # Never cancel navigation or a search because a mount changed.
+            # Completion of the newest query drains the pending refresh.
+            if not self._volume_reload or self.pending_query or self._volume_source is not None:
+                return
+            self._volume_reload = False
+            if self.has_location and self.model.current_uri in STORAGE.TITLES:
+                self.reload()
 
+        def _watch_user_media(self):
             try:
                 media_root = Gio.File.new_for_path("/media")
                 self.media_root_monitor = media_root.monitor_directory(
                     Gio.FileMonitorFlags.NONE, None)
-                self.media_root_monitor.connect("changed", changed)
+                self.media_root_monitor.connect("changed", self._queue_volume_refresh)
             except GLib.Error:
                 self.media_root_monitor = None
             self._watch_user_media_directory()
@@ -784,8 +823,7 @@ if GTK_AVAILABLE:
                 media_root = Gio.File.new_for_path(str(user_media))
                 self.user_media_monitor = media_root.monitor_directory(
                     Gio.FileMonitorFlags.NONE, None)
-                self.user_media_monitor.connect(
-                    "changed", lambda *_args: GLib.idle_add(self.refresh_sidebar))
+                self.user_media_monitor.connect("changed", self._queue_volume_refresh)
             except GLib.Error:
                 self.user_media_monitor = None
 
@@ -976,18 +1014,28 @@ if GTK_AVAILABLE:
                     self._show_empty_state("unavailable")
                 # A network GFile URI could include credentials; do not echo it.
                 self.toast("无法读取此位置。请检查连接、路径或访问权限。")
+                self._reload_changed_volumes()
                 return False
+            selection = self.selection.get_selected_item() if (
+                result.query.uri == self.model.current_uri and result.query.search_text == self.active_search
+                and result.query.uri in STORAGE.TITLES) else None
             items = self.model.commit_query(result)
             self.has_location = True
             self.active_search = result.query.search_text
             if not self.active_search and self.search.get_text():
                 self.search.set_text("")
             self._render_items(items)
+            if selection and not self.on_home:
+                for index, item in enumerate(items):
+                    if item.uri == selection.item.uri:
+                        self.selection.set_selected(index)
+                        break
             self._render_breadcrumbs()
             self._sync_sidebar_selection()
             self.back_button.set_sensitive(bool(self.model._back))
             self.forward_button.set_sensitive(bool(self.model._forward))
             self.up_button.set_sensitive(bool(self.model.parent()))
+            self._reload_changed_volumes()
             return False
 
         def _folder_label(self, path):
