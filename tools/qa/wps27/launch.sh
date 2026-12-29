@@ -19,6 +19,11 @@ case "$2" in
         ;;
     desktop)
         echo WPS27@desktop
+        # Use a window manager to give the Firefox client normal placement
+        # and focus. The test never moves it or forces it to the foreground.
+        openbox >/dev/null 2>&1 &
+        wm=$!
+        trap 'kill "$wm" 2>/dev/null || true' EXIT
         rc=0
         timeout -k 3s "$budget" python3 -IB /qa/site.py "$1" || rc=$?
         case "$rc" in

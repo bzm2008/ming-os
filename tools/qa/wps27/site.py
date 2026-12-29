@@ -62,6 +62,8 @@ class LocalPage(BaseHTTPRequestHandler):
         if self.path == "/":
             mark("fixture_page")
             content = (b"<title>Offline fixture</title>"
+                       b'<style>body{display:grid;place-items:center;min-height:75vh}'
+                       b'a{display:block;font:20px sans-serif;padding:18px}</style>'
                        b'<a href="/sample.deb" download>Download fixture</a>')
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -202,11 +204,63 @@ def document_url(node):
     return ""
 
 
-def observe(site, stage):
+def active_client(connection):
+    from Xlib import X, Xatom
+    root = connection.screen().root
+    prop = root.get_full_property(connection.intern_atom("_NET_ACTIVE_WINDOW"), Xatom.WINDOW)
+    if not prop or len(prop.value) != 1 or not prop.value[0]:
+        return None
+    window = connection.create_resource_object("window", int(prop.value[0]))
+    owner = window.get_full_property(connection.intern_atom("_NET_WM_PID"), Xatom.CARDINAL)
+    if not owner or len(owner.value) != 1 or window.get_attributes().map_state != X.IsViewable:
+        return None
+    pid = int(owner.value[0])
+    if Path("/proc/%d/exe" % pid).resolve() != BROWSER.resolve():
+        return None
+    origin = root.translate_coords(window, 0, 0)
+    size = window.get_geometry()
+    return (pid, window.id, (origin.x, origin.y, size.width, size.height))
+
+
+def visible_point(box, client, screen, relative):
+    """Never clamp or guess: the complete control must be on screen and in the client."""
+    x, y, width, height = box
+    left, top, cw, ch = client
+    if relative:
+        x, y = x + left, y + top
+    if (width >= 8 and height >= 8 and max(0, left) <= x and max(0, top) <= y
+            and x + width <= min(screen[0], left + cw)
+            and y + height <= min(screen[1], top + ch)):
+        return x + width//2, y + height//2
+    return None
+
+
+def pointer_owned(connection, window_id, point):
+    # Even a correctly bound DOM link must not be obscured by another
+    # top-level popup at the time of the actual X11 button press.
+    current = connection.screen().root
+    for _ in range(12):
+        pointer = current.query_pointer()
+        if (pointer.root_x, pointer.root_y) != point:
+            return False
+        if current.id == window_id:
+            return True
+        current = pointer.child
+        if not getattr(current, "id", 0):
+            return False
+    return False
+
+
+def observe(site, stage, connection):
     for _ in range(100):
         if not GLib.MainContext.default().pending():
             break
         GLib.MainContext.default().iteration(False)
+    client = active_client(connection)
+    if client is None:
+        mark("client_wait")
+        return None
+    mark("client_active")
     mark("desktop_lookup")
     desktop = Atspi.get_desktop(0)
     queue = deque()
@@ -215,7 +269,7 @@ def observe(site, stage):
         app = desktop.get_child_at_index(i)
         if app:
             mark("native_app")
-        if app and Path("/proc/%d/exe" % app.get_process_id()).resolve() == BROWSER.resolve():
+        if app and app.get_process_id() == client[0]:
             mark("browser_found")
             REPORT["browser_found"] = True
             queue.append((app, False, 0))
@@ -261,12 +315,9 @@ def observe(site, stage):
                     label = text.get_text(0, min(160, text.get_character_count()))
             if label:
                 link = kind == role.LINK and states.contains(Atspi.StateType.ENABLED)
-                bounds = ()
                 if link:
                     mark("enabled_link")
-                    box = node.get_component_iface().get_extents(Atspi.CoordType.SCREEN)
-                    bounds = (box.x, box.y, box.width, box.height)
-                controls.append(Control("link" if link else "text", label, group, bounds, node))
+                controls.append(Control("link" if link else "text", label, group, (), node))
         count = node.get_child_count()
         require(count <= 160, "tree_limit")
         queue.extend((node.get_child_at_index(i), inside, group) for i in range(count))
@@ -279,24 +330,44 @@ def observe(site, stage):
         return None
     mark("control_found")
     REPORT["control_found"] = True
-    x, y, width, height = target.rect
-    require(width >= 8 and height >= 8 and 0 <= x <= 1680-width and 0 <= y <= 1050-height,
-            "control_not_visible")
-    point = (x + width//2, y + height//2)
+    screen = connection.screen()
+    dimensions = screen.width_in_pixels, screen.height_in_pixels
+    # Gecko may expose the accessible name before the first layout pass.
+    # Retry invalid geometry within the same deadline. Use only coordinates
+    # that pass a hit test in the space in which they were reported.
+    for coord, relative in ((Atspi.CoordType.SCREEN, False), (Atspi.CoordType.WINDOW, True)):
+        try:
+            box = target.node.get_component_iface().get_extents(coord)
+            point = visible_point((box.x, box.y, box.width, box.height),
+                                  client[2], dimensions, relative)
+            if not point:
+                mark("geometry_empty" if min(box.width, box.height) < 8 else "geometry_outside")
+                continue
+            local = (box.x + box.width//2, box.y + box.height//2)
+            if hit_link(docs[0], target.node, local, coord):
+                mark("window_coords" if relative else "screen_coords")
+                return client, point
+            mark("hit_wait")
+        except GLib.Error:
+            mark("geometry_retry")
+    return None
+
+
+def hit_link(document, target, point, coord):
     # Do not click through another page element, pop-up or consent overlay.
-    hit = docs[0]
+    hit = document
     for _ in range(24):
         parent = hit
         for _ in range(5):
-            if parent == target.node:
-                return point
-            if not parent or parent == docs[0]:
+            if parent == target:
+                return True
+            if not parent or parent == document:
                 break
             parent = parent.get_parent()
         component = hit.get_component_iface() if hit else None
         if not component:
             break
-        child = component.get_accessible_at_point(*point, Atspi.CoordType.SCREEN)
+        child = component.get_accessible_at_point(*point, coord)
         if not child or child == hit:
             break
         hit = child
@@ -304,7 +375,7 @@ def observe(site, stage):
 
 
 def click(site, stage, task):
-    from Xlib import X, display
+    from Xlib import X, display, error
     from Xlib.ext import xtest
     REPORT.update(stage=stage, control_found=False)
     until = time.monotonic() + (38 if stage != "deb" else 17)
@@ -317,8 +388,9 @@ def click(site, stage, task):
                 task.result()
                 raise Stop("unsolicited_download")
             try:
-                point = observe(site, stage)
-                if point:
+                match = observe(site, stage, display_conn)
+                if match:
+                    client, point = match
                     mark("hit_test")
                     require(sandbox_seen(), "sandbox_not_observed")
                     mark("sandbox_observed")
@@ -326,16 +398,18 @@ def click(site, stage, task):
                     xtest.fake_input(display_conn, X.MotionNotify, x=point[0], y=point[1])
                     display_conn.sync()
                     time.sleep(.3)
-                    if observe(site, stage) == point and not task.done():
+                    if (observe(site, stage, display_conn) == match and not task.done()
+                            and active_client(display_conn) == client
+                            and pointer_owned(display_conn, client[1], point)):
                         mark("target_stable")
                         xtest.fake_input(display_conn, X.ButtonPress, detail=1)
                         xtest.fake_input(display_conn, X.ButtonRelease, detail=1)
                         display_conn.sync()
                         return
-            except GLib.Error:
+            except (GLib.Error, error.BadWindow, error.BadDrawable):
                 mark("native_retry")
             time.sleep(.35)
-        raise Stop("control_not_found")
+        raise Stop("control_not_visible" if REPORT["control_found"] else "control_not_found")
     finally:
         display_conn.close()
 

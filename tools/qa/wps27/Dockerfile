@@ -2,7 +2,7 @@ FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc3
 RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq && \
     DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
     python3 python3-gi gir1.2-atspi-2.0 at-spi2-core python3-pyatspi dbus-x11 \
-    xvfb xauth firefox-esr fonts-noto-cjk ca-certificates python3-xlib passwd && \
+    xvfb xauth openbox firefox-esr fonts-noto-cjk ca-certificates python3-xlib passwd && \
     useradd -u 1000 -m -s /usr/sbin/nologin qa && \
     mkdir -p /usr/lib/firefox-esr/distribution
 COPY policies.json /usr/lib/firefox-esr/distribution/policies.json

@@ -184,3 +184,42 @@ class OfflineDiagnostics(unittest.TestCase):
         tokens = re.findall(r"WPS27@([a-z_]+)", launch + FLOW)
         tokens += re.findall(r'mark\("([a-z_]+)"', (QA / "site.py").read_text())
         self.assertFalse(set(tokens) - report.EVENTS)
+
+
+class VisibleTarget(unittest.TestCase):
+    def test_window_coordinates_need_real_origin(self):
+        box = (10, 43, 142, 21)
+        screen = (1680, 1050)
+        client = (405, 180, 900, 650)
+        self.assertIsNone(site.visible_point(box, client, screen, False))
+        self.assertEqual(site.visible_point(box, client, screen, True), (486, 233))
+        self.assertEqual(site.visible_point((415, 223, 142, 21), client, screen, False),
+                         (486, 233))
+
+    def test_invalid_or_clipped_geometry_never_yields_a_point(self):
+        for box in ((0, 0, 0, 0), (500, 300, 16, 0), (-2147483648, 2, 20, 10),
+                    (110, 115, 20, 60), (360, 240, 50, 25), (135, 390, 60, 16)):
+            self.assertIsNone(site.visible_point(box, (120, 120, 270, 300), (500, 400), False))
+
+    def test_hit_requires_link_or_descendant(self):
+        doc, target, child = mock.Mock(), mock.Mock(), mock.Mock()
+        doc.get_component_iface().get_accessible_at_point.return_value = child
+        child.get_parent.return_value = target
+        self.assertTrue(site.hit_link(doc, target, (41, 152), 0))
+        child.get_parent.return_value = doc
+        child.get_component_iface().get_accessible_at_point.return_value = None
+        self.assertFalse(site.hit_link(doc, target, (41, 152), 0))
+
+    def test_pointer_over_popup_or_moved_is_rejected(self):
+        connection = mock.Mock()
+        root = connection.screen().root
+        root.id = 1
+        target = mock.Mock(id=2)
+        for node in (root, target):
+            node.query_pointer.return_value.root_x = 210
+            node.query_pointer.return_value.root_y = 130
+        root.query_pointer.return_value.child = target
+        self.assertTrue(site.pointer_owned(connection, 2, (210, 130)))
+        self.assertFalse(site.pointer_owned(connection, 2, (211, 130)))
+        root.query_pointer.return_value.child = 0
+        self.assertFalse(site.pointer_owned(connection, 2, (210, 130)))

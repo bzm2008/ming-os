@@ -56,7 +56,8 @@ control_found hit_test sandbox_observed target_stable native_retry download_clic
 deb_clicked fixture_page fixture_file starting_esr esr_started profile_private
 fixture_received closing_esr esr_closed profile_removed receiving settling
 stopping_endpoint endpoint_stopped session_timeout session_exit container_ok
-container_error container_timeout container_start_failed
+container_error container_timeout container_start_failed client_wait client_active
+geometry_empty geometry_outside geometry_retry hit_wait screen_coords window_coords
 """.split())
 
 
