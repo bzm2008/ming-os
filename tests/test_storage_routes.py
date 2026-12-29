@@ -261,3 +261,63 @@ def test_private_subfolder_rejects_replaced_alias(pool):
         with pytest.raises(OSError):
             with folder.child(home, "app"):
                 pytest.fail("followed symbolic link")
+
+
+@pytest.mark.parametrize("fault", ["absent", "tamper", "alias", "shared", "mode"])
+def test_marker_detects_reused_directory_and_never_repairs_without_consent(pool, fault):
+    home, choices = pool
+    target = choices[0]
+    marker = target.root.path / r.MARKER
+    assert not marker.exists()
+    r.configure(home, "prefer", target)
+    original = marker.read_bytes()
+    assert len(original) == 64 and marker.stat().st_mode & 0o077 == 0
+    assert r.authorized(r.policy(home), target)
+    if fault == "absent":
+        marker.unlink()
+    if fault == "tamper":
+        marker.write_bytes(b"0"*64)
+    if fault == "alias":
+        marker.rename(home / "duplicate")
+        marker.symlink_to(home / "duplicate")
+    if fault == "shared":
+        os.link(marker, home / "duplicate")
+    if fault == "mode":
+        marker.chmod(0o644)
+    assert r.route(home, "cache") is None
+    with pytest.raises(ValueError, match="身份"):
+        r.configure(home, "prefer", target)
+    with pytest.raises(ValueError, match="授权盘"):
+        with r.lease(home, "cache"):
+            pytest.fail()
+    assert not (target.root.path / r.FOLDERS["cache"]).exists()
+    if fault == "absent":
+        assert not marker.exists()
+        r.configure(home, "approve", target)
+        assert marker.read_bytes() != original and r.route(home, "cache") == target
+    if fault == "alias":
+        with pytest.raises(OSError):
+            r.configure(home, "approve", target)
+        assert (home / "duplicate").read_bytes() == original
+
+
+def test_inode_only_policy_readable_but_cannot_regrant_until_user_approves(pool):
+    import json
+    home, choices = pool
+    target = choices[0]
+    config = home/".config/ming-os"/r.POLICY
+    config.parent.mkdir(parents=True)
+    legacy = dict(version=1, enabled=True, approved={ID: target.root.inode}, preferred=ID, transfer=None)
+    config.write_text(json.dumps(legacy))
+    config.chmod(0o600)
+    assert r.policy(home)["preferred"] == ID
+    assert r.route(home, "photos") is None
+    assert json.loads(config.read_text()) == legacy
+    assert not (target.root.path/r.MARKER).exists()
+    r.configure(home, "approve", target)
+    assert r.route(home, "photos") == target
+    r.storage._write_preferences(home, {ID: target.root.path.name})
+    r.leave(home, ID, target.root.path.name)
+    assert not r.policy(home)["approved"] and not r.policy(home)["bindings"]
+    assert (target.root.path/r.MARKER).exists()
+    assert r.route(home, "photos") is None

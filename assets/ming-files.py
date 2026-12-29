@@ -1209,7 +1209,7 @@ if GTK_AVAILABLE:
 
         def _choose_remove(self, personal):
             dialog = Adw.MessageDialog(transient_for=self, heading="选择要移除的空间",
-                                       body="仅停止在我的存储中使用该目录，保留所有文件。")
+                                       body="停止在我的存储中使用该目录，撤销自动保存授权，保留所有文件。")
             choices = Gtk.DropDown.new_from_strings(
                 [name + "  ·  " + uuid[-8:] for uuid, name in personal])
             dialog.set_extra_child(choices)
@@ -1221,7 +1221,13 @@ if GTK_AVAILABLE:
             def response(_dialog, key):
                 index = choices.get_selected()
                 if key == "remove" and index < len(personal):
-                    self._change_storage(lambda: STORAGE.leave_folder(Path.home(), *personal[index]))
+                    def remove():
+                        helper = Path("/usr/local/lib/ming-os/ming_storage_routes.py")
+                        if helper.is_file():
+                            _load_module(helper.name).leave(Path.home(), *personal[index])
+                        else:
+                            STORAGE.leave_folder(Path.home(), *personal[index])
+                    self._change_storage(remove)
             dialog.connect("response", response)
             dialog.present()
 
