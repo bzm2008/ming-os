@@ -6,7 +6,6 @@ from pathlib import Path
 import pwd
 import re
 import runpy
-import shlex
 import shutil
 import socket
 import struct
@@ -445,9 +444,9 @@ def quoted_executable_field(plan, command, field):
     # solely to the reviewed Yank Note command and its known field rendering.
     # No tokens are used to execute anything here.
     expected = '/opt/Yank Note/yank-note'
-    reviewed = '"/opt/Yank Note/yank-note" %U'
+    reviewed = f'"{expected}" %U'
     return (plan.get('app') == 'yank-note' and plan.get('executable') == expected
-            and plan.get('command') == command == reviewed and shlex.split(command) == [expected, '%U']
+            and plan.get('command') == command == reviewed
             and field == reviewed.split(' ', 1)[0])
 
 
