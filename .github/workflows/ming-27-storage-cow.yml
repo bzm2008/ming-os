@@ -7,12 +7,34 @@ permissions:
   actions: read
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    outputs:
+      firmwares: ${{ steps.scope.outputs.firmwares }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: scope
+        run: |
+          set -Eeuo pipefail
+          read -r run sha hash < tools/vm27/storage-cow-request
+          # This one recheck is limited to the exact media for which the BIOS result already exists.
+          if [[ "$run" = 52510475308 && "$hash" = 1d230811671eb807d04e2300f40319a35f012c813eb2b27505fed54406b2eee6 &&
+                "$(cat tools/vm27/storage-cow-retry)" = "03 UEFI loader directory readback" ]]; then
+            echo 'firmwares=["uefi"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'firmwares=["bios","uefi"]' >> "$GITHUB_OUTPUT"
+          fi
   storage:
+    needs: scope
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     strategy:
       fail-fast: false
       matrix:
-        firmware: [bios, uefi]
+        firmware: ${{ fromJson(needs.scope.outputs.firmwares) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     steps:

@@ -135,6 +135,38 @@ def compare(vm, stage):
     require(all(row["unchanged"] for row in rows.values()),"installer changed a writable data drive")
 
 
+def efi_readback(g, folder):
+    """Read only the new fixture ESP. libguestfs find() paths may start with '/'."""
+    root = "/boot/efi"
+    trees = []
+    for vendor in g.ls(root+"/EFI"):
+        if not re.fullmatch(r"[A-Za-z0-9_. -]{1,48}",vendor) or vendor in (".",".."):
+            continue
+        directory = root + "/EFI/" + vendor
+        if not g.is_dir(directory):
+            continue
+        for file in g.ls(directory):
+            if re.fullmatch(r"(?i)[a-z0-9_.-]{1,64}\.efi",file):
+                trees.append("EFI/"+vendor+"/"+file)
+    (folder/"storage-efi-tree.json").write_text(json.dumps(sorted(trees)))
+    images = {}
+    for key in trees:
+        if not re.fullmatch(r"(?i)EFI/(?:Ming[_ -]?OS|BOOT|debian|grub)/(?:grubx64|bootx64|shimx64)\.efi",key):
+            continue
+        path = root+"/"+key
+        require(g.is_file(path) and not g.is_symlink(path) and 1024 < g.filesize(path) < 32*1024**2,
+                "bad loader file type")
+        blob = g.read_file(path)
+        pos = int.from_bytes(blob[60:64],"little")
+        require(blob[:2]==b"MZ" and 64 <= pos <= len(blob)-96 and
+                blob[pos:pos+6]==b"PE\x00\x00\x64\x86" and blob[pos+24:pos+26]==b"\x0b\x02" and
+                int.from_bytes(blob[pos+24+68:pos+24+70],"little")==10,"expected amd64 EFI application")
+        images[key]=hashlib.sha256(blob).hexdigest()
+    require(any(key.lower().endswith(("/grubx64.efi", "/bootx64.efi")) for key in images),
+            "missing system ESP boot file")
+    return images
+
+
 def verify_alone(vm):
     build=bounds(vm)
     media=json.loads((vm.out/'installed-media.json').read_bytes())
@@ -170,9 +202,7 @@ def verify_alone(vm):
         else:
             esp,=[p for p in parts if g.vfs_type(p)=="vfat"]
             g.mount_ro(esp,"/boot/efi")
-            names=[f for f in g.find("/boot/efi") if re.fullmatch(r"(?i)EFI/(?:Ming[_ -]?OS|BOOT|debian)/(?:grubx64|bootx64|shimx64)\.efi",f)]
-            require(names and any("grubx64" in n.lower() or "bootx64" in n.lower() for n in names),"missing system ESP boot file")
-            result["efi_objects"]={key:hashlib.sha256(g.read_file("/boot/efi/"+key)).hexdigest() for key in names}
+            result["efi_objects"]=efi_readback(g,vm.out)
             result["efi_partition"]=g.part_to_partnum(esp)
     compare(vm, "final")
     (vm.out/"storage-independent-boot.json").write_text(json.dumps(dict(result,passed=True),indent=2))
