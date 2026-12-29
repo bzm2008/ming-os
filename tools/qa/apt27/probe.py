@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 
 def load():
@@ -41,6 +42,42 @@ def control(temp, relation, arch="all"):
     return path
 
 
+def trust_report(plan, pkg):
+    """Only fixed labels, booleans and counts. Never emit URIs or raw APT output."""
+    import apt_pkg
+    config = apt_pkg.config
+    rows = list(plan._source_rows(apt_pkg))
+    uris = list(pkg.uris)
+    report = dict(
+        list_path=config.find_file("Dir::Etc::sourcelist") == "/etc/apt/sources.list",
+        parts_path=config.find_dir("Dir::Etc::sourceparts").rstrip("/") == "/etc/apt/sources.list.d",
+        archive_path=config.find_dir("Dir::Cache::archives").rstrip("/") == str(plan._ARCHIVES),
+        archive_sha256=bool(plan.re.fullmatch(plan._SHA, pkg.record.get("SHA256", ""))),
+        archive_size=pkg.size > 0,
+        source_count=len(rows),
+        keyring_gpg=sum(key == plan._DEBIAN_KEY for _, _, key in rows),
+        keyring_pgp=sum(key == "/usr/share/keyrings/debian-archive-keyring.pgp" for _, _, key in rows),
+        keyring_missing=sum(key is None for _, _, key in rows),
+        accepted_sources=sum(plan._approved(*row) for row in rows),
+        origins=[dict(trusted=o.trusted is True, debian=o.origin == "Debian",
+                      label=o.label in ("Debian", "Debian-Security"),
+                      suite=o.codename in plan._SUITES, component=o.component == "main")
+                 for o in pkg.origins[:5]],
+        archives=[dict(scheme=urlsplit(uri).scheme if urlsplit(uri).scheme in (
+            "http", "https", "file", "mirror+file") else "other",
+            official=urlsplit(uri).hostname in ("deb.debian.org", "security.debian.org"),
+            base_match=any(uri.startswith(base + "/") for base, _, _ in rows),
+            exact_match=any(uri == base + "/" + pkg.filename for base, _, _ in rows)) for uri in uris[:5]])
+    for label, fn, args in [("configuration", plan._check_config, (config, "hello")),
+                            ("source", plan._origin, (pkg, rows, "hello"))]:
+        try:
+            fn(*args)
+            report[label] = True
+        except plan._Refused:
+            report[label] = False
+    print(json.dumps(report, sort_keys=True), file=sys.stderr, flush=True)
+
+
 def main():
     require(os.environ.get("MING_APT27_DISPOSABLE") == "1" and Path("/.dockerenv").exists()
             and os.geteuid() == 0 and "VERSION_CODENAME=trixie" in Path("/etc/os-release").read_text()
@@ -67,6 +104,8 @@ def main():
                 print(stage, result["code"], result["message"], file=sys.stderr, flush=True)
                 # Safe in this disposable CI fixture only. Surface python-apt API
                 # mismatches, not user package output or production paths.
+                if result["code"] == "untrusted":
+                    trust_report(plan, pkg)
                 if result["code"] == "unavailable":
                     if stage == "repository":
                         plan._worker(target, name, pkg.version, False)
@@ -75,7 +114,9 @@ def main():
                 if result["code"] in ("simulation", "identity"):
                     rc, output = plan._run(["/usr/bin/apt-get", "-s", "--no-remove", "--no-install-recommends",
                                             "install", target if stage == "repository" else str(file)])
-                    print("simulation", rc, [line for line in output.splitlines()
+                    print("simulation", rc, [dict(parsed=bool(plan._ACTION.fullmatch(line)),
+                                                  local=" local-deb " in line, all_arch="[all]" in line)
+                                              for line in output.splitlines()
                                               if line.startswith(("Inst ", "Conf "))][:6], file=sys.stderr)
             require(result["ok"], stage)
 

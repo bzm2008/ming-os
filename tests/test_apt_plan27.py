@@ -125,6 +125,11 @@ class PreviewTests(unittest.TestCase):
                          "Debian trixie main")
         for bad in [version(PKG, trust=False), version(PKG, suite="sid"), version(PKG, base=REPO + "-fake")]:
             self.refusal("untrusted", plan._origin, bad, ROWS, PKG)
+        alias = "/usr/share/keyrings/debian-archive-keyring.pgp"
+        with patch.object(os.path, "samefile", return_value=True):
+            self.assertTrue(plan._approved(REPO, "trixie", alias))
+        with patch.object(os.path, "samefile", return_value=False):
+            self.assertFalse(plan._approved(REPO, "trixie", alias))
         for rows in (ROWS + [(REPO, "trixie", None)], [(REPO, "trixie", plan._LOCAL_KEY)],
                      [("https://other.invalid", "trixie", plan._DEBIAN_KEY)]):
             self.refusal("untrusted", plan._origin, version(PKG), rows, PKG)

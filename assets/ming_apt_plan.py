@@ -249,6 +249,14 @@ def _source_rows(apt_pkg, root=Path("/etc/apt")):
 def _approved(uri, suite, key):
     if uri == "file:" + str(_LOCAL):
         return suite == "./" and key == _LOCAL_KEY
+    # Trixie can name the *same* system keyring with .pgp in deb822.
+    # A path suffix alone must never establish that identity.
+    if key == "/usr/share/keyrings/debian-archive-keyring.pgp":
+        try:
+            if os.path.samefile(key, _DEBIAN_KEY):
+                key = _DEBIAN_KEY
+        except OSError:
+            return False
     if key != _DEBIAN_KEY or suite not in _SUITES:
         return False
     security = suite == "trixie-security"
