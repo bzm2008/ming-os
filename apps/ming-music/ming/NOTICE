@@ -1,4 +1,4 @@
-听岚音乐 / ming-music 0.1.8-ming.1
+听岚音乐 / ming-music (see package.json for the build version)
 SPDX-License-Identifier: GPL-3.0-only
 
 Modified for Ming OS on 2026-12-29. This is an independent local-first
@@ -17,6 +17,13 @@ directory, including build.cjs, source.cjs, documentation and tests. Supply
 the matching installation and packaging scripts from the OS build alongside
 that source with each binary distribution. An upstream URL by itself is
 insufficient for reproducing this modified version.
+
+This revision extends CoCo queues, local playlists, catalog and playback with
+optional Jellyfin Quick Connect, mixed search, favorites and local M3U
+matching. The independent adapter uses the public Jellyfin HTTP API. No
+Jellyfin server, client library, trademarks as artwork, credentials or media
+are bundled. References to other platforms identify links only and do not
+imply a license to access their catalogs, stream or redistribute content.
 
 The optional AI search sends only confirmed query text to the system AI broker.
 No npm dependency is needed. This program runs under a separate Electron

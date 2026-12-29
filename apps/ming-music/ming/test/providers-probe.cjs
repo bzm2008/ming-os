@@ -13,6 +13,9 @@ app.commandLine.appendSwitch('mute-audio')
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required')
 const file=path.join(dir,'合成信号台 - 合成本地校准.wav')
 const playlist=path.join(dir,'本地校准.m3u8')
+const folder=path.join(dir,'测试目录')
+fs.mkdirSync(folder)
+fs.writeFileSync(path.join(folder,'文件夹 - 短校准.wav'),signal(1))
 fs.writeFileSync(file,signal(10))
 fs.writeFileSync(playlist,'#EXTM3U\n'+path.basename(file)+'\nhttps://example.invalid/never\n')
 process.argv.push(file)
@@ -30,6 +33,7 @@ function finish(err) {
   app.exit(err?1:0)
 }
 dialog.showOpenDialog=async(_win,options)=>{
+  if (options.title==='选择音乐文件夹') return {canceled:false,filePaths:[folder]}
   assert.equal(options.title,'匹配已导入的本地歌曲')
   return {canceled:false,filePaths:[playlist]}
 }
@@ -39,6 +43,7 @@ dialog.showMessageBox=async(_win,options)=>{
   if (options.message==='连接个人 Jellyfin 曲库？' && options.detail.includes(server.base)) return {response:grant}
   if (options.message==='快速连接码  123456' && options.detail.includes(server.base)) return {response:1}
   if (options.message==='允许播放此曲库的音频？' && options.detail.includes(server.base)) return {response:1}
+  if (options.message==='移除此文件夹的索引？' && options.detail.includes(folder)) return {response:1}
   finish(Error('Unexpected native dialog'))
   return {response:0}
 }
@@ -130,6 +135,17 @@ async function run(win) {
   await until('document.querySelector("#sources").textContent==="音乐来源"','logout')
   server.user='3'.repeat(32)
   await connect()
+  server.denied=503
+  await click('#sources')
+  await click('#sync')
+  await until('document.querySelector("#sources").textContent.includes("上次请求失败")','offline')
+  await click('[data-view=library]')
+  await click('.track .name')
+  await until('!document.querySelector("audio").paused && document.querySelector("audio").currentTime>.15','offline-local')
+  server.denied=0
+  await click('#sources')
+  await click('#sync')
+  await until('document.querySelector("#sources").textContent.includes("已连接")','manual-retry')
   await click('[data-view=favorites]')
   await until('document.querySelector(".track strong")?.textContent.includes("合成")','account-recovery')
   await click('.track .name')
@@ -142,6 +158,16 @@ async function run(win) {
   await until('document.querySelector("dialog input")?.value==="本地校准" && document.querySelectorAll("dialog li").length===1','m3u-local-preview')
   await click('#confirm')
   await until('document.querySelectorAll("#lists button").length===2','m3u-commit')
+  await click('#sources')
+  await click('#add-folder')
+  await until('document.querySelectorAll(".track").length===2 && document.querySelector("#heading").textContent==="本地音乐"','import-folder')
+  await click('#sources')
+  await choose('浏览 · 测试目录')
+  await until('document.querySelector("#heading").textContent==="测试目录" && document.querySelectorAll(".track").length===1','folder-only')
+  await click('#options')
+  await choose('移除此文件夹的索引')
+  await until('document.querySelector("#heading").textContent==="本地音乐" && document.querySelectorAll(".track").length===1','unindex')
+  assert(fs.existsSync(path.join(folder,'文件夹 - 短校准.wav')))
   await click('[data-view=allSources]')
   await click('#settings')
   await set('#setting-theme','dark')
