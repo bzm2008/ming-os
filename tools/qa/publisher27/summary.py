@@ -58,7 +58,7 @@ def summarize(out):
     setup = stages["prepare"]
     one(setup, "review", action="source", fingerprint=channel.FINGERPRINT, remote=channel.REMOTE, url=channel.URL)
     one(setup, "applied", type="source", ok=True, remote=channel.REMOTE)
-    dep = one(setup, "review", action="runtime", fingerprint=channel.FINGERPRINT, remote=channel.REMOTE,
+    dep = one([r for r in setup if r.get("app_id") in apps], "review", action="runtime", fingerprint=channel.FINGERPRINT, remote=channel.REMOTE,
               url=channel.URL)["target"]
     check(dep["ref"] == "runtime/" + RUNTIMES[group] and HASH.fullmatch(dep["commit"])
           and min(dep["download"], dep["size"]) > 0, "wrong runtime")
@@ -108,6 +108,15 @@ def summarize(out):
             output["upgraded"].append(app)
         except (ValueError, KeyError, TypeError) as exc:
             output["failures"].append(dict(app_id=app, phase="evidence", reason=str(exc)[:120]))
+    output["local_tasks"] = []
+    for row in stages["large"]:
+        if row["event"] == "task_result" and row["app_id"] in apps:
+            data = base64.b64decode(row["preview"], validate=True)
+            check(data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) < 1024*1024, "task preview")
+            (out / (row["app_id"] + "-task.png")).write_bytes(data)
+            output["local_tasks"].append({key: value for key, value in row.items() if key != "preview"})
+        if row["event"] == "task_failed":
+            output["failures"].append(row)
     return output
 
 

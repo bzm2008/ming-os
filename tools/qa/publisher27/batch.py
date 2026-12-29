@@ -12,7 +12,7 @@ import tempfile
 import time
 
 from PIL import Image
-from groups import request, select
+from groups import request, select, RUNTIMES
 import ming_portal27
 from pilot import Gtk, channel, command, event, install
 
@@ -40,6 +40,30 @@ def message(exc):
     return f"{type(exc).__name__} {str(exc)[:260]}"
 
 
+def history_runtime(app_id, runtime, now):
+    if runtime == now["runtime"]:
+        return now["runtime_commit"]
+    # This opt-in is exclusively for preparing a test fixture. Use the actual
+    # reviewed current app's standalone runtime stage. Never install the anchor.
+    eligible = {
+        "runtime/" + RUNTIMES["gnome51"]: ("runtime/" + RUNTIMES["gnome50"], "dev.geopjr.Collision"),
+        "runtime/" + RUNTIMES["fd26"]: ("runtime/" + RUNTIMES["fd25"], "io.github.faridjaff.StickyNotesCanvas"),
+    }
+    check(json.loads(Path("batch-request.json").read_bytes()).get("preceding_runtime") is True
+          and now["runtime"] in eligible, "old runtime differs")
+    prior, anchor = eligible[now["runtime"]]
+    check(prior == runtime and channel._entry(anchor)["runtime"] == runtime[8:], "unreviewed runtime")
+    plan = channel.review(anchor)
+    check(plan["runtime"] == runtime and plan["action"] in ("runtime", "install"), "runtime source")
+    if plan["action"] == "runtime":
+        receipt = install(anchor, ["runtime"])
+        check(receipt["ref"] == runtime and receipt["commit"] == plan["target"]["commit"], "runtime changed")
+    checked = channel.review(anchor)
+    check(checked["action"] == "install" and checked["runtime"] == runtime, "fixture must not install anchor")
+    event("historical_runtime", app_id=app_id, anchor=anchor, runtime=runtime, commit=checked["runtime_commit"])
+    return checked["runtime_commit"]
+
+
 def history(record):
     """Seed only reviewed signed ancestors in the disposable guest, never a user entry point."""
     app_id = record["app_id"]
@@ -56,14 +80,14 @@ def history(record):
         meta = command("flatpak", "remote-info", "--user", "--show-metadata", "--commit=" + parent,
                        channel.REMOTE, ref)
         fields, runtime = fp.metadata_tuple(meta, ref)
-        check(runtime == now["runtime"], "old runtime differs")
         check(policy_now == policy(fields), "permission change on old release")
+        approved_runtime = history_runtime(app_id, runtime, now)
         with fp.operation(90) as (flatpak, _, user, cancel):
             check(channel._source(user, cancel).get_name() == channel.REMOTE, "source")
             tx = fp.transaction(flatpak, user, cancel)
             tx.add_update(ref, None, parent)
             review = fp.Review(app_id, "isolated historical version", "flatpak", "", ref, parent, fields,
-                               runtime, now["runtime_commit"], channel.REMOTE, channel.URL)
+                               runtime, approved_runtime, channel.REMOTE, channel.URL)
             fp.checked_transaction(flatpak, user, cancel, tx, review, flatpak.TransactionOperationType.UPDATE,
                                    expected_old=commit)
         readback = before(app_id)
@@ -157,6 +181,7 @@ def capture(geometry, preview):
 
 
 def close(app_id, window):
+    check(app_id in process_list(), "premature exit")
     for key in ["ctrl+q", "alt+F4"]:
         if app_id not in process_list():
             return
@@ -205,7 +230,8 @@ def main(group, phase):
     check(__debug__ and os.getuid() == 1000 and os.uname().nodename == "publisher-lab"
           and Path("/proc/1/cmdline").read_bytes().find(b"/init") >= 0
           and Path.cwd() == Path("/lab") and Path.home() == Path("/home/testuser"), "CI fixture only")
-    selected = request(json.loads(Path("batch-request.json").read_bytes()))
+    options = json.loads(Path("batch-request.json").read_bytes())
+    selected = request(options)
     apps = select(group, selected[group])
     network = phase in ("prepare", "upgrade")
     if not network:
@@ -230,6 +256,14 @@ def main(group, phase):
                 event("upgrade_readback", app_id=app_id, old=old, new=new, data=digest, camera="no", notifications="no")
             else:
                 offline(app_id, phase)
+                if phase == "large" and options.get("tasks"):
+                    from local_tasks import exercise
+                    try:
+                        exercise(app_id, find_window, capture, close)
+                    except Exception as exc:
+                        event("task_failed", app_id=app_id, reason=message(exc))
+                        if app_id in process_list():
+                            subprocess.run(["flatpak", "kill", app_id], timeout=8, check=False)
         except Exception as exc:
             event("failure", app_id=app_id, phase=phase, reason=message(exc))
             if not network and app_id in process_list():

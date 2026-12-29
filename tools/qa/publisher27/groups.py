@@ -20,9 +20,11 @@ def select(group, ids):
 
 
 def request(data):
-    if set(data) != {"cohorts", "attempt"} or type(data["attempt"]) is not int or not 1 <= data["attempt"] <= 99:
+    if (set(data) - {"cohorts", "attempt", "preceding_runtime", "tasks"}
+            or type(data.get("attempt")) is not int or not 1 <= data["attempt"] <= 99
+            or type(data.get("preceding_runtime", False)) is not bool or type(data.get("tasks", False)) is not bool):
         raise ValueError("Expected a numeric attempt and a cohort dictionary")
-    cohorts = data["cohorts"]
+    cohorts = data.get("cohorts")
     if not isinstance(cohorts, dict) or not 1 <= len(cohorts) <= 5:
         raise ValueError("Unknown cohort count")
     for group, ids in cohorts.items():
