@@ -57,6 +57,7 @@ jobs:
           qinglan_test settings 1366x768 python3 -m pytest -vv -p no:cacheprovider tests/test_qinglan_settings.py --tb=short
           qinglan_test devices 1024x768 python3 -m pytest -q -p no:cacheprovider tests/test_settings_surface27.py --tb=short
           qinglan_test setup 1024x768 python3 desktop/oobe/tests/native27.py
+          qinglan_test entrypoints 1024x768 python3 -IB tools/qa/entrypoints27_gtk.py --output /home/mingci/evidence/entrypoints
           qinglan_test wallpaper 1366x768 python3 tests/native_wallpaper27.py
           qinglan_test wallpaper-small 800x600 python3 tests/native_wallpaper27.py
           qinglan_test wallpaper-hidpi 2560x1440 env GDK_SCALE=2 python3 tests/native_wallpaper27.py
