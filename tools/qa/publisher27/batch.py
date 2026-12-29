@@ -165,7 +165,7 @@ def find_window(app_id):
             return window, ident[:160], (max(x, 0), max(y, 0), w, h)
 
 
-def capture(geometry, preview):
+def capture(geometry, preview, *, diagnostic=False):
     with tempfile.TemporaryDirectory() as directory:
         file = Path(directory) / "window.png"
         command("scrot", "-a", ",".join(map(str, geometry)), str(file))
@@ -173,7 +173,8 @@ def capture(geometry, preview):
             image = image.convert("RGB")
             # Exclude the outer frame and title bar when checking for blank content.
             inside = image.crop((8, 45, image.width-8, image.height-8)).convert("L")
-            check(inside.entropy() > 0.05 and sum(n > 0 for n in inside.histogram()) > 12, "blank content")
+            if not diagnostic:
+                check(inside.entropy() > 0.05 and sum(n > 0 for n in inside.histogram()) > 12, "blank content")
             evidence = {"image_sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
                         "content_entropy": round(inside.entropy(), 3)}
             if preview:
@@ -244,9 +245,24 @@ def offline(app_id, phase):
             diagnose_display(app_id, phase)
             raise RuntimeError("no matching visible application window")
         elapsed = int(1000*(time.monotonic()-started))
-        time.sleep(1.25)
-        window, ident, geometry = find_window(app_id)
-        evidence = capture(geometry, attempt == 0)
+        for wait in (1.25, 2.0, 4.0):
+            time.sleep(wait)
+            window, ident, geometry = find_window(app_id)
+            try:
+                evidence = capture(geometry, attempt == 0)
+            except ValueError as exc:
+                if str(exc) != "blank content":
+                    raise
+                continue
+            break
+        else:
+            # Keep the empty-launch failure and its pixels, separately from
+            # any file-association diagnostics. Never award a window pass.
+            event("blank_window", app_id=app_id, phase=phase, geometry=geometry,
+                  **capture(geometry, True, diagnostic=True))
+            close(app_id, window)
+            raise ValueError("blank content")
+        evidence["ms_to_content_probe"] = int(1000*(time.monotonic()-started))
         close(app_id, window)
         check(digest == persistence(app_id), "state changed after exit")
         event("window", app_id=app_id, phase=phase, ordinal=attempt+1, commit=record["commit"],
@@ -288,14 +304,20 @@ def main(group, phase):
                 check(persistence(app_id) == digest and channel.review(app_id)["action"] == "current", "update")
                 event("upgrade_readback", app_id=app_id, old=old, new=new, data=digest, camera="no", notifications="no")
             else:
-                offline(app_id, phase)
+                try:
+                    offline(app_id, phase)
+                except ValueError as exc:
+                    if (str(exc) != "blank content" or phase != "large" or not options.get("tasks")
+                            or app_id != "io.github.gimletlove.imagecompare" or process_list()):
+                        raise
+                    event("failure", app_id=app_id, phase=phase, reason="blank launch without input files")
                 if phase == "large" and options.get("tasks"):
                     from local_tasks import exercise
                     try:
                         exercise(app_id, find_window, capture, close)
                     except Exception as exc:
                         try:
-                            proof = capture((0, 0, 1280, 800), True)
+                            proof = capture((0, 0, 1280, 800), True, diagnostic=True)
                         except Exception:
                             proof = {}
                         event("task_failed", app_id=app_id, reason=message(exc), **proof)

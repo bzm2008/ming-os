@@ -112,6 +112,10 @@ def summarize(out):
                              if row["event"] in ("launch_diagnostic", "display_diagnostic")]
     output["local_tasks"] = []
     for row in stages["large"]:
+        if row["event"] == "blank_window" and row["app_id"] in apps:
+            data = base64.b64decode(row["preview"], validate=True)
+            check(data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) < 1024*1024, "diagnostic preview")
+            (out / (row["app_id"] + "-blank.png")).write_bytes(data)
         if row["event"] == "task_result" and row["app_id"] in apps:
             data = base64.b64decode(row["preview"], validate=True)
             check(data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) < 1024*1024, "task preview")
