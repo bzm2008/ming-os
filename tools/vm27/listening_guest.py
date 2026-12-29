@@ -74,21 +74,68 @@ def monitor():
             return peaks(pcm)
 
 
-def find_window(session, args):
+TRACE = ("runtime", "application", "arguments", "desktop_tag", "adopted", "own_session",
+         "class_first", "viewable", "other_switch", "profile", "session_member", "main_process")
+
+
+def same_arguments(raw, args):
+    # libuv can leave unused NUL padding. Do not ignore empty *interior*
+    # arguments, arbitrary switches, paths, or a missing --class argument.
+    if not raw.endswith(b'\0'):
+        return False
+    actual = raw.rstrip(b'\0').split(b'\0')
+    return actual == args[:-1] or actual == [args[0], args[2], args[1], *args[3:-1]]
+
+
+def find_window(session, args, profile, status):
     import tinglan_guest as native
-    # GIO's reported success alone is insufficient. Match the exact production
-    # exec and a viewable X window owned by that PID in the fresh launch session.
-    for pid in native.processes(session):
+    # GIO may place the desktop program in its own session. The test is
+    # a subreaper, so an orphan from the launcher is a direct child. Only
+    # inspect processes belonging to this test, never other user sessions.
+    owned = set(native.processes(session))
+    children = Path('/proc/self/task/%d/children' % os.getpid())
+    if children.is_file():
+        owned.update(map(int, children.read_text().split()))
+    candidates = []
+    for pid in sorted(owned):
         try:
             root = Path('/proc') / str(pid)
-            if (root / 'cmdline').read_bytes().split(b'\0') != args:
+            if (root.stat().st_uid != os.getuid() or
+                    (root / 'exe').resolve(strict=True) != native.RUNTIME.resolve(strict=True)):
                 continue
-            check((root / 'exe').resolve(strict=True) == native.RUNTIME.resolve(strict=True))
+            status['runtime'] = True
+            raw = (root / 'cmdline').read_bytes()
+            argv = raw.rstrip(b'\0').split(b'\0')
+            if args[1] not in argv:
+                continue
+            status['application'] = True
+            if any(a.startswith(b'--type=') for a in argv):
+                continue
+            status['main_process'] = True
+            fields = (root / 'stat').read_bytes().rsplit(b') ', 1)[1].split()
+            parent, sid = int(fields[1]), int(fields[3])
+            env = (root / 'environ').read_bytes().split(b'\0')
+            tagged = (b'GIO_LAUNCHED_DESKTOP_FILE=' + os.fsencode(native.DESKTOP) in env
+                      and b'GIO_LAUNCHED_DESKTOP_FILE_PID=' + str(pid).encode() in env)
+            correct_profile = (b'XDG_CONFIG_HOME=' + os.fsencode(profile / 'config') in env
+                               and b'PULSE_SINK=' + SINK.encode() in env)
+            exact = same_arguments(raw, args)
+            status.update(arguments=exact, desktop_tag=tagged, profile=correct_profile,
+                          adopted=parent == os.getpid(), own_session=sid == pid,
+                          class_first=argv[1:2] == args[2:3], session_member=sid == session,
+                          other_switch=any(a.startswith(b'--') and a != args[2] for a in argv))
             wid = native.window(pid)
-            if wid:
-                return pid, wid
-        except (FileNotFoundError, ProcessLookupError, subprocess.CalledProcessError):
+            if not wid:
+                continue
+            status['viewable'] = True
+            if (exact and correct_profile and parent == os.getpid()
+                    and (sid == session or (sid == pid and tagged))
+                    and pid in native.processes(sid)):
+                candidates.append((pid, wid, sid))
+        except (OSError, ProcessLookupError, subprocess.CalledProcessError):
             continue
+    check(len(candidates) <= 1)
+    return candidates[0] if candidates else None
 
 
 def launch(profile, row, audio=None):
@@ -101,14 +148,16 @@ def launch(profile, row, audio=None):
                           start_new_session=True, **QUIET) as launcher:
         check(launcher.wait(timeout=12) == 0)
         session = launcher.pid
+    diagnostics = {}
     while True:
-        window = find_window(session, args)
+        window = find_window(session, args, profile, diagnostics)
         if window:
             break
         if monotonic() - start > 55:
+            row['diagnostics'] = diagnostics
             raise TimeoutError()
         sleep(.2)
-    pid, wid = window
+    pid, wid, session = window
     row['window_ms'] = round((monotonic() - start) * 1000)
     sleep(1.5)
     sample = {}

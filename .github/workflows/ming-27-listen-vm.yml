@@ -2,7 +2,7 @@ name: Qinglan installed music and loopback library
 on:
   push:
     branches: [codex/ming-os-27-release]
-    paths: ['tools/qa/listen-vm27/request']
+    paths: ['tools/qa/listen-vm27/request', 'tools/qa/listen-vm27/recheck']
 permissions:
   actions: read
   contents: read

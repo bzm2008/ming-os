@@ -169,6 +169,12 @@ def desktop(data):
         fields = {'window_ms', 'pss_kib', 'pss_processes', 'processes', 'renderers', 'cpu_tenths_pct'}
         if key == 'play':
             fields.update(('signal_samples', 'left_peak', 'right_peak'))
+        if type(row) is dict and 'diagnostics' in row:
+            measurements = row['diagnostics']
+            require(data['failures'].get(key) == 'TimeoutError' and type(measurements) is dict and
+                    set(measurements) <= set(guest.TRACE) and all(type(v) is bool for v in measurements.values()),
+                    'unexpected launch fields')
+            row = {k:v for k,v in row.items() if k != 'diagnostics'}
         require(type(row) is dict and set(row) <= fields | flags
                 and all(number(row[k]) for k in fields & row.keys())
                 and all(type(row[k]) is bool for k in flags & row.keys()), 'unexpected launch fields')

@@ -69,6 +69,16 @@ class Listening(unittest.TestCase):
             probe.pin(text.replace(sha, 'b'*40), dict(build, source_commit='b'*40,
                       build_id='2700-release-' + 'b'*12 + '-20261229T150000Z'))
 
+    def test_gio_process_identity_is_exact_even_with_chromium_switch_order_and_padding(self):
+        expected = [b'/opt/electron', b'/usr/share/ming-music', b'--class=ming-music', b'/data/tone.wav', b'']
+        raw = b'\0'.join(expected)
+        self.assertTrue(guest.same_arguments(raw, expected))
+        self.assertTrue(guest.same_arguments(raw + b'\0', expected))
+        self.assertTrue(guest.same_arguments(b'\0'.join([expected[0],expected[2],expected[1],*expected[3:]]), expected))
+        for bad in (raw[:-1], raw + b'--unsafe\0', raw.replace(b'ming-music',b'ming-tea'),
+                    raw.replace(b'/data/tone.wav',b''), raw.replace(b'\0--class',b'\0\0--class')):
+            self.assertFalse(guest.same_arguments(bad, expected))
+
     def test_closed_mode_dispatch(self):
         vm = type('Fake', (), {'ab_check': 'listening'})()
         with patch.object(probe, 'exercise_listening') as fn:
