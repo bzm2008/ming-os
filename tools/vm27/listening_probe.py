@@ -165,7 +165,8 @@ def desktop(data):
     full = True
     for key in CYCLES:
         row = data.get(key, {})
-        flags = {'zero_exit', 'drained', 'restricted', 'partial_pss'}
+        flags = {'zero_exit', 'drained', 'restricted', 'partial_pss', 'gio_pid_verified',
+                 'runtime_inode','window_verified','argv_exact','argv_flattened'}
         fields = {'window_ms', 'pss_kib', 'pss_processes', 'processes', 'renderers', 'cpu_tenths_pct'}
         if key == 'play':
             fields.update(('signal_samples', 'left_peak', 'right_peak'))
@@ -179,6 +180,7 @@ def desktop(data):
                 and all(number(row[k]) for k in fields & row.keys())
                 and all(type(row[k]) is bool for k in flags & row.keys()), 'unexpected launch fields')
         full = full and (set(row) == fields | flags and row['zero_exit'] and row['drained'] and row['restricted']
+                and row['gio_pid_verified'] and row['runtime_inode'] and row['window_verified']
                 and 0 < row['window_ms'] <= 60000 and row['pss_kib'] > 0
                 and 0 < row['renderers'] < row['processes'] <= 128
                 and 0 < row['pss_processes'] <= row['processes']

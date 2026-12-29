@@ -13,7 +13,7 @@ ROOT = Path('/usr/local/lib/ming-qa-listening')
 HOME = Path('/home/mingtester')
 OUT = HOME / '.cache/ming-qa-listening'
 SOURCES = ('candidate_identity', 'workspace_guest', 'tinglan_guest', 'coco_guest', 'listening_guest', 'ab_guest')
-COMMIT = '440aedc03eaa275eddc9db274a25287a568b6c40'
+COMMIT = '092539f6a3904f67ba675ebd07f9fc729505e098'
 VERSION = '0.1.8+ming3-1'
 TESTS = ('probe.cjs', 'providers-probe.cjs', 'signal.cjs', 'synthetic.cjs')
 PROVIDERS = ('local-play', 'address', 'aggregate', 'combined-search', 'filtered', 'denied',
@@ -100,7 +100,8 @@ TRACE += tuple(DIAG) + tuple("direct_" + key for key in DIAG)
 TRACE += ("gio_bound", "same_uid", "entry_command", "visible_other", "main_in_session",
           "cmdline_match", "wrong_program", "gone", "image_unavailable", "process_unreadable",
           "profile_confirmed", "data_pending", "executable_checked", "class_flag", "audio_arg",
-          "present", "child_process")
+          "present", "child_process", "single_title", "joined", "forbidden_option", "same_inode",
+         "file_bound", "profile_secure", "pid_bound")
 
 
 def classified(raw):
@@ -159,6 +160,29 @@ def same_arguments(raw, args):
         return False
     actual = raw.rstrip(b'\0').split(b'\0')
     return actual == args[:-1] or actual == [args[0], args[2], args[1], *args[3:-1]]
+
+
+def identify_title(raw, args):
+    # Chromium can flatten or replace its argv area after startup. Do not
+    # trust that mutable string for process identity or split an input path.
+    parts = raw.rstrip(b'\0').split(b'\0')
+    exact = same_arguments(raw, args)
+    joined = len(parts) == 1 and parts[0] in (b' '.join(args[:-1]),
+             b' '.join([args[0],args[2],args[1],*args[3:-1]]))
+    forbidden = re.search(rb'(?:^|[\0\s])--(?:no-sandbox|type=|disable-.*?sandbox|inspect|remote-debugging|user-data-dir)',raw)
+    return dict(cmdline_match=exact,joined=joined,single_title=(len(parts)==1 and bool(parts[0])),
+                forbidden_option=bool(forbidden))
+
+
+def bound_application(status):
+    # The installed .desktop file, launcher bytes and app modules are also
+    # matched to the immutable release manifest on both sides of the run.
+    return (all(status.get(key) is True for key in
+                ('gio_bound','same_uid','adopted','main_in_session','same_inode','profile_secure',
+                 'x11_pid','x11_visible','x11_bounds','x11_title','x11_class','x11_painted','pid_bound'))
+            and (status.get('session_member') or status.get('own_session'))
+            and not status.get('forbidden_option') and not status.get('child_process')
+            and (status.get('cmdline_match') or status.get('single_title')))
 
 
 def music_frame(screen, pid, observed):
@@ -260,28 +284,35 @@ def find_window(session, pid, args, profile, status, screen):
         status['main_in_session']=pid in native.processes(sid)
         raw=(root/'cmdline').read_bytes()
         argv=raw.rstrip(b'\0').split(b'\0')
-        exact=same_arguments(raw,args)
-        status.update(cmdline_match=exact,entry_command=argv[0]==args[0],application=args[1] in argv,
+        status.update(identify_title(raw,args))
+        status.update(entry_command=argv[0]==args[0],application=args[1] in argv,
                       class_flag=args[2] in argv,audio_arg=len(args)==4 or args[3] in argv,
                       other_switch=any(a.startswith(b'--') and a!=args[2] for a in argv),
                       child_process=any(a.startswith(b'--type=') for a in argv))
         if not status['main_in_session']:
             return
-        if not exact:
-            # Diagnostics can describe a visible window without accepting it.
-            status['visible_other']=bool(music_frame(screen,pid,status))
-            return
+        current = {}
+        wid = music_frame(screen,pid,current)
+        status.update(current)
+        # Re-check the executable identity from the kernel, not its display
+        # name. At no point is a title-only match sufficient.
+        real = root/'exe'
         try:
-            actual=(root/'exe').resolve(strict=True)
-            if actual != native.RUNTIME.resolve(strict=True):
-                status['wrong_program']=True
-                return
-            status['executable_checked']=True
+            status['same_inode']=os.path.samestat(real.stat(),native.RUNTIME.stat())
         except PermissionError:
             status['image_unavailable']=True
-        status['profile_written']=(profile/'config/os.ming.Music/music.db').is_file()
-        wid = music_frame(screen,pid,status)
-        if wid and status['profile_written']:
+            return
+        profile_db = profile/'config/os.ming.Music/music.db'
+        status['profile_written']=profile_db.is_file()
+        if not wid or not status['profile_written']:
+            return
+        info=profile_db.lstat()
+        status['profile_secure']=(profile_db.resolve()==profile_db and info.st_uid==os.getuid()
+                                  and info.st_mode & 0o777 == 0o600 and info.st_nlink==1)
+        again=(root/'stat').read_bytes().rsplit(b') ',1)[1].split()
+        status['pid_bound']=(fields[19]==again[19] and again[1]==fields[1] and again[3]==fields[3]
+                             and again[0]!=b'Z')
+        if bound_application(status):
             return pid,wid,sid
     except FileNotFoundError:
         status['gone']=True
@@ -318,7 +349,8 @@ def launch(profile, row, screen, audio=None):
                 raise TimeoutError()
             sleep(.04 if monotonic() - start < 1 else .2)
     pid, wid, session = window
-    row['window_ms'] = round((monotonic() - start) * 1000)
+    row.update(window_ms=round((monotonic() - start) * 1000), gio_pid_verified=True, runtime_inode=True,
+               window_verified=True, argv_exact=diagnostics['cmdline_match'], argv_flattened=diagnostics['joined'])
     sleep(1.5)
     sample = {}
     native.sample(session, sample)

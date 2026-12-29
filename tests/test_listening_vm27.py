@@ -35,7 +35,8 @@ def launch_data():
     data = dict(stage='complete', failures={}, **dict.fromkeys(probe.FLAGS, True))
     for key in probe.CYCLES:
         data[key] = dict(window_ms=1700, pss_kib=52000, pss_processes=3, processes=5, renderers=1,
-                         restricted=True, partial_pss=True, drained=True, zero_exit=True, cpu_tenths_pct=187)
+                         restricted=True, partial_pss=True, drained=True, zero_exit=True, cpu_tenths_pct=187,
+                         gio_pid_verified=True,runtime_inode=True,window_verified=True,argv_exact=False,argv_flattened=True)
     data['play'].update(signal_samples=3, left_peak=1000, right_peak=1200)
     return data
 
@@ -110,6 +111,18 @@ class Listening(unittest.TestCase):
             w.get_full_property.return_value.value=b'Other'
             self.assertIsNone(guest.music_frame(screen,42,{}))
 
+    def test_gio_runtime_and_window_are_all_required_when_process_title_changes(self):
+        args=[b'/usr/bin/electron',b'/usr/share/ming-music',b'--class=ming-music',b'']
+        fields=dict.fromkeys(('gio_bound','same_uid','adopted','main_in_session','same_inode','profile_secure',
+            'x11_pid','x11_visible','x11_bounds','x11_title','x11_class','x11_painted','pid_bound','session_member'),True)
+        for text in (b'\0'.join(args),b' '.join(args[:-1])+b'\0',b'Application name\0'):
+            valid=dict(fields,**guest.identify_title(text,args))
+            self.assertTrue(guest.bound_application(valid))
+            for key in fields:
+                self.assertFalse(guest.bound_application(dict(valid,**{key:False})),key)
+        for bad in (b'',b'other\0program\0',b'app --type=renderer\0',b'app --no-sandbox\0'):
+            self.assertFalse(guest.bound_application(dict(fields,**guest.identify_title(bad,args))))
+
     def test_startup_failure_classification_does_not_export_application_output(self):
         observed=guest.classified(b"FATAL: gpu launch failed. /private/binary --secret TOKEN")
         self.assertEqual(observed, {"log_fatal":True,"log_gpu":True,"log_stderr":True})
@@ -157,7 +170,8 @@ class Listening(unittest.TestCase):
         self.assertTrue(probe.desktop(data))
         for key in probe.CYCLES:
             for field, bad in (('window_ms', 0), ('pss_kib', 0), ('restricted', False), ('renderers', 0),
-                               ('drained', False), ('zero_exit', False), ('partial_pss', False)):
+                               ('drained', False), ('zero_exit', False), ('partial_pss', False),('runtime_inode',False),
+                               ('gio_pid_verified',False),('window_verified',False)):
                 changed = copy.deepcopy(data)
                 changed[key][field] = bad
                 self.assertFalse(probe.desktop(changed))
