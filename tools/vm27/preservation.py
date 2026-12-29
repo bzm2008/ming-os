@@ -396,7 +396,8 @@ def interrupted(vm):
         assert before == vm.initial_boot
         g.mount_ro(parts["home"], "/")
         assert not g.exists(prev.TRANSACTION) and vm.read_home(g, False) == vm.before
-        assert g.checksum("sha256", guest.MEDIA.removeprefix("/home") + "/next.iso") == vm.new["iso_sha256"]
+        relative_media = Path(guest.MEDIA).relative_to("/home")
+        assert g.checksum("sha256", str(Path("/") / relative_media / "next.iso")) == vm.new["iso_sha256"]
         g.umount_all()
         assert g.checksum_device("sha256", parts["B"]) != vm.pristine
         g.mount_ro(parts["B"], "/")
