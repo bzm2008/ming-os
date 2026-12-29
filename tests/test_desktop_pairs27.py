@@ -150,7 +150,7 @@ class StaticPairs(unittest.TestCase):
             self.assertFalse(any(v["bytes_verified"] for v in record["versions"]))
 
     def test_pairs_match_scope_and_unique_assets(self):
-        self.assertEqual(len(catalog.REPOSITORIES),16)
+        self.assertEqual(len(catalog.REPOSITORIES),21)
         ids=set()
         for app in catalog.LOCKS:
             rows=catalog.releases(app)
@@ -164,6 +164,102 @@ class StaticPairs(unittest.TestCase):
                 self.assertTrue(review.release_path(app,index).endswith("/releases/"+str(row["release_id"])))
         self.assertIn("/desktop/v1.20.0/",review.license_url("folo",0))
         self.assertTrue(review.license_url("bruno",0).endswith("/license.md"))
+
+    @patch.object(catalog,"store_matches",lambda *args, **kwargs: [])  # pre-intake fixture
+    def test_five_extra_conditional_pairs_are_snapshot_bound_and_not_admissions(self):
+        targets={"ente-photos":("v2.0.1","v2.0.0"),"mattermost":("v6.4.3","v6.4.2"),
+                 "rocketchat":("4.20.0","4.19.5"),"zulip":("v5.14.3","v5.14.2"),
+                 "deltachat":("v2.73.1","v2.73.0")}
+        self.assertEqual(set(targets),set(catalog.EXTRA))
+        doc=catalog.extra_snapshot()
+        for app,pair in targets.items():
+            rows=catalog.releases(app)
+            self.assertEqual(tuple(item["tag"] for item in rows),pair)
+            with patch.object(catalog,"selected",return_value=dict(apps=[app],attempt=5)):
+                report=catalog.initial(app)
+            self.assertTrue(report["fetch_allowed"] and report["release_hold"] and report["manual_review_required"])
+            self.assertEqual(report["attempt"],5)
+            self.assertEqual(report["static_class"],"conditional")
+            self.assertEqual(report["inventory_source"],"51b50452f559a23eb0981259efb8da828bde2240")
+            self.assertFalse(report["new_application_count"] or report["vm_admitted"] or report["installed"]
+                             or report["account_login_tested"] or report["photos_accessed"] or report["messages_sent"])
+            with self.assertRaises(ValueError):
+                catalog.eligibility(inventory(app),app)
+            row=next(i for i in doc["applications"] if i["app_id"]==app)
+            for target,change in ((row,dict(priority="preferred")),(row,dict(candidate_status=catalog.CHECK)),
+                    (row["release_assets"][0],dict(release_draft=True)),
+                    (row["release_assets"][1],dict(release_prerelease=True)),
+                    (row["release_assets"][0],dict(asset_state="pending")),
+                    (row["release_assets"][0],dict(digest="sha256:"+"a"*64)),
+                    (row["release_assets"][1],dict(url=rows[1]["url"]+"?token")),
+                    (row["source_licenses"][0],dict(source_license_spdx="NOASSERTION")),
+                    (row["locale_source_evidence"],dict(binary_runtime_locale_verified=True))):
+                with patch.dict(target,change):
+                    self.assertFalse(catalog.eligibility(doc,app)["fetch_allowed"])
+        with tempfile.TemporaryDirectory() as tmp:
+            file=Path(tmp).resolve()/"drift"
+            file.write_bytes(catalog.EXTRA_FILE.read_bytes()+b" ")
+            with self.assertRaisesRegex(ValueError,"extra-snapshot-drift"):
+                catalog.extra_snapshot(file)
+            for apps in (list(targets),["stirling-pdf"],["stretchly"],["bitwarden"],["nomacs"]):
+                file.write_text(json.dumps(dict(apps=apps,attempt=1)))
+                with self.assertRaises(ValueError):
+                    catalog.selected(file)
+
+    def test_real_extra_duplicate_refusal_survives_later_store_intake(self):
+        doc=catalog.extra_snapshot()
+        for app in catalog.EXTRA:
+            result=catalog.eligibility(doc,app)
+            if catalog.store_matches(app):
+                self.assertEqual(result["static_class"],"existing-channel")
+                self.assertFalse(result["fetch_allowed"])
+            else:
+                self.assertEqual(result["static_class"],"conditional")
+            self.assertFalse(result["vm_admitted"] or result["new_application_count"])
+            with patch.object(catalog,"store_matches",return_value=["vendor-official"]):
+                self.assertEqual(catalog.eligibility(doc,app)["hold_reason"],"already-listed")
+
+    def test_ente_dual_license_and_exact_mattermost_filename(self):
+        doc=catalog.extra_snapshot()
+        row=next(i for i in doc["applications"] if i["app_id"]=="ente-photos")
+        paired=row["source_license_scope_review"]["source_license_documents"]
+        for key in ("source_license_sha256","source_license_page","release_tag","source_tag","source_license_spdx"):
+            with patch.dict(paired[0],{key:"invalid"}):
+                self.assertFalse(catalog.extra_eligible("ente-photos",row,catalog.releases("ente-photos")))
+        self.assertEqual(review.license_url("mattermost",1),
+                         "https://raw.githubusercontent.com/mattermost/desktop/v6.4.2/LICENSE.txt")
+        self.assertFalse(catalog.license_filename("mattermost","v6.4.4","LICENSE.txt"))
+        self.assertFalse(catalog.license_filename("mattermost","v6.4.3","LICENSE"))
+        self.assertFalse(catalog.license_filename("zulip","v5.14.3","LICENSE.txt"))
+        small=Mock(return_value=b"synthetic license")
+        versions=[{},{}]
+        with patch.object(review,"check_license",return_value="source-document-matched"):
+            review.verify_sources("ente-photos",versions,small)
+        self.assertEqual([call.args[0] for call in small.call_args_list],
+            [p for i in (0,1) for p in (review.license_url("ente-photos",i),review.ente_source_url(i))])
+        self.assertTrue(all(v["paired_tag_license_verified"] for v in versions))
+        self.assertEqual(versions[1]["paired_license_url"],
+            "https://raw.githubusercontent.com/ente/ente/photos-desktop-v2.0.0/LICENSE")
+        with patch.object(review,"check_license",side_effect=["source-document-matched",ValueError()]),self.assertRaises(ValueError):
+            review.verify_sources("ente-photos",[{},{}],small)
+
+    def test_summary_rejects_extra_admission_and_missing_split_license(self):
+        app="ente-photos"
+        doc=dict(grouped(app,"ente"),static_class="conditional",inventory_status=catalog.CONDITIONAL,
+                 **catalog.EXTRA_BOUNDARY)
+        for i,row in enumerate(doc["versions"]):
+            row.update(release_metadata_verified=True,source_text_verified=True,bytes_verified=True,
+                       paired_tag_license_verified=True,paired_license_url=review.ente_source_url(i))
+        request=dict(apps=[app],attempt=1)
+        result=summary.group({app:doc},request,"1"*40)
+        self.assertTrue(result["apps"][app]["conditional"])
+        self.assertFalse(result["vm_admitted"] or result["new_application_count"])
+        for target,change in ((doc,dict(static_class="staged")),(doc,dict(photos_accessed=True)),
+                              (doc,dict(inventory_source="5"*40)),(doc["versions"][0],dict(bytes_verified=False)),
+                              (doc["versions"][1],dict(paired_tag_license_verified=False)),
+                              (doc["versions"][0],dict(paired_license_url=review.ente_source_url(1)))):
+            with patch.dict(target,change),self.assertRaises(ValueError):
+                summary.group({app:doc},request,"1"*40)
 
     def test_omitted_root_is_not_a_known_writable_ancestor(self):
         nodes={path:dict(directory=True,root_owned=True,writable_by_nonroot=False,mode="0o755")

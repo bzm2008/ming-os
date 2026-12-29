@@ -51,3 +51,27 @@
 |group.json|按本批软件包名、桌面 ID 和启动 ELF 哈希复核重复身份。若标为 duplicate-identity，两者都暂缓。还要核对原清单星火快照、历史审核及主线当前商店目录。未命中既有快照不能证明所有渠道均未收录。|
 
 每项均固定 `release_hold=true`、`vm_admitted=false`、`manual_review_required=true`、`new_application_count=0`。即使静态验证通过，也需要逐项复核脚本真实语义、发布许可和入口，再由独立任务决定是否准入隔离测试。后续不得把单项工作流绿灯当作安装、更新、卸载、场景功能或用户资料保留证明。
+
+## 额外五款条件预审
+
+只对源码提交 `51b50452f559a23eb0981259efb8da828bde2240` 的 `daily27/extra_candidates.json` 生效。原始文件 SHA256 为 `616135a70d802815a63aeae21481339bb9038f27ce1901a65fd084c4f8eeca2c`。快照、应用身份、双版正式发布、标签许可和中文资源对应关系必须保持一致。仍逐项核对主树当前目录和星火等既有收录记录。其他条目和其他格式不属于此项。
+
+|请求 ID|前一版 → 当前版|需复核的源码许可|
+|---|---|---|
+|ente-photos|v2.0.0 → v2.0.1|AGPL-3.0。发布仓 ente/photos-desktop 与源码仓 ente/ente 的对应 photos-desktop-v 标签分别检查全文|
+|mattermost|v6.4.2 → v6.4.3|Apache-2.0。仅这两版接受固定的 LICENSE.txt|
+|rocketchat|4.19.5 → 4.20.0|MIT|
+|zulip|v5.14.2 → v5.14.3|Apache-2.0|
+|deltachat|v2.73.0 → v2.73.1|GPL-3.0|
+
+每批最多四款。可按以下两批分别请求。
+
+```json
+{"apps":["ente-photos","mattermost","rocketchat"],"attempt":1}
+```
+
+```json
+{"apps":["zulip","deltachat"],"attempt":1}
+```
+
+五项均只供条件预审。已有入口直接跳过。源码许可及中文翻译资源不能证明完整二进制授权、构建可复现或实际中文界面可用。不触碰相册、真实团队和邮箱，不执行登录、上传、同步或消息测试。单项及汇总均保留禁装、待审和新增计数为零。

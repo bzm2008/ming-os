@@ -67,6 +67,13 @@ def license_url(app,index):
     return f"https://raw.githubusercontent.com/{policy.REPOSITORIES[app]}/{lock['tag']}/{lock['license_name']}"
 
 
+def ente_source_url(index):
+    require(type(index) is int and index in (0,1),"release-index")
+    row=policy.releases("ente-photos")[index]
+    require(row["tag"] in ("v2.0.1","v2.0.0") and row["license_name"]=="LICENSE","split-source")
+    return f"https://raw.githubusercontent.com/ente/ente/photos-desktop-{row['tag']}/LICENSE"
+
+
 def gpl2_structure(body):
     normalized=b" ".join(body.lower().split())
     markers=(b"gnu general public license version 2, june 1991",
@@ -108,6 +115,20 @@ def require_runner():
             and re.fullmatch("[0-9a-f]{40}",os.environ.get("GITHUB_SHA","")),"ci")
 
 
+def verify_sources(app,versions,small):
+    # All URLs are constructed from the independently pinned release pairs.
+    # The Ente asset repo is distinct from its publishing monorepo.
+    rows=policy.releases(app)
+    for i,row in enumerate(rows):
+        result=check_license(row,small(license_url(app,i),256*1024),app)
+        if app=="ente-photos":
+            url=ente_source_url(i)
+            require(check_license(row,small(url,256*1024),app)==result,"split-source")
+            versions[i].update(paired_license_url=url,paired_tag_license_verified=True)
+        versions[i]["source_text_evidence"]=result
+        versions[i]["source_text_verified"]=True
+
+
 def public_inputs(app,packets,versions):
     require(not any(key in os.environ for key in (TOKEN,"GH_TOKEN","GITHUB_TOKEN","DAILY27_GITHUB_API_TOKEN")),
             "credential-present")
@@ -119,10 +140,7 @@ def public_inputs(app,packets,versions):
             and not packets.stat().st_mode & 0o077 and not list(packets.iterdir()),"packets")
     rows=policy.releases(app)
     # Check both tagged licenses before ever requesting the first large file.
-    for i,row in enumerate(rows):
-        result=check_license(row,source["small"](license_url(app,i),256*1024),app)
-        versions[i]["source_text_evidence"]=result
-        versions[i]["source_text_verified"]=True
+    verify_sources(app,versions,source["small"])
     for i,(key,row) in enumerate(zip(policy.LABELS,rows)):
         result=source["download"](row,packets/(key+".deb"),github=True)
         require(result==dict(size=row["bytes"],sha256=row["sha256"],download_verified=True),"binary-identity")
@@ -170,6 +188,9 @@ def execute(mode,app,root):
         else:
             require(all(r[k] is True for r in versions for k in
                     ("release_metadata_verified","source_text_verified","bytes_verified")),"unverified")
+            if app=="ente-photos":
+                require(all(v.get("paired_tag_license_verified") is True and v.get("paired_license_url")==ente_source_url(i)
+                            for i,v in enumerate(versions)),"split-source")
             from archive_review import pair
             pair(obj,root/"packets")
             obj["stage"]="inspected"

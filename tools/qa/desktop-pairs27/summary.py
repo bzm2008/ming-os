@@ -45,6 +45,20 @@ def group(inputs,requested,source):
         status=record["static_class"]
         require(status in ("existing-channel","noncandidate","localization-hold","conditional",
                            "staged","identity-hold",policy.XOURNAL_HOLD),"status")
+        if app in policy.EXTRA:
+            require(status in ("conditional","identity-hold","existing-channel","noncandidate")
+                    and all(type(record[k]) is type(v) and record[k]==v for k,v in policy.EXTRA_BOUNDARY.items()),
+                    "extra-scope")
+            if record["stage"]=="inspected":
+                require(record.get("inventory_status")==policy.CONDITIONAL
+                        and status!="noncandidate" and len(record["versions"])==2
+                        and all(v.get(k) is True for v in record["versions"] for k in
+                                ("release_metadata_verified","bytes_verified","source_text_verified"))
+                        and (status=="conditional" or record.get("pair_static_verified") is False),"conditional")
+                if app=="ente-photos":
+                    require(all(v.get("paired_tag_license_verified") is True and v.get("paired_license_url")==
+                            f"https://raw.githubusercontent.com/ente/ente/photos-desktop-{pin['tag']}/LICENSE"
+                            for v,pin in zip(record["versions"],policy.releases(app))),"split-source")
         if app=="xournalpp" and record["stage"]=="inspected":
             require(status in (policy.XOURNAL_HOLD,"identity-hold","existing-channel")
                     and record.get("license_review_required") is True

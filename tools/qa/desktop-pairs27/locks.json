@@ -590,5 +590,193 @@
         "license_sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505"
       }
     ]
+  },
+  "ente-photos": {
+    "repository": "ente/photos-desktop",
+    "aliases": [
+      "ente photos",
+      "ente-photos",
+      "ente"
+    ],
+    "releases": [
+      {
+        "release_id": 492387886,
+        "asset_id": 957726499,
+        "tag": "v2.0.1",
+        "published_at": "2026-12-28T10:50:31Z",
+        "name": "ente-2.0.1-amd64.deb",
+        "bytes": 147110368,
+        "sha256": "2d61d78a1b11a36bf10721ca817d0aeeea5ca263cded705b155fa03188d1fd94",
+        "url": "https://github.com/ente/photos-desktop/releases/download/v2.0.1/ente-2.0.1-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      },
+      {
+        "release_id": 456879018,
+        "asset_id": 811689452,
+        "tag": "v2.0.0",
+        "published_at": "2026-11-30T11:51:09Z",
+        "name": "ente-2.0.0-amd64.deb",
+        "bytes": 145994544,
+        "sha256": "0c25b54eb668aea5b52cdaf81b88ff32df9568156a62c3c00c109e30645e9ba1",
+        "url": "https://github.com/ente/photos-desktop/releases/download/v2.0.0/ente-2.0.0-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "AGPL-3.0",
+        "license_bytes": 34523,
+        "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+      }
+    ]
+  },
+  "mattermost": {
+    "repository": "mattermost/desktop",
+    "aliases": [
+      "mattermost",
+      "mattermost-desktop"
+    ],
+    "releases": [
+      {
+        "release_id": 484509977,
+        "asset_id": 889584133,
+        "tag": "v6.4.3",
+        "published_at": "2026-12-16T10:25:49Z",
+        "name": "mattermost-desktop_6.4.3-1_amd64.deb",
+        "bytes": 107154392,
+        "sha256": "99d29665837a879df8de26017dabf5e0c35e9087bf559fb6a234272945614bc5",
+        "url": "https://github.com/mattermost/desktop/releases/download/v6.4.3/mattermost-desktop_6.4.3-1_amd64.deb",
+        "license_name": "LICENSE.txt",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11459,
+        "license_sha256": "4d93ac3d52a176c37a82bd8366410c42e4af3e8ebd3f7386fb08c1cfbd926cb1"
+      },
+      {
+        "release_id": 481224375,
+        "asset_id": 878313152,
+        "tag": "v6.4.2",
+        "published_at": "2026-12-14T07:43:18Z",
+        "name": "mattermost-desktop_6.4.2-1_amd64.deb",
+        "bytes": 107154452,
+        "sha256": "a151ad4a6f12b519077190023de5573b22ff51079e5f93a225cdb91242a7e47b",
+        "url": "https://github.com/mattermost/desktop/releases/download/v6.4.2/mattermost-desktop_6.4.2-1_amd64.deb",
+        "license_name": "LICENSE.txt",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11459,
+        "license_sha256": "4d93ac3d52a176c37a82bd8366410c42e4af3e8ebd3f7386fb08c1cfbd926cb1"
+      }
+    ]
+  },
+  "rocketchat": {
+    "repository": "RocketChat/Rocket.Chat.Electron",
+    "aliases": [
+      "rocketchat",
+      "rocketchat-desktop",
+      "rocket.chat"
+    ],
+    "releases": [
+      {
+        "release_id": 480836450,
+        "asset_id": 876566212,
+        "tag": "4.20.0",
+        "published_at": "2026-12-14T02:02:38Z",
+        "name": "rocketchat-4.20.0-linux-amd64.deb",
+        "bytes": 98079098,
+        "sha256": "05c0b0a77a33efe7f43bf8cd7616a78eaaa80e1af2ca92043e05dd16b471b5e4",
+        "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.20.0/rocketchat-4.20.0-linux-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1102,
+        "license_sha256": "820e6543a7ce02fc4d05aa1f2744e1210312e7c5dca5875ee65efdcad6948ce6"
+      },
+      {
+        "release_id": 468331625,
+        "asset_id": 829038883,
+        "tag": "4.19.5",
+        "published_at": "2026-12-03T21:41:45Z",
+        "name": "rocketchat-4.19.5-linux-amd64.deb",
+        "bytes": 97911686,
+        "sha256": "0ea31001c87051d3404be61b37657fb2b2aa2fa74e4a78c0cbb8eb7dabd1518e",
+        "url": "https://github.com/RocketChat/Rocket.Chat.Electron/releases/download/4.19.5/rocketchat-4.19.5-linux-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1102,
+        "license_sha256": "820e6543a7ce02fc4d05aa1f2744e1210312e7c5dca5875ee65efdcad6948ce6"
+      }
+    ]
+  },
+  "zulip": {
+    "repository": "zulip/zulip-desktop",
+    "aliases": [
+      "zulip",
+      "zulip-desktop"
+    ],
+    "releases": [
+      {
+        "release_id": 458360087,
+        "asset_id": 792299679,
+        "tag": "v5.14.3",
+        "published_at": "2026-11-25T16:50:02Z",
+        "name": "Zulip-5.14.3-amd64.deb",
+        "bytes": 103263264,
+        "sha256": "dd479af721ee38936695a7b09c19d9a37612ce97bf644df05d383b029d9d5a98",
+        "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.3/Zulip-5.14.3-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11357,
+        "license_sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+      },
+      {
+        "release_id": 429676610,
+        "asset_id": 694163711,
+        "tag": "v5.14.2",
+        "published_at": "2026-10-31T02:54:17Z",
+        "name": "Zulip-5.14.2-amd64.deb",
+        "bytes": 102844780,
+        "sha256": "d33d43e8208bf69c718c425ab9d18e4d49db749a5e4c13245caa00bbe8fc6052",
+        "url": "https://github.com/zulip/zulip-desktop/releases/download/v5.14.2/Zulip-5.14.2-amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11357,
+        "license_sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+      }
+    ]
+  },
+  "deltachat": {
+    "repository": "deltachat/deltachat-desktop",
+    "aliases": [
+      "deltachat",
+      "delta-chat",
+      "delta chat"
+    ],
+    "releases": [
+      {
+        "release_id": 494527138,
+        "asset_id": 927895643,
+        "tag": "v2.73.1",
+        "published_at": "2026-12-23T13:21:59Z",
+        "name": "deltachat-desktop_2.73.1_amd64.deb",
+        "bytes": 126079940,
+        "sha256": "c703234059b343483ea12eda277cedea6e663edd97e9c85a12b61a74d90b96df",
+        "url": "https://github.com/deltachat/deltachat-desktop/releases/download/v2.73.1/deltachat-desktop_2.73.1_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35147,
+        "license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      },
+      {
+        "release_id": 493297831,
+        "asset_id": 923206593,
+        "tag": "v2.73.0",
+        "published_at": "2026-12-23T13:21:39Z",
+        "name": "deltachat-desktop_2.73.0_amd64.deb",
+        "bytes": 126079228,
+        "sha256": "aad1e330dd31cfcacd3fb4cf4bc99dbb8942321e3e60c485b0485b0e51a262ff",
+        "url": "https://github.com/deltachat/deltachat-desktop/releases/download/v2.73.0/deltachat-desktop_2.73.0_amd64.deb",
+        "license_name": "LICENSE",
+        "license_spdx": "GPL-3.0",
+        "license_bytes": 35147,
+        "license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+      }
+    ]
   }
 }

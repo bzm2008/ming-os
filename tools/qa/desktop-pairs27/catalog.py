@@ -10,8 +10,19 @@ HERE = Path(__file__).resolve().parent
 DAILY = HERE.parent / "daily27"
 STORE = HERE.parents[2] / "assets/ming-store-catalog"
 CANDIDATES = DAILY / "community-candidates.json"
+EXTRA_FILE = DAILY / "extra_candidates.json"
+EXTRA_SOURCE = "51b50452f559a23eb0981259efb8da828bde2240"
+EXTRA_SHA = "616135a70d802815a63aeae21481339bb9038f27ce1901a65fd084c4f8eeca2c"
+EXTRA = {"ente-photos":"ente/photos-desktop", "mattermost":"mattermost/desktop",
+         "rocketchat":"RocketChat/Rocket.Chat.Electron", "zulip":"zulip/zulip-desktop",
+         "deltachat":"deltachat/deltachat-desktop"}
+EXTRA_BOUNDARY = dict(inventory_source=EXTRA_SOURCE,inventory_sha256=EXTRA_SHA,
+                      binary_runtime_locale_verified=False,account_login_tested=False,
+                      messages_sent=False,photos_accessed=False,online_services_tested=False,
+                      publisher_binary_reproducibility_verified=False)
 REQUEST = HERE / "request.json"
 REPOSITORIES = {
+    **EXTRA,
     "note-gen":"codexu/note-gen", "inknote":"likehao19/InkNote",
     "super-productivity":"super-productivity/super-productivity", "bruno":"usebruno/bruno",
     "jitsi-meet":"jitsi/jitsi-meet-electron", "noteboard":"CrazyFigure/NoteBoard",
@@ -55,7 +66,7 @@ def read(path, limit=2*1024**2):
 
 
 LOCKS = read(HERE/"locks.json")
-LOCK_DIGEST = "f7478d1fcfb191c5d146a6a15e49e6aecef189f2c63c8046c45a5c5909195d94"
+LOCK_DIGEST = "dcca5ce38b624ef205a05eafdfadebab391722b97b8b61935391b6d9937fd46a"
 
 
 def digest(obj):
@@ -88,6 +99,14 @@ def xournal_source_review(row):
                     and s.get("document_title")=="GNU GENERAL PUBLIC LICENSE" for s in row["source_licenses"]))
 
 
+def license_filename(app,tag,name):
+    if app=="mattermost":
+        return tag in ("v6.4.3","v6.4.2") and name=="LICENSE.txt"
+    if app in EXTRA:
+        return name=="LICENSE"
+    return name in ("LICENSE","license.md")
+
+
 def releases(app):
     require(app in REPOSITORIES and set(LOCKS)==set(REPOSITORIES),"unknown-app")
     require(digest(LOCKS)==LOCK_DIGEST,"lock-drift")
@@ -107,7 +126,7 @@ def releases(app):
                 and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ",row["published_at"]), "object")
         require((xournal_text(app,row) if app=="xournalpp" else row["license_spdx"] in LICENSES)
                 and SHA.fullmatch(row["license_sha256"])
-                and row["license_name"] in ("LICENSE","license.md") and type(row["license_bytes"]) is int
+                and license_filename(app,tag,row["license_name"]) and type(row["license_bytes"]) is int
                 and 0<row["license_bytes"]<=256*1024,"license")
     require(all(rows[0][k]!=rows[1][k] for k in ("tag","release_id","asset_id","sha256","url"))
             and rows[0]["published_at"]>rows[1]["published_at"] and numeric(rows[0]["tag"])>numeric(rows[1]["tag"])
@@ -145,9 +164,54 @@ def store_matches(app, identities=(), location=STORE):
     return sorted(hits)
 
 
+def extra_snapshot(path=EXTRA_FILE):
+    # The extra manifest is a separate, explicitly reviewed snapshot. No
+    # discovery, fallback to community records or fetch from its embedded URLs.
+    require(path.resolve()==path and path.is_file() and 0<path.stat().st_size<=2*1024**2,"extra-source")
+    raw=path.read_bytes()
+    require(hashlib.sha256(raw).hexdigest()==EXTRA_SHA,"extra-snapshot-drift")
+    doc=json.loads(raw)
+    require({r["app_id"] for r in doc["applications"] if r["candidate_status"]==CONDITIONAL}==set(EXTRA),
+            "extra-scope")
+    return doc
+
+
+def extra_eligible(app,row,locks):
+    locale=row.get("locale_source_evidence") or {}
+    evidence=locale.get("source_paths") or []
+    if not (row.get("candidate_status")==CONDITIONAL and row.get("priority")=="conditional"
+            and row.get("project",{}).get("repo_spdx")==locks[0]["license_spdx"]
+            and row.get("locale_evidence_type")=="two-tagged-mainland-chinese-ui-resource-files"
+            and locale.get("binary_runtime_locale_verified") is False and len(evidence)==2
+            and all(item.get("tag")==pin["tag"] for item,pin in zip(evidence,locks))):
+        return False
+    if app!="ente-photos":
+        return all(item.get("url","").startswith(f"https://github.com/{EXTRA[app]}/blob/{pin['tag']}/")
+                   for item,pin in zip(evidence,locks))
+    source=row.get("source_license_scope_review") or {}
+    documents=source.get("source_license_documents") or []
+    repo="https://github.com/ente/ente"
+    if not (source.get("status")=="publisher-split-repository-paired-source-tags-reviewed"
+            and source.get("source_project")==repo and len(documents)==2
+            and source.get("publication_process")==repo+"/blob/main/.github/docs/app-release.md"):
+        return False
+    for item,doc,pin in zip(evidence,documents,locks):
+        tag="photos-desktop-"+pin["tag"]
+        if not (item.get("source_repository")=="ente/ente" and item.get("source_tag")==tag
+                and item.get("url")==f"{repo}/blob/{tag}/web/packages/base/locales/zh-CN/translation.json"
+                and doc.get("release_tag")==pin["tag"] and doc.get("source_tag")==tag
+                and doc.get("source_license_page")==f"{repo}/blob/{tag}/LICENSE"
+                and doc.get("source_license_spdx")==pin["license_spdx"]=="AGPL-3.0"
+                and doc.get("source_license_sha256")==pin["license_sha256"]
+                and doc.get("bytes")==pin["license_bytes"]):
+            return False
+    return True
+
+
 def eligibility(doc, app, location=STORE):
     locks=releases(app)
-    require(doc.get("schema")=="ming.catalog.community-release-review.v1"
+    schema="ming.catalog.extra-release-review.v1" if app in EXTRA else "ming.catalog.community-release-review.v1"
+    require(doc.get("schema")==schema
             and doc.get("new_application_count")==0 and re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}",doc["review_date"]),
             "inventory")
     rows=[r for r in doc["applications"] if r.get("app_id")==app]
@@ -160,6 +224,8 @@ def eligibility(doc, app, location=STORE):
     summary=dict(app=app, repository=REPOSITORIES[app], pair_pin=digest(locks),
                  existing_matches=kind,store_matches=current, review_date=doc["review_date"],
                  static_class="noncandidate",fetch_allowed=False,**BOUNDARY)
+    if app in EXTRA:
+        summary.update(EXTRA_BOUNDARY)
     def stop(reason):
         summary.update(hold_reason=reason)
         return summary
@@ -184,6 +250,8 @@ def eligibility(doc, app, location=STORE):
         return stop("inventory-not-eligible")
     if any(len(row[k])!=2 for k in ("source_licenses","release_assets")):
         return stop("incomplete-pair")
+    if app in EXTRA and not extra_eligible(app,row,locks):
+        return stop("extra-review-drift")
     if app=="xournalpp":
         if not xournal_source_review(row):
             return stop("unverified-tag-license")
@@ -193,7 +261,7 @@ def eligibility(doc, app, location=STORE):
     for asset,source,lock in zip(row["release_assets"],row["source_licenses"],locks):
         if any(asset.get(k)!=lock[k] for k in ("release_id","asset_id","tag","published_at","name","bytes","sha256","url")):
             return stop("asset-drift")
-        if app in ("handy","vibe","readmd","xournalpp") and not (
+        if (app in EXTRA or app in ("handy","vibe","readmd","xournalpp")) and not (
                 asset.get("asset_state")=="uploaded" and asset.get("filename")==lock["name"]
                 and asset.get("digest")=="sha256:"+lock["sha256"]
                 and asset.get("release_draft") is asset.get("release_prerelease") is False):
@@ -229,7 +297,8 @@ def eligibility(doc, app, location=STORE):
 def initial(app):
     config=selected()
     require(app in config["apps"],"out-of-request")
-    return dict(eligibility(read(CANDIDATES),app),attempt=config["attempt"])
+    doc=extra_snapshot() if app in EXTRA else read(CANDIDATES)
+    return dict(eligibility(doc,app),attempt=config["attempt"])
 
 
 if __name__=="__main__":
@@ -237,6 +306,9 @@ if __name__=="__main__":
         require(sys.argv[1:]==["select"],"scope")
         require(all((DAILY/f).is_file() for f in ("pins_source.py","pins_inspect.py","community-candidates.json")),
                 "missing-shared-review")
-        print("apps="+json.dumps(selected()["apps"]))
+        apps=selected()["apps"]
+        if any(a in EXTRA for a in apps):
+            extra_snapshot()
+        print("apps="+json.dumps(apps))
     except Exception:
         raise SystemExit("Invalid static desktop pair request") from None
