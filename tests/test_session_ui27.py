@@ -57,33 +57,93 @@ def test_appearance_must_match_all_color_regions():
     assert not guest.synthetic(image)
 
 
-def test_readonly_usb_unplug_requires_the_right_device(tmp_path):
+def usb_vm(tmp_path):
     usb = tmp_path / "wallpaper.iso"
     usb.write_bytes(b"fixture")
-    vm = SimpleNamespace(work=tmp_path, disk=tmp_path / "guest", report={"usb_sha256": host.sha(usb.read_bytes())})
-    state = {str(vm.disk): False, str(usb): False}
-    calls = []
+    vm = SimpleNamespace(work=tmp_path, disk=tmp_path / "guest", report={"usb_sha256": host.sha(usb.read_bytes())},
+                         present=True, visible=True, node=True, ro=True, calls=[], releases=[], auto=False)
 
     def dispatch(name, **args):
-        calls.append(name)
+        vm.calls.append(name)
         if name == "query-block":
+            state = {str(vm.disk): False}
+            if vm.visible:
+                state[str(usb)] = vm.ro
             return [dict(inserted=dict(file=k, ro=v)) for k, v in state.items()]
         if name == "device_del":
-            assert args == {"id": "paperusb"}
-            state.pop(str(usb))
+            assert args == {"id": "paperusb"} and vm.present
+            vm.present = vm.visible = False
+            vm.node = not vm.auto
+            return
         if name == "qom-list":
-            return []
+            return [{"name": "paperusb"}] if vm.present else []
+        if name == "query-named-block-nodes":
+            return [{"node-name": "wall", "file": str(usb), "ro": vm.ro, "drv": "raw"}] if vm.node else []
         if name == "blockdev-del":
-            assert args == {"node-name": "wall"}
+            assert args == {"node-name": "wall"} and not vm.present and not vm.visible
+            if vm.releases:
+                message = vm.releases.pop(0)
+                if "not found" in message:
+                    vm.node = False
+                raise RuntimeError({"class": "GenericError", "desc": message})
+            vm.node = False
+            return
+        raise AssertionError(name)
 
     vm.call = dispatch
-    with pytest.raises(RuntimeError):
+    return vm
+
+
+def test_readonly_usb_unplug_requires_the_right_device(tmp_path):
+    vm = usb_vm(tmp_path)
+    vm.ro = False
+    with patch.object(host, "save"), pytest.raises(RuntimeError):
         host.eject_usb(vm)
-    assert calls == ["query-block"]
-    state[str(usb)] = True
+    assert vm.calls == ["query-block"]
+    assert not vm.report.get("usb_detached")
+
+
+@pytest.mark.parametrize("auto,responses,attempts", [
+    (False, [], 1), (True, [], 0), (False, ["Node is in use", "still busy"], 3),
+    (False, ["node not found"], 1)])
+def test_usb_cleanup_observes_final_state_before_success(tmp_path, auto, responses, attempts):
+    vm = usb_vm(tmp_path)
+    vm.auto, vm.releases = auto, list(responses)
+    with patch.object(host, "sleep"), patch.object(host, "save"):
+        host.eject_usb(vm)
+    assert vm.report["usb_detached"] and not vm.present and not vm.visible and not vm.node
+    assert vm.calls.count("device_del") == 1 and vm.calls.count("blockdev-del") == attempts
+    assert vm.report["usb_cleanup"]["attempts"] == attempts
+    assert vm.report["usb_cleanup"]["operation"] == "released"
+
+
+def test_usb_node_identity_and_stuck_backend_fail_closed(tmp_path):
+    vm = usb_vm(tmp_path)
+    call = vm.call
+    vm.call = lambda name, **args: ([{"node-name": "wall", "file": "/unrelated", "ro": True, "drv": "raw"}]
+                                    if name == "query-named-block-nodes" else call(name, **args))
+    with patch.object(host, "save"), pytest.raises(RuntimeError):
+        host.eject_usb(vm)
+    assert "device_del" not in vm.calls and not vm.report.get("usb_detached")
+    vm.call = call
+    vm.releases = ["Node still in use"]
+    with patch.object(host, "save"), patch.object(host, "sleep"), \
+            patch.object(host, "monotonic", side_effect=[0, 1, 13]), pytest.raises(RuntimeError):
+        host.eject_usb(vm)
+    assert vm.node and not vm.report.get("usb_detached") and vm.calls.count("device_del") == 1
+
+
+def test_qmp_failure_never_promotes_guest_success_or_leaks_monitor_text(tmp_path):
+    vm = usb_vm(tmp_path)
+    vm.releases = ["unknown error: /private-host-path"]
+    vm.alive = Mock()
+    (tmp_path / "ab.serial").write_bytes(b"MING_UI_eject!MING_UI_DONE!")
     with patch.object(host, "save"):
-        host.eject_usb(vm)
-    assert vm.report["usb_detached"] and state == {str(vm.disk): False}
+        assert host.observe(vm, "apply") is False
+    assert vm.report["guest_unmount_ack"] and not vm.report.get("usb_detached")
+    assert vm.report["usb_cleanup"]["failure"] == "qmp-error"
+    assert "/private-host-path" not in str(vm.report)
+    assert vm.calls.count("device_del") == 1 and vm.calls.count("blockdev-del") == 1
 
 
 def test_oobe_checks_only_the_state_byte_never_the_installation_identity():

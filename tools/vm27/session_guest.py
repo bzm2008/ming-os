@@ -336,7 +336,13 @@ def custom(win):
     capture("redraw", snapshot())
     stage("unmount")
     command("/usr/bin/udisksctl", "unmount", "--no-user-interaction", "-b", str(device))
-    require(not source.exists())
+    # The guest owns only its UDisks mount. It never detaches a USB device,
+    # invokes a privileged helper or asks for an interactive permission.
+    require(not source.exists() and device.is_block_device() and LABEL.resolve(strict=True) == device)
+    unmounted = subprocess.run(["/usr/bin/findmnt", "-n", "-S", str(device), "-o", "TARGET"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               timeout=5)
+    require(unmounted.returncode == 1 and not unmounted.stdout.strip())
     stage("eject")
     until(lambda: not LABEL.exists() and not device.exists(), 30)
     stage("detached")
