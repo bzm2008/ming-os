@@ -16,7 +16,8 @@ import time
 
 
 HOSTS = ("dldir1v6.qq.com", "qqdl.gtimg.cn", "im.qq.com", "updatecdn.meeting.qq.com",
-         "dl3.xmind.app", "open.u-tools.cn", "res.u-tools.cn")
+         "dl3.xmind.app", "open.u-tools.cn", "res.u-tools.cn",
+         "download.codebuddy.cn", "www.workbuddy.cn")
 
 
 def public_address(address):

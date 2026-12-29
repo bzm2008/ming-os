@@ -1,4 +1,5 @@
-"""Disposable RC3 user session. Exercise the installed Gtk controls, never vendor UI."""
+"""Disposable candidate user session. Exercise the installed Gtk controls, never vendor UI."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,9 @@ STORE = "/usr/local/bin/ming-store"
 HELPER = "/usr/local/sbin/ming-store-control"
 CATALOG = Path("/usr/share/ming-os/store/catalog/vendor-official.json")
 APPS = {
+    "workbuddy": ("workbuddy", "WorkBuddy", "5.11.8", "workbuddy.desktop",
+                  "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+                  ("download.codebuddy.cn", "www.workbuddy.cn")),
     "wechat": ("wechat", "微信", "4.1.13.29", "wechat.desktop",
                "d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b",
                ("dldir1v6.qq.com",)),
@@ -39,12 +43,31 @@ APPS = {
                "bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3",
                ("open.u-tools.cn", "res.u-tools.cn")),
 }
+WORKBUDDY_URL = ("https://download.codebuddy.cn/workbuddy/saas/linux-x64-deb/"
+                 "WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb")
+WORKBUDDY_METADATA = "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb"
+WORKBUDDY_DESKTOP = "1a0fa377ae80c18f6c55419d5b5c0a0584cbaa4ab14545564e7f390ef8d35d0e"
+CORE = Path("/usr/local/lib/ming-os/ming-store-core.py")
+MARKET = CORE.with_name("ming_market27.py")
+TITLES = {"wechat": "微信", "qq": "QQ（腾讯聊天）", "tencent-meeting": "腾讯会议",
+          "workbuddy": "WorkBuddy（腾讯 AI 办公助手）", "xmind": "Xmind（思维导图）", "utools": "uTools（快捷启动工具）"}
+QUERIES = {"workbuddy": "腾讯 AI 办公助手", "qq": "腾讯聊天", "wechat": "微信",
+           "tencent-meeting": "腾讯会议", "xmind": "Xmind", "utools": "uTools"}
 RENDERER_CHECKS = {"qq", "xmind", "utools"}
 CANDIDATE_PROFILES = {"27.0.0-rc.3": ("beta-candidate", "rc3"),
                       "27.0.0": ("release-candidate", "release")}
 STEPS = ("session", "detail", "review", "consent", "prompt", "authorized", "installed", "offline",
          "first", "closed", "reopened", "exited", "remove", "removed", "done")
-ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "no-consent",
+# WorkBuddy may keep a tray process. Never reinterpret closing a window
+# as exit. Power off before both the next launch and a new removal challenge.
+COLD_STEPS = {
+    "install": STEPS[:9] + ("window-closed", "done"),
+    "reopen": ("session", "detail", "closed", "reopened", "window-closed", "done"),
+    "remove": ("session", "detail", "prompt", "authorized", "removed", "done"),
+}
+EVENTS = STEPS + ("window-closed",)
+ERRORS = ("launch-observation-failed", "dependency-review-refused", "desktop-changed", "wrong-phase",
+          "window-open", "brand-unapproved", "bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "no-consent",
           "no-focus", "no-dialog", "no-message", "no-user", "no-entry", "no-request", "no-agent",
           "agent-ambiguous", "agent-identity", "agent-hidden", "agent-unmanaged", "agent-multiple",
           "agent-not-active", "agent-no-keyboard-focus", "agent-focus-refused", "agent-focus-lost",
@@ -63,7 +86,9 @@ ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "
           "readback_failed", "invalid_package", "dpkg_lock", "refresh_warning", "timeout", "failed")
 
 
-OBSERVATIONS = ("launch-observation-unavailable", "agent-raised", "request-claimed", "ui-resolving", "ui-downloading", "ui-verifying",
+OBSERVATIONS = ("search-confirmed", "localized-title", "approved-provider", "cached-dependencies", "network-dependencies-refused",
+                "background-resident", "normal-exit", "renderer-unconfirmed", "no-prior-process",
+                "launch-observation-unavailable", "agent-raised", "request-claimed", "ui-resolving", "ui-downloading", "ui-verifying",
                 "ui-installing", "ui-readback", "ui-refreshing", "ui-cancelled", "ui-authorization",
                 "dpkg-installed", "receipt-available", "agent-dismissed", "auth-window-retained")
 
@@ -111,7 +136,7 @@ def relay(build, app):
             require(Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0") == expected)
             sender = pid
             event = payload.decode("ascii")
-            require(event in STEPS + ERRORS + OBSERVATIONS)
+            require(event in EVENTS + ERRORS + OBSERVATIONS)
             prefix = "MING_VENDOR_METRIC:" if event in OBSERVATIONS else "MING_VENDOR27:"
             print(prefix + event + ";", flush=True)
             if event == "done" or event in ERRORS:
@@ -119,12 +144,13 @@ def relay(build, app):
 
 
 def mark(event):
-    require(event in STEPS + ERRORS + OBSERVATIONS)
+    require(event in EVENTS + ERRORS + OBSERVATIONS)
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
         channel.sendto(event.encode("ascii"), WIRE)
 
 
-def local_request(app, version):
+def local_request(app, version, action="install"):
+    require(action == "install" or (app == "workbuddy" and action == "remove"), "no-request")
     runtime = Path("/run/user") / str(os.getuid())
     if os.environ.get("XDG_RUNTIME_DIR") != str(runtime):
         return False
@@ -140,7 +166,7 @@ def local_request(app, version):
     obj = json.loads(path.read_bytes())
     if (obj.get("uid"), obj.get("provider"), obj.get("app_id"), obj.get("expected_version"),
             obj.get("action"), obj.get("request_id")) != (
-            os.getuid(), "vendor-official", app, version, "install", path.stem):
+            os.getuid(), "vendor-official", app, version, action, path.stem):
         return False
     # pkexec is the child of the authenticated store, not a background dialog.
     for child in Path("/proc/self/task").glob("*/children"):
@@ -152,7 +178,7 @@ def local_request(app, version):
             try:
                 cmd = Path("/proc", pid, "cmdline").read_bytes().split(b"\0")
                 if (cmd[0] in (b"pkexec", b"/usr/bin/pkexec") and
-                        cmd[1:] == [HELPER.encode(), b"install", path.stem.encode(), b""]):
+                        cmd[1:] == [HELPER.encode(), action.encode(), path.stem.encode(), b""]):
                     return True
             except OSError:
                 continue
@@ -279,11 +305,64 @@ def nic_carrier():
         return ""
 
 
+def approved_workbuddy(core):
+    # Deliberately call the installed provider. The raw website record confers
+    # no installation rights and the fixture never changes the approval set.
+    item = core["VendorOfficialProvider"]().resolve("workbuddy")
+    pin = core["BRAND_DEB_PINS"]["workbuddy"]
+    require(core["matches_brand_deb"]("workbuddy", item)
+            and pin["selector"] == WORKBUDDY_METADATA and pin["product_version"] == "5.11.8.45417984"
+            and item["download_url"] == WORKBUDDY_URL and item["download_size"] == 450449560
+            and item["desktop_sha256"] == WORKBUDDY_DESKTOP
+            and item["identity"] == {"type": "sha256", "sha256": APPS["workbuddy"][4]}
+            and item["sha256"] == APPS["workbuddy"][4] and item["resolved_version"] == APPS["workbuddy"][2]
+            and item["resolved_architecture"] == "amd64" and item["enabled"] is True
+            and item["protected"] is False and item["installation_mode"] == "catalog", "brand-unapproved")
+    return item
+
+
+def result_path(phase):
+    require(phase in COLD_STEPS, "wrong-phase")
+    return RESULT if phase == "install" else RESULT.with_suffix("." + phase + ".json")
+
+
+def cached_plan(body, details):
+    """Only a finite, local, non-upgrading plan from the signed repository."""
+    count = re.fullmatch(r"需补齐 ([1-9][0-9]?) 个依赖包  ·  无需联网\n下载 0 B  ·  预计新增占用 [0-9.]+ (?:[KMG]i)?B", body)
+    rows = details.split("\n\n")
+    return bool(count and len(rows) == int(count[1]) and all(re.fullmatch(
+        r"[a-z0-9][a-z0-9+.-]{0,179}  [0-9][a-zA-Z0-9.+:~-]{0,239}\n"
+        r"(?:Ming OS 内置签名仓库|Debian trixie(?:-security|-updates)? main)  ·  本地已校验  ·  新增 [0-9.]+ (?:[KMG]i)?B",
+        row) for row in rows))
+
+
 class Probe:
     def __init__(self, app):
         self.app = app
         self.pkg, self.name, self.version, self.desktop, self.digest, self.hosts = APPS[app]
-        self.item, = [s for s in json.loads(CATALOG.read_bytes())["applications"] if s["app_id"] == app]
+        self.phase = "install"
+        if app == "workbuddy":
+            path = ROOT / "phase"
+            require(path.resolve() == path and path.stat().st_uid == 0 and not path.stat().st_mode & 0o022,
+                    "wrong-phase")
+            self.phase = path.read_text()
+            require(self.phase in COLD_STEPS, "wrong-phase")
+            try:
+                self.item = approved_workbuddy(runpy.run_path(str(CORE)))
+            except Exception:
+                raise RuntimeError("brand-unapproved") from None
+            mark("approved-provider")
+        else:
+            self.item, = [s for s in json.loads(CATALOG.read_bytes())["applications"] if s["app_id"] == app]
+        self.steps = COLD_STEPS[self.phase] if app == "workbuddy" else STEPS
+        self.result = result_path(self.phase)
+        self.action = "remove" if self.phase == "remove" else "install"
+        self.modern = MARKET.is_file()
+        self.title = self.name
+        if self.modern:
+            self.title = runpy.run_path(str(MARKET))["title"](self.item)
+            require(self.title == TITLES[app], "bad-receipt")
+        require(self.modern or app != "workbuddy", "bad-receipt")
         require((self.item["package_name"], self.item["version"], self.item["name"], self.item["architectures"],
                  self.item["identity"]["sha256"], self.item["desktop_ids"]) ==
                 (self.pkg, self.version, self.name, ["amd64"], self.digest, [self.desktop]), "bad-receipt")
@@ -295,11 +374,20 @@ class Probe:
         require(HOME == Path.home() == HOME.resolve() and HOME.stat().st_uid == os.getuid()
                 and (HOME / ".config/ming-os/oobe-account-done").read_text().strip() == "configured"
                 and json.loads((HOME / ".config/ming/settings.json").read_bytes())["oobe"]["completed"] is True
-                and RESULT.parent.resolve() == RESULT.parent and not RESULT.exists(), "bad-session")
+                and RESULT.parent.resolve() == RESULT.parent and not self.result.exists() and not self.result.is_symlink(), "bad-session")
         self.bus = owner["connect"]()
         require(owner["session"](self.bus)[1] is False and owner["focused_agent"]() is None, "bad-session")
-        require(not check["package_state"](self.pkg)["installed"] and not self.running()
-                and not check["journal"](app), "bad-session")
+        require(not self.running(), "still-running")
+        rows = check["journal"](app)
+        if self.phase == "install":
+            require(not check["package_state"](self.pkg)["installed"] and not rows, "bad-session")
+        else:
+            require(len(rows) == 1 and rows[0]["action"] == "install" and rows[0]["state"] == "succeeded"
+                    and rows[0]["ok"] is True and check["package_state"](self.pkg) == {
+                        "installed": True, "version": self.version, "architecture": "amd64"}, "bad-session")
+            self.owned = set(check["run"]("dpkg-query", "-L", self.pkg).splitlines())
+            self.require_offline()
+            mark("no-prior-process")
         self.stage = "session"
         self.start = time.monotonic()
         self.data = {"windows": []}
@@ -316,6 +404,36 @@ class Probe:
         self.next_sample = 0
         self.search_requested = False
         mark("session")
+
+    def require_offline(self):
+        if self.phase == "install":
+            require(nic_carrier() == "0", "still-online")
+        else:
+            require({p.name for p in Path("/sys/class/net").iterdir()} == {"lo"}, "still-online")
+
+    def review_dependencies(self, windows):
+        dialogs = [w for w in windows if isinstance(w, Adw.MessageDialog)]
+        if not dialogs:
+            return
+        require(len(dialogs) == 1 and self.action == "install", "dependency-review-refused")
+        dialog = dialogs[0]
+        if not dialog.is_active() or "cached-dependencies" in self.seen:
+            return
+        body = dialog.get_body() or ""
+        if "需要联网" in body:
+            self.note("network-dependencies-refused")
+        extra = labels(dialog.get_extra_child())
+        allowed = (dialog.get_heading() == "补齐依赖并继续安装？"
+                   and dialog.get_default_response() == dialog.get_close_response() == "cancel"
+                   and len(extra) == 1 and cached_plan(body, extra[0])
+                   and button(dialog, "补齐依赖并安装") and not owner["focused_agent"]()
+                   and owner["session"](self.bus)[1] is False and not self.running())
+        if not allowed:
+            if dialog.get_heading() == "补齐依赖并继续安装？" and button(dialog, "取消"):
+                activate(button(dialog, "取消"))
+            raise RuntimeError("dependency-review-refused")
+        self.note("cached-dependencies")
+        activate(button(dialog, "补齐依赖并安装"))
 
     def running(self):
         return check["vendor_processes"](self.app)
@@ -351,7 +469,7 @@ class Probe:
                               ("授权被取消", "ui-cancelled"), ("已取消授权", "ui-cancelled")):
             if phrase in text:
                 self.note(stage)
-        if not pending and "dpkg-installed" not in self.seen:
+        if self.action == "install" and not pending and "dpkg-installed" not in self.seen:
             try:
                 if check["package_state"](self.pkg)["installed"]:
                     self.note("dpkg-installed")
@@ -359,7 +477,7 @@ class Probe:
                 pass
 
     def advance(self, name, failure):
-        require(STEPS[STEPS.index(self.stage) + 1] == name)
+        require(self.steps[self.steps.index(self.stage) + 1] == name)
         self.stage, self.start, self.failure = name, time.monotonic(), failure
         mark(name)
 
@@ -380,7 +498,7 @@ class Probe:
             self.note("launch-observation-unavailable")
 
     def record(self, name):
-        with RESULT.open("x", encoding="utf-8") as out:
+        with self.result.open("x", encoding="utf-8") as out:
             result = dict(self.data, stage=self.stage, result=name)
             if self.samples:
                 result["launch_samples"] = self.samples
@@ -402,31 +520,60 @@ class Probe:
             return False
 
     def tick(self):
+        if self.phase != "install":
+            self.require_offline()
         age = time.monotonic() - self.start
         limit = 360 if self.stage == "authorized" else 65 if self.stage in ("offline", "closed", "remove") else 35
         require(age < limit, self.failure)
         windows = [w for w in Gtk.Window.list_toplevels() if w.get_mapped()]
         main = next((w for w in windows if isinstance(w, Adw.ApplicationWindow)), None)
         if self.stage == "session":
-            if not main or nic_carrier() != "1":
+            if not main or (self.phase == "install" and nic_carrier() != "0"):
                 return True
-            if self.app in {"xmind", "utools"} and not self.search_requested:
+            if (self.modern or self.app in {"xmind", "utools"}) and not self.search_requested:
                 searches = [w for w in mapped(main) if isinstance(w, Gtk.SearchEntry)]
                 require(len(searches) == 1, "no-product")
-                searches[0].set_text(self.name)
+                searches[0].set_text(QUERIES[self.app])
                 self.search_requested = True
                 return True
+            if self.modern:
+                searches = [w for w in mapped(main) if isinstance(w, Gtk.SearchEntry)]
+                if (len(searches) != 1 or searches[0].get_text() != QUERIES[self.app]
+                        or not any(label.startswith("搜索结果 · ") for label in labels(main))):
+                    return True
+                self.note("search-confirmed")
             cards = [w for w in mapped(main) if isinstance(w, Gtk.Button) and w.has_css_class("store-shortcut")
-                     and self.name in labels(w) and button(w.get_parent(), "安装") is not None]
+                     and self.title in labels(w)
+                     and button(w.get_parent(), "安装" if self.phase == "install" else "打开") is not None]
             if len(cards) == 1:
                 activate(cards[0])
                 self.advance("detail", "no-detail")
             return True
         if self.stage == "detail":
-            if not main or not button(main, "安装"):
+            if not main or not button(main, "安装" if self.phase == "install" else "卸载"):
                 return True
             text = "\n".join(labels(main))
-            if not all(value in text for value in (self.name, "厂商官方", self.version, "amd64", self.pkg)):
+            if self.title not in labels(main) or not all(value in text for value in ("厂商官方", self.version, "amd64", self.pkg)):
+                return True
+            if self.modern:
+                rows = [w._detail_item for w in mapped(main) if isinstance(w, Adw.ActionRow)
+                        and getattr(w, "_detail_item", None)]
+                require(len(rows) == 1 and rows[0].get("source_id") == "vendor-official"
+                        and all(rows[0].get(key) == self.item[key] for key in
+                                ("app_id", "version", "package_name", "download_url", "desktop_ids", "identity"))
+                        and rows[0].get("enabled") is True and rows[0].get("installation_mode") == "catalog",
+                        "identity_mismatch")
+                self.note("localized-title")
+            if self.phase != "install":
+                self.require_offline()
+                if not main.is_active() or not button(main, "打开"):
+                    return True
+                require(not self.running() and not owner["focused_agent"](), "still-running")
+                if self.phase == "reopen":
+                    self.advance("closed", "no-window")
+                else:
+                    activate(button(main, "卸载"))
+                    self.advance("prompt", "no-dialog")
                 return True
             activate(button(main, "安装"))
             self.advance("review", "no-consent")
@@ -452,7 +599,7 @@ class Probe:
             self.advance("prompt", "no-dialog")
             return True
         if self.stage == "prompt":
-            if not local_request(self.app, self.version):
+            if not local_request(self.app, self.version, self.action):
                 self.failure = "no-request"
                 return True
             if owner["focused_agent"]() is None:
@@ -474,19 +621,23 @@ class Probe:
                     self.failure = entry_detail()
                 return True
             require(owner["session"](self.bus)[1] is False, "session-locked")
-            require(not self.running() and local_request(self.app, self.version), "no-request")
+            require(not self.running() and local_request(self.app, self.version, self.action), "no-request")
             if not owner["focused_agent"]() or owner["inspect_prompt"](self.message) != "ready":
                 self.failure = "agent-focus-lost"
                 return True
             # End all field inspection before the host may send a single input batch.
-            self.advance("authorized", "install-timeout")
+            self.advance("authorized", "remove-timeout" if self.phase == "remove" else "install-timeout")
             return True
         if self.stage in ("authorized", "remove"):
-            removing = self.stage == "remove"
-            if removing and owner["focused_agent"]():
+            removing = self.stage == "remove" or self.phase == "remove"
+            if self.stage == "remove" and owner["focused_agent"]():
                 raise RuntimeError("remove-auth-required")
-            if not removing:
+            if self.stage == "authorized":
                 self.installation_progress(age, main)
+                if not removing:
+                    self.review_dependencies(windows)
+                else:
+                    require(not self.running(), "still-running")
             rows = check["journal"](self.app)
             if len(rows) < (2 if removing else 1):
                 if not removing and "dpkg-installed" in self.seen and button(main, "打开"):
@@ -530,7 +681,7 @@ class Probe:
                 self.advance("offline", "no-window")
             return True
         if self.stage in ("offline", "closed"):
-            require(nic_carrier() != "1", "still-online")
+            self.require_offline()
             if not self.stable:
                 if age < 1:
                     return True
@@ -541,6 +692,10 @@ class Probe:
                             and self.samples[-1]["entry_owned"] and self.samples[-1]["entry_visible"],
                             "unsafe-desktop-entry")
                     require(not self.samples[-1]["entry_disables_sandbox"], "sandbox-disabled")
+                    if self.app == "workbuddy":
+                        desktop = Path("/usr/share/applications") / self.desktop
+                        require(hashlib.sha256(desktop.read_bytes()).hexdigest() == WORKBUDDY_DESKTOP
+                                and self.samples[-1]["exec_owned"], "desktop-changed")
                 self.sample_after = 0
                 activate(button(main, "打开"))
                 self.stable = (None, time.monotonic())
@@ -556,7 +711,16 @@ class Probe:
             if time.monotonic() - self.stable[1] < 4:
                 return True
             observed = dict(size=sample[2], stable_seconds=4)
-            if self.app in RENDERER_CHECKS:
+            if self.app == "workbuddy":
+                previous = len(self.samples)
+                self.diagnose_launch(age, final=True)
+                require(len(self.samples) == previous + 1 and self.samples[-1]["phase"] == self.stage
+                        and self.samples[-1]["owned_processes"] > 0, "launch-observation-failed")
+                require(not any(row["process_sandbox_off"] for row in self.samples), "sandbox-disabled")
+                observed.update(driver["renderer_status"](self.running()))
+                if not observed["renderer_restricted"]:
+                    self.note("renderer-unconfirmed")
+            elif self.app in RENDERER_CHECKS:
                 observed.update(driver["renderer_status"](self.running()))
                 self.diagnose_launch(age, final=True)
                 require(observed["renderer_restricted"], "no-renderer")
@@ -571,6 +735,20 @@ class Probe:
             self.advance("first" if self.stage == "offline" else "reopened", "still-running")
             return True
         if self.stage in ("first", "reopened"):
+            if self.app == "workbuddy":
+                self.require_offline()
+                if age < 9:
+                    return True
+                processes = self.running()
+                self.data.setdefault("remaining_at_nine", len(processes))
+                if processes and age < 20:
+                    return True
+                status = diagnostics["window_observations"](processes, check["run"])
+                require(status["mapped"] == 0, "window-open")
+                self.data.update(close_remaining=len(processes), window_closed=True)
+                self.note("background-resident" if processes else "normal-exit")
+                self.advance("window-closed", "readback")
+                return True
             if self.running():
                 return True
             self.stable = None
@@ -584,7 +762,7 @@ class Probe:
             activate(button(main, "卸载"))
             self.advance("remove", "remove-timeout")
             return True
-        require(self.stage == "removed" and not check["run"]("dpkg", "--audit"), "readback")
+        require(self.stage in ("removed", "window-closed") and not check["run"]("dpkg", "--audit"), "readback")
         self.record("done")
         return False
 
@@ -610,10 +788,10 @@ if __name__ == "__main__":
         time.sleep(5)
         Atspi.init()
         probe = Probe(app_id)
-    except Exception:
-        mark("bad-session")
+    except Exception as exc:
+        mark(str(exc) if type(exc) is RuntimeError and str(exc) in ERRORS else "bad-session")
         time.sleep(.5)
         raise SystemExit(1)
     GLib.timeout_add(280, probe.poll)
-    sys.argv = [STORE, "--search=" + probe.pkg]
+    sys.argv = [STORE] if probe.modern else [STORE, "--search=" + probe.pkg]
     runpy.run_path(STORE, run_name="__main__")

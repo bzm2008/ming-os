@@ -1,4 +1,4 @@
-"""Exact RC3 candidate, disposable disk and one approved direct DEB per CI job."""
+"""Exact release/RC3 candidate, disposable disk and one approved direct DEB per CI job."""
 import hashlib
 import ipaddress
 import json
@@ -27,6 +27,7 @@ RC3_BRANCH = "refs/heads/codex/ming-os-27-rc3"
 DMI = "type=1,manufacturer=QEMU,product=MingQAVendor"
 VERSION = "27.0.0-rc.3"
 PHASE = "vendor-session"
+OFFLINE = {"vendor-reopen": "reopen", "vendor-remove": "remove"}
 FILES = {guest.STORE: "ming-store.py", guest.HELPER: "ming-store-control.py",
          "/usr/local/lib/ming-os/ming-store-core.py": "ming-store-core.py",
          str(guest.CATALOG): "ming-store-catalog/vendor-official.json"}
@@ -113,21 +114,25 @@ def configure(vm, iso, args):
 
 def bound(vm, phase):
     build = identity(vm)
-    require(ci_only() and vm.vendor_check in guest.APPS and phase in ("installed", PHASE)
+    offline = phase in OFFLINE
+    flags = ["-smbios", DMI] if offline else []
+    require(not offline or (vm.vendor_check == "workbuddy" and vm.phase == phase
+            and vm.report.get("link_down") is True and not vm.permit.exists()), "offline only")
+    require(ci_only() and vm.vendor_check in guest.APPS and phase in ("installed", PHASE, *OFFLINE)
             and not any(v for k, v in vars(vm).items() if k.endswith("_check") and k != "vendor_check")
             and vm.firmware == "bios" and vm.memory == 4096 and vm.size == (1280, 800)
-            and not vm.flags and not vm.metrics and not vm.extended and not vm.observe_display
+            and vm.flags == flags and not vm.metrics and not vm.extended and not vm.observe_display
             and vm.report["build_id"] == build["build_id"] and vm.report["iso_sha256"] == build["iso_sha256"],
             "unexpected VM")
-    nic = ["-nic", "none"] if phase == "installed" else network(
+    nic = ["-nic", "none"] if phase != PHASE else network(
         vm.vendor_check, vm.addresses, vm.permit)[0]
     expected = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "4096", "-smp", "4",
                 "-vga", "std", "-display", "none", *nic, "-no-reboot", "-device", "qemu-xhci",
                 "-device", "usb-tablet", "-qmp", f"unix:{vm.work}/qmp,server=on,wait=off", "-drive",
-                f"file={vm.disk},if=virtio,format=qcow2", "-serial", f"file:{vm.work}/{phase}.serial", "-boot", "order=c"]
+                f"file={vm.disk},if=virtio,format=qcow2", "-serial", f"file:{vm.work}/{phase}.serial", *flags, "-boot", "order=c"]
     record = json.loads((vm.out / f"{phase}-media.json").read_bytes())
     require(vm.proc.args == expected and record == dict(phase=phase, firmware="bios", memory_mib=4096,
-            network="none" if phase == "installed" else "restricted",
+            network="restricted" if phase == PHASE else "none",
             drives=[dict(name="disposable.qcow2", type="qcow2", readonly=False)])
             and json.loads((vm.out / "live-media.json").read_bytes())["network"] == "none"
             and json.loads((vm.out / "wizard.json").read_bytes())["blank_disk_only"] is True, "media")
@@ -138,6 +143,20 @@ def verify_payload(vm, g):
     for path, source in FILES.items():
         require(g.realpath(path) == path and g.is_file(path) and g.statns(path)["st_uid"] == 0
                 and g.read_file(path) == (vm.source / "assets" / source).read_bytes(), "installed source changed")
+    if getattr(vm, "vendor_check", None) in guest.APPS and vm.report.get("profile") == "release-candidate":
+        store = g.read_file(guest.STORE)
+        core = g.read_file(str(guest.CORE))
+        extras = []
+        if b"ming_market27.py" in store or vm.vendor_check == "workbuddy":
+            extras.append("ming_market27.py")
+            vm.report["expected_title"] = guest.TITLES[vm.vendor_check]
+            vm.report["search_query"] = guest.QUERIES[vm.vendor_check]
+        if b"ming_install_review.py" in core or vm.vendor_check == "workbuddy":
+            extras += ["ming_install_review.py", "ming_apt_plan.py"]
+        for name in extras:
+            dest = str(guest.CORE.with_name(name))
+            require(g.is_file(dest) and g.realpath(dest) == dest and g.statns(dest)["st_uid"] == 0
+                    and g.read_file(dest) == (vm.source / "assets" / name).read_bytes(), "changed Store module")
     if getattr(vm, "vendor_check", None) == "tencent-meeting" and vm.report.get("profile") == "release-candidate":
         for dest,source in (("/usr/local/bin/ming-permissions","ming-permissions.py"),
                 ("/usr/local/lib/ming-os/ming_permissions27.py","ming_permissions27.py"),
@@ -173,21 +192,32 @@ def network_summary(addresses, content):
     return summary
 
 
+def current(vm):
+    phase = getattr(vm, "phase", PHASE)
+    return vm.report if phase == PHASE else vm.report[OFFLINE[phase]]
+
+
+def steps(vm):
+    if getattr(vm, "vendor_check", None) == "workbuddy":
+        return guest.COLD_STEPS[OFFLINE.get(vm.phase, "install")]
+    return guest.STEPS
+
+
 def observe(vm):
     stats = vm.work / "vendor-access.stats"
     vm.report["network_counts"] = network_summary(vm.addresses, stats.read_bytes() if stats.exists() else b"")
-    raw = (vm.work / f"{PHASE}.serial").read_bytes()
+    raw = (vm.work / f"{vm.phase}.serial").read_bytes()
     tokens = re.findall(rb"MING_VENDOR_METRIC:([a-z-]{1,40});", raw)
-    vm.report["observations"] = list(dict.fromkeys(
+    current(vm)["observations"] = list(dict.fromkeys(
         t.decode("ascii") for t in tokens if t.decode("ascii") in guest.OBSERVATIONS))
 
 
 def result_data(vm, g):
-    path = str(guest.RESULT)
+    path = str(guest.result_path(OFFLINE.get(vm.phase, "install")))
     require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 24576, "result")
     data = json.loads(g.read_file(path))
     if vm.vendor_check in DIAGNOSTICS["TARGETS"] and "launch_samples" in data:
-        vm.report["launch_samples"] = DIAGNOSTICS["verified"](data.pop("launch_samples"))
+        current(vm)["launch_samples"] = DIAGNOSTICS["verified"](data.pop("launch_samples"))
     return data
 
 
@@ -208,7 +238,7 @@ def disk_diagnostics(vm):
         prefix = b"Package: " + vm.report["package"].encode() + b"\n"
         vm.report["dpkg_installed_at_stop"] = any(
             row.startswith(prefix) and b"Status: install ok installed\n" in row for row in records)
-        if vm.vendor_check in DIAGNOSTICS["TARGETS"] and g.is_file(str(guest.RESULT)):
+        if vm.vendor_check in DIAGNOSTICS["TARGETS"] and g.is_file(str(guest.result_path(OFFLINE.get(vm.phase, "install")))):
             result_data(vm, g)
 
 
@@ -230,6 +260,9 @@ def prepare(vm):
         g.write("/etc/hosts", old + b"\n" + hosts.encode("ascii"))
         g.mkdir(str(guest.ROOT))
         g.chmod(0o755, str(guest.ROOT))
+        if vm.vendor_check == "workbuddy":
+            g.write(str(guest.ROOT / "phase"), b"install")
+            g.chmod(0o644, str(guest.ROOT / "phase"))
         qa = HERE.parent / "qa/vendor27"
         for source in (HERE / "vendor_guest.py", HERE / "owner_guest.py", qa / "check_session.py", qa / "fixture_user.py",
                        qa / "launch_diagnostics.py", qa / "permission_boundary.py"):
@@ -262,15 +295,20 @@ StandardError=null
 
 
 def event(vm, expected):
-    require(guest.STEPS[len(vm.report["events"])] == expected, "out of order")
+    events = current(vm)["events"]
+    require(steps(vm)[len(events)] == expected, "out of order")
     latest = time.monotonic()
     deadline = latest + (380 if expected == "installed" else 100)
     last_poll = latest
     while time.monotonic() < deadline:
         vm.alive()
-        raw = (vm.work / f"{PHASE}.serial").read_bytes()
+        raw = (vm.work / f"{vm.phase}.serial").read_bytes()
         records = re.findall(rb"MING_VENDOR27:([a-z0-9_-]{1,40});", raw)
-        index = len(vm.report["events"])
+        index = len(events)
+        if (expected == "installed" and vm.permit.exists() and
+                re.search(rb"MING_VENDOR_METRIC:(?:ui-verifying|ui-installing|ui-readback|dpkg-installed|"
+                          rb"cached-dependencies|network-dependencies-refused);", raw)):
+            disconnect(vm)
         if index < len(records):
             observed = records[index].decode("ascii")
             if observed != expected:
@@ -279,7 +317,7 @@ def event(vm, expected):
                 raise RuntimeError("unexpected guest event")
             if expected in ("authorized", "consent"):
                 require(len(records) == index+1 and time.monotonic() - last_poll < 1, "stale GUI event")
-            vm.report["events"].append(expected)
+            events.append(expected)
             save(vm, "observed-" + expected)
             return
         if expected == "installed" and time.monotonic() - latest > 45:
@@ -292,20 +330,28 @@ def event(vm, expected):
 
 
 def authorize(vm, secret):
-    require(vm.report["events"] == list(guest.STEPS[:6]) and not vm.report.get("submitted")
+    phase = getattr(vm, "phase", PHASE)
+    removing = phase == "vendor-remove"
+    prefix = guest.COLD_STEPS["remove"][:4] if removing else guest.STEPS[:6]
+    require(phase == PHASE or (removing and vm.vendor_check == "workbuddy"
+            and vm.report["submitted"] and vm.report["link_down"] and not vm.permit.exists()
+            and vm.report["offline_boots"] == ["reopen", "remove"]), "invalid challenge")
+    key_name = "remove_submitted" if removing else "submitted"
+    require(current(vm)["events"] == list(prefix) and not vm.report.get(key_name)
             and re.fullmatch("[abcdefghjkmnpqrstuvwx23456789]{20}", secret), "unauthorized input")
-    bound(vm, PHASE)
+    bound(vm, phase)
     # Pace one submission exactly like the verified desktop login. A single
     # 42-event input batch can overrun the virtual keyboard's input queue.
-    vm.report["submitted"] = True
-    serial = vm.work / f"{PHASE}.serial"
+    vm.report[key_name] = True
+    serial = vm.work / f"{phase}.serial"
     for key in [*secret, "ret"]:
         records = re.findall(rb"MING_VENDOR27:([a-z0-9_-]{1,40});", serial.read_bytes())
-        require(records == [s.encode() for s in guest.STEPS[:6]], "challenge no longer valid")
+        require(records == [s.encode() for s in prefix], "challenge no longer valid")
         vm.key(key)
 
 
 def verified_result(data, app):
+    require(app in guest.APPS and app != "workbuddy", "cold boot evidence required")
     require(type(data) is dict and set(data) == {"result", "stage", "windows"}
             and data["result"] == "done" and data["stage"] == "removed"
             and type(data["windows"]) is list and len(data["windows"]) == 2, "incomplete cycle")
@@ -318,6 +364,64 @@ def verified_result(data, app):
             require(window["renderer_restricted"] is True and type(window["renderer_count"]) is int
                     and 0 < window["renderer_count"] < 256, "missing renderer restrictions")
     return data["windows"]
+
+
+def validated_window(data, samples):
+    require(type(data) is dict and set(data) == {"result", "stage", "windows", "window_closed",
+            "remaining_at_nine", "close_remaining"} and data["result"] == "done"
+            and data["stage"] == "window-closed" and data["window_closed"] is True
+            and all(type(data[k]) is int and 0 <= data[k] < 512 for k in ("remaining_at_nine", "close_remaining"))
+            and type(data["windows"]) is list and len(data["windows"]) == 1, "missing closure")
+    window = data["windows"][0]
+    require(type(window) is dict and set(window) == {"size", "stable_seconds", "renderer_count", "renderer_restricted"}
+            and type(window["stable_seconds"]) is int and window["stable_seconds"] == 4
+            and type(window["size"]) is list and len(window["size"]) == 2
+            and all(type(n) is int and 100 <= n <= 4096 for n in window["size"])
+            and window["size"][0] >= 180 and type(window["renderer_count"]) is int
+            and 0 <= window["renderer_count"] < 256 and type(window["renderer_restricted"]) is bool
+            and (window["renderer_count"] > 0 or not window["renderer_restricted"]), "invalid window")
+    checked = DIAGNOSTICS["verified"](samples)
+    require(not any(r["entry_disables_sandbox"] or r["process_sandbox_off"] for r in checked)
+            and all(r["entry_owned"] and r["entry_visible"] and r["exec_owned"] for r in checked),
+            "unsafe launcher")
+    last = checked[-1]
+    require(last["owned_processes"] > 0 and last["mapped"] > last["undersized"], "missing visible process")
+    # A main window, a zygote, and unreadable descendants do not identify a secured renderer.
+    confirmed = (window["renderer_restricted"] and window["renderer_count"] > 0
+                 and window["renderer_count"] == last["renderer_count"] == last["no_new_privs"] == last["filtered"]
+                 and last["renderer_comm"] <= last["renderer_count"] and not last["descendants_without_exe"]
+                 and not last["disabled"] and not last["unreadable"])
+    return dict(window, renderer_restricted=confirmed, remaining_at_nine=data["remaining_at_nine"],
+                close_remaining=data["close_remaining"], window_closed=True, normal_exit=data["close_remaining"] == 0)
+
+
+def next_boot(vm, next_phase):
+    require(vm.vendor_check == "workbuddy" and vm.report["link_down"] and not vm.permit.exists()
+            and (vm.phase, next_phase) in ((PHASE, "vendor-reopen"), ("vendor-reopen", "vendor-remove")),
+            "wrong offline boot")
+    with appliance(vm, False) as (g, _):
+        verify_payload(vm, g)
+        phase = str(guest.ROOT / "phase")
+        require(g.realpath(phase) == phase and g.is_file(phase) and g.statns(phase)["st_uid"] == 0
+                and g.statns(phase)["st_nlink"] == 1 and g.read_file(phase) == OFFLINE.get(vm.phase, "install").encode(),
+                "changed fixture phase")
+        data = result_data(vm, g)
+        report = current(vm)
+        require(report["events"] == list(steps(vm)) and "localized-title" in report["observations"]
+                and "approved-provider" in report["observations"] and all(
+                    s["phase"] == ("offline" if vm.phase == PHASE else "closed") for s in report["launch_samples"]),
+                "missing branded window evidence")
+        vm.report.setdefault("windows", []).append(validated_window(data, report["launch_samples"]))
+        new_result = str(guest.result_path(OFFLINE[next_phase]))
+        require(not g.exists(new_result) and not g.is_symlink(new_result), "prior result")
+        g.write(phase, OFFLINE[next_phase].encode())
+    vm.phase = next_phase
+    vm.report[OFFLINE[next_phase]] = {"events": []}
+    vm.flags = ["-smbios", DMI]
+    save(vm, "boot-" + next_phase)
+    vm.boot(next_phase)
+    bound(vm, next_phase)
+    vm.report.setdefault("offline_boots", []).append(OFFLINE[next_phase])
 
 
 def inspect(vm):
@@ -341,7 +445,24 @@ def inspect(vm):
             with (vm.report_path.parent/"permissions.png").open("xb") as fp:
                 fp.write(frame)
             vm.report["permission_scope"] = detail
-        vm.report["windows"] = verified_result(data, vm.vendor_check)
+        if vm.vendor_check == "workbuddy":
+            require(vm.phase == "vendor-remove" and vm.report.get("remove_submitted") is True
+                    and vm.report["offline_boots"] == ["reopen", "remove"] and len(vm.report["windows"]) == 2
+                    and data == {"result": "done", "stage": "removed", "windows": []}
+                    and all("no-prior-process" in vm.report[k]["observations"] for k in ("reopen", "remove")),
+                    "missing cold removal")
+            counts = vm.report["network_counts"]
+            vm.report["metadata_and_deb_received"] = (counts["www.workbuddy.cn"].get("received", 0) > 0
+                and counts["download.codebuddy.cn"].get("bulk", 0) > 0)
+            require(vm.report["metadata_and_deb_received"], "missing publisher downloads")
+        else:
+            vm.report["windows"] = verified_result(data, vm.vendor_check)
+        if "expected_title" in vm.report:
+            phases = [vm.report]
+            if vm.vendor_check == "workbuddy":
+                phases.extend((vm.report["reopen"], vm.report["remove"]))
+            require(all({"search-confirmed", "localized-title"} <= set(row["observations"]) for row in phases),
+                    "unconfirmed localized search or detail")
         log = "/var/log/ming-store-transactions.jsonl"
         require(g.realpath(log) == log and g.statns(log)["st_uid"] == 0 and g.filesize(log) < 1024**2, "system journal")
         rows = [json.loads(line) for line in g.read_file(log).splitlines() if line]
@@ -359,6 +480,13 @@ def inspect(vm):
         vm.report["root_journal_confirmed"] = True
 
 
+def disconnect(vm):
+    require(vm.phase == PHASE, "unexpected network")
+    vm.permit.unlink(missing_ok=True)
+    vm.call("set_link", name="vendorlink", up=False)
+    vm.report["link_down"] = True
+
+
 def exercise_vendor(vm, secret):
     import owner_probe
     import run
@@ -372,10 +500,30 @@ def exercise_vendor(vm, secret):
     prepare(vm)
     vm.boot(PHASE)
     bound(vm, PHASE)
-    save(vm, "test-login")
-    owner_probe.login(vm, secret)
+    disconnect(vm)
+    for phase in ([PHASE, *OFFLINE] if vm.vendor_check == "workbuddy" else [PHASE]):
+        if phase != PHASE:
+            next_boot(vm, phase)
+        save(vm, "test-login-" + phase)
+        owner_probe.login(vm, secret)
+        session(vm, secret)
+    inspect(vm)
+    if vm.vendor_check == "workbuddy":
+        vm.report.update(window_lifecycle_passed=True,
+                         normal_exit=all(w["normal_exit"] for w in vm.report["windows"]),
+                         renderer_restricted=all(w["renderer_restricted"] for w in vm.report["windows"]))
+        if not vm.report["normal_exit"] or not vm.report["renderer_restricted"]:
+            save(vm, "window-cycle-only")
+            raise RuntimeError("incomplete exit or renderer evidence")
+    vm.report["passed"] = True
+    save(vm, "verified")
+
+
+def session(vm, secret):
+    import owner_probe
+
     try:
-        for name in guest.STEPS:
+        for name in steps(vm):
             event(vm, name)
             if name == "consent":
                 # Capture only the store review, before the first authorization.
@@ -395,19 +543,24 @@ def exercise_vendor(vm, secret):
                     vm.report["review_screenshot"] = True
                 else:
                     vm.report["review_screenshot"] = False
-            if name == "authorized":
+            if name == "authorized" and vm.phase == "vendor-remove":
+                authorize(vm, secret)
+            elif name == "authorized":
+                require(vm.phase == PHASE and vm.report["link_down"] and not vm.report.get("submitted")
+                        and vm.report["events"] == list(guest.STEPS[:6]), "unexpected network")
                 (vm.work / "vendor-access.stats").touch(mode=0o600, exist_ok=False)
                 with vm.permit.open("x") as out:
                     out.write("".join(f"{k} {v}\n" for k, v in vm.addresses.items()))
                 vm.permit.chmod(0o600)
+                vm.call("set_link", name="vendorlink", up=True)
+                vm.report["link_down"] = False
                 authorize(vm, secret)
-                del secret
             if name == "installed":
-                vm.permit.unlink()
-                vm.call("set_link", name="vendorlink", up=False)
-                vm.report["link_down"] = True
+                disconnect(vm)
     except Exception:
         vm.permit.unlink(missing_ok=True)
+        if vm.phase == PHASE and not vm.report.get("link_down"):
+            disconnect(vm)
         observe(vm)
         save(vm, vm.report["stage"])
         try:
@@ -429,9 +582,6 @@ def exercise_vendor(vm, secret):
     require(vm.proc.wait(timeout=145) == 0, "guest shutdown")
     vm.stream.close()
     vm.sock.close()
-    inspect(vm)
-    vm.report["passed"] = True
-    save(vm, "verified")
 
 
 def main(folder, app):

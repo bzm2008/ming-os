@@ -17,7 +17,7 @@ import time
 STAGES = ("before", "installed", "first", "closed", "reopened", "exited", "removed")
 PREFIXES = {"wechat": "/opt/wechat/", "qq": "/opt/QQ/", "tencent-meeting": "/opt/wemeet/",
             "xmind": None, "utools": None}
-OWNED_EXECUTABLE_PACKAGES = {"xmind": "xmind-vana", "utools": "utools"}
+OWNED_EXECUTABLE_PACKAGES = {"xmind": "xmind-vana", "utools": "utools", "workbuddy": "workbuddy"}
 CATALOG = pathlib.Path("/usr/share/ming-os/store/catalog/vendor-official.json")
 SCHEMA = "ming.store.vendor-session.v1"
 

@@ -5,7 +5,7 @@ import re
 import shutil
 
 
-TARGETS = {"xmind", "utools"}
+TARGETS = {"xmind", "utools", "workbuddy"}
 FLAGS = ("entry_owned", "entry_visible", "exec_owned", "entry_disables_sandbox", "entry_background")
 COUNTS = ("owned_processes", "entry_processes", "managed", "mapped", "undersized", "max_width",
           "max_height", "descendants_without_exe", "renderer_count", "flattened", "unreadable",

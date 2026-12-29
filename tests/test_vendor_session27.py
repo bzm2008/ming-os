@@ -2,6 +2,7 @@
 import copy
 import json
 from pathlib import Path
+import runpy
 import ssl
 import sys
 import types
@@ -34,6 +35,8 @@ class VendorSession(unittest.TestCase):
         disk.statns.return_value = {"st_uid": 0}
         disk.exists.return_value = False
         files = dict(host.FILES)
+        for name in ("ming_market27.py", "ming_install_review.py", "ming_apt_plan.py"):
+            files[str(guest.CORE.with_name(name))] = name
         settings = str(guest.HOME / ".config/ming/settings.json")
         disk.read_file.side_effect = lambda path: (b'{"oobe":{"completed":true}}' if path == settings
                                                     else (ROOT / "assets" / files[path]).read_bytes())
@@ -73,10 +76,23 @@ class VendorSession(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             host.candidate(self.pin, dict(release, build_id=self.build["build_id"]), "a"*40, "utools")
 
-    def test_five_immutable_app_identities(self):
+    def test_immutable_app_identities_and_chinese_titles(self):
         catalog = json.loads((ROOT / "assets/ming-store-catalog/vendor-official.json").read_text())
+        titles = runpy.run_path(str(ROOT / "assets/ming_market27.py"))
+        self.assertEqual(set(guest.APPS), {"workbuddy", "wechat", "qq", "tencent-meeting", "xmind", "utools"})
         for app, (pkg, name, version, desktop, digest, origins) in guest.APPS.items():
             item, = [x for x in catalog["applications"] if x["app_id"] == app]
+            self.assertEqual(titles["title"](item), guest.TITLES[app])
+            self.assertTrue(titles["matches"](item, name))
+            self.assertTrue(titles["matches"](item, guest.QUERIES[app]))
+            if app == "workbuddy":
+                self.assertEqual(item["installation_mode"], "website")
+                self.assertFalse(item["enabled"])
+                self.assertEqual(item["identity"], {"type": "website"})
+                self.assertEqual(origins, ("download.codebuddy.cn", "www.workbuddy.cn"))
+                with self.assertRaises(RuntimeError):
+                    host.candidate(self.pin, self.build, "a"*40, app)
+                continue
             self.assertEqual((pkg, name, version, desktop, digest),
                              (item["package_name"], item["name"], item["version"],
                               item["desktop_ids"][0], item["identity"]["sha256"]))
@@ -84,6 +100,41 @@ class VendorSession(unittest.TestCase):
             self.assertNotIn("?", item["download_url"])
             self.assertEqual(len(origins), 2 if app in {"qq", "utools"} else 1)
         self.assertIn("im.qq.com", guest.APPS["qq"][-1])
+
+    def test_workbuddy_requires_installed_provider_approval_and_exact_object(self):
+        # Synthetic in-memory provider only, never alter the repository or VM.
+        core = runpy.run_path(str(ROOT / "assets/ming-store-core.py"))
+        cls = core["VendorOfficialProvider"]
+        catalog = ROOT / "assets/ming-store-catalog"
+        core["VendorOfficialProvider"] = lambda: cls(catalog)
+        approval = core["_approved_brand"].__globals__
+        with mock.patch.dict(approval, APPROVED_BRAND_DEBS=frozenset()):
+            with self.assertRaises(core["ProviderUnavailable"]):
+                guest.approved_workbuddy(core)
+        with mock.patch.dict(approval, APPROVED_BRAND_DEBS=frozenset([guest.APPS["workbuddy"][4]])):
+            item = guest.approved_workbuddy(core)
+            self.assertEqual(item["desktop_ids"], ["workbuddy.desktop"])
+            self.assertEqual(item["download_url"], guest.WORKBUDDY_URL)
+            for change in ({"enabled":False}, {"sha256":"0"*64}, {"desktop_sha256":"0"*64},
+                           {"download_url":guest.WORKBUDDY_URL + "?s=1"}, {"version":"5.11.9"}):
+                with mock.patch.object(cls, "resolve", return_value=dict(item, **change)), self.assertRaises(RuntimeError):
+                    guest.approved_workbuddy(core)
+            with mock.patch.dict(core["BRAND_DEB_PINS"]["workbuddy"], selector="https://www.workbuddy.cn/"):
+                with self.assertRaises(RuntimeError):
+                    guest.approved_workbuddy(core)
+
+    def test_cached_dependency_confirmation_is_offline_and_no_upgrades(self):
+        policy = runpy.run_path(str(ROOT / "assets/ming_install_review.py"))
+        row = {"name":"libarchive2","version":"1.1-2+deb13u1","source":"Debian trixie main",
+               "download_bytes":0, "installed_bytes":2048, "size_known":True}
+        plan = dict(dependencies=[row], installed_bytes=3048576, download_bytes=0, size_known=True, needs_network=False)
+        def allowed(data):
+            return guest.cached_plan(policy["summary"](data), policy["detail_lines"](data))
+        self.assertTrue(allowed(plan))
+        for change in ({"needs_network":True}, {"download_bytes":1}, {"size_known":False}):
+            self.assertFalse(allowed(dict(plan, **change)))
+        for change in ({"source":"Third party"}, {"previous_version":"1.0"}, {"download_bytes":1024}):
+            self.assertFalse(allowed(dict(plan, dependencies=[dict(row, **change)])))
 
     def test_network_limited_to_named_public_tls_endpoints(self):
         permit = Path("/tmp/ming27-abcd1234/vendor-access")
@@ -134,6 +185,31 @@ class VendorSession(unittest.TestCase):
             self.assertEqual([mock.call("a")] * 20 + [mock.call("ret")], vm.key.call_args_list)
             self.assertNotIn(sample, json.dumps(vm.report))
             self.assertNotIn("secret", vm.report)
+
+    def test_cold_removal_challenge_cannot_reuse_install_or_enable_network(self):
+        prefix = list(guest.COLD_STEPS["remove"][:4])
+        vm = types.SimpleNamespace(phase="vendor-remove", vendor_check="workbuddy", key=mock.Mock(),
+            work=Path("/fixture"), permit=mock.Mock(),
+            report={"submitted":True, "link_down":True, "offline_boots":["reopen","remove"],
+                    "remove":{"events":prefix}})
+        vm.permit.exists.return_value = False
+        stream = b"".join(b"MING_VENDOR27:"+label.encode()+b";" for label in prefix)
+        with mock.patch.object(host, "bound") as bound, mock.patch.object(Path, "read_bytes", return_value=stream):
+            for changes in ({"link_down":False}, {"submitted":False}, {"offline_boots":["remove"]},
+                            {"remove":{"events":list(guest.STEPS[:6])}}):
+                with mock.patch.dict(vm.report, changes), self.assertRaises(RuntimeError):
+                    host.authorize(vm, "a"*20)
+            vm.permit.exists.return_value = True
+            with self.assertRaises(RuntimeError):
+                host.authorize(vm, "a"*20)
+            vm.permit.exists.return_value = False
+            vm.key.assert_not_called()
+            host.authorize(vm, "a"*20)
+            with self.assertRaises(RuntimeError):
+                host.authorize(vm, "a"*20)
+            bound.assert_called_once_with(vm, "vendor-remove")
+            self.assertTrue(vm.report["remove_submitted"])
+            self.assertNotIn("a"*20, json.dumps(vm.report))
 
     def test_focus_loss_aborts_remaining_keys(self):
         vm = types.SimpleNamespace(report={"events": list(guest.STEPS[:6])}, work=Path("/fixture"), key=mock.Mock())
@@ -201,10 +277,92 @@ class VendorSession(unittest.TestCase):
         self.assertIn("ming27-release-$sha", flow)
         self.assertIn('.profile=="release-candidate"', flow)
         self.assertIn('vendor-release-candidate', flow)
-        self.assertIn("'wechat', 'qq', 'tencent-meeting', 'xmind', 'utools'", flow)
+        self.assertIn("'wechat', 'qq', 'tencent-meeting', 'xmind', 'utools', 'workbuddy'", flow)
         self.assertIn('tools/vm27/vendor_probe.py', flow)
         self.assertNotIn('ming27-beta-$sha', flow)
         self.assertNotIn('workflow_dispatch:', flow)
+
+    def test_cold_close_does_not_confer_exit_or_renderer_evidence(self):
+        diag = host.DIAGNOSTICS
+        sample = dict.fromkeys(diag["COUNTS"], 0)
+        sample.update(dict.fromkeys(diag["FLAGS"], False))
+        sample.update(phase="offline", elapsed_ms=4800, owned_processes=10, mapped=1, managed=1,
+                      entry_owned=True, exec_owned=True, entry_visible=True)
+        window = dict(size=[1200, 720], stable_seconds=4, renderer_count=0, renderer_restricted=False)
+        data = dict(result="done", stage="window-closed", windows=[window], window_closed=True,
+                    remaining_at_nine=10, close_remaining=10)
+        result = host.validated_window(data, [sample])
+        self.assertTrue(result["window_closed"])
+        self.assertFalse(result["normal_exit"])
+        self.assertFalse(result["renderer_restricted"])
+        for change in ({"close_remaining":True}, {"window_closed":False}, {"title":"private"},
+                       {"windows":[dict(window, renderer_restricted=True)]}):
+            with self.assertRaises(RuntimeError):
+                host.validated_window(dict(data, **change), [sample])
+        data.update(close_remaining=0)
+        window.update(renderer_count=1, renderer_restricted=True)
+        sample.update(renderer_count=1, filtered=1, no_new_privs=1)
+        result = host.validated_window(data, [sample])
+        self.assertTrue(result["normal_exit"] and result["renderer_restricted"])
+        for change in ({"unreadable":1}, {"descendants_without_exe":1}, {"filtered":0}, {"no_new_privs":0}):
+            self.assertFalse(host.validated_window(data, [dict(sample, **change)])["renderer_restricted"])
+        for change in ({"entry_disables_sandbox":True}, {"process_sandbox_off":1}, {"exec_owned":False}):
+            with self.assertRaises(RuntimeError):
+                host.validated_window(data, [dict(sample, **change)])
+
+    def test_workbuddy_three_boot_order_and_separate_exit_gate(self):
+        for clean, rendered in ((True, True), (False, False), (False, True), (True, False)):
+            vm = types.SimpleNamespace(vendor_check="workbuddy", report={"passed":False, "windows":[]},
+                                       boot=mock.Mock(), call=mock.Mock(), permit=mock.Mock())
+            boots = []
+            def new_boot(machine, phase):
+                self.assertTrue(machine.report["link_down"])
+                machine.phase = phase
+            def exercise(machine, secret):
+                boots.append((machine.phase, host.steps(machine)))
+                if machine.phase != "vendor-remove":
+                    machine.report["windows"].append(dict(normal_exit=clean, renderer_restricted=rendered))
+            with mock.patch.dict(sys.modules, {"owner_probe":mock.Mock(), "run":mock.Mock()}), \
+                    mock.patch.multiple(host, bound=mock.Mock(), save=mock.Mock(), endpoints=mock.Mock(),
+                                        prepare=mock.Mock(), inspect=mock.Mock(), session=exercise, next_boot=new_boot):
+                if clean and rendered:
+                    host.exercise_vendor(vm, "a"*20)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "incomplete exit"):
+                        host.exercise_vendor(vm, "a"*20)
+            self.assertEqual(boots, [(host.PHASE, guest.COLD_STEPS["install"]),
+                                     ("vendor-reopen", guest.COLD_STEPS["reopen"]),
+                                     ("vendor-remove", guest.COLD_STEPS["remove"])])
+            self.assertTrue(vm.report["window_lifecycle_passed"])
+            self.assertEqual(vm.report["passed"], clean and rendered)
+            vm.call.assert_called_once_with("set_link", name="vendorlink", up=False)
+
+    def test_resident_waits_for_real_window_close_and_never_removes_in_same_session(self):
+        probe = guest.Probe.__new__(guest.Probe)
+        probe.app, probe.phase, probe.stage = "workbuddy", "install", "first"
+        probe.steps, probe.start, probe.failure = guest.COLD_STEPS["install"], 0, "still-running"
+        probe.data, probe.seen = {}, set()
+        probe.running = mock.Mock(return_value={n:"/test" for n in range(10)})
+        probe.require_offline = mock.Mock()
+        windows = mock.Mock()
+        windows.list_toplevels.return_value = []
+        visible = mock.Mock(return_value={"mapped":1})
+        with mock.patch.multiple(guest, create=True, Gtk=types.SimpleNamespace(Window=windows),
+                                 check={"run":mock.Mock()}, diagnostics={"window_observations":visible},
+                                 mark=mock.Mock()) as _patches, mock.patch.object(guest.time, "monotonic") as clock:
+            clock.return_value = 9
+            self.assertTrue(probe.tick())
+            self.assertEqual(probe.stage, "first")
+            clock.return_value = 21
+            with self.assertRaisesRegex(RuntimeError, "window-open"):
+                probe.tick()
+            visible.return_value = {"mapped":0}
+            self.assertTrue(probe.tick())
+            self.assertEqual(probe.stage, "window-closed")
+            self.assertEqual(probe.data, dict(remaining_at_nine=10, close_remaining=10, window_closed=True))
+            self.assertEqual(probe.seen, {"background-resident"})
+            self.assertEqual(probe.steps[-1], "done")
+            self.assertNotIn("remove", probe.steps)
 
     def test_launch_diagnostics_reject_unknown_and_inconsistent_fields(self):
         diag = host.DIAGNOSTICS
