@@ -50,6 +50,7 @@
 #    方向键有明确的边界，误按不会从列表头跳到列表尾）。
 # ④ 去抖：§1.3 第 150 行"500 ms 内的重复调用只生效一次"。本文件把窗口做成
 #    常量，时间由调用方注入（纯函数不能读时钟，否则测不了）。
+import hashlib
 import os
 import shutil
 import stat
@@ -165,6 +166,9 @@ def read_entry(path, read=None):
         return None
     entry = dock_model.parse_desktop(
         value, app_id=derive_app_id(dock_model.desktop_stem(path)), desktop_file=path)
+    # Path, DBusActivatable and substitutions such as %k affect activation
+    # without necessarily changing the simplified argv used by the dock.
+    entry.source_digest = hashlib.sha256(value.encode("utf-8")).digest()
     localized = _chinese_name(value)
     if localized and localized != entry.name:
         if entry.name:
@@ -321,7 +325,8 @@ def category(entry):
 
 def available(entry, which=None):
     """Runtime validation only; raw metadata inspection must work on a build host."""
-    if (not entry or entry.missing_name or entry.app_id in PRIVATE_ENTRIES
+    if (not entry or entry.declared_type != "Application" or entry.missing_name
+            or entry.app_id in PRIVATE_ENTRIES
             or not is_launcher_visible(entry)[0]):
         return False
     resolve = which or shutil.which
@@ -359,7 +364,8 @@ def current_entry(app, dirs=None):
         if path != app.desktop_file:
             return None
         entry = read_entry(path)
-        if (available(entry) and app.app_id == entry.app_id and app.exec_argv == entry.exec_argv
+        if (available(entry) and app.source_digest == entry.source_digest
+                and app.app_id == entry.app_id and app.exec_argv == entry.exec_argv
                 and app.name == display_name(entry) and app.icon == entry.icon):
             return entry
         break
@@ -376,11 +382,11 @@ class LauncherApp:
     """
 
     __slots__ = ("app_id", "name", "generic_name", "icon", "exec_argv",
-                 "desktop_file", "keywords", "match_rank", "match_field", "category")
+                 "desktop_file", "keywords", "match_rank", "match_field", "category", "source_digest")
 
     def __init__(self, app_id="", name="", generic_name="", icon="",
                  exec_argv=None, desktop_file="", keywords=None,
-                 match_rank=MATCH_NONE, match_field="", category="其他"):
+                 match_rank=MATCH_NONE, match_field="", category="其他", source_digest=None):
         self.app_id = app_id
         self.name = name
         self.generic_name = generic_name
@@ -391,6 +397,7 @@ class LauncherApp:
         self.match_rank = match_rank
         self.match_field = match_field
         self.category = category
+        self.source_digest = source_digest
 
     @property
     def can_launch(self):
@@ -436,6 +443,7 @@ def app_from_entry(entry):
         desktop_file=entry.desktop_file,
         keywords=entry.keywords + aliases + list(SEARCH_ALIASES.get(entry.app_id, ())),
         category=category(entry),
+        source_digest=entry.source_digest,
     )
 
 

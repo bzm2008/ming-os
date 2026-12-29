@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from ming_shell import launcher_model as model
+from ming_shell import dock_model, launcher_model as model
 
 
 class RegistryTests(unittest.TestCase):
@@ -61,10 +61,23 @@ class RegistryTests(unittest.TestCase):
             self.command.chmod(0o644)
             self.assertIsNone(model.current_entry(app, self.dirs))
             self.command.chmod(0o755)
+            self.install("ming-music", "TryExec=" + str(self.command) + "\nPath=/tmp")
+            self.assertIsNone(model.current_entry(app, self.dirs))
             self.install("ming-music", command=str(self.command) + " --changed")
             self.assertIsNone(model.current_entry(app, self.dirs))
             path.unlink()
             self.assertIsNone(model.current_entry(app, self.dirs))
+
+    def test_real_launcher_aliases_and_distinct_window_classes(self):
+        apps = Path(__file__).resolve().parents[3] / "apps"
+        dirs = [str(apps / name) for name in ("ming-calculator", "ming-checksum", "ming-backup",
+                                               "papyrus", "ming-music/ming", "ming-browser")]
+        entries = model.scan_entries(dirs)
+        for stem in ("ming-calculator", "ming-checksum", "ming-backup", "ming-migrate"):
+            expected = model.derive_app_id(stem)
+            self.assertEqual(dock_model.resolve_app(stem, stem.capitalize(), entries), expected)
+        for stem, term in (("ming-music", "歌单"), ("ming-browser", "网页"), ("papyrus-workbench", "表格")):
+            self.assertEqual(model.build_apps(entries, query=term)[0].app_id, model.derive_app_id(stem))
 
     def test_helpers_missing_dependencies_masks_and_non_regular_files(self):
         self.install("valid")
@@ -73,6 +86,7 @@ class RegistryTests(unittest.TestCase):
         for i, value in enumerate(("NoDisplay=true", "Hidden=true", "OnlyShowIn=Elsewhere;",
                                    "NotShowIn=Ming;", "Terminal=true", "TryExec=/not-installed")):
             self.install("bad%d" % i, value)
+        (self.user / "untyped.desktop").write_text("[Desktop Entry]\nName=Bad\nExec=/bin/true\n")
         self.install("missing", command="/no/such/command")
         self.install("relative", command="./unexpected")
         self.install("masked")

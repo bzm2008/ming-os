@@ -63,6 +63,12 @@ errors=[]
 def check():
     try:
         assert app.stack.get_mapped() and app.preview.get_mapped()
+        controls = app.folder.get_next_sibling()
+        assert controls.get_mapped() and controls.get_css_name() == "windowcontrols"
+        # The content button padding previously expanded three window controls
+        # to almost 200 pixels and the full 64-pixel height of the titlebar.
+        assert 0 < controls.get_width() < 160
+        assert 0 < controls.get_height() < app.window.get_titlebar().get_height()
         assert app.capture is None and app.screenshot_cancel is None
         assert app.audio.get_selected() == 0 and not app.x11_fallback.get_active()
         assert app.start_button.get_label() == '开始录屏'

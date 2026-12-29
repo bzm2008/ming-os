@@ -370,7 +370,9 @@ class Center(Adw.ApplicationWindow):
         checked = data.get('checked_at')
         count = data.get('count', 0)
         hero = Gtk.Box(spacing=16, css_classes=['hero'])
-        icon = Gtk.Image.new_from_icon_name('system-reboot-symbolic' if restart else 'software-update-available-symbolic')
+        theme = Gtk.IconTheme.get_for_display(self.get_display())
+        mark = 'ming-updates' if theme.has_icon('ming-updates') else 'software-update-available-symbolic'
+        icon = Gtk.Image.new_from_icon_name('system-reboot-symbolic' if restart else mark)
         icon.set_pixel_size(32)
         icon.add_css_class('symbol')
         icon.set_valign(Gtk.Align.CENTER)

@@ -11,3 +11,4 @@ Terminal=false
 Categories=Utility;
 Keywords=SHA256;Checksum;ISO;
 StartupNotify=true
+StartupWMClass=ming-checksum

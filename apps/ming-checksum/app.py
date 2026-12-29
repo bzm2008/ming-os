@@ -7,9 +7,15 @@ import threading
 import time
 
 import gi
+from gi.repository import GLib
+
+# On X11 GDK derives WM_CLASS during initialization.
+if __name__ == "__main__":
+    GLib.set_prgname("ming-checksum")
+
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk
+from gi.repository import Gdk, Gio, Gtk
 from core import Cancelled, VerificationError, expected_from_file, expected_from_text, verify
 
 APP_ID = "cn.scahub.MingChecksum"
@@ -17,7 +23,7 @@ APP_ID = "cn.scahub.MingChecksum"
 
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="铭 · 文件校验", icon_name="ming-checksum")
+        super().__init__(application=app, title="铭 · 文件校验")
         self.set_default_size(620, 470)
         self.set_icon_name("ming-checksum")
         self.target_path = self.manifest_path = None

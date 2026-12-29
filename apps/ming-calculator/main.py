@@ -4,9 +4,15 @@ from pathlib import Path
 import os
 
 import gi
+from gi.repository import GLib
+
+# On X11 GDK derives WM_CLASS during initialization.
+if __name__ == "__main__":
+    GLib.set_prgname("ming-calculator")
+
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, Gtk, Pango  # noqa: E402
 
 from calculator import CalculationError, MAX_TEXT, calculate, display_result
 
@@ -34,7 +40,10 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         self.set_default_size(450, 665)
         self.set_size_request(300, 420)
         self.set_icon_name("ming-calculator")
-        header = Gtk.HeaderBar(title_widget=Gtk.Label(label="Ming OS"))
+        brand = Gtk.Box(spacing=7, valign=Gtk.Align.CENTER)
+        brand.append(Gtk.Image(icon_name="ming-calculator", pixel_size=22))
+        brand.append(Gtk.Label(label=self.get_title()))
+        header = Gtk.HeaderBar(title_widget=brand)
         self.set_titlebar(header)
         self.last_result = None
         self.history = []

@@ -21,7 +21,8 @@
 .recorder-root .edition { font-weight: 700; font-size: 11px; letter-spacing: 1.3px; color: #52776b; margin-left: 12px; }
 .recorder-root .topbar { padding: 0 12px 0 26px; }
 .recorder-root .page { padding: 6px 26px 16px; }
-.recorder-root button:not(.titlebutton) {
+/* Leave the native windowcontrols subtree to GTK. */
+.recorder-content button:not(.titlebutton), .recorder-root .topbar > button {
   background: #ebf5f0;
   color: #155b4c;
   border: 0;
@@ -32,7 +33,7 @@
   text-shadow: none;
   box-shadow: none;
 }
-.recorder-root button:not(.titlebutton):hover { background: #d8eee5; }
+.recorder-content button:not(.titlebutton):hover, .recorder-root .topbar > button:hover { background: #d8eee5; }
 .recorder-root button.nav { background: transparent; min-height: 39px; color: @studio_ink; }
 .recorder-root button.nav:checked { background: #cdebe1; color: #006850; }
 .recorder-root button.primary, .recorder-root button.stop {

@@ -179,12 +179,13 @@ def file_query(text):
     return re.sub(r"^(?:请|帮我|我想)*(?:找一下|查找|找|搜索)(?:文件名为|名为|文件)?[：: ]*", "", text.strip())
 
 
-def search(text, scope, apps, files):
+def search(text, scope, apps, files, active_ids=None):
     """AI is never a selectable default result. Opening the store is explicit."""
     text = text.strip()
     term = normalize(text)
     if not term and scope == "全部":
-        return [*files[:3], *(destination(key) for key in ("network", "ming-updates", "sort", "summary"))]
+        update = "ming-updates" if active_ids is None or "ming-updates" in active_ids else "update"
+        return [*files[:3], *(destination(key) for key in ("network", update, "sort", "summary"))]
     ranked = []
     if scope == "全部" and (answer := arithmetic(text)):
         ranked.append((140, answer))
@@ -207,6 +208,8 @@ def search(text, scope, apps, files):
         if scope not in ("全部", category):
             continue
         for key, (name, _, terms, _) in group.items():
+            if key in TOOLS and active_ids is not None and key not in active_ids:
+                continue
             score = match(term, name, terms)
             if key == intent:
                 score = 110
@@ -221,7 +224,19 @@ def search(text, scope, apps, files):
         ranked.append((125, Hit(f"在商店搜索「{query}」" if query else "浏览应用商店",
                                 "可能联网，安装前需在商店确认", "store", query, "system-software-install-symbolic")))
     ranked.sort(key=lambda pair: -pair[0])
-    return [item for _, item in ranked[:40]]
+    # Keep the highest-ranked way to open each program. A fixed action and
+    # its visible .desktop must not occupy two rows in the combined scope.
+    hits, seen = [], set()
+    for _, item in ranked:
+        if item.kind in ("app", "tool"):
+            key = item.target.removesuffix(".desktop") if item.kind == "app" else item.target
+            if key in seen:
+                continue
+            seen.add(key)
+        hits.append(item)
+        if len(hits) >= 40:
+            break
+    return hits
 
 
 class Cancelled(Exception):
