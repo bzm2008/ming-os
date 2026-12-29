@@ -422,28 +422,38 @@ def interact(screen, win, name, item, launched, iteration):
         sleep(.008)
 
 
-def terminal_paint(screen, win, proc):
-    # A fresh VTE window only has a one-line prompt at the very top. Check
-    # unsubmitted text followed by Ctrl+U, without executing a shell command.
+def terminal_region(image):
+    return image.crop((8, 25, image.width - 8, min(176, image.height))).convert("RGB")
+
+
+def terminal_paint(screen, win, proc, item, started):
+    # Only the synthetic installed session has this unsubmitted keyboard check.
     import psutil
     if not screen.active(win):
         return False
-    if not any(child.name() in ("bash", "sh", "zsh", "dash") for child in proc.children(recursive=True)
-               if child.is_running() and child.status() != psutil.STATUS_ZOMBIE):
+    def owns_terminal(child):
+        try:
+            return (child.is_running() and child.status() != psutil.STATUS_ZOMBIE
+                    and child.uids().real == os.getuid() and (child.terminal() or "").startswith("/dev/pts/")
+                    and child.name() in ("bash", "sh", "zsh", "dash"))
+        except psutil.Error:
+            return False
+    if not any(owns_terminal(child) for child in proc.children(recursive=True)):
         return False
-    def prompt():
-        image = screen.pixels(win)
-        return image.crop((10, 30, image.width - 10, min(142, image.height)))
-    before = prompt()
+    before = terminal_region(screen.pixels(win))
     check(screen.active(win) and owns("terminal", proc.cmdline()))
-    run_command("/usr/bin/xdotool", "key", "--delay", "30", *"mingterminal")
-    sleep(.25)
-    typed = prompt()
+    run_command("/usr/bin/xdotool", "key", "--delay", "24", *"mingterminal")
+    sleep(.2)
+    typed = terminal_region(screen.pixels(win))
+    upper = ms(started)
     check(screen.active(win) and owns("terminal", proc.cmdline()))
     run_command("/usr/bin/xdotool", "key", "ctrl+u")
-    sleep(.25)
-    cleared = prompt()
+    sleep(.2)
+    cleared = terminal_region(screen.pixels(win))
     check(change(before, typed) > 180 and change(typed, cleared) > 180)
+    typed.save(OUT / "terminal-input.png")
+    item["terminal_input_upper_ms"] = upper
+    item["paint_ms"] = upper
     return True
 
 
@@ -471,9 +481,11 @@ def attempt(screen, name, iteration, item):
     try:
         item['stage'] = 'paint'
         while ms(start) < 31000:
-            before_probe = ms(start)
-            if (terminal_paint(screen, win, p) if name == 'terminal' else painted(screen.pixels(win))):
-                item['paint_ms'] = before_probe if name == 'terminal' else ms(start)
+            if name == "terminal":
+                if terminal_paint(screen, win, p, item, start):
+                    break
+            elif painted(screen.pixels(win)):
+                item["paint_ms"] = ms(start)
                 break
             sleep(.02)
         check('paint_ms' in item)

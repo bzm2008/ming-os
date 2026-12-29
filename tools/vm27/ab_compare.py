@@ -17,6 +17,8 @@ def statistic(values):
 
 
 def eligible(row, field):
+    if field == "paint_ms" and "terminal_input_upper_ms" in row:
+        return False  # Terminal proof includes a keyboard sequence, not a first-frame timing.
     if row.get('stage') != 'closed' or field not in row:
         return False
     if field in ('read_bytes', 'write_bytes') and row.get('io_missing', 1):

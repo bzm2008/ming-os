@@ -28,7 +28,7 @@ BASE = ('52245909844', '840c035ac465630abb3e45ed395cd2292239c8bb',
 ENTRY = '/etc/xdg/autostart/ming-qa-ab.desktop'
 UNIT = '/etc/systemd/system/ming-qa-ab.service'
 LINK = '/etc/systemd/system/multi-user.target.wants/ming-qa-ab.service'
-NUMBERS = {'search_patch', 'action_at_ms', 'gpu_busy_pct', 'search_m', 'scroll_px', 'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
+NUMBERS = {'terminal_input_upper_ms', 'search_patch', 'action_at_ms', 'gpu_busy_pct', 'search_m', 'scroll_px', 'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
            'resident_before', 'reused', 'processes', 'pss_kib', 'pss_missing', 'cpu_ms',
            'read_bytes', 'write_bytes', 'io_missing', 'screenshot'}
 ERRORS = ('RuntimeError', 'TimeoutExpired', 'FileNotFoundError', 'PermissionError',
@@ -227,7 +227,16 @@ def inspect(vm):
                 raw = read(g, str(guest.OUT / (name + '.png')), 8*1024**2)
                 with Image.open(io.BytesIO(raw)) as im:
                     require(im.format == 'PNG' and 220 <= im.width <= 2000 and 110 <= im.height <= 1400
-                            and guest.painted(im), 'invalid application window')
+                            and (name == 'terminal' or guest.painted(im)), 'invalid application window')
+                    if name == 'terminal':
+                        typed = read(g, str(guest.OUT / 'terminal-input.png'), 2*1024**2)
+                        with Image.open(io.BytesIO(typed)) as loaded:
+                            cleared = guest.terminal_region(im)
+                            require(loaded.format == 'PNG' and loaded.size == cleared.size
+                                    and guest.change(cleared, loaded.convert('RGB')) > 180
+                                    and rows[0]['terminal_input_upper_ms'] == rows[0]['paint_ms'],
+                                    'missing typed/cleared terminal evidence')
+                            loaded.convert('RGB').save(vm.evidence / 'terminal-input.png')
                     path = vm.evidence / (name + '.png')
                     im.convert('RGB').save(path)
                     rows[0]['png_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
