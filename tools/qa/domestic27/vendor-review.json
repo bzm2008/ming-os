@@ -1,0 +1,125 @@
+{
+  "schema": "ming.catalog.domestic-deferred-vendor-review.v1",
+  "review_date": "2026-12-29",
+  "scope": "Public publisher HTML and bounded HEAD only; no package download, runtime, install or signed checksum verification. Deferred from release pairs until trustworthy publisher digest or signature and legal runtime acceptance.",
+  "applications": [
+    {
+      "name": "ToDesk",
+      "publisher_catalog_url": "https://www.todesk.com/linux.html?v=5",
+      "existing_spark_package": "todesk",
+      "c04_static": false,
+      "license_status": "proprietary, vendor terms must be reviewed, no automatic agreement",
+      "package_candidates": [
+        {
+          "version": "5.2.4.0",
+          "arch": "amd64",
+          "url": "https://dl.todesk.com/linux/todesk-v5.2.4.0-amd64.deb",
+          "head_status": 200,
+          "content_length": 119875128,
+          "content_type": "text/plain",
+          "last_modified": "Thu, 19 Nov 2026 14:26:26 GMT",
+          "etag": "\"2e0da67b70dbcfe11d5c1e0a00df26b6-15\"",
+          "publisher_sha256": null
+        },
+        {
+          "version": "5.2.5.0",
+          "arch": "amd64",
+          "url": "https://dl.todesk.com/linux/todesk-v5.2.5.0-amd64.deb",
+          "head_status": 200,
+          "content_length": 120383888,
+          "content_type": "text/plain",
+          "last_modified": "Fri, 11 Dec 2026 11:36:52 GMT",
+          "etag": "\"cc9abe06178869034fd0fee902e7e27f-15\"",
+          "publisher_sha256": null
+        }
+      ],
+      "status": "deferred-no-release-digest-signature",
+      "notes": "Both generic Debian URLs occur verbatim in the same public publisher Linux HTML state. The ETag is multipart-looking and must not be treated as SHA256. Do not run a remote connection or unattended service on the host."
+    },
+    {
+      "name": "WPS Office",
+      "publisher_catalog_url": "https://linux.wps.cn/",
+      "release_notes_url": "https://linux.wps.cn/wpslinuxlog",
+      "existing_spark_package": "wps-office",
+      "c04_static": true,
+      "license_status": "proprietary personal edition, no redistribution or trial/paid-feature activation",
+      "package_candidates": [
+        {
+          "version": "12.1.2.30327",
+          "arch": "amd64",
+          "url": "https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/30327/wps-office_12.1.2.30327.AK.preread.sw.Personal_873350_amd64.deb",
+          "head_status": 403,
+          "publisher_sha256": null
+        }
+      ],
+      "status": "deferred-403-and-no-release-digest",
+      "notes": "Exact href and onClick URL published on the official site. No package access on this host and no second independently verifiable release."
+    },
+    {
+      "name": "Apifox",
+      "publisher_catalog_url": "https://docs.apifox.com/download",
+      "existing_spark_package": "apifox",
+      "c04_static": false,
+      "license_status": "proprietary desktop vendor terms",
+      "package_candidates": [
+        {
+          "version": null,
+          "arch": "amd64",
+          "url": "https://file-assets.apifox.com/download/Apifox-linux-deb-latest.zip",
+          "head_status": 200,
+          "content_length": 157913855,
+          "content_type": "application/zip",
+          "last_modified": "Tue, 22 Dec 2026 08:36:09 GMT",
+          "etag": "\"5B9182C57C80C59E98BD14566303A619-38\"",
+          "x-oss-hash-crc64ecma": "2105366957565677399",
+          "publisher_sha256": null
+        }
+      ],
+      "status": "deferred-unversioned-zip-no-authenticated-release-digest",
+      "notes": "Official docs explicitly list Debian x86-64; latest.zip is mutable and not a DEB. AppImage latest.zip gave 302 with no follow. CRC64/ETag do not authenticate release content."
+    },
+    {
+      "name": "飞书",
+      "publisher_catalog_url": "https://www.feishu.cn/download",
+      "supported_install_doc": "https://www.feishu.cn/hc/en-US/articles/360025035993-download-and-install-the-feishu-app",
+      "existing_spark_package": "bytedance-feishu-stable",
+      "c04_static": true,
+      "status": "deferred-no-versioned-artifact-digest",
+      "notes": "Official Linux DEB/RPM selector and supported distro documentation; publicly fetched download HTML did not embed concrete direct DEB URLs."
+    },
+    {
+      "name": "钉钉",
+      "publisher_catalog_url": "https://www.dingtalk.com/download",
+      "existing_spark_package": "com.alibabainc.dingtalk",
+      "c04_static": true,
+      "status": "deferred-no-versioned-artifact-digest",
+      "notes": "Publisher explicitly supports Debian/Ubuntu as preview. No direct versioned URL or trustworthy checksum found in public HTML; avoid reverse engineering download private APIs."
+    },
+    {
+      "name": "HBuilderX",
+      "publisher_catalog_url": "https://www.dcloud.io/hbuilderx.html",
+      "linux_cli_doc": "https://hx.dcloud.net.cn/Tutorial/install/linux-cli",
+      "existing_spark_package": "io.dcloud.hbuilderx.tigercat",
+      "c04_static": false,
+      "status": "deferred-native-desktop-unverified",
+      "notes": "Official Linux CLI guide says this is not the visual editor; Linux x64 archive shown on homepage alone does not prove GUI. Existing Spark Wine package is not native. Do not count command-line package as desktop app."
+    },
+    {
+      "name": "坚果云",
+      "publisher_catalog_url": "https://www.jianguoyun.com/s/downloads/linux",
+      "existing_spark_package": "nautilus-nutstore-public",
+      "c04_static": true,
+      "status": "deferred-no-versioned-artifact-digest",
+      "notes": "Official DEB installation and distribution support. Public HTML links current native tar.gz and source installer, without two versioned DEBs or digest. No account or external synchronization attempted."
+    },
+    {
+      "name": "贝锐向日葵",
+      "publisher_catalog_url": "https://sunlogin.oray.com/download/",
+      "supported_install_doc": "https://service.oray.com/question/8364.html",
+      "existing_spark_package": "awesun",
+      "c04_static": false,
+      "status": "deferred-no-versioned-artifact-digest",
+      "notes": "Official graphical Linux package support (Debian/Ubuntu) and managed service. Download page failed TLS from discovery host. No remote device, third-party endpoint, or CLI service test attempted."
+    }
+  ]
+}

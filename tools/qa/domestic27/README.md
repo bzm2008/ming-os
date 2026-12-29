@@ -82,9 +82,10 @@ Debian DEP-11 包清单。实际包名不符合人工 aliases 时结果记录给
   可固定的两版公开包地址与独立校验值。
 - [Apifox](https://docs.apifox.com/download) 官方明确列出 Linux DEB 和 AppImage，
   Spark 原有品牌。需要取得正式版本化具体地址及公开认证摘要。
-- [HBuilderX](https://www.dcloud.io/hbuilderx.html) 已有正式原生 x64 tar.gz，
-  Spark 原有 Wine 渠道。官方下载表及历史版本页面需要按现有兼容中心真实
-  可管理压缩包能力验证，未纳入本轮双版本 DEB/AppImage 清单。
+- [HBuilderX](https://www.dcloud.io/hbuilderx.html) 首页挂牌 Linux x64 tar.gz，
+  但[官方 Linux 文档](https://hx.dcloud.net.cn/Tutorial/install/linux-cli)明确说明
+  当前公开 CLI 并非图形编辑器。历史版本通过厂商指向的网盘取得。Spark 现有
+  Wine 项目不等同原生 GUI。先确认正式图形 Linux 版本，CLI 不计桌面软件。
 - SiYuan、AFFiNE 当前读回各只有一套可用正式双格式发布，未确认第二版。
   Logseq 官方近期发布备注仍标注 Beta Testing，不因 API 的 prerelease 字段
   为 false 而纳入稳定产品。
@@ -92,3 +93,14 @@ Debian DEP-11 包清单。实际包名不符合人工 aliases 时结果记录给
   在批准可信独立摘要前暂缓。Chatbox 与 Umi-OCR 当前未取得合适的两个
   原生 DEB/AppImage 稳定资产。没有用 Spark 分发件替代厂商原包。
 
+### 高价值专有厂商原包补充线索
+
+见 `vendor-review.json`。ToDesk 公共 Linux 下载页同时公开两个版本的
+通用 Debian amd64 原包，分别取得 200 HEAD 和 119875128/120383888
+字节，尚无发布者 SHA256、签名、包内身份或实际运行证据；原网页中同版本
+统信、麒麟、方德包不能代替通用 Debian。待取得可信固定摘要后才进入
+隔离 VM 下载、实际装机/更新审核，必须屏蔽公网远控连接。
+WPS 个人版 12.1.2.30327 官网给出版本化 DEB 直链，但本次 HEAD 返回 403，
+不尝试规避。Apifox 官方文档中的 latest DEB zip HEAD 返回 200 和大小，
+不是准确版本化 DEB 本身，也没有独立 SHA256。三个产品全部已存在 C04
+或 Spark，不能算品牌新增，不能将公开网页和 HEAD 的成功计作可用安装。
