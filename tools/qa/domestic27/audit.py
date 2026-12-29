@@ -197,6 +197,11 @@ def inspect_deb(path):
                     desktop = desktop_fields(data)
                     if visible_application(desktop):
                         identities.append({"id": parts[-1], **desktop})
+            # Tar readers can stop on the end-of-archive header before the
+            # decompressor finishes emitting its padding. Drain to EOF so a
+            # valid archive does not masquerade as a broken pipe.
+            while process.stdout.read(64 * 1024):
+                pass
         finally:
             process.stdout.close()
         require(process.wait(timeout=30) == 0, "dpkg-deb could not list payload")
@@ -332,7 +337,9 @@ def main():
         print(json.dumps({"app_id": app["app_id"], "passed": result["passed"]}), flush=True)
     report = {"schema": "ming.catalog.domestic-release-audit.v1", "mode": "download-inspect" if args.download else "metadata",
               "results": results, "count": len(results), "passed": sum(result["passed"] for result in results)}
-    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+    with args.output.open("x", encoding="utf-8") as output:
+        json.dump(report, output, ensure_ascii=False, indent=2)
+        output.write("\n")
     return 0 if report["passed"] == report["count"] else 1
 
 
