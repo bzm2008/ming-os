@@ -1031,7 +1031,13 @@ _VENDOR_PAGE_ROWS = frozenset({
 # runtime config, first-use trust or automatic promotion when the publisher
 # changes a file. WorkBuddy alone supplied an independent digest in metadata.
 # An approval is specific to the reviewed DEB, never to a brand or hostname.
-APPROVED_BRAND_DEBS = frozenset()
+# Candidate intake only. The WorkBuddy Linux object matched Tencent's
+# current manifest and publisher digest (52536611558) and reached a visible
+# offline window on two boots (52541621237). This allows testing its Store
+# transaction. It does not certify AI, sign-in, process exit or older PCs.
+APPROVED_BRAND_DEBS = frozenset({
+    "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+})
 BRAND_DEB_PINS = {
     "workbuddy": {
         "package": "workbuddy", "version": "5.11.8",

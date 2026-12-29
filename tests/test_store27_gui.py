@@ -321,12 +321,12 @@ vlc:
         apt.runner.assert_called_once()
         self.assertEqual(1, rows["ming-local"]["candidates"])
         self.assertEqual(1, rows["debian-apt"]["candidates"])
-        # C04's four pins plus two additional verified package records. Runtime
+        # C04 pins, two publisher pairs and one exact Tencent test candidate. Runtime
         # holds must not inflate the number of installable desktop releases.
         vendor = controller.catalog.registry.get("vendor-official")
         offered = {item["app_id"] for item in vendor.search("")
                    if item["enabled"] and item["installation_mode"] == "catalog"}
-        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext"})
+        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext","workbuddy"})
         self.assertEqual(len(offered), rows["vendor-official"]["candidates"])
         self.assertEqual("不可用", rows["ming-official"]["capability"])
         self.assertFalse(controller.refresh_provider("ming-official")["ok"])

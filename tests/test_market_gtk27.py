@@ -352,8 +352,10 @@ class MarketGTK(unittest.TestCase):
                            and expected_caption in w.get_subtitle(), self.page)
         self.reveal(intro)
         actions = self.button_labels(self.page)
-        website = self.button(intro, self.store.website_label(item))
-        self.assertIn("软件不会自动安装", website.get_tooltip_text())
+        wps = key == "wps" and mode == "user-provided"
+        website = self.button(intro, "获取 WPS" if wps else self.store.website_label(item))
+        if not wps:
+            self.assertIn("软件不会自动安装", website.get_tooltip_text())
         self.assertEqual(self.store.official_link(item), expected_url)
         if mode == "website":
             forbidden = {"安装", "更新", "卸载", "使用本地 DEB", "选择 Wine 安装包",
@@ -367,7 +369,7 @@ class MarketGTK(unittest.TestCase):
                 self.vendor.resolve(key)
             disposition = "read-only official website; no local installation"
         elif mode == "user-provided":
-            self.assertIn("使用本地 DEB", actions)
+            self.assertIn("获取 WPS" if wps else "使用本地 DEB", actions)
             self.assertNotIn("安装", actions)
             disposition = "verified UI requires user-provided local DEB; no direct installation asserted"
         else:
@@ -387,7 +389,18 @@ class MarketGTK(unittest.TestCase):
                            if enabled else "package action disabled by real provider")
         self.uri_launch.reset_mock()
         self.choose(website)
-        self.uri_launch.assert_called_once_with(expected_url, None)
+        if wps:
+            # Stop at the real consent prompt. A website is never visited here.
+            prompt = next((w for w in self.Gtk.Window.list_toplevels() if w.get_mapped() and
+                           isinstance(w, self.Adw.MessageDialog) and "金山官网" in w.get_heading()), None)
+            self.assertIsNotNone(prompt)
+            self.assertTrue(prompt.has_response("site") and prompt.has_response("local"))
+            self.assertEqual(prompt.get_default_response(),"cancel")
+            prompt.response("cancel")
+            self.settle(.3)
+            self.uri_launch.assert_not_called()
+        else:
+            self.uri_launch.assert_called_once_with(expected_url, None)
         detail_labels = [self.label_metrics(w) for w in self.labels(intro)
                          if w.get_text() in (intro.get_title(), intro.get_subtitle())]
         self.assertTrue(any(value["text"] == intro.get_subtitle() for value in detail_labels))
@@ -395,7 +408,7 @@ class MarketGTK(unittest.TestCase):
         self.report["details"][key] = {
             "name": title, "installation_mode": mode, "channel": expected_caption,
             "description": intro.get_subtitle(), "source_text": source.get_subtitle(),
-            "actual_buttons": actions, "clicked_browser_handoff": expected_url,
+            "actual_buttons": actions, "clicked_browser_handoff": None if wps else expected_url, "wps_consent_cancelled": wps,
             "disposition": disposition, "actually_installed": False,
             "detail_labels": detail_labels,
         }
