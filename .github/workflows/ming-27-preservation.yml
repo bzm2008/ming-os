@@ -2,7 +2,7 @@ name: Ming 27 release same-disk upgrade and rollback
 on:
   push:
     branches: [codex/ming-os-27-release]
-    paths: ['tools/vm27/preservation-request']
+    paths: ['tools/vm27/preservation-request', 'tools/vm27/preservation-recheck']
 permissions:
   actions: read
   contents: read
