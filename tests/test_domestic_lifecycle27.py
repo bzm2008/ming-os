@@ -35,7 +35,8 @@ def complete_result():
 
 class OfflineDomesticTest(unittest.TestCase):
     def test_explicit_scope_only_and_consecutive_pins(self):
-        self.assertEqual({"switchhosts", "tiny-rdm", "rubick"}, set(media["PILOT"]))
+        self.assertEqual({"switchhosts", "picgo", "yank-note", "motrix", "marktext", "drawio-desktop",
+                          "openlist-desktop"}, set(media["PILOT"]))
         for app_id in media["PILOT"]:
             app, releases, plan = media["plan"](app_id)
             self.assertEqual(app["architecture"], "amd64")
@@ -45,28 +46,28 @@ class OfflineDomesticTest(unittest.TestCase):
             self.assertNotIn("sandbox", plan["command"])
             self.assertFalse(app.get("requires_explicit_license_acceptance_for_runtime"))
             self.assertTrue(all(r.get("source_license") for r in releases))
-        for app in ("another-redis-desktop-manager", "rustdesk", "reqable", "unknown"):
+        for app in ("tiny-rdm", "rubick", "another-redis-desktop-manager", "rustdesk", "reqable", "unknown"):
             with self.assertRaises(ValueError):
                 media["plan"](app)
 
     def test_exact_command_and_architecture(self):
-        plan = media["plan"]("rubick")[2]
-        identity = dict(package="rubick", version="4.3.7", architecture="amd64",
-                        desktop_entries=[dict(id="rubick.desktop", Type="Application", Exec=plan["command"])])
+        plan = media["plan"]("picgo")[2]
+        identity = dict(package="picgo", version="3.0.5", architecture="amd64",
+                        desktop_entries=[dict(id="PicGo.desktop", Type="Application", Exec=plan["command"])])
         media["validate_identity"](identity, plan, "old")
-        for delta in (dict(architecture="arm64"), dict(version="4.3.8"), dict(package="other"),
+        for delta in (dict(architecture="arm64"), dict(version="3.1.0"), dict(package="other"),
                       dict(desktop_entries=identity["desktop_entries"] * 2),
                       dict(desktop_entries=[dict(identity["desktop_entries"][0], Exec=plan["command"]+" --no-sandbox")])):
             with self.assertRaises(ValueError):
                 media["validate_identity"](dict(identity, **delta), plan, "old")
 
     def test_request_format_and_replay_scope(self):
-        obj = dict(image="52501223408 " + "a"*40 + " " + "b"*64 + " 1869017088", apps=["tiny-rdm"], attempt=1)
+        obj = dict(image="52501223408 " + "a"*40 + " " + "b"*64 + " 1869017088", apps=["switchhosts"], attempt=1)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "input"
             path.write_text(json.dumps(obj))
             self.assertEqual(media["request"](path), obj)
-            for change in (dict(image=obj["image"]+"\n"), dict(apps=["tiny-rdm", "tiny-rdm"]),
+            for change in (dict(image=obj["image"]+"\n"), dict(apps=["switchhosts", "switchhosts"]),
                            dict(apps=["another-redis-desktop-manager"]), dict(apps=["rubick"]), dict(extra="argv"),
                            dict(attempt=True), dict(apps=[])):
                 path.write_text(json.dumps(dict(obj, **change)))
@@ -125,7 +126,7 @@ class OfflineDomesticTest(unittest.TestCase):
         self.assertIn("unshare --net -- env -i", workflow)
         self.assertEqual(workflow.count("GH_TOKEN:"), 1)
         self.assertIn("persist-credentials: false", workflow)
-        self.assertIn("path: ${{ runner.temp }}/domestic-report.json", workflow)
+        self.assertIn("${{ runner.temp }}/domestic-report.json", workflow)
         self.assertNotIn("upload-artifact@v", workflow)
         source = (ROOT / "tools/vm27/domestic_guest.py").read_text()
         self.assertIn('runpy.run_path(STORE, run_name="__main__")', source)
@@ -141,15 +142,12 @@ class OfflineDomesticTest(unittest.TestCase):
 class WebKitDependencyTest(unittest.TestCase):
     def test_cache_request_is_opt_in_only_for_approved_targets(self):
         obj = dict(image="52510475308 " + "a"*40 + " " + "b"*64 + " 1869520896",
-                   apps=["tiny-rdm"], attempt=2, dependencies="webkit41")
+                   apps=["switchhosts"], attempt=2, dependencies="webkit41")
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "input"
             path.write_text(json.dumps(obj))
             self.assertEqual(media["request"](path), obj)
-            for apps in (["switchhosts"], ["switchhosts", "tiny-rdm"]):
-                path.write_text(json.dumps(dict(obj, apps=apps)))
-                self.assertEqual(media["request"](path)["apps"], apps)
-            for change in (dict(apps=["rubick"]), dict(apps=["rubick", "tiny-rdm"]),
+            for change in (dict(apps=["tiny-rdm"]), dict(apps=["rubick"]), dict(apps=["rubick", "tiny-rdm"]),
                            dict(dependencies="anything"), dict(dependencies=None)):
                 path.write_text(json.dumps(dict(obj, **change)))
                 with self.assertRaises(ValueError):
@@ -239,10 +237,10 @@ class WebKitDependencyTest(unittest.TestCase):
 
 class LaunchEvidenceTest(unittest.TestCase):
     def test_immutable_launcher_modes_and_digests_from_tar_stream(self):
-        plan = media["plan"]("tiny-rdm")[2]
+        plan = media["plan"]("picgo")[2]
         raw = io.BytesIO()
         with tarfile.open(mode="w", fileobj=raw) as out:
-            for path in ("./usr/share/applications/tiny-rdm.desktop", "./usr/local/bin/tiny-rdm",
+            for path in ("./usr/share/applications/PicGo.desktop", "./opt/PicGo/PicGo",
                          "ignored/token"):
                 member = tarfile.TarInfo(path)
                 member.size, member.mode = 4, 0o775
@@ -250,8 +248,8 @@ class LaunchEvidenceTest(unittest.TestCase):
         raw.seek(0)
         with tarfile.open(mode="r|", fileobj=raw) as archive:
             result = media["inspect_payload"](archive, plan)
-        self.assertEqual(set(result), {"desktop", "program"})
-        self.assertEqual(result["program"]["path"], "/usr/local/bin/tiny-rdm")
+        self.assertEqual(set(result), {"desktop", "program", "parents_safe"})
+        self.assertEqual(result["program"]["path"], "/opt/PicGo/PicGo")
         self.assertEqual(result["program"]["mode"], "0o775")
         self.assertEqual(result["program"]["sha256"], hashlib.sha256(b"abcd").hexdigest())
 
@@ -277,9 +275,58 @@ class LaunchEvidenceTest(unittest.TestCase):
             with patch.object(guest, "check", {"run": lambda *a, **kw: prefix + ": " + path}, create=True):
                 self.assertEqual(guest.single_owner(path, "tinyrdm"), ok)
 
-    def test_both_switchhosts_and_tiny_rdm_request_signed_dependencies(self):
+    def test_switchhosts_can_request_signed_dependencies(self):
         workflow = (ROOT / ".github/workflows/ming-27-release-domestic.yml").read_text()
         self.assertIn("install --no-install-recommends squashfs-tools xorriso", workflow)
         self.assertIn("matrix.app == 'switchhosts'", workflow)
         self.assertIn('/dependencies.py fetch "$DOMESTIC_APP"', workflow)
-        self.assertEqual(set(media["EXECUTABLES"]), {"tiny-rdm", "switchhosts"})
+        self.assertEqual(set(media["EXECUTABLES"]), set(media["PILOT"]))
+
+
+class PublisherStaticGate(unittest.TestCase):
+    def test_static_request_has_no_image_and_excludes_blocked_apps(self):
+        obj = dict(mode="static", apps=sorted(media["REVIEW"]), attempt=1)
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "input"
+            path.write_text(json.dumps(obj))
+            self.assertEqual(media["request"](path), obj)
+            for change in (dict(apps=["tiny-rdm"]), dict(apps=["rubick"]), dict(apps=["switchhosts"]),
+                           dict(apps=["motrix", "motrix"]), dict(image="not-allowed")):
+                path.write_text(json.dumps(dict(obj, **change)))
+                with self.assertRaises(ValueError):
+                    media["request"](path)
+        workflow = (ROOT / ".github/workflows/ming-27-release-domestic.yml").read_text()
+        static = workflow.split("  inspect:\n")[1].split("  offline:\n")[0]
+        self.assertIn("--static", static)
+        for key in ("sudo ", "gh run", "GH_TOKEN", "domestic_probe.py", "kvm", "genisoimage"):
+            self.assertNotIn(key, static)
+
+    def test_archive_policy_does_not_accept_shells_links_or_nonroot_programs(self):
+        plan = media["plan"]("yank-note")[2]
+        desktop = "[Desktop Entry]\nName=Yank Note\nType=Application\nExec=" + plan["command"] + "\n"
+        self.assertTrue(media["exact_desktop"](desktop.encode(), plan))
+        for altered in (desktop.replace('"/opt/Yank Note/yank-note"', '/usr/bin/sh'),
+                        desktop + "Exec=/bin/sh\n", desktop + "DBusActivatable=true\n",
+                        desktop + "[Desktop Action Other]\nExec=/bin/sh\n",
+                        desktop.replace("%U", "--no-sandbox %U")):
+            self.assertFalse(media["exact_desktop"](altered.encode(), plan))
+        raw = io.BytesIO()
+        elf = b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x03\x00\x3e\x00" + bytes(44)
+        with tarfile.open(mode="w", fileobj=raw) as out:
+            for path, mode, content in (("usr/share/applications/yank-note.desktop", 0o644, desktop.encode()),
+                                        ("opt/Yank Note/yank-note", 0o755, elf)):
+                member = tarfile.TarInfo(path)
+                member.size, member.mode = len(content), mode
+                out.addfile(member, io.BytesIO(content))
+        raw.seek(0)
+        with tarfile.open(mode="r|", fileobj=raw) as archive:
+            fields = media["inspect_payload"](archive, plan)
+        self.assertFalse(media["payload_rejections"](fields, plan))
+        for kind in ("program", "desktop"):
+            for change in (dict(uid_root=False), dict(gid_root=False), dict(mode="0o775"),
+                           dict(mode="0o4755"), dict(regular=False), dict(symlink=True), dict(path="/bin/sh"),
+                           dict(sha256="wrong"), {"amd64_elf" if kind == "program" else "exact_entry": False}):
+                altered = copy.deepcopy(fields)
+                altered[kind].update(change)
+                self.assertTrue(media["payload_rejections"](altered, plan))
+        self.assertTrue(media["payload_rejections"](dict(fields, parents_safe=False), plan))

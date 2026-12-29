@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 3
     outputs:
       apps: ${{ steps.selection.outputs.apps }}
+      mode: ${{ steps.selection.outputs.mode }}
       image: ${{ steps.selection.outputs.image }}
       dependencies: ${{ steps.selection.outputs.dependencies }}
     steps:
@@ -23,9 +24,42 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests -p test_domestic_lifecycle27.py
           python3 -IB tools/qa/domestic27/media.py select >> "$GITHUB_OUTPUT"
+  inspect:
+    needs: scope
+    if: needs.scope.outputs.mode == 'static'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        app: ${{ fromJSON(needs.scope.outputs.apps) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify both official archives without a VM, runtime or install
+        env:
+          DOMESTIC_APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          install -d -m700 "$RUNNER_TEMP/objects"
+          timeout --kill-after=5s 720s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true CI=true \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/qa/domestic27/media.py "$DOMESTIC_APP" "$RUNNER_TEMP/objects" --static
+          jq -e '.static_only and .eligible and (.installed==false) and (.runtime_tested==false)' "$RUNNER_TEMP/objects/audit.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-domestic-static-${{ matrix.app }}
+          path: ${{ runner.temp }}/objects/audit.json
+          if-no-files-found: error
+          retention-days: 14
   offline:
     needs: scope
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    if: needs.scope.outputs.mode == 'vm' && github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:
@@ -94,7 +128,7 @@ jobs:
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             /usr/bin/python3 -IB tools/qa/domestic27/media.py "$DOMESTIC_APP" "$RUNNER_TEMP/objects"
       - name: Prefetch the optional WebKitGTK closure from signed indexes in this exact ISO
-        if: needs.scope.outputs.dependencies == 'webkit41' && (matrix.app == 'tiny-rdm' || matrix.app == 'switchhosts')
+        if: needs.scope.outputs.dependencies == 'webkit41' && matrix.app == 'switchhosts'
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
         run: |
@@ -133,6 +167,8 @@ jobs:
         if: always()
         with:
           name: ming27-domestic-offline-${{ matrix.app }}
-          path: ${{ runner.temp }}/domestic-report.json
+          path: |
+            ${{ runner.temp }}/domestic-report.json
+            ${{ runner.temp }}/objects/audit.json
           if-no-files-found: error
           retention-days: 14

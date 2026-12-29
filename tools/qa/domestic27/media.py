@@ -19,29 +19,47 @@ BRANCH = "refs/heads/codex/ming-os-27-release"
 # control, license gates, shell wrappers or sandbox-disabling launchers.
 PILOT = {
     "switchhosts": ("oldj/SwitchHosts", "switch-hosts", "SwitchHosts.desktop", "switchhosts", ("5.0.3", "5.0.4")),
-    "tiny-rdm": ("tiny-craft/tiny-rdm", "tinyrdm", "tiny-rdm.desktop", "/usr/local/bin/tiny-rdm %U",
-                 ("1.2.6", "1.2.7")),
-    "rubick": ("rubickCenter/rubick", "rubick", "rubick.desktop", "/opt/rubick/rubick %U", ("4.3.7", "4.3.8")),
+    "picgo": ("Molunerfinn/PicGo", "picgo", "PicGo.desktop", "/opt/PicGo/PicGo %U", ("3.0.5", "3.1.0")),
+    "yank-note": ("purocean/yn", "yank.note", "yank-note.desktop", '"/opt/Yank Note/yank-note" %U',
+                  ("3.93.0", "3.93.1")),
+    "motrix": ("agalwood/Motrix", "motrix", "motrix.desktop", "/opt/Motrix/motrix %U", ("2.7.1", "2.7.2")),
+    "marktext": ("marktext/marktext", "marktext", "marktext.desktop", "/opt/MarkText/marktext %U",
+                 ("0.23.0", "0.24.0")),
+    "drawio-desktop": ("jgraph/drawio-desktop", "draw.io", "drawio.desktop", "/opt/drawio/drawio %U",
+                       ("33.0.6", "33.0.9")),
+    "openlist-desktop": ("OpenListTeam/OpenList-Desktop", "open-list-desktop", "OpenList-Desktop.desktop",
+                         "openlist-desktop %u", ("0.9.0", "0.9.1")),
 }
-# Rubick's signed-off static identity is historical evidence only. Its
-# runtime disabled sandboxing in 52516277224, so never select or stage it.
-EXECUTABLES = {"tiny-rdm": ("usr/local/bin/tiny-rdm",),
-               "switchhosts": ("usr/bin/switchhosts", "usr/local/bin/switchhosts")}
+# No dynamic binary selection from untrusted desktop files. Rubick disabled its
+# sandbox, and neither Tiny RDM archive had root-owned application payloads.
+EXECUTABLES = {"switchhosts": "usr/bin/switchhosts", "picgo": "opt/PicGo/PicGo",
+               "yank-note": "opt/Yank Note/yank-note", "motrix": "opt/Motrix/motrix",
+               "marktext": "opt/MarkText/marktext", "drawio-desktop": "opt/drawio/drawio",
+               "openlist-desktop": "usr/bin/openlist-desktop"}
+REVIEW = set(EXECUTABLES) - {"switchhosts"}
 INVALID = b"not an installable archive\n"
 
 
 def request(path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size < 1024, "request")
     obj = json.loads(path.read_bytes())
+    require(type(obj) is dict, "request contents")
+    if obj.get("mode") == "static":
+        require(set(obj) == {"apps", "attempt", "mode"} and type(obj["attempt"]) is int
+                and 1 <= obj["attempt"] <= 9999 and type(obj["apps"]) is list
+                and 1 <= len(obj["apps"]) <= len(REVIEW)
+                and all(type(k) is str and k in REVIEW for k in obj["apps"])
+                and len(set(obj["apps"])) == len(obj["apps"]), "static selection")
+        return obj
     require(set(obj) in ({"image", "apps", "attempt"}, {"image", "apps", "attempt", "dependencies"})
             and type(obj["image"]) is str and re.fullmatch(
         r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", obj["image"])
         and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 9999, "image pin")
     apps = obj["apps"]
     require(type(apps) is list and 1 <= len(apps) <= len(PILOT)
-            and all(type(app) is str and app in EXECUTABLES for app in apps)
+            and all(type(app) is str and app == "switchhosts" for app in apps)
             and len(set(apps)) == len(apps), "application selection")
-    require("dependencies" not in obj or (obj["dependencies"] == "webkit41" and set(apps) <= {"tiny-rdm", "switchhosts"}),
+    require("dependencies" not in obj or (obj["dependencies"] == "webkit41" and apps == ["switchhosts"]),
             "dependency selection")
     return obj
 
@@ -57,7 +75,8 @@ def plan(app_id):
             and not app.get("requires_explicit_license_acceptance_for_runtime")
             and not app.get("publisher_terms_url") and all(r.get("source_license") for r in releases)
             and [r["tag"] for r in releases] == ["v" + ver for ver in versions], "unreviewed release")
-    data = dict(app=app_id, package=package, desktop=desktop, command=command)
+    data = dict(app=app_id, package=package, desktop=desktop, command=command,
+                executable="/" + EXECUTABLES[app_id])
     for stage, release, version in zip(("old", "new"), releases, versions):
         data[stage] = dict(version=version, sha256=release["sha256"], size=release["bytes"])
     return app, releases, data
@@ -72,27 +91,102 @@ def validate_identity(identity, data, stage):
             and entry["Type"] == "Application", "unreviewed launcher")
 
 
-def inspect_payload(archive, data):
-    """Record mode and file digests for both versions, never extract or execute."""
-    desktop = "usr/share/applications/" + data["desktop"]
+def exact_desktop(raw, data):
+    """Read the main entry and refuse ambiguous, hidden or alternative commands."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeError:
+        return False
+    if "\x00" in text:
+        return False
+    sections = set()
+    section = None
     fields = {}
-    for member in archive:
-        relative = str(Path(member.name))
-        if relative != desktop and relative not in EXECUTABLES[data["app"]]:
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
             continue
-        kind = "desktop" if relative == desktop else "program"
-        require(kind not in fields, "ambiguous payload")
+        if line.startswith("[") and line.endswith("]"):
+            if line in sections:
+                return False
+            section = line
+            sections.add(line)
+            continue
+        key, separator, value = line.partition("=")
+        if not section or not separator or key != key.strip():
+            return False
+        if key == "Exec" and (section != "[Desktop Entry]" or value != data["command"]):
+            return False
+        if section == "[Desktop Entry]":
+            if key in fields:
+                return False
+            fields[key] = value
+    return (fields.get("Type") == "Application" and fields.get("Exec") == data["command"]
+            and bool(fields.get("Name")) and not fields.get("Path")
+            and fields.get("TryExec", data["executable"]) == data["executable"]
+            and all(fields.get(key, "false").lower() == "false"
+                    for key in ("Terminal", "Hidden", "NoDisplay", "DBusActivatable")))
+
+
+def inspect_payload(archive, data):
+    """Read the two fixed members and validate explicit parent directory entries."""
+    targets = {"usr/share/applications/" + data["desktop"]: "desktop", EXECUTABLES[data["app"]]: "program"}
+    parents = {str(p) for path in targets for p in Path(path).parents}
+    fields = {"parents_safe": True}
+    seen = set()
+    total = 0
+    for i, member in enumerate(archive):
+        total += member.size
+        require(0 <= member.size and total <= 8 * 1024**3 and i < 150000, "archive bounds")
+        path = Path(member.name)
+        require(not path.is_absolute() and ".." not in path.parts and "\x00" not in member.name, "archive path")
+        relative = str(path)
+        if relative not in targets and relative not in parents:
+            continue
+        require(relative not in seen, "ambiguous payload")
+        seen.add(relative)
+        if relative in parents:
+            fields["parents_safe"] &= (member.isdir() and member.uid == member.gid == 0
+                                       and not member.mode & 0o7022)
+            continue
+        kind = targets[relative]
         row = dict(path="/" + relative, regular=member.isfile(), mode=oct(member.mode & 0o7777),
                    uid_root=member.uid == 0, gid_root=member.gid == 0, symlink=member.issym())
         if member.isfile():
-            require(0 < member.size <= (65536 if kind == "desktop" else 128 * 1024**2), "payload size")
+            require(0 < member.size <= (65536 if kind == "desktop" else 512 * 1024**2), "payload size")
             h = hashlib.sha256()
             with archive.extractfile(member) as source:
+                header = source.read(min(65536, member.size))
+                h.update(header)
                 for chunk in iter(lambda: source.read(1024 * 1024), b""):
                     h.update(chunk)
             row["sha256"] = h.hexdigest()
+            if kind == "desktop":
+                row["exact_entry"] = exact_desktop(header, data)
+            else:
+                row["amd64_elf"] = (len(header) >= 64 and header[:7] == b"\x7fELF\x02\x01\x01"
+                                    and header[16:18] in (b"\x02\x00", b"\x03\x00")
+                                    and header[18:20] == b"\x3e\x00")
         fields[kind] = row
     return fields
+
+
+def payload_rejections(fields, data):
+    issues = [] if fields.get("parents_safe") is True else ["unsafe-parent"]
+    for kind, expected in (("desktop", "/usr/share/applications/" + data["desktop"]),
+                           ("program", data["executable"])):
+        item = fields.get(kind, {})
+        if (item.get("regular") is not True or item.get("symlink") is not False
+                or item.get("path") != expected or not AUDIT["SHA256"].fullmatch(item.get("sha256", ""))):
+            issues.append(kind + "-identity")
+            continue
+        if item.get("uid_root") is not True or item.get("gid_root") is not True:
+            issues.append(kind + "-owner")
+        mode = int(item["mode"], 8)
+        if mode & 0o7022 or not mode & 0o004 or (kind == "program" and mode & 0o111 != 0o111):
+            issues.append(kind + "-mode")
+        if item.get("exact_entry" if kind == "desktop" else "amd64_elf") is not True:
+            issues.append(kind + "-format")
+    return issues
 
 
 def payload(path, data):
@@ -109,39 +203,52 @@ def payload(path, data):
     return fields
 
 
-def prepare(app_id, root):
+def prepare(app_id, root, static=False):
     require(app_id in EXECUTABLES and __debug__ and sys.platform == "linux" and os.geteuid() != 0
             and os.environ.get("GITHUB_ACTIONS") == os.environ.get("CI") == "true"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
             and os.environ.get("GITHUB_REF") == BRANCH and root.resolve() == root
             and root.is_dir() and root.stat().st_uid == os.getuid() and not list(root.iterdir()), "isolated runner")
+    selection = request(HERE.parents[1] / "vm27/domestic-request")
+    require((selection.get("mode") == "static") == static and app_id in selection["apps"], "scope")
     app, releases, data = plan(app_id)
-    medium = root / "domestic.iso"
     report = dict(plan=data, metadata_verified=False, publisher_signature_verified=False,
-                  source_license_hashes_verified=False, host_executed_packages=False)
-    with tempfile.TemporaryDirectory(dir=root) as directory:
-        temp = Path(directory)
-        for stage, release in zip(("old", "new"), releases):
-            path = temp / (stage + ".deb")
-            AUDIT["check_release_metadata"](app, release)
-            AUDIT["check_license"](release)
-            transfer = AUDIT["download"](release, path)
-            validate_identity(AUDIT["inspect_deb"](path), data, stage)
-            report[stage] = dict(asset_id=release["asset_id"], url=release["url"], source_license=release["source_license"],
-                                 download=transfer, payload=payload(path, data))
-        subprocess.run(["dpkg", "--compare-versions", data["new"]["version"], "gt", data["old"]["version"]],
-                       check=True, timeout=10)
-        # A separate deliberately invalid object tests refusal without changing
-        # either reviewed artifact or adding any executable content.
-        (temp / "invalid.deb").write_bytes(INVALID)
-        subprocess.run(["genisoimage", "-quiet", "-r", "-V", "MINGDOM27", "-o", str(medium), str(temp)],
-                       check=True, timeout=90)
-    with medium.open("rb") as stream:
-        report.update(media_sha256=hashlib.file_digest(stream, "sha256").hexdigest(), metadata_verified=True,
-                      source_license_hashes_verified=True)
-    with (root / "audit.json").open("x") as out:
-        json.dump(report, out, indent=2)
+                  source_license_hashes_verified=False, host_executed_packages=False,
+                  static_only=static, eligible=False, installed=False, runtime_tested=False)
+    try:
+        with tempfile.TemporaryDirectory(dir=root) as directory:
+            temp = Path(directory)
+            for stage, release in zip(("old", "new"), releases):
+                path = temp / (stage + ".deb")
+                row = report[stage] = dict(asset_id=release["asset_id"], url=release["url"],
+                                          source_license=release["source_license"])
+                try:
+                    AUDIT["check_release_metadata"](app, release)
+                    AUDIT["check_license"](release)
+                    row["download"] = AUDIT["download"](release, path)
+                    validate_identity(AUDIT["inspect_deb"](path), data, stage)
+                    row["payload"] = payload(path, data)
+                    row["rejections"] = payload_rejections(row["payload"], data)
+                except Exception as exc:
+                    row["failure"] = type(exc).__name__
+                    row["rejections"] = ["verification-failed"]
+            if any(report[k]["rejections"] for k in ("old", "new")):
+                raise ValueError("static rejection")
+            subprocess.run(["dpkg", "--compare-versions", data["new"]["version"], "gt", data["old"]["version"]],
+                           check=True, timeout=10)
+            report.update(metadata_verified=True, source_license_hashes_verified=True, eligible=True)
+            if static:
+                return
+            medium = root / "domestic.iso"
+            (temp / "invalid.deb").write_bytes(INVALID)
+            subprocess.run(["genisoimage", "-quiet", "-r", "-V", "MINGDOM27", "-o", str(medium), str(temp)],
+                           check=True, timeout=90)
+            with medium.open("rb") as stream:
+                report["media_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+    finally:
+        with (root / "audit.json").open("x") as out:
+            json.dump(report, out, indent=2)
 
 
 if __name__ == "__main__":
@@ -149,10 +256,12 @@ if __name__ == "__main__":
         if sys.argv[1:] == ["select"]:
             obj = request(HERE.parents[1] / "vm27/domestic-request")
             print("apps=" + json.dumps(obj["apps"], separators=(",", ":")))
-            print("image=" + obj["image"])
+            print("image=" + obj.get("image", ""))
+            print("mode=" + obj.get("mode", "vm"))
             print("dependencies=" + obj.get("dependencies", "none"))
         else:
-            prepare(sys.argv[1], Path(sys.argv[2]))
+            require(sys.argv[3:] in ([], ["--static"]), "mode")
+            prepare(sys.argv[1], Path(sys.argv[2]), static=bool(sys.argv[3:]))
     except Exception as exc:
         print("Domestic media refused:", type(exc).__name__, file=sys.stderr)
         raise SystemExit(1) from None
