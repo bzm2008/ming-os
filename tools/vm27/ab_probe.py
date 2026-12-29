@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import subprocess
 import sys
 import tempfile
 from time import monotonic, sleep
@@ -27,7 +28,7 @@ BASE = ('52245909844', '840c035ac465630abb3e45ed395cd2292239c8bb',
 ENTRY = '/etc/xdg/autostart/ming-qa-ab.desktop'
 UNIT = '/etc/systemd/system/ming-qa-ab.service'
 LINK = '/etc/systemd/system/multi-user.target.wants/ming-qa-ab.service'
-NUMBERS = {'action_at_ms', 'gpu_busy_pct', 'search_m', 'scroll_px', 'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
+NUMBERS = {'search_patch', 'action_at_ms', 'gpu_busy_pct', 'search_m', 'scroll_px', 'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
            'resident_before', 'reused', 'processes', 'pss_kib', 'pss_missing', 'cpu_ms',
            'read_bytes', 'write_bytes', 'io_missing', 'screenshot'}
 ERRORS = ('RuntimeError', 'TimeoutExpired', 'FileNotFoundError', 'PermissionError',
@@ -181,6 +182,24 @@ def save(vm, stage):
     print(vm.report['side'], stage, flush=True)
 
 
+def confirm_search(g, rows):
+    """Read only a tightly bounded synthetic field. Never export OCR text or a failed crop."""
+    for i, row in enumerate(rows):
+        if row.get('search_patch') != 1:
+            continue
+        raw = read(g, str(guest.OUT / f'input-{i}.png'), 131072)
+        with Image.open(io.BytesIO(raw)) as image:
+            require(image.format == 'PNG' and image.size == (264, 40), 'unexpected search crop')
+            for scale in (3, 5):
+                clean = io.BytesIO()
+                image.convert('L').resize((264*scale, 40*scale)).save(clean, format='PNG')
+                text = subprocess.check_output(['tesseract', 'stdin', 'stdout', '-l', 'eng', '--psm', '7'],
+                                               input=clean.getvalue(), timeout=8, stderr=subprocess.DEVNULL)
+                if re.sub(rb'[^a-z]', b'', text.lower()) == b'mingcalculator':
+                    row['search_ocr'] = 1
+                    break
+
+
 def inspect(vm):
     with appliance(vm, True) as (g, build):
         verify_oobe(g)
@@ -195,12 +214,14 @@ def inspect(vm):
         responses = vm.report['response_unresolved'] = []
         for name in guest.PRIMARY + (() if vm.ab_check == 'pilot' else guest.OTHER):
             rows = data['apps'].get(name, [])
+            if name == 'search':
+                confirm_search(g, rows)
             if len(rows) != guest.attempts(name, vm.ab_check) or not all(r['stage'] == 'closed' for r in rows):
                 missing.append(name)
             if name in guest.PRIMARY and (len(rows) != guest.attempts(name, vm.ab_check)
                                           or any('response_ms' not in r for r in rows)
                                           or name == 'store' and not all(r.get('scroll_px') for r in rows)
-                                          or name == 'search' and not all(r.get('search_m') for r in rows)):
+                                          or name == 'search' and not all(r.get('search_m') or r.get('search_ocr') for r in rows)):
                 responses.append(name)
             if rows and rows[0].get('screenshot') == 1:
                 raw = read(g, str(guest.OUT / (name + '.png')), 8*1024**2)
@@ -295,7 +316,7 @@ def main(folder, memory):
                              launch_passed=False, graphics='std VGA', network='none', vcpus=4, firmware='bios',
                              gpu='optional guest gpu_busy_percent, absent means unavailable',
                              counter_keys=ab_compare.COUNTERS, service_fields=['cpu_ms', 'pss_kib', 'processes'],
-                             interactions='search: m; store: wheel down; other primary: Tab',
+                             interactions='search: m; store: wheel down; browser: Ctrl+L; other primary: Tab',
                              order='first invocation since login, then reopen after close; shared caches retained')
             try:
                 save(vm, 'install')

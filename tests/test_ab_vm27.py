@@ -76,7 +76,24 @@ class ApplicationBenchmark(unittest.TestCase):
         self.assertTrue(guest.owns('migrate', ['/usr/local/bin/ming-backup', '--migrate']))
         self.assertFalse(guest.owns('backup', ['/usr/local/bin/ming-backup', '--migrate']))
         self.assertFalse(guest.owns('video', ['ming-tools', '--page', 'notes']))
+        self.assertTrue(guest.owns('checksum', ['python3', '-B', '/usr/share/ming-checksum/app.py']))
+        self.assertFalse(guest.owns('checksum', ['python3', '-B', '/tmp/app.py']))
         self.assertEqual(guest.desktop('papyrus'), 'papyrus-workbench.desktop')
+
+    def test_response_control_and_search_crop(self):
+        before = Image.new('RGB', (1120, 600), 'white')
+        after = before.copy()
+        ImageDraw.Draw(after).rectangle((945, 220, 1020, 350), fill='black')
+        for app in ('browser', 'tea'):
+            self.assertFalse(guest.change(guest.response_region(app, before), guest.response_region(app, after)))
+        self.assertTrue(guest.change(guest.response_region('store', before), guest.response_region('store', after)))
+        frame = io.BytesIO()
+        Image.new('RGB', (264, 40), 'white').save(frame, format='PNG')
+        rows = [dict(search_patch=1), dict(search_patch=1)]
+        with patch.object(probe, 'read', return_value=frame.getvalue()), patch.object(
+                probe.subprocess, 'check_output', side_effect=[b'MINGCALCULATOR', b'ingcalculator', b'text']):
+            probe.confirm_search(None, rows)
+        self.assertEqual(rows, [dict(search_patch=1, search_ocr=1), dict(search_patch=1)])
 
     def test_window_paint_and_scroll(self):
         im = Image.new('RGB', (700, 510), 'white')
