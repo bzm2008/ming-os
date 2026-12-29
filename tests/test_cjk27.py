@@ -44,22 +44,32 @@ class InkTests(unittest.TestCase):
         cls.image = Image
         cls.metrics = load("metrics")
 
+    def test_client_frame_offset_requires_consistent_visible_ink(self):
+        pango = (64, 162, 75, 15)
+        samples = [(pango, (69, 167, 75, 15)), (pango, (69, 168, 74, 14))]
+        self.assertEqual(self.metrics.infer_offset(samples), [5, 5])
+        with self.assertRaises(ValueError):
+            self.metrics.infer_offset(samples + [(pango, (64, 162, 75, 15))])
+        with self.assertRaises(ValueError):
+            self.metrics.infer_offset([(pango, (69, 167, 74, 15))])
+
     def test_actual_pixel_evidence_and_missing_stroke(self):
         hidden = self.image.new("RGB", (24, 18), "#ebf3ef")
         page = hidden.copy()
         for x in range(3, 10):
             page.putpixel((x, 12), (45, 63, 58))
         cell = self.metrics.ink_samples(page, hidden, (2, 2, 10, 12))
+        self.assertEqual(self.metrics.raster_bounds(page, hidden, (2, 2, 10, 12)), [3, 12, 7, 1])
         self.assertEqual(cell["pixels"], 7)
         self.assertGreater(cell["row_peak_delta"][10], 128)
         absent = self.metrics.ink_samples(page, hidden, (12, 2, 10, 12))
         self.assertEqual(absent["pixels"], 0)
-        row = dict(mapped=True, allocation=(2, 2, 10, 12), ink=(3, 3, 8, 10),
+        row = dict(mapped=True, allocation=(2, 2, 10, 12), ink=(3, 3, 8, 10), raster=(3, 3, 8, 10),
                    baselines=[10], unknown=0, ellipsized=False,
                    runs=[dict(family="Noto Sans CJK SC")], cells=[dict(cell, char="一")])
         viewport = (0, 0, 24, 18)
         self.assertEqual(self.metrics.violations(row, viewport), [])
-        for key, value in (("mapped", False), ("baselines", [16]), ("ink", (1, 1, 9, 16)),
+        for key, value in (("mapped", False), ("raster", (8, 8, 8, 10)), ("baselines", [16]), ("ink", (1, 1, 9, 16)),
                            ("unknown", 1), ("ellipsized", True), ("cells", [dict(absent, char="一")]),
                            ("runs", [dict(family="Noto Sans CJK JP")])):
             with self.subTest(key=key):

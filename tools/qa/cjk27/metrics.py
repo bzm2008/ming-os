@@ -1,4 +1,6 @@
 """Inspect antialiased X11 pixels by subtracting the same scene with text hidden."""
+from collections import Counter
+
 from PIL import Image, ImageChops
 
 
@@ -7,6 +9,35 @@ def inside(outer, inner, tolerance=0):
     a, b, c, d = inner
     return (c > 0 and d > 0 and x - tolerance <= a and y - tolerance <= b and
             a + c <= x + w + tolerance and b + d <= y + h + tolerance)
+
+
+def infer_offset(registrations):
+    """Offline only. Require a strict majority for each axis and at most 1px AA rounding."""
+    axes = [Counter(), Counter()]
+    for predicted, actual in registrations:
+        for axis, values in enumerate(axes):
+            delta = actual[axis] - predicted[axis]
+            values.update((delta, delta + actual[axis + 2] - predicted[axis + 2]))
+    result = []
+    for axis in axes:
+        if not axis:
+            raise ValueError("no window registration data")
+        shift, count = axis.most_common(1)[0]
+        if abs(shift) > 8 or 2 * count <= sum(axis.values()) or any(abs(i - shift) > 1 for i in axis):
+            raise ValueError("inconsistent or ambiguous window registration")
+        result.append(shift)
+    return result
+
+
+def raster_bounds(page, background, area):
+    x, y, w, h = area
+    box = (x, y, x + w, y + h)
+    delta = ImageChops.difference(page.crop(box), background.crop(box)).convert("L")
+    bounds = delta.point(lambda level: 255 if level >= 12 else 0).getbbox()
+    if not bounds:
+        raise ValueError("no visible label pixels")
+    a, b, c, d = bounds
+    return [x + a, y + b, c - a, d - b]
 
 
 def ink_samples(page, background, cell):
@@ -32,6 +63,8 @@ def violations(row, viewport):
         results.append("out of viewport")
     if not inside(row["allocation"], row["ink"], 1):
         results.append("Pango ink outside allocation")
+    if not (inside(row["raster"], row["ink"], 1) and inside(row["ink"], row["raster"], 1)):
+        results.append("rendered text does not align with Pango ink")
     if row["ellipsized"] or row["unknown"] or not row["runs"]:
         results.append("ellipsized, missing or unresolved glyph")
     if any("Noto Sans CJK SC" not in run["family"] for run in row["runs"]):

@@ -82,6 +82,7 @@ def describe(label, window, origin, page, background):
     return {"text": value, "allocation": area, "mapped": label.get_mapped(), "runs": runs,
             "context": label.get_pango_context().get_font_description().to_string(),
             "baselines": baselines, "layout_origin": [lx, ly],
+            "raster": metrics.raster_bounds(page, background, area),
             "ink": [lx + ink.x, ly + ink.y, ink.width, ink.height],
             "logical": [lx + logical.x, ly + logical.y, logical.width, logical.height],
             "unknown": layout.get_unknown_glyphs_count(), "ellipsized": layout.is_ellipsized(),
@@ -97,6 +98,10 @@ def capture(window, viewport, labels, result):
     if not ok or not origin:
         raise RuntimeError("window or viewport missing")
     result["window"] = origin
+    # GTK window content coordinates can start inside the client-side frame.
+    tx, ty = window.get_surface_transform()
+    result["native_transform"] = [tx, ty]
+    origin = [origin[0] + tx, origin[1] + ty]
     visible = [round(origin[0] + view.get_x()), round(origin[1] + view.get_y()),
                round(view.get_width()), round(view.get_height())]
     result["viewport"] = visible
