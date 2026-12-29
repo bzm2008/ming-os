@@ -1,0 +1,149 @@
+"""No GTK, portal, system package inspection or subprocess on the host."""
+import hashlib
+import importlib.util
+import os
+from pathlib import Path
+import re
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+
+SOURCE = Path(__file__).resolve().parents[1] / "tools/qa/wps27/picker.py"
+SPEC = importlib.util.spec_from_file_location("picker27", SOURCE)
+picker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(picker)
+
+
+class PickerChecks(unittest.TestCase):
+    def setUp(self):
+        self.summary = "需补齐 1 个依赖包  ·  无需联网\n下载 0 B"
+        self.hints = (picker.summary_hash(self.summary), picker.summary_hash(""))
+        self.labels = ["软件安装", "安装 WPS Office（金山办公）", "版本 12.1.2.30327.AK.preread.sw　·　本地安装包",
+                       "amd64", "wps-office.deb", "已比对金山官网样本", "本次下载的私有暂存目录", "依赖检查",
+                       "文件大小、SHA256、包名、版本和架构均与商店记录一致。未验证厂商签名。请自行阅读厂商协议。",
+                       self.summary]
+
+    def test_exact_official_sample_required(self):
+        plan = dict(app="wps", package="wps-office", legacy=False, old=dict(
+            size=574534378, version="12.1.2.30327.AK.preread.sw",
+            sha256="7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be"))
+        self.assertTrue(picker.pinned(plan))
+        self.assertFalse(picker.pinned(dict(plan, legacy=True)))
+        self.assertFalse(picker.pinned(dict(plan, app="other")))
+        for key in ("version", "size", "sha256"):
+            self.assertFalse(picker.pinned(dict(plan, old=dict(plan["old"], **{key: None}))))
+
+    def test_reject_wrong_source_or_action(self):
+        item = dict(app_id="wps", source_id="vendor-official", package_name="wps-office",
+                    installation_mode="user-provided", vendor_homepage="https://linux.wps.cn/")
+        self.assertTrue(picker.product_row(item))
+        for key in item:
+            self.assertFalse(picker.product_row(dict(item, **{key: "other"})))
+
+    def test_reject_missing_review_field_or_changed_dependencies(self):
+        self.assertTrue(picker.preview_matches(self.labels, self.hints[0]))
+        for index in range(len(self.labels)):
+            self.assertFalse(picker.preview_matches(self.labels[:index]+self.labels[index+1:], self.hints[0]))
+        self.assertFalse(picker.preview_matches(self.labels, picker.summary_hash("other")))
+        online = self.summary.replace("无需联网", "需要联网")
+        self.assertFalse(picker.preview_matches(self.labels[:-1] + [online], picker.summary_hash(online)))
+
+    def test_file_chooser_one_native_file_only(self):
+        chooser = mock.Mock()
+        files = chooser.get_files.return_value
+        files.get_n_items.return_value = 1
+        item = files.get_item.return_value
+        item.is_native.return_value = True
+        item.get_path.return_value = str(picker.MEDIA)
+        self.assertTrue(picker.selected_only(chooser, picker.MEDIA))
+        self.assertFalse(picker.selected_only(chooser, picker.HOME / "Downloads/old.deb"))
+        item.is_native.return_value = False
+        self.assertFalse(picker.selected_only(chooser, picker.MEDIA))
+        item.is_native.return_value = True
+        for n in (0, 2):
+            files.get_n_items.return_value = n
+            self.assertFalse(picker.selected_only(chooser, picker.MEDIA))
+
+    def test_trace_must_be_contiguous_and_exit_cleanly(self):
+        expected = bytes(range(len(picker.STEPS)))
+        for i, step in enumerate(picker.STEPS):
+            events = {}
+            with self.assertRaisesRegex(RuntimeError, "^picker-" + step + "$"):
+                picker.replay(events, expected[:i], 0)
+            self.assertEqual(events, {"picker_" + k: True for k in picker.STEPS[:i]})
+        for bad in (expected[1:], expected[:3]*2, expected+b"x", b"arbitrary text"):
+            with self.assertRaisesRegex(RuntimeError, "picker-trace"):
+                picker.replay({}, bad, 0)
+        with self.assertRaisesRegex(RuntimeError, "picker-closed"):
+            picker.replay({}, expected, 1)
+        events = {}
+        picker.replay(events, expected, 0)
+        self.assertTrue(events["picker_clean"])
+        self.assertTrue(events["picker_cancel"])
+        self.assertTrue(set(events) <= set(picker.FLAGS))
+        self.assertTrue(all(re.fullmatch("[a-z-]{1,40}", code) for code in picker.ERRORS))
+
+    def test_mismatched_uid_copies_only_readonly_sample(self):
+        content = b"only the synthetic fixture"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            directory = root / "private"
+            directory.mkdir(mode=0o700)
+            media = root / "old.deb"
+            media.write_bytes(content)
+            base = SimpleNamespace(plan={"old": {}},
+                                   verify_file=lambda path, _: path.read_bytes() == content)
+            with mock.patch.multiple(picker, MEDIA=media, SIZE=len(content), \
+                                     shutil=SimpleNamespace(copyfileobj=picker.shutil.copyfileobj,
+                                                            disk_usage=lambda _: SimpleNamespace(free=2**30))), \
+                    mock.patch.object(picker.os, "getuid", return_value=1000), \
+                    mock.patch.object(picker, "stamp", return_value=(1, 2, len(content), 4, 5, 0, 1, 0o444)):
+                copied = picker.media_input(base, directory)
+                self.assertEqual(copied, directory / "old.deb")
+                self.assertEqual(copied.read_bytes(), content)
+                self.assertEqual(copied.stat().st_mode & 0o777, 0o400)
+                self.assertNotEqual(copied.stat().st_ino, media.stat().st_ino)
+                self.assertEqual(media.read_bytes(), content)
+
+    def test_symlink_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            (folder / "input").write_bytes(b"synthetic")
+            (folder / "candidate").symlink_to(folder / "input")
+            with self.assertRaisesRegex(RuntimeError, "picker-state"):
+                picker.stamp(folder / "candidate")
+
+    def test_cancel_button_only_no_install_action(self):
+        cancel = mock.Mock()
+        cancel.get_label.return_value = "取消"
+        window, dialog = mock.Mock(), mock.Mock()
+        window.get_visible_dialog.return_value = dialog
+        base = mock.Mock()
+        base.owner = {"focused_agent": lambda: False}
+        base.Gtk.Window.list_toplevels.return_value = []
+        base.ui = {"labels": lambda _: self.labels, "activate": mock.Mock(),
+                   "button": lambda _, label: cancel if label == "取消" else None}
+        task = picker.Picker(base, 55, self.hints)
+        task.index = picker.STEPS.index("cancel")
+        task.window, task.dialog = window, dialog
+        with mock.patch.object(task, "active", return_value=True), \
+                mock.patch.object(picker.os, "listdir", return_value=["lo"]), \
+                mock.patch.object(picker.os, "write") as output:
+            task.advance()
+            base.ui["activate"].assert_called_once_with(cancel)
+            output.assert_called_once_with(55, bytes([picker.STEPS.index("cancel")]))
+            with self.assertRaises(RuntimeError):
+                task.press(mock.Mock(), "clean")
+            base.ui["activate"].assert_called_once()
+
+    def test_foreign_window_never_pressed(self):
+        base = mock.Mock()
+        base.ui = {"activate": mock.Mock()}
+        task = picker.Picker(base, 55, self.hints)
+        task.index = picker.STEPS.index("local")
+        with mock.patch.object(task, "active", return_value=False):
+            with self.assertRaises(RuntimeError):
+                task.press(mock.Mock(), "local")
+        base.ui["activate"].assert_not_called()
