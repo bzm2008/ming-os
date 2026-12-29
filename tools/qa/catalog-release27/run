@@ -144,7 +144,7 @@ session() {
   # An external package process runs on a separate offline X server with only
   # synthetic data, no host mounts, no host display, and an ordinary UID.
   timeout --kill-after=10s 180s docker exec "$container" runuser -u catalogfixture -- env -i \
-      HOME=/home/catalogfixture USER=catalogfixture LOGNAME=catalogfixture PATH=/usr/bin:/bin \
+      HOME=/home/catalogfixture USER=catalogfixture LOGNAME=catalogfixture PATH=/usr/bin:/bin:/usr/games \
       LANG=zh_CN.UTF-8 XDG_RUNTIME_DIR=/tmp/catalog-runtime XDG_SESSION_TYPE=x11 \
       XDG_CURRENT_DESKTOP=Ming XDG_SESSION_DESKTOP=ming DESKTOP_SESSION=ming LIBGL_ALWAYS_SOFTWARE=1 \
       GDK_SCALE="$scale_factor" QT_SCALE_FACTOR="$scale_factor" QT_AUTO_SCREEN_SCALE_FACTOR=0 \
