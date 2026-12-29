@@ -63,10 +63,11 @@ class Store27Tests(unittest.TestCase):
     def test_store_preview_symbols_are_local_and_distinguish_tasks(self):
         for key, symbol in (("wps","doc"),("qq","messages"),("wechat","chat"),
                             ("uuyc","remote"),("workbuddy","assistant"),("feishu","team"),
+                            ("tencent-meeting","meeting"),("dingtalk","agenda"),
                             ("baidunetdisk","cloud"),("youdao-dict","learning"),
                             ("tencent-docs","sheets"),("trae","code"),("unknown","tools")):
             self.assertEqual(store.fallback_art({"app_id":key,"icon":"../../unexpected"}), symbol)
-        for symbol in set(store._TOPIC_ART.values()) | {"messages","sheets"}:
+        for symbol in set(store._TOPIC_ART.values()) | {"messages","sheets","agenda","meeting"}:
             path = store.STORE_ART / (symbol + ".svg")
             self.assertFalse(path.is_symlink())
             for elem in ET.parse(path).iter():
