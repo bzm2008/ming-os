@@ -149,7 +149,12 @@ def _set(state, app, resource, answer):
 
 def set_access(app, resource, answer, *, previous=None):
     def apply(state):
-        if previous is not None and rule(state, app, resource) != previous:
+        current = rule(state, app, resource)
+        # A first one-time grant materialises the implicit ask rule. A center
+        # already open on that rule must still be able to stop the session.
+        stop_once = (answer == "deny" and previous == {"decision": "ask", "generation": ""}
+                     and current["decision"] == "ask")
+        if previous is not None and current != previous and not stop_once:
             raise ValueError("权限已更改，请刷新后重试。")
         _set(state, app, resource, answer)
     _change(apply)
