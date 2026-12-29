@@ -30,7 +30,7 @@ ERRORS = ('identity', 'fixture', 'catalog', 'candidate', 'cache', 'apt-plan', 's
           'readback', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate', 'unexpected')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from selection import APPS, catalog_entry, require
+from selection import APPS, catalog_entry, matching_transaction, require
 
 
 def result(phase):
@@ -140,8 +140,8 @@ def matching_request():
             or not re.fullmatch('[a-f0-9]{32}', path.stem) or not 0 < path.stat().st_size < 16384):
         return False
     obj = json.loads(path.read_bytes())
-    return ((obj.get('uid'), obj.get('action'), obj.get('provider'), obj.get('app_id'), obj.get('request_id'),
-             obj.get('expected_version')) == (uid, phase, 'debian-apt', plan['app'], path.stem, plan['version'])
+    return (matching_transaction(obj, plan, phase, uid, path.stem)
+            and (phase != 'remove' or state() == desired(True))
             and helpers['owned_pkexec']([CONTROL, phase, path.stem]))
 
 

@@ -93,6 +93,20 @@ class InstalledCatalogTests(unittest.TestCase):
             self.assertEqual(clicks, [row])
             self.assertTrue(session.detail)
 
+    def test_remove_requires_explicit_null_only_for_curated_debian_request(self):
+        plan = {'app': 'ukui-notebook', 'version': '3.1.1-1+b3', 'remove_expected_version': None}
+        payload = {'schema': 'ming.store.transaction.v1', 'request_id': 'a'*32, 'uid': 1000,
+                   'action': 'remove', 'provider': 'debian-apt', 'app_id': plan['app'],
+                   'expected_version': None, 'created_at': '2026-12-29T13:00:00Z'}
+        self.assertTrue(select.matching_transaction(payload, plan, 'remove', 1000, 'a'*32))
+        for changed in (dict(payload, expected_version=plan['version']), dict(payload, uid=0),
+                        dict(payload, app_id='treesheets'), dict(payload, request_id='b'*32),
+                        {key: value for key, value in payload.items() if key != 'expected_version'}):
+            self.assertFalse(select.matching_transaction(changed, plan, 'remove', 1000, 'a'*32))
+        self.assertFalse(select.matching_transaction(dict(payload, action='install'), plan, 'install', 1000, 'a'*32))
+        self.assertTrue(select.matching_transaction(dict(payload, action='install', expected_version=plan['version']),
+                                                    plan, 'install', 1000, 'a'*32))
+
     def test_source_identity_requires_curated_enabled_package(self):
         catalog = json.loads((ROOT / 'assets/ming-store-catalog/debian-apt.json').read_text())
         for package in select.APPS:

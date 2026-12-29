@@ -38,10 +38,28 @@ def catalog_entry(catalog, package):
     require(item['name'] == name and item['package_name'] == package
             and item['desktop_ids'] == [desktop] and item['origin'] == 'debian-main'
             and item['catalog_round'] == '27-release' and item['install_method'] == 'apt'
+            and item['version'] == 'candidate' and not item.get('resolved_version')
             and item['identity'] == {'type': 'apt-repository-signature', 'required': True}
             and 'amd64' in item['architectures'] and item.get('enabled') is True
             and not item.get('protected') and item.get('launch_mode') is None, 'catalog-fields')
-    return {'app': package, 'name': name, 'desktop': desktop}
+    return {'app': package, 'name': name, 'desktop': desktop, 'remove_expected_version': None}
+
+
+def matching_transaction(payload, plan, action, uid, request_id):
+    """Removal is identity-bound and package state is checked separately.
+
+    The real Store's curated Debian get() returns candidate on remove and
+    normalizes that version to explicit null. Install must remain version-bound.
+    """
+    if (type(payload) is not dict or set(payload) != {'schema', 'request_id', 'uid', 'action', 'provider',
+                                                         'app_id', 'expected_version', 'created_at'}
+            or action not in {'install', 'remove'} or payload['schema'] != 'ming.store.transaction.v1'
+            or type(payload['created_at']) is not str
+            or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', payload['created_at'])):
+        return False
+    expected = plan['version'] if action == 'install' else plan['remove_expected_version']
+    return (payload['uid'], payload['action'], payload['provider'], payload['app_id'], payload['request_id'],
+            payload['expected_version']) == (uid, action, 'debian-apt', plan['app'], request_id, expected)
 
 
 if __name__ == '__main__':
