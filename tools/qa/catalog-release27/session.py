@@ -122,7 +122,7 @@ def make_fixture(package):
                         '</tr></table></body></html>', encoding='utf-8')
         return path
     if package not in {'feh', 'nsxiv', 'imv', 'imview', 'mupdf', 'viewpdf.app', 'pdf-presenter-console',
-                       'dspdfviewer', 'xine-ui', 'gmerlin', 'kylin-video'}:
+                       'dspdfviewer', 'xine-ui', 'gmerlin'}:
         return None
     image = Image.new('RGB', (480, 320))
     draw = ImageDraw.Draw(image)
@@ -133,7 +133,7 @@ def make_fixture(package):
         path = HOME / 'fixture.pdf'
         image.save(path, 'PDF')
         return path
-    if package in {'xine-ui', 'gmerlin', 'kylin-video'}:
+    if package in {'xine-ui', 'gmerlin'}:
         path = HOME / 'fixture.mp4'
         result = run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-loop', '1', '-i', str(HOME/'fixture.png'),
                       '-t', '15', '-r', '10', '-an', '-threads', '2', '-c:v', 'mpeg4', '-pix_fmt', 'yuv420p', str(path)], 40)
@@ -556,16 +556,19 @@ def launch_diagnostics(conn, owned, classes, log, target):
     return diagnostics
 
 
-def cherrytree_direct_diagnostic(path, owned, log, target):
+def direct_exec_diagnostic(package, path, owned, log, target):
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.read(str(path), encoding='utf-8')
     tokens = shlex.split(parser['Desktop Entry']['Exec'])
     executable = shutil.which(tokens[0]) if tokens else None
     result = {'diagnostic_only': True, 'counted_as_desktop_launch': False}
-    if not executable or executable not in owned or tokens[1:] != ['--new_window', '%f']:
+    reviewed = {'cherrytree': (['--new_window', '%f'], ['--new_window']),
+                'kylin-video': (['%U'], []), 'kernelshark': ([], [])}
+    expected, arguments = reviewed[package]
+    if not executable or executable not in owned or tokens[1:] != expected:
         result['status'] = 'unexpected-desktop-entry'
         return result
-    with subprocess.Popen([executable, '--new_window'], stdout=log, stderr=log,
+    with subprocess.Popen([executable, *arguments], stdout=log, stderr=log,
                           stdin=subprocess.DEVNULL) as process:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and process.poll() is None:
@@ -631,12 +634,25 @@ def main():
                     observed = OUT / f'{label}.png'
                     target = OUT / f'{label}-failure.png' if observed.exists() else observed
                     launch_report['diagnostics'] = launch_diagnostics(conn, owned, classes, app_log, target)
-                    if package == 'cherrytree' and not app_processes(owned):
+                    if package in {'cherrytree', 'kylin-video', 'kernelshark'} and not app_processes(owned):
                         with tempfile.TemporaryFile() as direct_log:
                             target = OUT / f'{label}-direct.png'
-                            launch_report['direct_diagnostic'] = cherrytree_direct_diagnostic(path, owned, direct_log, target)
+                            launch_report['direct_diagnostic'] = direct_exec_diagnostic(package, path, owned, direct_log, target)
                             launch_report['direct_diagnostic']['log'] = launch_diagnostics(
                                 conn, owned, classes, direct_log, target)
+                    if package == 'kylin-video':
+                        # Debian source sends its startup messages to this
+                        # specific synthetic fixture log rather than stderr.
+                        log_path = HOME / '.cache/kylin-video/kylin-video.log'
+                        if log_path.is_file() and not log_path.is_symlink() and log_path.resolve() == log_path:
+                            with log_path.open('rb') as native_log:
+                                native_log.seek(max(0, log_path.stat().st_size - 128*1024))
+                                message = native_log.read(128*1024).decode('utf-8', errors='replace').casefold()
+                            launch_report['kylin_log_categories'] = [label for label, pattern in {
+                                'graphics': r'mpv|egl|opengl|libgl|glcontext', 'dbus': r'dbus|d-bus',
+                                'configuration': r'config|gsettings|schema', 'failure': r'error|failed|fatal',
+                                'permission': r'permission|not permitted|denied',
+                            }.items() if re.search(pattern, message)]
                     raise
 
         report['passed'] = (len(report['launches']) == 2 and all(
