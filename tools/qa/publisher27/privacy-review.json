@@ -345,9 +345,9 @@
     },
     {
       "app_id": "io.github.faridjaff.StickyNotesCanvas",
-      "tier": "priority",
+      "tier": "hold",
       "task": "便笺和任务安排",
-      "limitations": "可验本地便笺。不能从独立窗口推断桌面常驻或自启动行为。",
+      "limitations": "2.3.0 清单固定已结束维护的 Electron 32.3.3。旧版和 2/4 GiB 当前版均未观察到正常内容。",
       "summary_url": "https://flathub.org/api/v2/summary/io.github.faridjaff.StickyNotesCanvas",
       "summary_sha256": "c6abf5682e2505cb216914ffa6f3ec2c56e99f5de63c8d815aa48e26693bf033",
       "runtime": "org.freedesktop.Platform/x86_64/25.08",
@@ -830,8 +830,8 @@
   ],
   "counts": {
     "review": 13,
-    "hold": 5,
-    "priority": 9,
+    "hold": 6,
+    "priority": 8,
     "online": 2
   }
 }

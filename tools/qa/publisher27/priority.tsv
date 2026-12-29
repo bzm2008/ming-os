@@ -9,7 +9,7 @@ dev.geopjr.Collision	priority	下载文件校验	可用本地合成文件核对�
 io.github.JakubMelka.Pdf4qt	hold	合同与讲义批注	联网并获 host 文件访问。需单独评估宿主文档边界和语音服务。
 io.github.alainm23.planify	review	日程和待办	可测试本地待办。勿连接真实日历和在线账户，提醒需另验宿主服务。
 io.github.archisman_panigrahi.QuickBib	online	课程论文引用	DOI 查询依赖外部服务。无账户窗口无法证明联网查询或中文条目效果。
-io.github.faridjaff.StickyNotesCanvas	priority	便笺和任务安排	可验本地便笺。不能从独立窗口推断桌面常驻或自启动行为。
+io.github.faridjaff.StickyNotesCanvas	hold	便笺和任务安排	2.3.0 清单固定已结束维护的 Electron 32.3.3。旧版和 2/4 GiB 当前版均未观察到正常内容。
 io.github.ferraridamiano.ConverterNOW	review	日常单位换算	可测静态单位。汇率数据联网刷新不测试，也不作为金融信息来源。
 io.github.finefindus.Hieroglyphic	review	公式排版查符号	需另验联网及符号库覆盖。普通窗口不证明手绘识别效果。
 io.github.gimletlove.imagecompare	priority	图片校样	可用合成双图比对。KDE 设置只读，需验证在非 KDE 桌面打开。

@@ -229,3 +229,20 @@ truncated PNG or infer a missing pass. The isolated guest requests software
 Qt Quick rendering. If a standard launch lacks a matching window, a separate
 diagnostic may capture its WM_CLASS or display-library error. That probe
 cannot convert the original failure to a pass.
+
+
+### Hold after runtime inspection
+
+[CI 52519588193](https://github.com/bzm2008/ming-os/actions/runs/52519588193)
+recorded the Sticky Notes package transition 2.2.1 to 2.3.0 but blank content
+on the old and both new desktop checks. Its
+[Flathub manifest](https://github.com/flathub/io.github.faridjaff.StickyNotesCanvas/blob/master/io.github.faridjaff.StickyNotesCanvas.yaml)
+read on 2026-12-29 had SHA256
+`1c8e722e784dd8812c797d6d2c839fd105ed87dc8fe35eb8450c57fa47a66716`
+and referenced application revision 822658612fcc050ef72033f293b5fd3ffb104124.
+The manifest selected Electron 32.3.3. The
+[official release schedule](https://releases.electronjs.org/schedule) records
+end of life for Electron 32 on 2025-03-03. The Flathub public metadata flag
+for the Freedesktop runtime cannot certify all bundled dependencies.
+Hold this entry until a supported upstream engine and a usable desktop flow
+have independently been demonstrated.
