@@ -109,13 +109,19 @@ def check_loader_target(vm, target):
             'not the protected storage lab')
     with Image.open(vm.out/'layout.png') as frame:
         require(frame.size == (1280,800), 'unexpected layout size')
-        body = [ocr(frame, (325, 451, 1147, 626), lang=lang, mode=mode, scale=3)
-                for lang,mode in [('eng',11), ('chi_sim+eng',6), ('eng',6)]]
-    targets = set(re.findall(r'/dev/(?:[sv]d[a-z]+|nvme[0-9]+n[0-9]+)', ' '.join(body)))
+        # Isolate the disabled, plain-text path after the Chinese boot label.
+        # OCR over the entire diagram merges vda with unrelated button text.
+        readings = [ocr(frame, rect, lang="eng", mode=7, scale=n)
+                    for rect in ((552,596,626,620),(551,591,651,618)) for n in (3,5)]
+        lines = [ocr(frame, (364,591,835,620), lang=lang, mode=7, scale=3)
+                 for lang in ("chi_sim+eng","eng")]
+    observed = [re.findall(r'/dev/(?:[sv]d[a-z]+|nvme[0-9]+n[0-9]+)', line) for line in readings + lines]
+    targets = {node for row in observed for node in row}
+    matches = sum(row == [target] for row in observed)
     (vm.out/'storage-boot-selection.json').write_text(json.dumps(dict(
         firmware=vm.firmware, system_target=target, loader_targets=sorted(targets),
-        matched=targets == {target}, reviewed_before_installation=True)))
-    require(targets == {target}, 'cannot prove that the visible bootloader disk matches the system disk')
+        matched=targets == {target} and matches>=2, matching_reads=matches, reviewed_before_installation=True)))
+    require(targets == {target} and matches>=2, 'cannot prove that the visible bootloader disk matches the system disk')
 
 
 def historical_loader(vm, target):
