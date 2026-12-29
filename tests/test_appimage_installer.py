@@ -52,6 +52,41 @@ class AppImageLifecycle(unittest.TestCase):
         self.assertEqual("confirmation_required", result["state"])
         self.assertFalse(self.home.exists())
 
+    def test_exact_runtime_mismatch_blocks_install_upgrade_and_rollback_before_writes(self):
+        for key, version in self.module.SABER_RUNTIME.items():
+            self.assertEqual(len(key), 64)
+            with mock.patch.object(self.module.os, "confstr", return_value="glibc 2.41", create=True), \
+                    mock.patch.object(self.manager, "_digest", return_value=key):
+                for result in (self.manager.inspect(self.source), self.manager.install(self.source, key),
+                               self.manager.install(self.source, key, "c"*64), self.manager.rollback("d"*64,key)):
+                    self.assertEqual(result["state"],"runtime_incompatible")
+                    self.assertIn(version, result["error"])
+                    self.assertIn("GLIBC 2.43", result["error"])
+                    self.assertIn("GLIBC 2.41", result["error"])
+                self.assertFalse(self.home.exists())
+            with mock.patch.object(self.module.os, "confstr", side_effect=ValueError, create=True):
+                with self.assertRaisesRegex(self.module.AppImageError, "无法确认"):
+                    self.module.check_runtime(key)
+            with mock.patch.object(self.module.os, "confstr", return_value="glibc 2.43", create=True):
+                self.module.check_runtime(key)
+        other = self.root / "Saber-1.38.0-x86_64.AppImage"
+        other.write_bytes(self.source.read_bytes())
+        with mock.patch.object(self.module.os,"confstr",side_effect=AssertionError("unrelated object"),create=True):
+            self.preview(other)
+
+    def test_prior_incompatible_app_remains_listed_and_removable(self):
+        installed = self.install()
+        identity = installed["app_id"]
+        with mock.patch.dict(self.module.SABER_RUNTIME, {installed["sha256"]:"test"}), \
+                mock.patch.object(self.module.os, "confstr", return_value="glibc 2.41", create=True), \
+                mock.patch.object(self.module.platform,"system",return_value="Linux"), \
+                mock.patch.object(self.module.os, "execv") as start:
+            self.assertEqual(self.manager.run(identity)["state"],"runtime_incompatible")
+            start.assert_not_called()
+            self.assertEqual(self.manager.list_installed()["apps"][0]["app_id"],identity)
+            self.assertTrue(self.manager.remove(identity)["ok"])
+            self.assertTrue(self.source.exists())
+
     def test_confirmed_copy_desktop_id_and_repeat(self):
         result = self.install()
         installed = pathlib.Path(result["installed_file"])

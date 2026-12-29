@@ -37,6 +37,31 @@ class AppImageError(Exception):
         self.details = details
 
 
+# Exact official builds with a verified runtime mismatch. Do not block by
+# filename, ID prefix, or a guessed minimum derived from a package version.
+# Both bundled libglib/liblcms2 require GLIBC_2.43 (CI 52577879397).
+SABER_RUNTIME = {
+    "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13": "1.37.2",
+    "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d": "1.38.0",
+}
+
+
+def check_runtime(digest):
+    version = SABER_RUNTIME.get(digest) if isinstance(digest, str) else None
+    if not version:
+        return
+    try:
+        match = re.fullmatch(r"glibc ([0-9]{1,3})\.([0-9]{1,3})(?:\.[0-9]+)?",
+                             os.confstr("CS_GNU_LIBC_VERSION") or "")
+    except (AttributeError, OSError, ValueError):
+        match = None
+    if match and tuple(map(int, match.groups())) >= (2, 43):
+        return
+    current = ("本机为 GLIBC %s.%s" % match.groups()) if match else "无法确认本机运行库版本"
+    raise AppImageError("Saber %s 需要 GLIBC 2.43，%s。请使用与当前系统兼容的发行包。" %
+                        (version, current), "runtime_incompatible")
+
+
 class AppImageInstaller:
     def __init__(self, home=None, uid_getter=None, architecture=None):
         self.home = pathlib.Path(home or pathlib.Path.home()).expanduser().resolve()
@@ -190,6 +215,7 @@ class AppImageInstaller:
             self._require_user()
             with self._source(source) as (path, handle, size, architecture):
                 digest = self._digest(handle)
+            check_runtime(digest)
             backend = self._storage()
             placement = backend.preview(digest, size, replace) if backend else {}
             return self._result(True, state="inspected", source=str(path), name=self._name(path),
@@ -421,6 +447,7 @@ class AppImageInstaller:
             self._require_user()
             if not isinstance(expected_sha256, str) or not DIGEST_RE.fullmatch(expected_sha256):
                 raise AppImageError("请先预览 AppImage 并确认 SHA256。", "confirmation_required")
+            check_runtime(expected_sha256)
             with self._lock():
                 backend = self._storage()
                 if backend:
@@ -580,6 +607,7 @@ class AppImageInstaller:
     def rollback(self, app_id, expected):
         try:
             self._require_user()
+            check_runtime(expected)
             with self._lock():
                 record = self._read_metadata(self._app_id(app_id))
                 if record["schema"] != 2:
@@ -597,8 +625,10 @@ class AppImageInstaller:
             with self._lock():
                 record = self._record_if_present(app_id)
                 if record and record["schema"] == 2:
+                    check_runtime(record["sha256"])
                     return self._storage().run(record, arguments)
-                _, target, _ = self._existing(app_id)
+                active, target, _ = self._existing(app_id)
+                check_runtime(active["sha256"])
                 args = [str(target)]
                 if not self.fuse_ready():
                     args.append("--appimage-extract-and-run")
