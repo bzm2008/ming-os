@@ -233,10 +233,34 @@ class NativeWebsiteLabels(unittest.TestCase):
         node.get_name.return_value = ""
         self.assertEqual(site.native_label(node, 1, role), "")
         node.get_text_iface.assert_not_called()
-        node.get_text_iface.return_value.get_character_count.return_value = 12
-        node.get_text_iface.return_value.get_text.return_value = site.VERSION
-        self.assertEqual(site.native_label(node, role.PARAGRAPH, role), site.VERSION)
-        node.get_text_iface.return_value.get_text.assert_called_once_with(0, 12)
+        iface = node.get_text_iface.return_value
+        iface.get_character_count.return_value = len(site.VERSION)
+        with mock.patch.object(site, "Atspi", create=True) as api:
+            api.Text.get_text.return_value = site.VERSION
+            self.assertEqual(site.native_label(node, role.PARAGRAPH, role), site.VERSION)
+            api.Text.get_text.assert_called_once_with(iface, 0, len(site.VERSION))
+        iface.get_text.assert_not_called()
+
+    def test_accessible_get_text_collision_uses_bounded_interface(self):
+        from types import SimpleNamespace
+
+        class Accessible:
+            def get_text(self):
+                return self
+
+            def get_character_count(self):
+                return 800
+
+        iface = Accessible()
+        with self.assertRaises(TypeError):
+            iface.get_text(0, 160)
+        node = SimpleNamespace(get_name=lambda: "", get_text_iface=lambda: iface)
+        with mock.patch.object(site, "Atspi", create=True) as api, mock.patch.object(site, "mark") as mark:
+            api.Text.get_text.return_value = "64位 Deb格式"
+            self.assertEqual(site.native_label(node, 1, SimpleNamespace(HEADING=1)), "64位 Deb格式")
+            api.Text.get_text.assert_called_once_with(iface, 0, 160)
+        self.assertEqual([call.args[0] for call in mark.call_args_list][-3:],
+                         ["label_iface", "label_range", "label_read"])
 
     def test_empty_or_missing_text_iface_does_not_poison_siblings(self):
         from types import SimpleNamespace

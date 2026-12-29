@@ -279,10 +279,16 @@ def native_label(node, kind, role):
     iface = node.get_text_iface()
     if iface is None:
         return ""
+    mark("label_iface")
     count = iface.get_character_count()
     if not count or count < 0:
         return ""
-    return iface.get_text(0, min(160, count)) or ""
+    # Accessible.get_text() and Text.get_text(start, end) share the same
+    # Python name. Use the interface explicitly, as in citation27/proof.py.
+    mark("label_range")
+    value = Atspi.Text.get_text(iface, 0, min(160, count))
+    mark("label_read")
+    return value or ""
 
 
 def observe(site, stage, connection):
