@@ -25,7 +25,10 @@ INSTALLED = HERE == Path('/usr/local/lib/ming-qa-skylight/keyring.py')
 BASE = Path('/usr/local/lib/ming-os') if INSTALLED else HERE.parents[3]/'system/ming-ai'
 ASSETS = BASE if INSTALLED else HERE.parents[3]/'assets'
 BROWSER = Path('/usr/lib/ming-os/ming-browser-host') if INSTALLED else HERE.parents[3]/'apps/ming-browser/native-host/ming-browser-host'
-CHECKS = ('isolated','daemon','empty','login','reread','reader','offline','legacy','denied',
+UI_FAILURES = ('reader-guard','reader-import','reader-app','reader-window','reader-preview',
+               'reader-button','reader-account','reader-text','reader-disabled','reader-pending',
+               'reader-reply','reader-timeout','reader-subprocess')
+CHECKS = ('isolated','daemon','empty','login','reread','reader-api','reader','offline','legacy','denied',
           'search-dismissed','switched','cancelled','stale','expired','logout','no-plaintext')
 QUIET = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 progress = []
@@ -213,7 +216,13 @@ async def exercise(home):
         app = await asyncio.create_subprocess_exec('/usr/bin/python3','-IB',str(HERE.with_name('reader_ui.py')),mode,
                                                  stdin=subprocess.DEVNULL, **QUIET)
         try:
-            check(await asyncio.wait_for(app.wait(), 22) == 0)
+            try:
+                code = await asyncio.wait_for(app.wait(), 25)
+            except asyncio.TimeoutError:
+                code = 21
+            if code:
+                print(UI_FAILURES[code - 10 if 10 <= code <= 21 else -1], flush=True)
+                raise RuntimeError('reader UI failed')
         finally:
             if app.returncode is None:
                 app.kill()
@@ -229,6 +238,7 @@ async def exercise(home):
               and (await local(settings.session))['revision'] == revision)
         passed('reread')
         check(await reader(revision) == {'answer':'LOCAL_RESULT'})
+        passed('reader-api')
         await graphical('ok')
         passed('reader')
         site.behavior = 'offline'
@@ -328,6 +338,10 @@ def launch():
                               env=env,cwd=tmp,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, timeout=120)
         names = proc.stdout.decode('ascii').splitlines()
+        if (proc.returncode and names and names[-1] in UI_FAILURES
+                and tuple(names[:-1]) == CHECKS[:len(names)-1]):
+            print('failed-at', names[-1], flush=True)
+            return False
         check(tuple(names)==CHECKS[:len(names)])
         if proc.returncode or tuple(names)!=CHECKS:
             print('failed-at', CHECKS[min(len(names),len(CHECKS)-1)], flush=True)

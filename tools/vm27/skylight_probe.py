@@ -36,7 +36,10 @@ PRODUCT = {
     '/usr/lib/ming-os/ming-browser-host':'bab91f02b5bb1301610bc5b2e6fd23cb526ca7d4a79704416b803b394179d7af',
     guest.XPI:'581e2801884c3eede367fa32307b7327d9015bc5fb93a50396c61afce7fcaeb7',
 }
-STEPS = ('unstarted','unknown','isolated','daemon','empty','login','reread','reader','offline',
+STEPS = ('unstarted','unknown','isolated','daemon','empty','login','reread','reader-api','reader','offline',
+         'reader-guard','reader-import','reader-app','reader-window','reader-preview',
+         'reader-button','reader-account','reader-text','reader-disabled','reader-pending',
+         'reader-reply','reader-timeout','reader-subprocess',
          'legacy','denied','search-dismissed','switched','cancelled','stale','expired','logout','no-plaintext','ok')
 
 

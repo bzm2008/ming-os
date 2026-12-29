@@ -9,6 +9,8 @@ import time
 ROOT = Path('/usr/local/lib/ming-qa-skylight')
 LIB = Path('/usr/local/lib/ming-os')
 SELECTION = 'LOCAL_ONLY'
+# Categorical exit status only. Do not expose the broker reply, account or GTK logs.
+stage = 10
 
 
 def widgets(node):
@@ -20,6 +22,7 @@ def widgets(node):
 
 
 def main(mode):
+    global stage
     if not (sys.flags.isolated and os.getuid() == os.geteuid() >= 1000 and __debug__
             and Path(__file__) == ROOT/'reader_ui.py' and Path.home().parent == Path('/dev/shm')
             and Path.home().name.startswith('ming-sky-')
@@ -27,12 +30,14 @@ def main(mode):
             and Path('/sys/class/dmi/id/product_name').read_text().strip() == 'MingQAApps'
             and set(os.listdir('/sys/class/net')) == {'lo'}):
         return False
+    stage = 11
     sys.path.insert(0, str(LIB))
     import ming_sca_settings as settings
     reader = runpy.run_path(str(LIB/'ming-reader/main.py'))
     Gio, Gtk, GLib, Adw = (reader[key] for key in ('Gio','Gtk','GLib','Adw'))
     expected = {'ok':'LOCAL_RESULT', 'offline':settings.ACCOUNT_ERRORS['offline'],
                 'legacy':settings.ACCOUNT_ERRORS['chat_unavailable']}[mode]
+    stage = 12
     app = Adw.Application(application_id='os.ming.Reader', flags=Gio.ApplicationFlags.NON_UNIQUE)
     app.connect('startup', lambda _: reader['style']())
     accepted = False
@@ -40,11 +45,15 @@ def main(mode):
     start = time.monotonic()
 
     def activate(application):
+        global stage
+        stage = 13
         win = reader['Window'](application)
         win.present()
+        stage = 14
         win.preview(SELECTION)
 
         def inspect():
+            global stage
             nonlocal sent, accepted
             if time.monotonic() - start > 15:
                 app.quit()
@@ -64,12 +73,16 @@ def main(mode):
                 if isinstance(widget,Gtk.Button) and widget.get_label() == '确认联网发送':
                     buttons.append(widget)
             if not sent:
+                stage = (15 if len(buttons) != 1 else 16 if not any('当前账户 Synthetic' in t for t in notices)
+                         else 17 if contents != [reader['summary'].preview(SELECTION)] else 18)
                 if (contents == [reader['summary'].preview(SELECTION)] and len(buttons)==1
                         and any('当前账户 Synthetic' in text for text in notices)
                         and buttons[0].get_sensitive()):
+                    stage = 19
                     sent = True
                     buttons[0].emit('clicked')
                 return True
+            stage = 20
             if expected in contents and (mode!='ok' or SELECTION in contents):
                 accepted = True
                 win.close()
@@ -84,4 +97,8 @@ def main(mode):
 
 
 if __name__ == '__main__':
-    raise SystemExit(0 if main(sys.argv[1]) else 1)
+    try:
+        success = main(sys.argv[1])
+    except Exception:
+        success = False
+    raise SystemExit(0 if success else stage)

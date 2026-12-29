@@ -93,7 +93,7 @@ def run(commit):
         else:
             step = raw.decode('ascii','ignore').split()
             data['keyring_step'] = (step[-1] if len(step)==2 and step[0]=='failed-at'
-                                     and step[-1] in keyring.CHECKS else 'unknown')
+                                     and step[-1] in keyring.CHECKS + keyring.UI_FAILURES else 'unknown')
         code, raw = execute('session',55)
         if code==0:
             data['dbus'] = json.loads(raw)==dict(legacy_chat=True,stream=True,private=True,
