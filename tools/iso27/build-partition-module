@@ -1,0 +1,65 @@
+#!/bin/bash
+# Build only the Ming guided-disk overlay. The Debian Calamares binary, default
+# modules and package-manager state must not be replaced in the target.
+set -Eeuo pipefail
+[[ $PWD == /src && -e /.dockerenv && -d /out && ! -e /tmp/ming-cal && $(dpkg --print-architecture) == amd64 ]]
+[[ $SOURCE_DATE_EPOCH =~ ^[1-9][0-9]{9}$ ]]
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+work=/tmp/ming-cal
+mkdir -m755 "$work"
+cd "$work"
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+apt-get -yqq -o Acquire::Retries=3 --no-install-recommends install \
+    build-essential cmake ninja-build ca-certificates curl extra-cmake-modules gettext \
+    libkf6config-dev libkf6coreaddons-dev libkf6crash-dev libkf6i18n-dev libkf6iconthemes-dev \
+    libkf6kio-dev libkf6parts-dev libkf6service-dev libkf6solid-dev libkpmcore-dev \
+    libparted-dev libpolkit-qt6-1-dev libpwquality-dev libboost-python-dev libqt6svg6-dev \
+    libyaml-cpp-dev pkg-config pkg-kde-tools pkexec python3 qt6-base-dev qt6-declarative-dev
+# From the signed trixie Sources index, independently recorded by media audit.
+cat > SHA256SUMS <<'PINS'
+6dcf28679e2e8bb1010627e5d52b448f3273023fab39f99b4ea12ea8ba5fcaa7  calamares_3.3.14-1.dsc
+fa158d679bb9384beaf4a2f821be6da63500b13631ad14acec9bb446565dad4a  calamares_3.3.14.orig.tar.gz
+83e70d9e72062c43e7293288b81d163e03db84dcebdf630f30b0ac7f2b729752  calamares_3.3.14-1.debian.tar.xz
+PINS
+while read -r sum file; do
+    curl -fsS --proto '=https' --proto-redir '=https' -L --retry 4 --max-time 120 \
+         "https://deb.debian.org/debian/pool/main/c/calamares/$file" -o "$file"
+done < SHA256SUMS
+sha256sum --check --strict SHA256SUMS
+mkdir source
+tar --extract --file calamares_3.3.14.orig.tar.gz --strip-components=1 -C source
+tar --extract --file calamares_3.3.14-1.debian.tar.xz -C source
+test ! -e source/debian/patches/series
+python3 -IB /src/tools/iso27/partition-policy.py "$work/source"
+export DEB_BUILD_MAINT_OPTIONS=hardening=+all
+export CFLAGS="$(dpkg-buildflags --get CFLAGS) $(dpkg-buildflags --get CPPFLAGS) -g0 -ffile-prefix-map=$work=."
+export CXXFLAGS="$(dpkg-buildflags --get CXXFLAGS) $(dpkg-buildflags --get CPPFLAGS) -g0 -ffile-prefix-map=$work=."
+export LDFLAGS="$(dpkg-buildflags --get LDFLAGS)"
+cmake -S source -B obj -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+    -DWEBVIEW_FORCE_WEBKIT=1 -DKDE_INSTALL_USE_QT_SYS_PATHS=ON -DWITH_QT6=ON \
+    -DBUILD_TESTING=OFF -DDEBUG_PARTITION_UNSAFE=OFF -DDEBUG_PARTITION_SKIP=OFF
+cmake --build obj --parallel 3 --target calamares_viewmodule_partition
+lib=libcalamares_viewmodule_partition.so
+mapfile -t files < <(find obj -name "$lib" -type f)
+[[ ${#files[@]} == 1 ]]
+dest=/out/partition
+mkdir -m755 "$dest"
+install -m644 "${files[0]}" "$dest/$lib"
+strip --strip-unneeded "$dest/$lib"
+! readelf -d "$dest/$lib" | grep -E 'RPATH|RUNPATH' > /dev/null || {
+    # CMake's build tree uses the private link paths until installation.
+    apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends patchelf
+    patchelf --remove-rpath "$dest/$lib"
+}
+readelf -dW "$dest/$lib" > "$dest/dynamic.txt"
+if grep -Eq 'RPATH|RUNPATH|TEXTREL' "$dest/dynamic.txt"; then exit 66; fi
+for key in mingChoice mingDiskSeq mingSelected mingPlannedLoader mingWriteDevices; do
+    grep -aFq "$key" "$dest/$lib"
+done
+cp SHA256SUMS "$dest/upstream.sha256"
+cp source/debian/copyright "$dest/copyright"
+dpkg-query -W > "$dest/toolchain.tsv"
+cp /src/tools/iso27/{partition-policy.py,build-partition-module} "$dest/"
+cd "$dest"
+sha256sum "$lib" upstream.sha256 copyright toolchain.tsv partition-policy.py build-partition-module dynamic.txt > SHA256SUMS
+sha256sum --check --strict SHA256SUMS

@@ -1,0 +1,92 @@
+#!/usr/bin/python3
+"""Reproducible Ming changes to Calamares 3.3.14. GPL-3.0-or-later.
+
+Applied to Debian's hash-pinned sources in the temporary image builder only.
+The stock partition plugin stays installed. The live wizard searches this
+locally built override first. Missing policy signals block guided installs.
+"""
+import hashlib
+from pathlib import Path
+import sys
+
+
+def change(source, old, new):
+    if source.count(old) != 1:
+        raise ValueError("unexpected Calamares source shape")
+    return source.replace(old, new)
+
+
+def policy(choice, core):
+    if (hashlib.sha256(choice.encode()).hexdigest() != "03345ca17592ebae02613c470e0b83f87eae307a6b21b3978cef26ef6e180c65"
+            or hashlib.sha256(core.encode()).hexdigest() != "b3c9c78baab417cbdfd6e431219e06bbe9f5496864b5c4eda611a3bedfbe59c0"):
+        raise ValueError("unreviewed Calamares version")
+    choice = change(choice, "#include <QDir>", "#include <QDir>\n#include <QFile>\n#include <QFileInfo>")
+    before = "        PartitionActions::Choices::AutoPartitionOptions options {"
+    choice = change(choice, before, '''        // Snapshot the kernel device generation at selection, before confirmation.
+        const auto mingChoice = selectedDevice() ? selectedDevice()->deviceNode() : QString();
+        const auto mingBase = QStringLiteral( "/sys/class/block/" ) + QFileInfo( mingChoice ).fileName();
+        QFile generation( mingBase + QStringLiteral( "/diskseq" ) );
+        gs->insert( "mingChoice", mingChoice );
+        gs->insert( "mingDiskSeq", generation.open( QIODevice::ReadOnly )
+            ? QString::fromLatin1( generation.readAll().trimmed() ) : QString() );
+''' + before)
+    before = '    gs->insert( "luksPassphrase", storedLuksPassphrase );'
+    choice = change(choice, before, before + '''
+    const bool guidedErase = m_config->installChoice() == InstallChoice::Erase;
+    gs->insert( "mingErase", guidedErase );
+    gs->insert( "mingSelected", selectedDevice() ? selectedDevice()->deviceNode() : QString() );
+''')
+    choice = change(choice, '            if ( m_bootloaderComboBox.isNull() )',
+                    '            if ( guidedErase || m_bootloaderComboBox.isNull() )')
+    # Remove the independent boot destination from whole-disk Erase only.
+    # Keep manual, alongside and replace choices explicit.
+    before = '''        if ( !m_isEfi )
+        {
+            layout->addWidget( createBootloaderPanel() );
+        }
+
+        m_previewAfterFrame->show();
+        m_previewAfterLabel->show();
+
+        if ( m_config->installChoice() == InstallChoice::Erase )'''
+    choice = change(choice, before, '''        if ( m_config->installChoice() == InstallChoice::Erase )
+        {
+            auto* targetLabel = new QLabel( m_previewAfterFrame );
+            targetLabel->setTextFormat( Qt::PlainText );
+            targetLabel->setText( QStringLiteral( "引导程序与系统安装在同一块磁盘  " )
+                                  + selectedDevice()->deviceNode() );
+            layout->addWidget( targetLabel );
+        }
+        else if ( !m_isEfi )
+        {
+            layout->addWidget( createBootloaderPanel() );
+        }
+
+        m_previewAfterFrame->show();
+        m_previewAfterLabel->show();
+
+        if ( m_config->installChoice() == InstallChoice::Erase )''')
+    core = change(core, '#include "core/BootLoaderModel.h"',
+                  '#include "core/BootLoaderModel.h"\n#include "GlobalStorage.h"\n#include "JobQueue.h"')
+    before = '    lst << Calamares::job_ptr( new FillGlobalStorageJob( config, devices, m_bootLoaderInstallPath ) );'
+    core = change(core, before, '''    // Bind the actual queued writes, independently of the visible device combo.
+    QStringList mingWriteDevices;
+    for ( const auto* info : m_deviceInfos )
+    {
+        if ( info->isDirty() )
+            mingWriteDevices << info->device.data()->deviceNode();
+    }
+    auto* mingStorage = Calamares::JobQueue::instance()->globalStorage();
+    mingStorage->insert( "mingWriteDevices", mingWriteDevices.join( QLatin1Char( ',' ) ) );
+    mingStorage->insert( "mingPlannedLoader", m_bootLoaderInstallPath );
+''' + before)
+    return choice, core
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1]).resolve(strict=True) / "src/modules/partition"
+    paths = [root / "gui/ChoicePage.cpp", root / "core/PartitionCoreModule.cpp"]
+    if any(p.is_symlink() or not p.is_file() for p in paths):
+        raise SystemExit("invalid source")
+    for path, text in zip(paths, policy(*(p.read_text() for p in paths))):
+        path.write_text(text)
