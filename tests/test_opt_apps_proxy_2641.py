@@ -6,6 +6,7 @@ import pathlib
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -123,6 +124,68 @@ class OptAppsProxyTests(unittest.TestCase):
 
             self.assertEqual("desktop_proxy", records[0]["activation"])
             self.assertTrue(pathlib.Path(records[0]["path"]).is_file())
+
+    def test_dual_xdg_launcher_ignores_autostart_and_does_not_duplicate(self):
+        for reverse in (True, False):
+            with self.subTest(reverse=reverse), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory).resolve()
+                service = self.make_installer(root)
+                source = self.make_source(root)
+                startup = source.parent.parent / "autostart" / source.name
+                startup.parent.mkdir()
+                original = b"[Desktop Entry]\nInvalid; not a visible application\n"
+                startup.write_bytes(original)
+                native = root / "usr/share/applications" / source.name
+                native.parent.mkdir(parents=True)
+                native.write_bytes(source.read_bytes())
+                hidden = source.with_name("helper.desktop")
+                hidden.write_text(source.read_text() + "NoDisplay=true\n")
+                items = [startup, source, native, hidden]
+                if reverse:
+                    items.reverse()
+                service.runner = lambda *args, **kwargs: (0, "\n".join(map(str, items)), "")
+                with patch.object(self.installer, "SYSTEM_APPLICATIONS", native.parent), \
+                        patch.object(service, "_launcher_record", wraps=service._launcher_record) as check:
+                    records = service._package_launchers("example-package")
+                self.assertNotIn(startup, [c[0][0] for c in check.call_args_list])
+                self.assertEqual(startup.read_bytes(), original)
+                self.assertEqual([r["path"] for r in records], [str(native)])
+                self.assertTrue(records[0]["launchable"])
+                self.assertFalse(list(service.proxy_dir.glob("*.desktop")))
+
+    def test_dedup_does_not_suppress_distinct_or_untrusted_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            source = self.make_source(root)
+            service = self.make_installer(root)
+            native = root / "usr/share/applications" / source.name
+            native.parent.mkdir(parents=True)
+            with patch.object(self.installer, "SYSTEM_APPLICATIONS", native.parent):
+                native.write_bytes(source.read_bytes())
+                self.assertTrue(service._same_native_entry(source, native))
+                native.write_bytes(source.read_bytes() + b"# distinct")
+                self.assertFalse(service._same_native_entry(source, native))
+                native.write_bytes(source.read_bytes())
+                native.chmod(0o664)
+                self.assertFalse(service._same_native_entry(source, native))
+                native.unlink()
+                native.symlink_to(source)
+                self.assertFalse(service._same_native_entry(source, native))
+                unsafe = source.parent / "sub" / "unknown.desktop"
+                service.runner = lambda *a, **k: (0, str(unsafe), "")
+                self.assertFalse(service._package_launchers("example-package")[0]["ok"])
+
+    def test_no_visible_entries_handles_broken_previous_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory).resolve()
+            service = self.make_installer(root)
+            service.proxy_manifest.parent.mkdir(parents=True)
+            service.proxy_manifest.write_text("{}")
+            service.runner = lambda *a, **k: (0, "", "")
+            records = service._package_launchers("example-package")
+            self.assertEqual(len(records), 1)
+            self.assertFalse(records[0]["ok"])
+            self.assertEqual(records[0]["path"], str(service.proxy_manifest))
 
     def test_publishing_another_package_preserves_existing_proxy_entries(self):
         with tempfile.TemporaryDirectory() as directory:

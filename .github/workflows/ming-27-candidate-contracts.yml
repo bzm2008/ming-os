@@ -35,6 +35,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check root-owned launcher paths in a temporary directory within the CI container
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" = 0
+          test -f /.dockerenv
+          python3 -IB -m unittest discover -s tests -p test_opt_apps_proxy_2641.py -v
+
       - name: Set up the Ming Agent Node runtime
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:

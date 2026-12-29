@@ -39,6 +39,7 @@ except ImportError:  # pragma: no cover - Windows test host fallback
 SUPPORTED_ARCHITECTURES = {"amd64", "all"}
 PACKAGE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 VERSION_PATTERN = re.compile(r"^[0-9A-Za-z.+:~\-]+$")
+SYSTEM_APPLICATIONS = pathlib.Path("/usr/share/applications")
 OPT_APPS_ROOT = pathlib.Path("/opt/apps")
 OPT_PROXY_DIR = pathlib.Path("/usr/local/share/applications")
 OPT_PROXY_MANIFEST = pathlib.Path("/var/lib/ming-os/desktop-proxies/manifest-v1.json")
@@ -373,34 +374,64 @@ class PackageInstaller:
         returncode, output, _error = self._call(("dpkg-query", "-L", package), timeout=20)
         if returncode != 0:
             return []
-        records = []
-        opt_sources = []
+        records, opt_sources, native = [], [], {}
         for value in output.splitlines():
             path = pathlib.Path(value.strip())
-            if path.suffix == ".desktop":
-                try:
-                    path.relative_to(self.opt_apps_root)
-                    under_opt_apps = True
-                except ValueError:
-                    under_opt_apps = False
-                if under_opt_apps and not self._safe_opt_apps_source(path):
-                    records.append({
-                        "path": str(path), "name": path.stem, "ok": False,
-                        "error": "/opt/apps 启动入口路径或权限不安全。",
-                    })
-                elif under_opt_apps:
-                    opt_sources.append(path)
-                else:
-                    record = self._launcher_record(path)
-                    if not record.get("ignored"):
-                        records.append(record)
+            if path.suffix != ".desktop":
+                continue
+            try:
+                parts = path.relative_to(self.opt_apps_root).parts
+            except ValueError:
+                record = self._launcher_record(path)
+                if not record.get("ignored"):
+                    records.append(record)
+                    if (path.parent == SYSTEM_APPLICATIONS and record.get("ok")
+                            and record.get("launchable")):
+                        native[path.name] = path
+                continue
+            # The UOS layout also contains entries/autostart/*.desktop.
+            # Those settings must never be parsed, copied into the app menu,
+            # executed, enabled or otherwise changed during launcher discovery.
+            if (len(parts) == 4 and parts[1:3] == ("entries", "autostart")
+                    and all(part not in {"", ".", ".."} for part in parts)):
+                continue
+            if not self._safe_opt_apps_source(path):
+                records.append({"path": str(path), "name": path.stem, "ok": False,
+                                "error": "/opt/apps 启动入口路径或权限不安全。"})
+            else:
+                opt_sources.append(path)
+        # Some vendors install the exact same visible launcher in both trees.
+        # Only suppress a proxy when the current dpkg file list, native
+        # discovery and byte-for-byte check all agree, in either listing order.
+        opt_sources = [source for source in opt_sources
+                       if not self._same_native_entry(source, native.get(source.name))]
         if opt_sources or self.proxy_manifest.exists():
             proxy_records, proxy_error = self.sync_opt_app_proxies(package, opt_sources)
             records.extend(proxy_records)
             if proxy_error and not proxy_records:
-                records.append({"path": str(opt_sources[0]), "name": opt_sources[0].stem,
+                target = opt_sources[0] if opt_sources else self.proxy_manifest
+                records.append({"path": str(target), "name": target.stem,
                                 "ok": False, "error": proxy_error})
         return records
+
+    @staticmethod
+    def _same_native_entry(source, native):
+        if native is None or native.name != source.name or native.parent != SYSTEM_APPLICATIONS:
+            return False
+        try:
+            if native.resolve(strict=True) != native:
+                return False
+            for path in (native, native.parent, native.parent.parent, native.parent.parent.parent):
+                info = path.lstat()
+                if ((path == native and not stat.S_ISREG(info.st_mode))
+                        or (path != native and not stat.S_ISDIR(info.st_mode))
+                        or (os.name != "nt" and (info.st_uid != 0 or info.st_mode & 0o022))):
+                    return False
+            size = native.stat().st_size
+            return (0 < size <= 256 * 1024 and size == source.stat().st_size
+                    and native.read_bytes() == source.read_bytes())
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     def _safe_opt_apps_source(self, path):
         try:
