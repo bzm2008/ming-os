@@ -16,7 +16,7 @@ on:
       mode:
         type: choice
         default: current
-        options: [current, history]
+        options: [current, history, native-history]
       memory:
         description: Private container memory
         required: true
@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 9
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
+      targets: ${{ steps.plan.outputs.targets }}
       shard_size: ${{ steps.plan.outputs.shard_size }}
       memory: ${{ steps.plan.outputs.memory }}
       mode: ${{ steps.plan.outputs.mode }}
@@ -60,24 +61,41 @@ jobs:
           python3 - <<'PY'
           import json, os, sys
           sys.path.insert(0, 'tools/qa/catalog-release27')
-          from plan import channels
+          from plan import channels, targeted_packages
           data = json.load(open('tools/qa/catalog-release27/request.json'))
           if os.environ.get('DISPATCH_SHARDS'):
               data = {'shards': json.loads(os.environ['DISPATCH_SHARDS']), 'mode': os.environ['DISPATCH_MODE'],
                       'shard_size': int(os.environ['DISPATCH_SIZE']), 'memory': os.environ['DISPATCH_MEMORY']}
           mode = data.get('mode', 'current')
-          assert mode in ('current', 'history')
+          assert mode in ('current', 'history', 'native-history')
           shards, size, memory = data['shards'], data['shard_size'], data['memory']
           assert type(size) is int and 1 <= size <= 12 and memory in {'2g', '4g'}
-          count = (len(channels()) + size - 1) // size
-          assert isinstance(shards, list) and 1 <= len(shards) <= count
-          assert all(type(index) is int and 0 <= index < count for index in shards) and len(set(shards)) == len(shards)
+          candidates = channels()
+          count = (len(candidates) + size - 1) // size
+          targets = data.get('targets', {})
+          assert isinstance(targets, dict)
+          assert isinstance(shards, list) and 1 <= len(shards) <= min(40, len(candidates))
+          assert all(type(index) is int for index in shards) and len(set(shards)) == len(shards)
+          if targets:
+              assert all(40 <= index <= 999 for index in shards) and size <= 6
+              assert set(targets) == {str(index) for index in shards}
+              seen = set()
+              for index in shards:
+                  names = targeted_packages(candidates, targets[str(index)])
+                  assert not seen.intersection(names) and len(names) <= size
+                  seen.update(names)
+          else:
+              assert all(0 <= index < count for index in shards)
+          if mode == 'native-history':
+              assert len(shards) == 1 and size == 1 and not targets and candidates[shards[0]] == 'dupeguru'
+          encoded = {i: json.dumps(v, separators=(',', ':')) for i, v in targets.items()}
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               print(f'shards={json.dumps(shards, separators=(",", ":"))}', file=output)
               print(f'shard_size={size}', file=output)
               print(f'memory={memory}', file=output)
               print(f'mode={mode}', file=output)
-              print('suffix=-history' if mode == 'history' else 'suffix=', file=output)
+              print('suffix=-' + mode if mode != 'current' else 'suffix=', file=output)
+              print('targets=' + json.dumps(encoded, separators=(',', ':')), file=output)
           PY
   lifecycle:
     needs: plan
@@ -108,6 +126,7 @@ jobs:
           SHARD_SIZE: ${{ needs.plan.outputs.shard_size }}
           MEMORY: ${{ needs.plan.outputs.memory }}
           MODE: ${{ needs.plan.outputs.mode }}
+          MING_CATALOG_TARGETS: ${{ fromJson(needs.plan.outputs.targets)[format('{0}', matrix.shard)] || '' }}
         run: bash tools/qa/catalog-release27/run "$SHARD" "$SHARD_SIZE" "$MEMORY" "$MODE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

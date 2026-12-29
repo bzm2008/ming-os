@@ -38,7 +38,7 @@ const run = (token, manual) => {
 };
 console.log(JSON.stringify([run(""),run("ask"),run("1000/f00f"),run("1000/../abc"),run("1000/f00f", true)]));
 """
-    result = subprocess.run(["node", "-e", program], input=source, capture_output=True, text=True, check=True, timeout=10)
+    result = subprocess.run(["node", "-e", program], input=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, check=True, timeout=10)
     empty, ask, auto, unsafe, selected = json.loads(result.stdout)
     assert empty == {}
     assert ask == unsafe == {"browser.download.useDownloadDir": False}
