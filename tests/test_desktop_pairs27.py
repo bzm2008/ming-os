@@ -125,6 +125,7 @@ class StaticPairs(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     catalog.selected(path)
 
+    @patch.object(catalog,"store_matches",lambda *args, **kwargs: [])  # pre-intake fixture
     def test_metadata_checkpoint_contains_only_fixed_public_records(self):
         app="note-gen"
         initial=dict(catalog.eligibility(inventory(app),app),attempt=1)
@@ -174,6 +175,7 @@ class StaticPairs(unittest.TestCase):
         row=archive.parent_info(nodes,"usr/bin/fixture")
         self.assertEqual((row["unsafe"],row["unlisted"],row["nonroot_ancestors_unlisted"]),(1,2,1))
 
+    @patch.object(catalog,"store_matches",lambda *args, **kwargs: [])  # pre-intake fixture
     def test_four_new_pairs_are_not_admissions(self):
         targets={"handy":("v0.10.3","v0.10.2"),"vibe":("v3.4.0","v3.3.8"),
                  "readmd":("v2.3.9","v2.3.8"),"xournalpp":("v1.3.8","v1.3.7")}
@@ -298,6 +300,7 @@ class StaticPairs(unittest.TestCase):
         doc["applications"][0]["source_licenses"][1]["source_license_spdx"]="NOASSERTION"
         self.assertFalse(catalog.eligibility(doc,"note-gen")["fetch_allowed"])
 
+    @patch.object(catalog,"store_matches",lambda *args, **kwargs: [])  # pre-intake fixture
     def test_prior_channels_hold_and_dedup(self):
         doc=inventory("note-gen")
         entry=doc["applications"][0]
@@ -314,6 +317,15 @@ class StaticPairs(unittest.TestCase):
         with patch.dict(doc["deduplication"],spark_review_complete=False):
             self.assertFalse(catalog.eligibility(doc,"note-gen")["fetch_allowed"])
         self.assertEqual(catalog.eligibility(inventory("bruno"),"bruno")["static_class"],"localization-hold")
+
+    def test_promoted_internal_candidates_are_never_new_again(self):
+        intake = catalog.read(catalog.HERE / "candidate-intake.json")
+        self.assertTrue(intake)
+        for key in intake:
+            row = catalog.eligibility(inventory(key),key)
+            self.assertEqual(row["static_class"],"existing-channel")
+            self.assertIn("vendor-official",row["store_matches"])
+            self.assertFalse(row["fetch_allowed"] or row["vm_admitted"] or row["new_application_count"])
 
     def test_cross_batch_collisions_never_score(self):
         request=dict(apps=["inknote","super-productivity"],attempt=1)
