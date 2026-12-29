@@ -40,3 +40,4 @@ tr -d '\r' < "$guest/console" | sed -n 's/^MING_PUBLISHER27 //p' | tee -a "$out"
 tr -d '\r' < "$guest/console" | grep -E '^MING_STAGE|^MING_ERROR' | tail -20 || true
 [[ "$status" == 0 ]]
 grep -q '^MING_STAGE completed' "$guest/console"
+python3 tools/qa/publisher27/verify_pilot.py "$out" --commit "$GITHUB_SHA"

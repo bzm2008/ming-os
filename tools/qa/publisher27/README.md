@@ -112,3 +112,12 @@ an actual update. A moved commit with unchanged human version alone does not
 prove a new product version. Missing historic commits or a runtime transition
 remain explicit gaps. Verify the actual installed Store, desktop launchers,
 OS upgrade and user-state retention before recording final acceptance.
+
+To recheck a downloaded artifact independently, also confirm the GitHub job
+conclusion, matching workflow and checkout SHA. A failed or incomplete job
+cannot be promoted by a JSON file alone.
+
+```sh
+python3 tools/qa/publisher27/verify_pilot.py publisher27.jsonl --commit "$GITHUB_SHA"
+python3 -m unittest discover -s tests -p 'test_publisher*27.py'
+```
