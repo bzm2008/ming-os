@@ -34,7 +34,25 @@ readonly tea_version
 
 # Install runtime libraries from the existing signed Debian sources. No global
 # Node, npm, pip, developer toolchain or background AI session is installed.
-apt-get -yq --no-install-recommends install ca-certificates curl xz-utils unzip perl \
+# Only retry the read-only fetch phase. Package configuration is performed
+# once. Never change sources, accept unsigned archives or skip dependencies.
+fetch_runtime_libraries() {
+    local attempt
+    local -a opts=(-yq --no-install-recommends -o Acquire::Retries=3 -o Acquire::https::Timeout=45)
+    for attempt in 1 2 3; do
+        if apt-get "${opts[@]}" --download-only install "$@" >"$work/apt-download.log" 2>&1; then
+            apt-get "${opts[@]}" --no-download install "$@"
+            return
+        fi
+        tail -n 16 "$work/apt-download.log" >&2
+        if (( attempt == 3 )) || ! grep -Eiq 'broken pipe|connection (failed|reset|timed out)|could not connect|temporary failure resolving|temporarily unavailable|TLS connection was non-properly terminated|502 bad gateway|503 service unavailable|504 gateway' "$work/apt-download.log" ||
+                grep -Eiq 'unauthenticated|not signed|signature|hash sum mismatch|certificate verification failed' "$work/apt-download.log"; then
+            return 1
+        fi
+        sleep $((attempt*3))
+    done
+}
+fetch_runtime_libraries ca-certificates curl xz-utils unzip perl \
     desktop-file-utils libgtk-3-0t64 libnss3 libgbm1 libasound2t64 libxss1 libcups2t64 \
     libxkbcommon0 libxshmfence1 libgl1 libglib2.0-bin xdg-utils python3-aiohttp \
     python3-pyatspi python3-gi gir1.2-gtk-3.0 python3-pypdf python3-dbus \
