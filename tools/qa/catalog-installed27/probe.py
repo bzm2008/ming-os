@@ -255,6 +255,14 @@ def host_readback(vm, phase, completed):
             row['guest']['outcome'] = data['outcome']
             if type(data.get('cache_count')) is int and 0 <= data['cache_count'] <= 64:
                 row['guest']['cache_count'] = data['cache_count']
+            for count in ('search_named_cards', 'search_available_cards'):
+                if type(data.get(count)) is int and 0 <= data[count] <= 1000:
+                    row['guest'][count] = data[count]
+            if type(data.get('detail_identity_visible')) is bool:
+                row['guest']['detail_identity_visible'] = data['detail_identity_visible']
+            if data.get('outcome') == 'detail-timeout' and 'detail_failure_sha256' in data:
+                read_screenshot(vm, g, phase + '-detail-failure', data['detail_failure_sha256'])
+                row['guest']['detail_failure_sha256'] = data['detail_failure_sha256']
             if data.get('detail_verified') is True:
                 read_screenshot(vm, g, phase + '-detail', data['detail_sha256'])
                 row['guest']['detail_sha256'] = data['detail_sha256']

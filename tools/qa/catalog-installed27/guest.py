@@ -265,15 +265,20 @@ class Session:
             return None
         labels = ui['labels'](main)
         if not self.detail:
-            cards = [w for w in ui['mapped'](main) if isinstance(w, Gtk.Button)
-                     and w.has_css_class('store-shortcut') and plan['name'] in ui['labels'](w)
-                     and ui['button'](w.get_parent(), '安装' if phase == 'install' else '卸载')]
+            # Installed shortcut rows expose Open. Remove is intentionally
+            # available only after entering the genuine application detail.
+            named = [w for w in ui['mapped'](main) if isinstance(w, Gtk.Button)
+                     and w.has_css_class('store-shortcut') and plan['name'] in ui['labels'](w)]
+            cards = [w for w in named if ui['button'](w.get_parent(), '安装' if phase == 'install' else '打开')]
+            data['search_named_cards'] = len(named)
+            data['search_available_cards'] = len(cards)
             if len(cards) == 1:
                 ui['activate'](cards[0])
                 self.detail = True
             return None
         text = '\n'.join(labels)
-        if all(s in text for s in (plan['name'], plan['app'], 'Debian', plan['version'], 'Linux 原生')):
+        data['detail_identity_visible'] = all(s in text for s in (plan['name'], plan['app'], 'Debian', plan['version'], 'Linux 原生'))
+        if data['detail_identity_visible']:
             return ui['button'](main, '安装' if phase == 'install' else '卸载')
         return None
 
@@ -382,6 +387,8 @@ class Session:
                 self.readback(main, age)
             return True
         except Exception as exc:
+            if type(exc) is RuntimeError and str(exc) == 'detail-timeout' and not owner['focused_agent']():
+                data['detail_failure_sha256'] = capture(phase + '-detail-failure')
             finish(str(exc) if type(exc) is RuntimeError else 'unexpected')
 
 

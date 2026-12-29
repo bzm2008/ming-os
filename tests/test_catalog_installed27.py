@@ -58,6 +58,41 @@ class InstalledCatalogTests(unittest.TestCase):
             session.advance_launch(Main())
             self.assertEqual(events[-2:], [('observe', 'reopened'), ('finish', 'done')])
 
+    def test_installed_search_opens_detail_before_remove(self):
+        path = ROOT / 'tools/qa/catalog-installed27/guest.py'
+        guest_spec = importlib.util.spec_from_file_location('catalog_installed_guest', path)
+        guest = importlib.util.module_from_spec(guest_spec)
+        guest_spec.loader.exec_module(guest)
+
+        class Button:
+            def has_css_class(self, name):
+                return name == 'store-shortcut'
+
+            def get_parent(self):
+                return self
+
+        class Gtk:
+            pass
+
+        Gtk.Button = Button
+        row = Button()
+        clicks = []
+        available = []
+
+        def button(parent, label):
+            available.append(label)
+            return row if label == '打开' else None
+
+        widgets = {'labels': lambda unused: ['麒麟便签'], 'mapped': lambda unused: [row],
+                   'button': button, 'activate': lambda widget: clicks.append(widget)}
+        session = guest.Session.__new__(guest.Session)
+        session.search, session.detail = True, False
+        with patch.object(guest, 'Gtk', Gtk, create=True), patch.object(guest, 'ui', widgets, create=True),                 patch.object(guest, 'phase', 'remove', create=True), patch.object(guest, 'plan', {'name': '麒麟便签'}, create=True),                 patch.object(guest, 'data', {}, create=True):
+            self.assertIsNone(session.detail_button(row))
+            self.assertEqual(available, ['打开'])
+            self.assertEqual(clicks, [row])
+            self.assertTrue(session.detail)
+
     def test_source_identity_requires_curated_enabled_package(self):
         catalog = json.loads((ROOT / 'assets/ming-store-catalog/debian-apt.json').read_text())
         for package in select.APPS:
