@@ -1,1 +1,1 @@
-{"shards":[0],"shard_size":6,"memory":"2g","attempt":5,"mode":"history"}
+{"shards":[0,7,11],"shard_size":1,"memory":"2g","attempt":6,"mode":"current"}
