@@ -159,10 +159,20 @@ class Photos:
         def picked(paths):
             self.saving = True
             self.widget.set_sensitive(False)
-            worker = self.pool.submit(media.export, path, edit, paths[0], snapshot)
+            worker = self.pool.submit(media.export, path, edit, paths[0], snapshot, proposal)
             worker.add_done_callback(lambda job: GLib.idle_add(self.saved, job))
 
-        choose(self.window, "另存为新图片", picked, kind="save", name=path.stem + " - 编辑.png")
+        proposal = None
+
+        def suggest(value):
+            nonlocal proposal
+            if value is False:
+                self.window.notify("授权盘暂不可用，请手动选择保存位置。")
+            proposal = value or None
+            choose(self.window, "另存为新图片", picked, kind="save", name=path.stem + " - 编辑.png",
+                   folder=proposal[0] if proposal else None)
+
+        self.queue(media.photo_folder, suggest)
 
     def saved(self, job):
         self.saving = False

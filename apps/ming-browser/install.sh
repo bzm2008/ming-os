@@ -98,6 +98,9 @@ extensions = {
     "ming-browser@ming-os": {"installation_mode": "allowed", "updates_disabled": True},
 }
 if mode == "image":
+    # Do not lock the save dialog off. On an unmanaged single disk Firefox
+    # still defaults to direct downloads, just like the previous image.
+    policies.pop("PromptForDownloadLocation", None)
     # Defaults only. Keep acceleration decisions with Firefox and the driver.
     for key, value in {
         "media.ffmpeg.enabled": True,

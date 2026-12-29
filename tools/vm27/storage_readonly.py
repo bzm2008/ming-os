@@ -62,6 +62,9 @@ def run():
         os.fsync(stream.fileno())
     subprocess.run(["/usr/bin/zenity", "--info", "--title=Storage", "--text=Storage check complete"],
                    timeout=75, check=False)
+    helper = Path("/usr/lib/ming-os/storage-browser.py")
+    if helper.is_file() and helper.lstat().st_uid == 0:
+        subprocess.run(["/usr/bin/python3", "-IB", str(helper)], timeout=250, check=True)
 
 
 if __name__ == "__main__":
