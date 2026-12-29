@@ -52,11 +52,12 @@ def document(app, other):
     store = privacy.Portal()
     try:
         docs = store._documents()
-        fd = os.open(sample, os.O_PATH | os.O_NOFOLLOW)
-        try:
-            doc = str(docs.Add(dbus.types.UnixFd(fd), True, True, signature="hbb", timeout=6))
-        finally:
-            os.close(fd)
+        # Use the packaged export client to pass the newly created regular
+        # file with descriptor flags supported by this document portal.
+        path = Path(subprocess.check_output(["/usr/bin/flatpak", "document-export", str(sample)],
+                                            timeout=10, text=True).strip())
+        assert path.is_absolute() and path.name == sample.name
+        doc = path.parent.name
         assert re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", doc)
 
         def check_read(identity, allowed):
