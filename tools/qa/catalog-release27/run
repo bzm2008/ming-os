@@ -11,16 +11,19 @@ shard="${1:-0}"
 shard_size="${2:-6}"
 memory="${3:-2g}"
 mode="${4:-current}"
-[[ ( $memory == 2g || $memory == 4g ) && ( $mode == current || $mode == history ) ]]
+scale="${5:-100}"
+[[ ( $memory == 2g || $memory == 4g ) && ( $mode == current || $mode == history ) && ( $scale == 100 || $scale == 200 ) ]]
+scale_factor=$((scale / 100))
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 script="$root/tools/qa/catalog-release27"
 output="${RUNNER_TEMP:?}/catalog-release27-${shard}-${memory}"
 if [[ $mode == history ]]; then output="$output-history"; fi
+if [[ $scale == 200 ]]; then output="$output-scale200"; fi
 install -d -m700 "$output"
-python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --mode "$mode" > "$output/plan.json"
+python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --mode "$mode" --toolkit-scale "$scale" > "$output/plan.json"
 mapfile -t packages < <(python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --list)
 [[ ${#packages[@]} -gt 0 ]]
-lab="ming-catalog-r27-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$shard-$memory-$mode"
+lab="ming-catalog-r27-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$shard-$memory-$mode-$scale"
 image="$lab-base"
 container="$lab-session"
 context=$(mktemp -d "$RUNNER_TEMP/catalog-r27-context.XXXXXXXX")
@@ -79,6 +82,7 @@ session() {
       HOME=/home/catalogfixture USER=catalogfixture LOGNAME=catalogfixture PATH=/usr/bin:/bin \
       LANG=zh_CN.UTF-8 XDG_RUNTIME_DIR=/tmp/catalog-runtime XDG_SESSION_TYPE=x11 \
       XDG_CURRENT_DESKTOP=Ming XDG_SESSION_DESKTOP=ming DESKTOP_SESSION=ming LIBGL_ALWAYS_SOFTWARE=1 \
+      GDK_SCALE="$scale_factor" QT_SCALE_FACTOR="$scale_factor" QT_AUTO_SCREEN_SCALE_FACTOR=0 \
       xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' dbus-run-session -- \
       /usr/bin/python3 /opt/catalog/session.py "$package" "$stage" || status=$?
   copy_item "session/$stage.json" "$stage.json" || status=1

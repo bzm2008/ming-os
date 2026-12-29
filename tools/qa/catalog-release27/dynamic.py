@@ -1,5 +1,6 @@
 """Snapshot actual Debian signed APT DEP-11 identities used by the C04 provider."""
 import apt
+import gc
 import hashlib
 import importlib.util
 import json
@@ -53,6 +54,20 @@ def main():
     print(json.dumps({'apt_candidate_benchmark': benchmark}), flush=True)
     if trusted == 0:
         raise RuntimeError('actual python-apt candidate trust API rejected every managed Debian entry')
+    # Measure both cache paths before parsing the large DEP-11 YAML. Otherwise
+    # its allocations obscure the APT cache's memory footprint.
+    cache.close()
+    gc.collect()
+    benchmark['pss_after_direct_cache_close_bytes'] = process.memory_full_info().pss
+    started = time.monotonic()
+    batched = provider.trusted_debian_main_versions(additions)
+    benchmark['product_batch_open_lookup_close_seconds'] = round(time.monotonic() - started, 4)
+    benchmark['product_batch_trusted_candidates'] = len(batched)
+    gc.collect()
+    benchmark['pss_after_product_batch_close_bytes'] = process.memory_full_info().pss
+    print(json.dumps({'apt_candidate_benchmark_complete': benchmark}), flush=True)
+    if len(batched) != trusted:
+        raise RuntimeError('batched Store candidate verification differs from direct APT trust results')
     packages = set()
     indices = []
     outputs = subprocess.check_output(
@@ -72,18 +87,10 @@ def main():
                 packages.add(item['Package'])
     if len(packages) < 1000 or not indices:
         raise RuntimeError('authenticated DEP-11 inventory too small; cannot establish the baseline')
+    cache = apt.Cache()
     sources = {cache[name].candidate.source_name for name in packages
                if name in cache and cache[name].candidate}
     cache.close()
-    benchmark['pss_after_direct_cache_close_bytes'] = process.memory_full_info().pss
-    started = time.monotonic()
-    batched = provider.trusted_debian_main_versions(additions)
-    benchmark['product_batch_open_lookup_close_seconds'] = round(time.monotonic() - started, 4)
-    benchmark['product_batch_trusted_candidates'] = len(batched)
-    benchmark['pss_after_product_batch_close_bytes'] = process.memory_full_info().pss
-    print(json.dumps({'apt_candidate_benchmark_complete': benchmark}), flush=True)
-    if len(batched) != trusted:
-        raise RuntimeError('batched Store candidate verification differs from direct APT trust results')
     Path('/opt/catalog/dynamic.json').write_text(json.dumps({
         'packages': sorted(packages), 'source_packages': sorted(sources), 'indices': indices,
         'count': len(packages), 'apt_candidate_benchmark': benchmark, 'scope': 'Debian 13 main signed APT DEP-11 current archive baseline',

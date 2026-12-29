@@ -56,6 +56,7 @@ def main():
     parser.add_argument('--shard', type=int, default=0)
     parser.add_argument('--list', action='store_true')
     parser.add_argument('--mode', choices=['current', 'history'], default='current')
+    parser.add_argument('--toolkit-scale', type=int, choices=[100, 200], default=100)
     args = parser.parse_args()
     packages = channels()
     if not 1 <= args.shard_size <= 12 or not 0 <= args.shard < (len(packages) + args.shard_size - 1) // args.shard_size:
@@ -64,7 +65,7 @@ def main():
         print('\n'.join(packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]))
     else:
         print(json.dumps({'total_candidates': len(packages), 'baseline': BASELINE, 'shard': args.shard,
-                          'shard_size': args.shard_size, 'mode': args.mode, 'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
+                          'shard_size': args.shard_size, 'mode': args.mode, 'toolkit_scale_percent': args.toolkit_scale, 'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
 
 
 if __name__ == '__main__':

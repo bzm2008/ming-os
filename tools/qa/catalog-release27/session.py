@@ -301,7 +301,11 @@ def main():
     guard()
     package, stage = sys.argv[1:]
     require(stage in {'initial', 'post-update'}, 'invalid test phase')
+    factor = os.environ.get('GDK_SCALE', '1')
+    require(factor in {'1', '2'} and os.environ.get('QT_SCALE_FACTOR', '1') == factor,
+            'unexpected toolkit scale fixture')
     report = {'package': package, 'stage': stage, 'offline': True, 'ordinary_user': True,
+              'requested_toolkit_scale_percent': int(factor) * 100, 'fixture_screen_pixels': [1024, 768],
               'passed': False, 'launches': []}
     wm = conn = None
     try:
