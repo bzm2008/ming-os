@@ -1,0 +1,63 @@
+name: Ming 27 ONLYOFFICE launch-chain inventory
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/daily27/office-pair-request']
+permissions:
+  contents: read
+jobs:
+  inventory:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Require the reviewed pair and check synthetic refusals
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          python3 -IB tools/qa/daily27/office_pair.py select
+          python3 -IB -m unittest discover -s tests -p 'test_daily27_office*.py'
+          umask 077
+          install -d -m700 "$RUNNER_TEMP/packets" "$RUNNER_TEMP/report"
+      - name: Revalidate the APT signature and both matching GitHub release objects
+        run: |
+          set -euo pipefail
+          umask 077
+          timeout -k 5s 14m env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" \
+            /usr/bin/python3 -IB tools/qa/daily27/pins_source.py retrieve onlyoffice \
+            "$RUNNER_TEMP/packets" "$RUNNER_TEMP/report/report.json"
+      - name: Read package and application metadata without installation
+        run: |
+          set -euo pipefail
+          timeout -k 5s 4m docker build --platform linux/amd64 -t ming-office-static - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq && \
+              apt-get -yqq --no-install-recommends install python3
+          DOCKER
+          inspect_pair() {
+            timeout -k 5s 5m docker run --rm --init --platform linux/amd64 \
+              --network none --read-only --security-opt=no-new-privileges --cap-drop=ALL \
+              --user "$(id -u):$(id -g)" --memory=1536m --cpus=2 --pids-limit=100 \
+              --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m -e LANG=C.UTF-8 \
+              -v "$PWD/tools/qa/daily27:/qa:ro" -v "$RUNNER_TEMP/packets:/packets:ro" \
+              -v "$RUNNER_TEMP/report:/report:rw" ming-office-static /usr/bin/python3 -IB "$@"
+          }
+          inspect_pair /qa/pins_inspect.py onlyoffice /packets /report/report.json
+          inspect_pair /qa/office_pair.py audit "$GITHUB_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-onlyoffice-launch-audit
+          path: |
+            ${{ runner.temp }}/report/report.json
+            ${{ runner.temp }}/report/office.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Discard the two temporary objects
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/packets/current.deb" "$RUNNER_TEMP/packets/previous.deb"
