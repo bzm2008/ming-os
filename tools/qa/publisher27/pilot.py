@@ -79,7 +79,7 @@ def install(app_id, stages):
                 event("cancel", app_id=app_id)
                 wait_for(pane, ["检查软件源与安装计划"], 12).emit("clicked")
             wait_for(pane, [ui.ACTIONS[stage]], 90).emit("clicked")
-            expected = "打开" if stage == "install" else "检查软件源与安装计划"
+            expected = "打开" if stage in ("install", "update") else "检查软件源与安装计划"
             wait_for(pane, [expected], 390)
             assert len(records) == index + 1
     win.destroy()
@@ -89,6 +89,7 @@ def install(app_id, stages):
     reviewed = channel.review(app_id)
     assert reviewed["action"] == "current"
     event("no_update", app_id=app_id, current_commit=record["commit"], actual_update=False)
+    return record
 
 
 def visible(app):

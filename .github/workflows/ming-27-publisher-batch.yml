@@ -1,0 +1,53 @@
+name: Ming 27 publisher lifecycle by runtime
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/publisher27/batch-request.json']
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: plan
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s tests -p 'test_publisher*27.py'
+          python3 -m unittest discover -s tests -p 'test_flatpak27.py'
+          groups=$(python3 tools/qa/publisher27/groups.py)
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
+  cohort:
+    needs: plan
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Run signed package, offline window and upgrade checks
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends qemu-system-x86 socat
+          bash tools/qa/publisher27/batch-kvm "$GROUP"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-publisher-${{ matrix.group }}
+          path: ${{ runner.temp }}/publisher-batch
+          if-no-files-found: error
+          retention-days: 7
