@@ -77,6 +77,10 @@ CHECK_CATALOG
 cmp apps/ming-agent/app-chat/assets/tea-hills.svg "$root/usr/lib/ming-tea/app-chat/assets/tea-hills.svg"
 grep -Fq "['/assets/tea-hills.svg', 'image/svg+xml']" "$root/usr/lib/ming-tea/app-chat/main.mjs"
 cmp apps/ming-music/ming/main.cjs "$root/usr/share/ming-music/main.cjs"
+for item in sources.cjs jellyfin.cjs library.cjs player.mjs player.css preload.cjs package.json; do
+    cmp "apps/ming-music/ming/$item" "$root/usr/share/ming-music/$item"
+done
+test ! -e "$root/usr/share/ming-music/test"
 cmp apps/ming-music/ming/ming-music.svg "$root/usr/share/icons/hicolor/scalable/apps/ming-music.svg"
 cmp apps/ming-music/ming/NOTICE "$root/usr/share/doc/ming-music/NOTICE"
 cmp apps/papyrus/workbench/documents.py "$root/usr/share/ming-papyrus/workbench/documents.py"

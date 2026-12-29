@@ -1,8 +1,8 @@
 {
   "name": "ming-music",
   "productName": "听岚音乐",
-  "version": "0.1.8-ming.2",
-  "description": "Ming OS 本地音乐播放器，基于 CoCo Music",
+  "version": "0.1.8-ming.3",
+  "description": "基于 CoCo Music 的个人音乐库，可连接已授权的 Jellyfin 音乐库",
   "main": "main.cjs",
   "license": "GPL-3.0-only",
   "scripts": {

@@ -118,7 +118,7 @@ def validate(root, src, build, mapping):
     expected = {
         'ming-recorder': '27.0.0-1',
         'ming-share': '27.0.0-1',
-        'ming-music': '0.1.8+ming2-1',
+        'ming-music': '0.1.8+ming3-1',
         'ming-papyrus-workbench': '0.2.0-1',
         'ming-checksum': '0.1.0-1',
     }

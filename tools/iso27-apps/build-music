@@ -1,12 +1,12 @@
 #!/bin/bash
 # Usage: bash build-music SOURCE_DIR OUTPUT_DIR. Node 22.19+ builds the
-# offline subset. The full GPL source and this packager ship in the package.
+# pinned CoCo core. The full GPL source and this packager ship in the package.
 set -Eeuo pipefail
 umask 022
 [[ $# == 2 && $EUID != 0 && -d "$1/ming" && -d "$2" ]]
 src=$(realpath -e "$1")
 out=$(realpath -e "$2")
-version=0.1.8+ming2-1
+version=0.1.8+ming3-1
 dest="$out/ming-music_${version}_all.deb"
 [[ ! -e "$dest" && ! -L "$dest" ]]
 work=$(mktemp -d "${TMPDIR:-/tmp}/ming-music.XXXXXXXX")
@@ -30,12 +30,16 @@ node "$work/source/ming/build.cjs"
 cp -a "$work/source/ming/." "$lib/"
 # No test hooks are present in the launched renderer. They remain in source.
 mv "$lib/test" "$work/qa-only"
+for item in main.cjs sources.cjs jellyfin.cjs library.cjs player.mjs player.css preload.cjs package.json; do
+    cmp "$work/source/ming/$item" "$lib/$item"
+done
+test ! -e "$lib/test"
 install -Dm644 "$lib/ming-music.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/ming-music.svg"
 install -Dm644 "$lib/ming-music.desktop" "$pkg/usr/share/applications/ming-music.desktop"
 desktop-file-validate "$pkg/usr/share/applications/ming-music.desktop"
 cat > "$pkg/usr/bin/ming-music" <<'LAUNCH'
 #!/usr/bin/python3 -IB
-"""Launch one offline app. No user-supplied Electron flags or remote URLs."""
+"""Launch the music library. No user-supplied Electron flags or remote URLs."""
 import os
 import sys
 
@@ -61,8 +65,9 @@ Priority: optional
 Architecture: all
 Maintainer: Ming OS <media@example.invalid>
 Depends: ming-tea (>= 26.4.7~ming27dev), python3 (>= 3.9)
-Description: Tinglan, a local Ming OS music library and player based on CoCo Music
- Local playback, queues and optional playlist previews. No account required.
+Description: Tinglan, a personal music library and player based on CoCo Music
+ Local playback needs no account. An optional authorized Jellyfin library
+ supports joint search, mixed queues and local playlists.
  Corresponding source including build materials is in /usr/share/doc/ming-music.
 CONTROL
 dpkg-deb --root-owner-group --build "$pkg" "$dest"

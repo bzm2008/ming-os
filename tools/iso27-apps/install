@@ -98,8 +98,8 @@ runuser -u nobody -- env -i PATH="$work/runtime/bin:/usr/bin:/bin" HOME="$work/h
         sh build-workbench-deb.sh --version 0.2.0-1 "$MING_OFFICE_PPTX_WHEEL" "$3"
     ' bash "$src" "$inputs" "$out" "$helpers" "$tree"
 
-readonly music="$out/ming-music_0.1.8+ming2-1_all.deb"
-[[ $(dpkg-deb -f "$music" Package) == ming-music && $(dpkg-deb -f "$music" Version) == 0.1.8+ming2-1 ]]
+readonly music="$out/ming-music_0.1.8+ming3-1_all.deb"
+[[ $(dpkg-deb -f "$music" Package) == ming-music && $(dpkg-deb -f "$music" Version) == 0.1.8+ming3-1 ]]
 readonly tea="$out/ming-tea.deb"
 readonly papyrus="$out/ming-papyrus-workbench_0.2.0-1_all.deb"
 [[ $(dpkg-deb -f "$tea" Package) == ming-tea && $(dpkg-deb -f "$tea" Version) == "$tea_version" ]]

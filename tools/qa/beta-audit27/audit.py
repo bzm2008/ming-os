@@ -442,6 +442,11 @@ def check_music(fs, source):
                 and data("ming/NOTICE") == fs.cat("usr/share/doc/ming-music/NOTICE")
                 and data("ming/main.cjs") == fs.cat("usr/share/ming-music/main.cjs")
                 and data("build-music") == source_data(source,"tools/iso27-apps/build-music"),"music-corresponding-source")
+        if (source / "apps/ming-music/ming/jellyfin.cjs").is_file():
+            for child in ("sources.cjs", "jellyfin.cjs", "library.cjs", "player.mjs", "player.css",
+                          "preload.cjs", "package.json", "index.html"):
+                require(data("ming/"+child) == fs.cat("usr/share/ming-music/"+child)
+                        == source_data(source,"apps/ming-music/ming/"+child),"music-personal-source")
     require(not any(p.startswith("usr/share/ming-music/test/") for p in fs.entries),"music-test-hook")
     return dict(upstream_commit=upstream["commit"],upstream_version=upstream["version"],
                 original_files_verified=len(upstream["sha256"]),source_archive_sha256=sha(raw),license="GPL-3.0-only")
