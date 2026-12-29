@@ -1,0 +1,114 @@
+name: Ming 27 offline domestic DEB lifecycle
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/domestic-request']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scope:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      apps: ${{ steps.selection.outputs.apps }}
+      image: ${{ steps.selection.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: selection
+        run: |
+          python3 -B -m unittest discover -s tests -p test_domestic_lifecycle27.py
+          python3 -IB tools/qa/domestic27/media.py select >> "$GITHUB_OUTPUT"
+  offline:
+    needs: scope
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        app: ${{ fromJSON(needs.scope.outputs.apps) }}
+    env:
+      DOMESTIC_APP: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind the exact image job and audited candidate source
+        id: image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_PIN: ${{ needs.scope.outputs.image }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test ! -e "$RUNNER_TEMP/domestic-report.json"
+          echo '{"passed":false,"stage":"candidate"}' > "$RUNNER_TEMP/domestic-report.json"
+          read -r run sha digest bytes <<< "$IMAGE_PIN"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json profile.json ming-os-27.0.0-amd64.iso; do
+            test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
+          jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          path: pinned-domestic-source
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store.py
+            assets/ming-package-installer.py
+            assets/ming-store-core.py
+            assets/ming-store-control.py
+            assets/ming-store-catalog/vendor-official.json
+          sparse-checkout-cone-mode: false
+      - name: Verify official release API, license text and exact DEBs without executing payload
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng genisoimage
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -yqq --no-install-recommends install linux-image-virtual
+          fi
+          echo '{"passed":false,"stage":"official-objects"}' > "$RUNNER_TEMP/domestic-report.json"
+          install -d -m700 "$RUNNER_TEMP/objects"
+          timeout --kill-after=5s 720s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true CI=true \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/qa/domestic27/media.py "$DOMESTIC_APP" "$RUNNER_TEMP/objects"
+      - name: Fresh isolated KVM and a real local Store transaction per boot
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C pinned-domestic-source rev-parse HEAD)" = "$CANDIDATE_SHA"
+          sudo timeout --kill-after=15s 2100s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -B tools/vm27/domestic_probe.py "$RUNNER_TEMP" "$DOMESTIC_APP"
+          jq -e '.passed and .stage=="verified" and .old.dpkg_action=="install" and .new.dpkg_action=="upgrade"
+            and .remove.root_journal_confirmed and .new.guest.profile_retained and .remove.guest.profile_retained
+            and .online_store_tested==false' "$RUNNER_TEMP/domestic-report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-domestic-offline-${{ matrix.app }}
+          path: ${{ runner.temp }}/domestic-report.json
+          if-no-files-found: error
+          retention-days: 14
