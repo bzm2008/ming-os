@@ -147,8 +147,12 @@ def _set(state, app, resource, answer):
     _log(state, app, resource, answer)
 
 
-def set_access(app, resource, answer):
-    _change(lambda state: _set(state, app, resource, answer))
+def set_access(app, resource, answer, *, previous=None):
+    def apply(state):
+        if previous is not None and rule(state, app, resource) != previous:
+            raise ValueError("权限已更改，请刷新后重试。")
+        _set(state, app, resource, answer)
+    _change(apply)
 
 
 class Grant:
@@ -159,7 +163,7 @@ class Grant:
     def active(self):
         try:
             state = read()
-            return all(rule(state, self.app, key)["generation"] == generation
+            return all(generation and rule(state, self.app, key)["generation"] == generation
                        and rule(state, self.app, key)["decision"] != "deny"
                        for key, generation in self.generations.items())
         except (OSError, TypeError, ValueError, RecursionError):
@@ -185,6 +189,11 @@ def authorize(app, original, answer):
                 if answer == "existing":
                     raise ValueError("需要用户确认。")
                 if answer == "once":
+                    # Persist only an ask rule, never a reusable grant. Give even
+                    # the first request an epoch so a missing file stops its use.
+                    if not item["generation"]:
+                        state["rules"][app + "/" + resource] = {
+                            "decision": "ask", "generation": secrets.token_hex(12)}
                     _log(state, app, resource, "once")
                 else:
                     _set(state, app, resource, answer)
