@@ -18,8 +18,13 @@ REPOSITORIES = {
     "wj-markdown":"nlbwqmz/wj-markdown-editor", "esearch":"xushengfeng/eSearch",
     "deepchat":"ThinkInAIXYZ/deepchat", "appflowy":"AppFlowy-IO/AppFlowy",
     "nextai-translator":"nextai-translator/nextai-translator", "folo":"RSSNext/Folo",
+    "handy":"cjpais/Handy", "vibe":"thewh1teagle/vibe",
+    "readmd":"Natsummerance/readMD", "xournalpp":"xournalpp/xournalpp",
 }
 LICENSES = {"GPL-3.0","AGPL-3.0","Apache-2.0","MIT"}
+XOURNAL_TEXT_SHA = "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505"
+XOURNAL_TAGS = ("v1.3.8","v1.3.7")
+XOURNAL_HOLD = "license-text-hold"
 CHECK = "official-deb-pair-static-review-candidate"
 CONDITIONAL = "conditional-official-deb-pair"
 LOCALIZATION = "chinese-localization-review-hold"
@@ -50,7 +55,7 @@ def read(path, limit=2*1024**2):
 
 
 LOCKS = read(HERE/"locks.json")
-LOCK_DIGEST = "445c67806523b54f8e88d8efc39f8a7b15c96ca5b649a228aa05fa5df8f16cb0"
+LOCK_DIGEST = "f7478d1fcfb191c5d146a6a15e49e6aecef189f2c63c8046c45a5c5909195d94"
 
 
 def digest(obj):
@@ -61,6 +66,26 @@ def numeric(tag):
     hit = RELEASE.fullmatch(tag)
     require(hit, "not-stable")
     return tuple(int(x) for x in hit[1].split("."))
+
+
+def xournal_text(app,row):
+    # A content fingerprint for two specific source documents only. Never
+    # convert a NOASSERTION into an inferred SPDX or a binary license.
+    return (app=="xournalpp" and row.get("tag") in XOURNAL_TAGS
+            and row.get("license_spdx")=="NOASSERTION" and row.get("license_name")=="LICENSE"
+            and row.get("license_bytes")==18091 and row.get("license_sha256")==XOURNAL_TEXT_SHA)
+
+
+def xournal_source_review(row):
+    evidence=row.get("source_license_scope_review") or {}
+    root="https://github.com/xournalpp/xournalpp"
+    return (row.get("repository")=="xournalpp/xournalpp" and row.get("project",{}).get("repo_spdx")=="GPL-2.0"
+            and evidence.get("declared")=="GPL-2.0" and evidence.get("tagged_text_sha256_each")==XOURNAL_TEXT_SHA
+            and evidence.get("status")=="publisher-declared-standard-license-and-tagged-text"
+            and evidence.get("evidence")==[root,*[f"{root}/blob/{tag}/LICENSE" for tag in XOURNAL_TAGS]]
+            and tuple(s.get("tag") for s in row["source_licenses"])==XOURNAL_TAGS
+            and all(s.get("source_license_spdx")=="NOASSERTION" and s.get("source_license_sha256")==XOURNAL_TEXT_SHA
+                    and s.get("document_title")=="GNU GENERAL PUBLIC LICENSE" for s in row["source_licenses"]))
 
 
 def releases(app):
@@ -80,7 +105,8 @@ def releases(app):
                 and re.search(r"(amd64|x86_64|x64)",name,re.I)
                 and row["url"]==f"https://github.com/{repo}/releases/download/{tag}/{name}"
                 and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ",row["published_at"]), "object")
-        require(row["license_spdx"] in LICENSES and SHA.fullmatch(row["license_sha256"])
+        require((xournal_text(app,row) if app=="xournalpp" else row["license_spdx"] in LICENSES)
+                and SHA.fullmatch(row["license_sha256"])
                 and row["license_name"] in ("LICENSE","license.md") and type(row["license_bytes"]) is int
                 and 0<row["license_bytes"]<=256*1024,"license")
     require(all(rows[0][k]!=rows[1][k] for k in ("tag","release_id","asset_id","sha256","url"))
@@ -158,9 +184,20 @@ def eligibility(doc, app, location=STORE):
         return stop("inventory-not-eligible")
     if any(len(row[k])!=2 for k in ("source_licenses","release_assets")):
         return stop("incomplete-pair")
+    if app=="xournalpp":
+        if not xournal_source_review(row):
+            return stop("unverified-tag-license")
+        summary.update(license_review_required=True, tag_spdx="NOASSERTION",
+                       repository_spdx="GPL-2.0", license_variant_inferred=False,
+                       binary_license_verified=False)
     for asset,source,lock in zip(row["release_assets"],row["source_licenses"],locks):
         if any(asset.get(k)!=lock[k] for k in ("release_id","asset_id","tag","published_at","name","bytes","sha256","url")):
             return stop("asset-drift")
+        if app in ("handy","vibe","readmd","xournalpp") and not (
+                asset.get("asset_state")=="uploaded" and asset.get("filename")==lock["name"]
+                and asset.get("digest")=="sha256:"+lock["sha256"]
+                and asset.get("release_draft") is asset.get("release_prerelease") is False):
+            return stop("release-state-drift")
         if not (asset["format"]=="deb" and asset["release_page"]==f"https://github.com/{repo}/releases/tag/{lock['tag']}"
                 and source["tag"]==lock["tag"] and source["source_license_spdx"]==lock["license_spdx"]
                 and source["source_license_sha256"]==lock["license_sha256"] and source["bytes"]==lock["license_bytes"]
@@ -177,6 +214,12 @@ def eligibility(doc, app, location=STORE):
     # Bruno may be explicitly requested for static evidence only. Its current
     # language hold remains even against the older, preliminary inventory.
     classification = "localization-hold" if app=="bruno" else ("conditional" if stage==CONDITIONAL else "staged")
+    if app=="xournalpp":
+        classification=XOURNAL_HOLD
+    if app in ("handy","vibe","readmd"):
+        classification="conditional"
+        summary.update(models_reviewed=False,media_accessed=False,user_documents_accessed=False,
+                       online_services_tested=False,extra_downloads_allowed=False)
     summary.update(static_class=classification,fetch_allowed=True,inventory_status=stage,
                    adjacency_basis="curated-stable-desktop-snapshot",latest_at_execution_verified=False,
                    spark_snapshot_entries=dedup["spark_total_entries"])

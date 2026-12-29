@@ -67,15 +67,28 @@ def license_url(app,index):
     return f"https://raw.githubusercontent.com/{policy.REPOSITORIES[app]}/{lock['tag']}/{lock['license_name']}"
 
 
-def check_license(lock,body):
+def gpl2_structure(body):
+    normalized=b" ".join(body.lower().split())
+    markers=(b"gnu general public license version 2, june 1991",
+             b"terms and conditions for copying, distribution and modification",
+             b"no warranty",b"end of terms and conditions")
+    return normalized.startswith(markers[0]) and all(marker in normalized for marker in markers[1:])
+
+
+def check_license(lock,body,app=None):
     require(len(body)==lock["license_bytes"] and hashlib.sha256(body).hexdigest()==lock["license_sha256"],
             "license-identity")
+    if lock["license_spdx"]=="NOASSERTION" or app=="xournalpp":
+        require(policy.xournal_text(app,lock) and lock in policy.releases("xournalpp")
+                and gpl2_structure(body),"tag-license-not-confirmed")
+        return "GPL-v2-June-1991-text-only"
     text=b" ".join(body.lower().split())
     tokens={"GPL-3.0":(b"gnu general public license",b"version 3"),
             "AGPL-3.0":(b"gnu affero general public license",b"version 3"),
             "MIT":(b"permission is hereby granted",b"without warranty"),
             "Apache-2.0":(b"apache license",b"version 2.0")}
-    require(all(word in text for word in tokens[lock["license_spdx"]]),"license-text")
+    require(lock["license_spdx"] in tokens and all(word in text for word in tokens[lock["license_spdx"]]),"license-text")
+    return "source-document-matched"
 
 
 def save(path,record):
@@ -107,7 +120,8 @@ def public_inputs(app,packets,versions):
     rows=policy.releases(app)
     # Check both tagged licenses before ever requesting the first large file.
     for i,row in enumerate(rows):
-        check_license(row,source["small"](license_url(app,i),256*1024))
+        result=check_license(row,source["small"](license_url(app,i),256*1024),app)
+        versions[i]["source_text_evidence"]=result
         versions[i]["source_text_verified"]=True
     for i,(key,row) in enumerate(zip(policy.LABELS,rows)):
         result=source["download"](row,packets/(key+".deb"),github=True)

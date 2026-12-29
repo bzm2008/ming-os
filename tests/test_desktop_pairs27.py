@@ -35,11 +35,21 @@ def source(app):
               candidate_status=catalog.CHECK,priority="preferred",deduplication_status="no-match-in-reviewed-public-inventories",
               existing_brand_matches=[],release_assets=[],source_licenses=[])
     for row in catalog.releases(app):
-        data["release_assets"].append(dict(row,format="deb",
+        data["release_assets"].append(dict(row,format="deb",filename=row["name"],asset_state="uploaded",
+            release_prerelease=False,release_draft=False,digest="sha256:"+row["sha256"],
             release_page=f"https://github.com/{repo}/releases/tag/{row['tag']}"))
         data["source_licenses"].append(dict(tag=row["tag"],source_license_spdx=row["license_spdx"],
             source_license_sha256=row["license_sha256"],bytes=row["license_bytes"],binary_and_third_party_license_reviewed=False,
             source_license_page=f"https://github.com/{repo}/blob/{row['tag']}/{row['license_name']}"))
+    if app=="xournalpp":
+        root="https://github.com/xournalpp/xournalpp"
+        data["project"]["repo_spdx"]="GPL-2.0"
+        for info in data["source_licenses"]:
+            info["document_title"]="GNU GENERAL PUBLIC LICENSE"
+        data["source_license_scope_review"]=dict(declared="GPL-2.0",
+            tagged_text_sha256_each=catalog.XOURNAL_TEXT_SHA,
+            status="publisher-declared-standard-license-and-tagged-text",
+            evidence=[root,root+"/blob/v1.3.8/LICENSE",root+"/blob/v1.3.7/LICENSE"])
     return data
 
 
@@ -139,7 +149,7 @@ class StaticPairs(unittest.TestCase):
             self.assertFalse(any(v["bytes_verified"] for v in record["versions"]))
 
     def test_pairs_match_scope_and_unique_assets(self):
-        self.assertEqual(len(catalog.REPOSITORIES),12)
+        self.assertEqual(len(catalog.REPOSITORIES),16)
         ids=set()
         for app in catalog.LOCKS:
             rows=catalog.releases(app)
@@ -153,6 +163,87 @@ class StaticPairs(unittest.TestCase):
                 self.assertTrue(review.release_path(app,index).endswith("/releases/"+str(row["release_id"])))
         self.assertIn("/desktop/v1.20.0/",review.license_url("folo",0))
         self.assertTrue(review.license_url("bruno",0).endswith("/license.md"))
+
+    def test_omitted_root_is_not_a_known_writable_ancestor(self):
+        nodes={path:dict(directory=True,root_owned=True,writable_by_nonroot=False,mode="0o755")
+               for path in ("usr","usr/bin")}
+        row=archive.parent_info(nodes,"usr/bin/fixture")
+        self.assertEqual(row,dict(unlisted=1,unsafe=0,root_entry_unlisted=True,nonroot_ancestors_unlisted=0))
+        del nodes["usr/bin"]
+        nodes["usr"]["writable_by_nonroot"]=True
+        row=archive.parent_info(nodes,"usr/bin/fixture")
+        self.assertEqual((row["unsafe"],row["unlisted"],row["nonroot_ancestors_unlisted"]),(1,2,1))
+
+    def test_four_new_pairs_are_not_admissions(self):
+        targets={"handy":("v0.10.3","v0.10.2"),"vibe":("v3.4.0","v3.3.8"),
+                 "readmd":("v2.3.9","v2.3.8"),"xournalpp":("v1.3.8","v1.3.7")}
+        doc=inventory(*targets)
+        for app,tags in targets.items():
+            rows=catalog.releases(app)
+            self.assertEqual(tuple(row["tag"] for row in rows),tags)
+            result=catalog.eligibility(doc,app)
+            self.assertTrue(result["fetch_allowed"] and result["manual_review_required"])
+            self.assertFalse(result["new_application_count"] or result["release_approved"] or result["vm_admitted"])
+            if app=="xournalpp":
+                self.assertEqual(result["static_class"],"license-text-hold")
+                self.assertEqual(result["tag_spdx"],"NOASSERTION")
+                self.assertEqual(result["repository_spdx"],"GPL-2.0")
+                self.assertFalse(result["license_variant_inferred"])
+            else:
+                self.assertEqual(result["static_class"],"conditional")
+                self.assertFalse(result["models_reviewed"] or result["media_accessed"]
+                                 or result["extra_downloads_allowed"] or result["user_documents_accessed"])
+        with patch.dict(doc["applications"][0]["release_assets"][0],release_draft=True):
+            self.assertFalse(catalog.eligibility(doc,"handy")["fetch_allowed"])
+
+    def test_noassertion_is_specific_to_two_tagged_documents(self):
+        self.assertNotIn("NOASSERTION",catalog.LICENSES)
+        self.assertNotIn("GPL-2.0",catalog.LICENSES)
+        for item in catalog.releases("xournalpp"):
+            self.assertTrue(catalog.xournal_text("xournalpp",item))
+            self.assertFalse(catalog.xournal_text("vibe",item))
+            self.assertEqual(item["license_bytes"],18091)
+            self.assertEqual(item["license_sha256"],"f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505")
+            for edit in (dict(tag="v1.3.9"),dict(license_name="LICENSE.other"),
+                         dict(license_bytes=8),dict(license_spdx="GPL-2.0"),dict(license_sha256="0"*64)):
+                self.assertFalse(catalog.xournal_text("xournalpp",dict(item,**edit)))
+        body=(b" GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n"
+              b"TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION\n"
+              b"NO WARRANTY\nEND OF TERMS AND CONDITIONS")
+        self.assertTrue(review.gpl2_structure(body))
+        self.assertFalse(review.gpl2_structure(body.replace(b"Version 2",b"Version 3")))
+        self.assertFalse(review.gpl2_structure(body.split(b"NO WARRANTY")[0]))
+        with self.assertRaises(ValueError):
+            review.check_license(catalog.releases("xournalpp")[0],body,"xournalpp")
+        self.assertFalse(catalog.xournal_text("xournalpp",catalog.releases("note-gen")[0]))
+
+    def test_xournal_review_and_tag_drift_halt_before_download(self):
+        doc=inventory("xournalpp")
+        row=doc["applications"][0]
+        for subject,edit in ((row["project"],dict(repo_spdx="NOASSERTION")),
+                             (row,dict(source_license_scope_review={})),
+                             (row["source_license_scope_review"],dict(declared="GPL-2.0-or-later")),
+                             (row["source_license_scope_review"],dict(evidence=[])),
+                             (row["source_licenses"][1],dict(source_license_spdx="GPL-2.0")),
+                             (row["source_licenses"][0],dict(source_license_sha256="9"*64))):
+            with patch.dict(subject,edit):
+                self.assertFalse(catalog.eligibility(doc,"xournalpp")["fetch_allowed"])
+
+    def test_group_cannot_promote_xournal_or_drop_license_flag(self):
+        app="xournalpp"
+        record=dict(grouped(app,app),static_class="license-text-hold",tag_spdx="NOASSERTION",
+                    repository_spdx="GPL-2.0",pair_static_verified=False,license_review_required=True)
+        for version in record["versions"]:
+            version.update(source_text_verified=True,source_text_evidence="GPL-v2-June-1991-text-only")
+        request={"apps":[app],"attempt":1}
+        row=summary.group({app:record},request,"1"*40)["apps"][app]
+        self.assertEqual(row["status"],"license-text-hold")
+        self.assertTrue(row["requires_license_review"])
+        self.assertFalse(row["static_verified"])
+        for edit in (dict(license_review_required=False),dict(static_class="staged"),dict(pair_static_verified=True),
+                     dict(tag_spdx="GPL-2.0")):
+            with patch.dict(record,edit),self.assertRaises(ValueError):
+                summary.group({app:record},request,"1"*40)
 
     def test_arbitrary_targets_cannot_receive_tokens(self):
         for app,n in (("a/b",0),("note-gen",2),("note-gen",-1),("note-gen",False)):

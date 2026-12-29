@@ -44,7 +44,15 @@ def group(inputs,requested,source):
                 and all(type(record[k]) is type(v) and record[k]==v for k,v in policy.BOUNDARY.items()),"scope")
         status=record["static_class"]
         require(status in ("existing-channel","noncandidate","localization-hold","conditional",
-                           "staged","identity-hold"),"status")
+                           "staged","identity-hold",policy.XOURNAL_HOLD),"status")
+        if app=="xournalpp" and record["stage"]=="inspected":
+            require(status in (policy.XOURNAL_HOLD,"identity-hold","existing-channel")
+                    and record.get("license_review_required") is True
+                    and record.get("tag_spdx")=="NOASSERTION" and record.get("repository_spdx")=="GPL-2.0"
+                    and record.get("pair_static_verified") is False
+                    and all(v.get("source_text_verified") is True and
+                            v.get("source_text_evidence")=="GPL-v2-June-1991-text-only" for v in record["versions"]),
+                    "license-hold")
         if record["stage"]!="inspected":
             categories[app]=dict(status=status if record["stage"]=="skipped" else "incomplete")
             continue
@@ -55,7 +63,8 @@ def group(inputs,requested,source):
             status="risk-review"
         categories[app]={"status":status,"static_verified":record.get("pair_static_verified") is True,
                          "conditional":record.get("inventory_status")==policy.CONDITIONAL,
-                         "requires_locale_review":app=="bruno", "duplicates":[]}
+                         "requires_locale_review":app=="bruno", "requires_license_review":app=="xournalpp",
+                         "duplicates":[]}
         for key in identity_keys(record):
             seen.setdefault(key,set()).add(app)
     for key,brands in seen.items():

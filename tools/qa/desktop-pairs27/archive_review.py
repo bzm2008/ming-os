@@ -163,11 +163,15 @@ def new_audit(api):
 
 
 def parent_info(nodes,path):
-    result=dict(unlisted=0, unsafe=0)
+    result=dict(unlisted=0, unsafe=0, root_entry_unlisted=False, nonroot_ancestors_unlisted=0)
     for parent in PurePosixPath(path).parents:
         item=nodes.get(str(parent))
         if item is None:
             result["unlisted"]+=1
+            if str(parent)==".":
+                result["root_entry_unlisted"]=True
+            else:
+                result["nonroot_ancestors_unlisted"]+=1
         elif (not item["directory"] or not item["root_owned"] or item["writable_by_nonroot"]
               or int(item["mode"],8)&0o7000):
             result["unsafe"]+=1
@@ -236,6 +240,8 @@ def launchers(api,audit):
             entry["failure"]="desktop-command"
             continue
         found=[candidate for candidate in options if candidate in audit.nodes]
+        entry["package_path_hits"]=len(found)
+        entry["absolute_exec"]=parts[0].startswith("/")
         if len(found)!=1:
             entry["failure"]="ambiguous-or-external-command"
             continue
@@ -363,3 +369,7 @@ def pair(obj,packets):
         obj["static_class"]="existing-channel"
     elif not identity or not launch:
         obj["static_class"]="identity-hold"
+    if app=="xournalpp":
+        obj.update(pair_static_verified=False,license_review_required=True)
+        if not matches and identity and launch:
+            obj["static_class"]=policy.XOURNAL_HOLD

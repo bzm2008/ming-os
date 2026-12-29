@@ -16,6 +16,20 @@
 
 单项重试时只选择该应用，递增 attempt（1 至 99）。预留 esearch、deepchat、appflowy、nextai-translator、folo，只有主线同步完整双版本清单后才能抓取。当前快照中 Bruno 仅供中文界面待审资料收集。Jitsi 等条件候选保留原限制。没有进行人气或国产属性认定。
 
+补充组示例
+
+```json
+{"apps":["handy","vibe","readmd","xournalpp"],"attempt":3}
+```
+
+补充组以 cce1e235 中的 46 款清单为准。Handy 0.10.2 → 0.10.3、Vibe 3.3.8 → 3.4.0、ReadMD 2.3.8 → 2.3.9 均为有条件预审，只获取锁定的 DEB、官方发布元数据和许可文本。没有获取额外模型、启用麦克风、读取媒体或私人文件、调用云端模型或同步服务。模型许可与运行时权限留待独立审查。
+
+### Xournal++ 的许可限制
+
+仅对 xournalpp/xournalpp 的 Debian trixie x86_64 包 [v1.3.7](https://github.com/xournalpp/xournalpp/blob/v1.3.7/LICENSE) 和 [v1.3.8](https://github.com/xournalpp/xournalpp/blob/v1.3.8/LICENSE) 适用。cce1e235 记录仓库 SPDX 为 GPL-2.0，两份标签许可证的 API SPDX 均为 NOASSERTION。保留原值，不能据此确定 GPL-2.0-only 或 GPL-2.0-or-later。
+
+只有清单中人工范围说明和仓库声明均匹配，才允许在无凭据步骤核对两个标签的 LICENSE。每份必须为 18,091 字节，全文 SHA256 为 `f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505`，且正文结构须符合 GNU GPL Version 2, June 1991。任何一份不一致均不取包。满足条件只代表文本匹配。二进制许可、组件许可、商标和分发权仍未核准。报告保持 `license-text-hold` 或更严格的身份/重复限制，`pair_static_verified=false`。其他 NOASSERTION 条目仍拒绝。
+
 ## 输入与来源
 
 - 依赖主线 `tools/qa/daily27/community-candidates.json`、`pins_source.py`、`pins_inspect.py` 及 `tools/qa/brands27/second_review.py`。前七款核对主线 36 项快照及补充树 42 项快照，后五款从补充快照锁定。locks.json 独立绑定每款的仓库、两个正式版本、发布时间、release ID、asset ID、完整公开下载地址、字节数、SHA256 及各自标签下的源码许可。catalog.py 还固定了锁定文件的规范 JSON 摘要。修改版本须重新人工审阅，不在测试时切换候选。
