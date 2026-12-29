@@ -88,6 +88,8 @@ session() {
   copy_item "session/$stage.json" "$stage.json" || status=1
   for index in 1 2; do
     copy_item "session/$stage-$index.png" "$stage-$index.png" || status=1
+    # Optional failed-launch diagnostics never replace the accepted evidence.
+    copy_item "session/$stage-$index-direct.png" "$stage-$index-direct.png" || true
   done
   # Do not reconnect a network if a fixture application or descendant remains.
   docker exec "$container" sh -c 'pkill -KILL -u 10001 || true
