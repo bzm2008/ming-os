@@ -230,6 +230,7 @@ function render() {
   $('all').hidden = !count
   $('organize').hidden = !count || (target && !query)
   $('options').hidden = !!query
+  $('suggest').hidden = !query && !finding
   $('tracks').replaceChildren()
   $('content').scrollTop=0
   page=0
@@ -500,6 +501,25 @@ async function imported(result,autoplay=false) {
 async function pickFiles(kind) {
   await imported(await call('pick',kind))
 }
+let finding = false
+async function suggest() {
+  if (finding) { await call('cancelAI'); return }
+  const input = $('search'), query = input.value.trim()
+  if (!query) return
+  finding = true
+  $('suggest').textContent = '取消 AI'
+  try {
+    const plan = await call('suggest',query)
+    if (!plan || input.value.trim() !== query) return
+    if (await ask('核对 AI 建议','只在本机搜索「'+plan.query+'」'+(plan.action==='playlist'?'，并预览匹配的歌单。':'。'),'在本机查找')) {
+      await preview(plan)
+    }
+  } finally {
+    finding = false
+    $('suggest').textContent = 'AI 找歌'
+    $('suggest').hidden = !input.value.trim()
+  }
+}
 async function preview(plan) {
   if ($('dialog').open) {pendingPreview=plan;return}
   $('search').value=plan.query
@@ -549,6 +569,7 @@ async function init() {
   $('organize').onclick=()=>create(visible,intent($('search').value).query)
   $('all').onclick=()=>start(visible[0],visible)
   $('options').onclick=options
+  $('suggest').onclick=suggest
   $('more').onclick=fill
   $('search').oninput=()=>{navigation();render()}
   $('search').onkeydown=e=>{

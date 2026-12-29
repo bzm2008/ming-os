@@ -52,7 +52,8 @@ ACCOUNT_KEYRING_WAIT = 1.5
 # Tea and the browser predate this header. Keep their unlabelled requests in
 # the same switch as their labelled counterparts.
 SERVICE_ROUTES = {
-    "/v1/chat/completions": ("chat", ("ming-tea", "papyrus", "ming-search", "ming-media-assist", "ming-reader", "ming-tools")),
+    "/v1/chat/completions": ("chat", ("ming-tea", "papyrus", "ming-search", "ming-media-assist", "ming-reader", "ming-tools",
+                                      "ming-browser", "ming-music")),
     "/search": ("search", ("ming-browser",)),
     "/speech/transcribe": ("speech", ("ming-tea", "ming-media-assist")),
     "/im/session": ("im", ("ming-tea",)),
@@ -68,6 +69,7 @@ MESSAGES = {
     "expired": "SCA 登录已过期，请重新登录。",
     "denied": "SCA 拒绝了此请求。",
     "quota": "SCA 额度或频率已达上限。",
+    "billing_blocked": "当前无法确认仅使用套餐或免费次数，未使用按量余额。",
     "search_balance_empty": "没有可用的赠送搜索次数，按次搜索余额不足。请在 SCA 查看搜索额度和余额。",
     "credit_balance_empty": "按量余额为 0，请先充值或选择 Free 模型。",
     "conflict": "请求已处理或登录状态有变化，请检查账户后重试。",
@@ -474,7 +476,9 @@ class LocalServer(web.Server):
 
 class ScaBroker:
     def __init__(self, runtime_dir, *, keyring=None, request_upstream=None, host_proof=None,
-                 preferences_dir=None):
+                 preferences_dir=None, desktop=False):
+        # Standalone Tea and hosted relays have a separate billing policy.
+        self.desktop = desktop
         self.runtime_dir = Path(runtime_dir)
         self.path = self.runtime_dir / "ming-ai" / "sca.sock"
         self.preferences = ServicePreferences(preferences_dir or self.path.parent)
@@ -699,6 +703,8 @@ class ScaBroker:
                 pass
             except BrokerError:
                 raise
+        if status == 402:
+            raise BrokerError("quota", 429)
         if status in (408, 504):
             raise BrokerError("timeout", 504)
         if status == 503 and response.content_type == "application/json":
@@ -1019,6 +1025,31 @@ class ScaBroker:
             self.metadata = self.rejected_token = None
         return web.json_response({"loggedIn": False}, headers={"Cache-Control": "no-store"})
 
+    async def desktop_route(self, token, payload):
+        """Never authorize a charge from cached metadata, a model name or JWT claims."""
+        usage = await self.upstream_json("GET", MODEL_API + "/usage", token=token, timeout=6)
+        mode = usage.get("mode")
+        if mode == "free":
+            if usage.get("exhausted") is True:
+                raise BrokerError("quota", 429)
+            # The legacy JWT endpoint rejects "free" for accounts with a tier or
+            # balance, even if eligibility changes between these two requests.
+            model = "free"
+        elif mode == "paid":
+            # The current JWT route can bill the wallet after Auto quota runs
+            # out. No client-side estimate can prevent a concurrent overage.
+            raise BrokerError("billing_blocked", 403)
+        elif mode == "payg":
+            raise BrokerError("billing_blocked", 403)
+        else:
+            raise BrokerError("server", 502)
+        payload["model"] = model
+        for key in ("auto_preference", "billing_mode", "mode", "tier", "plan",
+                    "allow_free_models", "routing_mode", "routingMode", "provider", "user"):
+            payload.pop(key, None)
+        payload["metadata"] = {"request_id": payload["metadata"]["request_id"]}
+        return MODEL_API + "/chat/completions"
+
     async def chat(self, request):
         if self.active_models >= MAX_MODELS:
             return error_response(BrokerError("busy", 503))
@@ -1038,16 +1069,20 @@ class ScaBroker:
                 raise BrokerError("bad_request", 400) from error
 
             token, _ = await self.credentials(request)
-            cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
-            mode = cached.get("mode") or cached.get("plan", {}).get("key")
-            if payload["model"] == "auto" and mode == "free":
-                payload["model"] = "free"
-            if payload["model"] == "free":
-                payload.pop("auto_preference", None)
+            if self.desktop:
+                route = await self.desktop_route(token, payload)
+            else:
+                route = MODEL_API + "/chat/completions"
+                cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
+                mode = cached.get("mode") or cached.get("plan", {}).get("key")
+                if payload["model"] == "auto" and mode == "free":
+                    payload["model"] = "free"
+                if payload["model"] == "free":
+                    payload.pop("auto_preference", None)
             stream = payload.get("stream", False)
             self.metadata_until = 0
             headers = {"X-Request-ID": request_id, "Cache-Control": "no-store"}
-            async with self.upstream("POST", MODEL_API + "/chat/completions", token=token, payload=payload,
+            async with self.upstream("POST", route, token=token, payload=payload,
                                      request_id=request_id, stream=stream, timeout=CHAT_TIMEOUT) as response:
                 await self.check_status(response, token)
                 if stream:
@@ -1130,7 +1165,7 @@ class ScaService:
             self.thread.start()
 
         async def start():
-            broker = ScaBroker(runtime, preferences_dir=Path.home() / ".config" / "ming-account")
+            broker = ScaBroker(runtime, desktop=True, preferences_dir=Path.home() / ".config" / "ming-account")
             await broker.start()
             self.broker = broker
 

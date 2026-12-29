@@ -191,7 +191,7 @@ def validated(name, raw, sha, memory):
     w_hashes = ('extension_sha256', 'first_sha256', 'second_sha256')
     flags, numbers, hashes, literal = ((p_flags, p_numbers, p_hashes, {}) if name == 'papyrus' else
         (w_flags, (), w_hashes, {'input': 'synthetic citation envelopes', 'not_tested': WORKFLOW_LIMITS,
-                                 'extension_version': '0.7.6'}))
+                                 'extension_version': '0.7.7'}))
     require(type(raw) is dict and set(raw) <= common | set(flags) | set(numbers) | set(hashes) | set(literal)
             and type(raw.get('schema')) is int and raw['schema'] == 1 and type(raw.get('passed')) is bool
             and raw.get('source_commit') == sha and raw.get('product') == guest.DMI

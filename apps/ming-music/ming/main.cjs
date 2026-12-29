@@ -23,7 +23,7 @@ app.enableSandbox()
 protocol.registerSchemesAsPrivileged([{scheme, privileges:{standard:true,secure:true,stream:true}}])
 const lowMemory = os.totalmem() < 3 * 1024**3
 if (lowMemory) app.disableHardwareAcceleration()
-let db, win, grants, scan, busy = false, ready = false
+let db, win, grants, scan, assistant, busy = false, ready = false
 const actions = []
 function send(topic, value) {
   if (win && !win.isDestroyed() && ready) win.webContents.send('music:event',{topic,value})
@@ -64,6 +64,21 @@ async function command(action, data) {
       ready = true
       setImmediate(flush)
       return {lowMemory}
+    case 'cancelAI': assistant?.abort(); return
+    case 'suggest': {
+      if (assistant || !win.isFocused()) throw Error('请在当前窗口重试')
+      assistant = new AbortController()
+      try {
+        return await require('./assistant.cjs').suggest(data,async(username,query)=>{
+          const choice = await dialog.showMessageBox(win,{
+            type:'question',buttons:['取消','仅发送这段文字'],cancelId:0,defaultId:0,
+            message:'请铭荼解析找歌要求？',
+            detail:'账户：'+username+'\n\n'+query+'\n\n使用云端 AI 额度。曲库、音频和播放记录留在本机。歌单仍需另行确认。'
+          })
+          return choice.response === 1
+        },assistant.signal)
+      } finally { assistant=null }
+    }
     case 'cancel': scan?.abort(); return
     case 'pick': case 'migrate': {
       if (busy) throw Error('busy')
@@ -109,7 +124,7 @@ function start() {
     flush()
   })
   app.on('window-all-closed',()=>app.quit())
-  app.on('will-quit',()=>{ scan?.abort(); db?.close() })
+  app.on('will-quit',()=>{ scan?.abort(); assistant?.abort(); db?.close() })
   app.whenReady().then(async()=>{
     db = openLibrary(app.getPath('userData'))
     grants = require('./approval.cjs')(db)
@@ -124,13 +139,14 @@ function start() {
         webviewTag:false,devTools:false,preload:path.join(__dirname,'preload.cjs')}
     })
     win.removeMenu()
+    win.on('closed',()=>assistant?.abort())
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
     for (const ev of ['will-navigate','will-redirect','will-attach-webview']) win.webContents.on(ev,e=>e.preventDefault())
     ipcMain.handle('music:invoke',async(event,action,data)=>{
       if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== home) return {ok:false}
       try { return {ok:true,value:await command(action,data)} }
       catch (e) {
-        const message = e.name === 'AbortError' ? '已取消，曲库没有更改' :
+        const message = action === 'suggest' ? e.message : e.name === 'AbortError' ? '已取消，曲库没有更改' :
           ['applyMigration','confirmPlaylist'].includes(action) ? '预览已过期或曲目已变化，请重新预览。' :
           action === 'migrate' ? '请先退出 CoCo Music，再选择原版 coco.db 或 preferences.json。仅支持 0.1.8 格式。' :
           action === 'undo' ? '歌单已被编辑，无法自动撤销' : '操作未完成，请检查文件、可用空间或稍后重试'

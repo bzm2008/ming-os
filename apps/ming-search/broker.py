@@ -92,6 +92,7 @@ def run(mode, source, broker):
     except broker.AccountError as error:
         messages = {"auth": "请先登录 Ming 账户。", "expired": "登录已过期，请在 Ming 账户重新登录。",
                     "conflict": CONFLICT, "denied": "请求未获准，请在 Ming 账户中检查授权。",
+                    "billing_blocked": "暂不能仅使用套餐或免费次数，未使用按量余额。本机搜索仍然可用。",
                     "credit_balance_empty": "当前账户余额不足。", "quota": "额度或请求频率已达上限。",
                     "keyring": "请先解锁系统密钥环。", "preferences": "无法核对授权，请检查 Ming 账户。"}
         return {"error": messages.get(error.code, "Scallion 暂不可用。请检查网络和账户，仍可使用本机搜索。")}

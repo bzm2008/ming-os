@@ -1094,3 +1094,102 @@ def test_live_tea_monitor_tracks_same_name_switch_lock_and_logout():
                 assert node.returncode == 0, await node.stderr.read()
 
     asyncio.run(run())
+
+
+def test_desktop_rechecks_eligibility_before_each_request_and_never_sends_a_wallet_request():
+    async def run():
+        calls = []
+        sent = []
+        usage = {"mode": "free"}
+        fail = False
+
+        async def upstream(req):
+            calls.append(req.path)
+            assert req.headers["Authorization"] == "Bearer " + credential
+            if req.path == MODEL_API + "/usage":
+                return web.json_response(usage, status=503 if fail else 200)
+            if req.path == MODEL_API + "/models":
+                return web.json_response({"data": [{"id": "free"}]})
+            assert req.path == MODEL_API + "/chat/completions"
+            data = await req.json()
+            assert data["metadata"] == {"request_id": req.headers["Idempotency-Key"]}
+            assert not ({"mode", "tier", "billing_mode", "provider", "auto_preference"} & data.keys())
+            assert data["model"] == "free"
+            sent.append(data)
+            return web.json_response({"choices": [{"message": {"content": "ok"}}]})
+
+        async with fixture(upstream) as (broker, client, keyring):
+            broker.desktop = True
+            credential = token(time.time() + 300)
+            keyring.entry = {"token": credential}
+            body = {"model": "paid-model", "messages": [{"role": "user", "content": "合成问题"}],
+                    "mode": "paid", "tier": "pro", "auto_preference": "pay", "billing_mode": "credit",
+                    "provider": "custom", "metadata": {"request_id": "client", "is_admin": True}}
+            chat = "/v1/chat/completions"
+            assert (await document(client, "POST", chat, json=body))[0] == 200
+            assert calls == [MODEL_API + "/usage", MODEL_API + "/chat/completions"]
+            assert (await document(client, "GET", "/account"))[1]["mode"] == "free"
+            for usage, code in (({"mode": "payg"}, "billing_blocked"), ({"mode": "paid"}, "billing_blocked"),
+                                ({"mode": "free", "exhausted": True}, "quota"), ({}, "server")):
+                status, value = await document(client, "POST", chat, json=body)
+                assert status >= 400 and value["error"]["code"] == code
+            fail = True
+            assert (await document(client, "POST", chat, json=body))[0] == 503
+            assert len(sent) == 1
+            before = len(calls)
+            for app in ("ming-music", "ming-browser"):
+                assert (await document(client, "POST", "/preferences",
+                                       json={"capability": app + ".chat", "allowed": False}))[0] == 200
+                assert (await document(client, "POST", chat, headers={"X-Ming-App": app}, json=body))[0] == 403
+            assert len(calls) == before
+    asyncio.run(run())
+
+
+def test_ruoheng_account_bridge_routes_text_and_cancels_only_the_disconnected_host(monkeypatch):
+    ai = runpy.run_path(str(Path(__file__).resolve().parents[1] / "system/ming-ai/ming-ai"))
+    monkeypatch.delenv("MING_AI_LOCAL_MODEL_PORT", raising=False)
+
+    async def run():
+        started = asyncio.Event()
+        released = asyncio.Event()
+        async def upstream(req):
+            if req.path.endswith("/usage"):
+                return web.json_response({"mode": "free"})
+            assert req.path == MODEL_API + "/chat/completions"
+            data = await req.json()
+            assert data["model"] == "free" and data["messages"][0]["content"] == "合成页面"
+            if not data.get("stream"):
+                return web.json_response({"choices": [{"message": {"content": "摘要"}}]})
+            reply = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+            await reply.prepare(req)
+            await reply.write(FIRST)
+            started.set()
+            try:
+                await asyncio.sleep(20)
+            finally:
+                released.set()
+        async with fixture(upstream) as (broker, client, keyring):
+            keyring.entry = {"token": token(time.time()+300)}
+            broker.desktop = True
+            core = ai["MingAI"]()
+            core.use_account(broker)
+            core._require_key = lambda: pytest.fail("legacy credential path")
+            assert await asyncio.to_thread(core.chat, "合成页面", {"model": "custom"}) == "摘要"
+            events = []
+            stream = core.stream("合成页面", {}, lambda *args: events.append(args), owner=":1.7")
+            await asyncio.wait_for(started.wait(), 2)
+            for _ in range(100):
+                if events:
+                    break
+                await asyncio.sleep(.01)
+            assert events == [("StreamDelta", stream, 1, "你好")]
+            core.cancel_owner(":1.8")
+            assert not released.is_set()
+            core.cancel_owner(":1.7")
+            await asyncio.wait_for(released.wait(), 2)
+            assert (await document(client, "POST", "/preferences",
+                                   json={"capability": "ming-browser.chat", "allowed": False}))[0] == 200
+            with pytest.raises(ai["AIError"]):
+                await asyncio.to_thread(core.chat, "合成页面", {})
+            assert not core._owner_streams
+    asyncio.run(run())

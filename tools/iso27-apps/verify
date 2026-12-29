@@ -47,6 +47,8 @@ print('Verified dependency notices:', seen)
 NOTICES
 test -s /usr/share/ming-music/core/src/server/local/library.mjs
 test ! -e /usr/share/ming-music/test
+cmp /tmp/ming-build/apps/ming-music/ming/assistant.cjs /usr/share/ming-music/assistant.cjs
+tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/ming/assistant.cjs | cmp - /usr/share/ming-music/assistant.cjs
 cmp /tmp/ming-build/apps/ming-music/LICENSE /usr/share/doc/ming-music/copyright
 tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/build-music | cmp - /tmp/ming-build/tools/iso27-apps/build-music
 tar -xJOf /usr/share/doc/ming-music/source.tar.xz source/ming/main.cjs | cmp - /usr/share/ming-music/main.cjs

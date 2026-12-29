@@ -20,6 +20,8 @@ SERVICES = {
     "ming-tea.speech": ("铭荼 · 语音转写", "允许将语音发给转写服务。"),
     "ming-tea.im": ("铭荼 · 消息连接", "允许申请新连接。已有绑定请在铭荼中解除。"),
     "papyrus.chat": ("Papyrus · 文档助手", "允许发送问题和主动附上的文档内容。"),
+    "ming-browser.chat": ("若蘅 · 网页问答", "仅在发送问题时使用所选内容和当前对话。"),
+    "ming-music.chat": ("听岚 · AI 找歌", "仅发送确认的搜索词，曲库和播放记录留在本机。"),
     "ming-browser.search": ("若蘅 · 侧栏联网搜索", "仅通过账户服务发送搜索词。"),
     "ming-search.chat": ("全局搜索 · 询问 AI", "仅发送确认页展示的文字。本机搜索始终可用。"),
     "ming-reader.chat": ("铭阅 · 选段摘要", "仅发送预览后主动确认的文字。"),
@@ -38,7 +40,8 @@ ACCOUNT_ERRORS = {
     "offline": "暂时无法连接 Scallion，请检查网络后重试。",
     "timeout": "Scallion 响应超时，请重试。",
     "denied": "授权被拒绝，请重试。",
-    "quota": "授权请求过于频繁，请稍后重试。",
+    "quota": "额度或请求频率已达上限，请稍后重试。",
+    "billing_blocked": "暂不能仅使用套餐或免费次数，未使用按量余额。",
     "broker_unavailable": "系统 Scallion 服务暂不可用。",
 }
 

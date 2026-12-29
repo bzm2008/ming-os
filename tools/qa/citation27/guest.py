@@ -304,7 +304,7 @@ def selection(browser, root, server, launch):
         if server.served.is_set():
             addons = json.loads((root/'firefox/extensions.json').read_bytes())['addons']
             if any(a['id'] == 'ming-browser@ming-os' and a.get('active') and not a.get('appDisabled')
-                   and not a.get('userDisabled') and a.get('version') == '0.7.6' for a in addons):
+                   and not a.get('userDisabled') and a.get('version') == '0.7.7' for a in addons):
                 for wid in windows(TITLE):
                     if pid_of(wid) == browser.pid:
                         return foreground(wid, browser.pid)

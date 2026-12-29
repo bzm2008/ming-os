@@ -122,7 +122,7 @@ def test_stream_dbus_contract():
     source = ast.parse(Path(LOADER.path).read_text())
     functions = {method.name: method for method in ast.walk(source) if isinstance(method, ast.FunctionDef)}
     for name, decorator, signatures in [
-        ("Stream", "method", {"in_signature": "sa{sv}", "out_signature": "s"}),
+        ("Stream", "method", {"in_signature": "sa{sv}", "out_signature": "s", "sender_keyword": "sender"}),
         ("StreamDelta", "signal", {"signature": "sus"}),
         ("StreamDone", "signal", {"signature": "suu"}),
         ("StreamError", "signal", {"signature": "sss"}),

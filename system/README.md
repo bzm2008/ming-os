@@ -9,15 +9,14 @@ request activates its matching user unit (`SystemdService=`).
 
 ## ming-ai
 
-Purpose: route online chat and optional JPEG image prompts through SiliconCloud;
-it does not start or host local models.
+Ming OS 27 routes browser chat through the shared Scallion account. The service
+can also use an explicitly configured local model without cloud fallback.
 
 - Bus name and interface: `os.ming.AI1`
 - Object path: `/os/ming/AI1`
-- `Chat(prompt: s, options: a{sv}) -> response: s`; options include `model`
-  (default `Qwen/Qwen3.5-4B`), `max_tokens` (1024), `temperature` (0.7), and
-  optional `image_data_url` (base64 JPEG; image model defaults to
-  `Qwen/Qwen3-VL-8B-Instruct`).
+- `Chat(prompt: s, options: a{sv}) -> response: s` accepts `max_tokens` (1024),
+  `temperature` (0.7), and optional `image_data_url` (base64 JPEG). The account
+  broker selects the desktop model. Vision support depends on the upstream.
 - `CheckQuota() -> (remaining: i, limit: i)`; configure the process-local call
   limit with `MING_AI_QUOTA_LIMIT`, where `0` means unlimited. The counter resets
   when the service exits.
@@ -50,28 +49,15 @@ error message begins with `code:<enum>: ` followed by a human-readable message.
 | `server` | HTTP 5xx, unexpected non-200 responses outside 4xx, invalid response format, or SSE ending without a completion marker |
 | `bad_request` | Empty prompt, invalid options, or other HTTP 4xx |
 
-### API key
+### Desktop credentials
 
-Key lookup order is `MING_SILICONFLOW_KEY` in the service environment,
-`~/.config/ming/secrets.env` (`MING_SILICONFLOW_KEY=...`, file mode `0600`),
-then `siliconflow.key` in `~/.baiwork/config.json`. The existing config schema is
-not modified. If it contains `siliconflow.key_ref` but no earlier source resolves
-the key, `Chat` returns an actionable error rather than issuing an empty or
-unauthorized request.
-
-The target machine's account provisioning or secret-enrollment step must write
-the key to the user's `~/.config/ming/secrets.env` with mode `0600`, or provide
-`MING_SILICONFLOW_KEY` in the user service manager environment. The image build
-does not have the secret and does not write it. Currently there is no automatic
-key enrollment/writer in this repository; the account owner or the trusted
-provisioning operator must supply it. Never put the key in the image or commit
-it to this repository.
-
-Both methods use the same key lookup and share the local call quota. Stream
-workers read SSE with `urllib` and `readline()` and dispatch chunks as they
-arrive. `MingAI.idle()` and the GLib timer in `system/ming-ai/ming-ai` implement
-the 5-minute idle timeout. Active streams keep the service running. The idle
-countdown resumes once the last stream finishes.
+The D-Bus service uses the account broker described below. It does not read
+legacy SiliconCloud credentials or fall back to a different paid key.
+Explicitly setting `MING_AI_LOCAL_MODEL_PORT` on the service selects the
+existing text-only loopback provider. An invalid port or local failure stops
+the operation. Replies go to the requesting D-Bus connection. When the native
+host disconnects, the cloud stream is closed. Already delivered input cannot
+be withdrawn. The five-minute idle timeout still applies.
 
 ### SCA for Ming Agent
 
