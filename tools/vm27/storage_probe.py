@@ -142,6 +142,7 @@ OnlyShowIn=Ming;
             g.is_file('/usr/lib/firefox-esr/ming-storage.cfg'))
         (vm.out/'storage-coverage.json').write_text(json.dumps(dict(
             source=build['source_commit'], required=vm.storage_browser,
+            browser_in_scope=vm.storage_browser and not getattr(vm, 'storage_recovery_only', False),
             checks=['firefox_portal', 'photo_export', 'scratch_encode', 'directory_binding',
                     'synthetic_hibr_header','two_ntfs_variants','bitlocker_signature','appimage_payload'], legacy_skipped=not vm.storage_browser), indent=2))
         if vm.storage_browser:
@@ -149,7 +150,11 @@ OnlyShowIn=Ming;
             require(g.is_file('/usr/local/lib/ming-os/ming_appimage_storage.py') and
                     g.is_file('/usr/local/bin/ming-appimage-installer'), 'missing installed AppImage service')
             paths.update(fixture_files(vm.work))
-            paths['/usr/lib/ming-os/storage-browser.py'] = Path(__file__).with_name('storage_browser.py').read_bytes()
+            if getattr(vm, 'storage_recovery_only', False):
+                (vm.out/'storage-firefox.json').write_text(json.dumps(
+                    dict(tested=False, reason='independent_recovery_only', acceptance=False)))
+            else:
+                paths['/usr/lib/ming-os/storage-browser.py'] = Path(__file__).with_name('storage_browser.py').read_bytes()
         else:
             (vm.out/'storage-firefox.json').write_text(json.dumps({'tested':False, 'reason':'older_image'}))
         for role in ('guest','user','readonly'):
@@ -324,7 +329,7 @@ def exercise(vm, secret):
             vm.wait('storage-active-user', 'Storagecheckcomplete', 110, 2)
             vm.key('ret')
             time.sleep(1)
-            if vm.storage_browser:
+            if vm.storage_browser and not getattr(vm, 'storage_recovery_only', False):
                 browser_download(vm)
             normal_power(vm, 'shutdown')
             with appliance(vm, True) as (g, current):
@@ -333,13 +338,15 @@ def exercise(vm, secret):
                 require(g.is_file(evidence) and not g.is_symlink(evidence) and g.filesize(evidence) < 1024,
                         'missing active account result')
                 result = json.loads(g.read_file(evidence))
-                if vm.storage_browser:
+                if vm.storage_browser and not getattr(vm, 'storage_recovery_only', False):
                     browser_evidence(vm, g)
             require(set(result) <= {'passed', 'stage', 'ntfs_sha256', 'vfat_sha256', 'error',
                                     'synthetic_hibr_header', 'existing_directory', 'signature_locked',
                                     'nvme_ntfs_unmounted_unknown', 'nvme_ntfs_count'}
-                    and all(type(value) is bool or re.fullmatch('[a-zA-Z0-9_-]{1,64}', value)
-                            for value in result.values()), 'bad evidence')
+                    and all(type(value) is bool or
+                            (key=='nvme_ntfs_count' and type(value) is int and value==2) or
+                            (type(value) is str and re.fullmatch('[a-zA-Z0-9_-]{1,64}',value))
+                            for key,value in result.items()), 'bad evidence')
             (vm.out/'storage-readonly.json').write_text(json.dumps(result, indent=2))
             digest = hashlib.sha256(storage_media.TEXT).hexdigest()
             wanted = dict(passed=True, stage='verified', ntfs_sha256=digest, vfat_sha256=digest,
@@ -367,4 +374,8 @@ def exercise(vm, secret):
         verify_windows(vm, phase)
     require(len({r['source_sha256'] for r in results.values()})==1,'changed document')
     require(checked(vm,'setup')==check,'identity changed')
+    if getattr(vm, 'storage_recovery_only', False):
+        (vm.out/'storage-recovery-only.json').write_text(json.dumps(
+            dict(recovery_passed=True, full_acceptance=False, browser_tested=False)))
+        return
     (vm.out/'passed.txt').write_text('Separate ext4 volumes, one USB disk, disconnect, reattach by UUID and restore\n')
