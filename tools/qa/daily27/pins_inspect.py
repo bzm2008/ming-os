@@ -10,6 +10,9 @@ import subprocess
 import sys
 import tarfile
 
+# Python -I intentionally excludes both cwd and the script directory.
+# This path is the read-only QA mount, separate from untrusted packet data.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pins_source import (
     AuditError, LABELS, POLICY, SHA256, VERSION, candidates, failure_code,
     require,
