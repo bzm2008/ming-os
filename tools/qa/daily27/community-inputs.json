@@ -19,10 +19,15 @@
         "https://readest.com/zh",
         "https://readest.com/docs/getting-started"
       ],
-      "locale_evidence_type": "official-Chinese-site",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "只读合成 EPUB/PDF，关闭云同步/AI查询，未授权书籍不访问。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v0.12.26",
+        "url": "https://github.com/readest/readest/tree/v0.12.26/apps/readest-app/public/locales",
+        "details": "当前标签目录实际存在 zh-CN 和 zh-TW。"
+      }
     },
     {
       "app_id": "folo",
@@ -45,10 +50,15 @@
         "https://app.folo.is",
         "https://github.com/RSSNext/Folo"
       ],
-      "locale_evidence_type": "Chinese-translation-feature-official-not-app-ui-proof",
-      "priority": "preferred",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
       "qa_scope": "仅授权 RSS/合成本地 feed，不接真实账号、受限站点或AI收费服务。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "desktop/v1.20.0",
+        "url": "https://github.com/RSSNext/Folo/tree/desktop/v1.20.0/locales/app",
+        "details": "当前桌面发布标签 app locale 实际含 zh-CN.json 和 zh-TW.json。"
+      }
     },
     {
       "app_id": "vnote",
@@ -66,12 +76,17 @@
       ],
       "publisher_docs": [
         "https://docs.vnote.fun",
-        "https://github.com/vnotex/vnote/blob/master/README_zh_CN.md"
+        "https://github.com/vnotex/vnote/blob/master/README_zh_CN.md",
+        "https://docs.vnote.fun/editing/snippets/"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "publisher-documentation-explicit-Chinese-UI",
       "priority": "preferred",
       "qa_scope": "Qt 本地文档；安全 AppImage FUSE/图形启动待真实隔离验证。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "url": "https://docs.vnote.fun/editing/snippets/",
+        "details": "官方VNote文档明确Language设置可使用Chinese interface。"
+      }
     },
     {
       "app_id": "note-gen",
@@ -91,10 +106,15 @@
         "https://notegen.top",
         "https://github.com/codexu/note-gen/blob/dev/README.zh-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "普通本地笔记不依赖付费AI；不调用第三方代理/模型服务。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "note-gen-v0.43.0",
+        "url": "https://github.com/codexu/note-gen/tree/note-gen-v0.43.0/messages",
+        "details": "当前发布标签 messages 目录含 zh.json。"
+      }
     },
     {
       "app_id": "gopeed",
@@ -181,10 +201,15 @@
       "publisher_docs": [
         "https://github.com/nextai-translator/nextai-translator/blob/main/README-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
-      "priority": "preferred",
-      "qa_scope": "不请求非授权AI服务/账号、不开启全局划词监控；只有合成文本/合法用户明确授权模型接口可后续检验。",
-      "architecture_evidence": "filename-explicit"
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
+      "qa_scope": "不请求非授权AI服务/账号、不开启全局划词监控；只有合成文本/合法用户明确授权模型接口可后续检验。 官方README注明需要获得获准OpenAI或Azure API key；推荐第三方转发服务单独审查，本轮不使用。实际翻译服务未验。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v0.6.87",
+        "url": "https://github.com/nextai-translator/nextai-translator/tree/v0.6.87/src/common/i18n/locales",
+        "details": "当前发布标签实际含 zh-Hans 与 zh-Hant。"
+      }
     },
     {
       "app_id": "koodo-reader",
@@ -205,10 +230,15 @@
         "https://koodoreader.com",
         "https://github.com/koodo-reader/koodo-reader/blob/dev/README_cn.md"
       ],
-      "locale_evidence_type": "official-README-explicit-zh-CN-locale",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "仅合成/用户授权材料与本地标注；云同步和增值功能不测试、不下载外部书籍。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v2.5.1",
+        "url": "https://github.com/koodo-reader/koodo-reader/blob/v2.5.1/src/assets/locales/zh-CN.json",
+        "details": "当前标签 zh-CN.json 实际存在，83214字节，官网README亦明确简繁中文。"
+      }
     },
     {
       "app_id": "appflowy",
@@ -225,12 +255,18 @@
       ],
       "publisher_docs": [
         "https://appflowy.com",
-        "https://github.com/AppFlowy-IO/AppFlowy"
+        "https://github.com/AppFlowy-IO/AppFlowy",
+        "https://appflowy.com/what-is-new"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "以后仅合成本地文档和任务，不接云同步、AI或企业账号；需查实际离线模式。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "0.16.0",
+        "url": "https://github.com/AppFlowy-IO/AppFlowy/tree/0.16.0/frontend/resources/translations",
+        "details": "当前标签源码实际含 zh-CN.json 和 zh-TW.json。官方版本日志亦明确桌面中文UI。"
+      }
     },
     {
       "app_id": "trilium",
@@ -251,10 +287,15 @@
         "https://triliumnotes.org/zh-Hans/",
         "https://docs.triliumnotes.org/developer-guide/concepts/i18n"
       ],
-      "locale_evidence_type": "official-Chinese-site-and-translation-guide",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "合成本地笔记与导出；不用真实云盘、网页剪藏或收费模型。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v0.109.0",
+        "url": "https://github.com/TriliumNext/Trilium/tree/v0.109.0/apps/client/src/translations",
+        "details": "当前发布标签实际含 cn 与 tw 语言目录。"
+      }
     },
     {
       "app_id": "logseq",
@@ -273,7 +314,7 @@
         "https://logseq.com",
         "https://github.com/logseq/logseq"
       ],
-      "locale_evidence_type": "official-project-Chinese-community-not-ui-proof",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "conditional",
       "qa_scope": "候选 AppImage 必须保留 Electron 沙盒，不对真实旧图谱迁移；合成图谱测试。",
       "architecture_evidence": "filename-explicit",
@@ -284,6 +325,11 @@
           "https://github.com/logseq/logseq/issues/11544"
         ],
         "details": "官方旧版本问题记录有Electron沙盒启动失败；不是当前2.0.x的实测故障，需单独安全启动验证，禁止--no-sandbox。"
+      },
+      "locale_source_evidence": {
+        "tag": "2.0.4",
+        "url": "https://github.com/logseq/logseq/tree/2.0.4/src/resources/dicts",
+        "details": "当前标签源码目录实际含 zh-cn.edn 与 zh-hant.edn。"
       }
     },
     {
@@ -306,7 +352,11 @@
       "locale_evidence_type": "official-project-localization-source-check-pending",
       "priority": "reserve",
       "qa_scope": "官方 DEB 文件名未显式标架构，需先取得明确架构证据；只用本地笔记。",
-      "architecture_evidence": "generic-filename-architecture-unverified"
+      "architecture_evidence": "generic-filename-architecture-unverified",
+      "source_license_scope_review": {
+        "status": "mixed-directory-license",
+        "details": "根 LICENSE 明确默认AGPL-3.0-or-later，但子目录独立LICENSE优先，尤其服务器组件例外。二进制许可与架构证据另审。"
+      }
     },
     {
       "app_id": "anytype",
@@ -328,7 +378,16 @@
       "locale_evidence_type": "official-project-localization-source-check-pending",
       "priority": "conditional",
       "qa_scope": "可能为非标准源代码许可；独立核实供应商允许范围，保持本地/离线合成资料，不登录账户。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v0.58.0",
+        "url": "https://github.com/anyproto/anytype-ts/blob/v0.58.0/src/json/lang.ts",
+        "details": "源码语言映射含 zh-CN 与 zh-TW；未证明对应桌面所有界面翻译资源。"
+      },
+      "source_license_scope_review": {
+        "status": "custom-source-available",
+        "details": "Any Source Available License 1.0 限非商业使用或获许网络商业使用；直接向用户提供正式原包亦须遵守其范围，不推断再分发和商业部署权。"
+      }
     },
     {
       "app_id": "notesnook",
@@ -347,10 +406,15 @@
         "https://notesnook.com/",
         "https://github.com/streetwriters/notesnook"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
-      "priority": "conditional",
+      "locale_evidence_type": "current-intl-locale-directory-no-Chinese-evidence",
+      "priority": "reserve",
       "qa_scope": "需核查是否无需账户可新建笔记及真实沙盒，用户私密资料不用于测试。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v3.4.15",
+        "url": "https://github.com/streetwriters/notesnook/tree/v3.4.15/packages/intl/locale",
+        "details": "当前标签intl locale目录实际列12种locale文件，未找到zh；不能声称当前有简体或繁体UI。"
+      }
     },
     {
       "app_id": "localsend",
@@ -370,10 +434,15 @@
         "https://localsend.org",
         "https://github.com/localsend/localsend/blob/main/support/readme/README_ZH.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "只用隔离网络的两台临时设备和合成文件，不向局域网真实设备发包。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v1.19.1",
+        "url": "https://github.com/localsend/localsend/tree/v1.19.1/app/assets/i18n",
+        "details": "当前发布标签实际含 zh-CN.json、zh-HK.json 和 zh-TW.json。"
+      }
     },
     {
       "app_id": "qtscrcpy",
@@ -416,10 +485,15 @@
         "https://tabby.sh",
         "https://github.com/Eugeny/tabby"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "仅本地终端合成命令，不连接用户真实 SSH、串口或服务器。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v1.0.238",
+        "url": "https://github.com/Eugeny/tabby/tree/v1.0.238/locale",
+        "details": "当前标签源码目录实际含 zh-CN.po 与 zh-TW.po。"
+      }
     },
     {
       "app_id": "beekeeper-studio",
@@ -473,10 +547,15 @@
         "https://www.usebruno.com/",
         "https://github.com/usebruno/bruno/blob/main/docs/readme/readme_cn.md"
       ],
-      "locale_evidence_type": "official-Chinese-README-not-UI-proof",
-      "priority": "preferred",
+      "locale_evidence_type": "Chinese-README-only-current-UI-English-metadata",
+      "priority": "conditional",
       "qa_scope": "只用回环HTTP合成端点，清理环境变量，不提供真实Token或数据。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v4.4.0",
+        "url": "https://github.com/usebruno/bruno/tree/v4.4.0/packages/bruno-app/src/i18n/translation",
+        "details": "当前标签UI翻译目录只列 en.json。中文README不证明中文界面。"
+      }
     },
     {
       "app_id": "super-productivity",
@@ -497,10 +576,15 @@
         "https://super-productivity.com/",
         "https://super-productivity.com/download/"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "普通本地待办与定时器；不连接真实日历、GitHub或计费。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v20.4.0",
+        "url": "https://github.com/super-productivity/super-productivity/tree/v20.4.0/src/assets/i18n",
+        "details": "官方当前标签源码目录实际含 zh.json 与 zh-tw.json。"
+      }
     },
     {
       "app_id": "losslesscut",
@@ -577,7 +661,7 @@
         "https://copyq.readthedocs.io/en/latest/translations.html",
         "https://github.com/hluk/CopyQ"
       ],
-      "locale_evidence_type": "official-translation-guide-Chinese-example-not-full-UI-proof",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "conditional",
       "qa_scope": "高隐私要求：不默认常驻，不读取密码/真实剪贴板，先验敏感内容排除、拒绝及清空。",
       "architecture_evidence": "filename-explicit",
@@ -587,6 +671,11 @@
           "https://copyq.readthedocs.io/en/stable/scripting-api.html"
         ],
         "details": "剪贴板历史可能读取私密浏览会话复制数据；只有用户明确启用、真实敏感数据排除和清空能力通过后才可作为可选渠道。"
+      },
+      "locale_source_evidence": {
+        "tag": "v17.0.0",
+        "url": "https://github.com/hluk/CopyQ/blob/v17.0.0/translations/copyq_zh_CN.ts",
+        "details": "当前标签简体中文翻译文件实际存在，180212字节。"
       }
     },
     {
@@ -606,10 +695,15 @@
         "https://deepchat.thinkinai.xyz/",
         "https://github.com/ThinkInAIXYZ/deepchat/blob/dev/README.zh.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
-      "priority": "preferred",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
       "qa_scope": "仅普通界面或零计费合成模型；不连接实际MCP工具/真实资料/账户。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v1.2.0",
+        "url": "https://github.com/ThinkInAIXYZ/deepchat/tree/v1.2.0/src/renderer/src/i18n",
+        "details": "当前标签实际含 zh-CN/zh-HK/zh-TW。"
+      }
     },
     {
       "app_id": "xournalpp",
@@ -629,10 +723,26 @@
         "https://xournalpp.github.io",
         "https://github.com/xournalpp/xournalpp"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "Debian trixie 相符的官方包；合成讲义与手写轨迹，不用真实学习资料。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v1.3.8",
+        "url": "https://github.com/xournalpp/xournalpp/blob/v1.3.8/po/zh_CN.po",
+        "details": "当前标签中文 gettext 文件实际存在，144138字节。"
+      },
+      "source_license_scope_review": {
+        "status": "publisher-declared-standard-license-and-tagged-text",
+        "declared": "GPL-2.0",
+        "evidence": [
+          "https://github.com/xournalpp/xournalpp",
+          "https://github.com/xournalpp/xournalpp/blob/v1.3.8/LICENSE",
+          "https://github.com/xournalpp/xournalpp/blob/v1.3.7/LICENSE"
+        ],
+        "tagged_text_sha256_each": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
+        "details": "GitHub仓库自身 SPDX GPL-2.0；两个tag LICENSE正文开头明确GNU GPL Version 2, June 1991，全文SHA相同；tag License API仍NOASSERTION，保留原值，未完成二进制及所有依赖许可审核。"
+      }
     },
     {
       "app_id": "opencomic",
@@ -651,10 +761,15 @@
         "https://opencomic.app",
         "https://github.com/ollm/OpenComic"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "conditional",
       "qa_scope": "仅合成图片CBZ，不接在线漫画来源、不获取受保护内容。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v2.0.1",
+        "url": "https://github.com/ollm/OpenComic/tree/v2.0.1/languages",
+        "details": "源码目录拥有 zh-hans.json、zh-hant.json。"
+      }
     },
     {
       "app_id": "jitsi-meet",
@@ -674,10 +789,15 @@
         "https://github.com/jitsi/jitsi-meet-electron",
         "https://github.com/jitsi/jitsi-meet-electron/blob/master/app/i18n/languages.ts"
       ],
-      "locale_evidence_type": "official-zh-CN-and-zh-TW-resource-list",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "conditional",
       "qa_scope": "未来只用隔离会议fixture，不用公共会议、真实账号、摄像头/麦克风/分享权限。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v2026.12.1",
+        "url": "https://github.com/jitsi/jitsi-meet-electron/blob/v2026.12.1/app/i18n/lang/zh-CN.json",
+        "details": "当前标签简体中文 JSON 文件实际存在，986字节；会议主体功能另需连接合法测试服务。"
+      }
     },
     {
       "app_id": "saber",
@@ -697,10 +817,15 @@
         "https://saber.adil.hanney.org",
         "https://github.com/saber-notes/saber/blob/main/README-zh-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "preferred",
       "qa_scope": "合成空白笔记和手写轨迹，不测试账号同步；普通鼠标不能证明压感笔或触控支持。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v1.38.0",
+        "url": "https://github.com/saber-notes/saber/tree/v1.38.0/lib/i18n",
+        "details": "当前标签含 zh-Hans-CN.i18n.yaml、zh-Hant-TW.i18n.yaml 与对应生成资源。"
+      }
     },
     {
       "app_id": "lobehub",
@@ -721,10 +846,19 @@
         "https://lobehub.com",
         "https://github.com/lobehub/lobehub/blob/canary/README.zh-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "priority": "conditional",
       "qa_scope": "先核验官方二进制与自定义源许可证边界，不注册、不付费、不调用外部模型或智能体。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v2.3.12",
+        "url": "https://github.com/lobehub/lobehub/tree/v2.3.12/locales",
+        "details": "当前标签目录含 zh-CN 和 zh-TW。"
+      },
+      "source_license_scope_review": {
+        "status": "custom-community-license",
+        "details": "LobeHub Community License基于Apache-2.0且附条件；商业衍生开发/分发需独立商业许可。保留公开官方原包来源，不自行重打包、接入收费模型或声称通用开源许可。"
+      }
     },
     {
       "app_id": "inknote",
@@ -791,7 +925,11 @@
       "locale_evidence_type": "official-project-chinese-documentation",
       "priority": "reserve",
       "qa_scope": "新兴低体积文档阅读器，仅合成文档，包名文件名前缀缺失需实际control归属核实。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "source_license_scope_review": {
+        "status": "prior-version-license-unavailable",
+        "details": "v1.0.8官方tag根目录公开API实际只列代码/配置/网页/安装目录等，没有LICENSE/COPYING文件；精确tag License API未获取文本，后续v1.0.9 GPL-3.0不能补作旧版授权。"
+      }
     },
     {
       "app_id": "5ire",
@@ -813,7 +951,11 @@
       "locale_evidence_type": "official-project-localization-source-check-pending",
       "priority": "reserve",
       "qa_scope": "实际源许可证与Electron沙盒需确认；不连接MCP服务器、真实资料、账号或模型服务。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "source_license_scope_review": {
+        "status": "custom-community-commercial-license",
+        "details": "修改Apache-2.0并有额外条款，社区版与商业版分别授权，部分商业使用需付费许可；暂缓合格计数，非商用静态审查不代表可再分发。"
+      }
     },
     {
       "app_id": "affine",
@@ -836,7 +978,11 @@
       "locale_evidence_type": "official-project-localization-source-check-pending",
       "priority": "conditional",
       "qa_scope": "稳定发行、源许可证和本地核心功能待确认，不启动团队云或AI。",
-      "architecture_evidence": "filename-explicit"
+      "architecture_evidence": "filename-explicit",
+      "source_license_scope_review": {
+        "status": "mixed-directory-license",
+        "details": "根LICENSE说明部分backend/native目录由单独license控制、其他原始第三方组件各自许可，其余内容MIT。桌面发行包含组件和许可范围须另核实，不将全部二进制称为MIT。"
+      }
     },
     {
       "app_id": "wj-markdown",
@@ -858,6 +1004,276 @@
       "locale_evidence_type": "official-README-explicit-zh-CN-interface",
       "priority": "reserve",
       "qa_scope": "新兴轻量文本工作流；须实测中文输入、保存和原文往返。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "handy",
+      "name": "Handy",
+      "repository": "cjpais/Handy",
+      "scenario": "离线语音转文本、口述文字录入",
+      "zh_search": "语音输入 离线 听写 转文字",
+      "pinyin_search": "yu yin shu ru ting xie",
+      "format": "deb",
+      "asset_pattern": "Handy_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "handy",
+        "cjpais handy"
+      ],
+      "publisher_docs": [
+        "https://handy.computer",
+        "https://github.com/cjpais/Handy"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
+      "qa_scope": "离线模型需明确另行获取许可与大小；只用合成语音和主动授予的麦克风测试，不捕获真实麦克风或输入。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v0.10.3",
+        "url": "https://github.com/cjpais/Handy/tree/v0.10.3/src/i18n/locales",
+        "details": "当前发布标签UI locale目录含 zh 与 zh-TW，官方 https://handy.computer/docs/models 明确Whisper简繁中文转写。"
+      }
+    },
+    {
+      "app_id": "vibe",
+      "name": "Vibe",
+      "repository": "thewh1teagle/vibe",
+      "scenario": "本地录音/会议素材离线转写和字幕整理",
+      "zh_search": "离线 转写 语音 字幕",
+      "pinyin_search": "yu yin zhuan xie",
+      "format": "deb",
+      "asset_pattern": "vibe_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "thewh1teagle vibe",
+        "vibe"
+      ],
+      "publisher_docs": [
+        "https://thewh1teagle.github.io/vibe/",
+        "https://github.com/thewh1teagle/vibe",
+        "https://thewh1teagle.github.io/vibe/privacy_policy.pdf"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
+      "qa_scope": "只用合成语音视频，不上传文件、获取受保护音频或模型；未来验证模型权限、大小及中文转写。 官方隐私政策说明可选摘要将文字发给Claude API，本轮永不启用。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v3.4.0",
+        "url": "https://github.com/thewh1teagle/vibe/tree/v3.4.0/i18n/desktop",
+        "details": "当前发布标签desktop locale含 zh-CN.json 和 zh-HK.json。"
+      }
+    },
+    {
+      "app_id": "seafile",
+      "name": "Seafile 海文",
+      "repository": "haiwen/seafile-client",
+      "scenario": "团队与个人文件同步、资料版本保存",
+      "zh_search": "海文 网盘 云盘 文件同步",
+      "pinyin_search": "hai wen wen jian tong bu",
+      "format": "appimage",
+      "asset_pattern": "Seafile-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "seafile",
+        "seafile-client",
+        "海文",
+        "海文云盘"
+      ],
+      "publisher_docs": [
+        "https://www.seafile.com/",
+        "https://github.com/haiwen/seafile-client",
+        "https://your.seafile.com/download/",
+        "https://help.seafile.com/syncing_client/install_linux_client/",
+        "https://www.seafile.com/"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
+      "qa_scope": "桌面GUI非CLI资产，禁止接真实用户账号与已有资料；可在授权隔离服务器或离线界面用合成文件核查。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v9.0.22",
+        "url": "https://github.com/haiwen/seafile-client/tree/v9.0.22/i18n",
+        "details": "当前发布标签i18n源码含 seafile_zh_CN.ts 和 seafile_zh_TW.ts；官方Linux AppImage安装指南明确9.0.7起官方仅AppImage。"
+      }
+    },
+    {
+      "app_id": "dbeaver-ce",
+      "name": "DBeaver CE",
+      "repository": "dbeaver/dbeaver",
+      "scenario": "数据库开发、日常SQL和本地数据查看",
+      "zh_search": "数据库 SQL 开发 数据库客户端",
+      "pinyin_search": "shu ju ku SQL",
+      "format": "deb",
+      "asset_pattern": "dbeaver-ce-[0-9.]+-linux-x86_64\\.deb",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "dbeaver",
+        "dbeaver-ce",
+        "dbeaver community"
+      ],
+      "publisher_docs": [
+        "https://dbeaver.io",
+        "https://github.com/dbeaver/dbeaver",
+        "https://dbeaver.com/docs/dbeaver/UI-Language/"
+      ],
+      "locale_evidence_type": "publisher-documentation-explicit-Chinese-UI",
+      "priority": "preferred",
+      "qa_scope": "只用社区版与本地合成数据库，不连接用户真实数据库、私密连接或购买专业许可。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "url": "https://dbeaver.com/docs/dbeaver/UI-Language/",
+        "details": "官方DBeaver界面语言文档列简体中文 zh 与繁体中文 tw，实际二进制语言覆盖待VM核查。"
+      }
+    },
+    {
+      "app_id": "cryptomator",
+      "name": "Cryptomator",
+      "repository": "cryptomator/cryptomator",
+      "scenario": "本地文件保险箱和资料加密",
+      "zh_search": "文件 加密 保险箱 隐私",
+      "pinyin_search": "wen jian jia mi",
+      "format": "appimage",
+      "asset_pattern": "cryptomator-[0-9.]+-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "v?\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "cryptomator"
+      ],
+      "publisher_docs": [
+        "https://cryptomator.org",
+        "https://github.com/cryptomator/cryptomator"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
+      "qa_scope": "仅临时合成资料保险箱与测试密钥，禁止扫描/移动真实盘或修改个人云盘，FUSE与安全挂载待验证。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "1.20.0",
+        "url": "https://github.com/cryptomator/cryptomator/tree/1.20.0/src/main/resources/i18n",
+        "details": "当前发布标签含 strings_zh.properties、strings_zh_HK.properties 和 strings_zh_TW.properties。"
+      }
+    },
+    {
+      "app_id": "darktable",
+      "name": "darktable 暗房",
+      "repository": "darktable-org/darktable",
+      "scenario": "照片整理、RAW 修图和本地导出",
+      "zh_search": "照片 RAW 修图 摄影 暗房",
+      "pinyin_search": "zhao pian xiu tu",
+      "format": "appimage",
+      "asset_pattern": "Darktable-[0-9.]+-x86_64\\.AppImage",
+      "desktop_release_tag_pattern": "release-\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "darktable",
+        "darktable-org",
+        "暗房"
+      ],
+      "publisher_docs": [
+        "https://www.darktable.org",
+        "https://github.com/darktable-org/darktable/blob/master/doc/TRANSLATORS.md"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
+      "qa_scope": "合成图片导入、编辑副本及导出，保留原件；不读取个人相册，专业RAW场景不作为低配必装。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "release-5.8.0",
+        "url": "https://github.com/darktable-org/darktable/blob/release-5.8.0/po/zh_CN.po",
+        "details": "当前发布标签官方 po/zh_CN.po exists；仅文件元数据可见。"
+      }
+    },
+    {
+      "app_id": "mpc-qt",
+      "name": "MPC-QT",
+      "repository": "mpc-qt/mpc-qt",
+      "scenario": "本地视频播放、普通字幕和播放列表",
+      "zh_search": "本地视频 播放器 字幕",
+      "pinyin_search": "ben di shi pin bo fang qi",
+      "format": "appimage",
+      "asset_pattern": "mpc-qt-linux-x64-[0-9.]+\\.AppImage",
+      "desktop_release_tag_pattern": "v\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "mpc-qt",
+        "mpcqt"
+      ],
+      "publisher_docs": [
+        "https://mpc-qt.github.io",
+        "https://github.com/mpc-qt/mpc-qt"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "priority": "conditional",
+      "qa_scope": "仅合成/授权本地视频及字幕，不访问外部媒体、网络音乐或受限内容。",
+      "architecture_evidence": "filename-explicit",
+      "locale_source_evidence": {
+        "tag": "v26.07",
+        "url": "https://github.com/mpc-qt/mpc-qt/tree/v26.07/translations",
+        "details": "当前发布标签官方源码实际存在 mpc-qt_zh_CN.ts。"
+      }
+    },
+    {
+      "app_id": "mqttx",
+      "name": "MQTTX",
+      "repository": "emqx/MQTTX",
+      "scenario": "物联网设备/消息接口联调和桌面开发测试",
+      "zh_search": "物联网 MQTT 消息 调试",
+      "pinyin_search": "wu lian wang xiao xi",
+      "format": "deb",
+      "asset_pattern": "MQTTX_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "mqttx"
+      ],
+      "publisher_docs": [
+        "https://mqttx.app/zh/docs",
+        "https://mqttx.app/zh/docs/downloading-and-installation"
+      ],
+      "locale_evidence_type": "publisher-documentation-explicit-Chinese-UI",
+      "priority": "conditional",
+      "qa_scope": "只用隔离回环MQTT模拟Broker和合成设备主题，不发真实设备消息、不连接外网、不使用Agent/付费服务。属于专业开发者场景。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "readmd",
+      "name": "ReadMD",
+      "repository": "Natsummerance/readMD",
+      "scenario": "本地文档阅读、格式转换、笔记编辑和放映",
+      "zh_search": "文档转换 Markdown PDF Office OCR",
+      "pinyin_search": "wen dang zhuan huan",
+      "format": "deb",
+      "asset_pattern": "readmd_[0-9.]+_amd64\\.deb",
+      "desktop_release_tag_pattern": "v\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "readmd"
+      ],
+      "publisher_docs": [
+        "https://readmd.asia/zh-cn/",
+        "https://github.com/Natsummerance/readMD"
+      ],
+      "locale_evidence_type": "official-Chinese-site",
+      "priority": "reserve",
+      "qa_scope": "新兴中文文档工具，先测合成Office/PDF文件导入/转换与回读，禁止自动访问真实文档/云端模型/MCP。",
+      "architecture_evidence": "filename-explicit"
+    },
+    {
+      "app_id": "sourcegit",
+      "name": "SourceGit",
+      "repository": "sourcegit-org/sourcegit",
+      "scenario": "本地图形化Git版本控制、提交检查和开发工作区",
+      "zh_search": "Git 版本控制 图形客户端 提交 分支",
+      "pinyin_search": "ban ben kong zhi ti jiao",
+      "format": "deb",
+      "asset_pattern": "sourcegit_[0-9.]+-1_amd64\\.deb",
+      "desktop_release_tag_pattern": "v\\d+(?:\\.\\d+){1,3}",
+      "aliases": [
+        "sourcegit",
+        "sourcegit-scm",
+        "sourcegit-org"
+      ],
+      "publisher_docs": [
+        "https://github.com/sourcegit-org/sourcegit"
+      ],
+      "locale_evidence_type": "official-README-explicit-Simplified-and-Traditional-Chinese",
+      "priority": "preferred",
+      "qa_scope": "官方目前只声明测试 Debian12 X11/Wayland；Ming trixie实测待验，使用合成Git本地工作区验证提交历史和分支，不读真实源码、不连接/推送真实远端、不调用AI生成提交说明。官方仓库旧名sourcegit-scm/sourcegit已正常重定向至canonical sourcegit-org/sourcegit。",
       "architecture_evidence": "filename-explicit"
     }
   ]

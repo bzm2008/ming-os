@@ -45,7 +45,8 @@ def gh_json(path):
             and ".." not in path.split("/"), "unexpected-api-path")
     for attempt in range(3):
         try:
-            result = subprocess.run(["gh", "api", path], capture_output=True, timeout=25)
+            result = subprocess.run(["gh", "api", path], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=25)
         except subprocess.TimeoutExpired:
             if attempt == 2:
                 raise ReviewError("public-api-timeout")
@@ -114,7 +115,8 @@ def validate_asset(repo, tag, asset, seed):
     expected = f"/{repo}/releases/download/{tag}/{name}"
     require(uri.hostname == "github.com" and not uri.query
             and urllib.parse.unquote(uri.path) == expected, "asset-url")
-    return {"asset_id": asset["id"], "name": name, "bytes": asset["size"],
+    return {"asset_id": asset["id"], "name": name, "filename": name,
+            "asset_state": asset["state"], "bytes": asset["size"], "digest": asset["digest"],
             "sha256": asset["digest"][7:], "url": asset["browser_download_url"],
             "format": seed["format"]}
 
@@ -145,8 +147,12 @@ def choose_release_pair(seed, read=gh_json):
             require(page.hostname == "github.com" and not page.query
                     and urllib.parse.unquote(page.path) == f"/{repo}/releases/tag/{tag}",
                     "release-page")
+            require(type(release["id"]) is int and release["id"] > 0
+                    and re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", release["published_at"]),
+                    "release-identity")
             row = {"tag": tag, "release_page": release["html_url"],
                    "release_id": release["id"], "published_at": release["published_at"],
+                   "release_draft": release["draft"], "release_prerelease": release["prerelease"],
                    "release_author": (release.get("author") or {}).get("login"),
                    "release_api": f"https://api.github.com/repos/{repo}/releases/tags/{urllib.parse.quote(tag, safe='')}",
                    **checked}
@@ -156,8 +162,10 @@ def choose_release_pair(seed, read=gh_json):
                              else type(error).__name__})
     if len(rows) == 2:
         require(rows[0]["tag"] != rows[1]["tag"]
+                and rows[0]["release_id"] != rows[1]["release_id"]
                 and rows[0]["asset_id"] != rows[1]["asset_id"]
-                and rows[0]["sha256"] != rows[1]["sha256"], "duplicate-assets")
+                and rows[0]["sha256"] != rows[1]["sha256"]
+                and rows[0]["published_at"] >= rows[1]["published_at"], "duplicate-or-ambiguous-releases")
     return rows, failures
 
 
@@ -180,8 +188,10 @@ def license_at(repo, tag, read=gh_json):
     data = base64.b64decode(meta["content"])
     require(len(data) == meta["size"], "license-size")
     uri = safe_https(meta["html_url"])
+    path = meta.get("path") or meta.get("name")
+    require(isinstance(path, str) and ".." not in path.split("/"), "license-source")
     require(uri.hostname == "github.com"
-            and urllib.parse.unquote(uri.path).startswith(f"/{repo}/blob/"), "license-source")
+            and urllib.parse.unquote(uri.path) == f"/{repo}/blob/{tag}/{path}", "license-source")
     name = (meta.get("license") or {}).get("spdx_id") or "NOASSERTION"
     title = next((line.strip() for line in data.decode("utf-8", "replace").splitlines()
                   if line.strip()), "")[:140]
@@ -255,8 +265,13 @@ def brand_match(seed, name, package="", website=""):
     candidate = (normalize(name), normalize(package))
     if alias.intersection(candidate):
         return True
-    if f"github.com/{seed['repository']}".lower() in str(website).lower():
-        return True
+    try:
+        uri = urllib.parse.urlsplit(str(website))
+        repo_path = "/".join(uri.path.strip("/").split("/")[:2])
+        if uri.hostname and uri.hostname.lower() == "github.com" and repo_path.lower() == seed["repository"].lower():
+            return True
+    except ValueError:
+        pass
     for value in alias:
         if len(value) < 5:
             continue
@@ -280,7 +295,7 @@ def load_catalog(ref, repo_dir):
               "featured.json", "wine-official.json"):
         proc = subprocess.run(["git", "-C", str(repo_dir), "show",
                                f"{ref}:assets/ming-store-catalog/{f}"],
-                              capture_output=True, timeout=10)
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
         require(proc.returncode == 0, "catalog-read")
         for item in catalog_entries(json.loads(proc.stdout), f):
             records.append((f, item.get("name", ""), item.get("package_name") or item.get("app_id", ""),
@@ -308,13 +323,17 @@ def spark_fetch(item):
 
 def deduplicate(seeds, results, live_repo, prior_json):
     c04 = load_catalog(C04, REPO_ROOT)
-    head = subprocess.check_output(["git", "-C", str(live_repo), "rev-parse", "HEAD"], text=True).strip()
+    head = subprocess.check_output(["git", "-C", str(live_repo), "rev-parse", "HEAD"],
+                                   universal_newlines=True).strip()
     live = load_catalog(head, live_repo)
     prior_domestic = json.loads((REPO_ROOT/"tools/qa/domestic27/releases.json").read_text())["applications"]
     prior_daily = json.loads((HERE/"productivity.json").read_text())["applications"]
     prior_brands = json.loads((HERE/"brands.json").read_text())["applications"]
-    publisher_selection = live_repo/"tools/qa/publisher27/selection.tsv"
-    reviewed_flatpak = [line.split("\t")[0] for line in publisher_selection.read_text().splitlines()] if publisher_selection.exists() else []
+    selection = subprocess.run(["git", "-C", str(live_repo), "show",
+                                head+":tools/qa/publisher27/selection.tsv"],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True, timeout=10)
+    reviewed_flatpak = [line.split("\t")[0] for line in selection.stdout.splitlines()] if selection.returncode==0 else []
     prior = json.loads(prior_json.read_text())["results"]
     spark = json.loads((REPO_ROOT/"tools/qa/catalog-release27/spark-listing-review.json").read_text())["listings"]
     inventories, spark_records = [], []
@@ -375,10 +394,20 @@ def classify(seed, result):
         return "source-license-evidence-incomplete"
     if seed["architecture_evidence"] != "filename-explicit":
         return "architecture-evidence-incomplete"
-    if any(row["source_license_spdx"] == "NOASSERTION" for row in result["source_licenses"]):
+    manual_standard_license = seed.get("source_license_scope_review", {}).get("status") == "publisher-declared-standard-license-and-tagged-text"
+    if (not manual_standard_license and
+            any(row["source_license_spdx"] == "NOASSERTION" for row in result["source_licenses"])):
         return "custom-license-needs-review"
+    security = seed.get("known_security_evidence", {}).get("review_status")
+    if security == "version-history-review":
+        return "version-history-review-hold"
+    if security == "sandbox-runtime-review":
+        return "appimage-sandbox-review-hold"
     if result.get("existing_brand_matches"):
         return "existing-brand-source-pair"
+    if seed["locale_evidence_type"] in ("Chinese-README-only-current-UI-English-metadata",
+                                         "current-intl-locale-directory-no-Chinese-evidence"):
+        return "chinese-localization-review-hold"
     if seed["format"] == "appimage":
         return "appimage-static-pair-runtime-safety-pending"
     if (seed["priority"] in ("conditional","reserve")
@@ -390,9 +419,43 @@ def classify(seed, result):
 def apply_seed_review(seed, result):
     for key in ("priority", "locale_evidence_type", "qa_scope", "publisher_docs", "architecture_evidence"):
         result[key] = seed[key]
-    if seed.get("known_security_evidence"):
-        result["known_security_evidence"] = seed["known_security_evidence"]
+    for key in ("known_security_evidence", "locale_source_evidence", "source_license_scope_review"):
+        if seed.get(key):
+            result[key] = seed[key]
+    # Earlier resumable checkpoints already ran the same stable/uploaded
+    # predicates. Add their verified flag values and explicit filename/digest
+    # fields without making a fresh package or installation claim.
+    for asset in result["release_assets"]:
+        asset.setdefault("filename", asset["name"])
+        asset.setdefault("digest", "sha256:"+asset["sha256"])
+        asset.setdefault("asset_state", "uploaded")
+        asset.setdefault("release_draft", False)
+        asset.setdefault("release_prerelease", False)
+    website = result.get("project", {}).get("homepage")
+    if website:
+        uri = urllib.parse.urlsplit(website)
+        result["project"]["homepage"] = urllib.parse.urlunsplit((uri.scheme,uri.netloc,uri.path,"","")) \
+            if uri.scheme in ("http","https") and uri.hostname and not uri.username and not uri.password else None
     return result
+
+
+def summarize(results):
+    existing = [row for row in results if row["existing_brand_matches"]]
+    unmatched = [row for row in results if row["deduplication_status"] == "no-match-in-reviewed-public-inventories"]
+    preferred = [row for row in unmatched if row["candidate_status"] == "official-deb-pair-static-review-candidate"]
+    conditional = [row for row in unmatched if row["candidate_status"] == "conditional-official-deb-pair"]
+    appimage = [row for row in unmatched if row["candidate_status"] == "appimage-static-pair-runtime-safety-pending"]
+    return {"reviewed_projects": len(results),
+            "two_official_release_tag_asset_records": sum(len(row["release_assets"]) == 2 for row in results),
+            "two_tagged_source_license_documents": sum(len(row["source_licenses"]) == 2 for row in results),
+            "existing_brand_matches": len(existing),
+            "no_match_in_reviewed_public_inventories": len(unmatched),
+            "unmatched_preferred_deb_static_review": len(preferred),
+            "unmatched_conditional_deb_static_review": len(conditional),
+            "unmatched_appimage_runtime_review_pending": len(appimage),
+            "unmatched_explicit_holds": len(unmatched)-len(preferred)-len(conditional)-len(appimage),
+            "installed_or_runtime_validated_this_review": 0,
+            "new_software_identity_install_verified_count": 0}
 
 
 def main():
@@ -433,8 +496,9 @@ def main():
             results.append(apply_seed_review(seeds[len(results)], result))
     dedup = deduplicate(seeds,results,args.live_repo,args.prior_catalog_review)
     doc = {"schema":"ming.catalog.community-release-review.v1","review_date":"2026-12-29",
+           "review_status":"source-review-complete-with-explicit-holds",
            "scope":"Curated desktop scenarios; no package download, execution, service login, installation, popularity ranking or claim of domestic origin. Publisher Release API content identity only; no independent package signature or lifecycle result.",
-           "deduplication":dedup,"applications":results,
+           "deduplication":dedup,"applications":results,"summary":summarize(results),
            "new_application_count":0}
     args.output.write_text(json.dumps(doc,ensure_ascii=False,indent=2)+"\n")
 

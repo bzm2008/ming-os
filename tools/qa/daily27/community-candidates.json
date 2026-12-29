@@ -1,10 +1,11 @@
 {
   "schema": "ming.catalog.community-release-review.v1",
   "review_date": "2026-12-29",
+  "review_status": "source-review-complete-with-explicit-holds",
   "scope": "Curated desktop scenarios; no package download, execution, service login, installation, popularity ranking or claim of domestic origin. Publisher Release API content identity only; no independent package signature or lifecycle result.",
   "deduplication": {
     "c04_commit": "840c035ac465630abb3e45ed395cd2292239c8bb",
-    "current_release_commit": "5ccd9940bd57b34c83555e1405513b2521030a3c",
+    "current_release_commit": "3d8c7fd978733ea38ef159897f45df8553d6d49b",
     "prior_catalog_results_count": 188,
     "spark_lists": [
       {
@@ -95,7 +96,7 @@
         "https://readest.com/zh",
         "https://readest.com/docs/getting-started"
       ],
-      "locale_evidence_type": "official-Chinese-site",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "只读合成 EPUB/PDF，关闭云同步/AI查询，未授权书籍不访问。",
@@ -113,7 +114,12 @@
           "bytes": 180399550,
           "sha256": "467d8ff87115dd9b5385da7818e3a3dbaa04c2fd29d8bfc5c2e98cad258fa464",
           "url": "https://github.com/readest/readest/releases/download/v0.12.26/Readest_0.12.26_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "Readest_0.12.26_amd64.deb",
+          "digest": "sha256:467d8ff87115dd9b5385da7818e3a3dbaa04c2fd29d8bfc5c2e98cad258fa464",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v0.12.20",
@@ -127,7 +133,12 @@
           "bytes": 180023840,
           "sha256": "5b9da36232b3df905e4d9b5d3a73c12419f7bfd9b8e50f8c630c2de5ab6ab7b5",
           "url": "https://github.com/readest/readest/releases/download/v0.12.20/Readest_0.12.20_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "Readest_0.12.20_amd64.deb",
+          "digest": "sha256:5b9da36232b3df905e4d9b5d3a73c12419f7bfd9b8e50f8c630c2de5ab6ab7b5",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -177,7 +188,12 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "existing-brand-source-pair"
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "v0.12.26",
+        "url": "https://github.com/readest/readest/tree/v0.12.26/apps/readest-app/public/locales",
+        "details": "当前标签目录实际存在 zh-CN 和 zh-TW。"
+      }
     },
     {
       "app_id": "folo",
@@ -190,25 +206,96 @@
         "https://app.folo.is",
         "https://github.com/RSSNext/Folo"
       ],
-      "locale_evidence_type": "Chinese-translation-feature-official-not-app-ui-proof",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
-      "priority": "preferred",
+      "priority": "conditional",
       "qa_scope": "仅授权 RSS/合成本地 feed，不接真实账号、受限站点或AI收费服务。",
       "format": "deb",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "desktop/v1.20.0",
+          "release_page": "https://github.com/RSSNext/Folo/releases/tag/desktop/v1.20.0",
+          "release_id": 499706550,
+          "published_at": "2026-12-27T15:37:16Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/RSSNext/Folo/releases/tags/desktop%2Fv1.20.0",
+          "asset_id": 952991936,
+          "name": "Folo-1.20.0-linux-x64.deb",
+          "bytes": 106745620,
+          "sha256": "33fbd742281c644c60bcc378eb1b417b9fcd11dd5c1ad04636686f9f59b089cb",
+          "url": "https://github.com/RSSNext/Folo/releases/download/desktop/v1.20.0/Folo-1.20.0-linux-x64.deb",
+          "format": "deb",
+          "filename": "Folo-1.20.0-linux-x64.deb",
+          "digest": "sha256:33fbd742281c644c60bcc378eb1b417b9fcd11dd5c1ad04636686f9f59b089cb",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "desktop/v1.19.0",
+          "release_page": "https://github.com/RSSNext/Folo/releases/tag/desktop/v1.19.0",
+          "release_id": 477725195,
+          "published_at": "2026-12-11T05:40:57Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/RSSNext/Folo/releases/tags/desktop%2Fv1.19.0",
+          "asset_id": 863910858,
+          "name": "Folo-1.19.0-linux-x64.deb",
+          "bytes": 106743078,
+          "sha256": "ea1f1ec58f25b97148638ee7af7c9b16ff85fab005da04be50cd08a2cad0ce34",
+          "url": "https://github.com/RSSNext/Folo/releases/download/desktop/v1.19.0/Folo-1.19.0-linux-x64.deb",
+          "format": "deb",
+          "filename": "Folo-1.19.0-linux-x64.deb",
+          "digest": "sha256:ea1f1ec58f25b97148638ee7af7c9b16ff85fab005da04be50cd08a2cad0ce34",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "desktop/v1.20.0",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "d4d9a9105552e3db12fa1ac3c9304757da4e7da48277a8eab7d226601a685886",
+          "bytes": 34769,
+          "source_license_page": "https://github.com/RSSNext/Folo/blob/desktop/v1.20.0/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "desktop/v1.19.0",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "d4d9a9105552e3db12fa1ac3c9304757da4e7da48277a8eab7d226601a685886",
+          "bytes": 34769,
+          "source_license_page": "https://github.com/RSSNext/Folo/blob/desktop/v1.19.0/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
       "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/RSSNext/Folo",
+        "homepage": "https://app.folo.is",
+        "description": "🧡 Folo is the AI RSS Reader",
+        "owner": "RSSNext",
+        "repo_spdx": "AGPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/RSSNext/Folo/blob/dev/README.md",
+        "readme_sha256": "b8567dea36e88b09257f66e156621e0e330e727efbeccc5b485ee7ce00fdfe4a",
+        "readme_contains_chinese_language_reference": true
+      },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "two-stable-assets-unverified"
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "tag": "desktop/v1.20.0",
+        "url": "https://github.com/RSSNext/Folo/tree/desktop/v1.20.0/locales/app",
+        "details": "当前桌面发布标签 app locale 实际含 zh-CN.json 和 zh-TW.json。"
+      }
     },
     {
       "app_id": "vnote",
@@ -219,20 +306,75 @@
       "pinyin_search": "bi ji bian ji qi",
       "publisher_docs": [
         "https://docs.vnote.fun",
-        "https://github.com/vnotex/vnote/blob/master/README_zh_CN.md"
+        "https://github.com/vnotex/vnote/blob/master/README_zh_CN.md",
+        "https://docs.vnote.fun/editing/snippets/"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "publisher-documentation-explicit-Chinese-UI",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "Qt 本地文档；安全 AppImage FUSE/图形启动待真实隔离验证。",
       "format": "appimage",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "v4.22.0",
+          "release_page": "https://github.com/vnotex/vnote/releases/tag/v4.22.0",
+          "release_id": 499597577,
+          "published_at": "2026-12-27T14:20:06Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/vnotex/vnote/releases/tags/v4.22.0",
+          "asset_id": 952500242,
+          "name": "VNote-4.22.0-linux-x64.AppImage",
+          "bytes": 247339512,
+          "sha256": "9cc8e689493dc01e52acf9b459d974bd7cbb72a46e23068f82419b9c8f577fcf",
+          "url": "https://github.com/vnotex/vnote/releases/download/v4.22.0/VNote-4.22.0-linux-x64.AppImage",
+          "format": "appimage",
+          "filename": "VNote-4.22.0-linux-x64.AppImage",
+          "digest": "sha256:9cc8e689493dc01e52acf9b459d974bd7cbb72a46e23068f82419b9c8f577fcf",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v4.21.0",
+          "release_page": "https://github.com/vnotex/vnote/releases/tag/v4.21.0",
+          "release_id": 495494625,
+          "published_at": "2026-12-24T02:12:51Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/vnotex/vnote/releases/tags/v4.21.0",
+          "asset_id": 931697215,
+          "name": "VNote-4.21.0-linux-x64.AppImage",
+          "bytes": 247069176,
+          "sha256": "072f93f95a94bbe3b16544efa469f8934ff6906c25676ddf7bbfb6deddb35546",
+          "url": "https://github.com/vnotex/vnote/releases/download/v4.21.0/VNote-4.21.0-linux-x64.AppImage",
+          "format": "appimage",
+          "filename": "VNote-4.21.0-linux-x64.AppImage",
+          "digest": "sha256:072f93f95a94bbe3b16544efa469f8934ff6906c25676ddf7bbfb6deddb35546",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "v4.22.0",
+          "source_license_spdx": "LGPL-3.0",
+          "source_license_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+          "bytes": 7652,
+          "source_license_page": "https://github.com/vnotex/vnote/blob/v4.22.0/COPYING.LESSER",
+          "document_title": "GNU LESSER GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v4.21.0",
+          "source_license_spdx": "LGPL-3.0",
+          "source_license_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+          "bytes": 7652,
+          "source_license_page": "https://github.com/vnotex/vnote/blob/v4.21.0/COPYING.LESSER",
+          "document_title": "GNU LESSER GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -251,7 +393,11 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "two-stable-assets-unverified"
+      "candidate_status": "appimage-static-pair-runtime-safety-pending",
+      "locale_source_evidence": {
+        "url": "https://docs.vnote.fun/editing/snippets/",
+        "details": "官方VNote文档明确Language设置可使用Chinese interface。"
+      }
     },
     {
       "app_id": "note-gen",
@@ -264,7 +410,7 @@
         "https://notegen.top",
         "https://github.com/codexu/note-gen/blob/dev/README.zh-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "普通本地笔记不依赖付费AI；不调用第三方代理/模型服务。",
@@ -282,7 +428,12 @@
           "bytes": 28637314,
           "sha256": "8f4b46676d0e0b06794a49e6f26364fddbc0e4cf280e9696ca5f9ec535158231",
           "url": "https://github.com/codexu/note-gen/releases/download/note-gen-v0.43.0/NoteGen_0.43.0_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "NoteGen_0.43.0_amd64.deb",
+          "digest": "sha256:8f4b46676d0e0b06794a49e6f26364fddbc0e4cf280e9696ca5f9ec535158231",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "note-gen-v0.42.0",
@@ -296,7 +447,12 @@
           "bytes": 28104824,
           "sha256": "15734117b884093ce0eaf4b04de26dd99577883c7318287f84785cc3361da856",
           "url": "https://github.com/codexu/note-gen/releases/download/note-gen-v0.42.0/NoteGen_0.42.0_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "NoteGen_0.42.0_amd64.deb",
+          "digest": "sha256:15734117b884093ce0eaf4b04de26dd99577883c7318287f84785cc3361da856",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -338,7 +494,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "official-deb-pair-static-review-candidate"
+      "candidate_status": "official-deb-pair-static-review-candidate",
+      "locale_source_evidence": {
+        "tag": "note-gen-v0.43.0",
+        "url": "https://github.com/codexu/note-gen/tree/note-gen-v0.43.0/messages",
+        "details": "当前发布标签 messages 目录含 zh.json。"
+      }
     },
     {
       "app_id": "gopeed",
@@ -369,7 +530,12 @@
           "bytes": 45659886,
           "sha256": "7cead8afab4f9ce1ce17502f8336540c80e21e9ff2bc0cd4a40bf2b3a13d15d1",
           "url": "https://github.com/GopeedLab/gopeed/releases/download/v2.0.0/Gopeed-v2.0.0-linux-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "Gopeed-v2.0.0-linux-amd64.deb",
+          "digest": "sha256:7cead8afab4f9ce1ce17502f8336540c80e21e9ff2bc0cd4a40bf2b3a13d15d1",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v1.9.3",
@@ -383,7 +549,12 @@
           "bytes": 32133934,
           "sha256": "23d7caa11877ad0a21d6f1a8f1e00e23606ccf9fe2953a3d045046a2950946e5",
           "url": "https://github.com/GopeedLab/gopeed/releases/download/v1.9.3/Gopeed-v1.9.3-linux-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "Gopeed-v1.9.3-linux-amd64.deb",
+          "digest": "sha256:23d7caa11877ad0a21d6f1a8f1e00e23606ccf9fe2953a3d045046a2950946e5",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -464,7 +635,12 @@
           "bytes": 103458928,
           "sha256": "3ec08cc9ecc2cfe7d8de574e72d150184a87a97783b492330733c107c2fc29f8",
           "url": "https://github.com/electerm/electerm/releases/download/v7.0.6/electerm-7.0.6-linux-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "electerm-7.0.6-linux-amd64.deb",
+          "digest": "sha256:3ec08cc9ecc2cfe7d8de574e72d150184a87a97783b492330733c107c2fc29f8",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v6.8.6",
@@ -478,7 +654,12 @@
           "bytes": 102546304,
           "sha256": "53a5bef049c9e017c81c041cb5d0c85c8993e76d49e5853826e8e2dc74c9a766",
           "url": "https://github.com/electerm/electerm/releases/download/v6.8.6/electerm-6.8.6-linux-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "electerm-6.8.6-linux-amd64.deb",
+          "digest": "sha256:53a5bef049c9e017c81c041cb5d0c85c8993e76d49e5853826e8e2dc74c9a766",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -546,20 +727,86 @@
       "priority": "preferred",
       "qa_scope": "仅合成截图与本地 OCR，必须核验屏幕权限、拒绝及清空；不录真实桌面、不调用远程图片搜索/翻译。",
       "format": "deb",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "15.8.0",
+          "release_page": "https://github.com/xushengfeng/eSearch/releases/tag/15.8.0",
+          "release_id": 441884243,
+          "published_at": "2026-11-11T15:39:10Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/xushengfeng/eSearch/releases/tags/15.8.0",
+          "asset_id": 737936816,
+          "name": "eSearch-15.8.0-linux-x64.deb",
+          "bytes": 336803284,
+          "sha256": "d5319a3b8460d6465e075c42695678f44f22dba205265fa6af705af98caed0dc",
+          "url": "https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-linux-x64.deb",
+          "format": "deb",
+          "filename": "eSearch-15.8.0-linux-x64.deb",
+          "digest": "sha256:d5319a3b8460d6465e075c42695678f44f22dba205265fa6af705af98caed0dc",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "15.7.1",
+          "release_page": "https://github.com/xushengfeng/eSearch/releases/tag/15.7.1",
+          "release_id": 433674274,
+          "published_at": "2026-11-04T08:30:55Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/xushengfeng/eSearch/releases/tags/15.7.1",
+          "asset_id": 708825898,
+          "name": "eSearch-15.7.1-linux-x64.deb",
+          "bytes": 333895536,
+          "sha256": "8b9279795d50066a0955085aaff956ae3363c0a7abee81e1d522303076665537",
+          "url": "https://github.com/xushengfeng/eSearch/releases/download/15.7.1/eSearch-15.7.1-linux-x64.deb",
+          "format": "deb",
+          "filename": "eSearch-15.7.1-linux-x64.deb",
+          "digest": "sha256:8b9279795d50066a0955085aaff956ae3363c0a7abee81e1d522303076665537",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "15.8.0",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "bytes": 35149,
+          "source_license_page": "https://github.com/xushengfeng/eSearch/blob/15.8.0/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "15.7.1",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "bytes": 35149,
+          "source_license_page": "https://github.com/xushengfeng/eSearch/blob/15.7.1/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
       "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/xushengfeng/eSearch",
+        "homepage": "https://esearch-app.netlify.app/",
+        "description": "截屏 离线OCR 搜索翻译 以图搜图 贴图 录屏 万向滚动截屏 屏幕翻译   Screenshot  Offline OCR   Search   Translate   Search for picture   Paste the picture on the screen   Screen recorder   Omnidirectional scrolling screenshot   Screen translator  支持Windows Linux macOS",
+        "owner": "xushengfeng",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/xushengfeng/eSearch/blob/master/README.md",
+        "readme_sha256": "bd40bd842a2036161ca16e6d15e96c261379d5473558dedb769eecee92ff042a",
+        "readme_contains_chinese_language_reference": true
+      },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "two-stable-assets-unverified"
+      "candidate_status": "official-deb-pair-static-review-candidate"
     },
     {
       "app_id": "nextai-translator",
@@ -571,10 +818,10 @@
       "publisher_docs": [
         "https://github.com/nextai-translator/nextai-translator/blob/main/README-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
-      "priority": "preferred",
-      "qa_scope": "不请求非授权AI服务/账号、不开启全局划词监控；只有合成文本/合法用户明确授权模型接口可后续检验。",
+      "priority": "conditional",
+      "qa_scope": "不请求非授权AI服务/账号、不开启全局划词监控；只有合成文本/合法用户明确授权模型接口可后续检验。 官方README注明需要获得获准OpenAI或Azure API key；推荐第三方转发服务单独审查，本轮不使用。实际翻译服务未验。",
       "format": "deb",
       "release_assets": [
         {
@@ -589,7 +836,12 @@
           "bytes": 28611402,
           "sha256": "fe8f07818334583e6cc7f4ac4985628178534cf89d667b9403a7acbb4eb4a651",
           "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.87/NextAI.Translator_0.6.87_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "NextAI.Translator_0.6.87_amd64.deb",
+          "digest": "sha256:fe8f07818334583e6cc7f4ac4985628178534cf89d667b9403a7acbb4eb4a651",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v0.6.86",
@@ -603,7 +855,12 @@
           "bytes": 28607694,
           "sha256": "271ee246144a16e87a1c9981ad71cf913c24034e87c437babdae03005e17d0ce",
           "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.86/NextAI.Translator_0.6.86_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "NextAI.Translator_0.6.86_amd64.deb",
+          "digest": "sha256:271ee246144a16e87a1c9981ad71cf913c24034e87c437babdae03005e17d0ce",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -615,15 +872,18 @@
           "source_license_page": "https://github.com/nextai-translator/nextai-translator/blob/v0.6.87/LICENSE",
           "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
           "binary_and_third_party_license_reviewed": false
-        }
-      ],
-      "issues": [
+        },
         {
           "tag": "v0.6.86",
-          "reason": "source-license-unavailable",
-          "details": "ReviewError"
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+          "bytes": 34523,
+          "source_license_page": "https://github.com/nextai-translator/nextai-translator/blob/v0.6.86/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
         }
       ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -642,7 +902,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "source-license-evidence-incomplete"
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "tag": "v0.6.87",
+        "url": "https://github.com/nextai-translator/nextai-translator/tree/v0.6.87/src/common/i18n/locales",
+        "details": "当前发布标签实际含 zh-Hans 与 zh-Hant。"
+      }
     },
     {
       "app_id": "koodo-reader",
@@ -655,18 +920,72 @@
         "https://koodoreader.com",
         "https://github.com/koodo-reader/koodo-reader/blob/dev/README_cn.md"
       ],
-      "locale_evidence_type": "official-README-explicit-zh-CN-locale",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "仅合成/用户授权材料与本地标注；云同步和增值功能不测试、不下载外部书籍。",
       "format": "deb",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "v2.5.1",
+          "release_page": "https://github.com/koodo-reader/koodo-reader/releases/tag/v2.5.1",
+          "release_id": 487286361,
+          "published_at": "2026-12-23T06:10:32Z",
+          "release_author": "troyeguo",
+          "release_api": "https://api.github.com/repos/koodo-reader/koodo-reader/releases/tags/v2.5.1",
+          "asset_id": 925047050,
+          "name": "Koodo-Reader-2.5.1-amd64.deb",
+          "bytes": 114599920,
+          "sha256": "3a0930460eb24ac633fc0bd124ec604549c264fe8080d565fad3f4905a27ffce",
+          "url": "https://github.com/koodo-reader/koodo-reader/releases/download/v2.5.1/Koodo-Reader-2.5.1-amd64.deb",
+          "format": "deb",
+          "filename": "Koodo-Reader-2.5.1-amd64.deb",
+          "digest": "sha256:3a0930460eb24ac633fc0bd124ec604549c264fe8080d565fad3f4905a27ffce",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v2.4.9",
+          "release_page": "https://github.com/koodo-reader/koodo-reader/releases/tag/v2.4.9",
+          "release_id": 456215535,
+          "published_at": "2026-11-28T03:18:13Z",
+          "release_author": "troyeguo",
+          "release_api": "https://api.github.com/repos/koodo-reader/koodo-reader/releases/tags/v2.4.9",
+          "asset_id": 802815008,
+          "name": "Koodo-Reader-2.4.9-amd64.deb",
+          "bytes": 114491752,
+          "sha256": "491f79c541ff8344945b2225ed2fc0ac5559fe52982e44b64658c53ba591e4c9",
+          "url": "https://github.com/koodo-reader/koodo-reader/releases/download/v2.4.9/Koodo-Reader-2.4.9-amd64.deb",
+          "format": "deb",
+          "filename": "Koodo-Reader-2.4.9-amd64.deb",
+          "digest": "sha256:491f79c541ff8344945b2225ed2fc0ac5559fe52982e44b64658c53ba591e4c9",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "v2.5.1",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "5537d2d539c94627446bf7eb30d30fda28d1de8aa9a41c25b83012db52ff6f8b",
+          "bytes": 34499,
+          "source_license_page": "https://github.com/koodo-reader/koodo-reader/blob/v2.5.1/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v2.4.9",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "5537d2d539c94627446bf7eb30d30fda28d1de8aa9a41c25b83012db52ff6f8b",
+          "bytes": 34499,
+          "source_license_page": "https://github.com/koodo-reader/koodo-reader/blob/v2.4.9/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -693,7 +1012,12 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "two-stable-assets-unverified"
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "v2.5.1",
+        "url": "https://github.com/koodo-reader/koodo-reader/blob/v2.5.1/src/assets/locales/zh-CN.json",
+        "details": "当前标签 zh-CN.json 实际存在，83214字节，官网README亦明确简繁中文。"
+      }
     },
     {
       "app_id": "appflowy",
@@ -704,27 +1028,99 @@
       "pinyin_search": "xiang mu guan li",
       "publisher_docs": [
         "https://appflowy.com",
-        "https://github.com/AppFlowy-IO/AppFlowy"
+        "https://github.com/AppFlowy-IO/AppFlowy",
+        "https://appflowy.com/what-is-new"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "以后仅合成本地文档和任务，不接云同步、AI或企业账号；需查实际离线模式。",
       "format": "deb",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "0.16.0",
+          "release_page": "https://github.com/AppFlowy-IO/AppFlowy/releases/tag/0.16.0",
+          "release_id": 482575173,
+          "published_at": "2026-12-23T00:41:54Z",
+          "release_author": "appflowy",
+          "release_api": "https://api.github.com/repos/AppFlowy-IO/AppFlowy/releases/tags/0.16.0",
+          "asset_id": 921433782,
+          "name": "AppFlowy-0.16.0-linux-x86_64.deb",
+          "bytes": 150426220,
+          "sha256": "763caf557d417de57e4bae73dc85b074affc2ee87ae91dac06042ecc26307fc2",
+          "url": "https://github.com/AppFlowy-IO/AppFlowy/releases/download/0.16.0/AppFlowy-0.16.0-linux-x86_64.deb",
+          "format": "deb",
+          "filename": "AppFlowy-0.16.0-linux-x86_64.deb",
+          "digest": "sha256:763caf557d417de57e4bae73dc85b074affc2ee87ae91dac06042ecc26307fc2",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "0.15.3",
+          "release_page": "https://github.com/AppFlowy-IO/AppFlowy/releases/tag/0.15.3",
+          "release_id": 476037740,
+          "published_at": "2026-12-11T08:25:23Z",
+          "release_author": "appflowy",
+          "release_api": "https://api.github.com/repos/AppFlowy-IO/AppFlowy/releases/tags/0.15.3",
+          "asset_id": 863719445,
+          "name": "AppFlowy-0.15.3-linux-x86_64.deb",
+          "bytes": 152047476,
+          "sha256": "c0507d8d5d9c3000a2095fc5118a836959fba8fb67ae7c108c1afb685a5c864e",
+          "url": "https://github.com/AppFlowy-IO/AppFlowy/releases/download/0.15.3/AppFlowy-0.15.3-linux-x86_64.deb",
+          "format": "deb",
+          "filename": "AppFlowy-0.15.3-linux-x86_64.deb",
+          "digest": "sha256:c0507d8d5d9c3000a2095fc5118a836959fba8fb67ae7c108c1afb685a5c864e",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "0.16.0",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+          "bytes": 34523,
+          "source_license_page": "https://github.com/AppFlowy-IO/AppFlowy/blob/0.16.0/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "0.15.3",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef",
+          "bytes": 34523,
+          "source_license_page": "https://github.com/AppFlowy-IO/AppFlowy/blob/0.15.3/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
       "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/AppFlowy-IO/AppFlowy",
+        "homepage": "https://appflowy.com",
+        "description": "Bring projects, wikis, and teams together with AI. AppFlowy is the AI collaborative workspace where you achieve more without losing control of your data. The leading open source Notion alternative.",
+        "owner": "AppFlowy-IO",
+        "repo_spdx": "AGPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/AppFlowy-IO/AppFlowy/blob/main/README.md",
+        "readme_sha256": "10eb6aceebe3dba3912464e5bfaa72195c7e3697cb3f7670409880e697a12ec5",
+        "readme_contains_chinese_language_reference": false
+      },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "two-stable-assets-unverified"
+      "candidate_status": "official-deb-pair-static-review-candidate",
+      "locale_source_evidence": {
+        "tag": "0.16.0",
+        "url": "https://github.com/AppFlowy-IO/AppFlowy/tree/0.16.0/frontend/resources/translations",
+        "details": "当前标签源码实际含 zh-CN.json 和 zh-TW.json。官方版本日志亦明确桌面中文UI。"
+      }
     },
     {
       "app_id": "trilium",
@@ -737,22 +1133,88 @@
         "https://triliumnotes.org/zh-Hans/",
         "https://docs.triliumnotes.org/developer-guide/concepts/i18n"
       ],
-      "locale_evidence_type": "official-Chinese-site-and-translation-guide",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "合成本地笔记与导出；不用真实云盘、网页剪藏或收费模型。",
       "format": "deb",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "v0.109.0",
+          "release_page": "https://github.com/TriliumNext/Trilium/releases/tag/v0.109.0",
+          "release_id": 497650144,
+          "published_at": "2026-12-25T19:27:08Z",
+          "release_author": "eliandoran",
+          "release_api": "https://api.github.com/repos/TriliumNext/Trilium/releases/tags/v0.109.0",
+          "asset_id": 942357767,
+          "name": "TriliumNotes-v0.109.0-linux-x64.deb",
+          "bytes": 156848172,
+          "sha256": "1e5f8e8757b617a4c0366af1dc0e054f1a11625cca9b9c44dbd8ac28074844e3",
+          "url": "https://github.com/TriliumNext/Trilium/releases/download/v0.109.0/TriliumNotes-v0.109.0-linux-x64.deb",
+          "format": "deb",
+          "filename": "TriliumNotes-v0.109.0-linux-x64.deb",
+          "digest": "sha256:1e5f8e8757b617a4c0366af1dc0e054f1a11625cca9b9c44dbd8ac28074844e3",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v0.108.1",
+          "release_page": "https://github.com/TriliumNext/Trilium/releases/tag/v0.108.1",
+          "release_id": 478697458,
+          "published_at": "2026-12-11T18:55:01Z",
+          "release_author": "eliandoran",
+          "release_api": "https://api.github.com/repos/TriliumNext/Trilium/releases/tags/v0.108.1",
+          "asset_id": 866773327,
+          "name": "TriliumNotes-v0.108.1-linux-x64.deb",
+          "bytes": 157219376,
+          "sha256": "7ea4ebb83f1d894322c6d7252034b94baf93d11ade9f159b894e35efb927e56b",
+          "url": "https://github.com/TriliumNext/Trilium/releases/download/v0.108.1/TriliumNotes-v0.108.1-linux-x64.deb",
+          "format": "deb",
+          "filename": "TriliumNotes-v0.108.1-linux-x64.deb",
+          "digest": "sha256:7ea4ebb83f1d894322c6d7252034b94baf93d11ade9f159b894e35efb927e56b",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "v0.109.0",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "76a97c878c9c7a8321bb395c2b44d3fe2f8d81314d219b20138ed0e2dddd5182",
+          "bytes": 34520,
+          "source_license_page": "https://github.com/TriliumNext/Trilium/blob/v0.109.0/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v0.108.1",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "76a97c878c9c7a8321bb395c2b44d3fe2f8d81314d219b20138ed0e2dddd5182",
+          "bytes": 34520,
+          "source_license_page": "https://github.com/TriliumNext/Trilium/blob/v0.108.1/LICENSE",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
       "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/TriliumNext/Trilium",
+        "homepage": "https://triliumnotes.org",
+        "description": "Build your personal knowledge base with Trilium Notes",
+        "owner": "TriliumNext",
+        "repo_spdx": "AGPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/TriliumNext/Trilium/blob/main/README.md",
+        "readme_sha256": "f5c42917518c8b234784bee23a7932fd4d28890b1d28ee7a22e048494e5165d4",
+        "readme_contains_chinese_language_reference": true
+      },
       "existing_brand_matches": [
         {
           "kind": "prior-publisher-flatpak-review",
@@ -760,7 +1222,12 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "two-stable-assets-unverified"
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "v0.109.0",
+        "url": "https://github.com/TriliumNext/Trilium/tree/v0.109.0/apps/client/src/translations",
+        "details": "当前发布标签实际含 cn 与 tw 语言目录。"
+      }
     },
     {
       "app_id": "logseq",
@@ -773,25 +1240,88 @@
         "https://logseq.com",
         "https://github.com/logseq/logseq"
       ],
-      "locale_evidence_type": "official-project-Chinese-community-not-ui-proof",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "conditional",
       "qa_scope": "候选 AppImage 必须保留 Electron 沙盒，不对真实旧图谱迁移；合成图谱测试。",
       "format": "appimage",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "2.0.4",
+          "release_page": "https://github.com/logseq/logseq/releases/tag/2.0.4",
+          "release_id": 467878739,
+          "published_at": "2026-12-04T15:04:03Z",
+          "release_author": "tiensonqin",
+          "release_api": "https://api.github.com/repos/logseq/logseq/releases/tags/2.0.4",
+          "asset_id": 832600811,
+          "name": "Logseq-linux-x86_64-2.0.4.AppImage",
+          "bytes": 182306797,
+          "sha256": "3d470c2b8b765bcbc3632b0b8801f3f7b2a41511283aaa434cd92a9a95748c7b",
+          "url": "https://github.com/logseq/logseq/releases/download/2.0.4/Logseq-linux-x86_64-2.0.4.AppImage",
+          "format": "appimage",
+          "filename": "Logseq-linux-x86_64-2.0.4.AppImage",
+          "digest": "sha256:3d470c2b8b765bcbc3632b0b8801f3f7b2a41511283aaa434cd92a9a95748c7b",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "2.0.3",
+          "release_page": "https://github.com/logseq/logseq/releases/tag/2.0.3",
+          "release_id": 460478481,
+          "published_at": "2026-12-03T12:39:10Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/logseq/logseq/releases/tags/2.0.3",
+          "asset_id": 800105589,
+          "name": "Logseq-linux-x86_64-2.0.3.AppImage",
+          "bytes": 182213887,
+          "sha256": "d01f5dfc0c0eda998e4b9ce3affc12495735c52f26611dee5b530ca8c5b8d4ac",
+          "url": "https://github.com/logseq/logseq/releases/download/2.0.3/Logseq-linux-x86_64-2.0.3.AppImage",
+          "format": "appimage",
+          "filename": "Logseq-linux-x86_64-2.0.3.AppImage",
+          "digest": "sha256:d01f5dfc0c0eda998e4b9ce3affc12495735c52f26611dee5b530ca8c5b8d4ac",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "2.0.4",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "2467b8901ba62f7708c479944468a677897472a39ecbda1d23818ecf9538620b",
+          "bytes": 35366,
+          "source_license_page": "https://github.com/logseq/logseq/blob/2.0.4/LICENSE.md",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "2.0.3",
+          "source_license_spdx": "AGPL-3.0",
+          "source_license_sha256": "2467b8901ba62f7708c479944468a677897472a39ecbda1d23818ecf9538620b",
+          "bytes": 35366,
+          "source_license_page": "https://github.com/logseq/logseq/blob/2.0.3/LICENSE.md",
+          "document_title": "GNU AFFERO GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
       "new_application_count": 0,
-      "existing_brand_matches": [],
-      "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "two-stable-assets-unverified",
+      "project": {
+        "repository_url": "https://github.com/logseq/logseq",
+        "homepage": "https://logseq.com",
+        "description": "A privacy-first, open-source platform for knowledge management and collaboration. Download link:  http://github.com/logseq/logseq/releases. roadmap: https://logseq.io/p/NX4mc_ggEV",
+        "owner": "logseq",
+        "repo_spdx": "AGPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/logseq/logseq/blob/master/README.md",
+        "readme_sha256": "f010f1e3aa718a96120e1450cb25125141a25e9c3d22c7586156ffe2f49bbc8c",
+        "readme_contains_chinese_language_reference": true
+      },
       "known_security_evidence": {
         "review_status": "sandbox-runtime-review",
         "sources": [
@@ -799,6 +1329,14 @@
           "https://github.com/logseq/logseq/issues/11544"
         ],
         "details": "官方旧版本问题记录有Electron沙盒启动失败；不是当前2.0.x的实测故障，需单独安全启动验证，禁止--no-sandbox。"
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "appimage-sandbox-review-hold",
+      "locale_source_evidence": {
+        "tag": "2.0.4",
+        "url": "https://github.com/logseq/logseq/tree/2.0.4/src/resources/dicts",
+        "details": "当前标签源码目录实际含 zh-cn.edn 与 zh-hant.edn。"
       }
     },
     {
@@ -830,7 +1368,12 @@
           "bytes": 167774980,
           "sha256": "10738ea27c45ab2fb5d5ddb9ce7bfbc548f95b735dfa85476f6c3a4bd6419a8b",
           "url": "https://github.com/laurent22/joplin/releases/download/v3.7.27/Joplin-3.7.27.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "Joplin-3.7.27.deb",
+          "digest": "sha256:10738ea27c45ab2fb5d5ddb9ce7bfbc548f95b735dfa85476f6c3a4bd6419a8b",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v3.7.24",
@@ -844,7 +1387,12 @@
           "bytes": 168720160,
           "sha256": "af9cfd13bff5fbec8f9d50482a0b03e461f8ac20f9a9ee846fe10a722bc35705",
           "url": "https://github.com/laurent22/joplin/releases/download/v3.7.24/Joplin-3.7.24.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "Joplin-3.7.24.deb",
+          "digest": "sha256:af9cfd13bff5fbec8f9d50482a0b03e461f8ac20f9a9ee846fe10a722bc35705",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -894,7 +1442,11 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "architecture-evidence-incomplete"
+      "candidate_status": "architecture-evidence-incomplete",
+      "source_license_scope_review": {
+        "status": "mixed-directory-license",
+        "details": "根 LICENSE 明确默认AGPL-3.0-or-later，但子目录独立LICENSE优先，尤其服务器组件例外。二进制许可与架构证据另审。"
+      }
     },
     {
       "app_id": "anytype",
@@ -925,7 +1477,12 @@
           "bytes": 252012520,
           "sha256": "c20fada05e60e9412dd474575ac3deb6483c6257b048ddda48efbb2ee2215bf4",
           "url": "https://github.com/anyproto/anytype-ts/releases/download/v0.58.0/anytype_0.58.0_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "anytype_0.58.0_amd64.deb",
+          "digest": "sha256:c20fada05e60e9412dd474575ac3deb6483c6257b048ddda48efbb2ee2215bf4",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v0.57.7",
@@ -939,7 +1496,12 @@
           "bytes": 240167336,
           "sha256": "16bc801362d586c16739ba8569bf9ce8ef80af59739887ac814a12233a9a984a",
           "url": "https://github.com/anyproto/anytype-ts/releases/download/v0.57.7/anytype_0.57.7_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "anytype_0.57.7_amd64.deb",
+          "digest": "sha256:16bc801362d586c16739ba8569bf9ce8ef80af59739887ac814a12233a9a984a",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -951,15 +1513,18 @@
           "source_license_page": "https://github.com/anyproto/anytype-ts/blob/v0.58.0/LICENSE.md",
           "document_title": "Any Source Available License 1.0",
           "binary_and_third_party_license_reviewed": false
-        }
-      ],
-      "issues": [
+        },
         {
           "tag": "v0.57.7",
-          "reason": "source-license-unavailable",
-          "details": "ReviewError"
+          "source_license_spdx": "NOASSERTION",
+          "source_license_sha256": "daad9eb95adc6262b07115ba2cf87cd4c64acaca4b45d48e0fd3b15a72a31dc1",
+          "bytes": 2576,
+          "source_license_page": "https://github.com/anyproto/anytype-ts/blob/v0.57.7/LICENSE.md",
+          "document_title": "Any Source Available License 1.0",
+          "binary_and_third_party_license_reviewed": false
         }
       ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -978,7 +1543,16 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "source-license-evidence-incomplete"
+      "candidate_status": "custom-license-needs-review",
+      "locale_source_evidence": {
+        "tag": "v0.58.0",
+        "url": "https://github.com/anyproto/anytype-ts/blob/v0.58.0/src/json/lang.ts",
+        "details": "源码语言映射含 zh-CN 与 zh-TW；未证明对应桌面所有界面翻译资源。"
+      },
+      "source_license_scope_review": {
+        "status": "custom-source-available",
+        "details": "Any Source Available License 1.0 限非商业使用或获许网络商业使用；直接向用户提供正式原包亦须遵守其范围，不推断再分发和商业部署权。"
+      }
     },
     {
       "app_id": "notesnook",
@@ -991,9 +1565,9 @@
         "https://notesnook.com/",
         "https://github.com/streetwriters/notesnook"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "current-intl-locale-directory-no-Chinese-evidence",
       "architecture_evidence": "filename-explicit",
-      "priority": "conditional",
+      "priority": "reserve",
       "qa_scope": "需核查是否无需账户可新建笔记及真实沙盒，用户私密资料不用于测试。",
       "format": "appimage",
       "release_assets": [
@@ -1009,7 +1583,12 @@
           "bytes": 113996054,
           "sha256": "168a7c01ee351e2652a933cca82a17b5df33c3b70ba80cc466984f29770202c7",
           "url": "https://github.com/streetwriters/notesnook/releases/download/v3.4.15/notesnook_linux_x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "notesnook_linux_x86_64.AppImage",
+          "digest": "sha256:168a7c01ee351e2652a933cca82a17b5df33c3b70ba80cc466984f29770202c7",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v3.4.14",
@@ -1023,7 +1602,12 @@
           "bytes": 113983273,
           "sha256": "ee67a8ee98778ac52626ce85c57c01f0c3f8ef5ed328f06206087d6f7f5f2128",
           "url": "https://github.com/streetwriters/notesnook/releases/download/v3.4.14/notesnook_linux_x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "notesnook_linux_x86_64.AppImage",
+          "digest": "sha256:ee67a8ee98778ac52626ce85c57c01f0c3f8ef5ed328f06206087d6f7f5f2128",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1065,7 +1649,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "appimage-static-pair-runtime-safety-pending"
+      "candidate_status": "chinese-localization-review-hold",
+      "locale_source_evidence": {
+        "tag": "v3.4.15",
+        "url": "https://github.com/streetwriters/notesnook/tree/v3.4.15/packages/intl/locale",
+        "details": "当前标签intl locale目录实际列12种locale文件，未找到zh；不能声称当前有简体或繁体UI。"
+      }
     },
     {
       "app_id": "localsend",
@@ -1078,7 +1667,7 @@
         "https://localsend.org",
         "https://github.com/localsend/localsend/blob/main/support/readme/README_ZH.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "只用隔离网络的两台临时设备和合成文件，不向局域网真实设备发包。",
@@ -1096,7 +1685,12 @@
           "bytes": 24667436,
           "sha256": "18b5973b332144b75470f1a28d51321da33ba698e286211226fe5278a0181ef8",
           "url": "https://github.com/localsend/localsend/releases/download/v1.19.1/LocalSend-1.19.1-linux-x86-64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "LocalSend-1.19.1-linux-x86-64.deb",
+          "digest": "sha256:18b5973b332144b75470f1a28d51321da33ba698e286211226fe5278a0181ef8",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v1.19.0",
@@ -1110,7 +1704,12 @@
           "bytes": 24632546,
           "sha256": "f2cc2d1f8a2542799576e4c1cc61ed1f35c6a7dba2f375870e8500eab6fbfe66",
           "url": "https://github.com/localsend/localsend/releases/download/v1.19.0/LocalSend-1.19.0-linux-x86-64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "LocalSend-1.19.0-linux-x86-64.deb",
+          "digest": "sha256:f2cc2d1f8a2542799576e4c1cc61ed1f35c6a7dba2f375870e8500eab6fbfe66",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1160,7 +1759,12 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "existing-brand-source-pair"
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "v1.19.1",
+        "url": "https://github.com/localsend/localsend/tree/v1.19.1/app/assets/i18n",
+        "details": "当前发布标签实际含 zh-CN.json、zh-HK.json 和 zh-TW.json。"
+      }
     },
     {
       "app_id": "qtscrcpy",
@@ -1191,7 +1795,12 @@
           "bytes": 36583928,
           "sha256": "bf2241273e41fae7532a7b046cbace936369f3bffc7fedbd7344bdc2fcebe485",
           "url": "https://github.com/barry-ran/QtScrcpy/releases/download/v4.2.1/QtScrcpy-ubuntu-x64-v4.2.1.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "QtScrcpy-ubuntu-x64-v4.2.1.AppImage",
+          "digest": "sha256:bf2241273e41fae7532a7b046cbace936369f3bffc7fedbd7344bdc2fcebe485",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v4.1.1",
@@ -1205,7 +1814,12 @@
           "bytes": 36547064,
           "sha256": "bf1c2d4830e4036fb781ff876fbc37f96f31fec906b6832c9b2792cf4ee87289",
           "url": "https://github.com/barry-ran/QtScrcpy/releases/download/v4.1.1/QtScrcpy-ubuntu-x64-v4.1.1.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "QtScrcpy-ubuntu-x64-v4.1.1.AppImage",
+          "digest": "sha256:bf1c2d4830e4036fb781ff876fbc37f96f31fec906b6832c9b2792cf4ee87289",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1268,7 +1882,7 @@
         "https://tabby.sh",
         "https://github.com/Eugeny/tabby"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "仅本地终端合成命令，不连接用户真实 SSH、串口或服务器。",
@@ -1286,7 +1900,12 @@
           "bytes": 130349456,
           "sha256": "5ea2b9aa84f2b5cdcb98cb7e94bd3d92de48c96254a98b52bf2d1f30a52d1d1c",
           "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.238/tabby-1.0.238-linux-x64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "tabby-1.0.238-linux-x64.deb",
+          "digest": "sha256:5ea2b9aa84f2b5cdcb98cb7e94bd3d92de48c96254a98b52bf2d1f30a52d1d1c",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v1.0.237",
@@ -1300,7 +1919,12 @@
           "bytes": 130343632,
           "sha256": "9b6a440bf513536b99de959be485a064414203220307d687d77a1f1cb9ba92f2",
           "url": "https://github.com/Eugeny/tabby/releases/download/v1.0.237/tabby-1.0.237-linux-x64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "tabby-1.0.237-linux-x64.deb",
+          "digest": "sha256:9b6a440bf513536b99de959be485a064414203220307d687d77a1f1cb9ba92f2",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1350,7 +1974,12 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "existing-brand-source-pair"
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "v1.0.238",
+        "url": "https://github.com/Eugeny/tabby/tree/v1.0.238/locale",
+        "details": "当前标签源码目录实际含 zh-CN.po 与 zh-TW.po。"
+      }
     },
     {
       "app_id": "beekeeper-studio",
@@ -1381,7 +2010,12 @@
           "bytes": 274583180,
           "sha256": "dec894506006982b1ecb8ec8ebe249d8760123eb5c9af789b0c14bd709561a3f",
           "url": "https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.7/beekeeper-studio_6.3.7_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "beekeeper-studio_6.3.7_amd64.deb",
+          "digest": "sha256:dec894506006982b1ecb8ec8ebe249d8760123eb5c9af789b0c14bd709561a3f",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v6.3.6",
@@ -1395,7 +2029,12 @@
           "bytes": 274580244,
           "sha256": "26451c38972837b5d7fada6b050ad1f23c1ee1118952b6994dbe9f122e9e609e",
           "url": "https://github.com/beekeeper-studio/beekeeper-studio/releases/download/v6.3.6/beekeeper-studio_6.3.6_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "beekeeper-studio_6.3.6_amd64.deb",
+          "digest": "sha256:26451c38972837b5d7fada6b050ad1f23c1ee1118952b6994dbe9f122e9e609e",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1461,9 +2100,9 @@
         "https://www.usebruno.com/",
         "https://github.com/usebruno/bruno/blob/main/docs/readme/readme_cn.md"
       ],
-      "locale_evidence_type": "official-Chinese-README-not-UI-proof",
+      "locale_evidence_type": "Chinese-README-only-current-UI-English-metadata",
       "architecture_evidence": "filename-explicit",
-      "priority": "preferred",
+      "priority": "conditional",
       "qa_scope": "只用回环HTTP合成端点，清理环境变量，不提供真实Token或数据。",
       "format": "deb",
       "release_assets": [
@@ -1479,7 +2118,12 @@
           "bytes": 140592708,
           "sha256": "5d9e05b4fd2c4ecfbf24fc4280622d4c3a17db22c5ab709eea8ab13db46cf2a0",
           "url": "https://github.com/usebruno/bruno/releases/download/v4.4.0/bruno_4.4.0_amd64_linux.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "bruno_4.4.0_amd64_linux.deb",
+          "digest": "sha256:5d9e05b4fd2c4ecfbf24fc4280622d4c3a17db22c5ab709eea8ab13db46cf2a0",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v4.3.0",
@@ -1493,7 +2137,12 @@
           "bytes": 105317598,
           "sha256": "45117e3cc3c221801d10c8984c8e796f11bdf16d28e3a51b35e976603d3c3a02",
           "url": "https://github.com/usebruno/bruno/releases/download/v4.3.0/bruno_4.3.0_amd64_linux.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "bruno_4.3.0_amd64_linux.deb",
+          "digest": "sha256:45117e3cc3c221801d10c8984c8e796f11bdf16d28e3a51b35e976603d3c3a02",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1535,7 +2184,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "conditional-official-deb-pair"
+      "candidate_status": "chinese-localization-review-hold",
+      "locale_source_evidence": {
+        "tag": "v4.4.0",
+        "url": "https://github.com/usebruno/bruno/tree/v4.4.0/packages/bruno-app/src/i18n/translation",
+        "details": "当前标签UI翻译目录只列 en.json。中文README不证明中文界面。"
+      }
     },
     {
       "app_id": "super-productivity",
@@ -1548,7 +2202,7 @@
         "https://super-productivity.com/",
         "https://super-productivity.com/download/"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "普通本地待办与定时器；不连接真实日历、GitHub或计费。",
@@ -1566,7 +2220,12 @@
           "bytes": 114672868,
           "sha256": "9c61c6eae916fcfd23cd1247d0f7a0a4a660ebd5b8ab9bf1e3712a41dd8a34c3",
           "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.4.0/superProductivity-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "superProductivity-amd64.deb",
+          "digest": "sha256:9c61c6eae916fcfd23cd1247d0f7a0a4a660ebd5b8ab9bf1e3712a41dd8a34c3",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v20.3.2",
@@ -1580,7 +2239,12 @@
           "bytes": 114965024,
           "sha256": "f01cac8cca0a8bd4159bb1ed70c4df49a1c8c40de52c1afaf4f268e4fb9fdada",
           "url": "https://github.com/super-productivity/super-productivity/releases/download/v20.3.2/superProductivity-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "superProductivity-amd64.deb",
+          "digest": "sha256:f01cac8cca0a8bd4159bb1ed70c4df49a1c8c40de52c1afaf4f268e4fb9fdada",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1610,7 +2274,7 @@
       "new_application_count": 0,
       "project": {
         "repository_url": "https://github.com/super-productivity/super-productivity",
-        "homepage": "http://super-productivity.com?ref=github",
+        "homepage": "http://super-productivity.com",
         "description": "A to-do list, time tracker and daily planner for focused personal work. Private, offline-first and open source.",
         "owner": "super-productivity",
         "repo_spdx": "MIT",
@@ -1622,7 +2286,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "conditional-official-deb-pair"
+      "candidate_status": "official-deb-pair-static-review-candidate",
+      "locale_source_evidence": {
+        "tag": "v20.4.0",
+        "url": "https://github.com/super-productivity/super-productivity/tree/v20.4.0/src/assets/i18n",
+        "details": "官方当前标签源码目录实际含 zh.json 与 zh-tw.json。"
+      }
     },
     {
       "app_id": "losslesscut",
@@ -1640,13 +2309,67 @@
       "priority": "blocked",
       "qa_scope": "仅合成视频，无网络受保护媒体；AppImage 必须保留运行沙盒。",
       "format": "appimage",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "v3.70.2",
+          "release_page": "https://github.com/mifi/lossless-cut/releases/tag/v3.70.2",
+          "release_id": 426301220,
+          "published_at": "2026-10-28T06:48:01Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/mifi/lossless-cut/releases/tags/v3.70.2",
+          "asset_id": 683970933,
+          "name": "LosslessCut-linux-x86_64.AppImage",
+          "bytes": 221357823,
+          "sha256": "e9ea00c9cf6cdda10db9d9cd13fc9ca10d61cdc046a60f5ee340db6643164a4a",
+          "url": "https://github.com/mifi/lossless-cut/releases/download/v3.70.2/LosslessCut-linux-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "LosslessCut-linux-x86_64.AppImage",
+          "digest": "sha256:e9ea00c9cf6cdda10db9d9cd13fc9ca10d61cdc046a60f5ee340db6643164a4a",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v3.70.1",
+          "release_page": "https://github.com/mifi/lossless-cut/releases/tag/v3.70.1",
+          "release_id": 417258001,
+          "published_at": "2026-10-19T12:33:53Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/mifi/lossless-cut/releases/tags/v3.70.1",
+          "asset_id": 656198532,
+          "name": "LosslessCut-linux-x86_64.AppImage",
+          "bytes": 221418564,
+          "sha256": "04c87c97ff3980b8ebb6a62f0394204232e73a7dff89ea86ef49be3c372b0842",
+          "url": "https://github.com/mifi/lossless-cut/releases/download/v3.70.1/LosslessCut-linux-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "LosslessCut-linux-x86_64.AppImage",
+          "digest": "sha256:04c87c97ff3980b8ebb6a62f0394204232e73a7dff89ea86ef49be3c372b0842",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "v3.70.2",
+          "source_license_spdx": "GPL-2.0",
+          "source_license_sha256": "ed4033ab1ae27bdff154db7f90a24a2ed166dc52bf0dcdc50f805e837448a802",
+          "bytes": 17958,
+          "source_license_page": "https://github.com/mifi/lossless-cut/blob/v3.70.2/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v3.70.1",
+          "source_license_spdx": "GPL-2.0",
+          "source_license_sha256": "ed4033ab1ae27bdff154db7f90a24a2ed166dc52bf0dcdc50f805e837448a802",
+          "bytes": 17958,
+          "source_license_page": "https://github.com/mifi/lossless-cut/blob/v3.70.1/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -1663,6 +2386,14 @@
         "readme_sha256": "82bd6e32584f6ec3e64f3480064daad8d3387be8acd106bb7c1ea98fbe231f9e",
         "readme_contains_chinese_language_reference": false
       },
+      "known_security_evidence": {
+        "review_status": "publisher-sandbox-workaround",
+        "sources": [
+          "https://github.com/mifi/lossless-cut/blob/master/issues.md#linux-specific-issues",
+          "https://github.com/mifi/lossless-cut/issues/2614"
+        ],
+        "details": "官方已发布禁沙盒变通说明；当前AppImage不借助该变通的正常启动未证实，不推荐进入直装。"
+      },
       "existing_brand_matches": [
         {
           "kind": "Spark-presentation",
@@ -1673,15 +2404,7 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "safety-review-hold",
-      "known_security_evidence": {
-        "review_status": "publisher-sandbox-workaround",
-        "sources": [
-          "https://github.com/mifi/lossless-cut/blob/master/issues.md#linux-specific-issues",
-          "https://github.com/mifi/lossless-cut/issues/2614"
-        ],
-        "details": "官方已发布禁沙盒变通说明；当前AppImage不借助该变通的正常启动未证实，不推荐进入直装。"
-      }
+      "candidate_status": "safety-review-hold"
     },
     {
       "app_id": "shotcut",
@@ -1699,18 +2422,67 @@
       "priority": "conditional",
       "qa_scope": "合成短视频/字幕，禁远程媒体获取；同标签多个不同版本资产要另核对。",
       "format": "appimage",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
           "tag": "v26.11.15",
-          "reason": "missing-or-ambiguous-amd64-asset"
+          "release_page": "https://github.com/mltframework/shotcut/releases/tag/v26.11.15",
+          "release_id": 447542980,
+          "published_at": "2026-11-16T21:01:18Z",
+          "release_author": "ddennedy",
+          "release_api": "https://api.github.com/repos/mltframework/shotcut/releases/tags/v26.11.15",
+          "asset_id": 756255540,
+          "name": "shotcut-linux-x86_64-26.11.15.AppImage",
+          "bytes": 216413376,
+          "sha256": "5e2324f32eafc72de0cbd5f1882c54b058ec94efd6973e3f197b844ca4311c4a",
+          "url": "https://github.com/mltframework/shotcut/releases/download/v26.11.15/shotcut-linux-x86_64-26.11.15.AppImage",
+          "format": "appimage",
+          "filename": "shotcut-linux-x86_64-26.11.15.AppImage",
+          "digest": "sha256:5e2324f32eafc72de0cbd5f1882c54b058ec94efd6973e3f197b844ca4311c4a",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v26.9.27",
-          "reason": "missing-or-ambiguous-amd64-asset"
+          "release_page": "https://github.com/mltframework/shotcut/releases/tag/v26.9.27",
+          "release_id": 397863191,
+          "published_at": "2026-09-28T00:29:29Z",
+          "release_author": "ddennedy",
+          "release_api": "https://api.github.com/repos/mltframework/shotcut/releases/tags/v26.9.27",
+          "asset_id": 594039517,
+          "name": "shotcut-linux-x86_64-26.9.27.AppImage",
+          "bytes": 217801920,
+          "sha256": "a3da4b409d29b31294fe5097bb8c3f031d1e2cb0c14ff71717d1a7d4658e62de",
+          "url": "https://github.com/mltframework/shotcut/releases/download/v26.9.27/shotcut-linux-x86_64-26.9.27.AppImage",
+          "format": "appimage",
+          "filename": "shotcut-linux-x86_64-26.9.27.AppImage",
+          "digest": "sha256:a3da4b409d29b31294fe5097bb8c3f031d1e2cb0c14ff71717d1a7d4658e62de",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "v26.11.15",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+          "bytes": 35147,
+          "source_license_page": "https://github.com/mltframework/shotcut/blob/v26.11.15/COPYING",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v26.9.27",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+          "bytes": 35147,
+          "source_license_page": "https://github.com/mltframework/shotcut/blob/v26.9.27/COPYING",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -1727,6 +2499,11 @@
         "readme_sha256": "2a38840fc2fafa928b9b8cfa4082581b1a1a699b920e5b9168a23c62bd6a9df8",
         "readme_contains_chinese_language_reference": false
       },
+      "known_security_evidence": {
+        "review_status": "version-history-review",
+        "source": "https://github.com/mltframework/shotcut/releases/tag/v26.9.27",
+        "details": "该稳定标签同时列出26.9.27与26.10.3两份不同版本x86_64 AppImage，资产名与正式标签顺序需要核实；先只按tag对应文件记录，不将其冒称紧邻上一软件版本。"
+      },
       "existing_brand_matches": [
         {
           "kind": "Spark-presentation",
@@ -1737,12 +2514,7 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "two-stable-assets-unverified",
-      "known_security_evidence": {
-        "review_status": "version-history-review",
-        "source": "https://github.com/mltframework/shotcut/releases/tag/v26.9.27",
-        "details": "该稳定标签同时列出26.9.27与26.10.3两份不同版本x86_64 AppImage，资产名与正式标签顺序需要核实；先只按tag对应文件记录，不将其冒称紧邻上一软件版本。"
-      }
+      "candidate_status": "version-history-review-hold"
     },
     {
       "app_id": "copyq",
@@ -1755,7 +2527,7 @@
         "https://copyq.readthedocs.io/en/latest/translations.html",
         "https://github.com/hluk/CopyQ"
       ],
-      "locale_evidence_type": "official-translation-guide-Chinese-example-not-full-UI-proof",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "conditional",
       "qa_scope": "高隐私要求：不默认常驻，不读取密码/真实剪贴板，先验敏感内容排除、拒绝及清空。",
@@ -1773,7 +2545,12 @@
           "bytes": 46053880,
           "sha256": "b63fb78eed3300af61ce2db7bf537bf12160ef86c7122147fc1c3cceb826c0d1",
           "url": "https://github.com/hluk/CopyQ/releases/download/v17.0.0/CopyQ-17.0.0-x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "CopyQ-17.0.0-x86_64.AppImage",
+          "digest": "sha256:b63fb78eed3300af61ce2db7bf537bf12160ef86c7122147fc1c3cceb826c0d1",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v16.0.0",
@@ -1787,7 +2564,12 @@
           "bytes": 47696376,
           "sha256": "69061c207ee3023b7825e2b2e18b6aec9f24e88e0d7cddc6ac8da66a20e6c987",
           "url": "https://github.com/hluk/CopyQ/releases/download/v16.0.0/CopyQ-16.0.0-x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "CopyQ-16.0.0-x86_64.AppImage",
+          "digest": "sha256:69061c207ee3023b7825e2b2e18b6aec9f24e88e0d7cddc6ac8da66a20e6c987",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1844,6 +2626,11 @@
           "https://copyq.readthedocs.io/en/stable/scripting-api.html"
         ],
         "details": "剪贴板历史可能读取私密浏览会话复制数据；只有用户明确启用、真实敏感数据排除和清空能力通过后才可作为可选渠道。"
+      },
+      "locale_source_evidence": {
+        "tag": "v17.0.0",
+        "url": "https://github.com/hluk/CopyQ/blob/v17.0.0/translations/copyq_zh_CN.ts",
+        "details": "当前标签简体中文翻译文件实际存在，180212字节。"
       }
     },
     {
@@ -1857,9 +2644,9 @@
         "https://deepchat.thinkinai.xyz/",
         "https://github.com/ThinkInAIXYZ/deepchat/blob/dev/README.zh.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
-      "priority": "preferred",
+      "priority": "conditional",
       "qa_scope": "仅普通界面或零计费合成模型；不连接实际MCP工具/真实资料/账户。",
       "format": "deb",
       "release_assets": [
@@ -1875,7 +2662,12 @@
           "bytes": 387420732,
           "sha256": "6cf042f70e41ff575d9744de45463873f7b1e637dcfe1726f0bbdd6b9d55eb0d",
           "url": "https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.0/DeepChat-1.2.0-linux-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "DeepChat-1.2.0-linux-amd64.deb",
+          "digest": "sha256:6cf042f70e41ff575d9744de45463873f7b1e637dcfe1726f0bbdd6b9d55eb0d",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v1.1.5",
@@ -1889,7 +2681,12 @@
           "bytes": 387238364,
           "sha256": "b070257a511912fd41c6be0b89b2218de49acb4adbe3de5fd965972b4d57e1ae",
           "url": "https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.1.5/DeepChat-1.1.5-linux-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "DeepChat-1.1.5-linux-amd64.deb",
+          "digest": "sha256:b070257a511912fd41c6be0b89b2218de49acb4adbe3de5fd965972b4d57e1ae",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -1901,15 +2698,18 @@
           "source_license_page": "https://github.com/ThinkInAIXYZ/deepchat/blob/v1.2.0/LICENSE",
           "document_title": "Apache License",
           "binary_and_third_party_license_reviewed": false
-        }
-      ],
-      "issues": [
+        },
         {
           "tag": "v1.1.5",
-          "reason": "source-license-unavailable",
-          "details": "ReviewError"
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "41a834a2284d75aac7cbc210961c2d74f939957508f6b2dc259378a1ba03d5bb",
+          "bytes": 11347,
+          "source_license_page": "https://github.com/ThinkInAIXYZ/deepchat/blob/v1.1.5/LICENSE",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
         }
       ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -1928,7 +2728,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "source-license-evidence-incomplete"
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "tag": "v1.2.0",
+        "url": "https://github.com/ThinkInAIXYZ/deepchat/tree/v1.2.0/src/renderer/src/i18n",
+        "details": "当前标签实际含 zh-CN/zh-HK/zh-TW。"
+      }
     },
     {
       "app_id": "xournalpp",
@@ -1941,7 +2746,7 @@
         "https://xournalpp.github.io",
         "https://github.com/xournalpp/xournalpp"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "Debian trixie 相符的官方包；合成讲义与手写轨迹，不用真实学习资料。",
@@ -1959,7 +2764,12 @@
           "bytes": 3197382,
           "sha256": "76e51d68d56618f11662cdb4921be32d5d89c41da4341db1c7250d70567782b3",
           "url": "https://github.com/xournalpp/xournalpp/releases/download/v1.3.8/xournalpp-1.3.8-Debian-trixie-x86_64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "xournalpp-1.3.8-Debian-trixie-x86_64.deb",
+          "digest": "sha256:76e51d68d56618f11662cdb4921be32d5d89c41da4341db1c7250d70567782b3",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v1.3.7",
@@ -1973,7 +2783,12 @@
           "bytes": 3169144,
           "sha256": "63a61c99219e1202d79811980da35f2fd4d2ee3675016ad02dd89e9c891a25a0",
           "url": "https://github.com/xournalpp/xournalpp/releases/download/v1.3.7/xournalpp-1.3.7-Debian-trixie-x86_64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "xournalpp-1.3.7-Debian-trixie-x86_64.deb",
+          "digest": "sha256:63a61c99219e1202d79811980da35f2fd4d2ee3675016ad02dd89e9c891a25a0",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2015,7 +2830,23 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "custom-license-needs-review"
+      "candidate_status": "official-deb-pair-static-review-candidate",
+      "locale_source_evidence": {
+        "tag": "v1.3.8",
+        "url": "https://github.com/xournalpp/xournalpp/blob/v1.3.8/po/zh_CN.po",
+        "details": "当前标签中文 gettext 文件实际存在，144138字节。"
+      },
+      "source_license_scope_review": {
+        "status": "publisher-declared-standard-license-and-tagged-text",
+        "declared": "GPL-2.0",
+        "evidence": [
+          "https://github.com/xournalpp/xournalpp",
+          "https://github.com/xournalpp/xournalpp/blob/v1.3.8/LICENSE",
+          "https://github.com/xournalpp/xournalpp/blob/v1.3.7/LICENSE"
+        ],
+        "tagged_text_sha256_each": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
+        "details": "GitHub仓库自身 SPDX GPL-2.0；两个tag LICENSE正文开头明确GNU GPL Version 2, June 1991，全文SHA相同；tag License API仍NOASSERTION，保留原值，未完成二进制及所有依赖许可审核。"
+      }
     },
     {
       "app_id": "opencomic",
@@ -2028,18 +2859,72 @@
         "https://opencomic.app",
         "https://github.com/ollm/OpenComic"
       ],
-      "locale_evidence_type": "official-project-localization-source-check-pending",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "conditional",
       "qa_scope": "仅合成图片CBZ，不接在线漫画来源、不获取受保护内容。",
       "format": "deb",
-      "release_assets": [],
-      "source_licenses": [],
-      "issues": [
+      "release_assets": [
         {
-          "reason": "public-api-failed"
+          "tag": "v2.0.1",
+          "release_page": "https://github.com/ollm/OpenComic/releases/tag/v2.0.1",
+          "release_id": 471016294,
+          "published_at": "2026-12-07T18:25:49Z",
+          "release_author": "ollm",
+          "release_api": "https://api.github.com/repos/ollm/OpenComic/releases/tags/v2.0.1",
+          "asset_id": 846288692,
+          "name": "opencomic_2.0.1_amd64.deb",
+          "bytes": 139841364,
+          "sha256": "6a03b81b5f06393dc8151de9275c10f264521c9ec273ae5f2d603ab32caf6299",
+          "url": "https://github.com/ollm/OpenComic/releases/download/v2.0.1/opencomic_2.0.1_amd64.deb",
+          "format": "deb",
+          "filename": "opencomic_2.0.1_amd64.deb",
+          "digest": "sha256:6a03b81b5f06393dc8151de9275c10f264521c9ec273ae5f2d603ab32caf6299",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v2.0.0",
+          "release_page": "https://github.com/ollm/OpenComic/releases/tag/v2.0.0",
+          "release_id": 442138245,
+          "published_at": "2026-11-14T09:40:56Z",
+          "release_author": "ollm",
+          "release_api": "https://api.github.com/repos/ollm/OpenComic/releases/tags/v2.0.0",
+          "asset_id": 736925000,
+          "name": "opencomic_2.0.0_amd64.deb",
+          "bytes": 146723252,
+          "sha256": "b6b5b275380a26913fd9c0a0d348f60bfe9ddc722652d941d3bbb474b9b2bd66",
+          "url": "https://github.com/ollm/OpenComic/releases/download/v2.0.0/opencomic_2.0.0_amd64.deb",
+          "format": "deb",
+          "filename": "opencomic_2.0.0_amd64.deb",
+          "digest": "sha256:b6b5b275380a26913fd9c0a0d348f60bfe9ddc722652d941d3bbb474b9b2bd66",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
+      "source_licenses": [
+        {
+          "tag": "v2.0.1",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2",
+          "bytes": 35141,
+          "source_license_page": "https://github.com/ollm/OpenComic/blob/v2.0.1/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v2.0.0",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "589ed823e9a84c56feb95ac58e7cf384626b9cbf4fda2a907bc36e103de1bad2",
+          "bytes": 35141,
+          "source_license_page": "https://github.com/ollm/OpenComic/blob/v2.0.0/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
       "complete_binary_license_clearance": false,
       "installation_verified": false,
       "application_runtime_verified": false,
@@ -2066,7 +2951,12 @@
         }
       ],
       "deduplication_status": "existing-brand-channel-review",
-      "candidate_status": "two-stable-assets-unverified"
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "v2.0.1",
+        "url": "https://github.com/ollm/OpenComic/tree/v2.0.1/languages",
+        "details": "源码目录拥有 zh-hans.json、zh-hant.json。"
+      }
     },
     {
       "app_id": "jitsi-meet",
@@ -2079,7 +2969,7 @@
         "https://github.com/jitsi/jitsi-meet-electron",
         "https://github.com/jitsi/jitsi-meet-electron/blob/master/app/i18n/languages.ts"
       ],
-      "locale_evidence_type": "official-zh-CN-and-zh-TW-resource-list",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "conditional",
       "qa_scope": "未来只用隔离会议fixture，不用公共会议、真实账号、摄像头/麦克风/分享权限。",
@@ -2097,7 +2987,12 @@
           "bytes": 102749968,
           "sha256": "693b446050394859fa2adb74e9bcbd5a69b603415332db0fe58bfea3821dc077",
           "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.1/jitsi-meet-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "jitsi-meet-amd64.deb",
+          "digest": "sha256:693b446050394859fa2adb74e9bcbd5a69b603415332db0fe58bfea3821dc077",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v2026.12.0",
@@ -2111,7 +3006,12 @@
           "bytes": 102777700,
           "sha256": "ac0b9323735c3463495852a28b67281cd5122203a5f10dd8e437eb8a2d606cfc",
           "url": "https://github.com/jitsi/jitsi-meet-electron/releases/download/v2026.12.0/jitsi-meet-amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "jitsi-meet-amd64.deb",
+          "digest": "sha256:ac0b9323735c3463495852a28b67281cd5122203a5f10dd8e437eb8a2d606cfc",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2153,7 +3053,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "conditional-official-deb-pair"
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "tag": "v2026.12.1",
+        "url": "https://github.com/jitsi/jitsi-meet-electron/blob/v2026.12.1/app/i18n/lang/zh-CN.json",
+        "details": "当前标签简体中文 JSON 文件实际存在，986字节；会议主体功能另需连接合法测试服务。"
+      }
     },
     {
       "app_id": "saber",
@@ -2166,7 +3071,7 @@
         "https://saber.adil.hanney.org",
         "https://github.com/saber-notes/saber/blob/main/README-zh-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "preferred",
       "qa_scope": "合成空白笔记和手写轨迹，不测试账号同步；普通鼠标不能证明压感笔或触控支持。",
@@ -2184,7 +3089,12 @@
           "bytes": 34413048,
           "sha256": "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d",
           "url": "https://github.com/saber-notes/saber/releases/download/v1.38.0/Saber-1.38.0-x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "Saber-1.38.0-x86_64.AppImage",
+          "digest": "sha256:e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v1.37.2",
@@ -2198,7 +3108,12 @@
           "bytes": 97352184,
           "sha256": "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13",
           "url": "https://github.com/saber-notes/saber/releases/download/v1.37.2/Saber-1.37.2-x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "Saber-1.37.2-x86_64.AppImage",
+          "digest": "sha256:37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2240,7 +3155,12 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "appimage-static-pair-runtime-safety-pending"
+      "candidate_status": "appimage-static-pair-runtime-safety-pending",
+      "locale_source_evidence": {
+        "tag": "v1.38.0",
+        "url": "https://github.com/saber-notes/saber/tree/v1.38.0/lib/i18n",
+        "details": "当前标签含 zh-Hans-CN.i18n.yaml、zh-Hant-TW.i18n.yaml 与对应生成资源。"
+      }
     },
     {
       "app_id": "lobehub",
@@ -2253,7 +3173,7 @@
         "https://lobehub.com",
         "https://github.com/lobehub/lobehub/blob/canary/README.zh-CN.md"
       ],
-      "locale_evidence_type": "official-project-chinese-documentation",
+      "locale_evidence_type": "official-tagged-locale-source-readback",
       "architecture_evidence": "filename-explicit",
       "priority": "conditional",
       "qa_scope": "先核验官方二进制与自定义源许可证边界，不注册、不付费、不调用外部模型或智能体。",
@@ -2271,7 +3191,12 @@
           "bytes": 158645160,
           "sha256": "39dab3b43d9c145a2c5ab7eaae600e05ebd53b5a310e45506a840d16a10caeb6",
           "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.12/lobehub-desktop_2.3.12_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "lobehub-desktop_2.3.12_amd64.deb",
+          "digest": "sha256:39dab3b43d9c145a2c5ab7eaae600e05ebd53b5a310e45506a840d16a10caeb6",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v2.3.11",
@@ -2285,7 +3210,12 @@
           "bytes": 153836828,
           "sha256": "b0cee3e6f7045d315f385db0c2a87239f2de0ce3fe6a802a92ead97305381d09",
           "url": "https://github.com/lobehub/lobehub/releases/download/v2.3.11/lobehub-desktop_2.3.11_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "lobehub-desktop_2.3.11_amd64.deb",
+          "digest": "sha256:b0cee3e6f7045d315f385db0c2a87239f2de0ce3fe6a802a92ead97305381d09",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2327,7 +3257,16 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "custom-license-needs-review"
+      "candidate_status": "custom-license-needs-review",
+      "locale_source_evidence": {
+        "tag": "v2.3.12",
+        "url": "https://github.com/lobehub/lobehub/tree/v2.3.12/locales",
+        "details": "当前标签目录含 zh-CN 和 zh-TW。"
+      },
+      "source_license_scope_review": {
+        "status": "custom-community-license",
+        "details": "LobeHub Community License基于Apache-2.0且附条件；商业衍生开发/分发需独立商业许可。保留公开官方原包来源，不自行重打包、接入收费模型或声称通用开源许可。"
+      }
     },
     {
       "app_id": "inknote",
@@ -2358,7 +3297,12 @@
           "bytes": 10648222,
           "sha256": "565d0ed3d25535ad3e2b0cae27f560c7ff357674a68089eb2e210361a51e5a8d",
           "url": "https://github.com/likehao19/InkNote/releases/download/v0.2.23/InkNote-Linux-x86_64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "InkNote-Linux-x86_64.deb",
+          "digest": "sha256:565d0ed3d25535ad3e2b0cae27f560c7ff357674a68089eb2e210361a51e5a8d",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v0.2.22",
@@ -2372,7 +3316,12 @@
           "bytes": 10653032,
           "sha256": "e37ce44aa0a7aa589cfeb3dbe5c90d8327482ab2c8223e34e0facec60265b560",
           "url": "https://github.com/likehao19/InkNote/releases/download/v0.2.22/InkNote-Linux-x86_64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "InkNote-Linux-x86_64.deb",
+          "digest": "sha256:e37ce44aa0a7aa589cfeb3dbe5c90d8327482ab2c8223e34e0facec60265b560",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2444,7 +3393,12 @@
           "bytes": 16752106,
           "sha256": "78f2968354b1e64b37c47e3f139b3dde137ed00f044c27b459e62a5db67719e3",
           "url": "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.19/NoteBoard_0.9.19_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "NoteBoard_0.9.19_amd64.deb",
+          "digest": "sha256:78f2968354b1e64b37c47e3f139b3dde137ed00f044c27b459e62a5db67719e3",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v0.9.18",
@@ -2458,7 +3412,12 @@
           "bytes": 16744616,
           "sha256": "45014db3e0d95003d3122dabf1598eb839cb75da63a7284164268f7a7e2e95f6",
           "url": "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.18/NoteBoard_0.9.18_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "NoteBoard_0.9.18_amd64.deb",
+          "digest": "sha256:45014db3e0d95003d3122dabf1598eb839cb75da63a7284164268f7a7e2e95f6",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2530,7 +3489,12 @@
           "bytes": 6462384,
           "sha256": "92214c58aa839be3c973941aa40ea93aa21599c7e4ce93380c82019f8c7098cd",
           "url": "https://github.com/zxinyun/md_reader/releases/download/v1.0.9/_1.0.9_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "_1.0.9_amd64.deb",
+          "digest": "sha256:92214c58aa839be3c973941aa40ea93aa21599c7e4ce93380c82019f8c7098cd",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v1.0.8",
@@ -2544,7 +3508,12 @@
           "bytes": 6612270,
           "sha256": "a5107d804ff14d4b5698312d792306c9da82557c78aefc9e41bbe5fcc3866d50",
           "url": "https://github.com/zxinyun/md_reader/releases/download/v1.0.8/_1.0.8_amd64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "_1.0.8_amd64.deb",
+          "digest": "sha256:a5107d804ff14d4b5698312d792306c9da82557c78aefc9e41bbe5fcc3866d50",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2581,6 +3550,10 @@
         "readme_sha256": "e400aaf132ea85839dc1c1a74bc29fa972c37326cd4296644a36f33c0a297f66",
         "readme_contains_chinese_language_reference": true
       },
+      "source_license_scope_review": {
+        "status": "prior-version-license-unavailable",
+        "details": "v1.0.8官方tag根目录公开API实际只列代码/配置/网页/安装目录等，没有LICENSE/COPYING文件；精确tag License API未获取文本，后续v1.0.9 GPL-3.0不能补作旧版授权。"
+      },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
       "candidate_status": "source-license-evidence-incomplete"
@@ -2614,7 +3587,12 @@
           "bytes": 224333598,
           "sha256": "d8054b09a574e389a88db24a6f3aee3f3dc89f8c6041c8fbc6783cc86fca13cf",
           "url": "https://github.com/nanbingxyz/5ire/releases/download/v0.15.4/5ire-0.15.4-x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "5ire-0.15.4-x86_64.AppImage",
+          "digest": "sha256:d8054b09a574e389a88db24a6f3aee3f3dc89f8c6041c8fbc6783cc86fca13cf",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v0.15.3",
@@ -2628,7 +3606,12 @@
           "bytes": 224268068,
           "sha256": "60d25971b044804aa66f1835ab3e3764d38dcf1914707fe2cd4893ca8e33d027",
           "url": "https://github.com/nanbingxyz/5ire/releases/download/v0.15.3/5ire-0.15.3-x86_64.AppImage",
-          "format": "appimage"
+          "format": "appimage",
+          "filename": "5ire-0.15.3-x86_64.AppImage",
+          "digest": "sha256:60d25971b044804aa66f1835ab3e3764d38dcf1914707fe2cd4893ca8e33d027",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2670,7 +3653,11 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "custom-license-needs-review"
+      "candidate_status": "custom-license-needs-review",
+      "source_license_scope_review": {
+        "status": "custom-community-commercial-license",
+        "details": "修改Apache-2.0并有额外条款，社区版与商业版分别授权，部分商业使用需付费许可；暂缓合格计数，非商用静态审查不代表可再分发。"
+      }
     },
     {
       "app_id": "affine",
@@ -2701,7 +3688,12 @@
           "bytes": 176573892,
           "sha256": "b151748802c6958d1df5f56eebf51cc43cdfefe8507b9f24da3105711cd49b39",
           "url": "https://github.com/toeverything/AFFiNE/releases/download/v0.27.5/affine-0.27.5-stable-linux-x64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "affine-0.27.5-stable-linux-x64.deb",
+          "digest": "sha256:b151748802c6958d1df5f56eebf51cc43cdfefe8507b9f24da3105711cd49b39",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "v0.27.4",
@@ -2715,7 +3707,12 @@
           "bytes": 165771698,
           "sha256": "c92c859aa96964d967ac840ccefbee645925dc2aa28cd31f44536c20b883a8d4",
           "url": "https://github.com/toeverything/AFFiNE/releases/download/v0.27.4/affine-0.27.4-stable-linux-x64.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "affine-0.27.4-stable-linux-x64.deb",
+          "digest": "sha256:c92c859aa96964d967ac840ccefbee645925dc2aa28cd31f44536c20b883a8d4",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2757,7 +3754,11 @@
       },
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
-      "candidate_status": "custom-license-needs-review"
+      "candidate_status": "custom-license-needs-review",
+      "source_license_scope_review": {
+        "status": "mixed-directory-license",
+        "details": "根LICENSE说明部分backend/native目录由单独license控制、其他原始第三方组件各自许可，其余内容MIT。桌面发行包含组件和许可范围须另核实，不将全部二进制称为MIT。"
+      }
     },
     {
       "app_id": "wj-markdown",
@@ -2787,7 +3788,12 @@
           "bytes": 96555100,
           "sha256": "b56df5cda715fc37cbd874621e54d3d4460f6b275d91c9987e777f6ce13eabcd",
           "url": "https://github.com/nlbwqmz/wj-markdown-editor/releases/download/3.1.2/wj-markdown-editor-linux-amd64-3.1.2.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "wj-markdown-editor-linux-amd64-3.1.2.deb",
+          "digest": "sha256:b56df5cda715fc37cbd874621e54d3d4460f6b275d91c9987e777f6ce13eabcd",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         },
         {
           "tag": "3.1.1",
@@ -2801,7 +3807,12 @@
           "bytes": 96652108,
           "sha256": "dea32a823c53fec3ff2454db851859acf2be817a1a337345d3bddd0f330413a0",
           "url": "https://github.com/nlbwqmz/wj-markdown-editor/releases/download/3.1.1/wj-markdown-editor-linux-amd64-3.1.1.deb",
-          "format": "deb"
+          "format": "deb",
+          "filename": "wj-markdown-editor-linux-amd64-3.1.1.deb",
+          "digest": "sha256:dea32a823c53fec3ff2454db851859acf2be817a1a337345d3bddd0f330413a0",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
         }
       ],
       "source_licenses": [
@@ -2844,8 +3855,1095 @@
       "existing_brand_matches": [],
       "deduplication_status": "no-match-in-reviewed-public-inventories",
       "candidate_status": "conditional-official-deb-pair"
+    },
+    {
+      "app_id": "handy",
+      "name": "Handy",
+      "repository": "cjpais/Handy",
+      "scenario": "离线语音转文本、口述文字录入",
+      "zh_search": "语音输入 离线 听写 转文字",
+      "pinyin_search": "yu yin shu ru ting xie",
+      "publisher_docs": [
+        "https://handy.computer",
+        "https://github.com/cjpais/Handy"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "离线模型需明确另行获取许可与大小；只用合成语音和主动授予的麦克风测试，不捕获真实麦克风或输入。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v0.10.3",
+          "release_page": "https://github.com/cjpais/Handy/releases/tag/v0.10.3",
+          "release_id": 472494532,
+          "published_at": "2026-12-07T15:52:37Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/cjpais/Handy/releases/tags/v0.10.3",
+          "asset_id": 846223140,
+          "name": "Handy_0.10.3_amd64.deb",
+          "bytes": 34923886,
+          "sha256": "13e50de3a4dd43b91742659d332f3797bf365169444826bc7c0e7fc192c3550e",
+          "url": "https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_amd64.deb",
+          "format": "deb",
+          "filename": "Handy_0.10.3_amd64.deb",
+          "digest": "sha256:13e50de3a4dd43b91742659d332f3797bf365169444826bc7c0e7fc192c3550e",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v0.10.2",
+          "release_page": "https://github.com/cjpais/Handy/releases/tag/v0.10.2",
+          "release_id": 456252251,
+          "published_at": "2026-11-24T06:28:41Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/cjpais/Handy/releases/tags/v0.10.2",
+          "asset_id": 785510060,
+          "name": "Handy_0.10.2_amd64.deb",
+          "bytes": 34360904,
+          "sha256": "b0068b6b8971a7842a0362d7adefda7a491a208605067ee3bf1711758200a5b4",
+          "url": "https://github.com/cjpais/Handy/releases/download/v0.10.2/Handy_0.10.2_amd64.deb",
+          "format": "deb",
+          "filename": "Handy_0.10.2_amd64.deb",
+          "digest": "sha256:b0068b6b8971a7842a0362d7adefda7a491a208605067ee3bf1711758200a5b4",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v0.10.3",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "3564e8ec14055ed54f896e8660a62627ea4fc3a1b64f72b798593df00e1f4edc",
+          "bytes": 1064,
+          "source_license_page": "https://github.com/cjpais/Handy/blob/v0.10.3/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v0.10.2",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "3564e8ec14055ed54f896e8660a62627ea4fc3a1b64f72b798593df00e1f4edc",
+          "bytes": 1064,
+          "source_license_page": "https://github.com/cjpais/Handy/blob/v0.10.2/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/cjpais/Handy",
+        "homepage": "https://handy.computer",
+        "description": "A free, open source, and extensible speech-to-text application that works completely offline.",
+        "owner": "cjpais",
+        "repo_spdx": "MIT",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/cjpais/Handy/blob/main/README.md",
+        "readme_sha256": "348ed5a242893c829e3347e710c7f0e868bc9aebb0f4660e17d42e0509fe93b0",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "tag": "v0.10.3",
+        "url": "https://github.com/cjpais/Handy/tree/v0.10.3/src/i18n/locales",
+        "details": "当前发布标签UI locale目录含 zh 与 zh-TW，官方 https://handy.computer/docs/models 明确Whisper简繁中文转写。"
+      }
+    },
+    {
+      "app_id": "vibe",
+      "name": "Vibe",
+      "repository": "thewh1teagle/vibe",
+      "scenario": "本地录音/会议素材离线转写和字幕整理",
+      "zh_search": "离线 转写 语音 字幕",
+      "pinyin_search": "yu yin zhuan xie",
+      "publisher_docs": [
+        "https://thewh1teagle.github.io/vibe/",
+        "https://github.com/thewh1teagle/vibe",
+        "https://thewh1teagle.github.io/vibe/privacy_policy.pdf"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只用合成语音视频，不上传文件、获取受保护音频或模型；未来验证模型权限、大小及中文转写。 官方隐私政策说明可选摘要将文字发给Claude API，本轮永不启用。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v3.4.0",
+          "release_page": "https://github.com/thewh1teagle/vibe/releases/tag/v3.4.0",
+          "release_id": 465543385,
+          "published_at": "2026-12-01T22:31:06Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/thewh1teagle/vibe/releases/tags/v3.4.0",
+          "asset_id": 819530658,
+          "name": "vibe_3.4.0_amd64.deb",
+          "bytes": 36107084,
+          "sha256": "b70dd5037b50dd3cd067427805df61512d6fc350510e0d84f9a28bca7cfe4142",
+          "url": "https://github.com/thewh1teagle/vibe/releases/download/v3.4.0/vibe_3.4.0_amd64.deb",
+          "format": "deb",
+          "filename": "vibe_3.4.0_amd64.deb",
+          "digest": "sha256:b70dd5037b50dd3cd067427805df61512d6fc350510e0d84f9a28bca7cfe4142",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v3.3.8",
+          "release_page": "https://github.com/thewh1teagle/vibe/releases/tag/v3.3.8",
+          "release_id": 453386646,
+          "published_at": "2026-11-21T02:32:48Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/thewh1teagle/vibe/releases/tags/v3.3.8",
+          "asset_id": 774160390,
+          "name": "vibe_3.3.8_amd64.deb",
+          "bytes": 35774670,
+          "sha256": "1c0b4042874241cf98de2918d3e131d4df7ea44e4619ef6a7945a2a7a9dea0be",
+          "url": "https://github.com/thewh1teagle/vibe/releases/download/v3.3.8/vibe_3.3.8_amd64.deb",
+          "format": "deb",
+          "filename": "vibe_3.3.8_amd64.deb",
+          "digest": "sha256:1c0b4042874241cf98de2918d3e131d4df7ea44e4619ef6a7945a2a7a9dea0be",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v3.4.0",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "30d26b5b70187611accccc4afddb8eb13ee32d85cdc85b4f77103b86a2dfc056",
+          "bytes": 1069,
+          "source_license_page": "https://github.com/thewh1teagle/vibe/blob/v3.4.0/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v3.3.8",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "30d26b5b70187611accccc4afddb8eb13ee32d85cdc85b4f77103b86a2dfc056",
+          "bytes": 1069,
+          "source_license_page": "https://github.com/thewh1teagle/vibe/blob/v3.3.8/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/thewh1teagle/vibe",
+        "homepage": "https://thewh1teagle.github.io/vibe/",
+        "description": "Transcribe on your own!",
+        "owner": "thewh1teagle",
+        "repo_spdx": "MIT",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/thewh1teagle/vibe/blob/main/README.md",
+        "readme_sha256": "62ffc914115c5b20e763639ba2274b5ed55839cbe4e618b7c0036380996d4c98",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "conditional-official-deb-pair",
+      "locale_source_evidence": {
+        "tag": "v3.4.0",
+        "url": "https://github.com/thewh1teagle/vibe/tree/v3.4.0/i18n/desktop",
+        "details": "当前发布标签desktop locale含 zh-CN.json 和 zh-HK.json。"
+      }
+    },
+    {
+      "app_id": "seafile",
+      "name": "Seafile 海文",
+      "repository": "haiwen/seafile-client",
+      "scenario": "团队与个人文件同步、资料版本保存",
+      "zh_search": "海文 网盘 云盘 文件同步",
+      "pinyin_search": "hai wen wen jian tong bu",
+      "publisher_docs": [
+        "https://www.seafile.com/",
+        "https://github.com/haiwen/seafile-client",
+        "https://your.seafile.com/download/",
+        "https://help.seafile.com/syncing_client/install_linux_client/",
+        "https://www.seafile.com/"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "桌面GUI非CLI资产，禁止接真实用户账号与已有资料；可在授权隔离服务器或离线界面用合成文件核查。",
+      "format": "appimage",
+      "release_assets": [
+        {
+          "tag": "v9.0.22",
+          "release_page": "https://github.com/haiwen/seafile-client/releases/tag/v9.0.22",
+          "release_id": 410137166,
+          "published_at": "2026-10-12T03:52:53Z",
+          "release_author": "rumtid",
+          "release_api": "https://api.github.com/repos/haiwen/seafile-client/releases/tags/v9.0.22",
+          "asset_id": 632580137,
+          "name": "Seafile-x86_64.AppImage",
+          "bytes": 193250496,
+          "sha256": "eb3f9bc5bf6d82104cfe52a4a75a98d7fd4297d01ee1bd338b887c1ad92e8860",
+          "url": "https://github.com/haiwen/seafile-client/releases/download/v9.0.22/Seafile-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "Seafile-x86_64.AppImage",
+          "digest": "sha256:eb3f9bc5bf6d82104cfe52a4a75a98d7fd4297d01ee1bd338b887c1ad92e8860",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v9.0.21",
+          "release_page": "https://github.com/haiwen/seafile-client/releases/tag/v9.0.21",
+          "release_id": 369004592,
+          "published_at": "2026-08-12T05:10:22Z",
+          "release_author": "rumtid",
+          "release_api": "https://api.github.com/repos/haiwen/seafile-client/releases/tags/v9.0.21",
+          "asset_id": 511100278,
+          "name": "Seafile-x86_64.AppImage",
+          "bytes": 192599232,
+          "sha256": "1f6bd2ba74e49de17241e696546b1eedd51dab6b3656039477f8534621b3262a",
+          "url": "https://github.com/haiwen/seafile-client/releases/download/v9.0.21/Seafile-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "Seafile-x86_64.AppImage",
+          "digest": "sha256:1f6bd2ba74e49de17241e696546b1eedd51dab6b3656039477f8534621b3262a",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v9.0.22",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "ab3e0c2d7209c0c52036ca96fb6f01b0c533c69f50a34e695751e05fef4013ba",
+          "bytes": 11608,
+          "source_license_page": "https://github.com/haiwen/seafile-client/blob/v9.0.22/LICENSE",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v9.0.21",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "ab3e0c2d7209c0c52036ca96fb6f01b0c533c69f50a34e695751e05fef4013ba",
+          "bytes": 11608,
+          "source_license_page": "https://github.com/haiwen/seafile-client/blob/v9.0.21/LICENSE",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/haiwen/seafile-client",
+        "homepage": "http://seafile.com",
+        "description": "Seafile desktop client.",
+        "owner": "haiwen",
+        "repo_spdx": "Apache-2.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/haiwen/seafile-client/blob/master/README.md",
+        "readme_sha256": "1819f304e15a18a0446bfe35c9fbd5ab0dd8ad0a3edfdc4c90bdcca25ab24164",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "appimage-static-pair-runtime-safety-pending",
+      "locale_source_evidence": {
+        "tag": "v9.0.22",
+        "url": "https://github.com/haiwen/seafile-client/tree/v9.0.22/i18n",
+        "details": "当前发布标签i18n源码含 seafile_zh_CN.ts 和 seafile_zh_TW.ts；官方Linux AppImage安装指南明确9.0.7起官方仅AppImage。"
+      }
+    },
+    {
+      "app_id": "dbeaver-ce",
+      "name": "DBeaver CE",
+      "repository": "dbeaver/dbeaver",
+      "scenario": "数据库开发、日常SQL和本地数据查看",
+      "zh_search": "数据库 SQL 开发 数据库客户端",
+      "pinyin_search": "shu ju ku SQL",
+      "publisher_docs": [
+        "https://dbeaver.io",
+        "https://github.com/dbeaver/dbeaver",
+        "https://dbeaver.com/docs/dbeaver/UI-Language/"
+      ],
+      "locale_evidence_type": "publisher-documentation-explicit-Chinese-UI",
+      "architecture_evidence": "filename-explicit",
+      "priority": "preferred",
+      "qa_scope": "只用社区版与本地合成数据库，不连接用户真实数据库、私密连接或购买专业许可。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "26.3.1",
+          "release_page": "https://github.com/dbeaver/dbeaver/releases/tag/26.3.1",
+          "release_id": 490301979,
+          "published_at": "2026-12-20T18:45:41Z",
+          "release_author": "dbeaver-devops",
+          "release_api": "https://api.github.com/repos/dbeaver/dbeaver/releases/tags/26.3.1",
+          "asset_id": 912051509,
+          "name": "dbeaver-ce-26.3.1-linux-x86_64.deb",
+          "bytes": 136678792,
+          "sha256": "42f27e20e6adcb8652e5177a46a2cee10e7693e7d74894b5b6043da07ffb2a88",
+          "url": "https://github.com/dbeaver/dbeaver/releases/download/26.3.1/dbeaver-ce-26.3.1-linux-x86_64.deb",
+          "format": "deb",
+          "filename": "dbeaver-ce-26.3.1-linux-x86_64.deb",
+          "digest": "sha256:42f27e20e6adcb8652e5177a46a2cee10e7693e7d74894b5b6043da07ffb2a88",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "26.3.0",
+          "release_page": "https://github.com/dbeaver/dbeaver/releases/tag/26.3.0",
+          "release_id": 463164374,
+          "published_at": "2026-11-30T09:46:10Z",
+          "release_author": "dbeaver-devops",
+          "release_api": "https://api.github.com/repos/dbeaver/dbeaver/releases/tags/26.3.0",
+          "asset_id": 812068836,
+          "name": "dbeaver-ce-26.3.0-linux-x86_64.deb",
+          "bytes": 130474918,
+          "sha256": "cfc1a3b7d62ecf98c1d5e270c7d0d7c68bded7576eeb3ad11a8aad23bf242189",
+          "url": "https://github.com/dbeaver/dbeaver/releases/download/26.3.0/dbeaver-ce-26.3.0-linux-x86_64.deb",
+          "format": "deb",
+          "filename": "dbeaver-ce-26.3.0-linux-x86_64.deb",
+          "digest": "sha256:cfc1a3b7d62ecf98c1d5e270c7d0d7c68bded7576eeb3ad11a8aad23bf242189",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "26.3.1",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "3574a35d6ceb85fe03ed8dee865ebfcfbbd7c6de6899e890966f437ffe177373",
+          "bytes": 11819,
+          "source_license_page": "https://github.com/dbeaver/dbeaver/blob/26.3.1/LICENSE.md",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "26.3.0",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "3574a35d6ceb85fe03ed8dee865ebfcfbbd7c6de6899e890966f437ffe177373",
+          "bytes": 11819,
+          "source_license_page": "https://github.com/dbeaver/dbeaver/blob/26.3.0/LICENSE.md",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/dbeaver/dbeaver",
+        "homepage": "https://dbeaver.io",
+        "description": "Free universal database tool and SQL client",
+        "owner": "dbeaver",
+        "repo_spdx": "Apache-2.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/dbeaver/dbeaver/blob/devel/README.md",
+        "readme_sha256": "0539a90237614c0dbc5e5e48353ad9160bd0fdddcf4301d8e5dde94a8c0342ae",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [
+        {
+          "kind": "C04-static",
+          "catalog": "vendor-official.json",
+          "name": "DBeaver",
+          "package": "dbeaver-ce"
+        },
+        {
+          "kind": "C04-static",
+          "catalog": "featured.json",
+          "name": "DBeaver",
+          "package": ""
+        },
+        {
+          "kind": "current-release-static",
+          "catalog": "vendor-official.json",
+          "name": "DBeaver",
+          "package": "dbeaver-ce"
+        },
+        {
+          "kind": "current-release-static",
+          "catalog": "featured.json",
+          "name": "DBeaver",
+          "package": ""
+        },
+        {
+          "kind": "Spark-presentation",
+          "category": "development",
+          "name": "DBeaver",
+          "package": "dbeaver-ce",
+          "version": "26.3.1"
+        }
+      ],
+      "deduplication_status": "existing-brand-channel-review",
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "url": "https://dbeaver.com/docs/dbeaver/UI-Language/",
+        "details": "官方DBeaver界面语言文档列简体中文 zh 与繁体中文 tw，实际二进制语言覆盖待VM核查。"
+      }
+    },
+    {
+      "app_id": "cryptomator",
+      "name": "Cryptomator",
+      "repository": "cryptomator/cryptomator",
+      "scenario": "本地文件保险箱和资料加密",
+      "zh_search": "文件 加密 保险箱 隐私",
+      "pinyin_search": "wen jian jia mi",
+      "publisher_docs": [
+        "https://cryptomator.org",
+        "https://github.com/cryptomator/cryptomator"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "仅临时合成资料保险箱与测试密钥，禁止扫描/移动真实盘或修改个人云盘，FUSE与安全挂载待验证。",
+      "format": "appimage",
+      "release_assets": [
+        {
+          "tag": "1.20.0",
+          "release_page": "https://github.com/cryptomator/cryptomator/releases/tag/1.20.0",
+          "release_id": 486147223,
+          "published_at": "2026-12-17T11:33:48Z",
+          "release_author": "cryptobot",
+          "release_api": "https://api.github.com/repos/cryptomator/cryptomator/releases/tags/1.20.0",
+          "asset_id": 895145197,
+          "name": "cryptomator-1.20.0-x86_64.AppImage",
+          "bytes": 59128312,
+          "sha256": "a36995f81234a2748b0636285cf726ae0fa2d8c07f34fe06ad4fb89d0b25db86",
+          "url": "https://github.com/cryptomator/cryptomator/releases/download/1.20.0/cryptomator-1.20.0-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "cryptomator-1.20.0-x86_64.AppImage",
+          "digest": "sha256:a36995f81234a2748b0636285cf726ae0fa2d8c07f34fe06ad4fb89d0b25db86",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "1.19.7",
+          "release_page": "https://github.com/cryptomator/cryptomator/releases/tag/1.19.7",
+          "release_id": 450242567,
+          "published_at": "2026-11-18T16:32:17Z",
+          "release_author": "cryptobot",
+          "release_api": "https://api.github.com/repos/cryptomator/cryptomator/releases/tags/1.19.7",
+          "asset_id": 764091505,
+          "name": "cryptomator-1.19.7-x86_64.AppImage",
+          "bytes": 59075064,
+          "sha256": "7f0367d8b83fcda665016e1a907683a9037e61589f2493c4206ea850d55fef4e",
+          "url": "https://github.com/cryptomator/cryptomator/releases/download/1.19.7/cryptomator-1.19.7-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "cryptomator-1.19.7-x86_64.AppImage",
+          "digest": "sha256:7f0367d8b83fcda665016e1a907683a9037e61589f2493c4206ea850d55fef4e",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "1.20.0",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "c53a65c2fd561c87eaabf1072ef5dcab8653042bc15308465f52413585eb6271",
+          "bytes": 35146,
+          "source_license_page": "https://github.com/cryptomator/cryptomator/blob/1.20.0/LICENSE.txt",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "1.19.7",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "c53a65c2fd561c87eaabf1072ef5dcab8653042bc15308465f52413585eb6271",
+          "bytes": 35146,
+          "source_license_page": "https://github.com/cryptomator/cryptomator/blob/1.19.7/LICENSE.txt",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/cryptomator/cryptomator",
+        "homepage": "https://cryptomator.org",
+        "description": "Cryptomator for Windows, macOS, and Linux: Secure client-side encryption for your cloud storage, ensuring privacy and control over your data.",
+        "owner": "cryptomator",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/cryptomator/cryptomator/blob/develop/README.md",
+        "readme_sha256": "b6472b33dc0ac2adddb0c6724ffc34b79c2abaccc5ed07e373f0c3e6d0114c51",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "others",
+          "name": "Cryptomator",
+          "package": "cryptomator",
+          "version": "1.19.7-0ppa1"
+        }
+      ],
+      "deduplication_status": "existing-brand-channel-review",
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "1.20.0",
+        "url": "https://github.com/cryptomator/cryptomator/tree/1.20.0/src/main/resources/i18n",
+        "details": "当前发布标签含 strings_zh.properties、strings_zh_HK.properties 和 strings_zh_TW.properties。"
+      }
+    },
+    {
+      "app_id": "darktable",
+      "name": "darktable 暗房",
+      "repository": "darktable-org/darktable",
+      "scenario": "照片整理、RAW 修图和本地导出",
+      "zh_search": "照片 RAW 修图 摄影 暗房",
+      "pinyin_search": "zhao pian xiu tu",
+      "publisher_docs": [
+        "https://www.darktable.org",
+        "https://github.com/darktable-org/darktable/blob/master/doc/TRANSLATORS.md"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "合成图片导入、编辑副本及导出，保留原件；不读取个人相册，专业RAW场景不作为低配必装。",
+      "format": "appimage",
+      "release_assets": [
+        {
+          "tag": "release-5.8.0",
+          "release_page": "https://github.com/darktable-org/darktable/releases/tag/release-5.8.0",
+          "release_id": 490247796,
+          "published_at": "2026-12-21T11:02:17Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/darktable-org/darktable/releases/tags/release-5.8.0",
+          "asset_id": 911785079,
+          "name": "Darktable-5.8.0-x86_64.AppImage",
+          "bytes": 185870840,
+          "sha256": "62dd003880061ca3840ec5087bfbf0a3873afffde55fedbd992a3a91d9607346",
+          "url": "https://github.com/darktable-org/darktable/releases/download/release-5.8.0/Darktable-5.8.0-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "Darktable-5.8.0-x86_64.AppImage",
+          "digest": "sha256:62dd003880061ca3840ec5087bfbf0a3873afffde55fedbd992a3a91d9607346",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "release-5.6.2",
+          "release_page": "https://github.com/darktable-org/darktable/releases/tag/release-5.6.2",
+          "release_id": 403085718,
+          "published_at": "2026-10-04T16:36:31Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/darktable-org/darktable/releases/tags/release-5.6.2",
+          "asset_id": 610107289,
+          "name": "Darktable-5.6.2-x86_64.AppImage",
+          "bytes": 178346488,
+          "sha256": "4b0d1c737a2a18c7d8afb81aa3daaf25930bbe541dda98e6354dabd5c2e4dc36",
+          "url": "https://github.com/darktable-org/darktable/releases/download/release-5.6.2/Darktable-5.6.2-x86_64.AppImage",
+          "format": "appimage",
+          "filename": "Darktable-5.6.2-x86_64.AppImage",
+          "digest": "sha256:4b0d1c737a2a18c7d8afb81aa3daaf25930bbe541dda98e6354dabd5c2e4dc36",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "release-5.8.0",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+          "bytes": 35147,
+          "source_license_page": "https://github.com/darktable-org/darktable/blob/release-5.8.0/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "release-5.6.2",
+          "source_license_spdx": "GPL-3.0",
+          "source_license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+          "bytes": 35147,
+          "source_license_page": "https://github.com/darktable-org/darktable/blob/release-5.6.2/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/darktable-org/darktable",
+        "homepage": "https://www.darktable.org",
+        "description": "darktable is an open source photography workflow application and raw developer",
+        "owner": "darktable-org",
+        "repo_spdx": "GPL-3.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/darktable-org/darktable/blob/master/README.md",
+        "readme_sha256": "c8b01658a0a07fde0a9e81e99f74d34187db91ebd6a716a9541a1b5a209b578f",
+        "readme_contains_chinese_language_reference": false
+      },
+      "existing_brand_matches": [
+        {
+          "kind": "current-release-static",
+          "catalog": "debian-apt.json",
+          "name": "darktable",
+          "package": "darktable"
+        },
+        {
+          "kind": "prior-catalog-review",
+          "package": "darktable"
+        }
+      ],
+      "deduplication_status": "existing-brand-channel-review",
+      "candidate_status": "existing-brand-source-pair",
+      "locale_source_evidence": {
+        "tag": "release-5.8.0",
+        "url": "https://github.com/darktable-org/darktable/blob/release-5.8.0/po/zh_CN.po",
+        "details": "当前发布标签官方 po/zh_CN.po exists；仅文件元数据可见。"
+      }
+    },
+    {
+      "app_id": "mpc-qt",
+      "name": "MPC-QT",
+      "repository": "mpc-qt/mpc-qt",
+      "scenario": "本地视频播放、普通字幕和播放列表",
+      "zh_search": "本地视频 播放器 字幕",
+      "pinyin_search": "ben di shi pin bo fang qi",
+      "publisher_docs": [
+        "https://mpc-qt.github.io",
+        "https://github.com/mpc-qt/mpc-qt"
+      ],
+      "locale_evidence_type": "official-tagged-locale-source-readback",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "仅合成/授权本地视频及字幕，不访问外部媒体、网络音乐或受限内容。",
+      "format": "appimage",
+      "release_assets": [
+        {
+          "tag": "v26.07",
+          "release_page": "https://github.com/mpc-qt/mpc-qt/releases/tag/v26.07",
+          "release_id": 332525809,
+          "published_at": "2026-07-09T12:39:13Z",
+          "release_author": "tbertels",
+          "release_api": "https://api.github.com/repos/mpc-qt/mpc-qt/releases/tags/v26.07",
+          "asset_id": 471477749,
+          "name": "mpc-qt-linux-x64-26.07.AppImage",
+          "bytes": 77801976,
+          "sha256": "c34e3b137f3c111b31771038e30705eb9141cb48e47dfc6828badf4e0dfa1e3a",
+          "url": "https://github.com/mpc-qt/mpc-qt/releases/download/v26.07/mpc-qt-linux-x64-26.07.AppImage",
+          "format": "appimage",
+          "filename": "mpc-qt-linux-x64-26.07.AppImage",
+          "digest": "sha256:c34e3b137f3c111b31771038e30705eb9141cb48e47dfc6828badf4e0dfa1e3a",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v26.01",
+          "release_page": "https://github.com/mpc-qt/mpc-qt/releases/tag/v26.01",
+          "release_id": 267426106,
+          "published_at": "2026-01-08T11:42:06Z",
+          "release_author": "tbertels",
+          "release_api": "https://api.github.com/repos/mpc-qt/mpc-qt/releases/tags/v26.01",
+          "asset_id": 337839803,
+          "name": "mpc-qt-linux-x64-26.01.AppImage",
+          "bytes": 61446648,
+          "sha256": "ba16c8e8b5960271ca55fa2531f6d65f58dcaaa6ba1c8bff02a1890f2b083531",
+          "url": "https://github.com/mpc-qt/mpc-qt/releases/download/v26.01/mpc-qt-linux-x64-26.01.AppImage",
+          "format": "appimage",
+          "filename": "mpc-qt-linux-x64-26.01.AppImage",
+          "digest": "sha256:ba16c8e8b5960271ca55fa2531f6d65f58dcaaa6ba1c8bff02a1890f2b083531",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v26.07",
+          "source_license_spdx": "GPL-2.0",
+          "source_license_sha256": "0866dc15d7608b6896f2c8d61158c1daa5c48577517479b207521071eeb7dd4f",
+          "bytes": 18048,
+          "source_license_page": "https://github.com/mpc-qt/mpc-qt/blob/v26.07/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v26.01",
+          "source_license_spdx": "GPL-2.0",
+          "source_license_sha256": "0866dc15d7608b6896f2c8d61158c1daa5c48577517479b207521071eeb7dd4f",
+          "bytes": 18048,
+          "source_license_page": "https://github.com/mpc-qt/mpc-qt/blob/v26.01/LICENSE",
+          "document_title": "GNU GENERAL PUBLIC LICENSE",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/mpc-qt/mpc-qt",
+        "homepage": "https://mpc-qt.github.io",
+        "description": "Media Player Classic Qute Theater",
+        "owner": "mpc-qt",
+        "repo_spdx": "GPL-2.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/mpc-qt/mpc-qt/blob/master/README.md",
+        "readme_sha256": "ff0aaaf00b01c9404b5dcec81a2b7632d2805b0d8c8c7be9ceec8a92bfcfa37f",
+        "readme_contains_chinese_language_reference": false
+      },
+      "locale_source_evidence": {
+        "tag": "v26.07",
+        "url": "https://github.com/mpc-qt/mpc-qt/tree/v26.07/translations",
+        "details": "当前发布标签官方源码实际存在 mpc-qt_zh_CN.ts。"
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "appimage-static-pair-runtime-safety-pending"
+    },
+    {
+      "app_id": "mqttx",
+      "name": "MQTTX",
+      "repository": "emqx/MQTTX",
+      "scenario": "物联网设备/消息接口联调和桌面开发测试",
+      "zh_search": "物联网 MQTT 消息 调试",
+      "pinyin_search": "wu lian wang xiao xi",
+      "publisher_docs": [
+        "https://mqttx.app/zh/docs",
+        "https://mqttx.app/zh/docs/downloading-and-installation"
+      ],
+      "locale_evidence_type": "publisher-documentation-explicit-Chinese-UI",
+      "architecture_evidence": "filename-explicit",
+      "priority": "conditional",
+      "qa_scope": "只用隔离回环MQTT模拟Broker和合成设备主题，不发真实设备消息、不连接外网、不使用Agent/付费服务。属于专业开发者场景。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v1.14.1",
+          "release_page": "https://github.com/emqx/MQTTX/releases/tag/v1.14.1",
+          "release_id": 494575559,
+          "published_at": "2026-12-23T12:56:16Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/emqx/MQTTX/releases/tags/v1.14.1",
+          "asset_id": 928005055,
+          "name": "MQTTX_1.14.1_amd64.deb",
+          "bytes": 92630556,
+          "sha256": "415a61ea46f1927d4b116d5eb697814f81c067d2ec76d18ac798b0f9eaee5a8b",
+          "url": "https://github.com/emqx/MQTTX/releases/download/v1.14.1/MQTTX_1.14.1_amd64.deb",
+          "format": "deb",
+          "filename": "MQTTX_1.14.1_amd64.deb",
+          "digest": "sha256:415a61ea46f1927d4b116d5eb697814f81c067d2ec76d18ac798b0f9eaee5a8b",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v1.14.0",
+          "release_page": "https://github.com/emqx/MQTTX/releases/tag/v1.14.0",
+          "release_id": 494145842,
+          "published_at": "2026-12-23T07:18:51Z",
+          "release_author": "ysfscream",
+          "release_api": "https://api.github.com/repos/emqx/MQTTX/releases/tags/v1.14.0",
+          "asset_id": 926490321,
+          "name": "MQTTX_1.14.0_amd64.deb",
+          "bytes": 92653596,
+          "sha256": "a61c5459487ad58b8e00b04e1553b938badb34b6b5b3c82555077cbd80bb4a16",
+          "url": "https://github.com/emqx/MQTTX/releases/download/v1.14.0/MQTTX_1.14.0_amd64.deb",
+          "format": "deb",
+          "filename": "MQTTX_1.14.0_amd64.deb",
+          "digest": "sha256:a61c5459487ad58b8e00b04e1553b938badb34b6b5b3c82555077cbd80bb4a16",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v1.14.1",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357,
+          "source_license_page": "https://github.com/emqx/MQTTX/blob/v1.14.1/LICENSE",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v1.14.0",
+          "source_license_spdx": "Apache-2.0",
+          "source_license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357,
+          "source_license_page": "https://github.com/emqx/MQTTX/blob/v1.14.0/LICENSE",
+          "document_title": "Apache License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/emqx/MQTTX",
+        "homepage": "https://mqttx.app",
+        "description": "A Powerful and All-in-One MQTT 5.0 client toolbox for Desktop, CLI and WebSocket.",
+        "owner": "emqx",
+        "repo_spdx": "Apache-2.0",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/emqx/MQTTX/blob/main/README.md",
+        "readme_sha256": "505f4a5156f625b4af9c6ca597d9d9ae2e325bfaec12d3e40ea7a3069e654b59",
+        "readme_contains_chinese_language_reference": true
+      },
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "development",
+          "name": "MQTTX",
+          "package": "mqttx",
+          "version": "1.14.1"
+        }
+      ],
+      "deduplication_status": "existing-brand-channel-review",
+      "candidate_status": "existing-brand-source-pair"
+    },
+    {
+      "app_id": "readmd",
+      "name": "ReadMD",
+      "repository": "Natsummerance/readMD",
+      "scenario": "本地文档阅读、格式转换、笔记编辑和放映",
+      "zh_search": "文档转换 Markdown PDF Office OCR",
+      "pinyin_search": "wen dang zhuan huan",
+      "publisher_docs": [
+        "https://readmd.asia/zh-cn/",
+        "https://github.com/Natsummerance/readMD"
+      ],
+      "locale_evidence_type": "official-Chinese-site",
+      "architecture_evidence": "filename-explicit",
+      "priority": "reserve",
+      "qa_scope": "新兴中文文档工具，先测合成Office/PDF文件导入/转换与回读，禁止自动访问真实文档/云端模型/MCP。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v2.3.9",
+          "release_page": "https://github.com/Natsummerance/readMD/releases/tag/v2.3.9",
+          "release_id": 387906102,
+          "published_at": "2026-09-13T13:18:02Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/Natsummerance/readMD/releases/tags/v2.3.9",
+          "asset_id": 563391840,
+          "name": "readmd_2.3.9_amd64.deb",
+          "bytes": 148712052,
+          "sha256": "8dd08dfab89a0dbf2ebb8ae0bdcc350cafa457713b6a8d539e8c93fe3862b80c",
+          "url": "https://github.com/Natsummerance/readMD/releases/download/v2.3.9/readmd_2.3.9_amd64.deb",
+          "format": "deb",
+          "filename": "readmd_2.3.9_amd64.deb",
+          "digest": "sha256:8dd08dfab89a0dbf2ebb8ae0bdcc350cafa457713b6a8d539e8c93fe3862b80c",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v2.3.8",
+          "release_page": "https://github.com/Natsummerance/readMD/releases/tag/v2.3.8",
+          "release_id": 382113329,
+          "published_at": "2026-09-03T15:00:23Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/Natsummerance/readMD/releases/tags/v2.3.8",
+          "asset_id": 543474533,
+          "name": "readmd_2.3.8_amd64.deb",
+          "bytes": 138042550,
+          "sha256": "65999868336a584e9e61231ca7ec43b722b13e3f3479884d9ad06152e8912fb1",
+          "url": "https://github.com/Natsummerance/readMD/releases/download/v2.3.8/readmd_2.3.8_amd64.deb",
+          "format": "deb",
+          "filename": "readmd_2.3.8_amd64.deb",
+          "digest": "sha256:65999868336a584e9e61231ca7ec43b722b13e3f3479884d9ad06152e8912fb1",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v2.3.9",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "5d6eeecfc10830dad0c2986b6582b065dbb839f684c9b2df0d5fb099351b162c",
+          "bytes": 1070,
+          "source_license_page": "https://github.com/Natsummerance/readMD/blob/v2.3.9/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v2.3.8",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "5d6eeecfc10830dad0c2986b6582b065dbb839f684c9b2df0d5fb099351b162c",
+          "bytes": 1070,
+          "source_license_page": "https://github.com/Natsummerance/readMD/blob/v2.3.8/LICENSE",
+          "document_title": "MIT License",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/Natsummerance/readMD",
+        "homepage": "http://readmd.asia/",
+        "description": "本地优先的全平台 Markdown 阅读器与编辑器：长文档语义分页、显示层非破坏纠错、Office/PDF/网页转 MD、离线 OCR、LaTeX 学术增强与 MCP 接入。官网地址：https://readmd.asia ；       爱发电：https://ifdian.net/a/natsummerance       ",
+        "owner": "Natsummerance",
+        "repo_spdx": "MIT",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/Natsummerance/readMD/blob/main/README.md",
+        "readme_sha256": "88816044d3abe5ce13b8df153bcfb58bb05c3aaf6cefed625007b7f5a9bb5f3b",
+        "readme_contains_chinese_language_reference": true
+      },
+      "existing_brand_matches": [],
+      "deduplication_status": "no-match-in-reviewed-public-inventories",
+      "candidate_status": "conditional-official-deb-pair"
+    },
+    {
+      "app_id": "sourcegit",
+      "name": "SourceGit",
+      "repository": "sourcegit-org/sourcegit",
+      "scenario": "本地图形化Git版本控制、提交检查和开发工作区",
+      "zh_search": "Git 版本控制 图形客户端 提交 分支",
+      "pinyin_search": "ban ben kong zhi ti jiao",
+      "publisher_docs": [
+        "https://github.com/sourcegit-org/sourcegit"
+      ],
+      "locale_evidence_type": "official-README-explicit-Simplified-and-Traditional-Chinese",
+      "architecture_evidence": "filename-explicit",
+      "priority": "preferred",
+      "qa_scope": "官方目前只声明测试 Debian12 X11/Wayland；Ming trixie实测待验，使用合成Git本地工作区验证提交历史和分支，不读真实源码、不连接/推送真实远端、不调用AI生成提交说明。官方仓库旧名sourcegit-scm/sourcegit已正常重定向至canonical sourcegit-org/sourcegit。",
+      "format": "deb",
+      "release_assets": [
+        {
+          "tag": "v2026.26",
+          "release_page": "https://github.com/sourcegit-org/sourcegit/releases/tag/v2026.26",
+          "release_id": 490581640,
+          "published_at": "2026-12-21T01:29:30Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/sourcegit-org/sourcegit/releases/tags/v2026.26",
+          "asset_id": 913407440,
+          "name": "sourcegit_2026.26-1_amd64.deb",
+          "bytes": 26281566,
+          "sha256": "640544d2a69bc4b7b17ed1d0f376065fa9eda211ebcdb6c6ef153594402dffd0",
+          "url": "https://github.com/sourcegit-org/sourcegit/releases/download/v2026.26/sourcegit_2026.26-1_amd64.deb",
+          "format": "deb",
+          "filename": "sourcegit_2026.26-1_amd64.deb",
+          "digest": "sha256:640544d2a69bc4b7b17ed1d0f376065fa9eda211ebcdb6c6ef153594402dffd0",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        },
+        {
+          "tag": "v2026.25",
+          "release_page": "https://github.com/sourcegit-org/sourcegit/releases/tag/v2026.25",
+          "release_id": 462815746,
+          "published_at": "2026-11-30T01:36:22Z",
+          "release_author": "github-actions[bot]",
+          "release_api": "https://api.github.com/repos/sourcegit-org/sourcegit/releases/tags/v2026.25",
+          "asset_id": 810631688,
+          "name": "sourcegit_2026.25-1_amd64.deb",
+          "bytes": 26245726,
+          "sha256": "f935d1d65c6ecc947c1d4e49f8853907f6cb83f3d1f9bad3bebe593dfad421b7",
+          "url": "https://github.com/sourcegit-org/sourcegit/releases/download/v2026.25/sourcegit_2026.25-1_amd64.deb",
+          "format": "deb",
+          "filename": "sourcegit_2026.25-1_amd64.deb",
+          "digest": "sha256:f935d1d65c6ecc947c1d4e49f8853907f6cb83f3d1f9bad3bebe593dfad421b7",
+          "asset_state": "uploaded",
+          "release_draft": false,
+          "release_prerelease": false
+        }
+      ],
+      "source_licenses": [
+        {
+          "tag": "v2026.26",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "ec746490472d7ae4317d257df27ea8077f68c6079b07f8ff32ac6ae12db9f32f",
+          "bytes": 1076,
+          "source_license_page": "https://github.com/sourcegit-org/sourcegit/blob/v2026.26/LICENSE",
+          "document_title": "The MIT License (MIT)",
+          "binary_and_third_party_license_reviewed": false
+        },
+        {
+          "tag": "v2026.25",
+          "source_license_spdx": "MIT",
+          "source_license_sha256": "ec746490472d7ae4317d257df27ea8077f68c6079b07f8ff32ac6ae12db9f32f",
+          "bytes": 1076,
+          "source_license_page": "https://github.com/sourcegit-org/sourcegit/blob/v2026.25/LICENSE",
+          "document_title": "The MIT License (MIT)",
+          "binary_and_third_party_license_reviewed": false
+        }
+      ],
+      "issues": [],
+      "complete_binary_license_clearance": false,
+      "installation_verified": false,
+      "application_runtime_verified": false,
+      "new_application_count": 0,
+      "project": {
+        "repository_url": "https://github.com/sourcegit-org/sourcegit",
+        "homepage": null,
+        "description": "Windows/macOS/Linux GUI client for GIT users",
+        "owner": "sourcegit-org",
+        "repo_spdx": "MIT",
+        "archived": false,
+        "fork": false,
+        "repository_default_readme": "https://github.com/sourcegit-org/sourcegit/blob/master/README.md",
+        "readme_sha256": "6aef85bbae2264237cb0939ada9712d2916fbdd573fcf46f0a6c56d28016a01e",
+        "readme_contains_chinese_language_reference": true
+      },
+      "existing_brand_matches": [
+        {
+          "kind": "Spark-presentation",
+          "category": "development",
+          "name": "sourcegit",
+          "package": "sourcegit",
+          "version": "2026.24"
+        }
+      ],
+      "deduplication_status": "existing-brand-channel-review",
+      "candidate_status": "existing-brand-source-pair"
     }
   ],
   "new_application_count": 0,
-  "review_status": "initial-checkpoint-retries-and-localization-review-pending"
+  "summary": {
+    "reviewed_projects": 46,
+    "two_official_release_tag_asset_records": 46,
+    "two_tagged_source_license_documents": 45,
+    "existing_brand_matches": 18,
+    "no_match_in_reviewed_public_inventories": 28,
+    "unmatched_preferred_deb_static_review": 6,
+    "unmatched_conditional_deb_static_review": 9,
+    "unmatched_appimage_runtime_review_pending": 4,
+    "unmatched_explicit_holds": 9,
+    "installed_or_runtime_validated_this_review": 0,
+    "new_software_identity_install_verified_count": 0
+  }
 }
