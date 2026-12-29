@@ -70,3 +70,37 @@ into the private source pool, retaining the original Debian paths. Then run
 without extraction, rejects missing, altered or repeated objects, and never
 authorizes a public release. This only verifies the boot subset. Existing
 checks of the remaining source packages and notices are still required.
+
+## Release optical media
+
+Release builds using `tools/iso27/signed_live.py` keep Debian's i386-pc
+BIOS generation and provide a separate amd64 FAT image. The pinned Debian
+builder retrieves the same signed wrapper versions recorded for the target
+from authenticated APT indexes. It also retrieves the exact shim-unsigned
+build input for its public Debian CA. No local signing, enrollment, attached
+disk or installation is part of this optical step. Package versions and DEB
+hashes, signature verification authorities, optical member paths, FAT digest
+and configuration digest are recorded in `live-efi.json`, bound by
+`profile.json` alongside `sources/boot-payloads.json`. This is a build
+inventory. Complete readback requires a successful image job and the final
+`build.json` tied to the ISO digest.
+
+The FAT is built twice in regular temporary/staging files using Debian
+[mtools](https://manpages.debian.org/trixie/mtools/mformat.1.en.html), UTC,
+SOURCE_DATE_EPOCH and a fixed volume serial. The builder compares both
+copies, verifies the actual El Torito byte range, and reads back the boot
+files from the final ISO and the extracted compressed root. That test makes
+no claim that all ISO bytes can be reproduced independently. A networkless
+reader in `tools/qa/beta-audit27/audit.py` independently compares the FAT,
+installed file bytes, configuration and boot inventory. It never executes
+candidate code or claims to independently verify certificates. Older
+artifacts predate this inventory and remain distinguishable.
+
+The Debian signed EFI packages in the target can change GRUB installation
+behavior. Gate the installed boot chain separately, including the NVRAM
+entry, shared ESP preservation, authorized fallback, and A/B boot entries.
+A test with the original ISO must show actual firmware acceptance and guest
+lockdown. A quiet serial console alone cannot demonstrate either. Keep the
+ordinary UEFI and BIOS regressions and verify both default and compatibility
+graphics entries. Neither a successful build nor static verification counts
+as a runtime test, complete filesystem authentication or a release grant.

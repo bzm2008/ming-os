@@ -172,3 +172,54 @@ def test_product_readback_must_match_virtual_firmware_and_root(tmp_path, monkeyp
             live.readback(work, COMMIT)
     else:
         live.readback(work, COMMIT)
+
+
+@pytest.mark.parametrize('changed', ['', 'boot-receipt', 'disk-grub', 'root', 'kernel', 'missing-helper',
+                                     'prefix', 'unbound', 'no-certificate'])
+def test_independent_correspondence_never_claims_runtime(tmp_path, monkeypatch, changed):
+    import sys
+    spec = importlib.util.spec_from_file_location('independent_live_audit', ROOT/'tools/qa/beta-audit27/audit.py')
+    audit = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, audit)
+    spec.loader.exec_module(audit)
+    versions, files = live.plan(boot(), COMMIT)
+    (tmp_path/'sources').mkdir()
+    (tmp_path/'sources/boot-payloads.json').write_text(json.dumps(boot()))
+    config = ('search --set=root --file /.disk/ming-' + COMMIT + '\n'
+              'set prefix=($root)/boot/grub\nconfigfile ($root)/boot/grub/grub.cfg\n').encode()
+    proof = dict(schema=1, commit=COMMIT, boot_payloads_sha256='z' if changed == 'boot-receipt' else 'a'*64,
+                 fat_repeat_match=True, ship_authorized=False, secure_boot_tested=False, installed_system_tested=False,
+                 efi_sha256='f'*64, files={}, marker='/.disk/ming-'+COMMIT, config_sha256=audit.sha(config),
+                 packages={k:dict(version=v, sha256='c'*64) for k,v in versions.items()})
+    root = {}
+    for name,(pkg,path) in files.items():
+        root[path] = audit.sha(name.encode())
+        proof['files'][name] = dict(path=path, binary=pkg, sha256=root[path])
+    if changed == 'disk-grub':
+        proof['files']['grubx64.efi']['path'] = 'usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed'
+    if changed == 'missing-helper':
+        del proof['files']['mmx64.efi']
+    receipt = tmp_path/'live-efi.json'
+    receipt.write_text(json.dumps(proof))
+    (tmp_path/'profile.json').write_text(json.dumps(dict(boot_payloads_sha256='a'*64,
+        live_efi_sha256='a'*64 if changed == 'unbound' else audit.file_sha(receipt))))
+    def fake_copy(args, **kw):
+        assert args[0] == 'mcopy'
+        name = Path(args[-2]).name
+        if name == 'grub.cfg':
+            Path(args[-1]).write_bytes(b'unexpected' if changed == 'prefix' else config)
+        else:
+            Path(args[-1]).write_text(name)
+    monkeypatch.setattr(audit, 'command', fake_copy)
+    fs = SimpleNamespace(digest=lambda path: root[path] if changed != 'root' else 'bad')
+    result = dict(efi_certificate_table_present=changed != 'no-certificate', efi_sha256=audit.sha(b'BOOTX64.EFI'),
+                  members=dict(efi=dict(bytes=8388608,sha256='f'*64),
+                               vmlinuz=dict(sha256='bad' if changed == 'kernel' else audit.sha(b'kernel'))))
+    if changed:
+        with pytest.raises(audit.AuditError):
+            audit.inspect_signed_live(fs, tmp_path, tmp_path, result, COMMIT)
+    else:
+        check = audit.inspect_signed_live(fs, tmp_path, tmp_path, result, COMMIT)
+        assert check['compressed_match']
+        assert not any(check[k] for k in ('certificate_verification_in_this_audit', 'secure_boot_tested',
+                                          'installed_system_tested'))

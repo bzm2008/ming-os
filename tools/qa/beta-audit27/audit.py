@@ -492,6 +492,58 @@ def inspect_boot(iso, work, media):
                 default_and_compatibility_menu=True,members=result)
 
 
+def inspect_signed_live(fs, media, work, boot, commit):
+    """Offline file correlation only. Never import scripts from the media or its pinned source."""
+    profile = json.loads((media/"profile.json").read_bytes())
+    receipt = media/"live-efi.json"
+    require(receipt.is_file() and not receipt.is_symlink()
+            and file_sha(receipt) == profile["live_efi_sha256"], "live-efi-inventory")
+    data = json.loads(receipt.read_bytes())
+    wrappers = json.loads((media/"sources/boot-payloads.json").read_bytes())
+    links = {row["binary"]: row for row in wrappers["links"]}
+    kernel, = [name for name in links if re.fullmatch("linux-image-[0-9][a-z0-9.+-]*-amd64", name)]
+    expected = {
+        "BOOTX64.EFI": ("shim-signed", "usr/lib/shim/shimx64.efi.signed"),
+        "grubx64.efi": ("grub-efi-amd64-signed", "usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed"),
+        "mmx64.efi": ("shim-helpers-amd64-signed", "usr/lib/shim/mmx64.efi.signed"),
+        "kernel": (kernel, "boot/vmlinuz-" + kernel.removeprefix("linux-image-")),
+    }
+    require(data["schema"] == 1 and data["commit"] == wrappers["commit"] == commit
+            and data["boot_payloads_sha256"] == profile["boot_payloads_sha256"]
+            and data["fat_repeat_match"] is True and data["ship_authorized"] is False
+            and data["secure_boot_tested"] is False and data["installed_system_tested"] is False
+            and boot["efi_certificate_table_present"] and boot["members"]["efi"]["bytes"] == 8388608
+            and data["efi_sha256"] == boot["members"]["efi"]["sha256"]
+            and len(wrappers["links"]) == len(links) == len(expected)
+            and data["files"].keys() == expected.keys()
+            and data["packages"].keys() == set(links) | {"shim-unsigned"}, "live-efi-scope")
+    versions = {k:v["version"] for k,v in links.items()}
+    versions["shim-unsigned"] = links["shim-signed"]["source_version"]
+    require(all(data["packages"][k]["version"] == version and HASH.fullmatch(data["packages"][k]["sha256"])
+                for k,version in versions.items()), "live-efi-package-set")
+    hashes = {}
+    for name, (package, path) in expected.items():
+        if name == "BOOTX64.EFI":
+            actual = boot["efi_sha256"]
+        elif name == "kernel":
+            actual = boot["members"]["vmlinuz"]["sha256"]
+        else:
+            item = work/("read-" + name)
+            command(["mcopy","-i",str(work/"efi"),"::/EFI/BOOT/"+name,str(item)], code="live-efi-member")
+            actual = file_sha(item)
+        require(data["files"][name] == dict(binary=package,path=path,sha256=actual)
+                and actual == fs.digest(path), "live-efi-compressed-mismatch")
+        hashes[name] = actual
+    config = work/"read-efi-config"
+    command(["mcopy","-i",str(work/"efi"),"::/boot/grub/grub.cfg",str(config)], code="live-efi-config")
+    expected_config = ("search --set=root --file /.disk/ming-" + commit + "\n"
+                       "set prefix=($root)/boot/grub\nconfigfile ($root)/boot/grub/grub.cfg\n")
+    require(data["marker"] == "/.disk/ming-" + commit and config.read_bytes() == expected_config.encode()
+            and file_sha(config) == data["config_sha256"], "live-efi-prefix")
+    return dict(files=hashes, compressed_match=True, certificate_verification_in_this_audit=False,
+                secure_boot_tested=False, installed_system_tested=False)
+
+
 def inspect_security(fs, source):
     users = [line.split(":") for line in fs.cat("etc/passwd").decode().splitlines()]
     require(len(users)>5 and all(len(row)==7 for row in users),"passwd-format")
@@ -786,6 +838,12 @@ def main(media, source, work, out, runproof, jobproof, run, commit, digest, size
         require(json.loads(fs.cat("etc/ming-os-build.json"))==
                 {k:v for k,v in receipt.items() if k not in ("iso_size","iso_sha256")},"embedded-receipt")
         record("compressed-root",dict(entries=len(fs.entries),build_identity=True))
+        # Historical unsigned controls have neither the builder nor a receipt.
+        if (source/"tools/iso27/signed_live.py").is_file() or (media/"live-efi.json").exists():
+            expected.add("signed-live-files")
+            efi = section("signed-live-files", lambda: inspect_signed_live(fs,media,work,boot,commit))
+            if efi:
+                record("signed-live-files",dict(status="checked",result=efi))
         security=section("security",lambda:inspect_security(fs,source))
         if security is not None:
             # Split filtered evidence from review findings.
