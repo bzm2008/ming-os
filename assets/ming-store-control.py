@@ -222,7 +222,10 @@ class StoreControl:
     def _apt_install(self, request, target):
         command = ("apt-get", "-y", "-o", "Dpkg::Use-Pty=0", "-o", "Acquire::Retries=3",
                    "-o", "Acquire::AllowInsecureRepositories=false",
+                   "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
                    "-o", "APT::Get::AllowUnauthenticated=false",
+                   "-o", "APT::Get::AllowDowngrades=false",
+                   "-o", "APT::Get::AllowChangeHeldPackages=false",
                    "--no-remove", "--no-install-recommends", "install", target)
         if self.streaming:
             self._apt_download(command)
@@ -844,6 +847,13 @@ class StoreControl:
             version = resolved.get("resolved_version") or resolved.get("version")
             if request.expected_version and request.expected_version != version:
                 raise StoreControlError("candidate_changed", "软件版本已变化，请刷新页面后重试。", 9)
+            if action == "update" and request.provider == "debian-apt" and item.get("origin") == "debian-main":
+                previous = self._installed(package)
+                newer = previous["installed"] and self._call((
+                    "dpkg", "--compare-versions", str(version), "gt", str(previous["version"]),
+                ), timeout=10)[0] == 0
+                if not newer:
+                    raise StoreControlError("candidate_not_newer", "当前已没有更高版本，请刷新软件状态。", 9)
             archive_size = resolved.get("download_size")
             installed_size = resolved.get("installed_size")
             needed = sum(size for size in (archive_size, installed_size)
@@ -904,6 +914,8 @@ class StoreControl:
             self._journal(request, "installing")
             rc, _output, error = self._call((
                 "apt-get", "update", "--error-on=any", "-o", "Acquire::Retries=3",
+                "-o", "Acquire::AllowInsecureRepositories=false",
+                "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
             ), timeout=300)
             if rc != 0:
                 state, message = self._apt_error(error)

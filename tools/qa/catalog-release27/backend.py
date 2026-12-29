@@ -139,7 +139,7 @@ def candidate(package):
             'sha256': version.record['SHA256'], 'download_bytes': version.size,
             'installed_bytes': version.installed_size,
             'origins': [{'origin': source.origin, 'label': source.label, 'codename': source.codename,
-                         'component': source.component, 'trusted': source.is_trusted}
+                         'component': source.component, 'trusted': source.trusted}
                         for source in version.origins if source.archive != 'now']}
 
 

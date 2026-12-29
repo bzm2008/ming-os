@@ -2360,7 +2360,7 @@ class DebianAptProvider(CatalogProvider):
                 return False
             origins = [origin for origin in candidate.origins if origin.archive != "now"]
             return bool(origins) and all(
-                origin.is_trusted and origin.origin == "Debian"
+                origin.trusted is True and origin.origin == "Debian"
                 and origin.label in {"Debian", "Debian-Security"}
                 and origin.codename in {"trixie", "trixie-updates", "trixie-security"}
                 and origin.component == "main"
