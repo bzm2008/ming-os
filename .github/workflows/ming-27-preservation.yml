@@ -10,7 +10,7 @@ jobs:
   preservation:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -21,7 +21,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - id: scope
+        name: Limit a targeted retry to the requested experiment
+        run: python3 -B tools/vm27/preservation_pin.py plan "$BASELINE" >> "$GITHUB_OUTPUT"
       - name: Bind the candidate and the archived C04 media to their actual build runs
+        if: steps.scope.outputs.fetch == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -42,7 +46,9 @@ jobs:
           }
           fetch_media candidate codex/ming-os-27-release release
           if [[ "$BASELINE" == c04 ]]; then fetch_media c04 codex/ming-os-27-rc3 beta; fi
-      - name: Install the isolated KVM tools and check the old publication signature
+      - id: source
+        if: steps.scope.outputs.fetch == 'true'
+        name: Install the isolated KVM tools and check the old publication signature
         run: |
           set -Eeuo pipefail
           sudo apt-get update -qq
@@ -54,6 +60,7 @@ jobs:
           fi
           bash tools/vm27/preservation-source.sh
       - name: Install the historical source, apply the offline candidate and prove rollback continuity
+        if: steps.scope.outputs.vm == 'true'
         timeout-minutes: 45
         run: |
           sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
@@ -61,9 +68,63 @@ jobs:
             GITHUB_SHA="$GITHUB_SHA" BASELINE="$BASELINE" LIBGUESTFS_BACKEND=direct \
             /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: "always() && steps.scope.outputs.vm == 'true'"
         with:
           name: ming27-preservation-${{ matrix.baseline }}
           path: ${{ runner.temp }}/preservation/
           if-no-files-found: error
+          retention-days: 14
+      # Reuse the exact same inputs. Archive the A/B results first, even if
+      # only one of the two independent experiments succeeds.
+      - name: Prepare the separate OSTree transport tools
+        id: tree_tools
+        if: "!cancelled() && steps.scope.outputs.tree == 'true' && steps.source.outcome == 'success'"
+        timeout-minutes: 5
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends \
+            ostree gnupg gpgv xorriso squashfs-tools python3-gi libglib2.0-bin cpio
+          stage="$(mktemp -d "$RUNNER_TEMP/tool-XXXXXXXX")"
+          cd "$stage"
+          apt-get -o Acquire::Retries=3 download busybox-static
+          dpkg-deb -x busybox-static_*.deb extracted
+          test ! -e "$RUNNER_TEMP/static-tool"
+          install -m 755 "$(find extracted -type f -name busybox -print -quit)" "$RUNNER_TEMP/static-tool"
+      - name: Sign and compare full offline OSTree roots with a fresh temporary test key
+        id: compose
+        if: "!cancelled() && steps.tree_tools.outcome == 'success'"
+        timeout-minutes: 17
+        run: |
+          sudo unshare --net -- env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 MING_TREE_BOOT_QA=1 \
+            MING_PRESERVATION_TREE=1 GITHUB_ACTIONS=true RUNNER_TEMP="$RUNNER_TEMP" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/beta27/boot-tree/compose.py
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 MING_TREE_BOOT_QA=1 \
+            MING_PRESERVATION_TREE=1 GITHUB_ACTIONS=true RUNNER_TEMP="$RUNNER_TEMP" \
+            /bin/bash tools/beta27/boot-tree/assemble
+      - name: Cold boot the two read-only checkouts twice each and match the original kernels and roots
+        if: "!cancelled() && steps.compose.outcome == 'success'"
+        timeout-minutes: 12
+        run: |
+          set -Eeuo pipefail
+          run_tree() {
+            sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --groups="$(stat -c %g /dev/kvm)" \
+              --no-new-privs env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 MING_TREE_BOOT_QA=1 MING_PRESERVATION_TREE=1 \
+              GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_ACTIONS=true \
+              RUNNER_TEMP="$RUNNER_TEMP" HOME="$RUNNER_TEMP" /usr/bin/python3 -B "$1"
+          }
+          run_tree tools/beta27/boot-tree/observe.py
+          run_tree tools/vm27/preservation_tree.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: "always() && matrix.baseline == 'c04' && steps.tree_tools.outcome == 'success'"
+        with:
+          name: ming27-preservation-tree
+          path: |
+            ${{ runner.temp }}/boot-bundle/compose.json
+            ${{ runner.temp }}/boot-bundle/SHA256SUMS
+            ${{ runner.temp }}/boot-bundle/*-root.sha256
+            ${{ runner.temp }}/tree-observation/*.json
+            ${{ runner.temp }}/tree-observation/*.txt
+            ${{ runner.temp }}/tree-observation/*.png
+          if-no-files-found: warn
           retention-days: 14

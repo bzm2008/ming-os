@@ -20,18 +20,32 @@ REQUEST = HERE / "preservation-request"
 SOURCES = ("c04", "preview1")
 
 
-def request(path=REQUEST):
+def selection(path=REQUEST):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 180:
         raise ValueError("Missing preservation media pin")
     raw = path.read_bytes().decode("ascii")
-    if not re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,10}\n?", raw):
+    if raw.endswith("\n"):
+        raw = raw[:-1]
+    raw, separator, scope = raw.partition("\n")
+    if separator and scope not in ("c04", "preview1", "tree"):
+        raise ValueError("Retry one VM or the tree only")
+    if not re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,10}", raw):
         raise ValueError("Expected a single CI run, commit, SHA256 and byte count")
     fields = raw.split()
     if (any(x == y for x, y in zip(C04.split()[:3], fields[:3]))
             or fields[1] == LEGACY_COMMIT or fields[2] == LEGACY_SHA
             or not 1024**3 <= int(fields[3]) <= 4 * 1024**3):
         raise ValueError("Expected a distinct release candidate")
-    return raw.strip()
+    return raw, scope or "all"
+
+
+def request(path=REQUEST):
+    return selection(path)[0]
+
+
+def plan(baseline, scope):
+    assert baseline in SOURCES and scope in ("all", "tree", *SOURCES)
+    return (scope in ("all", baseline), baseline == "c04" and scope in ("all", "tree"))
 
 
 def identity(receipt, pin):
@@ -100,5 +114,11 @@ def windows_arguments(vm):
 
 
 if __name__ == "__main__":
-    assert sys.argv[1:] in (["candidate"], ["c04"])
-    print(C04 if sys.argv[1] == "c04" else request())
+    if len(sys.argv) == 3 and sys.argv[1] == "plan":
+        vm, tree = plan(sys.argv[2], selection()[1])
+        print("fetch=" + str(vm or tree).lower())
+        print("vm=" + str(vm).lower())
+        print("tree=" + str(tree).lower())
+    else:
+        assert sys.argv[1:] in (["candidate"], ["c04"])
+        print(C04 if sys.argv[1] == "c04" else request())

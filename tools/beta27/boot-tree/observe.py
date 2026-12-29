@@ -30,6 +30,7 @@ class DeployVM(VM):
         self.out=out
         self.monitor=work/'qmp'
         self.seq=0
+        self.terminal_events=[]
         self.proc=None
 
     def show(self,root,branch,phase):
@@ -57,6 +58,7 @@ class DeployVM(VM):
             self.stream=self.sock.makefile('rwb')
             require('QMP' in json.loads(self.stream.readline()),'missing QMP')
             self.call('qmp_capabilities')
+            require(self.call('query-kvm')['enabled'] is True, 'expected hardware virtualization')
             disks=[d['inserted'] for d in self.call('query-block') if 'inserted' in d]
             require(len(disks)==1 and disks[0]['ro'] and disks[0]['drv']=='raw'
                     and Path(disks[0]['file'])==source, 'unexpected disk attached')
@@ -80,7 +82,7 @@ class DeployVM(VM):
             time.sleep(1)
             return dict(phase=phase,deployment=branch,root_sha256=dict(rows),
                         boot_to_live_observed_seconds=visible,files_opened=True,
-                        disks=1,readonly=True,network=False)
+                        disks=1,readonly=True,network=False,kvm=True)
         except Exception:
             if self.proc and self.proc.poll() is None and getattr(self,'stream',None):
                 self.capture(phase+'-diagnostic')
@@ -116,7 +118,13 @@ def main():
                persistent_home=False,native_ostree_admin=False,iso_replaced=False,
                transport_sha256=digest(root/'trees.iso'),transport_bytes=(root/'trees.iso').stat().st_size,
                starts=[])
-    for phase,branch in [('first','alpha'),('upgrade','beta'),('return','alpha')]:
+    phases=[('first','alpha'),('upgrade','beta'),('return','alpha')]
+    preservation=os.environ.get('MING_PRESERVATION_TREE')=='1'
+    if preservation:
+        require(composition.get('aliases')=={'alpha':'public RC3 C04','beta':'release candidate'},
+                'expected authenticated release pair')
+        phases.append(('reentry','beta'))
+    for phase,branch in phases:
         print('Starting',branch,phase,flush=True)
         with tempfile.TemporaryDirectory(prefix='tree-boot-',dir='/tmp') as tmp:
             record=DeployVM(Path(tmp),out).show(root,branch,phase)
@@ -126,6 +134,9 @@ def main():
         (out/'observations.json').write_text(json.dumps(proof,indent=2))
     require(proof['starts'][0]['root_sha256']==proof['starts'][2]['root_sha256'],
             'failed to restore previous deployment')
+    if preservation:
+        require(proof['starts'][1]['root_sha256']==proof['starts'][3]['root_sha256'],
+                'failed to return to release checkout')
     require(digest(root/'trees.iso')==proof['transport_sha256'],'transport changed')
     (out/'passed.txt').write_text('Cold starts from both checked out roots and a return to the original, with Files\n')
 

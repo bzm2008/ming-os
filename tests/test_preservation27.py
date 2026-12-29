@@ -191,3 +191,41 @@ def test_c04_to_new_profile_and_reread(qa, tmp_path, monkeypatch):
     (home / user.AFTER).chmod(0o600)
     with pytest.raises(AssertionError):
         qa.checks.read_profile(view, True, xfce=False)
+
+
+@pytest.mark.parametrize("scope,c04,preview1", [
+    ("", (True, True), (True, False)), ("tree", (False, True), (False, False)),
+    ("preview1", (False, False), (True, False)), ("c04", (True, False), (False, False))])
+def test_retry_keeps_the_same_media_request(qa, scope, c04, preview1, tmp_path):
+    request = tmp_path / "request"
+    request.write_text(NEW + ("\n" + scope if scope else "") + "\n")
+    pin, mode = qa.pin.selection(request)
+    assert qa.pin.request(request) == pin == NEW
+    assert qa.pin.plan("c04", mode) == c04 and qa.pin.plan("preview1", mode) == preview1
+
+
+def test_signed_tree_requires_independent_boot_evidence(qa):
+    import preservation_tree as tree
+    reference = dict(alpha=dict(iso_sha256="old", kernel="A", root_sha256={"marker": "left"}),
+                     beta=dict(iso_sha256="new", kernel="B", root_sha256={"marker": "right"}))
+    sums = {"trees.iso": "lab", "alpha-kernel": "A", "beta-kernel": "B"}
+    data = dict(scope="full-root", repo_mode="bare", production_ota=False, native_ostree_admin=False,
+                verified=dict(signatures=True, fsck=True, parent=True, checkouts=True), shared_regular_paths=2)
+    boots = dict(mode="isolated-direct-kernel-squashfs", same_physical_install=False, iso_replaced=False,
+                 persistent_home=False, native_ostree_admin=False, transport_sha256="lab", starts=[])
+    for label in ("alpha", "beta"):
+        data[label] = dict(commit=label, parent=None if label == "alpha" else "alpha",
+                           signature_verified=True, checkout_verified=True, identity=reference[label])
+    for phase, label in tree.ORDER:
+        boots["starts"].append(dict(phase=phase, deployment=label, commit=label, kvm=True,
+                                    readonly=True, network=False, files_opened=True, disks=1, **reference[label]))
+    assert tree.verify(data, boots, sums, reference)["passed"]
+    for field, invalid in dict(network=True, disks=2, readonly=False, files_opened=False, root_sha256={},
+                               commit="alpha", deployment="alpha", iso_sha256="old").items():
+        broken = copy.deepcopy(boots)
+        broken["starts"][-1][field] = invalid
+        with pytest.raises(AssertionError):
+            tree.verify(data, broken, sums, reference)
+    data["alpha"]["signature_verified"] = False
+    with pytest.raises(AssertionError):
+        tree.verify(data, boots, sums, reference)
