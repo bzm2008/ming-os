@@ -265,7 +265,7 @@ class Store27NativeGtkTests(unittest.TestCase):
         sidebar.select_row(next(item for item in widgets() if getattr(item, "page_name", "") == "updates"))
         wait(lambda: "打开更新中心" in labels())
         window.open_search("Visual Studio Code")
-        wait(lambda: search.get_text() == "Visual Studio Code" and "VS Code" in labels())
+        wait(lambda: search.get_text() == "Visual Studio Code" and "VS Code（代码编辑器）" in labels())
         self.assertEqual(2, len(events))
 
     @unittest.skipUnless(os.environ.get("DBUS_SESSION_BUS_ADDRESS"), "requires a private session bus")
