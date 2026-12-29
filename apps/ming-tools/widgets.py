@@ -65,8 +65,10 @@ def read_only(text):
     return scroll(node, min_content_height=130)
 
 
-def choose(window, title, callback, *, kind="open", extensions=None, name=None):
+def choose(window, title, callback, *, kind="open", extensions=None, name=None, folder=None):
     dialog = Gtk.FileDialog(title=title, modal=True)
+    if folder is not None:
+        dialog.set_initial_folder(Gio.File.new_for_path(str(folder)))
     if name:
         dialog.set_initial_name(name)
     if extensions:

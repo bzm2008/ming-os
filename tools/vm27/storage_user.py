@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import time
+import tempfile
 import os
 import re
 from pathlib import Path
@@ -242,11 +243,34 @@ def automatic(routes):
     with routes.lease(HOME, "cache", len(PAYLOAD), target) as cache:
         write_new(cache.pinned/"cache.bin", PAYLOAD)
         verified(cache.path/"cache.bin")
+    media_checks = {}
+    if "scratch" in routes.FOLDERS:
+        from lib.timeline import Clip, encode_segment, EXPORT_SETTINGS
+        from PIL import Image
+        sys.path.insert(0, str(LIB/"ming-tools"))
+        import media
+        photo = DATA / "source.png"
+        Image.new("RGB", (64, 48), color=(24, 140, 108)).save(photo)
+        proposal = media.photo_folder()
+        check(proposal and proposal[0] == EXTRA / routes.FOLDERS["photos"])
+        result = media.export(photo, media.Edit(), proposal[0] / "stored.png", proposal=proposal)
+        check(result.stat().st_dev == EXTRA.stat().st_dev)
+        with Image.open(result) as rendered:
+            check(rendered.size == (64, 48) and rendered.getpixel((0, 0))[:3] == (24, 140, 108))
+        with routes.lease(HOME, "scratch", 16*1024**2, target) as scratch:
+            with tempfile.TemporaryDirectory(dir=scratch.pinned, prefix=".ming-edit-") as work:
+                segment = Path(work) / "sample.mkv"
+                encode_segment(clip, Clip(clip, 30, 0, 10), segment,
+                               EXPORT_SETTINGS[".mp4"][1], False, scratch)
+                check(segment.stat().st_dev == EXTRA.stat().st_dev and segment.stat().st_size > 0)
+                media_checks["scratch_bytes"] = segment.stat().st_size
+            check(not list(scratch.path.iterdir()))
+        media_checks["photo_sha256"] = hashlib.sha256(result.read_bytes()).hexdigest()
     os.sync()
     after = os.statvfs(EXTRA)
     growth = (before.f_bavail-after.f_bavail)*after.f_frsize
     check(growth >= len(PAYLOAD)*2)
-    return dict(extra_delta_bytes=growth, home_device=PERSONAL.stat().st_dev,
+    return dict(**media_checks, extra_delta_bytes=growth, home_device=PERSONAL.stat().st_dev,
                 target_device=copied.stat().st_dev, managed_path_verified=True, reserve_rejected=True,
                 recorder_frames=4, received_sha256=verified(copied.parent/RECEIVED),
                 cache_sha256=verified(EXTRA/routes.FOLDERS["cache"]/"cache.bin"))

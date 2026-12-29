@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 import json
 import os
 import stat
@@ -6,7 +7,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .encoder import OutputFile, video_stats, x264_tuning
+from .encoder import OutputFile, storage_lease, video_stats, x264_tuning
 
 FPS = 30
 PROFILE = 'atsc_720p_30'
@@ -188,10 +189,10 @@ VIDEO_FILTER = ('scale=1280:720:force_original_aspect_ratio=decrease:force_divis
                 'pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1')
 
 
-def run_media(command, timeout):
+def run_media(command, timeout, pass_fds=()):
     try:
         result = subprocess.run(command, check=False, capture_output=True, text=True,
-                                timeout=timeout)
+                                timeout=timeout, pass_fds=pass_fds)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError('媒体处理超时，未发布不完整的文件。') from error
     if result.returncode:
@@ -206,7 +207,7 @@ def has_audio(path):
     return bool(streams.strip())
 
 
-def encode_segment(source, clip, target, video, audio):
+def encode_segment(source, clip, target, video, audio, scratch=None):
     # Leave a bounded decode lead-in. With a 15 Hz source an odd frame
     # on the 30 Hz timeline can lie halfway between two input timestamps.
     # Seeking directly there discards the frame still on screen, which
@@ -228,7 +229,19 @@ def encode_segment(source, clip, target, video, audio):
              '-pix_fmt', 'yuv420p', '-threads:v', '2', *video,
              *(x264_tuning() if 'libx264' in video else ()),
              '-af', audio_filter, '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', str(target)]
-    run_media(args, timeout=max(120, int(clip.duration / FPS * 10) + 60))
+    fds = ()
+    if scratch:
+        scratch.verify(Path.home(), 16 << 20)
+        fs = os.fstatvfs(scratch.directory)
+        available = fs.f_bavail * (fs.f_frsize or fs.f_bsize)
+        reserve = max(512 << 20, scratch.target.root.total // 10)
+        if available - reserve < 16 << 20:
+            raise ValueError('剪辑缓存空间不足，请释放空间后重试。')
+        # Bound the intermediate file. A truncated stream cannot pass the
+        # existing output frame-count check, so it will never be published.
+        args[-1:-1] = ['-fs', str(available - reserve - (1 << 20))]
+        fds = (scratch.directory,)
+    run_media(args, timeout=max(120, int(clip.duration / FPS * 10) + 60), pass_fds=fds)
 
 
 class MltBackend:
@@ -284,9 +297,10 @@ class MltBackend:
         # encodes one clip at a time: Debian MLT 7.30's direct AAC path can
         # emit invalid audio and leave an audio-only MP4. Moving native work
         # out of the UI process also contains encoder failures.
-        with OutputFile(destination, overwrite=False) as output, tempfile.TemporaryDirectory(
-                dir=destination.parent, prefix='.ming-edit-') as staging:
-            stage = Path(staging)
+        with OutputFile(destination, overwrite=False) as output, ExitStack() as stack:
+            scratch = storage_lease(stack, 'scratch')
+            stage = Path(stack.enter_context(tempfile.TemporaryDirectory(
+                dir=scratch.pinned if scratch else destination.parent, prefix='.ming-edit-')))
             records = ['ffconcat version 1.0']
             inspected = {}
             for index, clip in enumerate(clips):
@@ -299,16 +313,19 @@ class MltBackend:
                 if clip.end > length:
                     raise ValueError(f'Source length changed: {source.name}')
                 relative = f'clip-{index:04d}.mkv'
-                encode_segment(source, clip, stage / relative, video, present)
+                encode_segment(source, clip, stage / relative, video, present, scratch)
                 records.extend((f'file {relative}', f'duration {clip.duration / FPS:.9f}'))
             manifest = stage / 'clips.ffconcat'
+            if scratch:
+                scratch.verify(Path.home(), 1 << 20)
             manifest.write_text('\n'.join(records) + '\n', encoding='ascii')
             frames = sum(clip.duration for clip in clips)
             run_media(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
                        '-f', 'concat', '-safe', '1', '-protocol_whitelist', 'file', '-i', str(manifest),
                        '-map', '0:v:0', '-map', '0:a:0', '-c:v', 'copy', *audio,
                        '-b:a', '128k', str(output.path)],
-                      timeout=max(120, int(frames / FPS) + 60))
+                      timeout=max(120, int(frames / FPS) + 60),
+                      pass_fds=(scratch.directory,) if scratch else ())
             stats = video_stats(output.path)
             if stats.get('codec_name') != expected_codec:
                 raise RuntimeError('未生成指定的视频编码。')

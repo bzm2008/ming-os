@@ -1,6 +1,7 @@
 """Local media helpers. No thumbnail cache and no in-place writes."""
 from dataclasses import dataclass
 import os
+import sys
 import stat
 from pathlib import Path
 
@@ -97,11 +98,50 @@ def preview(path, edit, size=(1200, 800)):
     return result.size, result.tobytes(), snapshot
 
 
-def export(path, edit, destination, expected=None):
+def photo_folder():
+    base = Path("/usr/local/lib/ming-os")
+    if not (base / "ming_storage_routes.py").is_file():
+        return None
+    if str(base) not in sys.path:
+        sys.path.insert(0, str(base))
+    from ming_storage_routes import lease
+    try:
+        with lease(Path.home(), "photos", 128 << 20) as folder:
+            if folder:
+                return folder.path, folder.target
+    except (OSError, ValueError):
+        return False
+    return None
+
+
+def _managed_png(result, target, proposal):
+    from ming_storage_routes import lease, storage
+    with lease(Path.home(), "photos", 128 << 20, proposal[1]) as folder:
+        with storage._temporary_copy(folder.directory) as (stream, name):
+            result.save(stream, format="PNG")
+            stream.flush()
+            os.fsync(stream.fileno())
+            folder.verify(Path.home())
+            written = os.fstat(stream.fileno())
+            anonymous = name.startswith("/")
+            if not os.path.samestat(written, os.stat(name, dir_fd=folder.directory, follow_symlinks=anonymous)):
+                raise ValueError("暂存文件已变化。")
+            os.link(name, target.name, src_dir_fd=folder.directory,
+                    dst_dir_fd=folder.directory, follow_symlinks=anonymous)
+        os.fsync(folder.directory)
+        folder.verify(Path.home())
+        if not os.path.samestat(written, os.stat(target.name, dir_fd=folder.directory, follow_symlinks=False)):
+            raise ValueError("目标文件已变化。")
+    return target
+
+
+def export(path, edit, destination, expected=None, proposal=None):
     target = Path(destination)
     if target.suffix.lower() != ".png":
         target = target.with_name(target.name + ".png")
     result = render(path, edit, expected=expected)
+    if proposal and target.parent == proposal[0]:
+        return _managed_png(result, target, proposal)
     # Create exclusively even if the chooser has offered to replace an existing file.
     with target.open("xb") as stream:
         created = os.fstat(stream.fileno())

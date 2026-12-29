@@ -177,3 +177,50 @@ def test_same_device_mount_and_new_pin_rejected(pool, monkeypatch):
         monkeypatch.setattr(r, "_mount_id", lambda fd: fd)
         with pytest.raises(ValueError, match="私有"):
             r._child(directory, "test", True, True)
+
+
+def test_photo_route_manual_override_and_offline(pool, monkeypatch):
+    from unittest.mock import Mock
+    home, choices = pool
+    source = Path(__file__).resolve().parents[1] / "apps/ming-tools/media.py"
+    spec = r.importlib.util.spec_from_file_location("storage_photo", source)
+    media = r.importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(media)
+    r.configure(home, "prefer", choices[0])
+    monkeypatch.setattr(Path, "home", lambda: home)
+    image = Mock()
+    image.save.side_effect = lambda file, format: file.write(b"synthetic published PNG")
+    monkeypatch.setattr(media, "render", Mock(return_value=image))
+    folder = choices[0].root.path / r.FOLDERS["photos"]
+    proposal = (folder, choices[0])
+    saved = media.export("photo", None, folder/"image.png", proposal=proposal)
+    assert saved.read_bytes() == b"synthetic published PNG"
+    with pytest.raises(FileExistsError):
+        media.export("photo", None, folder/"image.png", proposal=proposal)
+    choices.clear()
+    with pytest.raises(ValueError, match="授权盘离线"):
+        media.export("photo", None, folder/"second.png", proposal=proposal)
+    assert not (folder/"second.png").exists()
+    assert media.export("photo", None, home/"manual.png", proposal=proposal).read_bytes() == saved.read_bytes()
+
+
+def test_segment_budget_and_explicit_fd(pool, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    home, choices = pool
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "apps/ming-recorder"))
+    from lib import timeline
+    monkeypatch.setattr(Path, "home", lambda: home)
+    r.configure(home, "prefer", choices[0])
+    run = Mock()
+    monkeypatch.setattr(timeline, "run_media", run)
+    clip = SimpleNamespace(start=0, duration=12)
+    with r.lease(home, "scratch") as scratch:
+        timeline.encode_segment("in", clip, "out", ["-c:v", "mpeg4"], False, scratch)
+        argv = run.call_args.args[0]
+        assert int(argv[argv.index("-fs") + 1]) > 0
+        assert run.call_args.kwargs["pass_fds"] == (scratch.directory,)
+        r.configure(home, "disable")
+        with pytest.raises(ValueError, match="授权"):
+            timeline.encode_segment("in", clip, "out", ["-c:v", "mpeg4"], False, scratch)
+        assert run.call_count == 1

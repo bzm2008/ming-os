@@ -240,7 +240,7 @@ def window(focus):
                         path = target.root.path / name
                         add({"cache": "软件包缓存", "scratch": "铭录剪辑缓存", "browser": "若蘅下载"}.get(purpose, name), str(path))
                 add("若蘅下载设置", "重启若蘅后生效。下载前确认保存位置，已有手动设置优先。若授权盘离线，请另选目录。")
-                add("转存已有文件", "只读回校验成功后发布，保留源文件。原件保留在原位置。",
+                add("转存已有文件", "回读校验成功后发布副本，保留原件。",
                     "选文件", self.migrate)
                 self.progress = Gtk.ProgressBar(show_text=True, visible=False)
                 page.append(self.progress)

@@ -588,7 +588,8 @@ class Recorder(Gtk.Application):
         self.screenshot_cancel = None
         if error:
             self.status.set_text('截图失败')
-            self.show_error('未能完成截图。请检查系统授权或改用全屏范围。', error)
+            self.show_error(error if error.startswith('授权盘离线') else
+                            '未能完成截图。请检查系统授权或改用全屏范围。', error)
         elif path:
             self.last_result = path
             try:
