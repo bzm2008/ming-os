@@ -13,8 +13,29 @@ curl --fail --location --max-time 60 "${origin}dists/trixie/InRelease" -o /tmp/m
 printf '%s  /tmp/ming-native-InRelease\n' "$release_sha" | sha256sum -c -
 gpgv --keyring /usr/share/keyrings/debian-archive-keyring.gpg /tmp/ming-native-InRelease
 mkdir /target
+# Those two authenticated early trixie snapshots carry init-system-helpers
+# with usrmerge | usr-is-merged, and 2024-03 dbus explicitly requires >=38.
+# Minbase's modern bootstrap package list omitted this old archive marker.
+# Install the actual archive package only on the standard merged-/usr layout.
+include=ca-certificates
+merged_options=()
+case "$stamp" in
+  20230701T000000Z) expected_merged=35 ;;
+  20240301T000000Z) expected_merged=39 ;;
+  *) expected_merged= ;;
+esac
+if [[ -n $expected_merged ]]; then
+  include+=,usr-is-merged
+  merged_options+=(--merged-usr)
+fi
 debootstrap --force-check-gpg --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
-  --variant=minbase --include=ca-certificates trixie /target "$origin"
+  --variant=minbase --include="$include" "${merged_options[@]}" trixie /target "$origin"
+if [[ -n $expected_merged ]]; then
+  for directory in bin sbin lib; do
+    [[ -L /target/$directory && $(readlink /target/$directory) == "usr/$directory" ]]
+  done
+  [[ $(chroot /target dpkg-query -W -f='${Version}:${db:Status-Abbrev}' usr-is-merged) == "$expected_merged:ii " ]]
+fi
 # The isolated target retains its own package-managed archive keyring. A
 # separate current official builder keyring covers the later signed update.
 install -d /target/usr/local/share /target/etc/apt/sources.list.d /target/etc/apt/apt.conf.d
@@ -43,6 +64,7 @@ mount -t sysfs sysfs /target/sys
 mount --bind /dev /target/dev
 cp /etc/resolv.conf /target/etc/resolv.conf
 chroot /target apt-get update -q --error-on=any
+chroot /target apt-get check
 chroot /target apt-get install -yq --no-install-recommends \
   ca-certificates sudo dbus dbus-x11 dbus-user-session xvfb xauth openbox wmctrl xdotool x11-utils \
   procps python3 python3-apt python3-yaml python3-pil python3-xlib python3-psutil python3-gi scrot ffmpeg \
