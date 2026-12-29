@@ -1,6 +1,7 @@
 """Select bounded shards, comparing each new channel to the exact C04 catalog."""
 import argparse
 from collections import defaultdict, deque
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -72,8 +73,17 @@ def main():
     if args.list:
         print('\n'.join(packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]))
     else:
+        proof = json.loads(Path(__file__).with_name('c04-installed-review.json').read_text())
+        identity = hashlib.sha256('\n'.join(sorted(packages)).encode()).hexdigest()
+        matches_review = (proof.get('c04_source_commit') == BASELINE
+                          and proof.get('catalog_candidate_count') == len(packages)
+                          and proof.get('candidate_package_names_sha256') == identity
+                          and proof.get('matching_already_installed_packages') == [])
         print(json.dumps({'total_candidates': len(packages), 'baseline': BASELINE, 'shard': args.shard,
-                          'shard_size': args.shard_size, 'mode': args.mode, 'toolkit_scale_percent': args.toolkit_scale, 'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
+                          'shard_size': args.shard_size, 'mode': args.mode, 'toolkit_scale_percent': args.toolkit_scale,
+                          'c04_installed_readback_review_matches_catalog': matches_review,
+                          'c04_installed_readback_sha256': proof.get('readback_sha256'),
+                          'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
 
 
 if __name__ == '__main__':

@@ -221,3 +221,12 @@ bash tools/qa/catalog-release27/run 0 1 2g current 200
 
 The evidence directory suffix is `-scale200` so it cannot overwrite the 100%
 results or inflate the count of independent products.
+
+The exact independent C04 installed-package readback
+(outputs/RC3-04/验收记录/独立读回/installed-packages.json in the release evidence
+workspace) contains 1,398 package identities. The c04-installed-review.json
+record includes its SHA256 and the digest of the selected 188 package names.
+The intersection is empty. The shard plan independently checks that its exact
+candidate set still matches this readback review. This is a pinned evidence
+reference rather than a copy of the prior ISO or an assumption made from the
+curated catalog alone.

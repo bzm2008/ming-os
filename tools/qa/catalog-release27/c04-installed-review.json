@@ -1,0 +1,10 @@
+{
+  "schema": "ming.catalog.c04-installed-review.v1",
+  "c04_source_commit": "840c035ac465630abb3e45ed395cd2292239c8bb",
+  "readback_artifact": "outputs/RC3-04/验收记录/独立读回/installed-packages.json",
+  "readback_sha256": "ca7af9333afecc12bcded319af78cf9187078609c508833e87c7187d2157b60b",
+  "actual_installed_package_count": 1398,
+  "catalog_candidate_count": 188,
+  "candidate_package_names_sha256": "727d143fc3f7058360184a6a03814101288d75ce6b000591bc0cab941bc9b6f1",
+  "matching_already_installed_packages": []
+}
