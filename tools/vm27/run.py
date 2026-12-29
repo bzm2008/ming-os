@@ -116,6 +116,9 @@ class VM:
             if writable_live:
                 from storage_cow import prepare
                 prepare(self, args, boot_disk)
+                if getattr(self, "replacement_check", False):
+                    from storage_replacement import arm
+                    arm(self,args)
                 extra = windows_count(self)
             elif not writable_lab:
                 args.extend(windows_arguments(self))
@@ -926,6 +929,10 @@ def exercise(vm,iso,cycles):
             system_target=target, observed=sorted(nodes), match=nodes=={target})))
         if nodes != {target}:
             raise RuntimeError('installation summary includes an unselected disk')
+    if getattr(vm, 'replacement_check', False):
+        from storage_replacement import exercise as check_replacement
+        check_replacement(vm, target)
+        return
     print('Confirmed installer summary on the single empty virtual disk',flush=True)
     vm.click(1010,632)
     time.sleep(3)
@@ -960,6 +967,7 @@ def main():
     specialized.add_argument('--storage-check', action='store_true')
     specialized.add_argument('--c04-layout-only', action='store_true')
     specialized.add_argument('--cow-check', action='store_true')
+    specialized.add_argument('--replacement-check', action='store_true')
     specialized.add_argument('--storage-recovery-only', action='store_true')
     specialized.add_argument('--lightweight-check', action='store_true')
     args=ap.parse_args()
@@ -976,9 +984,10 @@ def main():
         vm.player_check = args.player_check
         vm.input_check = args.input_check
         vm.c04_layout_only = args.c04_layout_only
-        vm.cow_check = args.cow_check
+        vm.replacement_check = args.replacement_check
+        vm.cow_check = args.cow_check or args.replacement_check
         vm.storage_recovery_only = args.storage_recovery_only
-        vm.storage_check = args.storage_check or args.c04_layout_only or args.cow_check or args.storage_recovery_only
+        vm.storage_check = args.storage_check or args.c04_layout_only or vm.cow_check or args.storage_recovery_only
         if vm.storage_recovery_only and (vm.firmware != 'bios' or vm.memory != 4096 or
                 json.loads((out/'build.json').read_bytes())['iso_sha256'] !=
                 '1d230811671eb807d04e2300f40319a35f012c813eb2b27505fed54406b2eee6'):

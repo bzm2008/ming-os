@@ -92,7 +92,8 @@ def select_disposable_storage(vm):
                 digest = selected_label(frame)
                 target = SYSTEM_LABELS.get(digest)
                 if target:
-                    require(attempt > 0 and target == "/dev/vdb", "exercise a reversed, non-first system disk")
+                    require(attempt > 0 and (target == "/dev/vdb" or getattr(vm,'replacement_check',False)),
+                            "exercise a reversed, non-first system disk")
                     # Confirm the independent partition bar capacity label, in
                     # addition to QMP's exact 48 GiB virtual-size and device map.
                     sizes = [ocr(frame, (382,582,452,611), lang="eng", mode=7, scale=k) for k in (3,5)]
