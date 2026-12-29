@@ -16,6 +16,17 @@ import tempfile
 MIB = 1024 ** 2
 SIZES = {"windows": 128, "legacy": 80, "blank": 48}
 TEXT = b"Ming storage synthetic data - original content\r\n"
+INTEGRATION_01 = "49a7523fac54e09456107caeb4c2c6de1ddf2771"
+
+
+def features(commit, browser_present):
+    # Only the exact first candidate predates managed downloads, marker
+    # binding, and scratch routing. Missing files on a later image must fail.
+    if commit == INTEGRATION_01:
+        check(not browser_present)
+        return False
+    check(re.fullmatch("[0-9a-f]{40}", commit) and browser_present)
+    return True
 
 
 def check(ok):
@@ -50,10 +61,20 @@ def _partition(work, fs, size):
         _run(["mkntfs", "-Q", "-F", "-s", "512", "-L", "Archive", str(path)])
         _run(["ntfscp", str(path), str(sample), "/Evidence.txt"])
         check(_run(["ntfscat", str(path), "/Evidence.txt"]) == TEXT)
+        # A header marker only. No Windows software, user memory or actual
+        # suspended state. Never call a read-write probe or repair tool.
+        signature = work / "header.bin"
+        with signature.open("xb") as stream:
+            stream.write(b"HIBR" + bytes(4092))
+        _run(["ntfscp", str(path), str(signature), "/hiberfil.sys"])
+        check(_run(["ntfscat", str(path), "/hiberfil.sys"]) == signature.read_bytes())
     elif fs == "vfat":
         _run(["mformat", "-i", str(path), "-v", "Public", "::"])
         _run(["mcopy", "-i", str(path), str(sample), "::Evidence.txt"])
         check(_run(["mtype", "-i", str(path), "::Evidence.txt"]) == TEXT)
+        _run(["mmd", "-i", str(path), "::Documents"])
+        _run(["mcopy", "-i", str(path), str(sample), "::Documents/Evidence.txt"])
+        check(_run(["mtype", "-i", str(path), "::Documents/Evidence.txt"]) == TEXT)
     elif fs == "exfat":
         _run(["mkfs.exfat", "-L", "Legacy", str(path)])
     else:

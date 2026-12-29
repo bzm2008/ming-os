@@ -38,7 +38,7 @@ def window(focus):
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, GLib, Gtk
+    from gi.repository import Adw, Gio, GLib, Gtk
 
     class Manager(Adw.ApplicationWindow):
         def __init__(self, app):
@@ -54,6 +54,7 @@ def window(focus):
             self.set_content(self.toast)
             self.scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
             layout.set_content(self.scroll)
+            self.focus_mount = focus
             self.reload()
 
         def task(self, fn, callback):
@@ -95,7 +96,59 @@ def window(focus):
             row.add_suffix(button)
             row.set_activatable_widget(button)
 
+        def preview(self, volume, parts=(), offset=0):
+            def display(result):
+                rows, more = result
+                page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=16,
+                               margin_end=16, margin_top=12, margin_bottom=16)
+                back = Gtk.Button(label="返回上级" if parts else "返回磁盘列表", halign=Gtk.Align.START)
+                back.connect("clicked", lambda *_: self.preview(volume, parts[:-1]) if parts else self.reload())
+                page.append(back)
+                path = Path(volume["mountpoint"]).joinpath(*parts)
+                group = Adw.PreferencesGroup(title="只读目录预览", description=(
+                    "只查看名称和大小，不打开文件、不跟随链接。原有可写挂载未改变。"
+                    "如需复制，请先在磁盘工具中安全卸载，再从此处只读打开。"))
+                page.append(Gtk.Label(label=str(path), xalign=0, wrap=True, wrap_mode=2, selectable=True))
+                page.append(group)
+                for name, kind, size in rows:
+                    visible = name.encode("utf-8", "replace").decode()
+                    safe = name.isprintable() and name == visible
+                    if not safe:
+                        visible = ascii(visible)
+                    folder = kind == "directory" and safe
+                    detail = ("文件夹" if folder else
+                              GLib.format_size(size) if kind == "file" else "特殊项目，仅显示名称")
+                    row = Adw.ActionRow(title=visible, subtitle=detail, use_markup=False)
+                    row.add_prefix(Gtk.Image.new_from_icon_name("folder-symbolic" if folder
+                                                                else "text-x-generic-symbolic"))
+                    group.add(row)
+                    if folder:
+                        self.action(row, "查看", lambda child=name: self.preview(volume, (*parts, child)))
+                if not rows:
+                    page.append(Gtk.Label(label="此文件夹为空。"))
+                pager = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+                for label, next_page in (("上一页", offset-80), ("下一页", offset+80)):
+                    if next_page < 0 or next_page > 100000 or next_page > offset and not more:
+                        continue
+                    button = Gtk.Button(label=label)
+                    button.connect("clicked", lambda _, n=next_page: self.preview(volume, parts, n))
+                    pager.append(button)
+                page.append(pager)
+                self.scroll.set_child(page)
+                self.scroll.get_vadjustment().set_value(0)
+                back.grab_focus()
+
+            def inspect():
+                try:
+                    return disks.list_preview(self.before, volume, parts, offset)
+                except PermissionError:
+                    raise ValueError("当前账户无法无写入地预览此目录。请在原系统核对权限。") from None
+            self.task(inspect, display)
+
         def browse(self, volume):
+            if disks.preview_only(volume):
+                self.preview(volume)
+                return
             if volume["mountpoint"]:
                 def current():
                     disks.verify(self.before, volume, disks.snapshot())
@@ -257,6 +310,9 @@ def window(focus):
         def render(self, result):
             before, data, choices = result
             self.before = before
+            matched = next((v for v in before.volumes if self.focus_mount and
+                            v["mountpoint"] == self.focus_mount and disks.preview_only(v)), None)
+            self.focus_mount = None
             page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, margin_start=18,
                            margin_end=18, margin_top=12, margin_bottom=18)
             self.scroll.set_child(page)
@@ -266,6 +322,7 @@ def window(focus):
             if not before.disks:
                 page.append(Adw.StatusPage(title="未发现可识别的磁盘", icon_name="drive-harddisk-symbolic"))
             self.controls(page, data, choices)
+            focused = None
             for disk in before.disks:
                 group = Adw.PreferencesGroup(title=disk["path"], description="  ·  ".join((
                     GLib.format_size(disk["size"]), disk["transport"].upper(),
@@ -278,14 +335,23 @@ def window(focus):
                                          GLib.format_size(item["size"])))
                     row = Adw.ActionRow(title=title, subtitle=item["reason"] + (
                         "\n" + item["mountpoint"] if item["mountpoint"] else ""), use_markup=False)
+                    icon = disks.VOLUME_ICONS.get(item["state"], "drive-harddisk-symbolic")
+                    row.add_prefix(Gtk.Image.new_from_icon_name(icon))
                     group.add(row)
                     if item["path"] == focus:
                         row.add_css_class("accent")
+                        focused = row
                     if item["can_mount"] or item["mountpoint"]:
-                        self.action(row, "只读打开" if item["can_mount"] else "打开",
-                                    lambda volume=item: self.browse(volume))
+                        label = ("只读预览" if disks.preview_only(item) else
+                                 "只读打开" if item["can_mount"] or item["state"] == "readonly" else "打开")
+                        self.action(row, label, lambda volume=item: self.browse(volume))
+            if matched:
+                self.preview(matched)
+            elif focused is not None:
+                GLib.idle_add(lambda: (focused.grab_focus(), False)[1])
 
-    app = Adw.Application(application_id="os.ming.StoragePlan")
+    app = Adw.Application(application_id="os.ming.StoragePlan",
+                          flags=Gio.ApplicationFlags.NON_UNIQUE if focus else Gio.ApplicationFlags.DEFAULT_FLAGS)
     app.connect("activate", lambda app: (app.get_active_window() or Manager(app)).present())
     return app.run([sys.argv[0]])
 

@@ -79,3 +79,64 @@ def test_dbus_refuses_fstab_and_never_retries_rw(monkeypatch, configured):
             disks.read_only_mount(first, volume)
     assert calls == ([] if configured else [
         {"fstype": "ntfs", "options": "ro,nodev,nosuid,noexec,nosymfollow,norecover"}])
+
+
+def test_kernel_ntfs_flags_only_from_known_format(tmp_path):
+    info = tmp_path/"sda1"/"volinfo"
+    info.parent.mkdir()
+    info.write_text("ntfs3.1\n4096\n100\n75\n44\ndirty\nclean\n")
+    assert disks._ntfs3_state("/dev/sda1", tmp_path) == (True, False)
+    for malformed in ("clean", "ntfs3.1\n4096\n100\n75\n44\nclean\nunknown\n", "dirty"*100):
+        info.write_text(malformed)
+        assert disks._ntfs3_state("/dev/sda1", tmp_path) is None
+    assert disks._ntfs3_state("/dev/../sda1", tmp_path) is None
+
+
+def test_hibernation_only_reads_header_of_readonly_file(tmp_path, monkeypatch):
+    sample = tmp_path/"hiberfil.sys"
+    sample.write_bytes(b"HIBR" + b"q" * 4092)
+    read = os.read
+    requests = []
+    monkeypatch.setattr(os, "read", lambda fd, size: requests.append(size) or read(fd, size))
+    monkeypatch.setattr(disks, "_mount_id", lambda _: 991)
+    with disks._open_root(tmp_path.resolve(), 991) as folder:
+        assert not disks._hibernation_header(folder) and requests == []
+        monkeypatch.setattr(os, "fstatvfs", lambda _: SimpleNamespace(f_flag=os.ST_RDONLY))
+        assert disks._hibernation_header(folder) and requests == [4]
+        sample.write_bytes(b"\0" * 4096)
+        assert not disks._hibernation_header(folder) and requests == [4, 4]
+        sample.rename(tmp_path/"elsewhere")
+        sample.symlink_to(tmp_path/"elsewhere")
+        assert not disks._hibernation_header(folder) and requests == [4, 4]
+
+
+def test_existing_windows_mount_no_writes_only_bounded_preview(tmp_path, monkeypatch):
+    folder = tmp_path.resolve()/"old data"
+    folder.mkdir()
+    (folder/"Documents").mkdir()
+    original = folder/"Documents"/"note.txt"
+    original.write_bytes(b"test")
+    (folder/"shortcut").symlink_to(folder/"Documents")
+    mountinfo = tmp_path/"mountinfo"
+    encoded = str(folder).replace(" ", r"\040")
+    line = f"981 847 8:1 / {encoded} rw,nosuid - ntfs3 /dev/sda1 rw\n"
+    mountinfo.write_text(line)
+    mounted = disks._mounted_device
+    assert mounted("/dev/sda1", str(folder), "ntfs", mountinfo) == (981, "ntfs3", False)
+    monkeypatch.setattr(disks, "_mounted_device", lambda *args: mounted(*args, source=mountinfo))
+    monkeypatch.setattr(disks, "_mount_id", lambda _: 981)
+    monkeypatch.setattr(os, "O_NOATIME", getattr(os, "O_NOATIME", 0), raising=False)
+    volume = dict(path="/dev/sda1", state="mounted", filesystem="ntfs", mountpoint=str(folder))
+    before = disks.Snapshot([], [volume], {volume["path"]: (323, "8:1")})
+    monkeypatch.setattr(disks, "snapshot", lambda: before)
+    rows, more = disks.list_preview(before, volume)
+    assert {kind for _, kind, _ in rows} == {"directory", "restricted"} and not more
+    assert disks.list_preview(before, volume, count=1)[1]
+    assert disks.list_preview(before, volume, ("Documents",))[0] == [("note.txt", "file", 4)]
+    for name in ("..", "shortcut", "/other"):
+        with pytest.raises((OSError, ValueError)):
+            disks.list_preview(before, volume, (name,))
+    mountinfo.write_text(line + line)
+    with pytest.raises(ValueError, match="唯一"):
+        disks.list_preview(before, volume)
+    assert original.read_bytes() == b"test"
