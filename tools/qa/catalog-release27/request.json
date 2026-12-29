@@ -1,1 +1,1 @@
-{"shards":[73,74],"shard_size":6,"memory":"4g","attempt":30,"mode":"native-history","targets":{"73":["equalx","xtrkcad"],"74":["notedeln","darnwdl"]}}
+{"shards":[75],"shard_size":6,"memory":"4g","attempt":31,"mode":"history","targets":{"75":["golly","tuxmath"]}}
