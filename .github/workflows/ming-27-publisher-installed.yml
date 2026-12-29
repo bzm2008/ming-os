@@ -53,6 +53,7 @@ jobs:
           sparse-checkout: |
             assets/ming-store.py
             assets/ming-store-core.py
+            assets/ming_market27.py
             apps/ming-compat/*.py
           sparse-checkout-cone-mode: false
       - name: Install fresh offline and test the actual installed GTK Store

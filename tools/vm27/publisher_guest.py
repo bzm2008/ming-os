@@ -19,6 +19,7 @@ HOME = Path("/home/mingtester")
 WIRE = "/run/ming-qa-publisher/events"
 APP = "io.github.mihnea_radulescu.quickpdfjoin"
 TITLE = "Quick PDF Join"
+LOCAL_TITLE = "Quick PDF Join（PDF 合并）"
 RUNTIME = "org.freedesktop.Platform/x86_64/26.08"
 # Scope this installed pilot to the exact successful two-document test.
 APP_COMMIT = "7369149ae490ff9a8d4279e2aa9f5690448637fbf0e8048d82b45675c160915e"
@@ -246,7 +247,7 @@ class Driver:
                 self.next("search", "search-missing")
         elif self.step == "search":
             cards = [w for w in children(main) if isinstance(w, Gtk.Button) and w.has_css_class("store-shortcut")
-                     and TITLE in labels(w) and any("Flatpak" in s for s in labels(w))
+                     and LOCAL_TITLE in labels(w) and any(s.startswith("Flatpak · ") for s in labels(w))
                      and button(w.get_parent(), "查看") is not None]
             if len(cards) == 1:
                 click(cards[0])

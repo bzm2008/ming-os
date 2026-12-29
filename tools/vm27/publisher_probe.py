@@ -67,6 +67,7 @@ def configure(vm, iso, args):
 
 def verify_install(vm, g):
     files = {guest.STORE: "assets/ming-store.py", "/usr/local/lib/ming-os/ming-store-core.py": "assets/ming-store-core.py"}
+    files["/usr/local/lib/ming-os/ming_market27.py"] = "assets/ming_market27.py"
     for name in ("packages", "flatpak27", "publisher27", "publisher_ui27", "publisher_catalog27"):
         files["/usr/local/lib/ming-os/ming-compat/" + name + ".py"] = "apps/ming-compat/" + name + ".py"
     for dest, src in files.items():

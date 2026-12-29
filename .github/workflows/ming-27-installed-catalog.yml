@@ -74,6 +74,9 @@ jobs:
             assets/ming-store.py
             assets/ming-store-core.py
             assets/ming-store-control.py
+            assets/ming_market27.py
+            assets/ming_install_review.py
+            assets/ming_apt_plan.py
             assets/ming-store-catalog/debian-apt.json
             tools/iso27/tested-apps.json
           sparse-checkout-cone-mode: false

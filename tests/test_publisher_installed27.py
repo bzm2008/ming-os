@@ -35,6 +35,9 @@ class InstalledPublisherTests(unittest.TestCase):
         entry = channel._entry(guest.APP)
         self.assertEqual(guest.APP, "io.github.mihnea_radulescu.quickpdfjoin")
         self.assertEqual(guest.TITLE, entry["name"])
+        import runpy
+        market = runpy.run_path(str(ROOT / 'assets/ming_market27.py'))
+        self.assertEqual(guest.LOCAL_TITLE, market["title"](dict(entry, source_id="publisher-flatpak")))
         self.assertEqual(guest.RUNTIME, entry["runtime"])
         self.assertTrue(guest.DIGEST.fullmatch(guest.APP_COMMIT))
         self.assertTrue(guest.DIGEST.fullmatch(guest.RUNTIME_COMMIT))
