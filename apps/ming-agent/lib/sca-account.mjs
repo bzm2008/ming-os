@@ -173,6 +173,7 @@ function publicAccount(value) {
   const result = { loggedIn: value.loggedIn === true };
   if (publicErrors.has(value.error)) result.error = value.error;
   if (!result.loggedIn) return result;
+  if (/^[a-f0-9]{64}$/u.test(value.revision ?? '')) result.revision = value.revision;
   if (text(value.username)) result.username = value.username;
   if (['free', 'paid', 'payg'].includes(value.mode)) result.mode = value.mode;
   if (value.usage && typeof value.usage === 'object') {

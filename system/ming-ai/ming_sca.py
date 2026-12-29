@@ -506,6 +506,7 @@ class ScaBroker:
         self.account_state_key = os.urandom(32)
         self.account_requests = {}
         self.account_generation = 0
+        self.changing_session = False
         self.metadata = None
         self.metadata_until = 0
         self.runner = None
@@ -619,6 +620,8 @@ class ScaBroker:
             if request.content_length and request.content_length > MAX_REQUEST:
                 raise BrokerError("too_large", 413)
             if request.raw_path in SERVICE_ROUTES:
+                if self.changing_session:
+                    raise BrokerError("conflict", 409)
                 action, apps = SERVICE_ROUTES[request.raw_path]
                 app = request.headers.get("X-Ming-App", apps[0])
                 if app not in apps:
@@ -732,6 +735,8 @@ class ScaBroker:
                 raise BrokerError("server", 502) from error
 
     async def credentials(self, request=None):
+        if self.changing_session:
+            raise BrokerError("conflict", 409)
         generation = self.account_generation
         if self.lookup_task is None or self.lookup_task.done():
             self.lookup_task = asyncio.create_task(self.keyring.lookup())
@@ -814,6 +819,8 @@ class ScaBroker:
             return web.json_response(result, headers={"Cache-Control": "no-store"})
 
         result = {"loggedIn": True}
+        if self.desktop:
+            result["revision"] = self.revision(token)
         if username:
             result["username"] = username
         cached = self.metadata[1] if self.metadata and self.metadata[0] == token else {}
@@ -834,6 +841,9 @@ class ScaBroker:
                     cached = {"models": public_models(models), "usage": public_usage(usage)}
                     if usage.get("mode") in ("free", "paid", "payg"):
                         cached["mode"] = usage["mode"]
+                    if self.desktop:
+                        expected = {"free": "free", "paid": "auto"}.get(cached.get("mode"))
+                        cached["models"] = [item for item in cached["models"] if item["id"] == expected]
                     plan = usage.get("tier") or usage.get("plan")
                     if isinstance(plan, dict):
                         cached["plan"] = {field: display_text(plan[field], 256) for field in ("key", "name", "expires_at")
@@ -996,13 +1006,26 @@ class ScaBroker:
             check_token(token)
             user = data.get("user")
             username = display_text(user.get("username"), 256) if isinstance(user, dict) else None
+            await self.replace_session({"token": token, **({"username": username} if username else {})})
+            return {"status": "approved", **({"username": username} if username else {})}
+
+    async def replace_session(self, entry):
+        # Under login_lock. Revoke before waiting for beta cleanup or a possibly
+        # locked keyring, and fence new service requests throughout the change.
+        self.changing_session = True
+        self.cancel_account_requests()
+        self.metadata = None
+        try:
             await self.cancel_lookup()
             if self.beta:
                 await self.beta.disconnect()
-            await self.keyring.store({"token": token, **({"username": username} if username else {})})
-            self.cancel_account_requests()
-            self.rejected_token = self.metadata = None
-            return {"status": "approved", **({"username": username} if username else {})}
+            if entry is None:
+                await self.keyring.clear()
+            else:
+                await self.keyring.store(entry)
+            self.rejected_token = None
+        finally:
+            self.changing_session = False
 
     async def cancel_lookup(self):
         if self.lookup_task and not self.lookup_task.done():
@@ -1017,12 +1040,7 @@ class ScaBroker:
                 if expected != self.revision(token):
                     raise BrokerError("conflict", 409)
             self.login = None
-            await self.cancel_lookup()
-            if self.beta:
-                await self.beta.disconnect()
-            await self.keyring.clear()
-            self.cancel_account_requests()
-            self.metadata = self.rejected_token = None
+            await self.replace_session(None)
         return web.json_response({"loggedIn": False}, headers={"Cache-Control": "no-store"})
 
     async def desktop_route(self, token, payload):

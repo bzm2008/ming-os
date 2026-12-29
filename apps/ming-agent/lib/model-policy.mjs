@@ -20,6 +20,7 @@ export function modelPolicy(input = {}, legacyModel = 'auto') {
 export function assertAvailable(policy, account) {
   for (const {model} of Object.values(policy)) {
     if (model !== 'auto' && !account.models?.some(item => item.id === model && item.available !== false)) {
+      if (account.revision) throw new Error('旧对话指定的模型不可用，请在「模型与思考」中恢复系统选择。');
       throw new Error('所选模型在主站暂不可用，请刷新模型列表后重新发送。');
     }
   }

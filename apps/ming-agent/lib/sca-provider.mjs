@@ -28,7 +28,8 @@ async function readRequest(req) {
   return Buffer.concat(chunks);
 }
 
-export async function startScaProvider({ connect = connectBroker } = {}) {
+export async function startScaProvider({ connect = connectBroker, revision } = {}) {
+  if (revision !== undefined && !/^[a-f0-9]{64}$/u.test(revision)) throw new ScaError('conflict');
   const apiKey = randomBytes(32).toString('hex');
   const expected = Buffer.from('Bearer ' + apiKey);
   const sockets = new Set();
@@ -67,7 +68,7 @@ export async function startScaProvider({ connect = connectBroker } = {}) {
       }
       socket = await connect(controller.signal);
       controller.signal.throwIfAborted();
-      const reply = await brokerHttpRequest(socket, { method: 'POST', path: MODEL_PATH, body, signal: controller.signal });
+      const reply = await brokerHttpRequest(socket, { method: 'POST', path: MODEL_PATH, body, signal: controller.signal, revision });
       const contentType = reply.headers['content-type'];
       if (!/^(application\/json|text\/event-stream)(;|$)/i.test(contentType ?? '')) throw new ScaError('server');
       const headers = { 'Content-Type': contentType, 'Cache-Control': 'no-store', Connection: 'close' };
