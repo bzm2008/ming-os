@@ -1,0 +1,39 @@
+# 官方桌面 DEB 双版本静态预审
+
+只读取公开软件发布包。每次最多四款，最多两个并行任务。仅由协调者在 `codex/ming-os-27-release` 分支提交本目录的 `request.json` 触发。不创建产品目录项目，不注册软件源，不进入虚拟机，不安装、启动或重分发软件，不访问账号和用户资料。
+
+第一组示例
+
+```json
+{"apps":["note-gen","inknote","super-productivity"],"attempt":1}
+```
+
+第二组示例
+
+```json
+{"apps":["bruno","jitsi-meet","noteboard","wj-markdown"],"attempt":1}
+```
+
+单项重试时只选择该应用，递增 attempt（1 至 99）。预留 esearch、deepchat、appflowy、nextai-translator、folo，只有主线同步完整双版本清单后才能抓取。当前快照中 Bruno 仅供中文界面待审资料收集。Jitsi 等条件候选保留原限制。没有进行人气或国产属性认定。
+
+## 输入与来源
+
+- 依赖主线 `tools/qa/daily27/community-candidates.json`、`pins_source.py`、`pins_inspect.py` 及 `tools/qa/brands27/second_review.py`。前七款核对主线 36 项快照及补充树 42 项快照，后五款从补充快照锁定。locks.json 独立绑定每款的仓库、两个正式版本、发布时间、release ID、asset ID、完整公开下载地址、字节数、SHA256 及各自标签下的源码许可。catalog.py 还固定了锁定文件的规范 JSON 摘要。修改版本须重新人工审阅，不在测试时切换候选。
+- 每个版本只向 api.github.com 对该仓库的 /releases/数字ID 发起一次指定的 GET，禁用重定向。此进程是唯一显式获得短期任务令牌的预审进程。两个 API 对象必须同时匹配固定版本、发布时间、正式状态和唯一上传资产。版本连续性来自社区清单按时间筛选的两次正式桌面发布快照。该接口不能独立证明这仍是今天最新的两版，也不能排除两次审核间的上游增删。
+- 独立清空环境的进程先从 raw.githubusercontent.com 复核两个标签下的许可证长度、全文 SHA256 和标准文本特征，再通过共享下载器从精确 github.com 发布地址取件，只允许既有 GitHub 官方二进制 CDN 主机。不向公开下载或许可地址发送任务令牌。GitHub 发布摘要不充当独立发行签名。源码许可匹配也不等于二进制和内含组件已获完整分发许可。
+- 下载对象只在临时托管 runner 上存在。静态解析使用无网络、只读根文件系统、非 root、移除 capabilities 的容器，输入挂载只读。通过 dpkg-deb 和 ArchiveReview 解析归档，不提取文件到系统，不调用 ldd，不执行维护脚本、包装脚本或安装程序。除平台自身的工作流操作之外，检验脚本不写入第三方服务。
+
+## 证据解读
+
+每项产物为 `ming27-desktop-pair-应用ID/report.json`，跨项目复核为 `ming27-desktop-group/group.json`。输出仅含固定公开标识、路径、摘要和布尔或计数类证据。不上传 DEB、原始 Exec 参数、维护脚本、许可证原文、归档日志、临时链接或凭据。
+
+|字段|含义|
+|---|---|
+|stage|skipped 代表清单不符或已有渠道，inspected 代表完成两份静态检查。失败阶段独立记录。|
+|static_class|staged 为待人工审查，conditional 保留限制，localization-hold 需要中文界面复核，existing-channel 不计新增，noncandidate 拒绝下载，identity-hold 表示包或启动链不满足约束。|
+|versions[].inventory|保留识别到的包名、版本、架构、可见桌面文件、符号链接跳转、权限和父目录检查、ELF 摘要与入口段、沙盒辅助文件及维护脚本分类。缺失的父目录指归档未列出，仍需检查安装后路径。|
+|pair_identity_verified / launcher_pair_verified|包名一致、版本递增、双版 amd64 身份及桌面和直接 ELF 启动链的独立判定。包装脚本不推定最终二进制。缺少直接链时，elf_candidates 只用于人工定位。|
+|risk_hints / pair_static_verified|存在风险提示时不计完整静态验证。可能受条件约束的脚本行号和仅注释命中分别标记，这些提示不能证明语句实际执行。|
+|group.json|按本批软件包名、桌面 ID 和启动 ELF 哈希复核重复身份。若标为 duplicate-identity，两者都暂缓。还要核对原清单星火快照、历史审核及主线当前商店目录。未命中既有快照不能证明所有渠道均未收录。|
+
+每项均固定 `release_hold=true`、`vm_admitted=false`、`manual_review_required=true`、`new_application_count=0`。即使静态验证通过，也需要逐项复核脚本真实语义、发布许可和入口，再由独立任务决定是否准入隔离测试。后续不得把单项工作流绿灯当作安装、更新、卸载、场景功能或用户资料保留证明。

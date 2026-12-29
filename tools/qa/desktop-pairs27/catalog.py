@@ -1,0 +1,199 @@
+"""Read the project's current candidate inventory, never a caller-supplied URL."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import sys
+
+
+HERE = Path(__file__).resolve().parent
+DAILY = HERE.parent / "daily27"
+STORE = HERE.parents[2] / "assets/ming-store-catalog"
+CANDIDATES = DAILY / "community-candidates.json"
+REQUEST = HERE / "request.json"
+REPOSITORIES = {
+    "note-gen":"codexu/note-gen", "inknote":"likehao19/InkNote",
+    "super-productivity":"super-productivity/super-productivity", "bruno":"usebruno/bruno",
+    "jitsi-meet":"jitsi/jitsi-meet-electron", "noteboard":"CrazyFigure/NoteBoard",
+    "wj-markdown":"nlbwqmz/wj-markdown-editor", "esearch":"xushengfeng/eSearch",
+    "deepchat":"ThinkInAIXYZ/deepchat", "appflowy":"AppFlowy-IO/AppFlowy",
+    "nextai-translator":"nextai-translator/nextai-translator", "folo":"RSSNext/Folo",
+}
+LICENSES = {"GPL-3.0","AGPL-3.0","Apache-2.0","MIT"}
+CHECK = "official-deb-pair-static-review-candidate"
+CONDITIONAL = "conditional-official-deb-pair"
+LOCALIZATION = "chinese-localization-review-hold"
+LABELS = ("current","previous")
+SHA = re.compile("[0-9a-f]{64}")
+PACKAGE = re.compile("[a-z0-9][a-z0-9+.-]{1,127}")
+RELEASE = re.compile(r"(?:note-gen-v|desktop/v|v)?([0-9]+(?:[.][0-9]+){1,3})")
+CATEGORY = {"C04-static","current-release-static","Spark-presentation","prior-domestic27",
+            "prior-productivity","prior-daily-brands","prior-publisher-flatpak-review","prior-catalog-review"}
+BOUNDARY = dict(static_only=True, manual_review_required=True, release_hold=True, vm_admitted=False,
+                installed=False, launched=False, upgrade_tested=False, release_approved=False,
+                complete_binary_license_clearance=False, independent_signature_verified=False,
+                new_application_count=0)
+
+
+class Refusal(ValueError):
+    pass
+
+
+def require(ok,code):
+    if not ok:
+        raise Refusal(code)
+
+
+def read(path, limit=2*1024**2):
+    require(path.is_file() and path.resolve()==path and 0<path.stat().st_size<=limit,"input")
+    return json.loads(path.read_bytes())
+
+
+LOCKS = read(HERE/"locks.json")
+LOCK_DIGEST = "445c67806523b54f8e88d8efc39f8a7b15c96ca5b649a228aa05fa5df8f16cb0"
+
+
+def digest(obj):
+    return hashlib.sha256(json.dumps(obj,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+
+
+def numeric(tag):
+    hit = RELEASE.fullmatch(tag)
+    require(hit, "not-stable")
+    return tuple(int(x) for x in hit[1].split("."))
+
+
+def releases(app):
+    require(app in REPOSITORIES and set(LOCKS)==set(REPOSITORIES),"unknown-app")
+    require(digest(LOCKS)==LOCK_DIGEST,"lock-drift")
+    config = LOCKS[app]
+    repo = REPOSITORIES[app]
+    rows = config["releases"]
+    require(config["repository"]==repo and type(rows) is list and len(rows)==2,"pair")
+    for row in rows:
+        tag,name = row["tag"],row["name"]
+        numeric(tag)
+        require(len(tag)<100 and type(row["asset_id"]) is type(row["release_id"]) is int
+                and row["asset_id"]>0 and row["release_id"]>0 and type(row["bytes"]) is int
+                and 0<row["bytes"]<=512*1024**2 and SHA.fullmatch(row["sha256"])
+                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]{1,174}[.]deb",name)
+                and re.search(r"(amd64|x86_64|x64)",name,re.I)
+                and row["url"]==f"https://github.com/{repo}/releases/download/{tag}/{name}"
+                and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ",row["published_at"]), "object")
+        require(row["license_spdx"] in LICENSES and SHA.fullmatch(row["license_sha256"])
+                and row["license_name"] in ("LICENSE","license.md") and type(row["license_bytes"]) is int
+                and 0<row["license_bytes"]<=256*1024,"license")
+    require(all(rows[0][k]!=rows[1][k] for k in ("tag","release_id","asset_id","sha256","url"))
+            and rows[0]["published_at"]>rows[1]["published_at"] and numeric(rows[0]["tag"])>numeric(rows[1]["tag"])
+            and rows[0]["license_spdx"]==rows[1]["license_spdx"],"pair-order")
+    return rows
+
+
+def selected(path=REQUEST):
+    value=read(path,1024)
+    require(type(value) is dict and set(value)=={"apps","attempt"} and type(value["attempt"]) is int
+            and 1<=value["attempt"]<=99 and type(value["apps"]) is list and 1<=len(value["apps"])<=4
+            and all(type(app) is str and app in REPOSITORIES for app in value["apps"])
+            and len(set(value["apps"]))==len(value["apps"]),"request")
+    rows=[row for app in value["apps"] for row in releases(app)]
+    require(all(len({r[k] for r in rows})==len(rows) for k in ("asset_id","release_id","sha256","url"))
+            and len({REPOSITORIES[app].casefold() for app in value["apps"]})==len(value["apps"]),"duplicate-pair")
+    return value
+
+
+def normalized(value):
+    return re.sub(r"[^a-z0-9]","",str(value or "").casefold())
+
+
+def store_matches(app, identities=(), location=STORE):
+    names={normalized(v) for v in (app,*LOCKS[app]["aliases"],*identities)}-{""}
+    repo="github.com/"+REPOSITORIES[app].casefold()+"/"
+    hits=set()
+    for source in ("debian-apt","ming-official","vendor-official","wine-official"):
+        for item in read(location/(source+".json"),32*1024**2)["applications"]:
+            values=[item.get(k) for k in ("app_id","package_name","name")]
+            values.extend(str(v).rsplit(".desktop",1)[0] for v in (item.get("desktop_ids") or []))
+            if any(normalized(k) in names for k in values) or any(repo in str(item.get(k) or "").casefold()
+                    for k in ("download_url","vendor_homepage")):
+                hits.add(source)
+    return sorted(hits)
+
+
+def eligibility(doc, app, location=STORE):
+    locks=releases(app)
+    require(doc.get("schema")=="ming.catalog.community-release-review.v1"
+            and doc.get("new_application_count")==0 and re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}",doc["review_date"]),
+            "inventory")
+    rows=[r for r in doc["applications"] if r.get("app_id")==app]
+    require(len(rows)==1, "missing-or-duplicate")
+    row=rows[0]
+    existing=row["existing_brand_matches"]
+    kind=sorted({x.get("kind") if x.get("kind") in CATEGORY else "other" for x in existing})
+    current=store_matches(app,location=location)
+    stage=row.get("candidate_status")
+    summary=dict(app=app, repository=REPOSITORIES[app], pair_pin=digest(locks),
+                 existing_matches=kind,store_matches=current, review_date=doc["review_date"],
+                 static_class="noncandidate",fetch_allowed=False,**BOUNDARY)
+    def stop(reason):
+        summary.update(hold_reason=reason)
+        return summary
+    if current or existing or stage=="existing-brand-source-pair":
+        summary["static_class"]="existing-channel"
+        return stop("already-listed")
+    dedup=doc["deduplication"]
+    if (dedup.get("spark_review_complete") is not True or not dedup.get("spark_total_entries")
+            or row.get("deduplication_status")!="no-match-in-reviewed-public-inventories"):
+        return stop("dedup-incomplete")
+    if (row["priority"]=="blocked" or row.get("known_security_evidence",{}).get("review_status") or
+            row.get("staged") or stage not in (CHECK,CONDITIONAL,LOCALIZATION)
+            or (stage==LOCALIZATION and app!="bruno")):
+        return stop("not-a-candidate")
+    repo=REPOSITORIES[app]
+    if (row["repository"]!=repo or row.get("project",{}).get("repository_url")!="https://github.com/"+repo
+            or row["project"].get("fork") is not False or row["project"].get("archived") is not False
+            or row["format"]!="deb" or row["architecture_evidence"]!="filename-explicit"
+            or row["issues"] or row.get("new_application_count")!=0
+            or any(row.get(k) is not False for k in ("installation_verified","application_runtime_verified",
+                                                      "complete_binary_license_clearance"))):
+        return stop("inventory-not-eligible")
+    if any(len(row[k])!=2 for k in ("source_licenses","release_assets")):
+        return stop("incomplete-pair")
+    for asset,source,lock in zip(row["release_assets"],row["source_licenses"],locks):
+        if any(asset.get(k)!=lock[k] for k in ("release_id","asset_id","tag","published_at","name","bytes","sha256","url")):
+            return stop("asset-drift")
+        if not (asset["format"]=="deb" and asset["release_page"]==f"https://github.com/{repo}/releases/tag/{lock['tag']}"
+                and source["tag"]==lock["tag"] and source["source_license_spdx"]==lock["license_spdx"]
+                and source["source_license_sha256"]==lock["license_sha256"] and source["bytes"]==lock["license_bytes"]
+                and source["source_license_page"]==f"https://github.com/{repo}/blob/{lock['tag']}/{lock['license_name']}"
+                and source["binary_and_third_party_license_reviewed"] is False):
+            return stop("license-or-tag-drift")
+    for other in doc["applications"]:
+        if other is row:
+            continue
+        if (other.get("repository","").casefold()==repo.casefold() or
+                any(a.get(k)==b[k] for a in other.get("release_assets",[]) for b in locks
+                    for k in ("asset_id","release_id","sha256","url"))):
+            return stop("another-inventory-identity")
+    # Bruno may be explicitly requested for static evidence only. Its current
+    # language hold remains even against the older, preliminary inventory.
+    classification = "localization-hold" if app=="bruno" else ("conditional" if stage==CONDITIONAL else "staged")
+    summary.update(static_class=classification,fetch_allowed=True,inventory_status=stage,
+                   adjacency_basis="curated-stable-desktop-snapshot",latest_at_execution_verified=False,
+                   spark_snapshot_entries=dedup["spark_total_entries"])
+    return summary
+
+
+def initial(app):
+    config=selected()
+    require(app in config["apps"],"out-of-request")
+    return dict(eligibility(read(CANDIDATES),app),attempt=config["attempt"])
+
+
+if __name__=="__main__":
+    try:
+        require(sys.argv[1:]==["select"],"scope")
+        require(all((DAILY/f).is_file() for f in ("pins_source.py","pins_inspect.py","community-candidates.json")),
+                "missing-shared-review")
+        print("apps="+json.dumps(selected()["apps"]))
+    except Exception:
+        raise SystemExit("Invalid static desktop pair request") from None

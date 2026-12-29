@@ -1,0 +1,327 @@
+"""Offline adversarial fixtures. No live API, package downloads, installations or user data."""
+import hashlib
+import io
+from contextlib import redirect_stdout
+import json
+import os
+from pathlib import Path
+import struct
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT=Path(__file__).resolve().parents[1]
+QA=ROOT/"tools/qa/desktop-pairs27"
+FLOW=ROOT/".github/workflows/ming-27-desktop-pairs.yml"
+with patch.dict(sys.modules),patch.object(sys,"path",[str(QA),*sys.path]):
+    for key in ("catalog","review","archive_review","summary","pins_source","pins_inspect"):
+        sys.modules.pop(key,None)
+    import catalog
+    import review
+    import summary
+    import archive_review as archive
+    shared=(catalog.DAILY/"pins_inspect.py").is_file()
+    if shared:
+        import pins_inspect
+
+
+def source(app):
+    repo=catalog.REPOSITORIES[app]
+    data=dict(app_id=app, repository=repo, project=dict(repository_url="https://github.com/"+repo,
+              archived=False,fork=False),issues=[],application_runtime_verified=False,installation_verified=False,
+              complete_binary_license_clearance=False,new_application_count=0,format="deb",architecture_evidence="filename-explicit",
+              candidate_status=catalog.CHECK,priority="preferred",deduplication_status="no-match-in-reviewed-public-inventories",
+              existing_brand_matches=[],release_assets=[],source_licenses=[])
+    for row in catalog.releases(app):
+        data["release_assets"].append(dict(row,format="deb",
+            release_page=f"https://github.com/{repo}/releases/tag/{row['tag']}"))
+        data["source_licenses"].append(dict(tag=row["tag"],source_license_spdx=row["license_spdx"],
+            source_license_sha256=row["license_sha256"],bytes=row["license_bytes"],binary_and_third_party_license_reviewed=False,
+            source_license_page=f"https://github.com/{repo}/blob/{row['tag']}/{row['license_name']}"))
+    return data
+
+
+def inventory(*apps):
+    return dict(schema="ming.catalog.community-release-review.v1",new_application_count=0,review_date="2026-12-29",
+                deduplication=dict(spark_review_complete=True,spark_total_entries=999),
+                applications=[source(app) for app in apps])
+
+
+def reply(app,index):
+    key=catalog.releases(app)[index]
+    return dict(id=key["release_id"],tag_name=key["tag"],draft=False,prerelease=False,
+                html_url="https://github.com/"+catalog.REPOSITORIES[app]+"/releases/tag/"+key["tag"],
+                published_at=key["published_at"],assets=[dict(id=key["asset_id"],name=key["name"],state="uploaded",
+                browser_download_url=key["url"],size=key["bytes"],digest="sha256:"+key["sha256"])])
+
+
+def tar(rows):
+    stream=io.BytesIO()
+    with tarfile.open(fileobj=stream,mode="w") as out:
+        for path,mode,content in rows:
+            node=tarfile.TarInfo(path)
+            node.mode=mode
+            if isinstance(content,str):
+                node.type=tarfile.SYMTYPE
+                node.linkname=content
+                out.addfile(node)
+            elif content is None:
+                node.type=tarfile.DIRTYPE
+                out.addfile(node)
+            else:
+                node.size=len(content)
+                out.addfile(node,io.BytesIO(content))
+    stream.seek(0)
+    return tarfile.open(fileobj=stream,mode="r|")
+
+
+def elf():
+    data=bytearray(1024)
+    data[:7]=b"\x7fELF\x02\x01\x01"
+    struct.pack_into("<HHIQQ",data,16,3,62,1,512,64)
+    struct.pack_into("<HHH",data,52,64,56,2)
+    struct.pack_into("<IIQQQQQQ",data,64,1,5,0,0,0,1024,1024,4096)
+    struct.pack_into("<IIQQQQQQ",data,120,0x6474e551,6,0,0,0,0,0,8)
+    return bytes(data)
+
+
+def files(binary=None,flags=b"%U"):
+    desktop=b"[Desktop Entry]\nName=Private label\nType=Application\nExec=/usr/bin/example "+flags+b"\n"
+    return [("./",0o755,None),("usr",0o755,None),("usr/bin",0o755,None),("opt",0o755,None),
+            ("opt/Example",0o755,None),("usr/bin/example",0o777,"/opt/Example/run"),
+            ("opt/Example/run",0o755,elf() if binary is None else binary),
+            ("usr/share/applications/example.desktop",0o644,desktop)]
+
+
+def grouped(app,package):
+    return dict(schema="ming.desktop-pairs.static.v1",app=app,source_commit="1"*40,attempt=1,stage="inspected",
+                static_class="staged",pair_pin=catalog.digest(catalog.releases(app)),pair_scanned=True,
+                versions=[dict(p,inventory=dict(package=package,visible_entries=[])) for p in catalog.releases(app)],
+                **catalog.BOUNDARY)
+
+
+class StaticPairs(unittest.TestCase):
+    def test_small_explicit_requests_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp).resolve()/"sample"
+            good=dict(apps=["note-gen","inknote","bruno","super-productivity"],attempt=1)
+            path.write_text(json.dumps(good))
+            self.assertEqual(catalog.selected(path),good)
+            for bad in (dict(apps=[]),dict(apps=["note-gen","note-gen"]),dict(apps=["unknown"]),
+                        dict(apps=good["apps"]+["jitsi-meet"]),dict(token="x"),dict(attempt=True),dict(url="other")):
+                path.write_text(json.dumps(dict(good,**bad)))
+                with self.assertRaises(ValueError):
+                    catalog.selected(path)
+
+    def test_metadata_checkpoint_contains_only_fixed_public_records(self):
+        app="note-gen"
+        initial=dict(catalog.eligibility(inventory(app),app),attempt=1)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(catalog,"initial",return_value=initial), \
+                patch.object(review,"require_runner"), patch.dict(os.environ,{"GITHUB_SHA":"f"*40}), \
+                patch.object(review,"github") as get, redirect_stdout(io.StringIO()):
+            root=Path(tmp).resolve()
+            (root/"evidence").mkdir()
+            review.execute("plan",app,root)
+            path=root/"evidence/report.json"
+            record=catalog.read(path)
+            self.assertEqual(record["stage"],"selected")
+            self.assertEqual(record["versions"][1]["release_api"],"https://api.github.com/repos/codexu/note-gen/releases/494474837")
+            self.assertEqual(record["versions"][0]["license_url"],review.license_url(app,0))
+            with self.assertRaises(ValueError):
+                review.execute("retrieve",app,root)
+            review.execute("metadata",app,root)
+            self.assertEqual(get.call_count,2)
+            record=catalog.read(path)
+            self.assertEqual(record["stage"],"metadata-verified")
+            self.assertFalse(record["release_approved"] or record["vm_admitted"] or record["new_application_count"])
+            self.assertFalse(any(v["bytes_verified"] for v in record["versions"]))
+
+    def test_pairs_match_scope_and_unique_assets(self):
+        self.assertEqual(len(catalog.REPOSITORIES),12)
+        ids=set()
+        for app in catalog.LOCKS:
+            rows=catalog.releases(app)
+            self.assertEqual(len(rows),2)
+            for index,row in enumerate(rows):
+                self.assertNotIn(row["asset_id"],ids)
+                ids.add(row["asset_id"])
+                review.check_metadata(app,index,reply(app,index))
+                self.assertNotIn("?",review.license_url(app,index))
+                self.assertNotIn("?",review.release_path(app,index))
+                self.assertTrue(review.release_path(app,index).endswith("/releases/"+str(row["release_id"])))
+        self.assertIn("/desktop/v1.20.0/",review.license_url("folo",0))
+        self.assertTrue(review.license_url("bruno",0).endswith("/license.md"))
+
+    def test_arbitrary_targets_cannot_receive_tokens(self):
+        for app,n in (("a/b",0),("note-gen",2),("note-gen",-1),("note-gen",False)):
+            with self.assertRaises(ValueError):
+                review.release_path(app,n)
+        with patch.dict(catalog.LOCKS["note-gen"],repository="other/repo"),self.assertRaises(ValueError):
+            review.release_path("note-gen",0)
+        for tag in ("v3.1.2-rc3","v5.0.0-nightly","latest","../v1.0.0","v1.2.3?secret"):
+            with self.assertRaises(ValueError):
+                catalog.numeric(tag)
+
+    def test_isolated_api_client_never_follows_redirects(self):
+        client=Mock()
+        response=client.getresponse.return_value
+        response.status=302
+        response.getheader.return_value="https://foreign.invalid/redirect"
+        with patch.dict(os.environ,{review.TOKEN:"synthetic-job-value"}), \
+                patch.object(review.http.client,"HTTPSConnection",return_value=client) as connect:
+            with self.assertRaises(ValueError):
+                review.github("note-gen",0)
+            self.assertEqual(connect.call_args.args[:2],("api.github.com",443))
+            self.assertEqual(client.request.call_args.args,("GET","/repos/codexu/note-gen/releases/499631802"))
+            self.assertEqual(client.request.call_count,1)
+            self.assertFalse(response.read.called)
+            client.close.assert_called_once()
+            response.status=200
+            response.getheader.return_value=None
+            response.read.return_value=json.dumps(reply("inknote",0)).encode()
+            review.github("inknote",0)
+            with self.assertRaises(ValueError):
+                review.public_inputs("note-gen",None,[])
+
+    def test_reject_draft_prerelease_or_object_drift(self):
+        row=reply("inknote",1)
+        for diff in (dict(draft=True),dict(prerelease=True),dict(id=1),dict(tag_name="latest"),
+                     dict(published_at="later"),dict(assets=row["assets"]*2),dict(html_url="opaque")):
+            with self.assertRaises(ValueError):
+                review.check_metadata("inknote",1,dict(row,**diff))
+        for diff in (dict(name="different.deb"),dict(size=123),dict(state="pending"),dict(id=2),
+                     dict(digest="sha256:"+"a"*64),dict(browser_download_url="https://other.invalid/app.deb")):
+            with self.assertRaises(ValueError):
+                review.check_metadata("inknote",1,dict(row,assets=[dict(row["assets"][0],**diff)]))
+
+    def test_license_is_tag_and_content_bound(self):
+        raw=b"permission is hereby granted without warranty"
+        lock=dict(license_spdx="MIT",license_bytes=len(raw),license_sha256=hashlib.sha256(raw).hexdigest())
+        review.check_license(lock,raw)
+        for diff in (dict(license_bytes=1),dict(license_sha256="x"),dict(license_spdx="Apache-2.0")):
+            with self.assertRaises(ValueError):
+                review.check_license(dict(lock,**diff),raw)
+        doc=inventory("note-gen")
+        doc["applications"][0]["source_licenses"][1]["source_license_spdx"]="NOASSERTION"
+        self.assertFalse(catalog.eligibility(doc,"note-gen")["fetch_allowed"])
+
+    def test_prior_channels_hold_and_dedup(self):
+        doc=inventory("note-gen")
+        entry=doc["applications"][0]
+        plan=catalog.eligibility(doc,"note-gen")
+        self.assertEqual(plan["static_class"],"staged")
+        self.assertTrue(plan["fetch_allowed"] and plan["release_hold"])
+        self.assertFalse(plan["vm_admitted"] or plan["release_approved"] or plan["new_application_count"])
+        for diff in (dict(staged=True),dict(existing_brand_matches=[{"kind":"Spark-presentation"}]),
+                     dict(priority="blocked"),dict(format="appimage"),dict(release_assets=[]),dict(issues=["error"])):
+            with patch.dict(entry,diff):
+                self.assertFalse(catalog.eligibility(doc,"note-gen")["fetch_allowed"])
+        with patch.dict(entry,existing_brand_matches=[{"kind":"prior-domestic27"}]):
+            self.assertEqual(catalog.eligibility(doc,"note-gen")["static_class"],"existing-channel")
+        with patch.dict(doc["deduplication"],spark_review_complete=False):
+            self.assertFalse(catalog.eligibility(doc,"note-gen")["fetch_allowed"])
+        self.assertEqual(catalog.eligibility(inventory("bruno"),"bruno")["static_class"],"localization-hold")
+
+    def test_cross_batch_collisions_never_score(self):
+        request=dict(apps=["inknote","super-productivity"],attempt=1)
+        docs={a:grouped(a,"same-package") for a in request["apps"]}
+        out=summary.group(docs,request,"1"*40)
+        self.assertEqual(out["new_application_count"],0)
+        for entry in out["apps"].values():
+            self.assertEqual(entry["status"],"duplicate-identity")
+            self.assertFalse(entry["static_verified"])
+        with patch.dict(docs["inknote"],release_approved=True),self.assertRaises(ValueError):
+            summary.group(docs,request,"1"*40)
+        del docs["inknote"]
+        self.assertFalse(summary.group(docs,request,"1"*40)["all_observed"])
+
+    def test_shell_references_are_not_actions_or_arguments(self):
+        info=archive.script_review(b"# curl PRIVATE\nif check; then\n chmod 4755 PRIVATE\nfi\nrm -rf $HOME/.config/PRIVATE")
+        self.assertIn("downloader",info["comment_only"])
+        self.assertNotIn("downloader",info["signals"])
+        self.assertEqual(info["signals"]["setid_change"]["possibly_guarded"],[3])
+        self.assertIn("state_remove",info["signals"])
+        self.assertNotIn("PRIVATE",json.dumps(info))
+        self.assertTrue(archive.script_review(b"exec x --no-sandbox")["sandbox_option"])
+
+    def test_credential_path_rejects_lock_id_tampering(self):
+        item=catalog.LOCKS["inknote"]["releases"][0]
+        with patch.dict(item,release_id=123456789),self.assertRaises(ValueError):
+            review.release_path("inknote",0)
+
+    def test_cross_identity_invalidates_both_records(self):
+        request=dict(apps=["inknote","super-productivity"],attempt=1)
+        docs={a:grouped(a,a) for a in request["apps"]}
+        output=summary.group(docs,request,"1"*40)
+        self.assertTrue(all(r["status"]=="staged" for r in output["apps"].values()))
+        for app,doc in docs.items():
+            doc["versions"][0]["inventory"]["visible_entries"]=[
+                {"desktop":app+".desktop","target":{"kind":"elf","sha256":"a"*64}}]
+        output=summary.group(docs,request,"1"*40)
+        self.assertTrue(all(r["status"]=="duplicate-identity" for r in output["apps"].values()))
+        for app,doc in docs.items():
+            doc["versions"][0]["inventory"]["visible_entries"]=[{"desktop":"common.desktop"}]
+        output=summary.group(docs,request,"1"*40)
+        self.assertTrue(all(r["status"]=="duplicate-identity" for r in output["apps"].values()))
+
+    def test_no_version_guess(self):
+        self.assertTrue(archive.version_matches("0.43.0","note-gen-v0.43.0"))
+        self.assertTrue(archive.version_matches("1.20.0-1","desktop/v1.20.0"))
+        for bad in ("1.20.1","1.20.0-rc1","1.20.0~beta","20.0"):
+            self.assertFalse(archive.version_matches(bad,"desktop/v1.20.0"))
+
+    @unittest.skipUnless(shared,"requires the shared daily27 module on the release branch")
+    def test_archive_review_real_shared_library(self):
+        audit=archive.new_audit(pins_inspect)
+        with tar([("postinst",0o755,b"#!/bin/sh\n# curl comment\nchmod 4755 PRIVATE")]) as packets:
+            audit.scan(packets,"control")
+        with tar(files()) as packets:
+            audit.scan(packets,"data")
+        entries,details=archive.launchers(pins_inspect,audit)
+        self.assertTrue(entries[0]["verified_elf"])
+        self.assertEqual(entries[0]["target"]["sha256"],hashlib.sha256(elf()).hexdigest())
+        self.assertEqual(len(entries[0]["hops"]),2)
+        self.assertTrue(details["static_features_require_review"])
+        self.assertNotIn("PRIVATE",json.dumps(audit.maintainers))
+        self.assertNotIn("Private label",json.dumps(entries))
+
+    @unittest.skipUnless(shared,"requires the shared daily27 module on the release branch")
+    def test_reject_unsafe_parent_wrapper_and_sandbox(self):
+        cases=[files(binary=b"#!/bin/sh\nexec PRIVATE --no-sandbox\n"),
+               files(binary=b"not an ELF"),files(flags=b"--no-sandbox %U")]
+        parents=files()
+        parents[3]=("opt",0o777,None)
+        cases.append(parents)
+        for content in cases:
+            audit=archive.new_audit(pins_inspect)
+            with tar(content) as packets:
+                audit.scan(packets,"data")
+            rows,_=archive.launchers(pins_inspect,audit)
+            self.assertFalse(rows[0]["verified_elf"])
+            self.assertNotIn("PRIVATE",json.dumps(rows))
+        audit=archive.new_audit(pins_inspect)
+        with tar([("../outside",0o644,b"x")]) as packets,self.assertRaises(ValueError):
+            audit.scan(packets,"data")
+
+    def test_workflow_no_active_paths(self):
+        text=FLOW.read_text()
+        self.assertIn("branches: [codex/ming-os-27-release]",text)
+        self.assertIn("paths: ['tools/qa/desktop-pairs27/request.json']",text)
+        self.assertEqual(text.count("${{ github.token }}"),1)
+        self.assertIn("env -i PATH=/usr/bin:/bin",text)
+        self.assertIn("--network none --read-only",text)
+        self.assertIn("--security-opt=no-new-privileges --cap-drop=ALL",text)
+        self.assertIn("/input/packets:ro",text)
+        self.assertIn("max-parallel: 2",text)
+        self.assertNotIn("workflow_dispatch",text)
+        self.assertNotIn("sudo ",text)
+        self.assertNotIn("qemu-",text)
+        for segment in text.split("uses: actions/upload-artifact@")[1:]:
+            name=next(line.strip() for line in segment.splitlines() if line.strip().startswith("path:"))
+            self.assertTrue(name.endswith(("/report.json","/group.json")))
+
+
+if __name__=="__main__":
+    unittest.main()

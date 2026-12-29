@@ -1,0 +1,112 @@
+name: Ming 27 selected official desktop DEB pairs
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/desktop-pairs27/request.json']
+permissions:
+  contents: read
+jobs:
+  scope:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      apps: ${{ steps.selection.outputs.apps }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: selection
+        run: |
+          set -euo pipefail
+          python3 -IB -m unittest discover -s tests -p test_desktop_pairs27.py
+          python3 -IB tools/qa/desktop-pairs27/catalog.py select >> "$GITHUB_OUTPUT"
+  static:
+    needs: scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 32
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        app: ${{ fromJSON(needs.scope.outputs.apps) }}
+    env:
+      APP: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: policy
+        name: Check selected pins and existing brand channels
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m700 "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/packets"
+          python3 -IB tools/qa/desktop-pairs27/review.py plan "$APP" "$RUNNER_TEMP" >> "$GITHUB_OUTPUT"
+      - name: Read only the two exact release IDs with no redirects
+        if: steps.policy.outputs.fetch == 'true'
+        env:
+          DESKTOP_PAIR_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout -k 5s 90s python3 -IB tools/qa/desktop-pairs27/review.py metadata "$APP" "$RUNNER_TEMP"
+      - name: Recheck tagged license texts and retrieve pinned public releases without credentials
+        if: steps.policy.outputs.fetch == 'true'
+        run: |
+          set -euo pipefail
+          umask 077
+          timeout -k 5s 830s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" /usr/bin/python3 -IB \
+            tools/qa/desktop-pairs27/review.py retrieve "$APP" "$RUNNER_TEMP"
+      - name: Inspect both archives in an offline unprivileged Debian container
+        if: steps.policy.outputs.fetch == 'true'
+        run: |
+          set -euo pipefail
+          timeout -k 5s 230s docker build --platform linux/amd64 -t ming-pair-inspect - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3
+          DOCKER
+          timeout -k 5s 710s docker run --rm --init --platform linux/amd64 --network none --read-only \
+            --security-opt=no-new-privileges --cap-drop=ALL --user "$(id -u):$(id -g)" \
+            --memory=1800m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -e LANG=C.UTF-8 -e GITHUB_SHA="$GITHUB_SHA" \
+            -v "$PWD/tools/qa:/repo/tools/qa:ro" -v "$PWD/assets/ming-store-catalog:/repo/assets/ming-store-catalog:ro" \
+            -v "$RUNNER_TEMP/packets:/input/packets:ro" -v "$RUNNER_TEMP/evidence:/input/evidence:rw" \
+            ming-pair-inspect /usr/bin/python3 -IB /repo/tools/qa/desktop-pairs27/review.py inspect "$APP" /input
+          jq -e '.stage=="inspected" and .pair_scanned and .static_only and .manual_review_required
+                 and .release_hold and .vm_admitted==false and .installed==false and .new_application_count==0' \
+            "$RUNNER_TEMP/evidence/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-desktop-pair-${{ matrix.app }}
+          path: ${{ runner.temp }}/evidence/report.json
+          if-no-files-found: warn
+          retention-days: 14
+  summary:
+    if: always() && needs.scope.result == 'success'
+    needs: [scope, static]
+    timeout-minutes: 4
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ming27-desktop-pair-*
+          path: ${{ runner.temp }}/pairs
+      - name: Cross-check normalized package, desktop and ELF identities
+        run: |
+          set -euo pipefail
+          python3 -IB tools/qa/desktop-pairs27/summary.py "$RUNNER_TEMP/pairs" "$GITHUB_SHA" > "$RUNNER_TEMP/group.json"
+          jq -e '.all_observed and .new_application_count==0 and .vm_admitted==false' "$RUNNER_TEMP/group.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-desktop-group
+          path: ${{ runner.temp }}/group.json
+          if-no-files-found: warn
+          retention-days: 14
