@@ -31,16 +31,16 @@ jq -e '.source_commit=="@COMMIT@" and .version=="@VERSION@"' /etc/ming-os-build.
 # The synthetic DEB has no network access, maintainer scripts, triggers or
 # dependencies. Only its ordinary-user executable creates its own profile.
 PACKAGE = r"""
-[[ ! -e package && ! -e /usr/bin/ming-preservation-local ]]
-mkdir -p package/DEBIAN package/usr/bin
-cat > package/DEBIAN/control <<'CONTROL'
+[[ ! -e package-root && ! -L package-root && ! -e /usr/bin/ming-preservation-local ]]
+mkdir -p package-root/DEBIAN package-root/usr/bin
+cat > package-root/DEBIAN/control <<'CONTROL'
 Package: ming-preservation-local
 Version: 1.0
 Architecture: all
 Maintainer: Offline QA <qa@example.invalid>
 Description: Disposable slot-local test utility
 CONTROL
-cat > package/usr/bin/ming-preservation-local <<'APP'
+cat > package-root/usr/bin/ming-preservation-local <<'APP'
 #!/bin/sh
 set -eu
 [ "$(id -un)" = mingtester ] && [ "$HOME" = /home/mingtester ] || exit 1
@@ -54,8 +54,8 @@ fi
 grep -Fxq '{"view":"private"}' "$state"
 echo local-deb-ok
 APP
-chmod 755 package/usr/bin/ming-preservation-local
-dpkg-deb --build package local.deb
+chmod 755 package-root/usr/bin/ming-preservation-local
+dpkg-deb --build package-root local.deb
 dpkg --install local.deb
 echo PRESERVE_DEB_INSTALLED >/dev/ttyS0
 """

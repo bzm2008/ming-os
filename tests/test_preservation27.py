@@ -262,3 +262,11 @@ def test_legacy_unsafe_login_is_not_a_successful_migration(qa, monkeypatch, fail
         vm.record.assert_called_once()
     vm.boot.assert_called_once_with("unsafe-login")
     vm.finish.assert_called_once_with(225, "guest-reset")
+
+
+def test_seed_directory_does_not_shadow_its_own_systemd_payload():
+    guest = (Path(__file__).resolve().parents[1] / "tools/vm27/preservation_guest.py").read_text()
+    body = guest.split('PACKAGE = r"""', 1)[1].split('"""', 1)[0]
+    assert "mkdir -p package-root/DEBIAN package-root/usr/bin" in body
+    assert "dpkg-deb --build package-root local.deb" in body
+    assert "mkdir -p package/" not in body
