@@ -1,4 +1,4 @@
-FROM debian:13
+FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
 ARG LAB_UID
 RUN apt-get -o Acquire::Retries=3 -qq update && \
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq --no-install-recommends install \
