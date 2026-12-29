@@ -154,7 +154,14 @@ class Store27NativeGtkTests(unittest.TestCase):
         apt.appstream_paths = ()
         apt.runner = lambda *_, **kw: (0, "vlc:\n  Candidate: 3.0.1\n  Version table:\n     3.0.1 500\n"
                                       "        500 https://deb.debian.org/debian trixie/main amd64 Packages\n", "")
-        apt.install_plan = lambda _app_id: (True, "需处理 1 个包")
+        # Isolated queue test. Model a single signed candidate independent of the
+        # packages on the test runner. Actual APT resolution has its own VM lane.
+        review = controller.core.install_review()
+        preview = review.load()._plan(dict(name="vlc", version="3.0.1", architecture="amd64",
+                    source="Debian trixie main", sha256="c"*64, previous_version=None,
+                    archive_bytes=2048, cached=False, download_bytes=2048,
+                    installed_bytes=8192, size_known=True), [])
+        controller.repository_preview = mock.Mock(return_value=preview)
         controller.live_mode = lambda: False
         events = []
 
@@ -214,7 +221,10 @@ class Store27NativeGtkTests(unittest.TestCase):
         search.set_text("vlc")
         wait(lambda: len(named("store-shortcut")) == 1 and "VLC 媒体播放器" in labels())
         named("store-shortcut")[0].emit("clicked")
-        wait(lambda: "软件介绍" in labels() and "需处理 1 个包" in labels())
+        wait(lambda: "软件介绍" in labels() and review.summary(preview) in labels())
+        self.assertIn("依赖已满足", review.summary(preview))
+        self.assertIn("下载 2.0 KiB", review.summary(preview))
+        self.assertEqual(controller.repository_preview.call_args[0][0]["app_id"], "vlc")
         self.assertEqual([], events)
         install = next(item for item in widgets() if isinstance(item, Gtk.Button)
                        and item.get_label() == "安装" and item.get_mapped())
@@ -235,6 +245,7 @@ class Store27NativeGtkTests(unittest.TestCase):
         retry.emit("clicked")
         wait(lambda: "测试事务完成" in labels())
         self.assertEqual([("install", "debian-apt", "vlc")] * 2, events)
+        self.assertGreaterEqual(controller.repository_preview.call_count, 3)
 
         sidebar = next(item for item in widgets() if isinstance(item, Gtk.ListBox)
                        and item.has_css_class("ming-store-sidebar"))
