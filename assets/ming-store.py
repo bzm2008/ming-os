@@ -1076,7 +1076,16 @@ class StoreController:
     def read_log(path=None, limit=100):
         path = pathlib.Path(path or StoreController.result_journal_path())
         try:
-            lines = path.read_text(encoding="utf-8").splitlines()
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                    return []
+                offset = max(0, info.st_size - 2 * 1024**2)
+                stream.seek(offset)
+                lines = stream.read(2 * 1024**2).decode("utf-8", "replace").splitlines()
+                if offset and lines:
+                    lines = lines[1:]
         except OSError:
             return []
         records = []
@@ -1878,6 +1887,89 @@ def _store_packages(runner=subprocess.run):
         if len(fields) == 4 and fields[1].startswith(("ii", "hi")):
             installed[fields[0]] = {"installed": True, "version": fields[2], "architecture": fields[3]}
     return installed
+
+
+# These are separate, unprivileged Flatpak plans. They must not enter the
+# DEB queue, the system transaction helper, or automatic bulk updates.
+PUBLISHER_RELEASES = frozenset(("com.github.huluti.Curtail", "se.sjoerd.Graphs"))
+
+
+def _publisher_dir():
+    here = pathlib.Path(__file__).resolve()
+    if here.parent == pathlib.Path("/usr/local/bin"):
+        return pathlib.Path("/usr/local/lib/ming-os/ming-compat")
+    if here.parent.name == "assets":
+        return here.parents[1] / "apps/ming-compat"
+    return None
+
+
+def _publisher_search(query):
+    """Local, fixed search results. No queries to Flathub during typing."""
+    directory = _publisher_dir()
+    if directory is None or os.uname().machine not in ("x86_64", "amd64"):
+        return []
+    path = directory / "publisher_catalog27.py"
+    if path.is_symlink() or not path.is_file() or path.resolve() != path:
+        return []
+    spec = importlib.util.spec_from_file_location("ming_reviewed_catalog", path)
+    data = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(data)
+    words = str(query).casefold().split()
+    results = []
+    for item in data.APPLICATIONS:
+        if item["app_id"] not in PUBLISHER_RELEASES:
+            continue
+        summary = "Flatpak · " + item["summary"]
+        fields = " ".join((item["app_id"], item["name"], item["publisher"],
+                           item["category"], summary, "Flathub 个人应用")).casefold()
+        if all(word in fields for word in words):
+            results.append(dict(item, source_id="publisher-flatpak", summary=summary,
+                                categories=[item["category"]], _installed_state={}))
+    return results
+
+
+def _publisher_panel(app_id):
+    directory = _publisher_dir()
+    if app_id not in PUBLISHER_RELEASES or directory is None or not sys.platform.startswith("linux"):
+        raise ValueError("此应用尚未完成本机安装核验。")
+    names = ("packages","flatpak27","publisher_catalog27","publisher27","publisher_ui27")
+    for name in names:
+        path = directory / (name + ".py")
+        if (path.resolve(strict=True) != path or not path.is_file()
+                or (name in sys.modules and getattr(sys.modules[name], "__file__", "") != str(path))):
+            raise ValueError("个人应用组件来源不一致，请重新打开商店。")
+    sys.path.insert(0, str(directory))
+    try:
+        ui = importlib.import_module("publisher_ui27")
+    finally:
+        sys.path.remove(str(directory))
+    return ui.widget(app_id)
+
+
+def previous_applications(items, records):
+    """Journal entries are hints only. Never trust a URL, path, title or command from a receipt."""
+    last = {}
+    for record in records:
+        if (type(record) is not dict or record.get("ok") is not True or
+                record.get("state") not in ("succeeded","refresh_warning") or
+                record.get("action") not in ("install","update","remove")):
+            continue
+        source, identity = record.get("provider"), record.get("app_id")
+        if source not in ("ming-official","vendor-official","debian-apt") or not isinstance(identity,str):
+            continue
+        if not isinstance(record.get("installed_state"), dict):
+            continue
+        valid = record["action"] != "remove"
+        if record["installed_state"].get("installed") is valid:
+            last[(source,identity)] = valid
+    matches = []
+    for item in items:
+        state = item.get("_installed_state") or {}
+        if (last.get((item.get("source_id"), item.get("app_id"))) and item.get("enabled") is True
+                and not item.get("protected") and item.get("installation_mode") != "user-provided"
+                and state.get("installed") is False and state.get("state") != "status_unavailable"):
+            matches.append(item)
+    return matches
 
 
 def _office_item(item):
@@ -2744,6 +2836,23 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         dialog.open(window, None, finish)
 
     def build_detail(item, completion=None):
+        if item.get("source_id") == "publisher-flatpak":
+            remember_detail(lambda: build_detail(item))
+            page_generation["value"] += 1
+            clear_results()
+            heading(item["name"])
+            add_message("个人应用 · Flathub", "仅为当前用户安装。软件源、运行时和应用将分开确认。")
+            if controller.live_mode():
+                add_message("请在安装系统后使用", "试用环境不会添加个人软件源。")
+                return
+            try:
+                pane = _publisher_panel(item["app_id"])
+                pane.set_propagate_natural_height(True)
+                pane.set_max_content_height(490)
+                page.append(pane)
+            except (ImportError, OSError, ValueError, RuntimeError):
+                add_message("个人应用组件不可用", "请检查兼容中心和 Flatpak 组件。", "warning")
+            return
         if not completion:
             remember_detail(lambda: build_detail(item))
         page_generation["value"] += 1
@@ -2971,7 +3080,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             button.add_css_class("store-pill")
             state = item["_installed_state"]
             app = desktop_entry(item) if state.get("installed") else None
-            if jobs.pending(item):
+            if item.get("source_id") == "publisher-flatpak":
+                button.set_label("查看")
+                button.connect("clicked", lambda _, selected=item: build_detail(selected))
+            elif jobs.pending(item):
                 button.set_label("进度")
                 button.connect("clicked", lambda *_: navigate("downloads"))
             elif app:
@@ -3103,6 +3215,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             items = payload["items"]
             if source_id == "all":
                 items = with_desktop(items, query)
+                if query:
+                    items += _publisher_search(query)
             elif source_id == "spark-public":
                 row = add_message("星火公开目录", "缓存仅供浏览，联网核验后才能安装匹配签名的软件。")
                 row_button(row, "联网核验", check_spark)
@@ -3206,6 +3320,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 for group in item.get("categories") or ("其他",):
                     grouped.setdefault(group, []).append(item)
             heading("分类")
+            personal = _publisher_search("")
+            if personal:
+                row = add_message("个人应用 · Flathub", "使用独立的沙盒和共享运行时。安装前可查看权限。")
+                row_button(row, "浏览", lambda: collection("个人应用 · Flathub", personal))
             if not grouped:
                 add_message("暂无分类", "软件目录当前为空。")
             for name, items in sorted(grouped.items()):
@@ -3219,9 +3337,19 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         load_page_async(full_index, render, "暂无分类", "软件目录当前为空。")
 
     def show_installed():
+        def load():
+            payload = full_index()
+            history = getattr(controller, "read_log", None)
+            payload["previous"] = previous_applications(payload["items"],history(limit=500) if history else [])
+            return payload
+
         def render(payload):
             items = with_desktop([item for item in payload["items"] if item["_installed_state"].get("installed")], "")
             heading("已安装")
+            if payload["previous"]:
+                previous_apps = payload["previous"]
+                row = add_message("找回应用", "历史记录中有 %d 个应用当前未安装。可查看新版本，逐个确认后重新安装。" % len(previous_apps))
+                row_button(row, "查看", lambda: collection("找回应用", previous_apps))
             if items:
                 paged_shortcuts(items)
             elif any(item["_installed_state"].get("state") == "status_unavailable" for item in payload["items"]):
@@ -3231,7 +3359,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             for status in payload["statuses"]:
                 add_message("部分来源暂不可用", status["message"], "warning")
 
-        load_page_async(full_index, render, "暂无已安装软件", "可以在发现页浏览更多应用。")
+        load_page_async(load, render, "暂无已安装软件", "可以在发现页浏览更多应用。")
 
     def launch_helper(name, *args):
         try:

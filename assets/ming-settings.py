@@ -5213,6 +5213,10 @@ class MingSettings(Adw.ApplicationWindow):
             edition.set_visible(shown.startswith("27."))
             metadata.set_text("当前版本 " + current + ("    ·    来源 " + source_name if source_name else ""))
             metadata.set_visible(ready or staged)
+            safety.set_text("大版本更新会保留个人文件和配置。另装的系统软件可能需要重新安装。"
+                            "可在应用商店的“已安装”页查看找回建议。更新前请保存工作并备份重要文件。"
+                            if status.get("update_type") == "major" else
+                            "更新后不会自动重启。需要重启时，请先保存工作，再从电源菜单操作。")
             safety.set_visible(ready)
             self.update_status.set_visible(not ready)
             if not any((checked, source_name, status.get("available"), status.get("error"),
@@ -5251,7 +5255,7 @@ class MingSettings(Adw.ApplicationWindow):
 
         offline = Adw.PreferencesGroup(
             title="离线更新",
-            description="在线更新不可用时，请插入存有已签名 .ming-ota 文件的 U 盘。不会执行 U 盘中的脚本或任意 ISO。")
+            description="在线更新不可用时，请插入存有已签名 .ming-ota 文件的 U 盘。不会执行 U 盘中的脚本或任意 ISO。切换系统版本后，另装的系统软件可能需要重新安装。")
         offline.add_css_class("ming-wifi-group")
         box.append(offline)
         self.offline_bundle_path = ""

@@ -118,3 +118,43 @@ class HomeScope(unittest.TestCase):
         wait(lambda w: isinstance(w, Gtk.Button) and w.get_tooltip_text() == "前进").emit("clicked")
         wait(lambda w: isinstance(w, Gtk.Label) and w.get_text() == name)
         self.assertEqual(self.apt._debian_main_cache.call_count, 2)
+
+
+    @unittest.skipUnless(os.environ.get("DISPLAY") and importlib.util.find_spec("gi"),
+                         "isolated GTK 4 display required")
+    def test_search_opens_real_flatpak_review_without_adding_a_remote(self):
+        if not store.gtk_dependency_status()["ok"]:
+            self.skipTest("libadwaita required")
+        from gi.repository import Adw, Gio, GLib, Gtk
+        Adw.init()
+        app = Adw.Application(application_id="os.ming.Tests.PersonalApps",flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.assertTrue(app.register(None))
+        def walk(widget):
+            yield widget
+            child=widget.get_first_child()
+            while child:
+                yield from walk(child)
+                child=child.get_next_sibling()
+
+        def wait(match):
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                GLib.MainContext.default().iteration(False)
+                found=next((w for w in walk(window) if w.get_mapped() and match(w)),None)
+                if found:
+                    return found
+                time.sleep(.005)
+            self.fail("missing publisher review control")
+
+        with mock.patch.object(self.controller,"live_mode", return_value=False), \
+                mock.patch.object(self.controller,"create_transaction",side_effect=AssertionError("no root transaction")), \
+                mock.patch("urllib.request.OpenerDirector.open",side_effect=AssertionError("no remote request")):
+            window=store._build_window(app,self.controller,initial_query="Graphs")
+            self.addCleanup(window.destroy)
+            window.present()
+            result=wait(lambda w:isinstance(w,Gtk.Button) and "Graphs · Flatpak" in (w.get_tooltip_text() or ""))
+            result.emit("clicked")
+            wait(lambda w:isinstance(w,Gtk.Button) and w.get_label()=="检查软件源与安装计划")
+            self.assertTrue(any(isinstance(w,Gtk.Label) and "Flathub" in w.get_text() for w in walk(window)))
+            wait(lambda w:isinstance(w,Gtk.Button) and w.get_tooltip_text()=="后退").emit("clicked")
+            wait(lambda w:isinstance(w,Gtk.Button) and "Graphs · Flatpak" in (w.get_tooltip_text() or ""))

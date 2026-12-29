@@ -108,6 +108,7 @@ class NativeUpdatePage(unittest.TestCase):
                           ["ming-update", "offline-status", "--json"]], reads)
         self.assertEqual([], requests)
         self.assertEqual("系统更新", window.content_title.get_text())
+        self.assertFalse(any("找回建议" in title for title in labels()))
         self.assertEqual("立即更新", window.update_action_button.get_label())
         self.assertTrue(window.update_action_button.get_mapped())
         self.assertIn("Ming OS 27.0.1", labels())
@@ -145,6 +146,10 @@ class NativeUpdatePage(unittest.TestCase):
         self.assertIn("未完成", window.update_status.get_text())
         self.assertTrue(window.update_status.get_visible())
 
+        window.apply_update_status(dict(manifest, update_type="major",home_preservation={"ready": True}))
+        pump()
+        self.assertIn("另装的系统软件可能需要重新安装", " ".join(labels()))
+        self.assertIn("找回建议", " ".join(labels()))
         window.apply_update_status(dict(manifest, update_type="major",
                                         home_preservation={"ready": False, "message": "需要备份"}))
         pump()
