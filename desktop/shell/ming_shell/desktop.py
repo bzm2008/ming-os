@@ -1,11 +1,14 @@
 """Ming 27 桌面底层与三个独立 X11 表面的公共逻辑。"""
 
 import ctypes
+import os
 from pathlib import Path
+import stat
+import threading
 import time
 
 import gi
-from gi.repository import Gdk, Gtk
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 from . import components_model, dock, x11
 
@@ -78,22 +81,60 @@ def lower_surface(window):
             lib.XCloseDisplay(display)
 
 
+def load_background(path, fit, viewport, scale):
+    # Bound even old, externally referenced preferences before decoding. A
+    # single pinned descriptor protects the dimension check against replacement.
+    try:
+        from ming_wallpaper27 import placement
+    except ImportError:
+        # The standalone desktop test suite runs directly from the checkout.
+        import runpy
+        module = Path(__file__).resolve().parents[3] / "assets/ming_wallpaper27.py"
+        placement = runpy.run_path(str(module))["placement"]
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 72 * 1024 * 1024:
+            raise ValueError("invalid background")
+        source = "/proc/self/fd/%d" % stream.fileno()
+        fmt, width, height = GdkPixbuf.Pixbuf.get_file_info(source)
+        if (not fmt or fmt.get_name() not in ("png", "jpeg") or min(width, height) <= 0
+                or max(width, height) > 8192 or width * height > 24_000_000):
+            raise ValueError("invalid image size")
+        x, y, w, h = placement((width, height), viewport, fit)
+        ratio = min(1, w * scale / width, h * scale / height)
+        picker = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+            source, max(1, round(width * ratio)), max(1, round(height * ratio)), True)
+    # Measure the actual visible regions, including any letterboxing.
+    small = picker.scale_simple(24, 24, GdkPixbuf.InterpType.BILINEAR)
+    pixels = small.get_pixels()
+    def lightness(u, v):
+        i = int(24 * (u * viewport[0] - x) / w)
+        j = int(24 * (v * viewport[1] - y) / h)
+        if not (0 <= i < 24 and 0 <= j < 24):
+            return 42
+        base = j * small.get_rowstride() + i * small.get_n_channels()
+        r, g, b = pixels[base:base + 3]
+        return .2126 * r + .7152 * g + .0722 * b
+    bright = sum(lightness(u, v) for u in (.79, .87, .94) for v in (.08, .15, .21)) > 9 * 153
+    dark = sum(lightness(.07, v) for v in (.12, .28, .44, .60, .76)) < 5 * 128
+    return picker, (round(x), round(y), max(1, round(w)), max(1, round(h))), bright, dark
+
+
 class DesktopLayer:
     def __init__(self, settings, shortcuts, monitor, art=None, reserve=76):
         self.window = Gtk.Window(title="Ming 桌面")
         self.window.add_css_class("ming27-desktop")
         stage = Gtk.Overlay()
         self.window.set_child(stage)
-        appearance = settings.get("appearance", {})
-        path = appearance.get("wallpaper") if isinstance(appearance, dict) else None
-        path = settings.get("appearance.wallpaper", path)
-        if not isinstance(path, str) or not path or not Path(path).is_file():
-            path = WALLPAPER
-        background = Gtk.Picture.new_for_filename(path)
-        background.set_can_shrink(True)
-        if hasattr(Gtk, "ContentFit"):
-            background.set_content_fit(Gtk.ContentFit.COVER)
-        stage.set_child(background)
+        stage.set_child(Gtk.Box())
+        self.canvas = Gtk.Fixed(can_target=False, overflow=Gtk.Overflow.HIDDEN)
+        self.background = Gtk.Picture(can_shrink=True)
+        self.canvas.put(self.background, 0, 0)
+        stage.add_overlay(self.canvas)
+        self.wallpaper = None
+        self._decoding = False
+        self._viewport = monitor[2:]
+        self.apply_wallpaper(settings)
         self.grid = None
         if components_model.component_enabled(settings, "desktop_icons", default=True):
             from .desktop_grid_gtk import DesktopGrid
@@ -116,6 +157,59 @@ class DesktopLayer:
         map_surface(self.window, monitor, desktop=True)
         self.resize(monitor, reserve)
 
+    def apply_wallpaper(self, settings):
+        appearance = settings.get("appearance")
+        appearance = appearance if isinstance(appearance, dict) else {}
+        path = settings.get("appearance.wallpaper", appearance.get("wallpaper"))
+        fit = settings.get("appearance.wallpaper_fit", appearance.get("wallpaper_fit"))
+        if not isinstance(path, str) or not path.startswith("/") or "\0" in path:
+            path = WALLPAPER
+        if fit not in ("cover", "contain", "center"):
+            fit = "cover"
+        key = (path, fit, self._viewport, self.window.get_scale_factor())
+        if key == self.wallpaper:
+            return
+        self.wallpaper = key
+        if not self._decoding:
+            self._start_decode()
+
+    def _start_decode(self):
+        # Keep at most one decoder alive during a burst of resize/preference events.
+        self._decoding = True
+        key = self.wallpaper
+
+        def decode():
+            path, fit, viewport, scale = key
+            chosen = None
+            for candidate in (path, WALLPAPER):
+                try:
+                    chosen = load_background(candidate, fit, viewport, scale)
+                    break
+                except (GLib.Error, OSError, TypeError, ValueError, OverflowError):
+                    continue
+            GLib.idle_add(self._show_background, key, chosen)
+
+        threading.Thread(target=decode, daemon=True).start()
+
+    def _show_background(self, key, chosen):
+        self._decoding = False
+        if key != self.wallpaper:
+            self._start_decode()
+        elif chosen:
+            bitmap, rect, light, dark_labels = chosen
+            x, y, w, h = rect
+            if key[1] != "center":
+                x = y = 0
+                w, h = self._viewport
+            self.background.set_content_fit(Gtk.ContentFit.CONTAIN if key[1] == "contain"
+                                            else Gtk.ContentFit.COVER)
+            self.background.set_paintable(Gdk.Texture.new_for_pixbuf(bitmap))
+            self.background.set_size_request(w, h)
+            self.canvas.move(self.background, x, y)
+            for flag, name in ((light, "bright-clock"), (dark_labels, "dark-canvas")):
+                (self.window.add_css_class if flag else self.window.remove_css_class)(name)
+        return GLib.SOURCE_REMOVE
+
     def tick(self, now):
         self.hour.set_text(time.strftime("%H:%M", now))
         self.day.set_text("%d 月 %d 日　星期%s" % (
@@ -123,6 +217,10 @@ class DesktopLayer:
 
     def resize(self, monitor, reserve=76):
         position(self.window, monitor)
+        if self._viewport != monitor[2:] or self.window.get_scale_factor() != self.wallpaper[3]:
+            self._viewport = monitor[2:]
+            self.apply_wallpaper({"appearance.wallpaper": self.wallpaper[0],
+                                  "appearance.wallpaper_fit": self.wallpaper[1]})
         if self.grid:
             self.grid.resize(*monitor[2:], reserve=reserve)
         self.clock.set_visible(monitor[2] >= 580)

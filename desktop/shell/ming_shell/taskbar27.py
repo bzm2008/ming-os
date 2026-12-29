@@ -1090,6 +1090,8 @@ class Taskbar(dock.Dock):
         night = night_mode(settings)
         reduced = shell_model.desktop_effects(settings)[1]
         self.status.settings = settings
+        if self.desktop:
+            self.desktop.apply_wallpaper(settings)
         self.reveal.edge_enabled = config.get("fullscreen_edge") is not False
         chosen = quick_tiles(settings)
         if chosen != self.status.chosen:

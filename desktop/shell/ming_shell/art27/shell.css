@@ -1,5 +1,5 @@
 window.ming27 { background: transparent; box-shadow: none; border: none; }
-window.ming27-desktop { background: #448370; }
+window.ming27-desktop { background: #173132; }
 .ming27-desktop button, .ming27 button {
     padding: 0; margin: 0; border: none; background: none; box-shadow: none;
     min-width: 0; min-height: 0; border-radius: 15px; color: #1c3533;
@@ -12,6 +12,16 @@ window.ming27-desktop { background: #448370; }
 }
 .ming27-desktop .hour { font-size: 76px; font-weight: 300; letter-spacing: -3px; }
 .ming27-desktop .day { font-size: 16px; }
+.ming27-desktop.bright-clock .hour, .ming27-desktop.bright-clock .day {
+    color: #123936; text-shadow: 0 1px 7px rgba(255,255,255,.82);
+}
+.ming27-desktop.dark-canvas .desk-icon {
+    color: white; text-shadow: 0 1px 4px #09191c, 0 0 8px rgba(0,0,0,.55);
+}
+.ming27-desktop.dark-canvas .desk-icon.picked, .ming27-desktop.dark-canvas .desk-icon:focus-visible {
+    color: #102d28; text-shadow: none;
+}
+.ming27-desktop.dark-canvas .folder-card .desk-icon { color: inherit; text-shadow: none; }
 .ming27 .glass, .ming27 popover > contents {
     background: rgba(239,250,245,.94); color: #1c3533;
     border: 1px solid rgba(255,255,255,.8); border-radius: 27px;

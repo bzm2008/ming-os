@@ -10,7 +10,13 @@ cmp assets/developer27/org.mingos.Developer1.conf "$root/usr/share/dbus-1/system
 cmp assets/developer27/org.mingos.Developer1.service "$root/usr/share/dbus-1/system-services/org.mingos.Developer1.service"
 cmp assets/developer27/org.mingos.developer.policy "$root/usr/share/polkit-1/actions/org.mingos.developer.policy"
 cmp assets/developer27/ming-developer.service "$root/usr/lib/systemd/system/ming-developer.service"
-for file in ming_dock_layout27.py ming_compat_report27.py ming_disk_preview.py; do
+for name in terrace jade-estuary evening-silk white-jade; do
+  source="desktop/design/wallpapers/$name.png"
+  if [[ $name == white-jade ]]; then source=assets/wallpaper-ming-2640-abstract.png; fi
+  cmp "$source" "$root/usr/share/backgrounds/ming/$name.png"
+  test -s "$root/usr/share/backgrounds/ming/thumbnails/$name.png"
+done
+for file in ming_dock_layout27.py ming_compat_report27.py ming_disk_preview.py ming_wallpaper27.py; do
   cmp "assets/$file" "$root/usr/local/lib/ming-os/$file"
   cmp "assets/$file" "$root/usr/lib/ming-os/$file"
 done

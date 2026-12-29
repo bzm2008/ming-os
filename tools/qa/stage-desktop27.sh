@@ -39,8 +39,14 @@ bash assets/clock27/install "$root"
 python3 -B assets/ming-ime27/install.py "$root"
 install -m644 assets/ming_levels27.py assets/ming_energy27.py assets/ming_compat_report27.py assets/ming_dock_layout27.py assets/ming_developer27.py "$lib/"
 # OOBE runs from /usr/lib/ming-os, Settings from /usr/local/lib/ming-os.
-install -m644 assets/ming_disk_preview.py "$lib/"
-for name in ming_dock_layout27.py ming_compat_report27.py ming_disk_preview.py; do
+install -m644 assets/ming_disk_preview.py assets/ming_wallpaper27.py "$lib/"
+backgrounds="$root/usr/share/backgrounds/ming"
+install -Dm644 assets/wallpaper-ming-2640-abstract.png "$backgrounds/white-jade.png"
+install -d "$backgrounds/thumbnails"
+for name in terrace jade-estuary evening-silk white-jade; do
+    python3 -IB tools/iso27-apps/header.py "$backgrounds/$name.png" "$backgrounds/thumbnails/$name.png"
+done
+for name in ming_dock_layout27.py ming_compat_report27.py ming_disk_preview.py ming_wallpaper27.py; do
     ln -s "../../local/lib/ming-os/$name" "$root/usr/lib/ming-os/$name"
 done
 install -d "$lib/ming-calculator" "$lib/ming-search" "$lib/ming-updates"

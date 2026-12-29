@@ -155,9 +155,11 @@ def settings_measures(width, scale, label_width):
     return narrow, compact, sidebar, search
 
 
-def save_preference(path, key, value):
+def save_preference(path, key, value, *, wallpaper_fit=None):
     """Share the shell/OOBE lock across read, merge, atomic replacement and verification."""
     import fcntl
+    if wallpaper_fit is not None and (key != "appearance.wallpaper" or wallpaper_fit not in ("cover", "contain", "center")):
+        raise ValueError("无效的壁纸布局。")
     if key == "appearance.developer_visible" and type(value) is not bool:
         raise ValueError("无法保存开发者工具的显示偏好。")
     if key == "appearance.cursor_size" and (type(value) is not int or not 8 <= value <= 256):
@@ -174,6 +176,9 @@ def save_preference(path, key, value):
         if not isinstance(target, dict):
             raise ValueError("无法识别原有设置。")
         target[name] = value
+        if wallpaper_fit is not None:
+            target["wallpaper_fit"] = wallpaper_fit
+            data.pop("appearance.wallpaper_fit", None)
         if section:
             # Older flat keys take precedence in some components.
             data.pop(key, None)
@@ -187,6 +192,11 @@ def save_preference(path, key, value):
                     raise ValueError("设置文件过大。")
                 os.fsync(stream.fileno())
                 os.replace(temporary, path)
+                directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
             finally:
                 temporary.unlink(missing_ok=True)
         if read_preferences(path) != data:
@@ -223,29 +233,24 @@ def native_appearance():
     size = appearance.get("font_size", 14)
     return {"theme": theme if theme in ("light", "dark") else "system",
             "font_size": size if type(size) is int and 10 <= size <= 24 else 14,
-            "wallpaper": data.get("appearance.wallpaper", appearance.get("wallpaper"))}
+            "wallpaper": data.get("appearance.wallpaper", appearance.get("wallpaper")),
+            "wallpaper_fit": data.get("appearance.wallpaper_fit", appearance.get("wallpaper_fit", "cover"))}
 
 
-def save_native_appearance(argument, value):
+def save_native_appearance(argument, value, fit=None, digest=None):
     if argument == "--wallpaper":
-        from gi.repository import GdkPixbuf
-        image = Path(value)
-        if (not image.is_absolute() or image.suffix.lower() not in WALLPAPER_IMAGE_SUFFIXES
-                or not image.is_file() or not 0 < image.stat().st_size <= 32 * 1024 * 1024):
-            raise ValueError("请选择不超过 32 MiB 的本机 PNG 或 JPEG 图片。")
-        fmt, width, height = GdkPixbuf.Pixbuf.get_file_info(str(image))
-        if (not fmt or fmt.get_name() not in ("png", "jpeg") or width <= 0 or height <= 0
-                or width * height > 24_000_000 or max(width, height) > 8192):
-            raise ValueError("图片格式或尺寸不受支持，请换一张较小的图片。")
-        GdkPixbuf.Pixbuf.new_from_file_at_scale(str(image), 200, 120, True)
+        module = native_page_module("ming_wallpaper27")
+        value = module.import_image(value, digest)
         key = "appearance.wallpaper"
+    elif argument == "--wallpaper-fit" and value in ("cover", "contain", "center"):
+        key = "appearance.wallpaper_fit"
     elif argument == "--theme" and value in APPEARANCE_THEMES:
         key, value = "appearance.theme", "auto" if value == "system" else value
     elif argument == "--font-size" and 10 <= int(value) <= 24:
         key, value = "appearance.font_size", int(value)
     else:
         raise ValueError("不支持的外观选项。")
-    save_preference(native_config("settings.json"), key, value)
+    save_preference(native_config("settings.json"), key, value, wallpaper_fit=fit)
     if argument == "--theme" and os.access("/usr/local/bin/ming-ime", os.X_OK):
         try:
             subprocess.Popen(["/usr/local/bin/ming-ime", "--sync-theme"],
@@ -408,7 +413,7 @@ SETTINGS_GLYPHS = {
 
 def native_page_module(name):
     if name not in ("ming_levels27", "ming_datetime27", "ming_energy27",
-                    "ming_compat_report27", "ming_dock_layout27", "ming_developer27", "ming_cursor27"):
+                    "ming_compat_report27", "ming_dock_layout27", "ming_developer27", "ming_cursor27", "ming_wallpaper27"):
         raise ValueError("未知设置模块")
     path = Path(__file__).resolve().with_name(name + ".py")
     if not path.is_file():
@@ -4548,20 +4553,25 @@ class MingSettings(Adw.ApplicationWindow):
         choice("主题", APPEARANCE_THEMES, ["跟随系统", "浅色", "深色"], "--theme")
         sizes = list(range(10, 25)) if self.native_shell else APPEARANCE_FONT_SIZES
         choice("字体大小", sizes, [str(value) for value in sizes], "--font-size")
+        if self.native_shell:
+            self.wallpaper_module = native_page_module("ming_wallpaper27")
+            choice("图片位置", self.wallpaper_module.FITS, ["裁切填满", "完整适配", "原尺寸居中"], "--wallpaper-fit")
         wallpaper_group = Adw.PreferencesGroup(
-            title="内置壁纸", description="选择的壁纸在下次登录时显示。" if self.native_shell
+            title="内置壁纸", description="选择图片即可更换当前桌面背景。" if self.native_shell
             else "点击缩略图后立即应用，并在写入后读取确认。")
         box.append(wallpaper_group)
         wallpaper_flow = Gtk.FlowBox()
         wallpaper_flow.set_selection_mode(Gtk.SelectionMode.NONE)
-        wallpaper_flow.set_max_children_per_line(3)
+        wallpaper_flow.set_min_children_per_line(1)
+        wallpaper_flow.set_max_children_per_line(2 if self.native_shell else 3)
         wallpaper_flow.set_column_spacing(10)
         wallpaper_flow.set_row_spacing(10)
         self.wallpaper_buttons = {}
         if self.native_shell:
+            root = Path(NATIVE_WALLPAPER).parent
             self.available_wallpapers = {
-                path.stem: str(path) for path in sorted(Path(NATIVE_WALLPAPER).parent.glob("*"))
-                if path.suffix.lower() in WALLPAPER_IMAGE_SUFFIXES and path.is_file()}
+                key: str(root / (key + ".png")) for key in self.wallpaper_module.COLLECTION
+                if (root / (key + ".png")).is_file()}
         else:
             self.available_wallpapers = discover_builtin_wallpapers()
         wallpaper_labels = {
@@ -4569,12 +4579,16 @@ class MingSettings(Adw.ApplicationWindow):
             "default": "默认", "light": "浅色", "dark": "深色",
             "2640": "26.4.0", "macos": "浅山",
         }
+        if self.native_shell:
+            wallpaper_labels = self.wallpaper_module.COLLECTION
         for key, path in self.available_wallpapers.items():
             apply_value = key if not self.native_shell and key in BUILTIN_WALLPAPERS else path
             button = Gtk.Button()
             card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            picture = Gtk.Picture.new_for_filename(path)
-            picture.set_size_request(160, 90)
+            thumbnail = Path(path).parent / "thumbnails" / Path(path).name
+            picture = Gtk.Picture.new_for_filename(str(thumbnail) if thumbnail.is_file() else path)
+            picture.set_can_shrink(True)
+            picture.set_size_request(144, 84)
             picture.set_content_fit(Gtk.ContentFit.COVER)
             card.append(picture)
             card.append(Gtk.Label(label=wallpaper_labels.get(key, key)))
@@ -4590,13 +4604,14 @@ class MingSettings(Adw.ApplicationWindow):
             wallpaper_group.add(Adw.ActionRow(title="未找到内置壁纸，请选择本地图片。"))
         restore = Gtk.Button(label="恢复默认壁纸")
         default = NATIVE_WALLPAPER if self.native_shell else "default"
-        restore.connect("clicked", lambda _button: self.apply_appearance(["--wallpaper", default]))
+        restore.connect("clicked", lambda _button: self.apply_appearance(
+            ["--wallpaper", default, "cover"] if self.native_shell else ["--wallpaper", default]))
         self.wallpaper_status = self.button_row("壁纸", "恢复系统默认壁纸。", restore)
         appearance.add(self.wallpaper_status)
         choose_wallpaper = Gtk.Button(label="选择本地图片")
         choose_wallpaper.connect("clicked", self.on_choose_wallpaper)
         appearance.add(self.button_row(
-            "自定义壁纸", "使用本机 PNG 或 JPEG 图片的原路径，请保留原文件。下次登录生效。" if self.native_shell
+            "自定义壁纸", "支持 PNG 和 JPEG。导入后移除原设备仍可使用。" if self.native_shell
             else "支持静态 PNG、JPG 和 JPEG 图片，应用后会读取确认。",
             choose_wallpaper))
 
@@ -4654,6 +4669,9 @@ class MingSettings(Adw.ApplicationWindow):
                 return
             if not status:
                 self.wallpaper_status.set_subtitle("无法读取桌面配置，请检查文件后重新打开设置。")
+                self.appearance_loading = False
+                for group in self.appearance_groups:
+                    group.set_sensitive(True)
                 return
             theme = status["theme"]
             self.style_manager.set_color_scheme({
@@ -4666,8 +4684,16 @@ class MingSettings(Adw.ApplicationWindow):
             if not isinstance(path, str) or not path:
                 path = NATIVE_WALLPAPER
             self.wallpaper_status.set_use_markup(False)
-            self.wallpaper_status.set_subtitle("下次登录使用「%s」。" % Path(path).name
-                                               if os.path.isfile(path) else "未找到壁纸，请重新选择。")
+            fit = status.get("wallpaper_fit")
+            modes = self.wallpaper_module.FITS
+            self.appearance_controls[2].set_selected(modes.index(fit) if fit in modes else 0)
+            active = next((key for key, item in self.available_wallpapers.items() if item == path), None)
+            for key, button in self.wallpaper_buttons.items():
+                selected = key == active
+                (button.add_css_class if selected else button.remove_css_class)("suggested-action")
+                button.update_state([Gtk.AccessibleState.SELECTED], [selected])
+            display = self.wallpaper_module.COLLECTION.get(active, "本地图片")
+            self.wallpaper_status.set_subtitle(display if os.path.isfile(path) else "图片不可用，已显示默认壁纸。")
             self.appearance_loading = False
             for group in self.appearance_groups:
                 group.set_sensitive(True)
@@ -4765,7 +4791,19 @@ class MingSettings(Adw.ApplicationWindow):
     def import_custom_wallpaper(self, path):
         path = str(path or "")
         if self.native_shell:
-            self.apply_appearance(["--wallpaper", path])
+            if not path:
+                self.toast("请选择一张本地图片。", "warning")
+                return
+            module = self.wallpaper_module
+            def finished(prepared, error):
+                if not self.get_visible():
+                    return
+                if not prepared:
+                    self.toast(error or "图片无法读取。", "warning")
+                    return
+                module.preview(self, path, prepared,
+                               lambda *values: self.apply_appearance(["--wallpaper", *values]))
+            run_task_async(lambda: module.prepare(path), finished)
             return
         if (not os.path.isfile(path)
                 or os.path.splitext(path)[1].lower() not in WALLPAPER_IMAGE_SUFFIXES):
