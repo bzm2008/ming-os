@@ -48,7 +48,7 @@ chroot /target apt-get install -yq --no-install-recommends \
   procps python3 python3-apt python3-yaml python3-pil python3-xlib python3-psutil python3-gi scrot ffmpeg \
   libgl1-mesa-dri mesa-utils libxcb-randr0 libxcb-composite0 libxcb-damage0 libxcb-render0 \
   adwaita-icon-theme shared-mime-info desktop-file-utils appstream xdg-utils xdg-user-dirs at-spi2-core \
-  libnotify-bin libglib2.0-bin libgtk-3-bin fontconfig fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
+  gir1.2-atspi-2.0 libatk-adaptor libnotify-bin libglib2.0-bin libgtk-3-bin fontconfig fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
   hicolor-icon-theme xfonts-base locales dconf-gsettings-backend gsettings-desktop-schemas \
   libxcb-cursor0 libxcb-xinerama0 libxkbcommon-x11-0 \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav

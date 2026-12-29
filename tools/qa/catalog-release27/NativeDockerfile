@@ -2,7 +2,7 @@ ARG BASE
 FROM ${BASE}
 COPY assets/ming-store-core.py assets/ming-store-control.py /opt/catalog/
 COPY assets/ming-store-catalog/ /usr/share/ming-os/store/catalog/
-COPY tools/qa/catalog-release27/backend.py tools/qa/catalog-release27/session.py tools/qa/catalog-release27/snapshot-versions.json tools/qa/catalog-release27/native-history-targets.json /opt/catalog/
+COPY tools/qa/catalog-release27/backend.py tools/qa/catalog-release27/session.py tools/qa/catalog-release27/dialog_actions.py tools/qa/catalog-release27/dialog_rules.py tools/qa/catalog-release27/snapshot-versions.json tools/qa/catalog-release27/native-history-targets.json /opt/catalog/
 COPY native-plan.json dynamic-native.json /opt/catalog/
 RUN mv /opt/catalog/dynamic-native.json /opt/catalog/dynamic.json \
  && chmod 755 /opt/catalog /usr/share/ming-os/store /usr/share/ming-os/store/catalog \
