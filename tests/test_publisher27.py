@@ -195,3 +195,15 @@ class PublisherTests(unittest.TestCase):
                 get_plan()
             self.user.add_remote.assert_not_called()
             self.flatpak.Transaction.new_for_installation.assert_not_called()
+
+    def test_access_notices_reflect_the_actual_metadata(self):
+        fields = (("Context", "filesystems", "host;/media;"), ("Context", "devices", "all;"),
+                  ("Context", "sockets", "fallback-x11;pulseaudio;"), ("Context", "shared", "ipc;network;"))
+        text = pub._access_notice(fields)
+        for label in ("主机文件", "摄像头", "X11", "录音", "联网", "外接盘", "写入"):
+            self.assertIn(label, text)
+        readonly = pub._access_notice((("Context", "filesystems", "home:ro;!host;"),))
+        self.assertIn("个人目录", readonly)
+        self.assertNotIn("写入", readonly)
+        self.assertNotIn("主机文件", readonly)
+        self.assertNotIn("联网", readonly)

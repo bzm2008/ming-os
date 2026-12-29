@@ -163,6 +163,32 @@ def _summary(data):
             f'下载上限 {data["download"]:,} 字节 · 安装约 {data["size"]:,} 字节')
 
 
+def _access_notice(fields):
+    """Summarize the current transaction only. Always show full metadata below it."""
+    context = {k: set(v.split(";")) for section, k, v in fields if section == "Context"}
+    files = context.get("filesystems", set())
+    sockets = context.get("sockets", set())
+    paths = {entry.split(":")[0] for entry in files if entry and not entry.startswith("!")}
+    notices = []
+    if "all" in context.get("devices", set()):
+        notices.append("允许直接访问设备。仅拒绝摄像头门户请求无法阻止全部直接访问。")
+    if "host" in paths:
+        notices.append("可访问较大范围的主机文件，包括个人目录。")
+    elif "home" in paths:
+        notices.append("可访问个人目录中的多类资料。")
+    if {"/media", "/mnt", "/run/media"} & paths:
+        notices.append("可访问挂载目录中的文件，可能涉及外接盘。")
+    if paths and any(p and p.split(":")[0] in paths and not p.endswith(":ro") for p in files):
+        notices.append("部分目录允许直接写入，无需逐个选择文件。")
+    if "network" in context.get("shared", set()):
+        notices.append("允许联网。")
+    if "pulseaudio" in sockets:
+        notices.append("可连接声音服务，可能涉及录音。")
+    if {"x11", "fallback-x11"} & sockets:
+        notices.append("在 X11 会话中，窗口与输入不能完全隔离。")
+    return ("\n权限提醒\n" + "\n".join(notices) + "\n") if notices else ""
+
+
 def _review(item, flatpak, user, cancel):
     _require(flatpak.get_default_arch() == ARCH, "目前仅审查了 x86_64 版本。")
     remote = _source(user, cancel)
@@ -188,6 +214,7 @@ def _review(item, flatpak, user, cancel):
     base.update(remote=name, app=app, runtime=runtime)
     heading = (f'{SOURCE} · {name}\n{item["publisher"]} · {item["verified_by"]} · {item["license"]}\n'
                "Flathub 验证发布身份。索引由仓库签名，安装时由 Flatpak 验证提交签名。\n")
+    heading += _access_notice(fields)
     dep = fp.installed_runtime(flatpak, user, cancel, runtime)
     if dep is None:
         dep_id, arch, branch = fp.validated_ref(runtime, "runtime")
