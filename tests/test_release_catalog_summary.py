@@ -27,7 +27,8 @@ class CatalogSummaryTests(unittest.TestCase):
             'update': dict(passed=True, dpkg_audit_clean=True,
                            update_status='updated' if actual_update else 'no-new-version',
                            same_version_rejection={'state': 'candidate_not_newer'},
-                           rejected_requests_preserved_dpkg=True),
+                           rejected_requests_preserved_dpkg=True,
+                           download={'matches_signed_index': actual_update}),
             'post-update': copy.deepcopy(desktop) if actual_update else {},
             'remove': dict(passed=True, dpkg_audit_clean=True, desktop_removed=True, user_data_preserved=True),
         }
@@ -54,6 +55,7 @@ class CatalogSummaryTests(unittest.TestCase):
         result = self.check('cherrytree', stages)
         self.assertEqual(0, result['channel_lifecycle_passed_count'])
         self.assertEqual(0, result['actual_update_passed_count'])
+        self.assertEqual(1, result['backend_update_verified_count'])
         self.assertFalse(result['passed'])
 
     def test_existing_spark_brand_is_only_new_debian_channel(self):
