@@ -1,1 +1,1 @@
-{"shards":[46],"shard_size":6,"memory":"4g","attempt":18,"mode":"native-history","targets":{"46":["qgis"]}}
+{"shards":[47,48],"shard_size":6,"memory":"2g","attempt":19,"mode":"current","targets":{"47":["feh","pdf-presenter-console","transcriber","minizinc-ide","mupdf"],"48":["tomboy-ng","cantor","umbrello","hexwalk","notedeln","gmerlin"]}}
