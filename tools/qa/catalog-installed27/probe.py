@@ -250,7 +250,8 @@ def host_readback(vm, phase, completed):
             data = json.loads(g.read_file(report_path))
             require(data['phase'] == phase and data['app'] == vm.package and data['offline'] is True
                     and data['outcome'] in guest.ERRORS + ('done',), 'guest report')
-            flags = ('cache_verified', 'plan_exact', 'detail_verified', 'authenticated', 'store_journal', 'package_readback', 'marker_retained')
+            flags = ('cache_verified', 'plan_exact', 'detail_verified', 'authenticated', 'store_journal',
+                     'package_readback', 'marker_retained', 'ordinary_path_has_usr_games')
             row['guest'] = {key: data[key] for key in flags if type(data.get(key)) is bool}
             row['guest']['outcome'] = data['outcome']
             if type(data.get('cache_count')) is int and 0 <= data['cache_count'] <= 64:

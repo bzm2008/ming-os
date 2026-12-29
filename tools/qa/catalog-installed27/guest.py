@@ -399,7 +399,8 @@ if __name__ == '__main__':
         relay(build, package)
         raise SystemExit(0)
     require(len(sys.argv) == 3, 'identity')
-    data = {'phase': phase, 'app': package, 'offline': True}
+    data = {'phase': phase, 'app': package, 'offline': True,
+            'ordinary_path_has_usr_games': '/usr/games' in os.environ.get('PATH', '').split(os.pathsep)}
     try:
         import gi
         gi.require_version('Gtk', '4.0')
