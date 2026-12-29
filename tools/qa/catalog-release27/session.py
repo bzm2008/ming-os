@@ -70,6 +70,11 @@ def package_entry(package):
     require(entry.get('Type') == 'Application' and not entry.getboolean('Hidden', fallback=False)
             and (not entry.getboolean('NoDisplay', fallback=False) or file_only) and 'Exec' in entry,
             'desktop entry is hidden or not an application')
+    info = Gio.DesktopAppInfo.new_from_filename(str(path))
+    require(info and (info.should_show() or (file_only and info.get_boolean('NoDisplay')
+            and not info.get_is_hidden() and (info.supports_files() or info.supports_uris())
+            and set(item['file_mime_types']).issubset(info.get_supported_types() or ()))),
+            'desktop entry is not available in the ordinary Ming Store launch path')
     tokens = shlex.split(entry['Exec'])
     require(bool(tokens), 'no desktop executable')
     classes = {package.casefold(), path.stem.casefold(), Path(tokens[0]).name.casefold()}
