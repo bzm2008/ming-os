@@ -60,7 +60,7 @@ def ci_only():
 
 def bound(vm, phase):
     build = identity(vm)
-    require(ci_only() and phase in ('installed', 'ab') and vm.ab_check in ('pilot', 'full', 'hour')
+    require(ci_only() and phase in ('installed', 'ab') and vm.ab_check in ('pilot', 'full', 'hour', 'skylight')
             and vm.memory == vm.report['memory_mib'] in (2048, 4096) and vm.size == (1280, 800)
             and vm.firmware == 'bios' and not any((vm.flags, vm.metrics, vm.extended, vm.observe_display))
             and not any(v for k, v in vars(vm).items() if k.endswith('_check') and k != 'ab_check')
@@ -257,6 +257,9 @@ def inspect(vm):
 
 
 def exercise_apps(vm, secret):
+    if vm.ab_check == 'skylight':
+        from skylight_probe import exercise_skylight
+        return exercise_skylight(vm, secret)
     bound(vm, 'installed')
     save(vm, 'installed')
     run.normal_power(vm, 'shutdown')

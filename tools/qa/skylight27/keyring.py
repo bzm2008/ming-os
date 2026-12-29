@@ -207,6 +207,18 @@ async def exercise(home):
         check(proc.returncode == 0 and not errors)
         return safe(json.loads(raw))
 
+    async def graphical(mode):
+        if not INSTALLED:
+            return
+        app = await asyncio.create_subprocess_exec('/usr/bin/python3','-IB',str(HERE.with_name('reader_ui.py')),mode,
+                                                 stdin=subprocess.DEVNULL, **QUIET)
+        try:
+            check(await asyncio.wait_for(app.wait(), 22) == 0)
+        finally:
+            if app.returncode is None:
+                app.kill()
+                await app.wait()
+
     try:
         check(await ring.lookup() is None and not (await local(settings.session))['loggedIn'])
         passed('empty')
@@ -217,14 +229,18 @@ async def exercise(home):
               and (await local(settings.session))['revision'] == revision)
         passed('reread')
         check(await reader(revision) == {'answer':'LOCAL_RESULT'})
+        await graphical('ok')
         passed('reader')
         site.behavior = 'offline'
         check((await reader(revision)) == {'error':settings.ACCOUNT_ERRORS['offline']})
+        await graphical('offline')
         passed('offline')
         site.behavior = 'legacy'
         check((await reader(revision)) == {'error':settings.ACCOUNT_ERRORS['chat_unavailable']})
-        check(site.calls == [api.MODEL_API+'/usage',api.DESKTOP_CHAT,api.MODEL_API+'/usage',
-                             api.MODEL_API+'/usage',api.DESKTOP_CHAT])
+        await graphical('legacy')
+        n = 2 if INSTALLED else 1
+        cycle = [api.MODEL_API+'/usage',api.DESKTOP_CHAT] * n
+        check(site.calls == cycle + [api.MODEL_API+'/usage'] * n + cycle)
         passed('legacy')
         site.behavior = 'ok'
         count = len(site.calls)
