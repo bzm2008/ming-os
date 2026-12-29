@@ -174,7 +174,8 @@ def install(item, report):
     dynamic = json.loads((ROOT / 'dynamic.json').read_text())
     report['delta'] = {'new_to_current_signed_dep11': package not in dynamic['packages']
                        and item['source_package'] not in dynamic['source_packages'],
-                       'dynamic_baseline_count': dynamic['count'], 'indices': dynamic['indices']}
+                       'dynamic_baseline_count': dynamic['count'], 'indices': dynamic['indices'],
+                       'apt_candidate_benchmark': dynamic.get('apt_candidate_benchmark')}
     require(report['delta']['new_to_current_signed_dep11'], 'already available through Debian AppStream')
     before = provider().installed_state(package)
     require(not before['installed'], 'baseline package already installed')
