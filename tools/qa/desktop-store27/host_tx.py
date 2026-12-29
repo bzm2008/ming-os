@@ -97,6 +97,8 @@ def prepare(vm):
             vm.cache=None
     with patch.dict(DEPS["TARGETS"],{app:roots}):
         lab.lab.prepare(vm)
+    if vm.plan.get(tx.EXPERIMENT):
+        tx.context_dependency(vm.plan)
     with appliance(vm,False) as (g,_):
         require(vm.report["catalog_present"] and not g.exists("/etc/apt/sources.list.d/ming-qa-update.list"),"catalog")
         approved=[v for v in json.loads(g.read_file(base.CATALOG))["applications"] if base.reviewed_removal_entry(v,vm.plan)]
@@ -184,6 +186,11 @@ def require_flags(data,*keys):
 def core_checks(phase,row,plan):
     data=row.get("guest",{})
     fresh=plan["mode"]=="fresh"
+    if phase=="reopen" and plan.get(tx.EXPERIMENT) is True:
+        if not (fresh and require_flags(data,tx.EXPERIMENT,"context_checked","context_local","runtime_matched")):
+            return False
+    elif any(k in data for k in (tx.EXPERIMENT,"context_checked","context_local","runtime_matched")):
+        return False
     if row["events"]!=list(tx.steps(plan["mode"])[phase]) or data.get("outcome")!="done":
         return False
     if not (require_flags(row,"readonly_input","marker","exact_packages","ancestors_verified","policy_unchanged",
@@ -330,8 +337,11 @@ def exercise(vm,secret):
         vm.stream.close()
         vm.sock.close()
         inspect(vm,phase,done)
-    result=vm.report
-    opens=("old","reopen") if vm.plan["mode"]=="upgrade" else ("reopen",)
+    save(vm,conclude(vm.report,vm.plan))
+
+
+def conclude(result,plan):
+    opens=("old","reopen") if plan["mode"]=="upgrade" else ("reopen",)
     result.update(store_transaction_verified=result["new"]["operation_verified"],
                   cancellation_verified=result["cancel"]["operation_verified"],
                   cold_reopen_verified=result["reopen"]["operation_verified"],
@@ -339,10 +349,17 @@ def exercise(vm,secret):
                   normal_exit=all(result[p]["normal_exit"] for p in opens),
                   renderer_verified=all(result[p]["renderer_verified"] for p in opens),
                   profile_preserved=all(result[p].get("profile_verified") for p in
-                      (("cancel","new","remove") if vm.plan["mode"]=="upgrade" else ("remove",))))
-    result["passed"]=bool(result["normal_exit"] and result["renderer_verified"]
-                          and result["profile_preserved"] and all(result[p]["operation_verified"] for p in guest.STEPS))
-    save(vm,"verified" if result["passed"] else "partial")
+                      (("cancel","new","remove") if plan["mode"]=="upgrade" else ("remove",))))
+    verified=bool(result["normal_exit"] and result["renderer_verified"]
+                  and result["profile_preserved"] and all(result[p]["operation_verified"] for p in tx.steps(plan["mode"])))
+    if plan.get(tx.EXPERIMENT):
+        require(result.get(tx.EXPERIMENT) is True and result.get("product_verified") is False
+                and result["release_hold"] is True and result["release_approved"] is False
+                and result["new_application_count"]==0,"context-scope")
+        result.update(passed=False,experiment_passed=verified)
+        return "context-verified" if verified else "context-partial"
+    result["passed"]=verified
+    return "verified" if verified else "partial"
 
 
 def main(folder,app,mode):
@@ -362,7 +379,12 @@ def main(folder,app,mode):
     tx.original(app,folder/"prior/report.json")
     require(tx.read(folder/"pair.json")==dict(app=app,mode=mode,prior=tx.REVIEWS[app],
                                              static_rechecked=True,approved_for_release=False,installed=False),"static")
-    plan=tx.plan(app,mode,commit)
+    experiment=req.get(tx.EXPERIMENT,False)
+    plan=tx.plan(app,mode,commit,experiment=experiment)
+    if experiment:
+        require(build["build_id"]==tx.BUILD08,"context-scope")
+        report.update(explicit_context_experiment=True,experiment_passed=False,
+                      product_verified=False,context_phase="reopen",runtime=tx.WEBKIT08)
     medium=folder/"source.iso"
     require(medium.resolve()==medium and medium.is_file() and medium.stat().st_nlink==1
             and tx.digest(medium)==(folder/"media.sha256").read_text().strip(),"input")
@@ -418,7 +440,7 @@ def main(folder,app,mode):
                  patch.object(lab,"DMI","type=1,manufacturer=QEMU,product=MingDesktopStore,version="), \
                  patch.object(lab.vendor,"exercise_vendor",exercise):
                 run.exercise(vm,iso,1)
-            require(report["passed"],"partial cycle")
+            require(report["experiment_passed" if experiment else "passed"],"partial cycle")
         finally:
             vm.permit.unlink(missing_ok=True)
             vm.pending.unlink(missing_ok=True)

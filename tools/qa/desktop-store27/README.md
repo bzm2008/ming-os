@@ -17,3 +17,15 @@
 ## 第二组
 
 可分别选择 `noteboard`、`handy`、`vibe`。Handy 的 0.10.2 对照才要求 libopenblas0。两个版本都核验 GTK Layer Shell、OpenSSL 和指示器提供关系。Vibe 必须满足 ffmpeg 和 libxdo-dev，已安装的包仍须读回。NoteBoard 的包名为 note-board。所有用例保持 QEMU 设备白名单，同时拒绝客户机出现可采集音频的设备。Handy 和 Vibe 仅观察离线初始窗口，无麦克风、模型下载、语音输入或业务能力验收。
+
+## 08 单次 WebKit 启动上下文对照
+
+默认不启用。显式试验只允许精确的 08 镜像、原始 WebKitGTK 4.1 包、单款 InkNote 或 NoteBoard、全新安装。下面的请求只用于隔离验证，可单独将应用 ID 换成 `noteboard`。
+
+```json
+{"apps":["inknote"],"mode":"fresh","image":"52569625288 092539f6a3904f67ba675ebd07f9fc729505e098 2249a3cb7b83e3553c7a62168330b3ee394f542722c0df8d0a7fcb85f747810b 1873037312","attempt":1,"explicit_context_experiment":true}
+```
+
+商店原安装、取消和卸载授权流程不变。仅在断网冷启动的 `reopen` 阶段，使用本次 [GIO AppLaunchContext](https://docs.gtk.org/gio/class.AppLaunchContext.html) 清除禁用沙盒的变量，并设置 `WEBKIT_FORCE_SANDBOX=1`。不改父进程环境、用户配置、厂商包、系统策略或启动命令。失败时不重试普通方式，不读回或保存环境原文。
+
+独立判断要求真实可见窗口、进程归属、WebKitWebProcess 数量大于零、每个已观测渲染器 Seccomp=2 和 NoNewPrivs=1、正常退出、文件与配置保留及完整卸载。只有全部门槛通过才记录 `experiment_passed=true` 和 `stage=context-verified`。普通 `passed`、`product_verified` 和 `release_approved` 始终为 false。CI 按已验证请求选择独立验收，绿色试验不代表原生默认启动已获准入。历史对照 52574487329 和 52574574338 的原结论保留。

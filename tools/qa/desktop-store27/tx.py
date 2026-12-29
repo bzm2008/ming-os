@@ -35,14 +35,42 @@ REVIEWS={app:p["review_sha256"] for app,p in PINS.items()}
 FRESH_TOKEN=b"Ming 27 - no vendor DEB on this medium\n"
 
 
+# The opt-in control changes one QA launch, never a publisher or Store asset.
+EXPERIMENT="explicit_context_experiment"
+IMAGE08=("52569625288 092539f6a3904f67ba675ebd07f9fc729505e098 "
+         "2249a3cb7b83e3553c7a62168330b3ee394f542722c0df8d0a7fcb85f747810b 1873037312")
+BUILD08="2700-release-092539f6a390-20261229T165910Z"
+# Canonical pins.json row hashes bind both DEBs, desktop ID, Exec, ELF and prior evidence.
+CONTEXT_PINS={
+    "inknote":"0c69e9f90544ddaf50e317a8647bfc3ecfadc97c02b7c2f7db92efaa0fa09ab9",
+    "noteboard":"fee1c9fe7f01fb79defb3bfba7058ceaa23851b8099b123f0022fddaf37baa25",
+}
+WEBKIT08=dict(package="libwebkit2gtk-4.1-0",version="2.54.5-1~deb13u1",architecture="amd64",
+              size=24918728,sha256="cebf15fb2299def2c6e6acc3314b73ca5b34d4fa411c5563d0fde5c6e0dab68f")
+
+
+def context_scope(app,mode,commit):
+    require(app in CONTEXT_PINS and mode=="fresh" and commit==IMAGE08.split()[1],"context-scope")
+    identity=hashlib.sha256(json.dumps(PINS[app],sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    require(identity==CONTEXT_PINS[app],"context-scope")
+
+
+def context_dependency(data):
+    items=[r for r in data.get("dependencies",[]) if r.get("package")==WEBKIT08["package"]]
+    require(len(items)==1 and all(items[0].get(k)==v for k,v in WEBKIT08.items()),"context-runtime")
+
+
 def request(path=HERE/"request.json"):
     data=read(path)
-    require(set(data)=={"apps","mode","image","attempt"} and type(data["apps"]) is list
+    require(set(data)-{EXPERIMENT}=={"apps","mode","image","attempt"} and type(data["apps"]) is list
             and 1<=len(data["apps"])<=2 and all(a in PINS for a in data["apps"])
             and len(set(data["apps"]))==len(data["apps"]) and data["mode"] in (*MODES,"both")
             and type(data["attempt"]) is int and 1<=data["attempt"]<=99 and type(data["image"]) is str
             and re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}", data["image"])
             and int(data["image"].split()[0])>52554587805,"selection")
+    if EXPERIMENT in data:
+        require(data[EXPERIMENT] is True and len(data["apps"])==1 and data["image"]==IMAGE08,"context-scope")
+        context_scope(data["apps"][0],data["mode"],data["image"].split()[1])
     return data
 
 
@@ -84,7 +112,7 @@ def roots(app,mode,installed):
     return tuple(k for k in pinned if k not in installed)
 
 
-def plan(app,mode,commit):
+def plan(app,mode,commit,*,experiment=False):
     require(app in PINS and mode in MODES and re.fullmatch("[a-f0-9]{40}",commit),"case")
     pin=PINS[app]
     obj=dict(app=app,mode=mode,commit=commit,legacy=False,url=pin["new"]["url"],
@@ -96,11 +124,18 @@ def plan(app,mode,commit):
                         payload=dict(
                         desktop=dict(regular=True,path="/usr/share/applications/"+pin["desktop"],sha256=row["desktop_sha256"]),
                         program=dict(regular=True,path=pin["executable"],sha256=row["elf_sha256"])))
+    if experiment is not False:
+        require(experiment is True,"context-scope")
+        context_scope(app,mode,commit)
+        obj[EXPERIMENT]=True
+        obj["context_image"]=IMAGE08
     return obj
 
 
 def validate(plan_data):
-    expected=plan(plan_data["app"],plan_data["mode"],plan_data["commit"])
+    expected=plan(plan_data["app"],plan_data["mode"],plan_data["commit"],experiment=plan_data.get(EXPERIMENT,False))
+    if expected.get(EXPERIMENT):
+        context_dependency(plan_data)
     require(all(plan_data[k]==value for k,value in expected.items())
             and not set(plan_data)-set(expected)-{"dependencies"},"plan")
     return plan_data

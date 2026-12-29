@@ -2,6 +2,8 @@
 import json
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import stat
 import sys
 import tempfile
@@ -52,6 +54,150 @@ def receipt(phase,case):
                 network="restricted" if phase=="new" else "none",submitted=phase not in ("cancel","reopen"),
                 no_write=True,root_journal=True,enabled_after_claim=True,link_down=True,
                 transfers={h:dict(received=1) for h in tx.HOSTS})
+
+
+def context_plan(app="inknote"):
+    return dict(tx.plan(app,"fresh",tx.IMAGE08.split()[1],experiment=True),dependencies=[dict(tx.WEBKIT08)])
+
+
+def context_request(app="inknote"):
+    return dict(apps=[app],mode="fresh",image=tx.IMAGE08,attempt=1,explicit_context_experiment=True)
+
+
+class ContextTest(unittest.TestCase):
+    def test_only_single_case_on_exact_08(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Path(tmp).resolve()/"sample"
+            for app in ("inknote","noteboard"):
+                f.write_text(json.dumps(context_request(app)))
+                self.assertEqual(tx.request(f),context_request(app))
+                self.assertEqual(len(tx.cases(tx.request(f))),1)
+                tx.validate(context_plan(app))
+            for change in (dict(apps=["note-gen"]),dict(apps=["inknote","noteboard"]),
+                           dict(mode="upgrade"),dict(mode="both"),dict(image=PIN),dict(extra_env="bad"),
+                           dict(explicit_context_experiment=1),dict(explicit_context_experiment=False)):
+                f.write_text(json.dumps(dict(context_request(),**change)))
+                with self.assertRaises(RuntimeError):
+                    tx.request(f)
+        for change in (dict(commit="e"*40),dict(mode="upgrade"),dict(app="handy"),dict(dependencies=[]),
+                       dict(context_image=PIN),dict(explicit_context_experiment=1),
+                       dict(dependencies=[dict(tx.WEBKIT08,version="2.0")])):
+            with self.assertRaises(RuntimeError):
+                tx.validate(dict(context_plan(),**change))
+        with patch.dict(tx.PINS["inknote"],command="other"),self.assertRaises(RuntimeError):
+            context_plan()
+
+    def test_context_has_no_global_effect_and_no_launch_retry(self):
+        for app in ("inknote","noteboard"):
+            case=context_plan(app)
+            case["reopen"]=case["new"]
+            data={}
+            gio=Mock()
+            context=gio.AppLaunchContext.new.return_value
+            context.get_environment.return_value=["PRIVATE=synthetic",guest.FORCE+"=1"]
+            def state(pkg):
+                self.assertEqual(pkg,tx.WEBKIT08["package"])
+                return dict(installed=True,version=tx.WEBKIT08["version"],architecture="amd64")
+            with patch.object(base,"Gio",gio,create=True),patch.object(base,"phase","reopen",create=True), \
+                 patch.object(base,"check",dict(package_state=state),create=True), \
+                 patch.object(guest.daily,"network",return_value=False) as network, \
+                 patch.object(guest.os,"getuid",return_value=1000),patch.object(guest.os,"geteuid",return_value=1000), \
+                 patch.object(guest.pwd,"getpwuid",return_value=SimpleNamespace(pw_name="mingtester")), \
+                 patch.object(guest,"original_launch",side_effect=RuntimeError("no-window")) as launch:
+                before=(guest.os.environ.get(guest.FORCE),guest.os.environ.get(guest.DISABLE))
+                network.return_value=True
+                with self.assertRaisesRegex(RuntimeError,"context-scope"):
+                    guest.context_launch(data,case)
+                network.return_value=False
+                with self.assertRaisesRegex(RuntimeError,"no-window"):
+                    guest.context_launch(data,case)
+                with self.assertRaisesRegex(RuntimeError,"context-scope"):
+                    guest.context_launch(data,case)
+                launch.assert_called_once_with(data,case,launch_context=context)
+                context.setenv.assert_called_once_with("WEBKIT_FORCE_SANDBOX","1")
+                context.unsetenv.assert_called_once_with("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS")
+                self.assertEqual(before,(guest.os.environ.get(guest.FORCE),guest.os.environ.get(guest.DISABLE)))
+                self.assertTrue(data["context_checked"] and data["context_local"] and data["runtime_matched"])
+                self.assertNotIn("PRIVATE",json.dumps(data))
+                context.get_environment.return_value=[guest.DISABLE+"=1",guest.FORCE+"=1"]
+                with self.assertRaisesRegex(RuntimeError,"context-invalid"):
+                    guest.webkit_context(gio)
+
+    def test_default_gio_launch_and_one_shot_context(self):
+        case=context_plan()
+        case["reopen"]=case["new"]
+        for value in (None,object()):
+            info=Mock()
+            info.launch.return_value=False
+            checks=dict(run=lambda *_:"",vendor_processes=lambda _:[])
+            with patch.object(base,"launcher",return_value=(info,case["executable"])), \
+                 patch.object(base,"check",checks,create=True),patch.object(base,"owner",dict(focused_agent=lambda:False),create=True), \
+                 patch.object(base,"phase","reopen",create=True),self.assertRaisesRegex(RuntimeError,"process"):
+                if value is None:
+                    guest.original_launch({},case)
+                else:
+                    guest.original_launch({},case,launch_context=value)
+            info.launch.assert_called_once_with([],value)
+
+    def test_ordinary_and_context_pass_cannot_be_cross_counted(self):
+        guest.configure("fresh")
+        case=context_plan()
+        row=receipt("reopen",case)
+        self.assertFalse(host["core_checks"]("reopen",row,case))
+        row["guest"].update(explicit_context_experiment=True,context_checked=True,context_local=True,runtime_matched=True)
+        lab.lab.checked(row["guest"])
+        self.assertTrue(host["core_checks"]("reopen",row,case))
+        self.assertFalse(host["core_checks"]("reopen",row,plan("fresh")))
+        self.assertFalse(host["core_checks"]("reopen",dict(row,network="restricted"),case))
+        result={phase:dict(operation_verified=True,profile_verified=True) for phase in tx.steps("fresh")}
+        result["reopen"].update(normal_exit=True,renderer_verified=True)
+        result.update(explicit_context_experiment=True,product_verified=False,release_hold=True,
+                      release_approved=False,new_application_count=0)
+        self.assertEqual(host["conclude"](result,case),"context-verified")
+        self.assertTrue(result["experiment_passed"])
+        self.assertFalse(result["passed"] or result["product_verified"])
+        for phase,field in (("reopen","renderer_verified"),("reopen","normal_exit"),
+                            ("remove","profile_verified"),("cancel","operation_verified")):
+            with patch.dict(result[phase],{field:False}):
+                self.assertEqual(host["conclude"](result,case),"context-partial")
+                self.assertFalse(result["experiment_passed"] or result["passed"])
+
+    @unittest.skipUnless(shutil.which("jq"),"requires the workflow's jq")
+    def test_workflow_uses_request_and_renderer_readback(self):
+        workflow=WORKFLOW.read_text()
+        self.assertIn("不计产品准入",workflow)
+        program=workflow.split("""jq -e --slurpfile request "$request" '""",1)[1].split("'",1)[0]
+        common=dict(release_hold=True,release_approved=False,store_transaction_verified=True,
+                    cancellation_verified=True,cold_reopen_verified=True,normal_exit=True,renderer_verified=True,
+                    profile_preserved=True,uninstall_verified=True,agreement_accepted=False,
+                    new=dict(root_journal=True,dpkg_verified=True,enabled_after_claim=True,link_down=True,
+                             guest=dict(rx_covers_object=True)),remove=dict(root_journal=True))
+        number,commit,digest,size=tx.IMAGE08.split()
+        status=dict(explicit_context_experiment=True,context_local=True,context_checked=True,
+                    runtime_matched=True,renderer_count=1,filtered=1,no_new_privs=1)
+        ordinary=dict(common,passed=True,stage="verified")
+        exp=dict(common,passed=False,product_verified=False,experiment_passed=True,explicit_context_experiment=True,
+                 app="inknote",mode="fresh",iso_run=number,source_commit=commit,iso_sha256=digest,iso_size=int(size),
+                 new_application_count=0,stage="context-verified",context_phase="reopen",
+                 reopen=dict(network="none",guest=status))
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Path(tmp)/"input"
+            def accepted(report):
+                proc=subprocess.run(["jq","-e","--slurpfile","request",str(f),program],
+                         input=json.dumps(report),text=True,capture_output=True,timeout=5)
+                self.assertIn(proc.returncode,(0,1))
+                return proc.returncode==0
+            f.write_text(json.dumps(context_request()))
+            self.assertTrue(accepted(exp))
+            self.assertFalse(accepted(ordinary))
+            for change in (dict(filtered=0),dict(no_new_privs=0),dict(renderer_count=0),dict(context_local=False)):
+                with patch.dict(status,change):
+                    self.assertFalse(accepted(exp))
+            request=context_request()
+            request.pop(tx.EXPERIMENT)
+            f.write_text(json.dumps(request))
+            self.assertTrue(accepted(ordinary))
+            self.assertFalse(accepted(exp))
 
 
 class DesktopStore(unittest.TestCase):

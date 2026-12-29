@@ -511,14 +511,17 @@ def launcher(data, plan, owned, payload):
     return info, target
 
 
-def launch(data, plan):
+def launch(data, plan, *, launch_context=None):
     app, package = plan["app"], plan["package"]
     owned = set(check["run"]("dpkg-query", "-L", package).splitlines())
     info, target = launcher(data, plan, owned, plan[phase]["payload"])
     data["entry_verified"] = True
     require(not check["vendor_processes"](app) and not owner["focused_agent"](), "process")
     start = time.monotonic()
-    require(info.launch([], None), "process")
+    if launch_context is None:
+        require(info.launch([], None), "process")
+    else:
+        require(info.launch([], launch_context), "process")
     stable = None
     while time.monotonic() - start < 50:
         time.sleep(.45)

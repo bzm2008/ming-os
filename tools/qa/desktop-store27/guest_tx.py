@@ -44,6 +44,8 @@ def configure(mode):
     base.FLAGS+=("app_absent","no_capture_device","ancestors_verified","aliases_verified","cancelled","declined_no_write",
                  "install_clicked","cached_consent","cost_exact","fresh_without_deb","relaunch_closed",
                  "rx_covers_object","profile_observed","closed_after_grace")
+    base.ERRORS+=("context-scope","context-runtime","context-invalid")
+    base.FLAGS+=(tx.EXPERIMENT,"context_checked","context_local","runtime_matched")
     base.ERRORS+=("no-product","page-timeout","page-unavailable","home-busy")
     base.FLAGS+=tuple(PAGE_FLAGS)+("desk_home_ready","desk_home_loading","desk_row_selected",
                                    "desk_title_seen","desk_result_seen","desk_meta_seen")
@@ -64,6 +66,8 @@ def guarded(build,app):
         require(p.resolve()==p and p.is_file() and p.stat().st_uid==0 and not p.stat().st_mode&0o022,"identity")
     plan=tx.validate(tx.read(base.ROOT/"plan.json"))
     configure(plan["mode"])
+    if plan.get(tx.EXPERIMENT):
+        require(build==tx.BUILD08,"context-scope")
     rec=tx.read(Path("/etc/ming-os-build.json"))
     phase=(dmi/"product_version").read_text().strip()
     require(app==plan["app"] and phase in STEPS and rec["profile"]=="release-candidate" and rec["version"]=="27.0.0"
@@ -461,6 +465,43 @@ class Session(daily.Session):
         base.finish("done")
 
 
+FORCE="WEBKIT_FORCE_SANDBOX"
+DISABLE="WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS"
+
+
+def webkit_context(gio):
+    ctx=gio.AppLaunchContext.new()
+    ctx.unsetenv(DISABLE)
+    ctx.setenv(FORCE,"1")
+    # Inspect only the two flags. Do not persist environment values.
+    flags=[item for item in ctx.get_environment() if item.startswith((FORCE+"=",DISABLE+"="))]
+    require(flags==[FORCE+"=1"],"context-invalid")
+    return ctx
+
+
+def context_launch(data,plan):
+    # guarded() has already checked the installed build, owner, DMI and
+    # root-owned plan. Recheck the exact case after Store catalog resolution.
+    require(base.phase=="reopen" and plan.get(tx.EXPERIMENT) is True and plan.get("context_image")==tx.IMAGE08
+            and not data.get(tx.EXPERIMENT) and os.getuid()==os.geteuid() and 1000<=os.getuid()<60000
+            and pwd.getpwuid(os.getuid()).pw_name=="mingtester" and not daily.network("reopen"),"context-scope")
+    app=plan["app"]
+    expected=tx.plan(app,plan["mode"],plan["commit"],experiment=True)
+    require(all(plan.get(k)==v for k,v in expected.items()) and plan["reopen"]==expected["new"],"context-scope")
+    tx.context_dependency(plan)
+    require(base.check["package_state"](tx.WEBKIT08["package"])==
+            dict(installed=True,version=tx.WEBKIT08["version"],architecture="amd64"),"context-runtime")
+    data.update(explicit_context_experiment=True,runtime_matched=True)
+    before=(os.environ.get(FORCE),os.environ.get(DISABLE))
+    ctx=webkit_context(base.Gio)
+    data["context_checked"]=True
+    try:
+        original_launch(data,plan,launch_context=ctx)
+    finally:
+        data["context_local"]=before==(os.environ.get(FORCE),os.environ.get(DISABLE))
+        require(data["context_local"],"context-invalid")
+
+
 def launch(data,plan):
     stage="old" if base.phase=="old" else "new"
     require(no_capture() and not daily.network(base.phase) and base.phase in ("old","reopen"),"unexpected-network")
@@ -468,7 +509,10 @@ def launch(data,plan):
     plan[base.phase]=plan[stage]
     # Original GIO desktop launch and package-window checks. These are WebKit
     # applications: preserve a missing renderer proof as an explicit hold.
-    original_launch(data,plan)
+    if tx.EXPERIMENT in plan:
+        context_launch(data,plan)
+    else:
+        original_launch(data,plan)
     if not data["exited_after_close"]:
         data["closed_after_grace"]=bool(base.driver["wait_for"](lambda:not base.check["vendor_processes"](plan["app"]),11))
     data["residual_processes"]=len(base.check["vendor_processes"](plan["app"]))

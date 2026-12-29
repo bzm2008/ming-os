@@ -149,11 +149,29 @@ jobs:
           set -euo pipefail
           test "$(git -C pinned-store-source rev-parse HEAD)" = "$CANDIDATE_SHA"
           echo '{"passed":false,"stage":"boot-validation"}' > "$RUNNER_TEMP/store-report.json"
+          request=tools/qa/desktop-store27/request.json
+          # Branch on the already validated request, never a guest or report value.
+          if jq -e '.explicit_context_experiment==true' "$request" >/dev/null; then
+            echo '仅验证 08 单次 GIO 启动上下文对照，不计产品准入。' >> "$GITHUB_STEP_SUMMARY"
+          fi
           sudo timeout --kill-after=15s 1880s env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -IB tools/qa/desktop-store27/host_tx.py "$RUNNER_TEMP" "$APP" "$CASE_MODE"
-          jq -e '.passed and .stage=="verified" and .release_hold and .release_approved==false and
+          jq -e --slurpfile request "$request" '
+            (if $request[0].explicit_context_experiment==true then
+                .explicit_context_experiment==true and .experiment_passed==true and
+                .passed==false and .product_verified==false and .stage=="context-verified" and
+                .new_application_count==0 and .context_phase=="reopen" and
+                .mode=="fresh" and [.app]==$request[0].apps and
+                ( [.iso_run,.source_commit,.iso_sha256,(.iso_size|tostring)]|join(" ") )==$request[0].image and
+                .reopen.network=="none" and .reopen.guest.explicit_context_experiment==true and
+                .reopen.guest.context_local==true and .reopen.guest.context_checked==true and
+                .reopen.guest.runtime_matched==true and .reopen.guest.renderer_count>0 and
+                .reopen.guest.renderer_count==.reopen.guest.filtered and
+                .reopen.guest.renderer_count==.reopen.guest.no_new_privs
+             else .passed and .stage=="verified" end)
+                and .release_hold and .release_approved==false and
                  .store_transaction_verified and .cancellation_verified and .cold_reopen_verified and .normal_exit and
                  .new.root_journal and .new.dpkg_verified and .new.enabled_after_claim and .new.link_down and
                  .new.guest.rx_covers_object and .renderer_verified and .profile_preserved and .uninstall_verified and
