@@ -1,4 +1,5 @@
 """Exact RC3 candidate, disposable disk and one approved direct DEB per CI job."""
+import hashlib
 import ipaddress
 import json
 import os
@@ -18,6 +19,7 @@ from update_fixture import appliance, identity, require
 
 HERE = Path(__file__).resolve().parent
 DIAGNOSTICS = runpy.run_path(str(HERE.parent / "qa/vendor27/launch_diagnostics.py"))
+BOUNDARY = runpy.run_path(str(HERE.parent / "qa/vendor27/permission_boundary.py"),run_name="vendor_scope_host")
 PIN = HERE / "vendor-candidate"
 RELEASE_PIN = HERE / "vendor-release-candidate"
 RELEASE_BRANCH = "refs/heads/codex/ming-os-27-release"
@@ -136,6 +138,12 @@ def verify_payload(vm, g):
     for path, source in FILES.items():
         require(g.realpath(path) == path and g.is_file(path) and g.statns(path)["st_uid"] == 0
                 and g.read_file(path) == (vm.source / "assets" / source).read_bytes(), "installed source changed")
+    if vm.vendor_check=="tencent-meeting" and vm.report.get("profile")=="release-candidate":
+        for dest,source in (("/usr/local/bin/ming-permissions","ming-permissions.py"),
+                ("/usr/local/lib/ming-os/ming_permissions27.py","ming_permissions27.py"),
+                ("/usr/local/lib/ming-os/ming_portal27.py","ming_portal27.py")):
+            require(g.is_file(dest) and dest==g.realpath(dest) and g.statns(dest)["st_uid"]==0
+                    and g.read_file(dest)==(vm.source/"assets"/source).read_bytes(),"privacy code mismatch")
     require(g.is_file("/usr/bin/lxpolkit") and not g.exists("/etc/polkit-1/rules.d/47-ming-live.rules")
             and json.loads(g.read_file(str(guest.HOME / ".config/ming/settings.json")))["oobe"]["completed"] is True,
             "account or authorization policy")
@@ -224,7 +232,7 @@ def prepare(vm):
         g.chmod(0o755, str(guest.ROOT))
         qa = HERE.parent / "qa/vendor27"
         for source in (HERE / "vendor_guest.py", HERE / "owner_guest.py", qa / "check_session.py", qa / "fixture_user.py",
-                       qa / "launch_diagnostics.py"):
+                       qa / "launch_diagnostics.py", qa / "permission_boundary.py"):
             target = str(guest.ROOT / source.name)
             g.write(target, source.read_bytes())
             g.chmod(0o644, target)
@@ -315,7 +323,25 @@ def verified_result(data, app):
 def inspect(vm):
     with appliance(vm, True) as (g, build):
         verify_payload(vm, g)
-        vm.report["windows"] = verified_result(result_data(vm, g), vm.vendor_check)
+        data = result_data(vm,g)
+        if vm.vendor_check == "tencent-meeting" and build.get("profile")=="release-candidate":
+            from PIL import Image
+            import io
+            detail = BOUNDARY["checked"](data.pop("permission_scope"))
+            path = str(BOUNDARY["SCREEN"])
+            require(g.is_file(path) and not g.is_symlink(path) and path==g.realpath(path)
+                    and 0 < g.filesize(path) < 3*1024**2 and g.statns(path)["st_nlink"]==1,
+                    "missing application permission pane")
+            frame = g.read_file(path)
+            require(hashlib.sha256(frame).hexdigest()==detail["window_sha256"],"changed permission frame")
+            with Image.open(io.BytesIO(frame)) as image:
+                require(image.format=="PNG" and 400<=image.width<=1280 and 320<=image.height<=800,
+                        "unexpected pane size")
+                image.verify()
+            with (vm.report_path.parent/"permissions.png").open("xb") as fp:
+                fp.write(frame)
+            vm.report["permission_scope"] = detail
+        vm.report["windows"] = verified_result(data, vm.vendor_check)
         log = "/var/log/ming-store-transactions.jsonl"
         require(g.realpath(log) == log and g.statns(log)["st_uid"] == 0 and g.filesize(log) < 1024**2, "system journal")
         rows = [json.loads(line) for line in g.read_file(log).splitlines() if line]

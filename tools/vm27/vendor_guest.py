@@ -53,7 +53,7 @@ ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "
           "auth-not-observed", "auth-timeout", "install-timeout", "no-carrier", "still-online",
           "auth-prompt-remained", "auth-focus-lost", "request-not-claimed", "user-log-missing",
           "ui-not-updated", "authorization_cancelled", "authorization_agent_missing",
-          "unsafe-desktop-entry", "sandbox-disabled", "button-missing", "no-window", "unstable-window", "no-renderer", "still-running",
+          "unsafe-desktop-entry", "sandbox-disabled", "privacy-boundary", "button-missing", "no-window", "unstable-window", "no-renderer", "still-running",
           "remove-auth-required", "remove-timeout", "readback", "unsafe-state", "unexpected",
           "network_failed", "integrity_failed", "dependency_failed", "authorization_failed",
           "insufficient_space", "provider_unavailable", "identity_mismatch", "candidate_changed",
@@ -300,6 +300,9 @@ class Probe:
         self.stage = "session"
         self.start = time.monotonic()
         self.data = {"windows": []}
+        self.boundary = None
+        self.check_scope = (app == "tencent-meeting" and
+                            json.loads(Path("/etc/ming-os-build.json").read_bytes())["profile"] == "release-candidate")
         self.samples = []
         self.sample_after = 0
         self.failure = "no-product"
@@ -511,6 +514,16 @@ class Probe:
             return True
         if self.stage == "installed":
             if nic_carrier() == "0" and not self.running():
+                if self.check_scope:
+                    require(not owner["focused_agent"](), "unsafe-state")
+                    self.failure = "privacy-boundary"
+                    if self.boundary is None:
+                        self.boundary = permissions["Boundary"](Gio.Application.get_default(), self.owned)
+                        return True
+                    scope = self.boundary.tick()
+                    if scope is None:
+                        return True
+                    self.data["permission_scope"] = dict(scope,launches=[])
                 self.advance("offline", "no-window")
             return True
         if self.stage in ("offline", "closed"):
@@ -548,6 +561,8 @@ class Probe:
                     require(not any(row["process_sandbox_off"] for row in self.samples), "sandbox-disabled")
             self.data["windows"].append(observed)
             pid, wid, _ = sample
+            if self.check_scope:
+                self.data["permission_scope"]["launches"].append(permissions["package_window"](pid,self.owned))
             require(check["run"]("xdotool", "getwindowpid", wid) == pid, "unstable-window")
             check["run"]("wmctrl", "-i", "-c", wid)
             self.advance("first" if self.stage == "offline" else "reopened", "still-running")
@@ -587,6 +602,7 @@ if __name__ == "__main__":
         owner = runpy.run_path(str(ROOT / "owner_guest.py"))
         driver = runpy.run_path(str(ROOT / "fixture_user.py"))
         diagnostics = runpy.run_path(str(ROOT / "launch_diagnostics.py"))
+        permissions = runpy.run_path(str(ROOT / "permission_boundary.py"),run_name="ming_vendor_scope")
         check = driver["CHECK"]
         time.sleep(5)
         Atspi.init()

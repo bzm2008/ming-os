@@ -86,6 +86,9 @@ jobs:
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
+            assets/ming-permissions.py
+            assets/ming_permissions27.py
+            assets/ming_portal27.py
           sparse-checkout-cone-mode: false
       - name: Exercise the installed GTK Store and offline application on a fresh KVM disk
         env:
@@ -115,5 +118,6 @@ jobs:
           path: |
             ${{ runner.temp }}/vendor-report/report.json
             ${{ runner.temp }}/vendor-report/review.png
+            ${{ runner.temp }}/vendor-report/permissions.png
           if-no-files-found: error
           retention-days: 14
