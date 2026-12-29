@@ -1017,7 +1017,7 @@ VENDOR_REVIEWED_PAGES = {
     "zhihuishu": "https://www.zhihuishu.com/",
     "zoom": "https://zoom.us/download",
 }
-VENDOR_PAGE_IDS = frozenset({
+_VENDOR_PAGE_ROWS = frozenset({
     "uuyc", "workbuddy", "todesk", "sunlogin", "wecom", "qqmusic",
     "netease-cloud-music", "tencent-docs", "quark", "alipan", "youdao-note", "tianyi-cloud",
     "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",
@@ -1025,6 +1025,96 @@ VENDOR_PAGE_IDS = frozenset({
     "qianwen", "ima", "youku", "iqiyi", "tencent-video", "seewo",
     "chaoxing", "zhihuishu", "meitu", "jianying",
 })
+
+
+# Exact Linux amd64 objects inspected in run 52536611558. No grant URLs,
+# runtime config, first-use trust or automatic promotion when the publisher
+# changes a file. WorkBuddy alone supplied an independent digest in metadata.
+# An approval is specific to the reviewed DEB, never to a brand or hostname.
+APPROVED_BRAND_DEBS = frozenset()
+BRAND_DEB_PINS = {
+    "workbuddy": {
+        "package": "workbuddy", "version": "5.11.8",
+        "desktop": "workbuddy.desktop",
+        "desktop_sha256": "1a0fa377ae80c18f6c55419d5b5c0a0584cbaa4ab14545564e7f390ef8d35d0e",
+        "bytes": 450449560, "installed_size": 1639384957,
+        "sha256": "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+        "url": "https://download.codebuddy.cn/workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
+        "selector": "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb",
+        "product_version": "5.11.8.45417984",
+        "note": "从腾讯官网下载，将同时核对厂商公布的版本、SHA256 和商店记录。使用 AI 前请核对账号套餐与资料权限。",
+    },
+    "dingtalk": {
+        "package": "com.alibabainc.dingtalk", "version": "9.0.0.261201001",
+        "desktop": "com.alibabainc.dingtalk.desktop",
+        "desktop_sha256": "90b205e110b87ab2b9244812e4d708696bc5afa9bb525e9a7518c1a971ee0ada",
+        "bytes": 395944872, "installed_size": 1065917440,
+        "sha256": "b63b8b47d1336d83d30095e2ddd9fde5108bd9c603513a84745601ca832aaf9d",
+        "url": "https://dtapp-pub.dingtalk.com/dingtalk-desktop/xc_dingtalk_update/linux_deb/Release/com.alibabainc.dingtalk_9.0.0.261201001_amd64.deb",
+        "selector": "https://www.dingtalk.com/win/d/qd=linux_amd64",
+        "note": "从钉钉官网下载固定版本，按商店记录校验 SHA256。安装、更新或卸载前请先退出钉钉。",
+    },
+    "uuyc": {
+        "package": "uuyc", "version": "4.53.0.8311-1",
+        "desktop": "uuyc.desktop",
+        "desktop_sha256": "91f31dade291855ab24ffb5ad1a9f7538a071c7bc7d1531e2fae0e7023cb3533",
+        "bytes": 54139980, "installed_size": 202071388,
+        "sha256": "1a12441fc115fd023840990afc94afdc2feeb28a211a4f9d624685f4cb4b215c",
+        "url": "https://a56.gdl.netease.com/nrd-uuyc_4.53.0.8311-1_amd64.deb",
+        "selector": "https://api.nrd.nie.163.com/api/v1/release/dl/8?channel=gwqd",
+        "note": "仅供实验室评估。厂商安装脚本限 Ubuntu，软件会启用远控后台服务和套接字。请单独确认远程访问风险。安装空间为估算。",
+    },
+    "codebuddy": {
+        "package": "codebuddy-cn", "version": "5.1.0",
+        "desktop": "buddycn.desktop",
+        "desktop_sha256": "2a26a1ad9a925ae92533208251a4b49ef835d33360c16fd18fdfcd4510b0c499",
+        "bytes": 253906952, "installed_size": 1039601664,
+        "sha256": "3db9eff0ae2a4beef8575844072e428acba7fadcba6faf71111677b01afd7bfb",
+        "url": "https://download.codebuddy.cn/aiide/linux-x64/WorkBuddyCode-linux-x64-5.1.0.46905490-03118aa3-cn.deb",
+        "note": "原 CodeBuddy IDE 的新版本，沿用原应用身份。智能编程服务的登录和费用请查阅厂商说明。",
+    },
+    "qwenwork": {
+        "package": "qwen-work-cn", "version": "2.9.0-26122501",
+        "desktop": "qwen-work-cn.desktop",
+        "desktop_sha256": "e5f36d5bbf1e0a2047cee42ae78a40189ab168c8e7cd8eb4068d58cd84e77b3d",
+        "bytes": 373091976, "installed_size": 1436098325,
+        "sha256": "e23750c4b55018d7693baf40f979cb58a7fc27817f25ca4aa8cb6cf3e9ea2226",
+        "url": "https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",
+        "note": "官网地址随版本更新。仅接收与商店记录完全一致的安装包，使用 AI 前请核对账号套餐与资料权限。",
+    },
+}
+
+
+def _approved_brand(app_id):
+    return app_id in BRAND_DEB_PINS and BRAND_DEB_PINS[app_id]["sha256"] in APPROVED_BRAND_DEBS
+
+
+VENDOR_PAGE_IDS = frozenset(key for key in _VENDOR_PAGE_ROWS if not _approved_brand(key))
+
+
+def _brand_fields(app_id):
+    pin = BRAND_DEB_PINS[app_id]
+    return dict(package_name=pin["package"], version=pin["version"], architectures=["amd64"],
+                vendor_channel="official-deb", availability="direct", install_method="vendor-deb",
+                installation_mode="catalog", enabled=True, protected=False, download_url=pin["url"],
+                download_size=pin["bytes"], installed_size=pin["installed_size"],
+                desktop_ids=[pin["desktop"]], desktop_sha256=pin["desktop_sha256"],
+                identity={"type": "sha256", "sha256": pin["sha256"]},
+                requires_remote_service_consent=(app_id == "uuyc"), installation_note=pin["note"])
+
+
+def matches_brand_deb(app_id, item):
+    if (not _approved_brand(app_id) or type(item) is not dict or item.get("app_id") != app_id
+            or item.get("vendor_homepage") != VENDOR_REVIEWED_PAGES[app_id]):
+        return False
+    expected = _brand_fields(app_id)
+    pin = BRAND_DEB_PINS[app_id]
+    # A resolved item may also carry redundant readback fields.
+    for key, val in (("resolved_architecture", "amd64"), ("resolved_version", pin["version"]),
+                     ("sha256", pin["sha256"]), ("artifact_filename", pin["url"].rsplit("/", 1)[1])):
+        if key in item:
+            expected[key] = val
+    return all(type(item.get(k)) is type(v) and item[k] == v for k, v in expected.items())
 
 
 # Direct DEB sources that do not publish a signed APT index here. Bind the
@@ -1043,6 +1133,8 @@ VENDOR_AMD64_DEBS = {
               "https://dl3.xmind.app/Xmind-for-Linux-amd64bit-27.02.04042-202612282018.deb"),
     "utools": ("utools", "8.1.1", "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb"),
 }
+VENDOR_AMD64_DEBS.update({key: (pin["package"], pin["version"], pin["url"])
+                          for key, pin in BRAND_DEB_PINS.items()})
 VENDOR_EXACT_REDIRECTS = {
     "utools": "https://res.u-tools.cn/release/utools_8.1.1_amd64.deb",
 }
@@ -1079,6 +1171,71 @@ class _ExactVendorRedirect(urllib.request.HTTPRedirectHandler):
         return urllib.request.Request(newurl, headers=clean, method="GET")
 
 
+def _check_workbuddy_release(client, pin, timeout):
+    """Read the public metadata, never a URL or digest supplied by the user."""
+    request = urllib.request.Request(pin["selector"], headers={"User-Agent": "Ming-Store/1"})
+    with client.open(request, timeout=min(timeout, 12)) as response:
+        raw = response.read(131073)
+        if (response.geturl() != pin["selector"] or response.getcode() != 200 or len(raw) > 131072):
+            raise DownloadRejected("无法核对 WorkBuddy 官方发行信息。")
+    try:
+        doc = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise DownloadRejected("WorkBuddy 官方发行信息格式无效。") from None
+    if (type(doc) is not dict or doc.get("version") != pin["product_version"]
+            or doc.get("productVersion") != pin["product_version"]
+            or doc.get("url") != pin["url"] or doc.get("sha256hash") != pin["sha256"]):
+        raise DownloadRejected("WorkBuddy 发行信息已变化，请检查商店更新。")
+
+
+def _brand_opener(app_id):
+    if not _approved_brand(app_id):
+        raise DownloadRejected("该发行包尚未通过安装审核。")
+    pin = BRAND_DEB_PINS[app_id]
+    target = pin["url"]
+    # Use the public selector on every attempt (including resume), never
+    # substitute the previously observed CDN target for the initial request.
+    base = pin["selector"] if app_id in ("uuyc", "dingtalk") else target
+    redirect = _ExactVendorRedirect(base, target) if base != target else _NoVendorRedirect()
+    client = urllib.request.build_opener(redirect)
+
+    def open_deb(request, timeout):
+        if (request.full_url != target or request.get_method() != "GET" or request.data is not None
+                or not _approved_brand(app_id)):
+            raise DownloadRejected("请求与核验的官方发行包不一致。")
+        headers = {"User-Agent": "Ming-Store/1"}
+        offset = 0
+        if request.has_header("Range"):
+            match = re.fullmatch(r"bytes=([0-9]{1,12})-", request.get_header("Range"))
+            if not match or int(match[1]) >= pin["bytes"]:
+                raise DownloadRejected("下载续传位置无效。")
+            offset = int(match[1])
+            headers["Range"] = request.get_header("Range")
+        if app_id == "workbuddy":
+            _check_workbuddy_release(client, pin, timeout)
+        response = client.open(urllib.request.Request(base, headers=headers), timeout=timeout)
+        try:
+            final = response.geturl()
+            if not (redirect.matches(final) if base != target else final == target):
+                raise DownloadRejected("厂商下载地址已变化，请检查商店更新。")
+            size = pin["bytes"]
+            status = response.getcode()
+            if status == 206 and offset:
+                if response.headers.get("Content-Range") != "bytes %d-%d/%d" % (offset, size - 1, size):
+                    raise DownloadRejected("下载续传范围与已核验文件不一致。")
+                size -= offset
+            elif status != 200:
+                raise DownloadRejected("厂商服务器未返回预期安装包。")
+            if response.headers.get("Content-Length") not in (None, str(size)):
+                raise DownloadRejected("厂商安装包长度与已核验文件不一致。")
+            return response
+        except Exception:
+            response.close()
+            raise
+
+    return open_deb
+
+
 def vendor_opener(app_id):
     """Request only vetted files. QQ issues a short-lived URL for each GET.
 
@@ -1087,6 +1244,8 @@ def vendor_opener(app_id):
     base URL, follow an unreviewed redirect, fall back to HTTP, or persist the query.
     uTools permits one explicit vendor-origin redirect to its pinned CDN path.
     """
+    if app_id in BRAND_DEB_PINS:
+        return _brand_opener(app_id)
     base = VENDOR_AMD64_DEBS[app_id][2]
     target = VENDOR_EXACT_REDIRECTS.get(app_id)
     redirect = _ExactVendorRedirect(base, target) if target else _NoVendorRedirect()
@@ -1184,12 +1343,21 @@ class VendorOfficialProvider(CatalogProvider):
         self.runner = _default_runner
 
     def _validate_item(self, raw):
+        item = self._validate_vendor_row(raw)
+        key = item["app_id"]
+        if _approved_brand(key):
+            item.pop("disabled_reason", None)
+            item.update(_brand_fields(key))
+            return super()._validate_item(item)
+        return item
+
+    def _validate_vendor_row(self, raw):
         if not isinstance(raw, dict) or not isinstance(raw.get("app_id"), str):
             raise InvalidCatalog("厂商条目缺少软件标识。")
         key = raw["app_id"]
         if key not in VENDOR_REVIEWED_PAGES or raw.get("vendor_homepage") != VENDOR_REVIEWED_PAGES[key]:
             raise InvalidCatalog("厂商官网与核验地址不符。")
-        if key not in VENDOR_PAGE_IDS:
+        if key not in _VENDOR_PAGE_ROWS:
             if raw.get("install_method") != "vendor-deb":
                 raise InvalidCatalog("厂商软件安装方式无效。")
             return super()._validate_item(raw)
@@ -1217,10 +1385,19 @@ class VendorOfficialProvider(CatalogProvider):
 
     def resolve(self, app_id):
         item = self.get(app_id)
-        if app_id in VENDOR_PAGE_IDS or item.get("installation_mode") == "website":
+        if ((app_id in _VENDOR_PAGE_ROWS and not _approved_brand(app_id))
+                or item.get("installation_mode") == "website"):
             raise ProviderUnavailable(item.get("disabled_reason") or "仅提供官网入口。")
         if not item.get("enabled"):
             raise ProviderUnavailable(item.get("disabled_reason") or "此版本尚未通过兼容检查。")
+        if app_id in BRAND_DEB_PINS and not matches_brand_deb(app_id, item):
+            # Preserve the original DingTalk local-file workflow; it has
+            # no automatic download target, pinned release or SHA256.
+            if not (app_id == "dingtalk" and not _approved_brand(app_id)
+                    and item.get("installation_mode") == "user-provided"
+                    and item.get("package_name") == BRAND_DEB_PINS[app_id]["package"]
+                    and not item.get("download_url") and item.get("version") is None):
+                raise ProviderUnavailable("发行包未通过审核或与核验记录不符。")
         if item.get("installation_mode") == "user-provided":
             resolved = copy.deepcopy(item)
             resolved["requires_user_artifact"] = True
@@ -1260,7 +1437,7 @@ class VendorOfficialProvider(CatalogProvider):
                     sha256=digest, artifact_filename=filename)
 
     def installed_state(self, app_id):
-        if app_id in VENDOR_PAGE_IDS:
+        if app_id in _VENDOR_PAGE_ROWS and not _approved_brand(app_id):
             return super().installed_state(app_id)
         return MingOfficialProvider.installed_state(self, app_id)
 

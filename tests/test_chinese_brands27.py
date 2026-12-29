@@ -129,3 +129,145 @@ class DailyBrands(unittest.TestCase):
         self.assertFalse(variant["item"]["enabled"])
         self.assertEqual(variant["item"]["installation_mode"], "website")
         self.assertFalse(self.controller.featured_apps("Foxit Reader"))
+
+
+class ReleasePins(unittest.TestCase):
+    def setUp(self):
+        self.core = store.StoreController().core
+        self.pins = self.core.BRAND_DEB_PINS
+        self.qa = ROOT / "tools/qa/brands27"
+
+    def approve_for_test(self, key):
+        # Only a test-scoped code substitution. No environment, user file,
+        # request option, or remotely supplied value can authorize an app.
+        return mock.patch.object(self.core, "APPROVED_BRAND_DEBS", frozenset({self.pins[key]["sha256"]}))
+
+    def test_object_matches_qa_audit_and_default_opener_is_closed(self):
+        import runpy
+        sources = runpy.run_path(str(self.qa / "sources.py"))["STATIC"]
+        audited = json.loads((self.qa / "vm-pins.json").read_bytes())
+        self.assertNotIn("wps", self.pins)
+        self.assertTrue({"todesk", "qqmusic", "youdao-note", "codebuddy-previous"}.isdisjoint(self.pins))
+        self.assertEqual(len({p["package"] for p in self.pins.values()}), len(self.pins))
+        for key, pin in self.pins.items():
+            with self.subTest(key=key):
+                selector, target, size, published = sources[key]
+                self.assertEqual((pin.get("selector"), pin["url"], pin["bytes"]), (selector, target, size))
+                if published:
+                    self.assertEqual(pin["sha256"], published)
+                if key in audited:
+                    for field in ("package", "version", "desktop", "desktop_sha256", "sha256", "bytes"):
+                        self.assertEqual(pin[field], audited[key][field])
+                with mock.patch.object(self.core, "APPROVED_BRAND_DEBS", frozenset({key, "0" * 64})):
+                    provider = self.core.VendorOfficialProvider(CATALOG)
+                    self.assertNotIn("download_url", provider.get(key))
+                    with self.assertRaises(self.core.DownloadRejected):
+                        self.core.vendor_opener(key)
+                    if key == "dingtalk":
+                        self.assertTrue(provider.resolve(key)["requires_user_artifact"])
+                    else:
+                        with self.assertRaises(self.core.ProviderUnavailable):
+                            provider.resolve(key)
+
+    def test_only_exact_identity_resolves_and_no_neighbor_is_promoted(self):
+        for key, pin in self.pins.items():
+            with self.subTest(key=key), self.approve_for_test(key):
+                provider = self.core.VendorOfficialProvider(CATALOG)
+                rows = provider.refresh_catalog()
+                self.assertEqual({key}, {r["app_id"] for r in rows if r["app_id"] in self.pins
+                                         and r.get("availability") == "direct"})
+                resolved = provider.resolve(key)
+                self.assertTrue(self.core.matches_brand_deb(key, provider.get(key)))
+                self.assertTrue(self.core.matches_brand_deb(key, resolved))
+                self.assertEqual(resolved["artifact_filename"], pin["url"].split("/")[-1])
+                self.assertEqual(resolved["desktop_ids"], [pin["desktop"]])
+                self.assertIs(resolved["requires_remote_service_consent"], key == "uuyc")
+                for delta in ({"app_id": "another"}, {"version": "0"}, {"resolved_version": "0"},
+                              {"enabled": 1}, {"protected": True}, {"desktop_ids": ["other.desktop"]},
+                              {"desktop_sha256": "0"*64}, {"package_name": "other"}, {"architectures": ["arm64"]},
+                              {"resolved_architecture": "arm64"}, {"download_url": pin["url"] + "?other"},
+                              {"download_size": pin["bytes"] - 1}, {"download_size": float(pin["bytes"])},
+                              {"identity": {"type": "sha256", "sha256": "0"*64}}, {"sha256": "0"*64},
+                              {"installation_mode": "user-provided"}, {"installation_note": ""},
+                              {"requires_remote_service_consent": key != "uuyc"}):
+                    altered = dict(resolved, **delta)
+                    self.assertFalse(self.core.matches_brand_deb(key, altered), delta)
+                    with mock.patch.object(provider, "get", return_value=altered):
+                        with self.assertRaises(self.core.ProviderUnavailable):
+                            provider.resolve(key)
+
+    @staticmethod
+    def response(url, size, data=b"", status=200, **headers):
+        import io
+        response = io.BytesIO(data)
+        response.geturl = lambda: url
+        response.getcode = lambda: status
+        response.headers = {"Content-Length": str(size), **headers}
+        return response
+
+    def test_workbuddy_metadata_must_match_before_any_download(self):
+        import urllib.request
+        key = "workbuddy"
+        pin = self.pins[key]
+        doc = dict(version=pin["product_version"], productVersion=pin["product_version"],
+                   sha256hash=pin["sha256"], url=pin["url"])
+        request = urllib.request.Request(pin["url"], headers={"Cookie": "forbidden"})
+        for delta in ({"url": pin["url"] + "?other"}, {"version": "new"}, {"productVersion": "new"},
+                      {"sha256hash": "0" * 64}, {}, b"not json", b" " * 131073):
+            with self.subTest(delta=str(delta)[:50]), self.approve_for_test(key), \
+                 mock.patch("urllib.request.build_opener") as build:
+                client = build.return_value
+                blob = delta if isinstance(delta, bytes) else json.dumps(dict(doc, **delta)).encode()
+                client.open.side_effect = [self.response(pin["selector"], len(blob), blob),
+                                           self.response(pin["url"], pin["bytes"])]
+                opener = self.core.vendor_opener(key)
+                if delta:
+                    with self.assertRaises(self.core.DownloadRejected):
+                        opener(request, timeout=15)
+                    self.assertEqual(client.open.call_count, 1)
+                else:
+                    opener(request, timeout=15).close()
+                    self.assertEqual(client.open.call_count, 2)
+                self.assertEqual(client.open.call_args_list[0].args[0].full_url, pin["selector"])
+                for call in client.open.call_args_list:
+                    self.assertFalse(call.args[0].has_header("Cookie"))
+
+    def test_single_hop_selectors_and_resume_only_at_reviewed_path(self):
+        import urllib.request
+        for key in ("uuyc", "dingtalk"):
+            with self.subTest(key=key), self.approve_for_test(key), \
+                 mock.patch("urllib.request.build_opener") as build:
+                pin = self.pins[key]
+                opener = self.core.vendor_opener(key)
+                redirect = build.call_args.args[0]
+                client = build.return_value
+                req = urllib.request.Request(pin["url"], headers={"Range": "bytes=32-", "Cookie": "private"})
+                received = pin["bytes"] - 32
+                reply = self.response(pin["url"], received, status=206,
+                                      **{"Content-Range": "bytes 32-%d/%d" % (pin["bytes"]-1, pin["bytes"])})
+                client.open.return_value = reply
+                opener(req, timeout=15).close()
+                selector = client.open.call_args.args[0]
+                self.assertEqual(selector.full_url, pin["selector"])
+                self.assertIsNone(selector.get_header("Cookie"))
+                follow = redirect.redirect_request(selector, None, 302, "", {}, pin["url"])
+                self.assertEqual(follow.get_header("Range"), "bytes=32-")
+                self.assertIsNone(follow.get_header("Cookie"))
+                for origin, target in ((follow, pin["url"]), (selector, pin["url"] + ".changed"),
+                                       (selector, pin["url"].replace("https:", "http:")),
+                                       (selector, pin["url"].replace("https://", "https://not.example/"))):
+                    with self.assertRaises(self.core.DownloadRejected):
+                        redirect.redirect_request(origin, None, 302, "", {}, target)
+                for reply in (self.response(pin["url"], 4), self.response(pin["selector"], pin["bytes"]),
+                              self.response(pin["url"], received, status=206)):
+                    client.open.return_value = reply
+                    with self.assertRaises(self.core.DownloadRejected):
+                        opener(req, timeout=15)
+                    self.assertTrue(reply.closed)
+                client.open.reset_mock()
+                for req in (urllib.request.Request(pin["url"] + "?token=fake"),
+                            urllib.request.Request(pin["url"], data=b"foo"),
+                            urllib.request.Request(pin["url"], headers={"Range": "bytes=-12"})):
+                    with self.assertRaises(self.core.DownloadRejected):
+                        opener(req, timeout=15)
+                client.open.assert_not_called()
