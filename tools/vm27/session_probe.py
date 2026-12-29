@@ -151,22 +151,88 @@ def connect_usb(vm):
     vm.report["usb_read_only"] = True
 
 
+def qmp_reason(error):
+    """The monitor can echo host filenames or arbitrary text. Export only a category."""
+    detail = error.args[0] if error.args else None
+    if not isinstance(detail, dict):
+        return "invalid-state"
+    if detail.get("class") == "CommandNotFound":
+        return "unsupported"
+    text = str(detail.get("desc", "")).lower()
+    if any(phrase in text for phrase in ("in use", "busy", "still attached")):
+        return "busy"
+    if any(phrase in text for phrase in ("not found", "does not exist", "cannot find", "failed to find",
+                                          "could not find", "no such node")):
+        return "not-found"
+    return "qmp-error"
+
+
+def usb_state(vm, disk, trace):
+    """Check peripheral, guest-facing BlockBackend and raw host node independently."""
+    trace["operation"] = "query-peripheral"
+    present = any(d["name"] == "paperusb" for d in vm.call("qom-list", path="/machine/peripheral"))
+    trace["peripheral"] = present
+    trace["operation"] = "query-media"
+    attached = media(vm)
+    require(attached in ({str(vm.disk): False, str(disk): True}, {str(vm.disk): False}),
+            "unexpected guest storage")
+    visible = str(disk) in attached
+    trace["media"] = visible
+    trace["operation"] = "query-node"
+    matches = [item for item in vm.call("query-named-block-nodes") if item.get("node-name") == "wall"]
+    require(len(matches) <= 1 and all(node.get("drv") == "raw" and node.get("ro") is True
+            and node.get("file") == str(disk) for node in matches), "unexpected host node")
+    trace["node"] = bool(matches)
+    return present, visible, bool(matches)
+
+
 def eject_usb(vm):
     disk = vm.work / "wallpaper.iso"
+    trace = vm.report["usb_cleanup"] = dict(operation="initial", attempts=0, busy=0)
+    save(vm, "usb-unplug")
     require(media(vm) == {str(vm.disk): False, str(disk): True}, "wrong USB")
+    require(sha(disk.read_bytes()) == vm.report["usb_sha256"], "source changed")
+    require(usb_state(vm, disk, trace) == (True, True, True), "missing initial USB state")
+    trace["operation"] = "device_del"
     vm.call("device_del", id="paperusb")
-    limit = monotonic() + 15
-    while any(d["name"] == "paperusb" for d in vm.call("qom-list", path="/machine/peripheral")):
-        require(monotonic() < limit, "unplug stalled")
+    # device_del is asynchronous. Loss of a QOM name alone does not prove
+    # the guest backend has released its reference to the raw block node.
+    deadline = monotonic() + 12
+    accepted = False
+    while True:
+        present, visible, node = usb_state(vm, disk, trace)
+        if not (present or visible or node):
+            break
+        require(monotonic() < deadline, "unplug stalled")
+        if present or visible or accepted:
+            sleep(.15)
+            continue
+        trace["operation"] = "blockdev-del"
+        trace["attempts"] += 1
+        try:
+            vm.call("blockdev-del", **{"node-name": "wall"})
+            accepted = True
+        except RuntimeError as error:
+            reason = trace["last_response"] = qmp_reason(error)
+            if reason == "busy":
+                trace["busy"] += 1
+            elif reason == "not-found":
+                # A node may disappear between enumeration and removal.
+                # Do not resubmit. Require its observed absence on readback.
+                accepted = True
+            else:
+                raise
         sleep(.15)
-    vm.call("blockdev-del", **{"node-name": "wall"})
+    trace["operation"] = "verify"
     require(media(vm) == {str(vm.disk): False} and sha(disk.read_bytes()) == vm.report["usb_sha256"],
             "source changed or not removed")
+    trace["operation"] = "released"
     vm.report["usb_detached"] = True
     save(vm, "usb-detached")
 
 
 def observe(vm, phase):
+    cleanup_failed = False
     deadline = monotonic() + 250
     pending = b""
     with (vm.work / "ab.serial").open("rb") as serial:
@@ -180,11 +246,21 @@ def observe(vm, phase):
                     continue
                 value = word[1].decode("ascii", errors="ignore")
                 if value == "DONE":
-                    return
+                    return not cleanup_failed
                 if value in (guest.APPLY if phase == "apply" else guest.RESTORE):
                     save(vm, phase + "-" + value)
                     if value == "eject":
-                        eject_usb(vm)
+                        require("usb_cleanup" not in vm.report, "duplicate ejection request")
+                        vm.report["guest_unmount_ack"] = True
+                        try:
+                            eject_usb(vm)
+                        except RuntimeError as error:
+                            # The ordinary session has already unmounted the medium.
+                            # Wait for its bounded result and collect partial evidence
+                            # after a clean shutdown; never advance to the restore boot.
+                            vm.report["usb_cleanup"]["failure"] = qmp_reason(error)
+                            save(vm, "usb-release-failed")
+                            cleanup_failed = True
             pending = pending[-80:]
             sleep(.25)
     raise TimeoutError()
@@ -209,8 +285,8 @@ def validate(data, phase):
     return data
 
 
-def inspect(vm, phase):
-    with appliance(vm, phase == "restore") as (g, build):
+def inspect(vm, phase, diagnostics=False):
+    with appliance(vm, diagnostics or phase == "restore") as (g, build):
         require(oobe(g) == vm.oobe_state, "first run changed")
         folder = guest.OUT / phase
         data = validate(json.loads(read(g, str(folder / "result.json"), 65536)), phase)
@@ -236,6 +312,8 @@ def inspect(vm, phase):
                     "active icon does not match package")
             vm.report["icons"][key] = digest
         save(vm, "checked-" + phase)
+        if diagnostics:
+            return
         require(data["passed"], "guest check failed")
         copy = guest.PERSONAL / (data["copy"] + ".png")
         require(sha(read(g, str(copy), 1024**2)) == data["copy"], "wrong personal copy")
@@ -271,12 +349,15 @@ def exercise_session(vm, secret):
             connect_usb(vm)
         else:
             require(media(vm) == {str(vm.disk): False}, "removable disk present on reboot")
-        observe(vm, phase)
+        released = observe(vm, phase)
         bound(vm, "ab")
         save(vm, phase + "-power")
-        run.normal_power(vm, "reboot" if phase == "apply" else "shutdown")
+        run.normal_power(vm, "reboot" if released and phase == "apply" else "shutdown")
         (vm.work / "ab.serial").rename(vm.work / (phase + ".serial"))
-        inspect(vm, phase)
+        inspect(vm, phase, diagnostics=not released)
+        if not released:
+            save(vm, "usb-release-failed")
+            raise RuntimeError("incomplete QMP release")
     vm.report.update(clean_shutdown=True, passed=True)
     save(vm, "finished")
 
