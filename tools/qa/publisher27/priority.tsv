@@ -1,0 +1,29 @@
+be.alexandervanhee.gradia	review	截图标注和分享	可测合成图片标注。屏幕抓取须由真实门户确认，分享与外发不测试。
+com.github.dynobo.normcap	hold	图片文字录入	联网并可访问图片、托盘及桌面 Shell 接口。截图、剪贴板与中文 OCR 词库须另验。
+com.github.finefindus.eyedropper	review	界面设计取色	需实测屏幕取色门户、拒绝及撤销。能开窗口不能证明全局取色。
+com.github.flxzt.rnote	review	课堂手写及讲义批注	可读写文档、图片、桌面及 GVfs。音频权限和压感笔、触控、录音未测试。
+com.github.huluti.Curtail	review	上传前图片压缩	可读写个人目录。仅在隔离副本上测压缩及覆盖行为。
+com.github.qarmin.szyszka	hold	批量整理资料文件名	个人目录和多处挂载目录可写。需另验重命名冲突、撤销、外置卷断开。
+com.toolstack.Folio	review	Markdown 笔记	可读写个人目录。需另验笔记存放路径与文件导入。
+dev.geopjr.Collision	priority	下载文件校验	可用本地合成文件核对摘要。文件选择门户和拖放须实测。
+io.github.JakubMelka.Pdf4qt	hold	合同与讲义批注	联网并获 host 文件访问。需单独评估宿主文档边界和语音服务。
+io.github.alainm23.planify	review	日程和待办	可测试本地待办。勿连接真实日历和在线账户，提醒需另验宿主服务。
+io.github.archisman_panigrahi.QuickBib	online	课程论文引用	DOI 查询依赖外部服务。无账户窗口无法证明联网查询或中文条目效果。
+io.github.faridjaff.StickyNotesCanvas	priority	便笺和任务安排	可验本地便笺。不能从独立窗口推断桌面常驻或自启动行为。
+io.github.ferraridamiano.ConverterNOW	review	日常单位换算	可测静态单位。汇率数据联网刷新不测试，也不作为金融信息来源。
+io.github.finefindus.Hieroglyphic	review	公式排版查符号	需另验联网及符号库覆盖。普通窗口不证明手绘识别效果。
+io.github.gimletlove.imagecompare	priority	图片校样	可用合成双图比对。KDE 设置只读，需验证在非 KDE 桌面打开。
+io.github.mihnea_radulescu.quickpdfjoin	priority	合并证明与扫描件	可用合成 PDF 合并回读。需验证文件选择与输出路径。
+io.gitlab.adhami3310.Converter	priority	图片格式及尺寸转换	可用合成图回读像素与格式。需验证导入导出门户。
+io.gitlab.gjwu.pdf-tinkerer	review	整理 PDF 页序	文档、桌面、图片、下载等目录直接可写，且仅声明 X11。先验证副本处理。
+io.gitlab.news_flash.NewsFlash	online	资讯订阅	账号与 RSS 获取、音频播放不在隔离测试范围。不能将订阅选择页计成功。
+me.broken_by.PdfMetadataEditor	review	文档属性整理	个人目录可写且仅声明 X11。需另验合成文件回读与作者信息保护。
+net.ffkkinos.Wildcard	priority	本地文本匹配	可测本地合成字符串。属开发者工具，不代表大众下载热度。
+org.gaphor.Gaphor	review	流程与项目建模	可读写个人目录。需验证空白模型创建、保存与重开。
+org.gnome.World.Citations	review	论文参考文献整理	可创建文档下 Bibliography 子目录。BibTeX 离线可另测，联网补全未验。
+org.gnome.design.Contrast	priority	无障碍配色检查	可测手动输入色值。屏幕拾色须另验门户授权。
+org.kde.qrca	hold	生成和识别二维码	联网并声明全部设备。摄像头门户拒绝不能阻断所有直接设备访问。未进行实物扫码。
+org.qownnotes.QOwnNotes	hold	本地 Markdown 笔记	联网且个人目录可写。需评估同步、插件与资料权限，不接真实云账户。
+org.scratchmark.Scratchmark	priority	撰写 Markdown	可测无账户新文档。需另验中文输入和保存重开。
+org.triliumnotes.Trilium	review	树形个人知识库	联网且可只读访问多类资料。若首次配置涉及登录或协议仅留待审，不自动同意。
+se.sjoerd.Graphs	priority	实验及统计绘图	可用合成数据绘图。窗口显示不能替代曲线导出与数值回读。
