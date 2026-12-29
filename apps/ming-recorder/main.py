@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+from contextlib import ExitStack
 import logging
 import threading
 import time
@@ -17,6 +18,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, Gio, Gtk, Pango
 
+from lib.encoder import storage_lease
 from lib.capture import AUDIO_ERRORS, LOW_SPACE, Capture
 from lib.studio_art import illustration
 from lib.portal import CaptureCancelled, explicit_x11
@@ -129,8 +131,13 @@ class Recorder(Gtk.Application):
     def open_folder(self, *_):
         path = RECORD_DIR if self.record_mode.get_active() else SCREENSHOT_DIR
         try:
-            path.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
+            with ExitStack() as stack:
+                item = storage_lease(stack, 'videos' if self.record_mode.get_active() else 'pictures')
+                if item:
+                    path = item.path
+                else:
+                    path.mkdir(parents=True, exist_ok=True)
+        except (ValueError, OSError) as error:
             self.show_error('无法打开保存文件夹。', str(error))
             return
         self.launch(path)
@@ -465,7 +472,7 @@ class Recorder(Gtk.Application):
             self.capture = Capture(RECORD_DIR / name,
                                    lambda error: GLib.idle_add(self.record_error, error),
                                    audio=audio, allow_x11_fallback=fallback,
-                                   quality=PROFILES[self.quality.get_selected()].key)
+                                   quality=PROFILES[self.quality.get_selected()].key, automatic=True)
             self.capture.start()
         except Exception as error:
             self.record_error(str(error))
@@ -568,7 +575,7 @@ class Recorder(Gtk.Application):
 
         def work():
             try:
-                final = save_screenshot(path, mode, cancelled=cancel.is_set, allow_x11_fallback=fallback)
+                final = save_screenshot(path, mode, cancelled=cancel.is_set, allow_x11_fallback=fallback, automatic=True)
                 GLib.idle_add(self.screenshot_finished, final)
             except CaptureCancelled:
                 GLib.idle_add(self.screenshot_finished, None)

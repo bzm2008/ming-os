@@ -2,6 +2,7 @@
 """Ming Toolbox: official software, stable tools, and per-app experiments."""
 
 import argparse
+from contextlib import contextmanager
 import importlib.util
 import importlib.machinery
 import json
@@ -12,6 +13,33 @@ import stat
 import subprocess
 import sys
 import threading
+
+
+@contextmanager
+def wine_cache(home, app_id):
+    """Relocate verified installer downloads only, never a Wine prefix."""
+    base = pathlib.Path("/usr/local/lib/ming-os")
+    if (base / "ming_storage_routes.py").is_file() and home == pathlib.Path.home() and os.geteuid():
+        if str(base) not in sys.path:
+            sys.path.insert(0, str(base))
+        from ming_storage_routes import lease, MIB
+        with lease(home, "cache", 128 * MIB) as item:
+            if item:
+                if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,80}", app_id):
+                    raise ValueError("安装包标识无效。")
+                cache = item.pinned / ("wine-" + app_id)
+                cache.mkdir(mode=0o700, exist_ok=True)
+                info = cache.lstat()
+                if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                        or info.st_mode & 0o077 or info.st_dev != item.target.root.device):
+                    raise ValueError("软件包缓存目录不安全。")
+                item.verify(home)
+                yield cache, item
+                return
+    cache = home / ".cache" / "ming-os" / "wine-downloads" / app_id
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    cache.chmod(0o700)
+    yield cache, None
 
 
 def _load_ui_tokens():
@@ -466,25 +494,26 @@ class ToolboxController:
                         "error": "Wine 交接请求版本与受信目录不一致。",
                     })
             artifact = item["artifact"]
-            cache = self.home / ".cache" / "ming-os" / "wine-downloads" / str(app_id)
-            cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-            cache.chmod(0o700)
-            destination = cache / artifact["filename"]
-            if destination.is_symlink():
-                destination.unlink()
-            downloader = self.downloader or core.SecureDownloader()
-            download = downloader.download(
-                artifact["url"], destination, artifact["sha256"])
-            if not download.get("ok"):
-                return finish({"ok": False, "state": "download_failed", "error": "Wine 安装包下载或校验失败。"})
-            result = _load_wine_module().WineInstaller(home=self.home).install_managed(
-                destination,
-                item["wine_app_id"],
-                item["artifact"]["executable"],
-                item.get("name") or app_id,
-                version=item.get("version"),
-                artifact_sha256=artifact["sha256"],
-            )
+            with wine_cache(self.home, str(app_id)) as (cache, managed):
+                destination = cache / artifact["filename"]
+                if destination.is_symlink():
+                    raise ValueError("安装包不能是符号链接。")
+                reserve = managed.target.root.available - managed.target.budget if managed else 0
+                downloader = self.downloader or core.SecureDownloader(reserve_bytes=reserve)
+                download = downloader.download(
+                    artifact["url"], destination, artifact["sha256"])
+                if not download.get("ok"):
+                    return finish({"ok": False, "state": "download_failed", "error": "Wine 安装包下载或校验失败。"})
+                if managed:
+                    managed.verify(self.home)
+                result = _load_wine_module().WineInstaller(home=self.home).install_managed(
+                    destination,
+                    item["wine_app_id"],
+                    item["artifact"]["executable"],
+                    item.get("name") or app_id,
+                    version=item.get("version"),
+                    artifact_sha256=artifact["sha256"],
+                )
             if not result.get("ok"):
                 result.setdefault("state", "install_failed")
                 result.setdefault("source", str(item.get("name") or app_id))
