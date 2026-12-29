@@ -60,9 +60,13 @@ def select_disposable_storage(vm):
     """Choose the disk by the visible selection, never by relative disk order."""
     media = json.loads((vm.out / 'live-media.json').read_bytes())
     writable = [disk['name'] for disk in media['drives'] if not disk['readonly']]
+    cow = getattr(vm, 'cow_check', False)
+    if cow:
+        from storage_cow import validate_selection
+        validate_selection(vm,media)
     require(vm.storage_check and vm.disk == vm.work / "disposable.qcow2"
             and vm.disk_gib == 48 and media["network"] == "none" and vm.size == (1280, 800)
-            and writable == ["disposable.qcow2"] and len(media["drives"]) == 5,
+            and (cow or writable == ["disposable.qcow2"]) and len(media["drives"]) == 5,
             "refusing a non-lab or ambiguous installation target")
     from interaction_gui import move
     for attempt in range(6):
@@ -73,9 +77,11 @@ def select_disposable_storage(vm):
         for observed in fields:
             match = re.search(r"48[.,]00GiB\(/dev/(vd[ab])\)", observed, re.I)
             if match:
+                if cow:
+                    require(attempt > 0, 'fixture requires a different initial disk')
                 target = "/dev/" + match.group(1).lower()
                 (vm.out / "storage-install-target.json").write_text(json.dumps(
-                    dict(device=target, size_gib=48, selection_attempt=attempt, other_drives_readonly=True)))
+                    dict(device=target, size_gib=48, selection_attempt=attempt, other_drives_readonly=not cow)))
                 return observed, target
         if attempt == 5:
             break
@@ -163,9 +169,13 @@ def select(vm,iso):
     if getattr(vm, 'storage_check', False):
         from storage_probe import windows_count
         drive_count += windows_count(vm)
-    require(media['network']=='none' and len(media['drives']) == drive_count and
-            [d['name'] for d in media['drives'] if not d['readonly']]==['disposable.qcow2'],
-            'unexpected writable media')
+    if getattr(vm, 'cow_check', False):
+        from storage_cow import validate_selection
+        validate_selection(vm, media)
+    else:
+        require(media['network']=='none' and len(media['drives']) == drive_count and
+                [d['name'] for d in media['drives'] if not d['readonly']]==['disposable.qcow2'],
+                'unexpected writable media')
     time.sleep(1)
     end=time.monotonic()+(25 if getattr(vm,'virgl_phase',None)=='live' else 0)
     while True:

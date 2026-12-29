@@ -95,7 +95,11 @@ class VM:
                 raise ValueError('expected an offline installed preservation guest')
             args.extend(windows_arguments(self))
             extra=1
+        writable_lab = getattr(self, 'cow_check', False)
         probe_disks = name in ('live', 'installed') and getattr(self, 'storage_check', False)
+        # Only the writable-secondary witness disconnects all data disks
+        # before the very first cold boot. Keep its primary serial stable.
+        writable_live = writable_lab and name == 'live'
         if probe_disks or name.startswith('storage-'):
             # Give the new QCOW2 an explicit controller before any data image.
             # Implicit virtio disks can be enumerated after explicit devices.
@@ -109,8 +113,13 @@ class VM:
             from storage_probe import windows_arguments, windows_count
             if nic != 'none' or bool(iso) != (name == 'live') or self.firmware not in ('bios', 'uefi'):
                 raise ValueError('unexpected multi-disk fixture environment')
-            args.extend(windows_arguments(self))
-            extra = windows_count(self)
+            if writable_live:
+                from storage_cow import prepare
+                prepare(self, args, boot_disk)
+                extra = windows_count(self)
+            elif not writable_lab:
+                args.extend(windows_arguments(self))
+                extra = windows_count(self)
         if name.startswith('storage-'):
             from storage_probe import arguments, extra_devices, PHASES
             phase = name[8:]
@@ -204,13 +213,18 @@ class VM:
                  phase=name,physical_gpu=False,isolated=True,verified_by='QMP')))
         disks = [d['inserted'] for d in self.call('query-block') if 'inserted' in d]
         disks = [d for d in disks if not d['file'].endswith('.fd')]
-        if probe_disks:
+        if writable_live:
+            from storage_cow import connected
+            connected(self, disks, iso)
+        elif probe_disks:
             writable = [item['file'] for item in disks if not item['ro']]
             large_disks = [item["file"] for item in disks
                            if item["image"]["virtual-size"] == self.disk_gib * 1024**3]
             if writable != [str(self.disk)] or large_disks != writable:
                 raise RuntimeError('the disposable system disk must be the only writable disk')
-        if sorted(d['drv'] for d in disks) != ['qcow2'] + ['raw'] * (extra + int(bool(iso))):
+        expected = (['qcow2'] * 4 + ['raw'] if writable_live
+                    else ['qcow2'] + ['raw'] * (extra + int(bool(iso))))
+        if sorted(d['drv'] for d in disks) != expected:
             raise RuntimeError('unexpected virtual media')
         (self.out/f'{name}-media.json').write_text(json.dumps({
             'phase':name,'firmware':self.firmware,'memory_mib':self.memory,'network':'restricted' if update or name in ('compat-hardware','vendor-session') else ('user-nat' if net else 'none'),
@@ -606,6 +620,9 @@ def cold_boot(vm,secret,cycles):
     if getattr(vm, 'storage_check', False):
         from storage_probe import verify_windows
         verify_windows(vm, 'after-live')
+        if getattr(vm, 'cow_check', False):
+            from storage_cow import compare
+            compare(vm, 'after-live')
     vm.boot('installed')
     signin(vm,secret,True)
     if getattr(vm, "vendor_check", False):
@@ -667,6 +684,10 @@ def cold_boot(vm,secret,cycles):
     if vm.input_check:
         from input_gui import exercise as check_input
         check_input(vm)
+        return
+    if getattr(vm, 'cow_check', False):
+        from storage_cow import verify_alone
+        verify_alone(vm)
         return
     if getattr(vm, 'storage_check', False):
         from storage_probe import exercise as check_storage
@@ -938,6 +959,7 @@ def main():
     specialized.add_argument('--input-check', action='store_true')
     specialized.add_argument('--storage-check', action='store_true')
     specialized.add_argument('--c04-layout-only', action='store_true')
+    specialized.add_argument('--cow-check', action='store_true')
     specialized.add_argument('--lightweight-check', action='store_true')
     args=ap.parse_args()
     iso=verified_iso(args.media.resolve())
@@ -953,7 +975,8 @@ def main():
         vm.player_check = args.player_check
         vm.input_check = args.input_check
         vm.c04_layout_only = args.c04_layout_only
-        vm.storage_check = args.storage_check or args.c04_layout_only
+        vm.cow_check = args.cow_check
+        vm.storage_check = args.storage_check or args.c04_layout_only or args.cow_check
         if args.c04_layout_only:
             from ab_probe import BASE
             expected = json.loads((out/'build.json').read_bytes())
@@ -979,6 +1002,9 @@ def main():
             if vm.storage_check and hasattr(vm, 'original_windows'):
                 from storage_probe import verify_windows
                 verify_windows(vm, 'final')
+                if vm.cow_check and getattr(vm, 'cow_prepared', False) and not (vm.out/'storage-logical-final.json').exists():
+                    from storage_cow import compare
+                    compare(vm, 'final')
             for serial in vm.work.glob('*.serial'):
                 rows=[s[:220] for s in serial.read_text(errors='replace').splitlines()
                       if re.search(r'Linux version|panic|error|failed|MING27|Unable to|squashfs|live-boot',s,re.I)]
