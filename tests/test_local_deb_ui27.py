@@ -156,9 +156,16 @@ class LocalDebGtkReview(unittest.TestCase):
             self.wait(lambda: self.confirm.get_sensitive() and self.confirm.get_mapped())
 
     def test_local_remote_control_warning_is_required_for_each_read(self):
-        read = self.controller.local_deb_detail
-        self.controller.local_deb_detail = lambda path: dict(read(path), package="uuyc", version="4.53.0.8311-1")
+        # APT must observe the same synthetic name and version as the GTK inspector.
+        # The empty test package contains no maintainer scripts or binaries.
+        folder = self.root / "build"
+        control = folder / "DEBIAN/control"
+        control.write_text(control.read_text().replace("ming+demo", "uuyc").replace(
+            "2:1.0~rc1-1", "4.53.0.8311-1"))
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(folder), str(self.source)],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
         self.open_review(risk=True)
+        self.assertNotIn("重新检查", self.labels())
         self.assertIn("远程服务与数据清理风险", self.labels())
         check = self.widget("deb-risk-ack")
         self.assertFalse(check.get_active())

@@ -1913,7 +1913,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
             source_title.set_text("远程服务与数据清理风险")
             source_hint.set_text("已核查的 UU 远程 4.53.0.8311-1 安装后会启动系统级远控服务。"
                                  "厂商卸载脚本还会清理多个本地账户的配置及远程协助资料。请核对版本并先备份。")
-            risk_ack.set_visible(True)
+            risk_ack.set_visible(not issue and not controller.live_mode())
         if plan is not None:
             policy = controller.core.install_review()
             dependency_box.set_visible(True)
