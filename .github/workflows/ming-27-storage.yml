@@ -41,5 +41,8 @@ jobs:
           path: |
             ${{ runner.temp }}/frames/*.json
             ${{ runner.temp }}/frames/storage-*.png
+            ${{ runner.temp }}/frames/layout.png
+            ${{ runner.temp }}/frames/summary.png
+            ${{ runner.temp }}/frames/finished.png
             ${{ runner.temp }}/frames/passed.txt
           retention-days: 7
