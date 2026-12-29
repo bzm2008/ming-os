@@ -32,6 +32,8 @@ LINK = '/etc/systemd/system/multi-user.target.wants/ming-qa-catalog-installed.se
 ENTRY = '/etc/xdg/autostart/ming-qa-catalog-installed.desktop'
 FILES = {'/usr/local/bin/ming-store': 'ming-store.py', '/usr/local/sbin/ming-store-control': 'ming-store-control.py',
          '/usr/local/lib/ming-os/ming-store-core.py': 'ming-store-core.py', str(guest.CATALOG): 'ming-store-catalog/debian-apt.json'}
+FILES.update({'/usr/local/lib/ming-os/' + name: name for name in
+              ('ming_market27.py','ming_install_review.py','ming_apt_plan.py')})
 IMMUTABLE = ('/etc/hosts', '/etc/apt/sources.list.d/ming-debian.list', '/etc/apt/ming27/auto-main.list',
              '/etc/apt/ming27/auto-security.list', '/usr/local/bin/ming-authorized-action',
              '/usr/share/polkit-1/actions/org.mingos.store.manage.policy')
@@ -264,6 +266,16 @@ def host_readback(vm, phase, completed):
             if data.get('outcome') == 'detail-timeout' and 'detail_failure_sha256' in data:
                 read_screenshot(vm, g, phase + '-detail-failure', data['detail_failure_sha256'])
                 row['guest']['detail_failure_sha256'] = data['detail_failure_sha256']
+            if phase == 'install' and data.get('dependency_count') is not None:
+                count = data['dependency_count']
+                digest = data['expected_plan_digest']
+                require(type(count) is int and count == len(vm.plan['archives']) - 1
+                        and type(digest) is str and dep.SHA.fullmatch(digest), 'review scope')
+                row['guest'].update(dependency_count=count, expected_plan_digest=digest)
+                if data.get('dependency_accepted') is True:
+                    require(count > 0, 'unexpected supplemental approval')
+                    read_screenshot(vm, g, 'install-dependencies', data['dependency_sha256'])
+                    row['guest'].update(dependency_accepted=True, dependency_sha256=data['dependency_sha256'])
             if data.get('detail_verified') is True:
                 read_screenshot(vm, g, phase + '-detail', data['detail_sha256'])
                 row['guest']['detail_sha256'] = data['detail_sha256']
@@ -301,7 +313,9 @@ def host_readback(vm, phase, completed):
                     and all(row['guest'].get(flag) is True for flag in flags)
                     and all(row['guest'].get(label, {}).get('normal_exit') is True for label in labels)
                     and (phase != 'install' or (row['guest'].get('cache_verified') is True
-                         and row['guest'].get('cache_count') == len(vm.plan['archives']))), 'incomplete installed Store acceptance')
+                         and row['guest'].get('cache_count') == len(vm.plan['archives'])
+                         and row['guest'].get('dependency_count') == len(vm.plan['archives']) - 1
+                         and (len(vm.plan['archives']) == 1 or row['guest'].get('dependency_accepted') is True))), 'incomplete installed Store acceptance')
             row['passed'] = True
 
 

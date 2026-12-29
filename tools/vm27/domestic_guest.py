@@ -613,7 +613,9 @@ class Session:
                 self.search = True
             return None
         cards = [w for w in ui["mapped"](main) if isinstance(w, Gtk.Button)
-                 and w.has_css_class("store-shortcut") and plan["name"] in ui["labels"](w)
+                 and w.has_css_class("store-shortcut") and any(
+                     title == plan["name"] or title.startswith(plan["name"] + "（") and title.endswith("）")
+                     for title in ui["labels"](w))
                  and button(w.get_parent(), "打开")]
         if len(cards) == 1:
             ui["activate"](cards[0])

@@ -45,6 +45,30 @@ def catalog_entry(catalog, package):
     return {'app': package, 'name': name, 'desktop': desktop, 'remove_expected_version': None}
 
 
+def exact_cached_preview(plan, preview):
+    # The host checked each archive against the suite-specific signed index.
+    # No other version, local file, network request or prior installation is eligible.
+    if (preview.get('ok') is not True or preview.get('needs_network') is not False
+            or preview.get('download_bytes') != 0 or preview.get('primary',{}).get('name') != plan['app']
+            or not re.fullmatch(r'[0-9a-f]{64}', str(preview.get('digest', '')))):
+        return False
+    archives = {r['package']:(r['version'], r['architecture'], r['size'], r['sha256']) for r in plan['archives']}
+    if len(archives) != len(plan['archives']) or type(preview.get('dependencies')) is not list:
+        return False
+    entries = [preview['primary']] + preview['dependencies']
+    if len(entries) != len(archives):
+        return False
+    for item in entries:
+        if (item.get('cached') is not True or item.get('previous_version') is not None
+                or item.get('download_bytes') != 0 or not all(
+                    origin in ('Debian trixie main','Debian trixie-updates main','Debian trixie-security main')
+                    for origin in item.get('source','').split(' / '))
+                or archives.pop(item.get('name'),None) != (
+                    item.get('version'),item.get('architecture'),item.get('archive_bytes'),item.get('sha256'))):
+            return False
+    return not archives
+
+
 def matching_transaction(payload, plan, action, uid, request_id):
     """Removal is identity-bound and package state is checked separately.
 

@@ -13,6 +13,25 @@ spec.loader.exec_module(select)
 
 
 class InstalledCatalogTests(unittest.TestCase):
+    def test_supplement_only_accepts_exact_signed_offline_archives(self):
+        archives = [dict(package=name, version='2:3.1', size=42, architecture='amd64', sha256=digest*64)
+                    for name, digest in (('treesheets','c'), ('sample-lib','d'))]
+        primary, dep = [dict(name=r['package'],version=r['version'],architecture=r['architecture'],
+                             source='Debian trixie main',archive_bytes=r['size'],sha256=r['sha256'],
+                             cached=True,previous_version=None,download_bytes=0) for r in archives]
+        plan = dict(app='treesheets',archives=archives)
+        preview = dict(primary=primary,dependencies=[dep],ok=True,needs_network=False,
+                       digest='e'*64,download_bytes=0)
+        self.assertTrue(select.exact_cached_preview(plan, preview))
+        for change in (dict(ok=False), dict(needs_network=True), dict(download_bytes=1), dict(digest='missing'),
+                       dict(primary=dep,dependencies=[primary]),dict(dependencies=[]),
+                       dict(dependencies=[dep,dep]),dict(dependencies=[primary])):
+            self.assertFalse(select.exact_cached_preview(plan,dict(preview,**change)))
+        for change in (dict(cached=False), dict(previous_version="1"), dict(download_bytes=1),
+                       dict(source='Debian trixie main / Other'),dict(source='本地 DEB'),
+                       dict(sha256='f'*64),dict(version='4'),dict(architecture='all'),dict(archive_bytes=6)):
+            self.assertFalse(select.exact_cached_preview(plan,dict(preview,dependencies=[dict(dep,**change)])))
+
     def test_exact_request_and_reject_unapproved_app(self):
         with tempfile.TemporaryDirectory() as directory:
             request = Path(directory) / 'request.json'

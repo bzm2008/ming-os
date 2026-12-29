@@ -25,12 +25,12 @@ CONTENT = b'Ming installed catalog synthetic document\n'
 PHASES = ('install', 'remove')
 ORDERS = {'install': ('session', 'detail', 'authorization', 'transaction', 'first-window', 'reopened', 'done'),
           'remove': ('session', 'detail', 'cold-reopened', 'authorization', 'transaction', 'done')}
-ERRORS = ('identity', 'fixture', 'catalog', 'candidate', 'cache', 'apt-plan', 'session-invalid', 'detail-timeout',
+ERRORS = ('identity', 'fixture', 'catalog', 'candidate', 'cache', 'apt-plan', 'dependency-dialog', 'session-invalid', 'detail-timeout',
           'request', 'agent', 'message', 'focus-lost', 'authorization-timeout', 'transaction-timeout', 'transaction-failed',
           'readback', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate', 'unexpected')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from selection import APPS, catalog_entry, matching_transaction, require
+from selection import APPS, catalog_entry, exact_cached_preview, matching_transaction, require
 
 
 def result(phase):
@@ -247,6 +247,9 @@ class Session:
         require(marker(), 'fixture')
         mark('session')
         preflight()
+        self.dependency_summary = self.dependency_lines = None
+        if phase == 'install':
+            self.check_proposal()
         self.step = 'detail'
         self.started = time.monotonic()
         self.reason = 'detail-timeout'
@@ -255,6 +258,39 @@ class Session:
         self.raised = 0
         self.launcher = None
         self.pending_launch = None
+
+    def check_proposal(self):
+        policy = runpy.run_path('/usr/local/lib/ming-os/ming_install_review.py')
+        preview = runpy.run_path('/usr/local/lib/ming-os/ming_apt_plan.py')['preview']
+        expected = preview(plan['app'] + '=' + plan['version'], plan['app'], plan['version'])
+        require(exact_cached_preview(plan, expected), 'apt-plan')
+        packet = policy['confirm_packet'](expected)
+        self.dependency_summary = policy['summary'](packet)
+        self.dependency_lines = policy['detail_lines'](packet)
+        data['dependency_count'] = len(packet['dependencies'])
+        data['expected_plan_digest'] = expected['digest']
+
+    def confirm_supplement(self):
+        dialogs = [w for w in Gtk.Window.list_toplevels()
+                   if isinstance(w, Adw.MessageDialog) and w.get_mapped()]
+        if not dialogs:
+            return False
+        require(len(dialogs) == 1 and phase == 'install' and self.dependency_lines, 'dependency-dialog')
+        dialog = dialogs[0]
+        if not dialog.is_active() or data.get('dependency_accepted'):
+            return True
+        require(not owner['focused_agent']() and dialog.get_heading() == '补齐依赖并继续安装？'
+                and dialog.get_close_response() == 'cancel' and dialog.get_default_response() == 'cancel'
+                and dialog.get_body() == self.dependency_summary
+                and ui['labels'](dialog.get_extra_child()) == [self.dependency_lines]
+                and not matching_request() and state() == desired(False) and marker()
+                and owner['session'](self.bus)[1] is False, 'dependency-dialog')
+        accept = ui['button'](dialog, '补齐依赖并安装')
+        require(accept and ui['button'](dialog,'取消'), 'dependency-dialog')
+        data['dependency_sha256'] = capture('install-dependencies')
+        data['dependency_accepted'] = True
+        ui['activate'](accept)
+        return True
 
     def detail_button(self, main):
         if not self.search:
@@ -268,7 +304,9 @@ class Session:
             # Installed shortcut rows expose Open. Remove is intentionally
             # available only after entering the genuine application detail.
             named = [w for w in ui['mapped'](main) if isinstance(w, Gtk.Button)
-                     and w.has_css_class('store-shortcut') and plan['name'] in ui['labels'](w)]
+                     and w.has_css_class('store-shortcut') and any(
+                         title == plan['name'] or title.startswith(plan['name'] + '（') and title.endswith('）')
+                         for title in ui['labels'](w))]
             cards = [w for w in named if ui['button'](w.get_parent(), '安装' if phase == 'install' else '打开')]
             data['search_named_cards'] = len(named)
             data['search_available_cards'] = len(cards)
@@ -283,9 +321,12 @@ class Session:
         return None
 
     def challenge(self, age):
+        if self.confirm_supplement():
+            return
         self.reason = 'request'
         if not matching_request():
             return
+        require(not self.dependency_lines or data.get('dependency_accepted') is True, 'dependency-dialog')
         self.reason = 'agent'
         if not owner['focused_agent']():
             if self.raised < 3 and age > self.raised * 3 + 1:
