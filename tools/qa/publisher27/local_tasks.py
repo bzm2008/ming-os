@@ -1,5 +1,6 @@
 """Only synthetic offline desktop workloads. No in-app consent, sign-in or networking."""
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -363,14 +364,11 @@ def collision(find_window, capture, close):
     expected = digest(source)
     process = launch(COLLISION, [source], find_window)
     window, _, geo = find_window(COLLISION)
-    for _ in range(24):
-        press_if_active(window, "Tab")
-        press_if_active(window, "ctrl+a")
-        press_if_active(window, "ctrl+c")
-        if clipboard().lower() == expected:
-            break
-    else:
-        raise ValueError("no independently matching SHA256 result")
+    # The verified 3.14.1 UI places the SHA256 copy button in row 3.
+    x, y, w, h = geo
+    require((w, h) == (600, 460) and int(active()[0]) == int(window, 16), "unrecognized digest window")
+    command("xdotool", "mousemove", str(x + round(w * .81)), str(y + round(h * .42)), "click", "1")
+    wait_for(lambda: "".join(clipboard().lower().split()) == expected, "SHA256 copy readback", 4)
     proof = capture(geo, True)
     close(COLLISION, window)
     require(process.wait(8) == 0 and digest(source) == expected, "input or exit")

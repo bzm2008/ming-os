@@ -230,6 +230,11 @@ def offline(app_id, phase):
     record = before(app_id)
     digest = persistence(app_id)
     for attempt in range(1 if phase == "old" else 2):
+        # Flatpak unregisters a just-terminated instance asynchronously.
+        for _ in range(25):
+            if not process_list():
+                break
+            time.sleep(0.2)
         check(not process_list(), "stale process")
         started = time.monotonic()
         fp.launch_app(record)
