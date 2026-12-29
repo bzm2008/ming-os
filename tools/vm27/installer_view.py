@@ -90,6 +90,11 @@ def select_disposable_storage(vm):
     raise RuntimeError("could not identify the unique 48 GiB virtual disk from the partition selector")
 
 
+def summary_devices(review):
+    # Test fixture identities only. Do not use for real-device discovery.
+    return set(re.findall(r"/dev/(?:[sv]d[a-z]|nvme[0-9]+n[0-9]+|mmcblk[0-9]+)",review.lower()))
+
+
 def disk_option(im):
     # The installer sometimes inserts a two-line disk overview, moving the
     # one visible option. Only recognize a complete unselected radio circle.

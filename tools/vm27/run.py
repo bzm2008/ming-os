@@ -894,12 +894,17 @@ def exercise(vm,iso,cycles):
         raise RuntimeError('summary not reached; review the unfilled form')
     if target not in summary or gib not in disk:
         raise RuntimeError('target not confirmed in summary')
-    if getattr(vm, 'storage_check', False):
-        unexpected = [node for node in re.findall(r'/dev/(?:[sv]d[a-z]+|nvme[0-9]+n[0-9]+)', summary)
-                      if node != target]
-        if unexpected:
-            raise RuntimeError('installation summary includes an unselected disk')
     vm.capture('summary')
+    if getattr(vm, 'storage_check', False):
+        # The isolated machine has exactly two virtio disks, one NVMe and
+        # one USB drive. OCR normalizes whitespace before Chinese/English
+        # captions, so "/dev/vda ext4" must not become a phantom "vdaext".
+        from installer_view import summary_devices
+        nodes = summary_devices(summary)
+        (vm.out/'storage-summary.json').write_text(json.dumps(dict(
+            system_target=target, observed=sorted(nodes), match=nodes=={target})))
+        if nodes != {target}:
+            raise RuntimeError('installation summary includes an unselected disk')
     print('Confirmed installer summary on the single empty virtual disk',flush=True)
     vm.click(1010,632)
     time.sleep(3)
