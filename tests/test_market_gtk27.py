@@ -32,6 +32,11 @@ QUERIES = (
     ("网易云音乐", ("netease-cloud-music",)),
     ("Kimi", ("kimi",)),
     ("哔哩哔哩", ("bilibili",)),
+    ("随手记", ("note-gen",)),
+    ("InkNote", ("inknote",)),
+    ("ziliaozhengli", ("noteboard",)),
+    ("yuyinshuru", ("handy",)),
+    ("zhuanxie", ("vibe",)),
 )
 CATEGORIES = (
     ("办公文档", "wps"),
@@ -438,6 +443,28 @@ class MarketGTK(unittest.TestCase):
         finally:
             self.save_report()
 
+    def portable_case(self):
+        heading, _, _ = self.enter_search("Saber", ())
+        self.assertIn("搜索结果",heading.get_text())
+        title="Saber（手写笔记）"
+        shortcut=self.wait(lambda w: isinstance(w,self.Gtk.Button) and w.has_css_class("store-shortcut")
+                           and "个人应用 · AppImage" in (w.get_tooltip_text() or "")
+                           and any(label.get_text()==title for label in self.labels(w)),self.page)
+        self.reveal(shortcut)
+        labels=self.result_measurement(shortcut)
+        self.assertIn("查看",self.button_labels(shortcut.get_parent()))
+        self.choose(shortcut)
+        self.heading(title)
+        button=self.button(self.page,"查看本机状态")
+        self.reveal(button)
+        self.assertTrue(button.get_sensitive())
+        self.assertNotIn("安装",self.button_labels(self.page))
+        self.assertNotIn("授权并安装",self.button_labels(self.page))
+        self.assertTrue(any("1.38.0" in label.get_text() for label in self.labels(self.page)))
+        self.report["portable"] = {"labels":labels,"review_visible":True,
+                                   "automatic_download":False,"installed":False}
+        self.capture("portable-saber")
+
     def test_native_market(self):
         self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
         self.capture("home")
@@ -449,6 +476,7 @@ class MarketGTK(unittest.TestCase):
         self.settle(.4)
         for index, (key, query, url) in enumerate(DETAILS):
             self.record_case("detail:" + key, self.detail_case, index, key, query, url)
+        self.record_case("personal-saber", self.portable_case)
         self.report["scenario_completed"] = True
         self.assertFalse(self.report["errors"], self.report["errors"])
 

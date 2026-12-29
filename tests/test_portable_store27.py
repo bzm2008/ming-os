@@ -452,3 +452,41 @@ def test_cache_cleanup_never_unlinks_foreign_replacement(lab):
         lab.apply(progress=swap)
     assert intruder.read_bytes() == b"keep" and intruder.stat().st_nlink == 2
     assert not lab.app.managed_dir.exists()
+
+
+def test_isolated_release_list_matches_reviewed_saber_releases():
+    pins=json.loads((ROOT / "tools/qa/portable27/pins.json").read_bytes())["saber"]
+    item,=store.APPLICATIONS
+    assert item==store._entry("saber") and item.repo==pins["repository"] and item.name=="Saber"
+    for version,pin in (("current",item.current),("previous",item.previous)):
+        raw=pins[version]
+        assert pin.version==raw["tag"][1:]
+        assert all(getattr(pin,key)==raw[key] for key in ("sha256","tag","filename","release_id","asset_id","size"))
+    for other in ("vnote","seafile","Saber"):
+        with pytest.raises(store.Problem):
+            store._entry(other)
+
+
+def test_manually_installed_exact_publisher_filename_survives_update(lab):
+    source=lab.base/lab.item.previous.filename
+    source.write_bytes(lab.bodies[lab.item.previous.sha256])
+    receipt=lab.app.install(source,lab.item.previous.sha256)
+    assert receipt["ok"]
+    old=store.installed_status("foo")
+    assert old==dict(installed=True,version="1.0",update=True)
+    assert not lab.calls
+    lab.publish()
+    result=lab.apply("update")
+    assert result["managed_id"]==lab.item.previous.sha256
+    assert store.installed_status("foo")==dict(installed=True,version="2.0",update=False)
+    assert lab.apply("remove") is None
+    assert store.installed_status("foo") is None
+
+
+def test_publisher_filename_does_not_authorize_the_other_version(lab):
+    source=lab.base/lab.item.current.filename
+    source.write_bytes(lab.bodies[lab.item.previous.sha256])
+    assert lab.app.install(source,lab.item.previous.sha256)["ok"]
+    with pytest.raises(store.Problem):
+        store.review("foo")
+    assert not lab.calls

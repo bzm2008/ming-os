@@ -159,6 +159,20 @@ class MarketTests(unittest.TestCase):
                 self.assertEqual(provider.get("second")["identity"]["test"], "second")
                 self.assertEqual(["first"], [row["app_id"] for row in provider.search("first")])
 
+    def test_portable_search_uses_local_catalog_only_and_never_enters_apt_or_spark(self):
+        with mock.patch.object(store.os,"uname",return_value=mock.Mock(machine="x86_64")):
+            for query in ("Saber","手写","shouxie","AppImage","课堂","便携应用"):
+                item,=store._portable_search(query)
+                self.assertEqual("Saber（手写笔记）",market.title(item))
+                self.assertEqual("publisher-appimage",item["source_id"])
+                self.assertNotIn("package_name",item)
+                self.assertNotIn("download_url",item)
+                self.assertNotIn("publisher-appimage",store.SECTION_PROVIDERS["catalog"])
+            for held in ("Seafile","VNote","unverified"):
+                self.assertFalse(store._portable_search(held))
+        with mock.patch.object(store.os,"uname",return_value=mock.Mock(machine="aarch64")):
+            self.assertFalse(store._portable_search("Saber"))
+
     def test_home_stays_curated_and_local_flatpaks_stay_allowlisted(self):
         with mock.patch.object(self.apt, "refresh_catalog", side_effect=AssertionError("full index")):
             preview = store._store_inventory(self.controller, curated=True, home_preview=True)

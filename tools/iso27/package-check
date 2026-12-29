@@ -34,7 +34,7 @@ cmp "$partition/module.desc" "$root/usr/lib/x86_64-linux-gnu/calamares/modules/p
 cmp tools/iso27/login-preflight.py "$root/usr/lib/x86_64-linux-gnu/calamares/modules/ming-login-preflight/main.py"
 grep -Fq 'qproperty-checkable: false' "$root/etc/calamares/branding/ming/stylesheet.qss"
 grep -Fxq 'doAutologin: false' "$root/etc/calamares/modules/users.conf"
-for unit in publisher27 publisher_catalog27 publisher_ui27 flatpak27; do
+for unit in publisher27 publisher_catalog27 publisher_ui27 flatpak27 portable_ui27 portable_store27; do
     cmp "apps/ming-compat/$unit.py" "$root/usr/local/lib/ming-os/ming-compat/$unit.py"
 done
 cmp apps/ming-compat/center.py "$root/usr/local/lib/ming-os/ming-compat/center.py"

@@ -48,7 +48,15 @@ class Product:
     origins: tuple = ()
 
 
-APPLICATIONS = ()  # System code only. No external catalog, user URLs or overrides.
+# Public publisher objects verified in 52565112972. Keep this list separate
+# from the research catalog and never add an object at the request of a URL.
+APPLICATIONS = (
+    Product("saber", "Saber", "saber-notes/saber",
+        Release("1.37.2", "v1.37.2", 444111356, 743288432, "Saber-1.37.2-x86_64.AppImage", 97352184,
+                "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13"),
+        Release("1.38.0", "v1.38.0", 453960996, 776787005, "Saber-1.38.0-x86_64.AppImage", 34413048,
+                "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d")),
+)
 HEX = re.compile(r"[0-9a-f]{64}")
 API = "api.github.com"
 CDN = "release-assets.githubusercontent.com"
@@ -282,8 +290,14 @@ def _installed(app, item, *, verify=True):
     pin = next((p for p in (item.current, item.previous) if p.sha256 == record["sha256"]), None)
     previous = record.get("previous")
     home_fields = {"schema", "name", "app_id", "sha256", "size", "architecture"}
+    # A prior local import may retain the exact publisher filename.
+    # Match only the original, digest-bound version of this same product.
+    permitted_names = {item.name}
+    for edition in (item.previous,item.current):
+        if edition.sha256 == managed_id:
+            permitted_names.add(Path(edition.filename).stem)
     _require(pin and record["architecture"] == "amd64" and record["size"] == pin.size
-             and record["name"] == item.name and not record.get("retired")
+             and record["name"] in permitted_names and not record.get("retired")
              and (record["schema"] == 2 or set(record) == home_fields)
              and (previous is None or previous["sha256"] in ids),
              "已安装版本或来源不在当前版本链内，请先在兼容中心核对。")
@@ -360,6 +374,16 @@ def _plan(app, storage, item, action, *, verify=True):
     return dict(app_id=item.app_id, action=action, description=description, installed=old, can_rollback=rollback,
                 product=item, managed_id=managed_id, target=target, home=home, placement=ticket,
                 install_directory=str(directory), mount=mount, cache=cache)
+
+
+def installed_status(app_id):
+    """Read-only hint for management pages. Revalidate the payload on every action."""
+    item = _entry(app_id)
+    with _manager() as (app, storage):
+        old = _installed(app, item, verify=False)
+        if not old:
+            return None
+        return dict(installed=True, version=old["version"], update=old["sha256"] != item.current.sha256)
 
 
 def review(app_id, action="auto"):

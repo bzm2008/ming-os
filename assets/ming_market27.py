@@ -76,6 +76,7 @@ _add((OFFICE,), (
     ("obsidian", "知识库与笔记", "双链笔记 Markdown"),
     ("yank-note", "Markdown 笔记", "文档编辑"),
     ("marktext", "Markdown 编辑器", "文本写作"),
+    ("saber", "手写笔记", "手写 写字 手绘 手写板 课堂笔记 学习 作业 笔记 shouxie biji shouxie bi ji shouxiebiji"),
     ("note-gen", "笔记整理", "NoteGen 本地笔记 笔记整理 随手记 文档 写作 AI 笔记 biji bijizhengli suishouji note gen"),
     ("inknote", "Markdown 写作", "InkNote ink note 本地笔记 写作 文本编辑 作文 文稿 Markdown biji xiezuo wenben"),
     ("noteboard", "本地笔记", "NoteBoard note board 笔记 文档整理 资料管理 biji wendang ziliaozhengli"),
@@ -450,7 +451,8 @@ def _fields(item):
                       *item.get("spark_tags", ()), *item.get("categories", ()),
                       item.get("category", ""), (item.get("summary") or "")[:500],
                       item.get("publisher", "")))
-    source = "Flatpak Flathub 个人应用" if item.get("source_id") == "publisher-flatpak" else ""
+    source = {"publisher-flatpak":"Flatpak Flathub 个人应用",
+              "publisher-appimage":"AppImage 个人应用 便携应用 用户安装"}.get(item.get("source_id"),"")
     return _words(key, item.get("name", ""), item.get("app_id", ""),
                   item.get("package_name", ""), cats, extra, source)
 

@@ -96,6 +96,7 @@ SOURCES = {
     "spark-public": "星火公开目录",
     "ming-local": "Ming 镜像内置",
     "local-deb": "本地 DEB",
+    "publisher-appimage": "个人应用 · AppImage",
     "flatpak": "Flatpak（可选）",
 }
 STORE_SECTIONS = ("official",)
@@ -418,6 +419,8 @@ def channel_caption(item):
         return "厂商原生 DEB"
     if item.get("source_id")=="publisher-flatpak":
         return "Flatpak · 个人安装"
+    if item.get("source_id")=="publisher-appimage":
+        return "AppImage · 个人安装"
     return "Linux 原生"
 
 
@@ -2194,6 +2197,66 @@ def _publisher_search(query):
     return results
 
 
+# Only immutable local data is considered for search. The compatibility
+# centre separately binds every operation to the two exact reviewed releases.
+PORTABLE_APPS = {
+    "saber": ("Saber", "课堂手写笔记与草图", ("办公文档", "学习教育")),
+}
+_COMPAT_IMPORT = threading.RLock()
+
+
+def _portable_search(query):
+    if os.uname().machine not in ("x86_64","amd64"):
+        return []
+    items=[]
+    for key,(name,summary,groups) in PORTABLE_APPS.items():
+        row = dict(app_id=key, name=name, summary="AppImage · "+summary, categories=list(groups),
+                   source_id="publisher-appimage", _installed_state={})
+        if MARKET.matches(row,query):
+            items.append(row)
+    return items
+
+
+def _portable_module(ui=False):
+    directory = _publisher_dir()
+    if not directory or not sys.platform.startswith("linux") or os.uname().machine not in ("x86_64","amd64"):
+        raise ValueError("个人应用组件不可用。")
+    names = ("packages","portable_store27") + (("portable_ui27",) if ui else ())
+    with _COMPAT_IMPORT:
+        for name in names:
+            path=directory/(name+".py")
+            if (path.resolve(strict=True) != path or not path.is_file()
+                    or (name in sys.modules and getattr(sys.modules[name],"__file__","") != str(path))
+                    or (pathlib.Path("/usr/local") in directory.parents and any(
+                        p.stat().st_uid!=0 or p.stat().st_mode & 0o022 for p in (path,*path.parents)))):
+                raise ValueError("个人应用组件来源不一致。")
+        sys.path.insert(0,str(directory))
+        try:
+            module=importlib.import_module(names[-1])
+        finally:
+            sys.path.remove(str(directory))
+        if any(getattr(sys.modules.get(name),"__file__","") != str(directory/(name+".py")) for name in names):
+            raise ValueError("个人应用组件不匹配。")
+        return module
+
+
+def _portable_installed():
+    """For background use only. Never download, start an app, or install here."""
+    rows=[]
+    partial=False
+    if not sys.platform.startswith("linux"):
+        return rows,partial
+    for item in _portable_search(""):
+        try:
+            status = _portable_module().installed_status(item["app_id"])
+            if status:
+                item["_installed_state"] = status
+                rows.append(item)
+        except (ImportError,OSError,ValueError,RuntimeError):
+            partial=True
+    return rows,partial
+
+
 def _publisher_panel(app_id):
     directory = _publisher_dir()
     if app_id not in PUBLISHER_RELEASES or directory is None or not sys.platform.startswith("linux"):
@@ -3355,6 +3418,21 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         dialog.open(window, None, finish)
 
     def build_detail(item, completion=None):
+        if item.get("source_id") == "publisher-appimage":
+            remember_detail(lambda: build_detail(item))
+            page_generation["value"] += 1
+            clear_results()
+            heading(MARKET.title(item))
+            if controller.live_mode():
+                add_message("请在安装系统后使用", "试用环境不会安装或更改个人应用。")
+                return
+            try:
+                if item.get("app_id") not in PORTABLE_APPS:
+                    raise ValueError("未知个人应用")
+                page.append(_portable_module(ui=True).widget(item["app_id"]))
+            except (ImportError,OSError,ValueError,RuntimeError):
+                add_message("个人应用组件不可用", "请检查兼容中心和当前系统版本。", "warning")
+            return
         if item.get("source_id") == "publisher-flatpak":
             remember_detail(lambda: build_detail(item))
             page_generation["value"] += 1
@@ -3618,7 +3696,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             button.add_css_class("store-pill")
             state = item["_installed_state"]
             app = desktop_entry(item) if state.get("installed") else None
-            if item.get("source_id") == "publisher-flatpak":
+            if item.get("source_id") in ("publisher-flatpak","publisher-appimage"):
                 button.set_label("查看")
                 button.connect("clicked", lambda _, selected=item: build_detail(selected))
             elif jobs.pending(item):
@@ -3760,7 +3838,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if source_id == "all":
                 items = with_desktop(items, query)
                 if query:
-                    items += _publisher_search(query)
+                    items += _publisher_search(query) + _portable_search(query)
                     items.sort(key=lambda item: MARKET.rank(item, query))
             elif source_id == "spark-public":
                 row = add_message("星火公开目录", "缓存仅供浏览，联网核验后才能安装匹配签名的软件。")
@@ -3862,7 +3940,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         def render(payload):
             grouped = {name: [] for name in MARKET.CATEGORIES}
             personal = _publisher_search("")
-            for item in with_desktop(payload["items"], "") + personal:
+            for item in with_desktop(payload["items"], "") + personal + _portable_search(""):
                 for group in MARKET.groups(item):
                     grouped[group].append(item)
             heading("分类")
@@ -3889,11 +3967,15 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             payload = full_index()
             history = getattr(controller, "read_log", None)
             payload["previous"] = previous_applications(payload["items"],history(limit=500) if history else [])
+            payload["portable"],payload["partial_portable"] = _portable_installed()
             return payload
 
         def render(payload):
             items = with_desktop([item for item in payload["items"] if item["_installed_state"].get("installed")], "")
+            items.extend(payload["portable"])
             heading("已安装")
+            if payload["partial_portable"]:
+                add_message("部分个人应用暂不可用", "请确认安装盘在线，或在兼容中心重新检查。", "warning")
             if payload["previous"]:
                 previous_apps = payload["previous"]
                 row = add_message("找回应用", "历史记录中有 %d 个应用当前未安装。可查看新版本，逐个确认后重新安装。" % len(previous_apps))
@@ -4032,7 +4114,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                         updates.append(dict(item, available_version=candidate, installed_version=state["version"]))
                 except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                     unavailable = True
-            return {"items": updates, "partial": unavailable or bool(payload["statuses"]),
+            personal,partial = _portable_installed()
+            return {"items": updates, "partial": unavailable or partial or bool(payload["statuses"]),
+                    "portable": [i for i in personal if i["_installed_state"]["update"]],
                     "cache": cache, "managed": managed}
 
         def render(payload):
@@ -4052,8 +4136,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             heading("其他已安装软件")
             if payload["partial"]:
                 add_message("部分软件未能检查更新", "请稍后重试或在商店设置中刷新目录。", "warning")
-            elif not payload["items"]:
+            elif not payload["items"] and not payload["portable"]:
                 add_message("本机目录未发现新版本", "可在软件源页面检查镜像与索引。")
+            if payload["portable"]:
+                shortcuts(payload["portable"])
             for item in payload["items"]:
                 add_software_row(item, forced_action="update")
 
