@@ -7,7 +7,6 @@ import os
 import re
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import struct
 import sys
@@ -23,6 +22,8 @@ from gi.repository import Atspi, Gio, GLib
 from dialog_actions import SETUP_PACKAGES, perform_dialog_action, window_title
 from PIL import Image, ImageDraw
 from Xlib import X, Xatom, display, error
+from Xlib.ext import res
+from process_identity import application_error_details, diagnostic_arguments, owned_launch_paths
 
 UID = 10001
 HOME = Path('/home/catalogfixture')
@@ -149,12 +150,33 @@ def process_owned(pid, owned):
         process = psutil.Process(pid)
         if process.uids().real != UID:
             return False
-        paths = [process.exe(), *process.cmdline()]
-        # Exact owned file path, including scripts launched by interpreters.
-        return any(value.startswith('/') and (value in owned or os.path.realpath(value) in owned)
-                   for value in paths)
+        executable = process.exe()
+        try:
+            arguments = process.cmdline()
+        except psutil.Error:
+            arguments = []
+        try:
+            directory = process.cwd()
+        except psutil.Error:
+            directory = None
+        return owned_launch_paths(executable, arguments, directory, owned)
     except (OSError, psutil.Error):
         return False
+
+
+def xresource_client_pid(conn, wid):
+    """Query the actual X-server client PID, also for legacy Tk/X11 windows."""
+    query = getattr(conn, 'res_query_client_ids', None)
+    if query is None:
+        return 0
+    try:
+        reply = query([{'client': int(wid), 'mask': res.LocalClientPIDMask}])
+        pids = {int(entry.value[0]) for entry in reply.ids
+                if entry.spec.mask & res.LocalClientPIDMask and len(entry.value) == 1
+                and int(entry.value[0]) > 1}
+        return next(iter(pids)) if len(pids) == 1 else 0
+    except (AttributeError, KeyError, TypeError, ValueError, error.XError):
+        return 0
 
 
 def tree(conn):
@@ -170,7 +192,9 @@ def tree(conn):
                 continue
             classes = {value.casefold() for value in window.get_wm_class() or ()}
             prop = window.get_full_property(conn.intern_atom('_NET_WM_PID'), Xatom.CARDINAL)
-            pid = int(prop.value[0]) if prop and len(prop.value) else 0
+            declared_pid = int(prop.value[0]) if prop and len(prop.value) else 0
+            server_pid = xresource_client_pid(conn, wid)
+            pid = server_pid or declared_pid
             transient = window.get_wm_transient_for()
             types = window.get_full_property(conn.intern_atom('_NET_WM_WINDOW_TYPE'), Xatom.ATOM)
             dialog = conn.intern_atom('_NET_WM_WINDOW_TYPE_DIALOG')
@@ -183,7 +207,8 @@ def tree(conn):
                 setup = 'claws-mail-onboarding'
             elif title == 'Session preferences - New session' and 'x2goclient' in classes:
                 setup = 'x2go-empty-session'
-            entries[int(wid)] = {'pid': pid, 'classes': classes, 'setup': setup,
+            entries[int(wid)] = {'pid': pid, 'pid_source': 'x-resource-client' if server_pid else 'net-wm-pid',
+                                 'classes': classes, 'setup': setup,
                                  'primary': transient is None and (not types or dialog not in types.value)}
         except (error.XError, TypeError, ValueError):
             continue
@@ -311,12 +336,17 @@ def launch(package, conn, path, owned, classes, fixture, label, report, log):
     def observed_primary():
         windows = primary()
         if package in SETUP_PACKAGES:
-            for window_id, row in matches().items():
-                if not row['primary']:
-                    action = handle_dialog('setup', window_id, row)
-                    if action:
-                        report.setdefault('verified_local_onboarding_actions', []).append(action)
-                        return None
+            dialogs = {window_id: row for window_id, row in matches().items() if not row['primary']}
+            for window_id, row in dialogs.items():
+                action = handle_dialog('setup', window_id, row)
+                if action:
+                    report.setdefault('verified_local_onboarding_actions', []).append(action)
+                    return None
+            if dialogs:
+                # A main window behind an unhandled modal setup is not yet
+                # available to the ordinary user. Preserve the actual modal
+                # failure instead of counting the obscured main window.
+                return None
         if not windows and time.monotonic() - started > 15 and not app_processes(owned):
             raise RuntimeError('desktop launched but package process exited or never started')
         return windows
@@ -334,7 +364,10 @@ def launch(package, conn, path, owned, classes, fixture, label, report, log):
     report['visible_primary_window'] = True
     report['first_run_setup_only'] = found[wid]['setup'] == 'claws-mail-onboarding'
     report['fixture_input'] = fixture.name if fixture else None
-    report['window_attribution'] = 'package-owned-executable' if process_owned(found[wid]['pid'], owned) else 'desktop-window-class'
+    report['window_attribution'] = 'desktop-window-class'
+    if process_owned(found[wid]['pid'], owned):
+        report['window_attribution'] = ('x-resource-package-process' if found[wid]['pid_source'] == 'x-resource-client'
+                                        else 'package-owned-executable')
     processes = {pid: started for pid, started in app_processes(owned).items() if pid not in original_processes}
     for row in found.values():
         pid = row['pid']
@@ -414,6 +447,7 @@ def launch_diagnostics(conn, owned, classes, log, target):
     diagnostics = {
         'visible_managed_windows': len(windows),
         'package_owned_window_pids': sum(process_owned(row['pid'], owned) for row in windows.values()),
+        'xresource_client_pids': sum(row['pid_source'] == 'x-resource-client' for row in windows.values()),
         'matching_desktop_classes': sum(bool(row['classes'] & classes) for row in windows.values()),
         'package_owned_processes': len(app_processes(owned)),
         'window_classes': sorted({value for row in windows.values() for value in row['classes']
@@ -422,7 +456,7 @@ def launch_diagnostics(conn, owned, classes, log, target):
     log.seek(0, os.SEEK_END)
     size = log.tell()
     log.seek(max(0, size - 128*1024))
-    message = log.read(128*1024).decode('utf-8', errors='replace').casefold()
+    message = log.read(128*1024).decode('utf-8', errors='replace')
     patterns = {
         'display': r'cannot open display|could not connect to display|xcb connection',
         'qt_platform': r'platform plugin|qt.qpa|libxcb.*not found',
@@ -433,9 +467,8 @@ def launch_diagnostics(conn, owned, classes, log, target):
         'configuration': r'configuration|config.*failed|first.run',
     }
     diagnostics['application_log_categories'] = sorted(name for name, pattern in patterns.items()
-                                                       if re.search(pattern, message))
-    diagnostics['missing_shared_libraries'] = sorted(set(re.findall(
-        r'([a-z0-9_.+-]+\.so(?:\.\d+)*):\s*cannot open shared', message)))[:20]
+                                                       if re.search(pattern, message, re.IGNORECASE))
+    diagnostics.update(application_error_details(message))
     # Capture the disposable, synthetic display even when no attributable
     # window exists. This review image is evidence of failure, not a pass.
     if not target.exists():
@@ -445,19 +478,20 @@ def launch_diagnostics(conn, owned, classes, log, target):
     return diagnostics
 
 
-def direct_exec_diagnostic(package, path, owned, log, target):
+def direct_exec_diagnostic(path, fixture, owned, log, target):
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.read(str(path), encoding='utf-8')
-    tokens = shlex.split(parser['Desktop Entry']['Exec'])
-    executable = shutil.which(tokens[0]) if tokens else None
+    arguments = diagnostic_arguments(parser['Desktop Entry'], path, fixture, owned)
     result = {'diagnostic_only': True, 'counted_as_desktop_launch': False}
-    reviewed = {'cherrytree': (['--new_window', '%f'], ['--new_window']),
-                'kylin-video': (['%U'], []), 'kernelshark': ([], [])}
-    expected, arguments = reviewed[package]
-    if not executable or executable not in owned or tokens[1:] != expected:
-        result['status'] = 'unexpected-desktop-entry'
+    if arguments is None:
+        result['status'] = 'no-exact-package-owned-desktop-executable'
         return result
-    with subprocess.Popen([executable, *arguments], stdout=log, stderr=log,
+    result['status'] = 'executed-package-owned-desktop-executable'
+    working_directory = parser['Desktop Entry'].get('Path') or None
+    if working_directory and not Path(working_directory).is_absolute():
+        result['status'] = 'unsupported-relative-working-directory'
+        return result
+    with subprocess.Popen(arguments, stdout=log, stderr=log, cwd=working_directory,
                           stdin=subprocess.DEVNULL) as process:
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and process.poll() is None:
@@ -524,12 +558,16 @@ def main():
                     observed = OUT / f'{label}.png'
                     target = OUT / f'{label}-failure.png' if observed.exists() else observed
                     launch_report['diagnostics'] = launch_diagnostics(conn, owned, classes, app_log, target)
-                    if package in {'cherrytree', 'kylin-video', 'kernelshark'} and not app_processes(owned):
+                    if not app_processes(owned):
                         with tempfile.TemporaryFile() as direct_log:
                             target = OUT / f'{label}-direct.png'
-                            launch_report['direct_diagnostic'] = direct_exec_diagnostic(package, path, owned, direct_log, target)
-                            launch_report['direct_diagnostic']['log'] = launch_diagnostics(
-                                conn, owned, classes, direct_log, target)
+                            try:
+                                diagnostic = direct_exec_diagnostic(path, fixture, owned, direct_log, target)
+                            except (OSError, ValueError, subprocess.SubprocessError) as diagnostic_error:
+                                diagnostic = {'diagnostic_only': True, 'counted_as_desktop_launch': False,
+                                              'status': type(diagnostic_error).__name__}
+                            diagnostic['log'] = launch_diagnostics(conn, owned, classes, direct_log, target)
+                            launch_report['direct_diagnostic'] = diagnostic
                     if package == 'kylin-video':
                         # Debian source sends its startup messages to this
                         # specific synthetic fixture log rather than stderr.
