@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import tempfile
 
 from PIL import Image, ImageChops, ImageStat
 from pilot import command, event
