@@ -1,7 +1,7 @@
 name: Ming 27 release catalog lifecycle
 on:
   push:
-    branches: ['codex/ming-os-27-*', 'codex/ming-27-*']
+    branches: [codex/ming-os-27-release]
     paths: ['tools/qa/catalog-release27/request.json']
   workflow_dispatch:
     inputs:
@@ -23,7 +23,7 @@ permissions:
   contents: read
 jobs:
   plan:
-    if: github.repository == 'bzm2008/ming-os' && (startsWith(github.ref, 'refs/heads/codex/ming-os-27-') || startsWith(github.ref, 'refs/heads/codex/ming-27-'))
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -31,7 +31,7 @@ jobs:
       shard_size: ${{ steps.plan.outputs.shard_size }}
       memory: ${{ steps.plan.outputs.memory }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -69,7 +69,7 @@ jobs:
       matrix:
         shard: ${{ fromJson(needs.plan.outputs.shards) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -79,7 +79,7 @@ jobs:
           SHARD_SIZE: ${{ needs.plan.outputs.shard_size }}
           MEMORY: ${{ needs.plan.outputs.memory }}
         run: bash tools/qa/catalog-release27/run "$SHARD" "$SHARD_SIZE" "$MEMORY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}
