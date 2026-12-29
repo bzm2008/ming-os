@@ -33,7 +33,9 @@ def main(mode):
     stage = 11
     sys.path.insert(0, str(LIB))
     import ming_sca_settings as settings
-    reader = runpy.run_path(str(LIB/'ming-reader/main.py'))
+    # PyGObject uses __module__ in its registered GType names. The default
+    # synthetic <run_path> includes invalid characters, unlike the real app.
+    reader = runpy.run_path(str(LIB/'ming-reader/main.py'), run_name='ming_reader_qa')
     Gio, Gtk, GLib, Adw = (reader[key] for key in ('Gio','Gtk','GLib','Adw'))
     expected = {'ok':'LOCAL_RESULT', 'offline':settings.ACCOUNT_ERRORS['offline'],
                 'legacy':settings.ACCOUNT_ERRORS['chat_unavailable']}[mode]
