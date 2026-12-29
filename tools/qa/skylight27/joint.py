@@ -90,7 +90,7 @@ async def check(site, directory, player=None):
 
         def helper(path, action, body):
             result = subprocess.run([sys.executable, "-IB", str(TREE / "apps" / path), action],
-                                    env=env, input=body, check=True, capture_output=True, timeout=8)
+                                    env=env, input=body, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
             return json.loads(result.stdout)
 
         for program in ("ming-reader/summary.py", "ming-tools/assistant.py", "ming-search/broker.py"):

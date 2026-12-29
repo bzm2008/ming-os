@@ -28,7 +28,7 @@ import ming_sca_settings as settings
 from workbench import documents, sca
 from joint import Memory
 
-EXPECTED = '36439b6f2b1e23d8f1f9e4b3b10a823bc9e0a096'
+EXPECTED = '75ec6a369eb799b3ab4237cae05d4395790d13f6'
 URL = '/v1/chat/completions'
 CHAT = ming_sca.MODEL_API + '/ming-os/chat/completions'
 USAGE = ming_sca.MODEL_API + '/usage'
@@ -64,7 +64,7 @@ async def fixture(site, env):
             assert os.getpgid(int((directory/'mysql.pid').read_text())) == server.pid
             result = subprocess.run([str(site.parent/'tools/mysql/bin/mysql'), '--no-defaults',
                                      '--protocol=SOCKET', '--socket='+str(sock), '-uroot', '-N', '-B', 'skylight_fixture'],
-                                    input=statement.encode(), capture_output=True, env=env, timeout=5)
+                                    input=statement.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, timeout=5)
             if result.returncode:
                 raise RuntimeError('isolated ledger query failed')
             return result.stdout.strip()
@@ -125,7 +125,7 @@ async def apps(broker, revision, env):
 
     def helper(path, action, body):
         result = subprocess.run([sys.executable, "-IB", str(TREE / "apps" / path), action],
-                                env=env, input=body, check=True, capture_output=True, timeout=8)
+                                env=env, input=body, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
         return json.loads(result.stdout)
 
     for program in ("ming-reader/summary.py", "ming-tools/assistant.py", "ming-search/broker.py"):
@@ -141,16 +141,28 @@ async def apps(broker, revision, env):
         assert result.returncode == 0, 'Node client failed'
         return result.stdout.decode().strip()
 
+    await measure("tinglan", local(node, """
+      import {suggest} from './apps/ming-music/ming/assistant.cjs'
+      const plan=await suggest('把合成曲目整理成歌单',async()=>true,AbortSignal.timeout(6000))
+      console.log(plan.action,plan.query)
+    """), "playlist 合成")
+    await measure("citation", local(node, """
+      import {getAccountState,summarizeCitation} from './apps/ming-agent/lib/sca-account.mjs'
+      const {revision}=await getAccountState()
+      const source={title:'合成',url:'https://example.test/'}
+      const plan=await summarizeCitation({source,quote:{text:'合成资料'}},revision,AbortSignal.timeout(6000))
+      console.log(plan.topic,plan.points.join(','))
+    """), "测试 合成")
     await measure("tinglan_reject_non_json", local(node, """
       import {suggest} from './apps/ming-music/ming/assistant.cjs'
-      try { await suggest('把合成曲目整理成歌单',async()=>true,AbortSignal.timeout(6000)) }
+      try { await suggest('把合成曲目整理成歌单。',async()=>true,AbortSignal.timeout(6000)) }
       catch (e) { console.log(e.message.includes('无法解析')) }
     """), "true")
     await measure("citation_reject_non_json", local(node, """
       import {getAccountState,summarizeCitation} from './apps/ming-agent/lib/sca-account.mjs'
       const {revision}=await getAccountState()
       const source={title:'合成',url:'https://example.test/'}
-      try { await summarizeCitation({source,quote:{text:'合成资料'}},revision,AbortSignal.timeout(6000)) }
+      try { await summarizeCitation({source,quote:{text:'非结构示例'}},revision,AbortSignal.timeout(6000)) }
       catch (e) { console.log(e.name==='SyntaxError') }
     """), "true")
     await measure("tea-sse", local(node, """
@@ -166,6 +178,14 @@ async def apps(broker, revision, env):
         console.log(reply.ok && text.includes('合成回复') && text.includes('[DONE]'))
       } finally {await service.close()}
     """), "true")
+    if len(sys.argv) == 4:
+        executable, out = [Path(arg).resolve(strict=True) for arg in sys.argv[2:]]
+        assert executable.is_file() and out.is_dir() and not any(out.iterdir())
+        def graphical():
+            proc = subprocess.run([str(executable), str(HERE / "player.cjs"), str(out)],
+                                  cwd=TREE, env=env, timeout=34)
+            return proc.returncode == 0 and json.loads((out / "player.json").read_text())["ok"]
+        await measure("tinglan-electron", local(graphical), True)
     return times
 
 
@@ -288,7 +308,7 @@ async def run(site, env, sql, client, broker, ring):
                   "SELECT COUNT(*) FROM dev_api_usage_logs WHERE status='reserved'",
                   "SELECT COUNT(*) FROM software_paid_usage WHERE status='reserved'"):
         assert sql(query)==b'0'
-    return {'fixture_commit':EXPECTED,'database':'isolated MySQL + Redis','model':'synthetic plain text',
+    return {'fixture_commit':EXPECTED,'database':'isolated MySQL + Redis','model':'synthetic text and structured replies', 'application_paths_passed':9, 'malformed_replies_rejected':2,
             'production':False,'real_keyring':False,'timings_ms':times,'successful_billing_headers':dict(site.billing),
             'rejected':{'legacy':404,'stale_session':409,'duplicate':409,'payg':403,'tier_expired':409,
                         'permission':403,'budget':402,'quota':429,'logout':401,'timeout':504,'upstream':502},
@@ -319,7 +339,7 @@ async def main(source, directory):
 
 
 if __name__=='__main__':
-    if not __debug__ or len(sys.argv) != 2 or not NODE:
+    if not __debug__ or len(sys.argv) not in (2,4) or not NODE:
         raise SystemExit("Pass the isolated Scallion site checkout. Python 3.11+, aiohttp and Node 24+ required.")
     source = Path(sys.argv[1]).resolve(strict=True)
     head = subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD']).decode().strip()
