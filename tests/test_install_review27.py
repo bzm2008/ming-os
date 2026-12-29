@@ -183,3 +183,27 @@ def test_cache_creation_keeps_home_intact(tmp_path,monkeypatch):
     with pytest.raises(review.Refused):
         review.prepare_stage(root)
     assert root.stat().st_mode & 0o777==0o775
+
+
+def test_running_client_guard_has_exact_boundaries_and_does_not_signal(tmp_path):
+    assert set(review.INTERACTIVE_CLIENTS) == {"bytedance-feishu-stable","com.alibabainc.dingtalk","workbuddy"}
+    review.ensure_client_closed("unrelated",tmp_path/"missing")
+    (tmp_path/"4").mkdir()
+    (tmp_path/"51").mkdir()
+    (tmp_path/"self").mkdir()
+    (tmp_path/"self"/"exe").symlink_to("/opt/bytedance/feishu/feishu")
+    for name,(root,title) in review.INTERACTIVE_CLIENTS.items():
+        probe=tmp_path/"51"/"exe"
+        probe.symlink_to(root.rstrip("/")+"-other/product")
+        review.ensure_client_closed(name,tmp_path)
+        probe.unlink()
+        probe.symlink_to(root+"subfolder/secret-document")
+        with pytest.raises(review.Refused) as exc:
+            review.ensure_client_closed(name,tmp_path)
+        assert exc.value.code=="application_running" and title in str(exc.value)
+        assert "secret-document" not in str(exc.value)
+        assert probe.is_symlink()
+        probe.unlink()
+        with pytest.raises(review.Refused) as missing:
+            review.ensure_client_closed(name,tmp_path/"unknown")
+        assert missing.value.code=="package_busy"

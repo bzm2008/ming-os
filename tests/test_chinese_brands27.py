@@ -146,6 +146,7 @@ class ReleasePins(unittest.TestCase):
         import runpy
         sources = runpy.run_path(str(self.qa / "sources.py"))["STATIC"]
         audited = json.loads((self.qa / "vm-pins.json").read_bytes())
+        audited["feishu"] = json.loads((self.qa / "feishu-pin.json").read_bytes())
         self.assertNotIn("wps", self.pins)
         self.assertTrue({"todesk", "qqmusic", "youdao-note", "codebuddy-previous"}.isdisjoint(self.pins))
         self.assertEqual(len({p["package"] for p in self.pins.values()}), len(self.pins))
@@ -163,7 +164,7 @@ class ReleasePins(unittest.TestCase):
                     self.assertNotIn("download_url", provider.get(key))
                     with self.assertRaises(self.core.DownloadRejected):
                         self.core.vendor_opener(key)
-                    if key == "dingtalk":
+                    if key in ("dingtalk","feishu"):
                         self.assertTrue(provider.resolve(key)["requires_user_artifact"])
                     else:
                         with self.assertRaises(self.core.ProviderUnavailable):
@@ -204,6 +205,43 @@ class ReleasePins(unittest.TestCase):
         response.getcode = lambda: status
         response.headers = {"Content-Length": str(size), **headers}
         return response
+
+    def test_beta_selector_binds_three_exact_https_paths_and_discards_grants(self):
+        import urllib.request
+        key = "feishu"
+        pin = self.pins[key]
+        request = urllib.request.Request(pin["url"], headers={"Cookie":"secret", "Range":"bytes=100-"})
+        self.assertEqual(self.core.FEISHU_HOSTS, {"lf3-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com",
+                                                 "lf26-ug-sign.feishucdn.com"})
+        for host in self.core.FEISHU_HOSTS:
+            link = pin["url"].replace("lf26-ug-sign.feishucdn.com",host)+"?test=ephemeral"
+            data = dict(version_number="Linux-x64-deb@V8.4.23", hash="4e52660e001fb4aaf1f6f53bce493342",
+                        download_link=link)
+            with mock.patch("urllib.request.build_opener") as build:
+                blob = json.dumps(dict(code=0,data=data)).encode()
+                first = self.response(pin["selector"],len(blob),blob)
+                last = self.response(link,pin["bytes"]-100,status=206,
+                     **{"Content-Range":"bytes 100-%d/%d"%(pin["bytes"]-1,pin["bytes"])})
+                build.return_value.open.side_effect=[first,last]
+                self.core.vendor_opener(key)(request,timeout=30).close()
+                a,b = [s.args[0] for s in build.return_value.open.call_args_list]
+                self.assertEqual([a.full_url,b.full_url],[pin["selector"],link])
+                self.assertFalse(a.has_header("Range") or a.has_header("Cookie") or b.has_header("Cookie"))
+                self.assertEqual(b.get_header("Range"), "bytes=100-")
+                self.assertTrue(first.closed and last.closed)
+        for delta in (dict(hash="f"*32),dict(version_number="different"),
+                      *(dict(download_link=value) for value in (
+                        link.replace("https:", "http:"),link.replace(host,host+".test"),
+                        link.replace(host,"user@"+host),link.replace(host,host+":443"),
+                        link+"#frag",link.replace(".deb",".deb.other"),link+"\\\\bad",
+                        link+"x"*4097,link+"\\n"))):
+            with mock.patch("urllib.request.build_opener") as build:
+                meta=json.dumps(dict(code=0,data=dict(data,**delta))).encode()
+                build.return_value.open.return_value=self.response(pin["selector"],len(meta),meta)
+                with self.assertRaises(self.core.DownloadRejected) as denied:
+                    self.core.vendor_opener(key)(request,timeout=20)
+                self.assertNotIn("ephemeral",str(denied.exception))
+                self.assertEqual(build.return_value.open.call_count,1)
 
     def test_workbuddy_metadata_must_match_before_any_download(self):
         import urllib.request

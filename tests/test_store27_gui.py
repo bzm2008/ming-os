@@ -371,7 +371,7 @@ vlc:
         offered = {item["app_id"] for item in vendor.search("")
                    if item["enabled"] and item["installation_mode"] == "catalog"}
         pilots = json.loads((ROOT / "tools/qa/desktop-pairs27/candidate-intake.json").read_bytes())
-        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext","workbuddy"}
+        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext","workbuddy","feishu","dingtalk"}
                          | set(pilots))
         self.assertEqual(len(offered), rows["vendor-official"]["candidates"])
         self.assertEqual("不可用", rows["ming-official"]["capability"])
@@ -403,7 +403,11 @@ vlc:
             with mock.patch.object(provider, "get", return_value=dict(release, **change)):
                 with self.assertRaises(controller.core.ProviderUnavailable):
                     provider.resolve("dbeaver")
-        self.assertTrue(provider.resolve("feishu")["requires_user_artifact"])
+        beta = provider.resolve("feishu")
+        self.assertTrue(controller.core.matches_brand_deb("feishu", beta))
+        self.assertEqual(beta["package_name"],"bytedance-feishu-stable")
+        self.assertIn("测试版",beta["installation_note"])
+        self.assertTrue(provider.resolve("wps")["requires_user_artifact"])
         self.assertFalse(store.official_link({"vendor_homepage": "https://www.feishu.cn:8000/download"}))
 
     def test_download_pause_releases_queue_and_retries_only_after_resume(self):

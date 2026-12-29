@@ -269,6 +269,7 @@ class StoreControl:
                 if plan["needs_network"]:
                     self._apt_download(command)
                 policy.checked_after_download(plan, resolve())
+                policy.ensure_client_closed(package)
                 command = policy.secure_target(command, cached=True)
             except policy.Refused as error:
                 raise StoreControlError(error.code, str(error)) from error
@@ -710,7 +711,8 @@ class StoreControl:
                 downloader = self.core.SecureDownloader(
                     opener=self.core.vendor_opener(request.app_id), max_bytes=resolved["download_size"],
                     allowed_hosts={urllib.parse.urlsplit(url).hostname},
-                    redirect_hosts={urllib.parse.urlsplit(redirect).hostname} if redirect else ())
+                    redirect_hosts=(self.core.FEISHU_HOSTS if request.app_id == "feishu" else
+                                    {urllib.parse.urlsplit(redirect).hostname} if redirect else ()))
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
         try:
@@ -974,6 +976,12 @@ class StoreControl:
             removals = {entry.split(":")[0] for entry in re.findall(r"^Remv\s+(\S+)", plan, re.M)}
             if removals != {package}:
                 raise StoreControlError("protected_package", "卸载会影响其他软件或目标已改变，已停止。")
+            if self.runner is default_runner:
+                policy = self.core.install_review()
+                try:
+                    policy.ensure_client_closed(package)
+                except policy.Refused as error:
+                    raise StoreControlError(error.code, str(error)) from error
             self._journal(request, "installing")
             rc, _output, error = self._call((
                 "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",

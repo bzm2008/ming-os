@@ -716,6 +716,7 @@ class PackageInstaller:
                     raise policy.Refused("依赖包下载未完成，尚未开始安装。请检查网络及软件源后重试。",
                                          "network_failed")
             policy.checked_after_download(approved, resolve())
+            policy.ensure_client_closed(inspected["package"])
             command = policy.secure_target(command, cached=True)
         # Like Store, never kill dpkg on a GUI or authorization timeout.
         returncode, _output, error = self._call(command, timeout=None if policy else 180)

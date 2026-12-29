@@ -1040,10 +1040,28 @@ _VENDOR_PAGE_ROWS = frozenset({
 # current manifest and publisher digest (52536611558) and reached a visible
 # offline window on two boots (52541621237). This allows testing its Store
 # transaction. It does not certify AI, sign-in, process exit or older PCs.
+# Feishu Beta passed two offline launches in 52576181257. The observed
+# build shipped no deployment plugin. The exact digest prevents substitution.
+# DingTalk 52575737897 shipped an additional autostart entry. Its receipt,
+# native desktop and proxy handling must be tested separately on this build.
+FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com", "lf9-ug-sign.feishucdn.com",
+                         "lf3-ug-sign.feishucdn.com"))
 APPROVED_BRAND_DEBS = frozenset({
     "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
+    "5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
+    "b63b8b47d1336d83d30095e2ddd9fde5108bd9c603513a84745601ca832aaf9d",
 })
 BRAND_DEB_PINS = {
+    "feishu": {
+        "package": "bytedance-feishu-stable", "version": "8.4.23-0",
+        "desktop": "bytedance-feishu.desktop",
+        "desktop_sha256": "3709ceb0f70377791deba99c3279dcbde1282ab7f2c0f8567b9442578e8cd0da",
+        "bytes": 434777920, "installed_size": 1810645 * 1024,
+        "sha256": "5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
+        "url": "https://lf26-ug-sign.feishucdn.com/ee-appcenter/3f2411ec/Feishu-linux_x64-8.4.23.deb",
+        "selector": "https://www.feishu.cn/api/package_info?platform=10",
+        "note": "飞书 Linux 测试版，仅限 amd64。商店会核对官网发布信息和安装包 SHA256。请先保存工作、退出飞书。已登录账户和会议功能尚未验证。",
+    },
     "workbuddy": {
         "package": "workbuddy", "version": "5.11.8",
         "desktop": "workbuddy.desktop",
@@ -1199,6 +1217,38 @@ def _check_workbuddy_release(client, pin, timeout):
         raise DownloadRejected("WorkBuddy 发行信息已变化，请检查商店更新。")
 
 
+def _feishu_release_url(client, pin, timeout):
+    """Ask the publisher on each GET. Never store or synthesize a temporary grant."""
+    request = urllib.request.Request(pin["selector"], headers={"User-Agent": "Ming-Store/1"})
+    with client.open(request, timeout=min(12, timeout)) as response:
+        raw = response.read(131073)
+        if response.getcode() != 200 or response.geturl() != pin["selector"] or len(raw) > 131072:
+            raise DownloadRejected("无法核对飞书官方发布信息。")
+
+    def unique(pairs):
+        doc = dict(pairs)
+        if len(doc) != len(pairs):
+            raise ValueError
+        return doc
+
+    try:
+        doc = json.loads(raw, object_pairs_hook=unique)
+        data = doc["data"]
+        address = data["download_link"]
+        if (type(doc.get("code")) is not int or doc["code"] != 0 or not isinstance(data, dict)
+                or data.get("version_number") != "Linux-x64-deb@V8.4.23"
+                or data.get("hash") != "4e52660e001fb4aaf1f6f53bce493342"
+                or type(address) is not str or not re.fullmatch(r"[!-~]{1,4096}", address)
+                or not address.startswith("https://") or "#" in address or "\\" in address):
+            raise ValueError
+        target = urllib.parse.urlsplit(address)
+        if target.netloc not in FEISHU_HOSTS or target.path != urllib.parse.urlsplit(pin["url"]).path:
+            raise ValueError
+    except (ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        raise DownloadRejected("飞书版本或下载地址已变化。请先刷新商店目录。") from None
+    return address
+
+
 def _brand_opener(app_id):
     if not _approved_brand(app_id):
         raise DownloadRejected("该发行包尚未通过安装审核。")
@@ -1224,10 +1274,16 @@ def _brand_opener(app_id):
             headers["Range"] = request.get_header("Range")
         if app_id == "workbuddy":
             _check_workbuddy_release(client, pin, timeout)
-        response = client.open(urllib.request.Request(base, headers=headers), timeout=timeout)
+        address = _feishu_release_url(client, pin, timeout) if app_id == "feishu" else base
+        try:
+            response = client.open(urllib.request.Request(address, headers=headers), timeout=timeout)
+        except OSError:
+            if app_id == "feishu":
+                raise OSError("飞书官方下载暂不可用，请稍后重试。") from None
+            raise
         try:
             final = response.geturl()
-            if not (redirect.matches(final) if base != target else final == target):
+            if not (redirect.matches(final) if base != target else final == address):
                 raise DownloadRejected("厂商下载地址已变化，请检查商店更新。")
             size = pin["bytes"]
             status = response.getcode()
@@ -1418,11 +1474,12 @@ class VendorOfficialProvider(CatalogProvider):
         if not item.get("enabled"):
             raise ProviderUnavailable(item.get("disabled_reason") or "此版本尚未通过兼容检查。")
         if app_id in BRAND_DEB_PINS and not matches_brand_deb(app_id, item):
-            # Preserve the original DingTalk local-file workflow; it has
-            # no automatic download target, pinned release or SHA256.
-            if not (app_id == "dingtalk" and not _approved_brand(app_id)
+            # A suspended channel retains the original explicit local-file
+            # flow, never its pinned DEB or an automatic download action.
+            local_ids = {"dingtalk": "com.alibabainc.dingtalk", "feishu": "bytedance-feishu"}
+            if not (app_id in local_ids and not _approved_brand(app_id)
                     and item.get("installation_mode") == "user-provided"
-                    and item.get("package_name") == BRAND_DEB_PINS[app_id]["package"]
+                    and item.get("package_name") == local_ids[app_id]
                     and not item.get("download_url") and item.get("version") is None):
                 raise ProviderUnavailable("发行包未通过审核或与核验记录不符。")
         if item.get("installation_mode") == "user-provided":

@@ -45,6 +45,34 @@ class Refused(ValueError):
         super().__init__(message)
 
 
+# The installers for these desktop clients can try to close a running
+# session. Never send process signals. Inspect only the executable path, not
+# the command line, environment, user or contents of an open document.
+INTERACTIVE_CLIENTS = {
+    "bytedance-feishu-stable": ("/opt/bytedance/feishu/", "飞书"),
+    "com.alibabainc.dingtalk": ("/opt/apps/com.alibabainc.dingtalk/", "钉钉"),
+    "workbuddy": ("/opt/WorkBuddy/", "WorkBuddy"),
+}
+
+
+def ensure_client_closed(package, proc=Path("/proc")):
+    if package not in INTERACTIVE_CLIENTS:
+        return
+    root, display = INTERACTIVE_CLIENTS[package]
+    try:
+        for path in proc.iterdir():
+            if not path.name.isdigit():
+                continue
+            try:
+                program = os.readlink(path / "exe")
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # process exited, or a kernel thread with no executable
+            if program.startswith(root):
+                raise Refused("请先保存工作并完全退出%s，包括后台应用，再重试。" % display, "application_running")
+    except OSError:
+        raise Refused("暂时无法检查%s是否已退出，未执行软件包操作。" % display, "package_busy") from None
+
+
 def load():
     path = Path(__file__).resolve().with_name("ming_apt_plan.py")
     if path.is_symlink() or not path.is_file():
