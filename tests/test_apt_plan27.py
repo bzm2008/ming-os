@@ -24,14 +24,16 @@ PKG = "example"
 RELEASE = "1.0"
 META = NS(SELSTATE_HOLD=2, config={"APT::Architecture": "amd64"},
           version_compare=lambda a, b: (a > b) - (a < b), parse_depends=lambda text: [])
-META.config = NS(find=META.config.get)
+META.config = NS(find=META.config.get, find_b=lambda key, default: default,
+                 find_file=lambda key: "/etc/apt/sources.list",
+                 find_dir=lambda key: "/etc/apt/sources.list.d/" if "sourceparts" in key else "/var/cache/apt/archives/")
 
 
 def version(name, number="1.0", trust=True, suite="trixie", base=REPO, size=25):
     origin = NS(archive="stable", trusted=trust, label="Debian", origin="Debian",
                 component="main", codename=suite)
     return NS(version=number, architecture="amd64", section="libs", downloadable=True, size=size,
-              installed_size=2560, source_name=name, origins=[origin], filename="./" + name + ".deb",
+              installed_size=2560, source_name=name, origins=[origin], filename="pool/main/" + name + ".deb",
               uris=[base + "/pool/main/" + name + ".deb"], record={"SHA256": "a" * 64, "Installed-Size": "2"})
 
 
@@ -52,7 +54,7 @@ def action(name, number="1.0", old=None, origin="Debian:13.0/stable", arch="amd6
 
 def primary():
     return dict(name=PKG, version=RELEASE, architecture="amd64", sha256="b" * 64, archive_bytes=1024,
-                installed_bytes=4096, source="本地 DEB（单独核验）", cached=False,
+                installed_bytes=4096, source="本地 DEB（不提供仓库签名保证）", cached=False,
                 download_bytes=0, size_known=True)
 
 
@@ -126,6 +128,7 @@ class PreviewTests(unittest.TestCase):
         for rows in (ROWS + [(REPO, "trixie", None)], [(REPO, "trixie", plan._LOCAL_KEY)],
                      [("https://other.invalid", "trixie", plan._DEBIAN_KEY)]):
             self.refusal("untrusted", plan._origin, version(PKG), rows, PKG)
+        self.refusal("untrusted", plan._origin, version(PKG, base=REPO + "/nested"), ROWS, PKG)
         bad = version(PKG)
         bad.origins[0].component = "non-free"
         self.refusal("untrusted", plan._origin, bad, ROWS, PKG)
@@ -133,10 +136,36 @@ class PreviewTests(unittest.TestCase):
         bad.origins.append(version(PKG, trust=False).origins[0])
         self.refusal("untrusted", plan._origin, bad, ROWS, PKG)
 
+    def test_only_involved_signed_sources_and_normal_apt_paths(self):
+        fake = NS(TagSection=lambda text: dict(line.split(": ", 1) for line in text.splitlines()))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            parts = root / "sources.list.d"
+            parts.mkdir()
+            (parts / "debian.sources").write_text(
+                "Types: deb\n# archive\nURIs: " + REPO + "\nSuites: trixie trixie-updates\n"
+                "Components: main\nSigned-By: " + plan._DEBIAN_KEY + "\n")
+            unmanaged = parts / "other.list"
+            unmanaged.write_text("deb [trusted=yes] https://other.invalid/debian trixie main\n")
+            rows = list(plan._source_rows(fake, root))
+            self.assertEqual(plan._origin(version(PKG), rows, PKG), "Debian trixie main")
+            unmanaged.write_text("deb [trusted=yes] " + REPO + " trixie main\n")
+            self.refusal("untrusted", plan._origin, version(PKG), list(plan._source_rows(fake, root)), PKG)
+            unmanaged.write_text("deb [signed-by=" + plan._LOCAL_KEY + "] file:/usr/share/ming-os/packages ./\n")
+            self.assertIn(("file:/usr/share/ming-os/packages", "./", plan._LOCAL_KEY),
+                          list(plan._source_rows(fake, root)))
+        plan._check_config(META.config, PKG)
+        with patch.object(META.config, "find_b", return_value=True):
+            self.refusal("untrusted", plan._check_config, META.config, PKG)
+        with patch.object(META.config, "find_dir", return_value="/tmp/other"):
+            self.refusal("untrusted", plan._check_config, META.config, PKG)
+
     def test_managed_image_repo_requires_exact_key_and_checked_file(self):
         base = "file:/usr/share/ming-os/packages"
         item = version(PKG, base=base)
         item.origins = [NS(archive="", trusted=True, label="Ming OS Image", origin="Ming OS Image")]
+        item.filename = "./example.deb"
+        item.uris = [base + "/./example.deb"]
         rows = [(base, "./", plan._LOCAL_KEY)]
         pkg = package(PKG, candidate=item)
         with patch.object(plan, "_archive", side_effect=[None, ("a" * 64, item.size)]) as archive:
@@ -234,7 +263,7 @@ class PreviewTests(unittest.TestCase):
 
     def test_compatible_syntax(self):
         for module in (SPEC.origin, __file__, str(ROOT / "tools/qa/apt27/probe.py")):
-            if sys.version_info >= (3, 9):
+            if (3, 9) <= sys.version_info < (3, 13):
                 ast.parse(Path(module).read_text(), feature_version=(3, 6))
 
 

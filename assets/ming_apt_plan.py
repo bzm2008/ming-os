@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from urllib.parse import unquote
 import re
 import selectors
 import signal
@@ -161,7 +162,7 @@ def _local_info(target, name, version):
     if items[3] and not re.fullmatch(r"[0-9]{1,12}", items[3]):
         raise _Refused("identity", name)
     # Some vendor packages omit Installed-Size. Mark such sizes explicitly.
-    return dict(name=name, version=version, architecture=items[2], source="本地 DEB（单独核验）",
+    return dict(name=name, version=version, architecture=items[2], source="本地 DEB（不提供仓库签名保证）",
                 sha256=sha, archive_bytes=size, download_bytes=0, cached=False,
                 installed_bytes=int(items[3] or 0) * 1024, size_known=bool(items[3])), items[7]
 
@@ -213,9 +214,8 @@ def _actions(output, package, version, local):
     return install
 
 
-def _source_rows(apt_pkg):
+def _source_rows(apt_pkg, root=Path("/etc/apt")):
     """Check the actual key scope too: Origin.trusted alone accepts trusted=yes."""
-    root = Path("/etc/apt")
     for path in [root / "sources.list"] + sorted((root / "sources.list.d").iterdir()):
         if path.suffix not in (".list", ".sources") or not path.is_file():
             continue
@@ -272,7 +272,16 @@ def _origin(candidate, rows, name):
                 origin.origin == "Debian" and origin.label in ("Debian", "Debian-Security")
                 and origin.component == "main" and suite in _SUITES)):
             raise _Refused("untrusted", name)
-        matches = [(base, key) for base, dist, key in rows if suite == dist and url.startswith(base + "/")]
+        # Never match a trusted base by prefix only. A third-party repository
+        # may be nested under the same host and even claim Debian's codename.
+        relative = candidate.filename
+        if relative.startswith("./"):
+            relative = relative[2:]
+        if not relative or relative.startswith("/") or ".." in relative.split("/"):
+            raise _Refused("untrusted", name)
+        matches = [(base, key) for base, dist, key in rows
+                   if suite == dist and url.startswith(base + "/")
+                   and unquote(url[len(base) + 1:]) in (relative, "./" + relative)]
         if not matches or any(not _approved(base, suite, key) for base, key in matches):
             raise _Refused("untrusted", name)
         tags.add("Ming OS 内置签名仓库" if local else "Debian %s main" % suite)
@@ -316,6 +325,19 @@ def _plan(primary, dependencies):
                 size_known=all(item["size_known"] for item in packages), needs_network=download > 0)
 
 
+def _check_config(config, package):
+    # Read the same paths APT will use. Do not claim the normal archive slot
+    # can satisfy an offline install when the active configuration redirects it.
+    if (any(config.find_b(key, False) for key in (
+            "APT::Get::AllowUnauthenticated", "APT::Get::force-yes",
+            "Acquire::AllowInsecureRepositories", "Acquire::AllowWeakRepositories",
+            "Acquire::AllowDowngradeToInsecureRepositories"))
+            or config.find_file("Dir::Etc::sourcelist") != "/etc/apt/sources.list"
+            or config.find_dir("Dir::Etc::sourceparts").rstrip("/") != "/etc/apt/sources.list.d"
+            or config.find_dir("Dir::Cache::archives").rstrip("/") != str(_ARCHIVES)):
+        raise _Refused("untrusted", package)
+
+
 def _resolve(target, package, version, local, cache, apt_pkg):
     if apt_pkg.config.find("APT::Architecture") != "amd64":
         raise _Refused("architecture", package)
@@ -339,7 +361,10 @@ def _resolve(target, package, version, local, cache, apt_pkg):
     if rc:
         _simulation_error(output, package)
     changes = _actions(output, package, version, local)
-    rows = list(_source_rows(apt_pkg)) if not local or len(changes) > 1 else []
+    rows = []
+    if not local or len(changes) > 1:
+        _check_config(apt_pkg.config, package)
+        rows = list(_source_rows(apt_pkg))
     dependencies = []
     for name, (new, arch, previous) in changes.items():
         pkg = cache[name] if name in cache else None

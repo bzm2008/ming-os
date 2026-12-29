@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
@@ -63,11 +64,19 @@ def main():
 
         def success(result, stage):
             if not result["ok"]:
-                print(stage, result["code"], result["message"], flush=True)
+                print(stage, result["code"], result["message"], file=sys.stderr, flush=True)
                 # Safe in this disposable CI fixture only. Surface python-apt API
                 # mismatches, not user package output or production paths.
                 if result["code"] == "unavailable":
-                    plan._worker(str(file), "ming-qa-preview", "1.0", True)
+                    if stage == "repository":
+                        plan._worker(target, name, pkg.version, False)
+                    else:
+                        plan._worker(str(file), "ming-qa-preview", "1.0", True)
+                if result["code"] in ("simulation", "identity"):
+                    rc, output = plan._run(["/usr/bin/apt-get", "-s", "--no-remove", "--no-install-recommends",
+                                            "install", target if stage == "repository" else str(file)])
+                    print("simulation", rc, [line for line in output.splitlines()
+                                              if line.startswith(("Inst ", "Conf "))][:6], file=sys.stderr)
             require(result["ok"], stage)
 
         remote = plan.preview(target, name, pkg.version)
