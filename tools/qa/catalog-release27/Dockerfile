@@ -27,5 +27,11 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/
 COPY assets/ming-store-core.py assets/ming-store-control.py /opt/catalog/
 COPY assets/ming-store-catalog/ /usr/share/ming-os/store/catalog/
 COPY tools/qa/catalog-release27/backend.py tools/qa/catalog-release27/dynamic.py tools/qa/catalog-release27/session.py /opt/catalog/
-RUN python3 /opt/catalog/dynamic.py
+# The runner stages the Docker context with umask 077. Allow only reading the
+# root-owned application code/catalog by the ordinary fixture UID.
+RUN chmod 755 /opt/catalog /usr/share/ming-os/store /usr/share/ming-os/store/catalog \
+ && chmod 644 /opt/catalog/*.py \
+ && find /usr/share/ming-os/store/catalog -type d -exec chmod 755 {} + \
+ && find /usr/share/ming-os/store/catalog -type f -exec chmod 644 {} + \
+ && python3 /opt/catalog/dynamic.py
 CMD ["sleep", "infinity"]
