@@ -247,6 +247,24 @@ class MingStoreControlTests(unittest.TestCase):
             self.assertEqual(data, destination.read_bytes())
             self.assertEqual([0, 3], seen)
 
+    def test_primary_only_download_is_rechecked_after_user_confirmation(self):
+        control = self.make_control(self.control_module.default_runner)
+        control.supports_review = control.streaming = True
+        policy = control.core.install_review()
+        first = dict(primary={"source":"Debian trixie main"}, dependencies=[], needs_network=True,
+                     download_bytes=80, digest="c"*64)
+        control._confirm_dependencies = mock.Mock()
+        control._apt_download = mock.Mock()
+        control._call = mock.Mock()
+        with mock.patch.object(control.core, "install_review", return_value=policy), \
+                mock.patch.object(policy, "review", side_effect=[first, dict(first, download_bytes=81)]):
+            with self.assertRaises(self.control_module.StoreControlError) as error:
+                control._apt_install(self.request(), "vlc=1")
+        self.assertEqual(error.exception.state, "candidate_changed")
+        control._confirm_dependencies.assert_called_once_with(policy, first)
+        control._apt_download.assert_not_called()
+        control._call.assert_not_called()
+
     def test_apt_pause_cannot_enter_mutating_phase(self):
         control = self.make_control()
         control.streaming = True

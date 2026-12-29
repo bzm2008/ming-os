@@ -263,7 +263,7 @@ class StoreControl:
                 self._confirm_dependencies(policy, plan)
                 # A user can leave the dialog open while APT metadata or
                 # package state changes. Never download or apply a new plan.
-                if plan["dependencies"] and self.supports_review:
+                if self.supports_review and (plan["dependencies"] or plan["primary"]["source"].startswith("Debian")):
                     if policy.approval(plan) != policy.approval(resolve()):
                         raise policy.Refused(policy.CHANGED, "candidate_changed")
                 if plan["needs_network"]:
