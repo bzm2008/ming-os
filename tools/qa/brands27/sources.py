@@ -24,6 +24,12 @@ WEB = "https://linux.wps.cn/"
 # and when available the SHA-256 returned directly by the publisher.
 STATIC = {
     # Static discovery only. No redistribution or publisher signature claim.
+    "wolai": ("", "https://cdn.wostatic.cn/dist/installers/wolai_1.3.5_amd64.deb",67446120,None),
+    "wolai-previous": ("", "https://cdn.wostatic.cn/dist/installers/wolai_1.2.12_amd64.deb",63830268,None),
+    "brave": ("", "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_1.101.68_amd64.deb",
+              160326596,"b42cd44a50005c4bae9779ce6376051336722da3de0672fb5260d9c472a0cb25"),
+    "brave-previous": ("", "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_1.101.67_amd64.deb",
+                       160300520,"2c065f91a147dd2aedda38e45e29d485a11bbf1f50f41e64407b4f4075496a36"),
     "115life": ("", "https://down.115.com/client/115pc/lin/115Life_37.3.3.deb",83554944,None),
     "115life-previous": ("", "https://down.115.com/client/115pc/lin/115Life_37.3.2.deb",80812232,None),
     "dida": ("https://dida365.com/static/getApp/download?type=linux_deb_x64",
@@ -63,6 +69,10 @@ STATIC = {
 # not the selector's 32-digit metadata and not a publisher signature.
 FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com"))
 REVIEWED = {
+    # Corroboration from the public wolai-bin source recipes, not the
+    # publisher, and never authority to execute or add a repository.
+    "wolai":"f8e4de9937e20c07b0ab7314c77d8c0024fb68c985e3b34d91924dc374ccfce8",
+    "wolai-previous":"fa227fecf5dfa0bdf5e9e44fa05b7af951e57e5e3e4133ba90c459f53fbb571f",
     "feishu":"5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
     "todesk":"4c3e81dec6c441ef7da5178a5a9d16b6e90067d36b55789b08b748b8fcd429b6",
     "todesk-previous":"c25419999601837b788dc9d8ce113e09633913abc9a7d707b5ce4fbb347bb2ff",
