@@ -1,5 +1,6 @@
 """Verified normal GUI dialog actions on the disposable synthetic desktop only."""
 import hashlib
+import os
 import re
 import tempfile
 from pathlib import Path
@@ -11,7 +12,7 @@ from PIL import Image
 from Xlib import error
 
 
-from dialog_rules import SETUP_PACKAGES, button_name, decision, normalized
+from dialog_rules import SETUP_PACKAGES, button_name, decision, normalized, reviewed_local_dialog
 
 
 def window_title(conn, wid):
@@ -143,6 +144,33 @@ def focus(wid, run):
     return run(['xdotool', 'getactivewindow']).stdout.strip() == str(wid)
 
 
+def exact_reviewed_action(package, phase, conn, wid, target, title, box, geometry, run):
+    # Never apply a screenshot-specific proof to another scale or changed
+    # visual content. The caller already verified exact window process ownership.
+    if os.environ.get('GDK_SCALE') != '1' or os.environ.get('QT_SCALE_FACTOR') != '1':
+        return None
+    with Image.open(target) as image:
+        size = image.size
+        digest = hashlib.sha256(image.convert('RGB').tobytes()).hexdigest()
+    action = reviewed_local_dialog(package, phase, title, size, digest)
+    if not action or not focus(wid, run) or window_title(conn, wid) != title or geometry(wid) != box:
+        return None
+    with tempfile.TemporaryDirectory(prefix='catalog-reviewed-dialog-') as directory:
+        current = Path(directory) / 'current.png'
+        if not screenshot_dialog(box, current, run):
+            return None
+        with Image.open(current) as image:
+            if image.size != size or hashlib.sha256(image.convert('RGB').tobytes()).hexdigest() != digest:
+                return None
+    reason, point = action
+    if run(['xdotool', 'mousemove', '--sync', str(box['x']+point[0]), str(box['y']+point[1]),
+            'click', '1']).returncode:
+        return None
+    return {'action': reason, 'method': 'exact manually reviewed synthetic dialog crop',
+            'reviewed_rgb_sha256': digest, 'screenshot_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+            'no_account_or_license_accepted': True}
+
+
 def perform_dialog_action(package, phase, conn, wid, pid, target, geometry, run):
     """Act only on explicit semantic matches in the package-owned dialog."""
     if phase == 'setup' and package not in SETUP_PACKAGES:
@@ -194,4 +222,4 @@ def perform_dialog_action(package, phase, conn, wid, pid, target, geometry, run)
         return {'action': reason, 'method': 'verified enlarged OCR button action', 'ocr_segmentation': mode,
                 'screenshot_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
                 'no_account_or_license_accepted': True}
-    return None
+    return exact_reviewed_action(package, phase, conn, wid, target, title, box, geometry, run)

@@ -47,6 +47,15 @@ class CatalogDialogRulesTests(unittest.TestCase):
         self.assertEqual(action[0], 'acknowledge-unavailable-default-serial-device')
         self.assertIsNone(rules.decision('gtkterm', 'setup', '', 'Cannot open /dev/ttyS0: Permission denied', ['ok']))
 
+    def test_reviewed_exact_crop_does_not_generalize(self):
+        digest = 'ebdf235622ec677f08b2e6aac8111a4c31212e95d9889e5cac03c3e91faa85b6'
+        action = rules.reviewed_local_dialog('noblenote', 'setup', 'Welcome to nobleNote', (421, 220), digest)
+        self.assertEqual(action[1], (284, 196))
+        self.assertIsNone(rules.reviewed_local_dialog('noblenote', 'setup', 'Welcome to nobleNote', (842, 440), digest))
+        self.assertIsNone(rules.reviewed_local_dialog('noblenote', 'setup', 'Account login', (421, 220), digest))
+        self.assertIsNone(rules.reviewed_local_dialog('noblenote', 'quit', 'Welcome to nobleNote', (421, 220), digest))
+        self.assertIsNone(rules.reviewed_local_dialog('noblenote', 'setup', 'Welcome to nobleNote', (421, 220), '0'*64))
+
     def test_localized_button_labels(self):
         self.assertEqual('是y', rules.button_name('是(Y)'))
         self.assertEqual('yes', rules.button_name('&Yes'))

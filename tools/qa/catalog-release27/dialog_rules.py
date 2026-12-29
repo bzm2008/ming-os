@@ -70,3 +70,39 @@ def decision(package, phase, title, text, buttons):
     return None
 
 
+
+
+# Reviewed, repeatable 100%-scale synthetic fixture crops from actual CI:
+# 52522153249/catalog-release27-66-2g, initial-1-{setup,quit}-2.png; the
+# missing ttyS0 alert is from 52517667901 and the quit confirmation from
+# 52512973372. These exact RGB crop digests contain only known local setup or
+# exit actions. They are deliberately not generalized to other screenshots.
+REVIEWED_LOCAL_DIALOGS = {
+    ('gtkterm', 'setup', (399, 124), '1ad218e5afdddb86e78469a6b993745c0cd7ed234497dc3090af5a57456ce4b7'):
+        ('acknowledge-synthetic-local-serial-configuration-created', (199, 107), ()),
+    ('gtkterm', 'setup', (372, 104), '96bb0329862b42cb93840a313a6fd6fecd294150cb0b2dcc831f7a52465a6701'):
+        ('acknowledge-unavailable-default-serial-device', (186, 87), ()),
+    ('gtkterm', 'quit', (372, 104), '96bb0329862b42cb93840a313a6fd6fecd294150cb0b2dcc831f7a52465a6701'):
+        ('acknowledge-unavailable-default-serial-device', (186, 87), ()),
+    ('gworldclock', 'quit', (373, 130), '09bf65f8e16a4d56fdcddd6b38fa3051773d1e4f80be310b210a3e5bc135641e'):
+        ('save-synthetic-local-timezone-list-and-quit', (228, 101), ()),
+    ('krusader', 'setup', (316, 138), 'a2d74ff84644012e952a5c91a27159ff149e5035de11398612f361cf11169357'):
+        ('acknowledge-known-Krusader-local-tool-setup', (265, 114), ('krusader',)),
+    ('noblenote', 'setup', (421, 220), 'ebdf235622ec677f08b2e6aac8111a4c31212e95d9889e5cac03c3e91faa85b6'):
+        ('choose-synthetic-default-nobleNote-directory', (284, 196), ('welcometonoblenote',)),
+    ('wiredpanda', 'setup', (500, 231), 'f55be6298dc1940065ac6db4cb312cee3d88ec582c3c951f2e31a4d50e5d769f'):
+        ('acknowledge-WiRedPanda-local-file-compatibility-notice', (449, 207), ('wiredpanda',)),
+    ('wiredpanda', 'quit', (188, 86), '9a32825dc55579a165e4011395407725cda2b8af8041ea62492b94101e267cff'):
+        ('confirm-normal-application-exit', (50, 63), ('exit', 'wiredpanda')),
+}
+
+
+def reviewed_local_dialog(package, phase, title, size, pixel_digest):
+    result = REVIEWED_LOCAL_DIALOGS.get((package, phase, size, pixel_digest))
+    if result is None:
+        return None
+    action, point, title_tokens = result
+    name = normalized(title)
+    if any(word in name for word in FORBIDDEN) or not all(token in name for token in title_tokens):
+        return None
+    return action, point
