@@ -170,6 +170,13 @@ class DesktopLayer:
         key = (path, fit, self._viewport, self.window.get_scale_factor())
         if key == self.wallpaper:
             return
+        if self.wallpaper is None or self.wallpaper[0] != path:
+            builtin = {
+                "/usr/share/backgrounds/ming/white-jade.png": 1,
+                "/usr/share/backgrounds/ming/jade-estuary.png": 2,
+                "/usr/share/backgrounds/ming/evening-silk.png": 3,
+            }
+            x11.publish_lock_art(builtin.get(path, 0))
         self.wallpaper = key
         if not self._decoding:
             self._start_decode()

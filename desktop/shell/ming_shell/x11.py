@@ -723,6 +723,23 @@ def read_supported_atoms(property_name=NET_SUPPORTED):
         lib.XCloseDisplay(display)
 
 
+def publish_lock_art(code):
+    """Publish one system-art enum. Never expose a user path or picture data."""
+    if type(code) is not int or code not in (0, 1, 2, 3):
+        return False
+    lib = _load_xlib()
+    if lib is None or not _load_xlib_props(lib):
+        return False
+    display = lib.XOpenDisplay(None)
+    if not display:
+        return False
+    try:
+        root = lib.XDefaultRootWindow(display)
+        return write_cardinal_array(root, "_MING_LOCK_ART", [code])
+    finally:
+        lib.XCloseDisplay(display)
+
+
 def read_root_cardinal(name):
     """读 root 上一个 CARDINAL 属性 → (值, 说明)；读不到返回 (None, 原因)。"""
     lib = _load_xlib()

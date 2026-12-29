@@ -20,7 +20,7 @@ jobs:
             gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 libx11-6 libxcb1 gir1.2-gdkpixbuf-2.0 gir1.2-vte-3.91 \
             gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-plugins-good python3-reportlab \
             xauth xvfb x11-utils dbus-x11 imagemagick fonts-noto-cjk adwaita-icon-theme \
-            procps librsvg2-common xdotool gsettings-desktop-schemas qrencode openssl
+            procps librsvg2-common xdotool gsettings-desktop-schemas qrencode openssl gcc pkg-config libc6-dev libcairo2-dev libpango1.0-dev
           useradd -m -s /bin/bash mingci
           install -d -m700 -o mingci -g mingci /home/mingci/{runtime,evidence,tmp}
         shell: bash
@@ -31,6 +31,20 @@ jobs:
         run: |
           python3 -B tools/qa/icons27.py
           python3 -B -m pytest -q -p no:cacheprovider tests/test_qinglan_settings.py tests/test_icons27.py tests/test_compat_report27.py tests/test_developer_ui27.py tests/test_developer_broker27.py
+      - name: Render all four lock backgrounds in isolation
+        shell: bash
+        run: |
+          set -eu
+          install -d /usr/share/backgrounds/ming
+          install -m644 desktop/design/wallpapers/*.png /usr/share/backgrounds/ming/
+          install -m644 assets/wallpaper-ming-2640-abstract.png /usr/share/backgrounds/ming/white-jade.png
+          gcc -Werror=implicit-function-declaration -O2 -Idesktop/lock/src -o /tmp/lock-render \
+            desktop/lock/tests/test-render.c desktop/lock/src/lock-visual.c $(pkg-config --cflags --libs pangocairo)
+          for name in terrace white-jade jade-estuary evening-silk; do
+            folder="/home/mingci/evidence/lock-$name"
+            install -d -m700 -o mingci -g mingci "$folder"
+            runuser -u mingci -- /tmp/lock-render "/usr/share/backgrounds/ming/$name.png" "$folder"
+          done
       - name: Actual GTK surfaces, layouts, report and first-run interactions
         if: always()
         shell: bash

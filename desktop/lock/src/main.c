@@ -29,6 +29,7 @@
 #define _DEFAULT_SOURCE
 
 #include <X11/Xlib.h>
+#include <X11/Xatom.h>
 #include <X11/keysym.h>
 #include <X11/XKBlib.h>
 #include <xkbcommon/xkbcommon.h>
@@ -114,6 +115,33 @@ static size_t g_input_chars;
 static bool g_too_long;
 static struct tm g_display_time;
 static cairo_surface_t *g_background;
+
+/* The shell passes only an untrusted index, never a file path. The greeter
+ * and all personal photos retain the system landscape before authentication. */
+static const char *lock_background_path(Display *display)
+{
+    static const char *const art[] = {
+        MING_LOCK_WALLPAPER,
+        "/usr/share/backgrounds/ming/white-jade.png",
+        "/usr/share/backgrounds/ming/jade-estuary.png",
+        "/usr/share/backgrounds/ming/evening-silk.png",
+    };
+    Atom property = XInternAtom(display, "_MING_LOCK_ART", True);
+    if (property == None)
+        return art[0];
+    Atom type = None;
+    int format = 0;
+    unsigned long count = 0, remaining = 0, index = 0;
+    unsigned char *data = NULL;
+    if (XGetWindowProperty(display, DefaultRootWindow(display), property,
+                           0, 1, False, XA_CARDINAL, &type, &format, &count,
+                           &remaining, &data) == Success && type == XA_CARDINAL
+            && format == 32 && count == 1 && remaining == 0 && data != NULL)
+        index = *(unsigned long *)data;
+    if (data)
+        XFree(data);
+    return index < G_N_ELEMENTS(art) ? art[index] : art[0];
+}
 
 /* ---------------------------------------------------------------- */
 /* 安全辅助：口令掩码显示 / 内存清零 / 失败日志                       */
@@ -290,7 +318,7 @@ static void redraw(Display *dpy, Window win, int w, int h, const char *status,
                    bool failed_shown)
 {
     if (!g_background)
-        g_background = ming_lock_background(w, h, MING_LOCK_WALLPAPER);
+        g_background = ming_lock_background(w, h, lock_background_path(dpy));
     cairo_surface_t *surface = cairo_xlib_surface_create(
         dpy, win, DefaultVisual(dpy, DefaultScreen(dpy)), w, h);
     cairo_t *cr = cairo_create(surface);

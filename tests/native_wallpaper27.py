@@ -55,18 +55,21 @@ def run(home):
     css = Gtk.CssProvider()
     css.load_from_path(str(desktop.ART / "shell.css"))
     Gtk.StyleContext.add_provider_for_display(display, css, 605)
-    official = ROOT / "desktop/design/wallpapers"
+    official = Path("/usr/share/backgrounds/ming")
+    assert all((official / (stem + ".png")).is_file() for stem in wall.COLLECTION)
     desktop.WALLPAPER = str(official / "terrace.png")
     config = {"appearance": {"wallpaper": desktop.WALLPAPER}}
     layer = desktop.DesktopLayer(config, [], viewport)
     wait_draw(layer)
     observed = []
     for stem in wall.COLLECTION:
-        source = ROOT / "assets/wallpaper-ming-2640-abstract.png" if stem == "white-jade" else official / (stem + ".png")
+        source = official / (stem + ".png")
         layer.apply_wallpaper({"appearance": {"wallpaper": str(source)}})
         wait_draw(layer)
         assert layer.window.get_width() == screen.width and layer.window.get_height() == screen.height
-        observed.append({"stem": stem, "clock_dark": layer.window.has_css_class("bright-clock"),
+        art_code = ("terrace", "white-jade", "jade-estuary", "evening-silk").index(stem)
+        assert desktop.x11.read_root_cardinal("_MING_LOCK_ART")[0] == art_code
+        observed.append({"stem": stem, "lock_art": art_code, "clock_dark": layer.window.has_css_class("bright-clock"),
                          "icons_light": layer.window.has_css_class("dark-canvas")})
         snap(stem)
     source = home / "removable.jpg"
@@ -102,6 +105,7 @@ def run(home):
         layer.apply_wallpaper(module.read_preferences(path))
         wait_draw(layer)
         assert layer.wallpaper[0] == saved[0]["wallpaper"] and layer.wallpaper[1] == mode
+        assert desktop.x11.read_root_cardinal("_MING_LOCK_ART")[0] == 0
         snap("custom-" + mode)
     layer.window.destroy()
     second = desktop.DesktopLayer(module.read_preferences(path), [], viewport)

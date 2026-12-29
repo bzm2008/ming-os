@@ -5,6 +5,9 @@
 
 #define PI 3.14159265358979323846
 
+static cairo_user_data_key_t dark_art;
+static int dark_marker;
+
 static double scale_for(int width, int height)
 {
     return CLAMP(MIN(width / 1440.0, height / 900.0), .77, 2.5);
@@ -109,10 +112,17 @@ cairo_surface_t *ming_lock_background(int width, int height, const char *wallpap
     }
     cairo_surface_destroy(image);
     cairo_pattern_t *shade = cairo_pattern_create_linear(0, 0, 0, height);
-    cairo_pattern_add_color_stop_rgba(shade, 0, .73, .90, .82, .14);
-    cairo_pattern_add_color_stop_rgba(shade, .33, .90, .97, .84, .08);
+    if (g_str_has_suffix(wallpaper, "/evening-silk.png")) {
+        cairo_surface_set_user_data(result, &dark_art, &dark_marker, NULL);
+        cairo_pattern_add_color_stop_rgba(shade, 0, .01, .05, .17, .42);
+        cairo_pattern_add_color_stop_rgba(shade, .33, .02, .08, .18, .25);
+    } else {
+        cairo_pattern_add_color_stop_rgba(shade, 0, .92, 1, .96, .58);
+        cairo_pattern_add_color_stop_rgba(shade, .33, .94, 1, .95, .39);
+    }
     cairo_pattern_add_color_stop_rgba(shade, .60, 0, .14, .11, 0);
-    cairo_pattern_add_color_stop_rgba(shade, 1, 0, .12, .11, .78);
+    cairo_pattern_add_color_stop_rgba(shade, .91, 0, .12, .11, .68);
+    cairo_pattern_add_color_stop_rgba(shade, 1, 0, .12, .11, .81);
     cairo_set_source(cr, shade);
     cairo_paint(cr);
     cairo_pattern_destroy(shade);
@@ -151,7 +161,7 @@ void ming_lock_paint_state(cairo_t *cr, cairo_surface_t *background, int width, 
     const double s = scale_for(width, height);
     const double cx = width/2.0;
     PangoLayout *layout = pango_cairo_create_layout(cr);
-    if (valid)
+    if (valid && !cairo_surface_get_user_data(background, &dark_art))
         cairo_set_source_rgb(cr, .075, .235, .22);
     else
         cairo_set_source_rgb(cr, 1, 1, 1);
