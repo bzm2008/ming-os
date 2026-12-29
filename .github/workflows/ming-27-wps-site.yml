@@ -1,0 +1,67 @@
+name: Ming 27 isolated Firefox WPS handoff
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/wps27/site-request']
+permissions:
+  contents: read
+jobs:
+  handoff:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Validate mode and build a credential-free Debian desktop
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -u)" -ne 0
+          d=tools/qa/wps27
+          test -f "$d/site-request" && test ! -L "$d/site-request" || exit 1
+          case "$(cat "$d/site-request")" in offline|official) ;; *) exit 2 ;; esac
+          python3 -B -m unittest discover -s tests -p test_wps_site27.py
+          build=$(mktemp -d)
+          cp "$d"/{Dockerfile,policies.json,gate.py,site.py} assets/ming_wps_handoff.py "$build/"
+          timeout -k 5s 5m docker build -t ming-wps-esr "$build"
+      - name: Offline first, then the reviewed publisher controls if requested
+        run: |
+          set -euo pipefail
+          d=tools/qa/wps27
+          mkdir -m700 "$RUNNER_TEMP/wps-report"
+          gate_pid=
+          cleanup() {
+            docker rm -f ming-wps-browser >/dev/null 2>&1 || true
+            if test -n "$gate_pid"; then kill "$gate_pid" 2>/dev/null || true; fi
+          }
+          trap cleanup EXIT
+          probe() {
+            local mode="$1" duration="$2"
+            shift 2
+            timeout -k 8s "$duration" docker run --rm --name ming-wps-browser --network none \
+              --read-only --cap-drop=ALL --security-opt=no-new-privileges --user 1000:1000 \
+              --memory=3584m --cpus=2 --pids-limit=360 --shm-size=384m --log-driver=none \
+              --tmpfs /tmp:rw,noexec,nodev,nosuid,size=192m,mode=1777 \
+              --tmpfs /home/qa:rw,noexec,nodev,nosuid,size=1536m,uid=1000,gid=1000,mode=0700 \
+              "$@" ming-wps-esr "$mode" 2>/dev/null | \
+              python3 -IB "$d/report.py" "$mode" > "$RUNNER_TEMP/wps-report/$mode.json"
+          }
+          probe offline 100s
+          if test "$(cat "$d/site-request")" = official; then
+            edge=$(mktemp -d)/gate
+            mkdir -m755 "$edge"
+            timeout -k 5s 410s python3 -IB "$d/gate.py" "$edge" >/dev/null 2>&1 &
+            gate_pid=$!
+            for _ in {1..40}; do test ! -S "$edge/edge" || break; sleep .1; done
+            test -S "$edge/edge"
+            probe official 395s --mount "type=bind,src=$edge,dst=/gate,readonly"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-wps-browser
+          path: ${{ runner.temp }}/wps-report/*.json
+          if-no-files-found: warn
+          retention-days: 7

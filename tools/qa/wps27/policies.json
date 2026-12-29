@@ -1,0 +1,21 @@
+{
+  "policies": {
+    "Proxy": {
+      "Mode": "manual", "Locked": true,
+      "HTTPProxy": "127.0.0.1:18443", "SSLProxy": "127.0.0.1:18443",
+      "Passthrough": "127.0.0.1"
+    },
+    "WebsiteFilter": {
+      "Block": ["<all_urls>"],
+      "Exceptions": [
+        "http://127.0.0.1/*",
+        "https://linux.wps.cn/*",
+        "https://www.wps.cn/*",
+        "https://dl.op.wpscdn.cn/odimg/web/2022-01-31/033804/jquery-3.5.1.min.js",
+        "https://cdnjs.cloudflare.com/ajax/libs/crypto-js/3.1.9-1/crypto-js.min.js",
+        "https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/30327/wps-office_12.1.2.30327.AK.preread.sw.Personal_873350_amd64.deb",
+        "https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/30327/wps-office_12.1.2.30327.AK.preread.sw.Personal_873350_amd64.deb?*"
+      ]
+    }
+  }
+}
