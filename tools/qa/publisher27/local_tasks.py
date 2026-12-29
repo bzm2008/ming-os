@@ -73,7 +73,7 @@ def save_file(path):
     def dialog():
         window, title, wm = active()
         if ("portal" in wm or "graphs" in wm) and title.lower() in (
-                "save", "save file", "save as", "export", "export figure", "save project", "select a file"):
+                "save", "save file", "save a file", "save as", "export", "export figure", "save project", "select a file"):
             return window
     try:
         wanted = wait_for(dialog, "file dialog", 8)
