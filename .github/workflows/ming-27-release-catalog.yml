@@ -1,0 +1,90 @@
+name: Ming 27 release catalog lifecycle
+on:
+  push:
+    branches: ['codex/ming-os-27-*', 'codex/ming-27-*']
+    paths: ['tools/qa/catalog-release27/request.json']
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: JSON array of shard indexes
+        required: true
+        default: '[0,1]'
+      shard_size:
+        description: Packages per shard (1–12)
+        required: true
+        default: '6'
+      memory:
+        description: Private container memory
+        required: true
+        default: '2g'
+        type: choice
+        options: ['2g', '4g']
+permissions:
+  contents: read
+jobs:
+  plan:
+    if: github.repository == 'bzm2008/ming-os' && (startsWith(github.ref, 'refs/heads/codex/ming-os-27-') || startsWith(github.ref, 'refs/heads/codex/ming-27-'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      shard_size: ${{ steps.plan.outputs.shard_size }}
+      memory: ${{ steps.plan.outputs.memory }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          DISPATCH_SHARDS: ${{ inputs.shards }}
+          DISPATCH_SIZE: ${{ inputs.shard_size }}
+          DISPATCH_MEMORY: ${{ inputs.memory }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          sys.path.insert(0, 'tools/qa/catalog-release27')
+          from plan import channels
+          data = json.load(open('tools/qa/catalog-release27/request.json'))
+          if os.environ.get('DISPATCH_SHARDS'):
+              data = {'shards': json.loads(os.environ['DISPATCH_SHARDS']),
+                      'shard_size': int(os.environ['DISPATCH_SIZE']), 'memory': os.environ['DISPATCH_MEMORY']}
+          shards, size, memory = data['shards'], data['shard_size'], data['memory']
+          assert type(size) is int and 1 <= size <= 12 and memory in {'2g', '4g'}
+          count = (len(channels()) + size - 1) // size
+          assert isinstance(shards, list) and 1 <= len(shards) <= count
+          assert all(type(index) is int and 0 <= index < count for index in shards) and len(set(shards)) == len(shards)
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print(f'shards={json.dumps(shards, separators=(",", ":"))}', file=output)
+              print(f'shard_size={size}', file=output)
+              print(f'memory={memory}', file=output)
+          PY
+  lifecycle:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify signed download and launch through actual store backend
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_SIZE: ${{ needs.plan.outputs.shard_size }}
+          MEMORY: ${{ needs.plan.outputs.memory }}
+        run: bash tools/qa/catalog-release27/run "$SHARD" "$SHARD_SIZE" "$MEMORY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}
+          path: |
+            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}/**/*.json
+            ${{ runner.temp }}/catalog-release27-${{ matrix.shard }}-${{ needs.plan.outputs.memory }}/**/*.png
+          if-no-files-found: error
+          retention-days: 7

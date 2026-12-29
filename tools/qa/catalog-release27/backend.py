@@ -1,0 +1,276 @@
+"""Drive the real Ming Store backend in the isolated disposable Debian fixture.
+
+Authorization transport is represented by the fixture UID after creating a real
+user-owned opaque request. The installed OS's graphical polkit dialog is outside
+this container test. No production accounts, credentials or paths are mounted.
+"""
+import argparse
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import tempfile
+
+import apt
+
+ROOT = Path('/opt/catalog')
+UID = 10001
+USER = 'catalogfixture'
+HOME = Path('/home/catalogfixture')
+CATALOG = Path('/usr/share/ming-os/store/catalog')
+EVIDENCE = Path('/evidence/backend')
+RUNTIME = Path('/run/user') / str(UID)
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def guard():
+    require(Path('/.dockerenv').is_file() and Path('/etc/ming-catalog-release27-disposable').is_file()
+            and Path(__file__).resolve() == ROOT / 'backend.py', 'disposable fixture required')
+
+
+def load_core():
+    spec = importlib.util.spec_from_file_location('storecore', ROOT / 'ming-store-core.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def provider():
+    return load_core().DebianAptProvider(CATALOG, appstream_paths=())
+
+
+def entry(package):
+    require(re.fullmatch(r'[a-z0-9][a-z0-9.+-]{0,127}', package), 'invalid package identity')
+    item = provider().get(package)
+    require(item.get('catalog_round') == '27-release' and item.get('origin') == 'debian-main'
+            and item['package_name'] == package and len(item['desktop_ids']) == 1, 'not a new managed channel')
+    return item
+
+
+def command(args, timeout=30, check=True):
+    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          stdin=subprocess.DEVNULL, check=check, timeout=timeout,
+                          env=dict(os.environ, LC_ALL='C.UTF-8', DEBIAN_FRONTEND='noninteractive'))
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def create_request(package, action, version, request_id):
+    guard()
+    require(os.getuid() == os.geteuid() == UID, 'request needs ordinary fixture user')
+    entry(package)
+    require(action in {'install', 'update', 'refresh', 'remove'} and
+            re.fullmatch('[0-9a-f]{32}', request_id), 'invalid request')
+    request = {
+        'schema': 'ming.store.transaction.v1', 'uid': UID, 'request_id': request_id,
+        'provider': 'debian-apt', 'app_id': package, 'action': action,
+        'expected_version': version or None,
+        'created_at': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+    }
+    target = RUNTIME / 'ming-os/store/requests'
+    target.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = target / (request_id + '.json')
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as stream:
+        json.dump(request, stream)
+
+
+def transaction(package, action, version=None, timeout=480):
+    request_id = secrets.token_hex(16)
+    command(['runuser', '-u', USER, '--', '/usr/bin/python3', str(ROOT / 'backend.py'),
+             'request', package, action, version or '', request_id], timeout=20)
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as error:
+        with subprocess.Popen(['/usr/bin/python3', str(ROOT / 'ming-store-control.py'), action, request_id],
+                              stdin=subprocess.PIPE, stdout=output, stderr=error,
+                              env=dict(os.environ, PKEXEC_UID=str(UID), LC_ALL='C.UTF-8',
+                                       DEBIAN_FRONTEND='noninteractive')) as proc:
+            # Match the Store UI's stream negotiation, keeping stdin open so
+            # the download phase does not interpret EOF as a user pause.
+            proc.stdin.write(b'1')
+            proc.stdin.flush()
+            try:
+                exit_code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                raise
+        output.seek(0)
+        messages = []
+        for line in output:
+            try:
+                value = json.loads(line)
+                if isinstance(value, dict):
+                    messages.append(value)
+            except (UnicodeError, ValueError):
+                continue
+    result = next((value for value in reversed(messages) if 'ok' in value), {})
+    return {'exit_code': exit_code, 'ok': result.get('ok') is True,
+            'state': result.get('state'), 'installed_state': result.get('installed_state'),
+            'refresh_failed': result.get('refresh_failed', []),
+            'phases': list(dict.fromkeys(value.get('state') for value in messages
+                                        if value.get('event') == 'progress'))}
+
+
+def candidate(package):
+    resolved = provider().resolve(package)
+    version = apt.Cache()[package].candidate
+    require(version and version.version == resolved['resolved_version'], 'candidate changed')
+    return {'version': version.version, 'architecture': version.architecture, 'source': version.source_name,
+            'sha256': version.record['SHA256'], 'download_bytes': version.size,
+            'installed_bytes': version.installed_size,
+            'origins': [{'origin': source.origin, 'label': source.label, 'codename': source.codename,
+                         'component': source.component, 'trusted': source.is_trusted}
+                        for source in version.origins if source.archive != 'now']}
+
+
+def archive(package, metadata):
+    for path in Path('/var/cache/apt/archives').glob('*.deb'):
+        fields = command(['dpkg-deb', '--showformat=${Package}\t${Architecture}\t${Version}',
+                          '--show', str(path)], timeout=10, check=False).stdout.split('\t')
+        if fields == [package, metadata['architecture'], metadata['version']]:
+            checksum = sha256(path)
+            return {'bytes': path.stat().st_size, 'sha256': checksum, 'matches_signed_index': checksum == metadata['sha256']}
+    return {'matches_signed_index': False, 'reason': 'archive-not-retained'}
+
+
+def owned_desktop(item):
+    path = Path('/usr/share/applications') / item['desktop_ids'][0]
+    paths = command(['dpkg-query', '-L', item['package_name']]).stdout.splitlines()
+    require(str(path) in paths and path.is_file(), 'catalog desktop ID is not package-owned')
+    return path
+
+
+def check_readback(item, metadata, operation):
+    state = provider().installed_state(item['package_name'])
+    require(operation['ok'] and operation['exit_code'] == 0 and state['installed']
+            and state['version'] == metadata['version'] and state['architecture'] == metadata['architecture'],
+            'Store exact installation readback failed')
+    require(operation['installed_state'] == state, 'Store readback differs from dpkg')
+    return state
+
+
+def install(item, report):
+    package = item['package_name']
+    dynamic = json.loads((ROOT / 'dynamic.json').read_text())
+    report['delta'] = {'new_to_current_signed_dep11': package not in dynamic['packages']
+                       and item['source_package'] not in dynamic['source_packages'],
+                       'dynamic_baseline_count': dynamic['count'], 'indices': dynamic['indices']}
+    require(report['delta']['new_to_current_signed_dep11'], 'already available through Debian AppStream')
+    before = provider().installed_state(package)
+    require(not before['installed'], 'baseline package already installed')
+    metadata = candidate(package)
+    report['candidate'] = metadata
+    status_digest = sha256(Path('/var/lib/dpkg/status'))
+    report['wrong_version_rejection'] = transaction(package, 'install', '0~ming-qa-invalid')
+    report['preflight_preserved_dpkg'] = sha256(Path('/var/lib/dpkg/status')) == status_digest
+    require(report['wrong_version_rejection']['state'] == 'candidate_changed'
+            and report['preflight_preserved_dpkg'], 'wrong candidate must be rejected without a package mutation')
+    report['transaction'] = transaction(package, 'install', metadata['version'])
+    report['readback'] = check_readback(item, metadata, report['transaction'])
+    report['download'] = archive(package, metadata)
+    require(report['download']['matches_signed_index'] and 'downloading' in report['transaction']['phases'],
+            'the real Store download did not leave a matching signed-index archive and progress')
+    report['desktop'] = owned_desktop(item).name
+    copyright_path = Path('/usr/share/doc') / package / 'copyright'
+    require(copyright_path.is_file() and copyright_path.stat().st_size > 0, 'package copyright record missing')
+    report['copyright_record_sha256'] = sha256(copyright_path)
+    fixture = HOME / '.local/share/ming-catalog-qa-user-data'
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    for directory in (HOME / '.local', fixture.parent):
+        os.chown(directory, UID, UID)
+    fixture.write_bytes(b'Ming catalog isolated user data fixture\n')
+    os.chown(fixture, UID, UID)
+    report['user_data_sha256'] = sha256(fixture)
+
+
+def update(item, report):
+    package = item['package_name']
+    before = provider().installed_state(package)
+    require(before['installed'], 'update needs initial installed state')
+    report['previous_version'] = before['version']
+    source = Path('/etc/apt/sources.list.d/qa-update.sources')
+    source.write_text(
+        'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-updates\nComponents: main\n'
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\n'
+        'Types: deb\nURIs: http://security.debian.org/debian-security\nSuites: trixie-security\nComponents: main\n'
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n')
+    report['refresh'] = transaction(package, 'refresh', timeout=360)
+    require(report['refresh']['ok'] and report['refresh']['exit_code'] == 0, 'signed Store refresh failed')
+    metadata = candidate(package)
+    report['candidate'] = metadata
+    if metadata['version'] == before['version']:
+        report['update_status'] = 'no-new-version'
+        report['readback'] = provider().installed_state(package)
+        require(before == report['readback'], 'package changed during refresh alone')
+        return
+    require(command(['dpkg', '--compare-versions', metadata['version'], 'gt', before['version']],
+                    check=False).returncode == 0, 'candidate would be a downgrade')
+    report['transaction'] = transaction(package, 'update', metadata['version'])
+    report['readback'] = check_readback(item, metadata, report['transaction'])
+    report['download'] = archive(package, metadata)
+    require(report['download']['matches_signed_index'], 'updated archive did not match signed package metadata')
+    report['desktop'] = owned_desktop(item).name
+    report['update_status'] = 'updated'
+
+
+def remove(item, report):
+    package = item['package_name']
+    desktop = owned_desktop(item)
+    fixture = HOME / '.local/share/ming-catalog-qa-user-data'
+    expected = json.loads((EVIDENCE / 'install.json').read_text())['user_data_sha256']
+    report['transaction'] = transaction(package, 'remove', timeout=180)
+    report['readback'] = provider().installed_state(package)
+    report['desktop_removed'] = not desktop.exists()
+    report['user_data_preserved'] = fixture.is_file() and sha256(fixture) == expected
+    require(report['transaction']['ok'] and report['transaction']['exit_code'] == 0
+            and not report['readback']['installed'] and report['desktop_removed'] and report['user_data_preserved'],
+            'Store package removal/readback or user data preservation failed')
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('stage', choices=['request', 'install', 'update', 'remove'])
+    parser.add_argument('package')
+    parser.add_argument('request_fields', nargs='*')
+    args = parser.parse_args()
+    guard()
+    if args.stage == 'request':
+        create_request(args.package, *args.request_fields)
+        return 0
+    require(os.getuid() == os.geteuid() == 0 and not args.request_fields,
+            'operation requires disposable fixture backend')
+    report = {'package': args.package, 'stage': args.stage, 'passed': False,
+              'real_ming_store_backend': True, 'graphical_polkit_tested': False}
+    try:
+        item = entry(args.package)
+        {'install': install, 'update': update, 'remove': remove}[args.stage](item, report)
+        report['passed'] = True
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        report['failure'] = str(error) if type(error) is RuntimeError else type(error).__name__
+    finally:
+        (EVIDENCE / (args.stage + '.json')).write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+    return 0 if report['passed'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
