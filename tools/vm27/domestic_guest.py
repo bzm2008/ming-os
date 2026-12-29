@@ -6,6 +6,7 @@ from pathlib import Path
 import pwd
 import re
 import runpy
+import shlex
 import shutil
 import socket
 import struct
@@ -41,7 +42,7 @@ ERRORS = ("identity", "media", "session-invalid", "not-clean", "dependency", "ap
           "process", "no-window", "renderer", "sandbox-disabled", "state", "unexpected")
 ENTRY_FLAGS = ("desktop_owned", "desktop_root", "desktop_no_shadow", "desktop_regular", "desktop_digest",
                "gio_visible", "gio_created", "gio_command_exact", "gio_dbus",
-               "gio_executable_exact", "desktop_sandbox_disabled", "binary_found", "binary_owned",
+               "gio_executable_exact", "gio_quoted_field_compatible", "desktop_sandbox_disabled", "binary_found", "binary_owned",
                "binary_root", "binary_safe_mode", "binary_executable", "binary_digest", "binary_path",
                "binary_is_link", "desktop_dpkg_search", "binary_dpkg_search")
 FLAGS = ENTRY_FLAGS + ("cache_verified", "dependency_plan_exact", "media_readonly", "offline", "input_verified", "apt_only_target", "bad_archive_rejected",
@@ -437,8 +438,23 @@ def payload_matches(path, original):
             and digest(path) == original.get("sha256"))
 
 
-def entry_checks(data):
-    # All conditions are mandatory. Token equivalence is a diagnostic only.
+def quoted_executable_field(plan, command, field):
+    # GLib 2.84.4 binary_from_exec() returns the first raw space-delimited
+    # word, even for the exact official quoted executable path. Gio's actual
+    # launch still interprets the full desktop Exec. This exception applies
+    # solely to the reviewed Yank Note command and its known field rendering.
+    # No tokens are used to execute anything here.
+    expected = '/opt/Yank Note/yank-note'
+    reviewed = '"/opt/Yank Note/yank-note" %U'
+    return (plan.get('app') == 'yank-note' and plan.get('executable') == expected
+            and plan.get('command') == command == reviewed and shlex.split(command) == [expected, '%U']
+            and field == reviewed.split(' ', 1)[0])
+
+
+def entry_checks(data, app=None):
+    # The exact reviewed quoted-path representation is distinct from the raw
+    # executable field. All package, executable and ownership gates remain.
+
     require(data["desktop_owned"] and data["desktop_root"] and data["desktop_regular"]
             and data["desktop_dpkg_search"], "desktop-owner")
     require(data["desktop_no_shadow"], "desktop-shadow")
@@ -449,7 +465,8 @@ def entry_checks(data):
     require(data["binary_digest"], "binary-digest")
     require(data["gio_created"] and data["gio_visible"], "desktop-invisible")
     require(not data["desktop_sandbox_disabled"], "sandbox-disabled")
-    require(data["gio_command_exact"] and data["gio_executable_exact"], "desktop-command")
+    require(data["gio_command_exact"] and (data["gio_executable_exact"]
+            or (app == "yank-note" and data.get("gio_quoted_field_compatible") is True)), "desktop-command")
     require(not data["gio_dbus"], "desktop-dbus")
 
 
@@ -489,8 +506,9 @@ def launcher(data, plan, owned, payload):
         command = info.get_commandline() or ""
         data.update(gio_created=True, gio_visible=bool(info.should_show()), gio_dbus=bool(info.get_boolean("DBusActivatable")),
                     gio_command_exact=command == plan["command"], gio_executable_exact=info.get_executable() == program,
+                    gio_quoted_field_compatible=quoted_executable_field(plan, command, info.get_executable()),
                     desktop_sandbox_disabled=diagnostics["unsafe_flags"](command.encode()))
-    entry_checks(data)
+    entry_checks(data, plan["app"])
     return info, target
 
 

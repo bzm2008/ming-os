@@ -26,6 +26,7 @@ def complete_result():
     for phase in guest.PHASES:
         data = dict.fromkeys(guest.FLAGS, True)
         data.update(outcome="done", apt_actions=1 if phase == "remove" else 2, process_count=3,
+                    gio_quoted_field_compatible=False,
                     sandbox_disabled=False, desktop_sandbox_disabled=False, binary_is_link=False, gio_dbus=False, width=460, height=330, renderer_count=2,
                     no_new_privs=2, filtered=2, profile_files=3)
         result[phase] = dict(events=host.order(phase), guest=data, qmp_readonly=True,
@@ -277,6 +278,24 @@ class LaunchEvidenceTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, reason):
                 guest.entry_checks(changed)
             self.assertFalse(host.accepted(changed, "old"))
+
+    def test_exact_quoted_glib_field_is_only_accepted_for_reviewed_yank_note(self):
+        plan = media['plan']('yank-note')[2]
+        command = plan['command']
+        field = '"/opt/Yank'
+        self.assertTrue(guest.quoted_executable_field(plan, command, field))
+        self.assertFalse(guest.quoted_executable_field(plan, command + ' --no-sandbox', field))
+        self.assertFalse(guest.quoted_executable_field(dict(plan, app='picgo'), command, field))
+        self.assertFalse(guest.quoted_executable_field(plan, command, '/opt/other'))
+        data = dict(complete_result()['old']['guest'], gio_executable_exact=False,
+                    gio_quoted_field_compatible=True)
+        guest.entry_checks(data, 'yank-note')
+        with self.assertRaisesRegex(RuntimeError, 'desktop-command'):
+            guest.entry_checks(data, 'picgo')
+        with self.assertRaisesRegex(RuntimeError, 'desktop-command'):
+            guest.entry_checks(dict(data, gio_command_exact=False), 'yank-note')
+        self.assertTrue(host.accepted(data, 'old', app='yank-note'))
+        self.assertFalse(host.accepted(data, 'old', app='picgo'))
 
     def test_only_single_package_owner_accepted(self):
         path = "/usr/local/bin/tiny-rdm"

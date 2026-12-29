@@ -273,7 +273,7 @@ def checked(data):
     return data
 
 
-def accepted(data, phase, dependencies=0):
+def accepted(data, phase, dependencies=0, app=None):
     common = ("media_readonly", "offline", "input_verified", "authenticated",
               "package_readback", "store_journal", "marker_retained", "audit_clean")
     if data.get("outcome") != "done" or not all(data.get(k) is True for k in common):
@@ -287,7 +287,7 @@ def accepted(data, phase, dependencies=0):
     if phase == "remove":
         return data.get("removed") is True and data.get("catalog_hit") is True and data.get("apt_actions") == 1
     try:
-        guest.entry_checks(data)
+        guest.entry_checks(data, app)
     except (KeyError, RuntimeError):
         return False
     return (phase in ("old", "new") and data.get("entry_verified") is True and data.get("window_stable") is True
@@ -322,7 +322,7 @@ def inspect(vm, phase, completed):
                 and data.get("authenticated") and data.get("audit_clean"), "transaction")
         if completed:
             require(row["events"] == order(phase)
-                    and accepted(data, phase, len(plan.get("dependencies", []))), "cycle")
+                    and accepted(data, phase, len(plan.get("dependencies", [])), plan["app"]), "cycle")
         desktop = "/usr/share/applications/" + plan["desktop"]
         if phase == "remove":
             require(not installed and not g.exists(desktop), "not removed")
@@ -369,7 +369,7 @@ def complete(report):
         data = row.get("guest", {})
         if (not row.get("disk_readback") or row.get("events") != order(phase) or not row.get("qmp_readonly")
                 or (cache and not row.get("expected_installed_set"))
-                or not accepted(data, phase, len(cache.get("archives", []))) or not row.get("hosts_and_policy_unchanged")):
+                or not accepted(data, phase, len(cache.get("archives", [])), report.get("app")) or not row.get("hosts_and_policy_unchanged")):
             return False
         if phase != "old" and (not data.get("profile_retained") or not 0 < data.get("profile_files", 0) <= 64):
             return False
