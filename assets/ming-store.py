@@ -1880,9 +1880,16 @@ def _store_packages(runner=subprocess.run):
     return installed
 
 
-def _store_inventory(controller, query="", source_id="all", curated=False):
+def _office_item(item):
+    return item["app_id"] in {"papyrus", "wps", "libreoffice"} or "办公" in (item.get("categories") or [])
+
+
+def _store_inventory(controller, query="", source_id="all", curated=False, *, home_preview=False):
     """Keep the first paint independent of the full on-disk AppStream index."""
+    if home_preview and (not curated or query or source_id != "all"):
+        raise ValueError("首页预览只适用于未筛选的推荐页。")
     packages = _store_packages()
+    has_office = False
     items, statuses, identities = [], [], {}
     section = "official" if curated else "catalog"
     aliases = {}
@@ -1910,6 +1917,16 @@ def _store_inventory(controller, query="", source_id="all", curated=False):
                     except KeyError:
                         continue
             if isinstance(provider, controller.core.DebianAptProvider):
+                if home_preview:
+                    # The banner needs only the existence of a collection. Never
+                    # expose unchecked records to a card, detail, or action. Keep
+                    # every heading's full selection and same-package alternatives.
+                    has_office = any(_office_item(item) for item in matches)
+                    ids = {key for _, keys in DISCOVERY for key in keys}
+                    ids.update(DESKTOP_APPS)
+                    ids.add("ming-papyrus-workbench")
+                    matches = [item for item in matches if item["app_id"] in ids
+                               or item["package_name"] in identities]
                 provider.availability(matches)
             if provider_id == "spark-public" and source_id == provider_id and not matches and not provider.cache_trusted:
                 statuses.append({"ok": False, "source_id": provider_id,
@@ -1937,7 +1954,10 @@ def _store_inventory(controller, query="", source_id="all", curated=False):
                 continue
             identities[package] = item
             items.append(item)
-    return {"items": items, "statuses": statuses}
+    payload = {"items": items, "statuses": statuses}
+    if home_preview:
+        payload["has_office"] = has_office
+    return payload
 
 
 def _update_center_state():
@@ -2996,11 +3016,28 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         heading(title_text)
         paged_shortcuts(items)
 
-    def discovery(items):
+    def show_office(*_args):
+        remember_detail(show_office)
+
+        def read():
+            with catalog_lock:
+                return _store_inventory(controller, curated=True)
+
+        def render(payload):
+            office = [item for item in with_desktop(payload["items"], "") if _office_item(item)]
+            heading("办公专题")
+            if office:
+                paged_shortcuts(office)
+            else:
+                add_message("暂无办公软件", "请检查软件源。", tone="empty")
+            for status in payload["statuses"]:
+                add_message("部分来源暂不可用", status["message"], "warning")
+
+        load_page_async(read, render, "暂无办公软件", "请检查软件源。")
+
+    def discovery(items, has_office):
         lookup = {item["app_id"]: item for item in items}
-        office = [item for item in items if item["app_id"] in {"papyrus", "wps", "libreoffice"}
-                  or "办公" in (item.get("categories") or [])]
-        if office:
+        if has_office or any(_office_item(item) for item in items):
             hero = Gtk.Box()
             hero.set_overflow(Gtk.Overflow.HIDDEN)
             hero.add_css_class("store-hero")
@@ -3015,7 +3052,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             link.append(art("arrow-right", 17))
             button = Gtk.Button(child=link, halign=Gtk.Align.START)
             button.add_css_class("store-hero-link")
-            button.connect("clicked", lambda *_: collection("办公专题", office))
+            button.connect("clicked", show_office)
             copy.append(button)
             hero.append(copy)
             if (STORE_ART / "office.svg").is_file():
@@ -3069,13 +3106,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             elif source_id == "spark-public":
                 row = add_message("星火公开目录", "缓存仅供浏览，联网核验后才能安装匹配签名的软件。")
                 row_button(row, "联网核验", check_spark)
-            if not items:
+            if curated and (items or payload.get("has_office")):
+                discovery(items, payload.get("has_office", False))
+            elif not items:
                 row = add_message(*home_empty_presentation([], payload["statuses"]), tone="empty")
                 row_button(row, "检查软件源", lambda: navigate("sources"))
                 if query:
                     row_button(row, "查找兼容方案", lambda: launch_helper("ming-compat", "--search", query))
-            elif curated:
-                discovery(items)
             else:
                 heading("搜索结果 · %d" % len(items) if query else "所有应用 · %d" % len(items))
                 paged_shortcuts(items)
@@ -3087,7 +3124,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 with catalog_lock:
                     if generation != page_generation["value"]:
                         return
-                    refreshed = _store_inventory(controller, query, source_id, curated)
+                    refreshed = _store_inventory(controller, query, source_id, curated, home_preview=curated)
             except Exception as exc:
                 refreshed = {"items": [], "statuses": [{"ok": False, "message": str(exc)}]}
 
