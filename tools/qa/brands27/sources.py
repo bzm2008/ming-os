@@ -1,5 +1,11 @@
 """Public vendor entry points only. Never serialize grants or mirror an installer."""
+import errno
 import hashlib
+import http.client
+import os
+import socket
+import ssl
+import tempfile
 import json
 from pathlib import Path
 import re
@@ -145,6 +151,59 @@ def browser(dest):
     require(dest.is_file() and not dest.is_symlink() and 0<dest.stat().st_size<=950*1024**2,"size")
 
 
+def transient_download(error):
+    # Do not retry bad certificates, redirects, denied access or changed objects.
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in (408, 502, 503, 504)
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, ssl.SSLCertVerificationError):
+        return False
+    if isinstance(error, (TimeoutError, ConnectionResetError, ConnectionAbortedError,
+                          http.client.IncompleteRead, ssl.SSLEOFError)):
+        return True
+    if isinstance(error, socket.gaierror):
+        return error.errno == socket.EAI_AGAIN
+    return isinstance(error, OSError) and error.errno in (errno.ETIMEDOUT, errno.ECONNRESET)
+
+
+def fetch_bound(url, expected, size, sha, dest, report, start):
+    # One origin, one temporary grant, no log of either the request or its exception.
+    # Publish only a complete object, atomically without replacing an existing path.
+    require(not os.path.lexists(dest), "occupied")
+    ua="Ming-Store/1 (X11; Linux x86_64)"
+    for attempt in range(3):
+        require(time.monotonic()-start < 380, "limit")
+        report["download_attempts"]=attempt+1
+        try:
+            with tempfile.TemporaryDirectory(prefix="publisher-", dir=str(dest.parent)) as temp:
+                partial=Path(temp)/"part"
+                checksum=hashlib.sha256()
+                with build_opener(BoundRedirect(url,expected)).open(
+                        Request(url,headers={"User-Agent":ua}), timeout=45) as data:
+                    validate_url(data.geturl(),expected,True)
+                    report["response_status"]=data.status
+                    length=data.headers.get("Content-Length","")
+                    if length.isdigit() and len(length)<12:
+                        report["declared_bytes"]=int(length)
+                    require(data.status==200 and (not length or length==str(size)), "length")
+                    with partial.open("xb") as stream:
+                        for chunk in iter(lambda:data.read(256*1024), b""):
+                            require(stream.tell()+len(chunk)<=size and time.monotonic()-start<380, "limit")
+                            if stream.tell()==0:
+                                require(chunk[:8]==b"!<arch>\n", "not-deb")
+                            stream.write(chunk)
+                            checksum.update(chunk)
+                        require(stream.tell()==size, "length")
+                require(not sha or checksum.hexdigest()==sha, "hash-mismatch")
+                os.link(partial,dest)
+            return
+        except (OSError, http.client.IncompleteRead) as exc:
+            if attempt>=2 or not transient_download(exc) or time.monotonic()-start>325:
+                raise
+            time.sleep(1 << attempt)
+
+
 def acquire(app, dest, report):
     report["stage"]="metadata"
     url,expected,size,sha=release(app)
@@ -154,22 +213,7 @@ def acquire(app, dest, report):
     if app=="wps":
         browser(dest)
     else:
-        ua="Ming-Store/1 (X11; Linux x86_64)"
-        with build_opener(BoundRedirect(url,expected)).open(Request(url,headers={"User-Agent":ua}), timeout=45) as data:
-            validate_url(data.geturl(),expected,True)
-            report["response_status"]=data.status
-            length=data.headers.get("Content-Length","")
-            if length.isdigit() and len(length)<12:
-                report["declared_bytes"]=int(length)
-            require(data.status==200 and (not data.headers.get("Content-Length")
-                    or int(data.headers["Content-Length"])==size),"length")
-            with dest.open("xb") as stream:
-                for chunk in iter(lambda:data.read(256*1024),b""):
-                    require(stream.tell()+len(chunk)<=size and time.monotonic()-start<380, "limit")
-                    if stream.tell()==0:
-                        require(chunk[:8]==b"!<arch>\n","not-deb")
-                    stream.write(chunk)
-            require(dest.stat().st_size==size,"length")
+        fetch_bound(url,expected,size,sha or REVIEWED.get(app),dest,report,start)
     report["stage"]="integrity"
     with dest.open("rb") as stream:
         require(stream.read(8)==b"!<arch>\n","not-deb")

@@ -104,3 +104,59 @@ def test_classin_public_selector_requires_current_linux_arch_and_original_downlo
             select(link)
     with pytest.raises(ValueError):
         select(target="6.0.11.2388")
+
+
+def test_transient_is_not_identity_or_policy():
+    import errno
+    import http.client
+    import socket
+    import ssl
+    from urllib.error import URLError, HTTPError
+    retry = src["transient_download"]
+    assert retry(URLError(socket.gaierror(socket.EAI_AGAIN, "temporary")))
+    assert retry(URLError(ConnectionResetError()))
+    assert retry(URLError(ssl.SSLEOFError()))
+    assert retry(http.client.IncompleteRead(b""))
+    assert not retry(URLError(ssl.SSLCertVerificationError()))
+    assert not retry(URLError(socket.gaierror(socket.EAI_NONAME, "absent")))
+    assert not retry(OSError(errno.ENOSPC,"disk"))
+    assert not retry(ValueError("hash-mismatch"))
+    for code in (403,404,429,451,503):
+        assert retry(HTTPError("https://invalid",code,"",{},None)) == (code==503)
+
+
+def test_publisher_partial_restart_is_exact_and_never_overwrites(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    from types import SimpleNamespace
+    action=src["fetch_bound"]
+    url="https://example.org/object"
+    payload=b"!<arch>\n"+b"Z"*80
+    digest=hashlib.sha256(payload).hexdigest()
+    report={}
+    dest=tmp_path/"object"
+    attempts=[]
+
+    class Data(io.BytesIO):
+        headers={"Content-Length":str(len(payload))}
+        status=200
+        def geturl(self):
+            return url
+        def read(self,n):
+            if len(attempts)==1 and self.tell():
+                raise ConnectionResetError()
+            return super().read(n)
+    def fetch(req,timeout):
+        attempts.append(req.full_url)
+        return Data(payload)
+    clock=SimpleNamespace(monotonic=lambda:0,sleep=lambda _:None)
+    monkeypatch.setitem(action.__globals__,"time",clock)
+    monkeypatch.setitem(action.__globals__,"build_opener",lambda redirects:SimpleNamespace(open=fetch))
+    action(url,url,len(payload),digest,dest,report,0)
+    assert attempts==[url,url] and report["download_attempts"]==2
+    assert list(tmp_path.iterdir())==[dest] and dest.read_bytes()==payload
+    with pytest.raises(ValueError,match="occupied"):
+        action(url,url,len(payload),digest,dest,report,0)
+    with pytest.raises(ValueError,match="hash-mismatch"):
+        action(url,url,len(payload),"a"*64,tmp_path/"second",report,0)
+    assert len(attempts)==3 and list(tmp_path.iterdir())==[dest]
