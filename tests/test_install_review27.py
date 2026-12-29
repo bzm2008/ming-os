@@ -118,3 +118,68 @@ def test_staged_basename_and_path_never_grant_any_access():
     with tempfile.TemporaryDirectory() as folder:
         with pytest.raises(review.Refused):
             review.private_source(Path(folder)/filename,1000,Path(folder))
+
+
+@pytest.mark.parametrize("prefix", [(), ("ming-os",), ("ming-os","store")])
+def test_store_staging_creates_every_intermediate_privately(tmp_path, prefix):
+    base = tmp_path.resolve()
+    base.chmod(0o700)
+    for n in range(len(prefix)):
+        base.joinpath(*prefix[:n+1]).mkdir(mode=0o755)
+        base.joinpath(*prefix[:n+1]).chmod(0o755)
+    result = review.prepare_stage(base)
+    assert result == base.joinpath(*review.STAGES)
+    for n in range(1,4):
+        assert base.joinpath(*review.STAGES[:n]).stat().st_mode & 0o777 == (0o755 if n<=len(prefix) else 0o700)
+    assert review.prepare_stage(base)==result
+
+
+@pytest.mark.parametrize("depth", (1,2,3))
+def test_new_staging_does_not_touch_group_writable_legacy_directories(tmp_path,depth):
+    base=tmp_path.resolve()
+    base.chmod(0o700)
+    for n in range(1,depth+1):
+        node=base.joinpath(*review.STAGES[:n])
+        node.mkdir(mode=0o700)
+    node.chmod(0o775)
+    (node/"personal").write_bytes(b"keep")
+    assert review.prepare_stage(base)==base/review.PRIVATE_STAGE
+    assert review.prepare_stage(base).stat().st_mode & 0o777==0o700
+    assert node.stat().st_mode & 0o777==0o775 and (node/"personal").read_bytes()==b"keep"
+    assert [p.name for p in node.iterdir()]==["personal"]
+
+
+def test_rejects_swapped_staging_or_world_writable_paths(tmp_path):
+    base=tmp_path.resolve()
+    other=base/"other"
+    other.mkdir(mode=0o700)
+    via=base/"ming-os"
+    via.symlink_to(other,target_is_directory=True)
+    with pytest.raises((OSError,review.Refused)):
+        review.prepare_stage(base)
+    assert not list(other.iterdir())
+    via.unlink()
+    via.mkdir()
+    via.chmod(0o777)
+    with pytest.raises(review.Refused):
+        review.prepare_stage(base)
+    via.chmod(0o775)
+    fallback=base/review.PRIVATE_STAGE
+    fallback.symlink_to(other,target_is_directory=True)
+    with pytest.raises((OSError,review.Refused)):
+        review.prepare_stage(base)
+    assert not list(other.iterdir())
+
+
+def test_cache_creation_keeps_home_intact(tmp_path,monkeypatch):
+    home=tmp_path.resolve()
+    monkeypatch.setenv("HOME",str(home))
+    root=home/".cache"
+    data=review.prepare_stage(root)
+    assert data==root.joinpath(*review.STAGES) and root.stat().st_mode & 0o777==0o700
+    assert len(set(review.stage_directories(1001,home)))==4
+    assert home/review.PRIVATE_STAGE not in review.stage_directories(1001,home)
+    root.chmod(0o775)
+    with pytest.raises(review.Refused):
+        review.prepare_stage(root)
+    assert root.stat().st_mode & 0o777==0o775

@@ -24,6 +24,8 @@ MARGIN = 64 * 1024**2
 OFFLINE_METHODS = "/usr/local/lib/ming-os/apt-file-methods"
 STAGED = re.compile(r"[a-f0-9]{32}-([a-f0-9]{64})\.deb")
 STAGES = ("ming-os", "store", "local-deb")
+PRIVATE_STAGE = "ming-local-deb-private"
+STAGE_ERROR = "安装暂存目录的所有者或权限不符合要求。请检查个人目录，未提交安装。"
 APT_OPTIONS = (
     "-o", "Acquire::AllowInsecureRepositories=false",
     "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
@@ -128,6 +130,63 @@ def user_roots(uid, home):
     return (Path("/run/user") / str(uid), home / ".cache")
 
 
+def stage_directories(uid, home):
+    """Exact paths only. The second form avoids group-writable legacy parents."""
+    return tuple(root.joinpath(*parts) for root in user_roots(uid, home)
+                 for parts in (STAGES, (PRIVATE_STAGE,)))
+
+
+def _folder(parent, name, uid, private):
+    try:
+        os.mkdir(name, mode=0o700, dir_fd=parent)
+    except FileExistsError:
+        pass
+    child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    try:
+        info = os.fstat(child)
+        if info.st_uid != uid or info.st_mode & 0o002:
+            raise Refused(STAGE_ERROR, "file_changed")
+        # A directory created by older releases can be 0775 when the owner
+        # has a private group. Never chmod it or write through it. Use a
+        # separate private path under the trusted runtime/cache root instead.
+        if info.st_mode & (0o077 if private else 0o022):
+            os.close(child)
+            return None
+        return child
+    except BaseException:
+        os.close(child)
+        raise
+
+
+def prepare_stage(base):
+    """Create every store-owned component privately, regardless of session umask."""
+    base = Path(base)
+    if not base.is_absolute() or base.resolve() != base:
+        raise Refused(STAGE_ERROR, "file_changed")
+    uid = os.getuid()
+    if base == Path.home() / ".cache":
+        base.mkdir(mode=0o700, exist_ok=True)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.ExitStack() as stack:
+        anchor = os.open(base, flags)
+        stack.callback(os.close, anchor)
+        info = os.fstat(anchor)
+        if info.st_uid != uid or info.st_mode & 0o022:
+            raise Refused(STAGE_ERROR, "file_changed")
+        parent = anchor
+        for i, part in enumerate(STAGES):
+            child = _folder(parent, part, uid, i == len(STAGES)-1)
+            if child is None:
+                child = _folder(anchor, PRIVATE_STAGE, uid, True)
+                if child is None:
+                    raise Refused(STAGE_ERROR, "file_changed")
+                stack.callback(os.close, child)
+                return base / PRIVATE_STAGE
+            stack.callback(os.close, child)
+            parent = child
+        return base.joinpath(*STAGES)
+
+
 def staged_name(token, digest):
     if not re.fullmatch("[a-f0-9]{32}",token) or not DIGEST.fullmatch(digest):
         raise Refused(CHANGED)
@@ -137,9 +196,8 @@ def staged_name(token, digest):
 def private_source(path, uid, home):
     """Pin all ancestors and refuse symlinks, hard links and cross-owner files."""
     match = STAGED.fullmatch(path.name)
-    roots = user_roots(uid, home)
     if (uid < 1000 or uid >= 60000 or not match or not path.is_absolute() or ".." in path.parts
-            or path.parent not in [root.joinpath(*STAGES) for root in roots]):
+            or path.parent not in stage_directories(uid, home)):
         raise Refused("暂存位置无效。请从商店或文件管理器重新打开安装包。", "file_changed")
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     parent = os.open("/", flags)
@@ -150,9 +208,9 @@ def private_source(path, uid, home):
             parent = child
             info = os.fstat(parent)
             if info.st_uid not in (0, uid) or info.st_mode & 0o022:
-                raise Refused(CHANGED, "file_changed")
+                raise Refused(STAGE_ERROR, "file_changed")
         if info.st_uid != uid or info.st_mode & 0o077:
-            raise Refused(CHANGED, "file_changed")
+            raise Refused(STAGE_ERROR, "file_changed")
         fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
     finally:
         os.close(parent)

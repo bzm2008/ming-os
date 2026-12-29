@@ -54,6 +54,9 @@ def main():
             check(error.code=="candidate_changed","wrong rejection")
         check(hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).digest()==before,"dpkg changed on rejection")
         check(policy.review(str(archive),name,"2.1",local=True,expected=policy.approval(first))==first,"review")
+        stages=runpy.run_path("/code/tools/qa/apt27/staging.py")["verify"](archive,first)
+        check(stages and hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).digest()==before,
+              "staging changed packages")
         # Capture only the synthetic container's failure category. Never run
         # this instrumentation in an installed guest or retain raw output.
         original_call=installer._call
@@ -80,7 +83,7 @@ def main():
               "hello" in output("apt-mark","showauto").splitlines() and
               not output("dpkg","--audit"),"runtime")
         print(json.dumps(dict(passed=True,dependency="hello",version=first["dependencies"][0]["version"],
-                              cold_cache=False,stale_refused=True,apt_mark_auto=True,network="none",
+                              cold_cache=False,stale_refused=True,apt_mark_auto=True,network="none",owner_staging=stages,
                               release_target=False,gui_tested=False,pkexec_tested=False,
                               dpkg_audit_clean=True,install_result=reply["state"])))
 

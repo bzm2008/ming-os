@@ -1574,9 +1574,13 @@ class StoreController:
                     or shutil.disk_usage(base).free < reviewed[-1] + policy.MARGIN
                     or reviewed[-1] > 96 * 1024**2):
                 base = pathlib.Path.home() / ".cache"
-            root = base.joinpath(*policy.STAGES)
+            try:
+                root = policy.prepare_stage(base)
+            except OSError as exc:
+                raise ValueError(policy.STAGE_ERROR) from exc
         try:
-            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if runtime_root:
+                root.mkdir(parents=True, exist_ok=True, mode=0o700)
             info = root.lstat()
             if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
                     or info.st_mode & 0o077 or root.resolve(strict=True) != root):
@@ -1623,6 +1627,17 @@ class StoreController:
         except LocalDebChanged:
             return {"ok": False, "state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
         try:
+            if self.command_runner is subprocess.run:
+                # Fail before asking for a password if any part of the
+                # request path is unacceptable to the privileged reader.
+                policy = self.core.install_review()
+                try:
+                    fd, _, expected = policy.private_source(staged, os.getuid(), pathlib.Path.home())
+                    os.close(fd)
+                    if expected != approval:
+                        raise LocalDebChanged()
+                except (OSError, policy.Refused, LocalDebChanged):
+                    return {"ok":False, "state":"file_changed", "message":policy.STAGE_ERROR}
             completed = self.command_runner(
                 ["/usr/local/bin/ming-authorized-action", "package", "install", str(staged)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False, shell=False,
@@ -3426,7 +3441,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if variant.get("disabled_reason"):
                 parts.append(variant["disabled_reason"])
             elif variant.get("installation_mode") == "user-provided":
-                parts.append("自备安装包" if variant["source_id"] == "wine-official" else "仅提供官网")
+                parts.append("自备安装包" if variant["source_id"] == "wine-official" else
+                             "官网获取或选择已有文件" if _wps_handoff_available(variant) else "需自行获取安装包")
             elif version and version != "candidate":
                 parts.append("可用版本 " + version)
             variant_state = variant.get("_installed_state") or {}

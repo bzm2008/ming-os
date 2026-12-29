@@ -24,7 +24,7 @@ jobs:
               DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3-apt ca-certificates \
               dbus-x11 libglib2.0-bin gir1.2-adw-1 gir1.2-gtk-4.0 python3-gi python3-pil python3-gi-cairo \
               fonts-noto-cjk xauth xvfb desktop-file-utils libgtk-3-bin adwaita-icon-theme && \
-              useradd -M -d /tmp -u 1001 apt-test && mkdir -p /usr/local/lib/ming-os/apt-file-methods && \
+              useradd -m -d /home/apt-test -u 1001 apt-test && mkdir -p /usr/local/lib/ming-os/apt-file-methods && \
               ln -s /usr/lib/apt/methods/file /usr/lib/apt/methods/copy /usr/local/lib/ming-os/apt-file-methods/ && \
               cd /var/cache/apt/archives && apt-get -o Acquire::Retries=3 download hello && \
               chmod 644 hello_*.deb && test ! -x /usr/bin/hello && printf 'empty-container\n' > /.ming-apt27-throwaway
@@ -36,7 +36,7 @@ jobs:
             -v "$PWD/assets:/code/assets:ro" -v "$PWD/tools/qa/apt27:/code/tools/qa/apt27:ro" \
             -e MING_APT27_DISPOSABLE=1 -e LC_ALL=C.UTF-8 -w /code ming-trixie-apt-gui \
             /usr/bin/python3 -IB tools/qa/apt27/execute.py > "$RUNNER_TEMP/apt-execute.json"
-          jq -e '.passed and .stale_refused and .dpkg_audit_clean' "$RUNNER_TEMP/apt-execute.json"
+          jq -e '.passed and .owner_staging and .stale_refused and .dpkg_audit_clean' "$RUNNER_TEMP/apt-execute.json"
       - name: Open the real GTK local package review with a synthetic authorization runner
         if: always()
         run: |
