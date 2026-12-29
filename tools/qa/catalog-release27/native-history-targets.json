@@ -11,5 +11,14 @@
   "kwave": {"snapshot": "20250301T000000Z", "review_run": "52502319347", "reason": "historical FLAC ABI requirement"},
   "pikopixel.app": {"snapshot": "20250301T000000Z", "review_run": "52502319347", "reason": "historical GNUstep ABI requirement"},
   "qgis": {"snapshot": "20250301T000000Z", "review_run": "52502319347", "reason": "historical QGIS C++/Python ABI requirement"},
-  "coqide": {"snapshot": "20250601T000000Z", "review_run": "52502319347", "reason": "historical Coq exact runtime requirement"}
+  "coqide": {"snapshot": "20250601T000000Z", "review_run": "52502319347", "reason": "historical Coq exact runtime requirement"},
+  "cantor": {"snapshot": "20250601T000000Z", "review_run": "52502319347", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "umbrello": {"snapshot": "20250601T000000Z", "review_run": "52503117017", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "equalx": {"snapshot": "20240301T000000Z", "review_run": "52502319347", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "notedeln": {"snapshot": "20230701T000000Z", "review_run": "52502319347", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "apitrace-gui": {"snapshot": "20250301T000000Z", "review_run": "52502319347", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "itinerary": {"snapshot": "20240901T000000Z", "review_run": "52502319347", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "qttools5-dev-tools": {"snapshot": "20240901T000000Z", "review_run": "52502319347", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "xtrkcad": {"snapshot": "20240301T000000Z", "review_run": "52502319347", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."},
+  "darnwdl": {"snapshot": "20230701T000000Z", "review_run": "52503117017", "reason": "Current launcher verified. Old signed dependency plan needs a matching native archive and a separate transaction."}
 }
