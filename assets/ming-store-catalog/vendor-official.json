@@ -41,7 +41,7 @@
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅供实验室评估。厂商安装脚本限 Ubuntu，软件会启用远控后台服务和套接字，需单独授权。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官方安装说明面向 Ubuntu。安装会启动远控后台服务和套接字，卸载可能清除多个本地账户的配置和远程协助资料。商店暂不提供安装。"
     },
     {
       "app_id": "workbuddy", "name": "WorkBuddy", "categories": ["AI效率"],
@@ -396,7 +396,7 @@
       "identity": {"type": "sha256", "sha256": null},
       "enabled": true,
       "installation_mode": "user-provided",
-      "installation_note": "厂商下载链接有时效。请在 WPS Linux 官网选择 x64 DEB，下载后从本地安装入口确认。使用范围以厂商许可为准。",
+      "installation_note": "点击“获取 WPS”，在临时的金山官网窗口选择 64 位 DEB。下载完成后回到商店检查依赖并确认。使用范围以厂商许可为准。",
       "protected": false
     },
     {
