@@ -62,8 +62,10 @@ def package_entry(package):
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     parser.read(str(path), encoding='utf-8')
     entry = parser['Desktop Entry']
+    file_only = (item.get('launch_mode') == 'open-file' and item.get('file_mime_types')
+                 and set(item['file_mime_types']).issubset(entry.get('MimeType', '').split(';')))
     require(entry.get('Type') == 'Application' and not entry.getboolean('Hidden', fallback=False)
-            and not entry.getboolean('NoDisplay', fallback=False) and 'Exec' in entry,
+            and (not entry.getboolean('NoDisplay', fallback=False) or file_only) and 'Exec' in entry,
             'desktop entry is hidden or not an application')
     tokens = shlex.split(entry['Exec'])
     require(bool(tokens), 'no desktop executable')
@@ -297,13 +299,17 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
     require(run(['scrot', str(screenshot)]).returncode == 0 and screenshot.is_file(), 'screenshot unavailable')
     with Image.open(screenshot) as image:
         require(image.size == (1024, 768), 'unexpected capture geometry')
-        if fixture and fixture.suffix == '.html':
+        if fixture and fixture.suffix in {'.html', '.pdf', '.png', '.mp4'}:
             counts = [0, 0, 0]
             for pixel in image.convert('RGB').getdata():
                 for channel in range(3):
                     if pixel[channel] > 170 and max(pixel[(channel+1)%3], pixel[(channel+2)%3]) < 90:
                         counts[channel] += 1
-            report['local_page_fixture_colours_visible'] = min(counts) >= 1000
+            report['local_file_fixture_colours_visible'] = min(counts) >= 1000
+            if fixture.suffix == '.html':
+                report['local_page_fixture_colours_visible'] = report['local_file_fixture_colours_visible']
+            if path.stem == 'mupdf':
+                require(report['local_file_fixture_colours_visible'], 'file-viewer PDF fixture content not observed')
     report['screenshot_sha256'] = hashlib.sha256(screenshot.read_bytes()).hexdigest()
     # Dismiss the observed blank account/session setup using Cancel, never
     # submit credentials or accept a license. Close transient windows before

@@ -718,6 +718,16 @@ class CatalogProvider(Provider):
         if installation_mode not in {"catalog", "user-provided"}:
             raise InvalidCatalog("软件安装方式不受支持。")
         item["installation_mode"] = installation_mode
+        if item.get("launch_mode") is not None:
+            mime_types = item.get("file_mime_types")
+            desktop_ids = item.get("desktop_ids")
+            if (self.source_id != "debian-apt" or item["launch_mode"] != "open-file"
+                    or not isinstance(mime_types, list) or not mime_types
+                    or not all(isinstance(mime, str) and re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", mime)
+                               for mime in mime_types)
+                    or not isinstance(desktop_ids, list) or len(desktop_ids) != 1
+                    or not re.fullmatch(r"[A-Za-z0-9_.+-]+\.desktop", str(desktop_ids[0]))):
+                raise InvalidCatalog("文件打开入口缺少受支持的应用或文档类型。")
         if self.source_id == "debian-apt" and identity_type != "apt-repository-signature":
             raise InvalidCatalog("APT 软件必须使用仓库签名身份。")
         if self.source_id == "vendor-official" and identity_type != "sha256":

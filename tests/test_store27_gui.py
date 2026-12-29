@@ -321,7 +321,7 @@ vlc:
         apt.runner.assert_called_once()
         self.assertEqual(1, rows["ming-local"]["candidates"])
         self.assertEqual(1, rows["debian-apt"]["candidates"])
-        self.assertEqual(4, rows["vendor-official"]["candidates"])
+        self.assertEqual(6, rows["vendor-official"]["candidates"])
         self.assertEqual("不可用", rows["ming-official"]["capability"])
         self.assertFalse(controller.refresh_provider("ming-official")["ok"])
         self.assertEqual(0, rows["spark-public"]["candidates"])
