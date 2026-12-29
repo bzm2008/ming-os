@@ -2,15 +2,18 @@
 import configparser
 import hashlib
 import json
+import math
 import os
 import re
 from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import time
+import wave
 
 import gi
 import psutil
@@ -81,6 +84,8 @@ def package_entry(package):
         proof = run(['dpkg-query', '-S', script])
         if proof.returncode == 0 and proof.stdout.strip() == 'tkgate-data: ' + script:
             classes.add(Path(script).name.casefold())
+    if package == 'transcriber' and '/usr/bin/transcriber' in owned:
+        classes.add('main.tcl')
     if package == 'links2' and '/usr/bin/links2' in owned:
         # The graphical Links application uses the exact legacy WM_CLASS
         # `links`, confirmed by the actual historical post-update window.
@@ -90,6 +95,18 @@ def package_entry(package):
 
 def make_fixture(package):
     """Only generated non-personal material, and only for apps needing an input."""
+    if package == 'transcriber':
+        path = HOME / 'fixture.wav'
+        # An original constant-frequency technical test signal, not music or
+        # any external audio. Alternate tone/silence to make a visible waveform.
+        samples = [int(3000*math.sin(2*math.pi*440*n/16000)) if n//4000 % 2 == 0 else 0
+                   for n in range(32000)]
+        with wave.open(str(path), 'wb') as stream:
+            stream.setnchannels(1)
+            stream.setsampwidth(2)
+            stream.setframerate(16000)
+            stream.writeframes(struct.pack('<' + 'h'*len(samples), *samples))
+        return path
     if package in {'links2', 'vimb'}:
         path = HOME / 'fixture.html'
         path.write_text('<!doctype html><html><head><title>Ming local page</title></head>'
@@ -221,7 +238,7 @@ def resource_sample():
 
 def verified_onboarding(package, conn, wid, label):
     """Perform only visually verified, known local first-run choices."""
-    if package not in {'krusader', 'noblenote', 'kphotoalbum'}:
+    if package not in {'krusader', 'noblenote', 'kphotoalbum', 'minizinc-ide'}:
         return None
     target = OUT / f'{label}-setup.png'
     if target.exists():
@@ -231,7 +248,10 @@ def verified_onboarding(package, conn, wid, label):
         return None
     window = conn.create_resource_object('window', wid)
     title = (window.get_wm_name() or '').casefold()
-    if package not in title:
+    if package == 'minizinc-ide':
+        if title != 'automatic check for updates':
+            return None
+    elif package not in title:
         return None
     if package == 'krusader' and not ('信息' in title or 'information' in title):
         return None
@@ -248,6 +268,24 @@ def verified_onboarding(package, conn, wid, label):
     if ocr.returncode != 0:
         return None
     text = re.sub(r'\s+', '', ocr.stdout).casefold()
+    if package == 'minizinc-ide':
+        if not all(token in text for token in ('minizincide', 'googleanalytics', 'automaticupdatecheck')):
+            return None
+        tsv = run(['tesseract', str(target), 'stdout', '-l', 'eng', '--psm', '6', 'tsv'], 20)
+        words = [line.split('\t', 11) for line in tsv.stdout.splitlines()]
+        no_buttons = [word for word in words if len(word) == 12 and word[0] == '5' and word[11].casefold() == 'no']
+        if tsv.returncode != 0 or len(no_buttons) != 1:
+            return None
+        left, top, width, height = map(int, no_buttons[0][6:10])
+        run(['wmctrl', '-ia', hex(wid)])
+        if run(['xdotool', 'getactivewindow']).stdout.strip() != str(wid):
+            return None
+        require(run(['xdotool', 'mousemove', '--sync', str(box['x']+left+width//2),
+                     str(box['y']+top+height//2), 'click', '1']).returncode == 0,
+                'could not decline optional update telemetry')
+        return {'action': 'decline-MiniZinc-optional-update-telemetry',
+                'screenshot_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+                'no_account_or_license_accepted': True}
     # A generic OK button is never sufficient evidence. Licenses, consent,
     # login, billing and privacy dialogs must remain untouched by this lane.
     forbidden = ('license', 'agreement', 'termsandconditions', 'privacy', 'signin', 'login', 'payment',
@@ -429,8 +467,8 @@ def launch(package, conn, path, owned, classes, fixture, label, report, log):
             report['local_file_fixture_colours_visible'] = min(counts) >= 1000
             if fixture.suffix == '.html':
                 report['local_page_fixture_colours_visible'] = report['local_file_fixture_colours_visible']
-            if path.stem == 'mupdf':
-                require(report['local_file_fixture_colours_visible'], 'file-viewer PDF fixture content not observed')
+            if package in {'mupdf', 'feh', 'pdf-presenter-console'}:
+                require(report['local_file_fixture_colours_visible'], 'file-viewer synthetic content not observed')
     report['screenshot_sha256'] = hashlib.sha256(screenshot.read_bytes()).hexdigest()
     # Dismiss the observed blank account/session setup using Cancel, never
     # submit credentials or accept a license. Close transient windows before
@@ -502,6 +540,8 @@ def launch_diagnostics(conn, owned, classes, log, target):
     }
     diagnostics['application_log_categories'] = sorted(name for name, pattern in patterns.items()
                                                        if re.search(pattern, message))
+    diagnostics['missing_shared_libraries'] = sorted(set(re.findall(
+        r'([a-z0-9_.+-]+\.so(?:\.\d+)*):\s*cannot open shared', message)))[:20]
     # Capture the disposable, synthetic display even when no attributable
     # window exists. This review image is evidence of failure, not a pass.
     if not target.exists():
