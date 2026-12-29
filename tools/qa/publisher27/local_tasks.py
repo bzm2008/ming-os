@@ -14,6 +14,8 @@ COMPARE = "io.github.gimletlove.imagecompare"
 SWITCH = "io.gitlab.adhami3310.Converter"
 SCRATCH = "org.scratchmark.Scratchmark"
 COLLISION = "dev.geopjr.Collision"
+WILDCARD = "net.ffkkinos.Wildcard"
+CONTRAST = "org.gnome.design.Contrast"
 CURTAIL = "com.github.huluti.Curtail"
 QUICK = "io.github.mihnea_radulescu.quickpdfjoin"
 
@@ -344,10 +346,68 @@ def collision(find_window, capture, close):
     event("task_result", app_id=COLLISION, workload="SHA256 displayed and copied", verified_hash=expected, **proof)
 
 
+def visual_tool(app_id, find_window, capture, close):
+    process = subprocess.Popen(["flatpak", "run", "--user", app_id], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    window, _, geo = wait_for(lambda: find_window(app_id), "utility window")
+    time.sleep(1.2)
+
+    def raster():
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "sample.png"
+            command("scrot", "-a", ",".join(map(str, geo)), str(path))
+            with Image.open(path) as image:
+                return image.convert("RGB")
+
+    if app_id == CONTRAST:
+        def dominant(image):
+            colors = image.getcolors(image.width * image.height)
+            count, color = max((n, color) for n, color in colors if max(color)-min(color) >= 20)
+            require(count > image.width * image.height * .07, "no dominant color area")
+            return color
+        original = dominant(raster())
+        press_if_active(window, "ctrl+r")
+        time.sleep(0.6)
+        changed = dominant(raster())
+        require(max(abs(a-b) for a, b in zip(original, changed)) > 40, "foreground/background swap")
+        proof = capture(geo, True)
+        press_if_active(window, "ctrl+r")
+        time.sleep(0.6)
+        require(dominant(raster()) == original, "color restoration")
+        result = dict(workload="reverse foreground/background colors twice", original=original, swapped=changed)
+    elif app_id == WILDCARD:
+        x, y, width, height = geo
+        regex = "[0-9]+"
+        text = "alpha 147 beta 258"
+        press_if_active(window, "ctrl+a")
+        command("xdotool", "type", "--clearmodifiers", "--delay", "24", regex)
+        press_if_active(window, "ctrl+a")
+        press_if_active(window, "ctrl+c")
+        require(clipboard() == regex, "regex entry")
+        command("xdotool", "mousemove", str(x+width//4), str(y+height//3), "click", "1")
+        press_if_active(window, "ctrl+a")
+        command("xdotool", "type", "--clearmodifiers", "--delay", "24", text)
+        time.sleep(0.7)
+        image = raster()
+        counts = [dict((color, n) for n, color in image.getcolors(image.width*image.height)).get(target, 0)
+                  for target in ((153, 193, 241), (98, 160, 234))]
+        require(min(counts) > 25, "two expected match colors not found")
+        proof = capture(geo, True)
+        result = dict(workload="regex input and alternating highlights", expression=regex,
+                      input=text, match_color_pixels=counts)
+    else:
+        raise ValueError("unreviewed app")
+    close(app_id, window)
+    require(process.wait(8) == 0, "exit")
+    event("task_result", app_id=app_id, **result, **proof)
+
+
 def exercise(app_id, find_window, capture, close):
     require(os.getuid() == 1000 and os.uname().nodename == "publisher-lab"
             and Path.cwd() == Path("/lab") and Path.home() == Path("/home/testuser")
             and os.listdir("/sys/class/net") == ["lo"], "restricted fixture only")
+    if app_id in (CONTRAST, WILDCARD):
+        return visual_tool(app_id, find_window, capture, close)
     if app_id in (COMPARE, SWITCH):
         return image_import(app_id, find_window, capture, close)
     task = {GRAPHS: graphs, CURTAIL: curtail, QUICK: quick_pdf,
