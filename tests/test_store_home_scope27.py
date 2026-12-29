@@ -60,6 +60,42 @@ class HomeScope(unittest.TestCase):
             self.assertIn("签名", checked["disabled_reason"])
         self.assertIn("cherrytree", {k for k, row in original.items() if store._office_item(row)})
 
+    def test_updates_query_installed_candidates_only_without_losing_trust(self):
+        packages = {name: dict(installed=True, architecture="amd64", version="0.1")
+                    for name in ("cherrytree", "marktext", "motrix", "vlc", "ming-calculator", "wps")}
+        with mock.patch.object(store, "_store_packages", return_value=packages) as read:
+            original = store._store_inventory(self.controller)
+            self.apt.runner.reset_mock()
+            self.apt._debian_main_cache.reset_mock()
+            read.reset_mock()
+            scoped = store._store_inventory(self.controller, updates_only=True)
+        read.assert_called_once_with()
+        self.apt._debian_main_cache.assert_called_once()
+        self.assertEqual(self.apt.runner.call_count, 1)
+        targets = set(self.apt.runner.call_args.args[0][2:])
+        self.assertTrue({"vlc", "cherrytree"} <= targets <= packages.keys())
+        def present(rows):
+            return [row for row in rows["items"] if row["_installed_state"].get("installed")]
+        self.assertEqual(present(scoped), present(original))
+        self.assertEqual(scoped["statuses"], original["statuses"])
+        checked = {item["app_id"]: item for item in present(scoped)}
+        self.assertFalse(checked["cherrytree"]["enabled"])
+        self.assertTrue(checked["motrix"]["enabled"] and checked["marktext"]["enabled"])
+        self.assertNotIn("wps", checked)
+
+    def test_empty_or_unavailable_status_and_partial_update_request(self):
+        with mock.patch.object(store, "_store_packages", return_value={}):
+            empty = store._store_inventory(self.controller, updates_only=True)
+        with mock.patch.object(store, "_store_packages", return_value=None):
+            missing = store._store_inventory(self.controller, updates_only=True)
+        self.assertFalse(any(i["_installed_state"]["installed"] for i in empty["items"]))
+        self.assertGreater(len(missing["statuses"]), len(empty["statuses"]))
+        self.apt._debian_main_cache.assert_not_called()
+        self.apt.runner.assert_not_called()
+        for other in (dict(curated=True), dict(query="vlc"), dict(source_id="spark-public")):
+            with self.assertRaises(ValueError):
+                store._store_inventory(self.controller, updates_only=True, **other)
+
     def test_future_promoted_package_still_requires_trust(self):
         featured = store.DISCOVERY + (("试验", ("cherrytree",)),)
         with mock.patch.object(store, "DISCOVERY", featured):

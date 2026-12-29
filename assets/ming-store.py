@@ -2305,13 +2305,24 @@ def _office_item(item):
     return MARKET.OFFICE in MARKET.groups(item)
 
 
-def _store_inventory(controller, query="", source_id="all", curated=False, *, home_preview=False):
+def _store_inventory(controller, query="", source_id="all", curated=False, *, home_preview=False,
+                     updates_only=False):
     """Keep the first paint independent of the full on-disk AppStream index."""
     if home_preview and (not curated or query or source_id != "all"):
         raise ValueError("首页预览只适用于未筛选的推荐页。")
+    if updates_only and (curated or home_preview or query or source_id != "all"):
+        raise ValueError("更新检查需要所有软件来源。")
     packages = _store_packages()
     has_office = False
     items, statuses, identities = [], [], {}
+    if updates_only and packages is None:
+        statuses.append({"ok": False, "source_id": "debian-apt", "message": "无法读取软件包安装状态。"})
+
+    def installed_candidate(item):
+        # Only a read-side filter. Keep installed packages, all their competing
+        # providers and their trusted-index checks. A website is never a package.
+        return (packages is not None and item.get("installation_mode") != "website"
+                and bool((packages.get(item.get("package_name") or item["app_id"]) or {}).get("installed")))
     section = "official" if curated else "catalog"
     aliases = {}
     if query:
@@ -2341,6 +2352,13 @@ def _store_inventory(controller, query="", source_id="all", curated=False, *, ho
                     matches = provider.search("", predicate=selected)
                 else:
                     matches = [item for item in provider.search("") if selected(item)]
+            elif updates_only and provider_id != "wine-official":
+                # Avoid copying, ranking and running apt-cache policy for the
+                # entire uninstalled AppStream catalog on a cold Updates page.
+                if isinstance(provider, (controller.core.CatalogProvider, controller.core.SparkPublicProvider)):
+                    matches = provider.search("", predicate=installed_candidate)
+                else:
+                    matches = [item for item in provider.search("") if installed_candidate(item)]
             else:
                 matches = provider.search("")
             if isinstance(provider, controller.core.DebianAptProvider):
@@ -2895,7 +2913,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     renderer(payload)
                 return False
 
-            GLib.idle_add(apply)
+            # Deliver at the same priority as the deadline. A finished
+            # worker must not lose its result to continuous GTK redraws.
+            GLib.idle_add(apply, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=worker, name="ming-store-page-loader", daemon=True).start()
 
@@ -3882,7 +3902,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 finished["value"] = True
                 return False
 
-            GLib.idle_add(apply_refresh)
+            GLib.idle_add(apply_refresh, priority=GLib.PRIORITY_DEFAULT)
 
         threading.Thread(target=worker, name="ming-store-home-loader", daemon=True).start()
 
@@ -4097,7 +4117,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     def show_updates():
         def check_updates():
             owners, cache, managed = _update_center_state()
-            payload = full_index()
+            with catalog_lock:
+                payload = _store_inventory(controller, updates_only=True)
             updates = []
             unavailable = False
             for item in payload["items"]:
@@ -4118,7 +4139,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                         provider = controller.catalog.registry.get(item["source_id"])
                         resolved = provider.resolve(item["app_id"])
                         candidate = resolved.get("resolved_version") or resolved.get("version")
-                    if candidate and candidate != "candidate" and controller.version_comparator(state["version"], candidate):
+                    if (candidate and candidate not in ("candidate", state["version"])
+                            and controller.version_comparator(state["version"], candidate)):
                         updates.append(dict(item, available_version=candidate, installed_version=state["version"]))
                 except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                     unavailable = True

@@ -269,8 +269,12 @@ class Store27NativeGtkTests(unittest.TestCase):
         next(item for item in widgets() if isinstance(item, Gtk.Button)
              and item.get_label() == "检查与修复" and item.get_mapped()).emit("clicked")
         controller.process_spawner.assert_called_once_with(("/usr/local/bin/ming-mirrors",), shell=False)
-        sidebar.select_row(next(item for item in widgets() if getattr(item, "page_name", "") == "updates"))
-        wait(lambda: "打开更新中心" in labels())
+        blocker = GLib.idle_add(lambda: GLib.SOURCE_CONTINUE, priority=GLib.PRIORITY_HIGH_IDLE)
+        try:
+            sidebar.select_row(next(item for item in widgets() if getattr(item, "page_name", "") == "updates"))
+            wait(lambda: "打开更新中心" in labels() and "其他已安装软件" in labels())
+        finally:
+            GLib.source_remove(blocker)
         window.open_search("Visual Studio Code")
         wait(lambda: search.get_text() == "Visual Studio Code" and "VS Code（代码编辑器）" in labels())
         self.assertEqual(2, len(events))
