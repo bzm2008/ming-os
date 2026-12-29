@@ -128,7 +128,7 @@ def launch_once(app, desktop, owned, result, log, *, on_visible=None, cleanup=Fa
     pid, wid, dimensions = sample
     result.update(window_size=dimensions, stable_window_seconds=4,
                   process_count=len(CHECK["vendor_processes"](app)))
-    if app == "qq":
+    if app in {"qq", "xmind", "utools"}:
         result.update(renderer_status(CHECK["vendor_processes"](app), details=True))
     if on_visible:
         on_visible()

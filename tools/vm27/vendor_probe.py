@@ -17,6 +17,9 @@ from update_fixture import appliance, identity, require
 
 HERE = Path(__file__).resolve().parent
 PIN = HERE / "vendor-candidate"
+RELEASE_PIN = HERE / "vendor-release-candidate"
+RELEASE_BRANCH = "refs/heads/codex/ming-os-27-release"
+RC3_BRANCH = "refs/heads/codex/ming-os-27-rc3"
 DMI = "type=1,manufacturer=QEMU,product=MingQAVendor"
 VERSION = "27.0.0-rc.3"
 PHASE = "vendor-session"
@@ -29,23 +32,27 @@ def ci_only():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
             and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-rc3"
+            and os.environ.get("GITHUB_REF") in {RC3_BRANCH, RELEASE_BRANCH}
             and Path("/dev/kvm").is_char_device())
 
 
 def candidate(pin, build, sha, app):
     require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}\n?", pin), "pin")
     number, commit, digest, size = pin.split()
-    require(app in guest.APPS and build["source_commit"] == sha == commit and build["iso_sha256"] == digest
+    require(build.get("version") in guest.CANDIDATE_PROFILES, "candidate")
+    version = build["version"]
+    profile, tag = guest.CANDIDATE_PROFILES[version]
+    require(app in guest.APPS and (tag == "release" or app in {"wechat", "qq", "tencent-meeting"})
+            and build["source_commit"] == sha == commit and build["iso_sha256"] == digest
             and type(build["iso_size"]) is int and build["iso_size"] == int(size)
-            and build["version"] == VERSION and build["profile"] == "beta-candidate"
+            and build["profile"] == profile and (tag != "release" or build.get("xiahai_included") is False)
             and build["architecture"] == "amd64" and build["release_eligible"] is True
-            and re.fullmatch("2700-rc3-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            and re.fullmatch("2700-" + tag + "-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
             "candidate")
-    package, _, version, desktop, checksum, origins = guest.APPS[app]
-    return dict(schema=1, app=app, package=package, package_version=version, desktop=desktop,
+    package, _, app_version, desktop, checksum, origins = guest.APPS[app]
+    return dict(schema=1, app=app, package=package, package_version=app_version, desktop=desktop,
                 package_sha256=checksum, iso_run=number, source_commit=sha, iso_sha256=digest,
-                build_id=build["build_id"], version=VERSION, iso_size=int(size), profile="beta-candidate",
+                build_id=build["build_id"], version=version, iso_size=int(size), profile=profile,
                 architecture="amd64", memory_mib=4096, disk_gib=48, stage="candidate", events=[],
                 gui="installed GTK controls", origins=origins, egress="restricted HTTPS only during install",
                 real_accounts=False, vendor_agreement_accepted=False, passed=False)
@@ -281,11 +288,11 @@ def verified_result(data, app):
             and data["result"] == "done" and data["stage"] == "removed"
             and type(data["windows"]) is list and len(data["windows"]) == 2, "incomplete cycle")
     for window in data["windows"]:
-        keys = {"size", "stable_seconds"} | ({"renderer_restricted", "renderer_count"} if app == "qq" else set())
+        keys = {"size", "stable_seconds"} | ({"renderer_restricted", "renderer_count"} if app in guest.RENDERER_CHECKS else set())
         require(type(window) is dict and set(window) == keys and type(window["stable_seconds"]) is int
                 and window["stable_seconds"] == 4 and type(window["size"]) is list and len(window["size"]) == 2
                 and all(type(n) is int and 100 <= n <= 4096 for n in window["size"]), "window metrics")
-        if app == "qq":
+        if app in guest.RENDERER_CHECKS:
             require(window["renderer_restricted"] is True and type(window["renderer_count"]) is int
                     and 0 < window["renderer_count"] < 256, "missing renderer restrictions")
     return data["windows"]
@@ -409,12 +416,15 @@ def main(folder, app):
                     return "欢迎使用MingOS"
             raise TimeoutError()
 
-    require(ci_only() and PIN.is_file() and not PIN.is_symlink() and folder.is_dir(), "GitHub KVM only")
+    release = os.environ.get("GITHUB_REF") == RELEASE_BRANCH
+    pin = RELEASE_PIN if release else PIN
+    require(ci_only() and pin.is_file() and not pin.is_symlink() and folder.is_dir(), "GitHub KVM only")
     media = folder / "media"
-    report = candidate(PIN.read_text(), json.loads((media / "build.json").read_bytes()),
+    report = candidate(pin.read_text(), json.loads((media / "build.json").read_bytes()),
                        os.environ["CANDIDATE_SHA"], app)
+    require(report["version"] == ("27.0.0" if release else VERSION), "branch candidate identity")
     iso = run.verified_iso(media)
-    require(iso.name == f"ming-os-{VERSION}-amd64.iso", "filename")
+    require(iso.name == f"ming-os-{report['version']}-amd64.iso", "filename")
     with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as temp:
         work = Path(temp)
         out = work / "private"

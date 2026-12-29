@@ -15,7 +15,9 @@ import time
 
 
 STAGES = ("before", "installed", "first", "closed", "reopened", "exited", "removed")
-PREFIXES = {"wechat": "/opt/wechat/", "qq": "/opt/QQ/", "tencent-meeting": "/opt/wemeet/"}
+PREFIXES = {"wechat": "/opt/wechat/", "qq": "/opt/QQ/", "tencent-meeting": "/opt/wemeet/",
+            "xmind": None, "utools": None}
+OWNED_EXECUTABLE_PACKAGES = {"xmind": "xmind-vana", "utools": "utools"}
 CATALOG = pathlib.Path("/usr/share/ming-os/store/catalog/vendor-official.json")
 SCHEMA = "ming.store.vendor-session.v1"
 
@@ -41,6 +43,9 @@ def package_state(package):
 def vendor_processes(app):
     # Read only the executable path of processes belonging to the VM fixture uid.
     pids = {}
+    owned = set()
+    if app in OWNED_EXECUTABLE_PACKAGES:
+        owned = set(run("dpkg-query", "-L", OWNED_EXECUTABLE_PACKAGES[app], allowed=(0, 1)).splitlines())
     for entry in pathlib.Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
@@ -50,7 +55,10 @@ def vendor_processes(app):
             path = os.readlink(entry / "exe")
         except (FileNotFoundError, PermissionError, ProcessLookupError):
             continue
-        if path.startswith(PREFIXES[app]) or (app == "wechat" and path == "/usr/bin/wechat"):
+        if app in OWNED_EXECUTABLE_PACKAGES:
+            if path in owned:
+                pids[int(entry.name)] = path
+        elif path.startswith(PREFIXES[app]) or (app == "wechat" and path == "/usr/bin/wechat"):
             pids[int(entry.name)] = path
     return pids
 

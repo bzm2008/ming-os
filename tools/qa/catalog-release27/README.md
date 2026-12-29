@@ -167,3 +167,28 @@ Version, Architecture, desktop entry, computed SHA256 and allowed release URL
 have been reviewed and pinned in the existing official vendor provider. A
 separate genuine Store install/relaunch/remove/update and license review is
 then required. Neither vendor candidate counts as a completed lifecycle yet.
+
+The isolated metadata CI run `52496336913` returned the actual DEB package
+identity and project-computed hashes for both candidates. Xmind is
+`xmind-vana` version `27.2.4042-202612282018` with `xmind.desktop` and SHA256
+`3d49f29317b092d87fb0a7f01f6ca16d2fabe8564eb3d890bcac7feab058bd49`.
+uTools is `utools` version `8.1.1` with `utools.desktop` and SHA256
+`bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3`.
+These exact identities are pinned in the vendor catalog and provider; both
+still need the real official vendor desktop test. The existing RC3 lane and
+RC3 media pin are retained. The independent release vendor workflow accepts
+only a `27.0.0` `release-candidate` image from the release branch's exact image
+job. Its installed source code/catalog must match the pinned source; the new
+vendor tests find the apps through the actual Store's search UI, perform the
+normal vendor review and polkit authorization, download directly over narrowly
+restricted TLS, disconnect networking, launch and exit twice, check Chromium
+renderer sandbox restrictions and uninstall through the installed Store.
+
+Once the release candidate's immutable image is built, the coordinator sets
+`tools/vm27/vendor-release-candidate` to the same four-field pin format as the
+historical RC3 lane (run ID, commit, SHA256, byte size). If desired, write
+`tools/vm27/vendor-release-checkpoint` as a JSON array of the exact app IDs;
+otherwise all five reviewed vendors are selected. The artifact prefix is
+`ming27-release-vendor-*`. No change to the historical candidate, no broad
+network, no real vendor accounts and no automatic acceptance of a vendor's
+first-run agreement is needed.

@@ -32,7 +32,16 @@ APPS = {
     "tencent-meeting": ("wemeet", "腾讯会议", "3.26.10.401", "wemeetapp.desktop",
                         "70f37b029209c0ef91be9813eebf6650c6cb9a00f7c718490158773e2fe6acaf",
                         ("updatecdn.meeting.qq.com",)),
+    "xmind": ("xmind-vana", "Xmind", "27.2.4042-202612282018", "xmind.desktop",
+              "3d49f29317b092d87fb0a7f01f6ca16d2fabe8564eb3d890bcac7feab058bd49",
+              ("dl3.xmind.app",)),
+    "utools": ("utools", "uTools", "8.1.1", "utools.desktop",
+               "bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3",
+               ("open.u-tools.cn", "res.u-tools.cn")),
 }
+RENDERER_CHECKS = {"qq", "xmind", "utools"}
+CANDIDATE_PROFILES = {"27.0.0-rc.3": ("beta-candidate", "rc3"),
+                      "27.0.0": ("release-candidate", "release")}
 STEPS = ("session", "detail", "review", "consent", "prompt", "authorized", "installed", "offline",
          "first", "closed", "reopened", "exited", "remove", "removed", "done")
 ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "no-consent",
@@ -70,10 +79,13 @@ def identity(build, app):
             and Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingQAVendor"
             and not Path("/run/live").exists() and Path("/etc/ming-ota-slot").read_text().strip() == "A")
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    require(receipt["build_id"] == build and receipt["version"] == "27.0.0-rc.3"
-            and receipt["profile"] == "beta-candidate" and receipt["architecture"] == "amd64"
+    require(receipt.get("version") in CANDIDATE_PROFILES, "bad-receipt")
+    profile, tag = CANDIDATE_PROFILES[receipt["version"]]
+    require(receipt["build_id"] == build and receipt["profile"] == profile and receipt["architecture"] == "amd64"
+            and (tag == "release" or app in {"wechat", "qq", "tencent-meeting"})
             and receipt["release_eligible"] is True and re.fullmatch("[0-9a-f]{40}", receipt["source_commit"])
-            and re.fullmatch("2700-rc3-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
+            and (tag != "release" or receipt.get("xiahai_included") is False)
+            and re.fullmatch("2700-" + tag + "-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
             "bad-receipt")
 
 
@@ -294,6 +306,7 @@ class Probe:
         self.next_activation = 0
         self.seen = set()
         self.next_sample = 0
+        self.search_requested = False
         mark("session")
 
     def running(self):
@@ -369,6 +382,12 @@ class Probe:
         main = next((w for w in windows if isinstance(w, Adw.ApplicationWindow)), None)
         if self.stage == "session":
             if not main or nic_carrier() != "1":
+                return True
+            if self.app in {"xmind", "utools"} and not self.search_requested:
+                searches = [w for w in mapped(main) if isinstance(w, Gtk.SearchEntry)]
+                require(len(searches) == 1, "no-product")
+                searches[0].set_text(self.name)
+                self.search_requested = True
                 return True
             cards = [w for w in mapped(main) if isinstance(w, Gtk.Button) and w.has_css_class("store-shortcut")
                      and self.name in labels(w) and button(w.get_parent(), "安装") is not None]
@@ -492,7 +511,7 @@ class Probe:
             if time.monotonic() - self.stable[1] < 4:
                 return True
             observed = dict(size=sample[2], stable_seconds=4)
-            if self.app == "qq":
+            if self.app in RENDERER_CHECKS:
                 observed.update(driver["renderer_status"](self.running()))
                 require(observed["renderer_restricted"], "no-renderer")
             self.data["windows"].append(observed)

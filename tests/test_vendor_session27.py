@@ -39,7 +39,22 @@ class VendorSession(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 host.candidate(bad, self.build, "a"*40, "qq")
 
-    def test_three_immutable_app_identities(self):
+    def test_release_candidate_pins_and_keeps_rc3_vendor_scope(self):
+        release = dict(self.build, version="27.0.0", profile="release-candidate", xiahai_included=False,
+                       build_id="2700-release-aaaaaaaaaaaa-20261229T101112Z")
+        report = host.candidate(self.pin, release, "a"*40, "xmind")
+        self.assertEqual(report["version"], "27.0.0")
+        self.assertEqual(report["profile"], "release-candidate")
+        self.assertEqual(report["package_version"], "27.2.4042-202612282018")
+        self.assertEqual(report["package"], "xmind-vana")
+        with self.assertRaises(RuntimeError):
+            host.candidate(self.pin, self.build, "a"*40, "xmind")
+        with self.assertRaises(RuntimeError):
+            host.candidate(self.pin, dict(release, xiahai_included=True), "a"*40, "xmind")
+        with self.assertRaises(RuntimeError):
+            host.candidate(self.pin, dict(release, build_id=self.build["build_id"]), "a"*40, "utools")
+
+    def test_five_immutable_app_identities(self):
         catalog = json.loads((ROOT / "assets/ming-store-catalog/vendor-official.json").read_text())
         for app, (pkg, name, version, desktop, digest, origins) in guest.APPS.items():
             item, = [x for x in catalog["applications"] if x["app_id"] == app]
@@ -48,7 +63,7 @@ class VendorSession(unittest.TestCase):
                               item["desktop_ids"][0], item["identity"]["sha256"]))
             self.assertTrue(item["download_url"].startswith("https://" + origins[0] + "/"))
             self.assertNotIn("?", item["download_url"])
-            self.assertEqual(len(origins), 2 if app == "qq" else 1)
+            self.assertEqual(len(origins), 2 if app in {"qq", "utools"} else 1)
         self.assertIn("im.qq.com", guest.APPS["qq"][-1])
 
     def test_network_limited_to_named_public_tls_endpoints(self):
@@ -160,3 +175,14 @@ class VendorSession(unittest.TestCase):
         self.assertNotIn("no-sandbox", script)
         self.assertNotIn("SIGTERM", script)
         self.assertNotIn("pkexec --", script)
+
+    def test_release_vendor_workflow_binds_release_only_image_and_reviewed_apps(self):
+        flow = (ROOT / ".github/workflows/ming-27-release-vendor-session.yml").read_text()
+        self.assertIn("refs/heads/codex/ming-os-27-release", flow)
+        self.assertIn("ming27-release-$sha", flow)
+        self.assertIn('.profile=="release-candidate"', flow)
+        self.assertIn('vendor-release-candidate', flow)
+        self.assertIn("'wechat', 'qq', 'tencent-meeting', 'xmind', 'utools'", flow)
+        self.assertIn('tools/vm27/vendor_probe.py', flow)
+        self.assertNotIn('ming27-beta-$sha', flow)
+        self.assertNotIn('workflow_dispatch:', flow)
