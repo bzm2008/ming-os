@@ -17,7 +17,10 @@
       "category": "办公",
       "tier": "security-review",
       "reason": "当前 Debian trixie 版本 CVE 尚未修复，待安全版本与正常启动回归。",
-      "priority": false
+      "priority": false,
+      "container_priority": false,
+      "verification_route": "security-review-hold",
+      "verification_route_reason": "当前trixie已知未修CVE；待可信稳定修复与当前实际启动验证。"
     },
     "ukui-notebook": {
       "category": "办公",
@@ -47,7 +50,10 @@
       "category": "办公",
       "tier": "general-desktop-task",
       "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
-      "priority": true
+      "priority": true,
+      "container_priority": false,
+      "verification_route": "runtime-review-hold",
+      "verification_route_reason": "真实依赖计划未安装所需Akonadi服务。完整PIM后台运行时需另评估，暂不为单包引入重型常驻服务。"
     },
     "dde-calendar": {
       "category": "办公",
@@ -467,7 +473,10 @@
       "category": "教育",
       "tier": "general-desktop-task",
       "reason": "适用于日常办公、文件管理、媒体、学习或常见开发任务；不宣称国内用户数量。",
-      "priority": true
+      "priority": true,
+      "container_priority": false,
+      "verification_route": "launch-entry-review-hold",
+      "verification_route_reason": "实际desktop被隐藏或不是可见应用入口；待核实合法可用入口，不放宽普通NoDisplay条件。"
     },
     "xmaxima": {
       "category": "教育",
@@ -731,7 +740,10 @@
       "category": "工具",
       "tier": "china-publisher",
       "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
-      "priority": true
+      "priority": true,
+      "container_priority": false,
+      "verification_route": "native-ming-vm-permissions",
+      "verification_route_reason": "官方DEB安装脚本设置文件 capabilities cap_net_admin,cap_net_raw；普通隔离容器没有该权限，不弱化测试或应用安全约束，需真实Ming VM按原权限审查与启动验收。"
     },
     "mate-system-monitor": {
       "category": "工具",
@@ -845,7 +857,10 @@
       "category": "工具",
       "tier": "china-publisher",
       "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
-      "priority": true
+      "priority": true,
+      "container_priority": false,
+      "verification_route": "native-ming-vm-systemd-polkit",
+      "verification_route_reason": "官方DEB依赖 systemd 激活的 com.deepin.logviewer 系统D-Bus服务，读取/清日志另有独立polkit policy；通用无systemd容器不能证明，需真实Ming VM正常授权并使用合成日志。"
     },
     "deepin-picker": {
       "category": "设计",

@@ -299,3 +299,16 @@ verified identities by tier and `priority_current_target_batches` in original
 order, excluding the already complete and any explicitly held/scheduled
 identities. Optional games must not substitute for the requested useful
 software coverage. A hidden or hardware-only window is not a feature pass.
+
+The audience review also distinguishes cases where a generic private container
+cannot establish the real application contract. UKUI System Monitor's official
+package grants network file capabilities, and Deepin Log Viewer uses a
+systemd-activated privileged D-Bus service and normal log-specific polkit
+authorization. A native Ming VM using the unmodified installed package policy
+and synthetic data is the appropriate lane. Granting extra container
+capabilities or simulating a privileged backend is not acceptance. Zanshin's
+observed dependency plan lacks its required Akonadi service; the optional
+larger PIM runtime is deferred without adding a permanent service simply to
+count another app. These, the documented CherryTree security hold, and Euler's
+unconfirmed actual desktop entry are excluded from the priority container
+retry groups until their separate verification routes are resolved.

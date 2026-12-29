@@ -140,7 +140,8 @@ def aggregate(roots, excluded=()):
                         'evidence': records})
     retry = [row['package'] for row in results if not row['new_debian_channel_verified'] and row['package'] not in excluded]
     batches = [retry[start:start+6] for start in range(0, len(retry), 6)]
-    priority_retry = [package for package in retry if audience.get(package, {}).get('priority') is True]
+    priority_retry = [package for package in retry if audience.get(package, {}).get('priority') is True
+                      and audience.get(package, {}).get('container_priority') is not False]
     priority_batches = [priority_retry[start:start+6] for start in range(0, len(priority_retry), 6)]
     verified_by_tier = defaultdict(int)
     for row in results:
@@ -148,6 +149,9 @@ def aggregate(roots, excluded=()):
             verified_by_tier[row['audience_review']['tier']] += 1
     return {'schema': 'ming.catalog.release27.aggregate.v1', 'baseline': BASELINE,
             'next_current_target_batches': batches, 'priority_current_target_batches': priority_batches,
+            'blocked_or_special_verification_routes': [{'package': package, 'route': audience[package]['verification_route'],
+                                                         'reason': audience[package]['verification_route_reason']}
+                                                        for package in retry if audience.get(package, {}).get('container_priority') is False],
             'targeted_retry_excluded': list(excluded), 'verified_by_audience_tier': dict(verified_by_tier),
             'scope': 'verified archived 100% toolkit lifecycle and history shards; separate from official vendor VM tests',
             'candidate_count': len(results), 'attempted_identity_count': sum(bool(row['evidence']) for row in results),

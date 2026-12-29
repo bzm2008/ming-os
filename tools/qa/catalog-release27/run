@@ -148,6 +148,8 @@ session() {
     # Optional failed-launch diagnostics never replace the accepted evidence.
     copy_item "session/$stage-$index-direct.png" "$stage-$index-direct.png" || true
     copy_item "session/$stage-$index-failure.png" "$stage-$index-failure.png" || true
+    copy_item "session/$stage-$index-setup.png" "$stage-$index-setup.png" || true
+    copy_item "session/$stage-$index-quit.png" "$stage-$index-quit.png" || true
   done
   # Do not reconnect a network if a fixture application or descendant remains.
   docker exec "$container" sh -c 'pkill -KILL -u 10001 || true
