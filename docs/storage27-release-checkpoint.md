@@ -37,7 +37,13 @@
   版本 4 目录导出。普通用户启动器只向模板提供数字用户号和十六进制临时目录号，
   不对其他应用授权，不持久导出，不改扩展、账户、Firefox 用户配置或全局 XDG 目录。
   模板设置 `browser.download.folderList`、`browser.download.dir` 和 `browser.download.useDownloadDir`
-  的默认值，手工偏好和有效的最近保存位置优先。开启后可见保存确认，避免
+  的默认值，手工偏好和有效的最近保存位置优先。集成 04 的双固件实测显示，系统
+  [文件选择器 1.20.3](https://github.com/flatpak/xdg-desktop-portal/blob/1.20.3/src/file-chooser.c#L180-L189)
+  把目录文档也转换成父目录。已导出的 FUSE 目录明确可用时，宿主 ESR 默认将相同的
+  FUSE 路径直接交给 [GTK 保存窗口](https://github.com/mozilla-firefox/firefox/blob/main/widget/gtk/nsFilePicker.cpp#L682-L715)，
+  保留 Documents 目录约束，不动内容进程沙盒、企业策略、其他应用和全局门户设置。
+  容器、显式要求门户的环境、指定过浏览器保存路径的用户沿用自己的选择。
+  开启后可见保存确认，避免
   [Firefox 下载目录失效时的回退](https://github.com/mozilla-firefox/firefox/blob/main/toolkit/components/downloads/DownloadIntegration.sys.mjs)
   导致后台改存其他盘。权限、目录或门户不可用时提示手动选择。
   启动时检测安全余量，浏览器自行管理写入，不能保证超大下载在途中严格维持水位。

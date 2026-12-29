@@ -32,18 +32,28 @@ def test_static_template_only_uses_numeric_identity_and_defaults():
     program = """
 const vm = require("node:vm");
 const code = require("fs").readFileSync(0, "utf8");
-const run = (token, manual) => {
-  const prefs = manual ? {"browser.download.dir": "/home/test/manual", "browser.download.folderList": 1} : {};
-  vm.runInNewContext(code, {getenv: () => token, defaultPref: (k,v) => {prefs[k] ??= v;}});
+const run = (token, manual, env = {}) => {
+  const prefs = {...manual};
+  vm.runInNewContext(code, {
+    getenv: k => k === "MING_ESR_DOWNLOAD_PORTAL" ? token : env[k],
+    getPref: k => prefs[k] ?? null,
+    defaultPref: (k,v) => {prefs[k] ??= v;}
+  });
   return prefs;
 };
-console.log(JSON.stringify([run(""),run("ask"),run("1000/f00f"),run("1000/../abc"),run("1000/f00f", true)]));
+console.log(JSON.stringify([run(""),run("ask"),run("1000/f00f"),run("1000/../abc"),run("1000/f00f", {"browser.download.dir":"/home/test/manual", "browser.download.folderList":1}),
+  run("1000/f00f", {"widget.use-xdg-desktop-portal.file-picker":1}),
+  ...[{FLATPAK_ID:"id"}, {SNAP:"path"}, {GTK_USE_PORTAL:"1"}].map(e=>run("1000/f00f",false,e))]));
 """
     result = subprocess.run(["node", "-e", program], input=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, check=True, timeout=10)
-    empty, ask, auto, unsafe, selected = json.loads(result.stdout)
+    empty, ask, auto, unsafe, selected, forced, *containers = json.loads(result.stdout)
     assert empty == {}
     assert ask == unsafe == {"browser.download.useDownloadDir": False}
+    assert containers == [ask, ask, ask]
+    assert forced == {**ask, "widget.use-xdg-desktop-portal.file-picker": 1}
+    assert "widget.use-xdg-desktop-portal.file-picker" not in selected
     assert auto == {**ask, "browser.download.folderList": 2,
+                    "widget.use-xdg-desktop-portal.file-picker": 0,
                     "browser.download.dir": "/run/user/1000/doc/f00f/Ming Downloads"}
     assert selected["browser.download.dir"] == "/home/test/manual"
     assert selected["browser.download.folderList"] == 1
