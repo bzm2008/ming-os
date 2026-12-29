@@ -147,3 +147,101 @@ class PickerChecks(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 task.press(mock.Mock(), "local")
         base.ui["activate"].assert_not_called()
+
+
+class NativeOrPortal(unittest.TestCase):
+    def test_telemetry_does_not_replace_a_stage(self):
+        flags = {}
+        note = bytes([128 + picker.NOTES.index("portal_parent")])
+        all_steps = bytes(range(len(picker.STEPS)))
+        picker.replay(flags, all_steps[:4] + note + all_steps[4:], 0)
+        self.assertTrue(flags["picker_portal_parent"])
+        self.assertTrue(set(flags) <= set(picker.FLAGS))
+        for invalid in (all_steps[:4] + note + all_steps[5:], note + note + all_steps,
+                        all_steps + bytes([255])):
+            with self.assertRaisesRegex(RuntimeError, "picker-trace"):
+                picker.replay({}, invalid, 0)
+
+    def test_paths_are_fixed(self):
+        root = picker.CACHE / "ming-qa-input-abcdefgh"
+        self.assertTrue(picker.fixed_path(root / "old.deb", root))
+        self.assertTrue(picker.fixed_path(picker.MEDIA, root))
+        for other in (root / "other.deb", root / ".." / "old.deb",
+                      picker.HOME / "Downloads" / "old.deb"):
+            self.assertFalse(picker.fixed_path(other, root))
+
+    def test_open_label_not_an_install_or_consent_button(self):
+        for yes in ("打开", "打开(_O)", "_打开"):
+            self.assertTrue(picker.named_button(yes, "打开", "O"))
+        for no in ("打开并安装", "授权并安装", "同意", "允许", "Open file"):
+            self.assertFalse(picker.named_button(no, "打开", "O"))
+
+    def setUp(self):
+        self.base = mock.Mock()
+        self.run = mock.Mock()
+        self.base.check = {"run": self.run}
+        self.task = picker.Picker(self.base, 54, ())
+        self.task.window = mock.Mock()
+        self.task.path = picker.MEDIA
+        self.task.original = (1, 2)
+        self.bound = (774, 8001, 912, ":1.67", 773)
+        self.opener, self.entry = mock.Mock(), mock.Mock()
+        self.entry.get_text_iface.return_value.get_character_count.return_value = len(str(picker.MEDIA))
+        self.action = self.opener.get_action_iface.return_value
+        self.action.get_n_actions.return_value = 1
+        self.api = self.base.Atspi
+        self.api.Action.get_action_name.return_value = "click"
+        self.api.Text.get_text.return_value = str(self.task.path)
+        self.task.index = picker.STEPS.index("chooser")
+        for patcher in (
+                mock.patch.object(picker, "stamp", return_value=self.task.original),
+                mock.patch.object(picker.os, "write"),
+                mock.patch.object(picker, "portal_session", return_value=self.bound),
+                mock.patch.object(picker, "portal_widgets", return_value=(self.opener, self.entry))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def choose(self):
+        self.task.portal_step("chooser")
+        self.run.assert_called_once_with("/usr/bin/xdotool", "key", "--window", "774", "ctrl+l")
+        self.task.portal_step("chooser")
+        self.api.EditableText.set_text_contents.assert_called_once_with(
+            self.entry.get_editable_text_iface.return_value, str(picker.MEDIA))
+        self.api.Action.do_action.assert_not_called()
+
+    def test_bound_entry_round_trip_and_no_global_key(self):
+        self.choose()
+        self.task.portal_step("selected")
+        self.api.Action.do_action.assert_called_once_with(self.action, 0)
+        self.assertEqual(self.run.call_count, 1)
+        self.assertEqual(picker.STEPS[self.task.index], "preview")
+
+    def test_foreign_parent_or_service_cannot_receive_input(self):
+        for index in range(len(self.bound)):
+            self.task.portal = self.bound
+            changed = list(self.bound)
+            changed[index] = None
+            picker.portal_session.return_value = tuple(changed)
+            with self.assertRaises(RuntimeError):
+                self.task.portal_step("chooser")
+        self.run.assert_not_called()
+        self.api.EditableText.set_text_contents.assert_not_called()
+        self.api.Action.do_action.assert_not_called()
+
+    def test_replaced_entry_or_focus_prevents_open(self):
+        self.choose()
+        self.api.Text.get_text.side_effect = [str(picker.MEDIA), str(picker.MEDIA) + ".other"]
+        with self.assertRaises(RuntimeError):
+            self.task.portal_step("selected")
+        self.api.Action.do_action.assert_not_called()
+
+    def test_replacement_or_multiple_actions_denied(self):
+        self.choose()
+        self.action.get_n_actions.return_value = 2
+        with self.assertRaises(RuntimeError):
+            self.task.portal_step("selected")
+        self.action.get_n_actions.return_value = 1
+        picker.stamp.return_value = (3, 4)
+        with self.assertRaises(RuntimeError):
+            self.task.portal_step("selected")
+        self.api.Action.do_action.assert_not_called()

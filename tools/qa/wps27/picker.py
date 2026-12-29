@@ -3,6 +3,7 @@
 Only for the non-legacy old phase of the guarded MingQADomestic VM, after
 brands27 preflight and before its separate, existing installation exercise.
 """
+from collections import deque
 import hashlib
 import os
 from pathlib import Path
@@ -28,7 +29,13 @@ TITLE = "WPS Office（金山办公）"
 CHOOSER = "选择 WPS 官方 64 位 DEB"
 STEPS = ("guard", "input", "search", "get", "local", "chooser", "selected", "preview",
          "dependencies", "unchanged", "cancel", "clean", "closed")
-FLAGS = tuple("picker_" + s for s in STEPS) + ("picker_private_copy", "picker_media_direct",
+NOTES = ("native_candidate", "native_dialog", "native_widget", "native_active", "native_bound", "native_file_set",
+         "external_title", "external_parent", "external_focus", "portal_executable",
+         "portal_parent", "portal_bus", "portal_dialog", "portal_controls", "portal_location",
+         "portal_entry", "portal_bound", "portal_submit", "file_returned", "review_dialog",
+         "external_foreground", "native_selected", "native_open", "portal_action",
+         "handoff_rejected", "ui_timeout", "ui_type", "ui_attribute", "ui_refused", "ui_other")
+FLAGS = tuple("picker_" + s for s in STEPS + NOTES) + ("picker_private_copy", "picker_media_direct",
                                              "picker_package_unchanged")
 ERRORS = tuple("picker-" + s for s in STEPS) + ("picker-timeout", "picker-state", "picker-trace")
 
@@ -94,7 +101,12 @@ def media_input(base, directory):
 
 
 def replay(data, trace, rc):
-    # Only a strict prefix of consecutive one-byte milestones is admissible.
+    # Diagnostic bytes cannot advance the required ordered proof.
+    notes = [n - 128 for n in trace if n >= 128]
+    require(len(set(notes)) == len(notes) and all(n < len(NOTES) for n in notes), "picker-trace")
+    for index in notes:
+        data["picker_" + NOTES[index]] = True
+    trace = bytes(n for n in trace if n < 128)
     require(len(trace) <= len(STEPS) and trace == bytes(range(len(trace))), "picker-trace")
     for step in STEPS[:len(trace)]:
         data["picker_" + step] = True
@@ -163,12 +175,156 @@ def product_row(item):
             and item.get("vendor_homepage") == "https://linux.wps.cn/")
 
 
+PORTAL = Path("/usr/libexec/xdg-desktop-portal-gtk")
+SERVICE = "org.freedesktop.impl.portal.desktop.gtk"
+PARENTS = {Path("/usr/lib/systemd/systemd"), Path("/usr/bin/dbus-daemon"),
+           Path("/usr/bin/dbus-broker-launch"), Path("/usr/libexec/xdg-desktop-portal")}
+
+
+def fixed_path(path, cwd):
+    return path == MEDIA or (path == cwd / "old.deb" and cwd.parent == CACHE
+                             and bool(re.fullmatch("ming-qa-input-[a-z0-9_]{8}", cwd.name)))
+
+
+def process(pid, allowed):
+    proc = Path("/proc") / str(pid)
+    exe = (proc / "exe").resolve(strict=True)
+    require(pid > 1 and proc.stat().st_uid == os.getuid() and exe in allowed
+            and exe.stat().st_uid == 0 and not exe.stat().st_mode & 0o022)
+    info = dict(row.split(":", 1) for row in (proc / "status").read_text().splitlines() if ":" in row)
+    require(info["Uid"].split() == [str(os.getuid())] * 4)
+    return int(info["PPid"])
+
+
+def portal_owner(base):
+    Gio, GLib = base.Gio, base.GLib
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    service = "org.freedesktop.DBus"
+
+    def lookup(method, name, signature):
+        return bus.call_sync(service, "/org/freedesktop/DBus", service, method,
+                             GLib.Variant("(s)", (name,)), GLib.VariantType.new(signature),
+                             Gio.DBusCallFlags.NO_AUTO_START, 600, None).unpack()[0]
+
+    owner = lookup("GetNameOwner", SERVICE, "(s)")
+    require(lookup("GetConnectionUnixUser", owner, "(u)") == os.getuid())
+    return owner, lookup("GetConnectionUnixProcessID", owner, "(u)")
+
+
+def portal_session(base, main, note):
+    """Bind the portal modal to this exact Store window and user session."""
+    from Xlib import X, Xatom, display
+    conn = display.Display()
+    try:
+        root = conn.screen().root
+
+        def prop(window, name, kind):
+            value = window.get_full_property(conn.intern_atom(name), kind)
+            return list(value.value) if value else []
+
+        active = prop(root, "_NET_ACTIVE_WINDOW", Xatom.WINDOW)
+        if len(active) != 1 or not active[0]:
+            return None
+        wid = int(active[0])
+        window = conn.create_resource_object("window", wid)
+        title = window.get_full_property(conn.intern_atom("_NET_WM_NAME"), conn.intern_atom("UTF8_STRING"))
+        if prop(window, "_NET_WM_PID", Xatom.CARDINAL) != [os.getpid()]:
+            note("external_foreground")
+        if not title or bytes(title.value) != CHOOSER.encode():
+            return None
+        note("external_title")
+        store = base.GdkX11.X11Surface.get_xid(main.get_surface())
+        parent = conn.create_resource_object("window", store)
+        require(main.get_mapped() and parent.get_attributes().map_state == X.IsViewable
+                and prop(parent, "_NET_WM_PID", Xatom.CARDINAL) == [os.getpid()]
+                and prop(window, "WM_TRANSIENT_FOR", Xatom.WINDOW) == [store]
+                and window.get_attributes().map_state == X.IsViewable
+                and conn.intern_atom("_NET_WM_WINDOW_TYPE_DIALOG") in
+                prop(window, "_NET_WM_WINDOW_TYPE", Xatom.ATOM))
+        note("external_parent")
+        focus = conn.get_input_focus().focus
+        for _ in range(8):
+            if getattr(focus, "id", 0) in (0, 1, root.id, wid):
+                break
+            focus = focus.query_tree().parent
+        if getattr(focus, "id", 0) != wid:
+            return None
+        note("external_focus")
+        pid, = prop(window, "_NET_WM_PID", Xatom.CARDINAL)
+        ppid = process(pid, {PORTAL})
+        note("portal_executable")
+        process(ppid, PARENTS)
+        note("portal_parent")
+        owner, service_pid = portal_owner(base)
+        require(service_pid == pid)
+        note("portal_bus")
+        return wid, int(pid), ppid, owner, store
+    finally:
+        conn.close()
+
+
+def named_button(name, label, shortcut):
+    return name.replace("_", "") in (label, label + "(" + shortcut + ")")
+
+
+def portal_widgets(api, pid):
+    # Do not read the file list, other dialogs or typed contents on discovery.
+    desktop = api.get_desktop(0)
+    R, S = api.Role, api.StateType
+    queue = deque()
+    for n in range(min(40, desktop.get_child_count())):
+        app = desktop.get_child_at_index(n)
+        if app and app.get_process_id() == pid:
+            queue.append((app, False))
+    scopes, openers, cancels, entries = [], [], [], []
+    for _ in range(480):
+        if not queue:
+            break
+        node, inside = queue.popleft()
+        if not node:
+            continue
+        kind, state = node.get_role(), node.get_state_set()
+        visible = state.contains(S.SHOWING)
+        if visible and not inside and kind in (R.DIALOG, R.FRAME, R.FILE_CHOOSER):
+            if node.get_name() != CHOOSER:
+                continue
+            scopes.append(node)
+            inside = True
+        if inside and visible:
+            require(kind != R.PASSWORD_TEXT)
+            if kind == R.PUSH_BUTTON:
+                label = node.get_name() or ""
+                if named_button(label, "打开", "O") or named_button(label, "Open", "O"):
+                    openers.append(node)
+                if named_button(label, "取消", "C") or named_button(label, "Cancel", "C"):
+                    cancels.append(node)
+            if (kind in (R.TEXT, R.ENTRY) and state.contains(S.FOCUSED)
+                    and state.contains(S.EDITABLE) and state.contains(S.SENSITIVE)):
+                require(not re.search("搜索|查找|search|filter", node.get_name() or "", re.I))
+                entries.append(node)
+        if kind not in (R.TABLE, R.TREE, R.TREE_TABLE, R.LIST):
+            count = node.get_child_count()
+            require(count <= 80)
+            queue.extend((node.get_child_at_index(i), inside) for i in range(count))
+    require(not queue and len(scopes) <= 1 and len(entries) <= 1)
+    if len(scopes) == len(openers) == len(cancels) == 1:
+        return openers[0], entries[0] if entries else None
+    return None
+
+
 class Picker:
     def __init__(self, base, fd, hints):
         self.base, self.fd, self.hints = base, fd, hints
         self.index = 0
-        self.window = self.chooser = self.dialog = None
+        self.window = self.chooser = self.dialog = self.chooser_window = None
+        self.portal = self.location_until = None
+        self.notes = set()
         self.start = time.monotonic()
+
+    def note(self, label):
+        if label not in self.notes:
+            os.write(self.fd, bytes([128 + NOTES.index(label)]))
+            self.notes.add(label)
 
     def mark(self, step):
         require(step == STEPS[self.index])
@@ -187,6 +343,59 @@ class Picker:
         require(step in ("search", "get", "local", "selected", "cancel")
                 and step == STEPS[self.index])
         self.base.ui["activate"](widget)
+        self.mark(step)
+
+    def portal_step(self, step):
+        api = self.base.Atspi
+        current = portal_session(self.base, self.window, self.note)
+        if not current:
+            return
+        if self.portal is None:
+            self.portal = current
+            self.note("portal_dialog")
+        require(current == self.portal and fixed_path(self.path, Path.cwd())
+                and stamp(self.path) == self.original)
+        widgets = portal_widgets(api, current[1])
+        if not widgets:
+            return
+        self.note("portal_controls")
+        opener, entry = widgets
+        if self.location_until is None:
+            # One explicit location shortcut addressed to the bound chooser
+            # window, never the global focus. No text injection or Return key.
+            require(portal_session(self.base, self.window, self.note) == current)
+            self.base.check["run"]("/usr/bin/xdotool", "key", "--window", str(current[0]), "ctrl+l")
+            self.location_until = time.monotonic() + 6
+            self.note("portal_location")
+            return
+        if entry is None:
+            require(time.monotonic() < self.location_until)
+            return
+        require(time.monotonic() < self.location_until and
+                portal_session(self.base, self.window, self.note) == current)
+        self.note("portal_entry")
+        if step == "chooser":
+            iface = entry.get_editable_text_iface()
+            require(iface and api.EditableText.set_text_contents(iface, str(self.path)))
+            self.mark(step)
+            return
+        text = entry.get_text_iface()
+        if not text or text.get_character_count() != len(str(self.path)):
+            return
+        require(api.Text.get_text(text, 0, len(str(self.path))) == str(self.path))
+        self.note("portal_bound")
+        if not opener.get_state_set().contains(api.StateType.SENSITIVE):
+            return
+        action = opener.get_action_iface()
+        action_name = getattr(api.Action, "get_action_name", None) or api.Action.get_name
+        require(action and action.get_n_actions() == 1 and action_name(action, 0) == "click")
+        self.note("portal_action")
+        require(stamp(self.path) == self.original and entry.get_state_set().contains(api.StateType.FOCUSED)
+                and portal_session(self.base, self.window, self.note) == current
+                and text.get_character_count() == len(str(self.path))
+                and api.Text.get_text(text, 0, len(str(self.path))) == str(self.path))
+        require(api.Action.do_action(action, 0))
+        self.note("portal_submit")
         self.mark(step)
 
     def advance(self):
@@ -222,27 +431,57 @@ class Picker:
                         and dialog.get_default_response() == "cancel")
                 self.press(ui["button"](dialog, "已有 DEB"), step)
         elif step == "chooser":
-            dialogs = [w for w in windows if isinstance(w, Gtk.FileChooserDialog)
-                       and w.get_title() == CHOOSER and w.get_transient_for() == self.window
-                       and self.active(w)]
-            if len(dialogs) != 1:
+            # Gtk.FileDialog can use a local GtkDialog containing a chooser
+            # widget, or delegate to the desktop's separate GTK portal.
+            if any(w != self.window and isinstance(w, Gtk.FileChooser) for w in windows):
+                self.note("native_candidate")
+            dialogs = [w for w in windows if w != self.window and w.get_title() == CHOOSER]
+            if not dialogs:
+                self.portal_step(step)
                 return
-            self.chooser, = dialogs
-            require(self.chooser.get_action() == Gtk.FileChooserAction.OPEN
-                    and not self.chooser.get_select_multiple())
-            self.chooser.set_file(base.Gio.File.new_for_path(str(self.path)))
+            require(len(dialogs) == 1 and not self.portal)
+            dialog, = dialogs
+            self.note("native_dialog")
+            if not self.active(dialog):
+                return
+            self.note("native_active")
+            require(dialog.get_transient_for() == self.window and isinstance(dialog, Gtk.Dialog))
+            self.note("native_bound")
+            if isinstance(dialog, Gtk.FileChooser):
+                chooser = dialog
+            else:
+                chooser, = [w for w in ui["mapped"](dialog) if isinstance(w, Gtk.FileChooser)]
+                self.note("native_widget")
+            self.chooser_window, self.chooser = dialog, chooser
+            require(Gtk.FileChooser.get_action(chooser) == Gtk.FileChooserAction.OPEN
+                    and not Gtk.FileChooser.get_select_multiple(chooser))
+            require(stamp(self.path) == self.original)
+            Gtk.FileChooser.set_file(chooser, base.Gio.File.new_for_path(str(self.path)))
+            self.note("native_file_set")
             self.mark(step)
         elif step == "selected":
-            if not self.active(self.chooser) or not selected_only(self.chooser, self.path):
+            if self.portal:
+                self.portal_step(step)
+                return
+            if not self.active(self.chooser_window) or not selected_only(self.chooser, self.path):
                 return
             require(stamp(self.path) == self.original)
-            button = self.chooser.get_widget_for_response(Gtk.ResponseType.ACCEPT)
+            self.note("native_selected")
+            button = self.chooser_window.get_widget_for_response(Gtk.ResponseType.ACCEPT)
             if button and button.is_sensitive():
+                self.note("native_open")
                 self.press(button, step)
         elif step == "preview":
-            if not self.active(self.window) or self.chooser.get_mapped():
+            if any(isinstance(w, Adw.MessageDialog) and w.get_heading() == "WPS 下载或核验未完成"
+                   for w in windows):
+                self.note("handoff_rejected")
+                raise RuntimeError("picker-preview")
+            if not self.active(self.window) or (self.chooser_window and self.chooser_window.get_mapped()):
                 return
+            self.note("file_returned")
             dialog = self.window.get_visible_dialog()
+            if dialog:
+                self.note("review_dialog")
             if not dialog or not preview_matches(ui["labels"](dialog), self.hints[0]):
                 return
             require(ui["button"](dialog, "授权并安装") and ui["button"](dialog, "取消"))
@@ -282,10 +521,14 @@ class Picker:
 
     def tick(self):
         try:
-            require(time.monotonic() - self.start < 62)
+            if time.monotonic() - self.start >= 62:
+                self.note("ui_timeout")
+                raise RuntimeError("picker-timeout")
             self.advance()
             return STEPS[self.index] != "closed"
-        except Exception:
+        except Exception as exc:
+            self.note({AttributeError: "ui_attribute", TypeError: "ui_type",
+                       RuntimeError: "ui_refused"}.get(type(exc), "ui_other"))
             # Fail closed. No fallback keystrokes or interaction with a foreign
             # portal, polkit prompt, download page or vendor process.
             if self.window:
@@ -326,8 +569,13 @@ def child():
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Gtk, Adw, Gio, GLib
+    gi.require_version("Atspi", "2.0")
+    gi.require_version("GdkX11", "4.0")
+    from gi.repository import Gtk, Adw, Gio, GLib, Atspi, GdkX11
     base.Gtk, base.Adw, base.Gio = Gtk, Adw, Gio
+    base.Atspi, base.GLib, base.GdkX11 = Atspi, GLib, GdkX11
+    Atspi.init()
+    Atspi.set_timeout(500, 1000)
     base.owner = runpy.run_path(str(ROOT / "owner_guest.py"))
     base.check = runpy.run_path(str(ROOT / "fixture_user.py"))["CHECK"]
     base.check["OWNED_EXECUTABLE_PACKAGES"]["wps"] = PACKAGE
