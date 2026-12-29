@@ -87,7 +87,12 @@ jobs:
           else:
               assert all(0 <= index < count for index in shards)
           if mode == 'native-history':
-              assert len(shards) == 1 and size == 1 and not targets and candidates[shards[0]] == 'dupeguru'
+              assert 1 <= len(shards) <= 6
+              allowed = json.load(open('tools/qa/catalog-release27/native-history-targets.json'))
+              for index in shards:
+                  batch = targets[str(index)] if targets else candidates[index*size:(index+1)*size]
+                  assert 1 <= len(batch) <= 6 and all(name in allowed for name in batch)
+                  assert len({allowed[name]['snapshot'] for name in batch}) == 1
           encoded = {i: json.dumps(v, separators=(',', ':')) for i, v in targets.items()}
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               print(f'shards={json.dumps(shards, separators=(",", ":"))}', file=output)

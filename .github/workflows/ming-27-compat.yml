@@ -2,7 +2,7 @@ name: Ming 27 instruction set compatibility
 on:
   push:
     branches: [codex/ming-os-27-release]
-    paths: ['tools/vm27/compat-release-candidate']
+    paths: ['tools/vm27/compat-release-candidate', 'tools/vm27/compat-release-recheck']
 permissions:
   actions: read
   contents: read

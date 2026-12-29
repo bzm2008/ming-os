@@ -27,10 +27,8 @@ def exercise(vm):
 def pinyin(vm):
     """Commit a real Chinese query on the original offline desktop."""
     build = identity(vm)
-    require(build["version"] == "27.0.0-rc.3" and build["profile"] == "beta-candidate"
-            and build["release_eligible"] is True and build["architecture"] == "amd64"
-            and re.fullmatch("[0-9a-f]{40}", build["source_commit"])
-            and re.fullmatch("2700-rc3-"+build["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+    from candidate_identity import match, PROFILES
+    require(build.get("version") in PROFILES and match(build, os.environ.get("CANDIDATE_SHA")),
             "incorrect input candidate")
     uefi = (vm.firmware == "uefi" and vm.compat_check in AMD_PROFILES and not vm.input_check
             and os.environ.get("CI") == "true"
