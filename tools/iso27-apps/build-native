@@ -24,6 +24,9 @@ for app in "${apps[@]}"; do
     install -m755 "apps/$app/main.py" "$lib/"
     ln -s "../lib/ming-os/$app/main.py" "$bin/$app"
     install -m644 apps/"$app"/*.desktop "$tree/usr/share/applications/"
+    if [[ "$app" == ming-share || "$app" == ming-recorder ]]; then
+        install -m644 assets/ming_permissions27.py "$lib/"
+    fi
     case "$app" in
         ming-calculator)
             install -Dm644 apps/ming-calculator/ming-calculator.svg "$tree/usr/share/icons/hicolor/scalable/apps/ming-calculator.svg" ;;

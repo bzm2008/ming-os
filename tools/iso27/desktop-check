@@ -20,6 +20,11 @@ for file in ming_dock_layout27.py ming_compat_report27.py ming_disk_preview.py m
   cmp "assets/$file" "$root/usr/local/lib/ming-os/$file"
   cmp "assets/$file" "$root/usr/lib/ming-os/$file"
 done
+cmp assets/ming-permissions.py "$root/usr/local/bin/ming-permissions"
+cmp assets/ming_portal27.py "$root/usr/local/lib/ming-os/ming_portal27.py"
+for rel in ming_permissions27.py ming-recorder/ming_permissions27.py ming-share/ming_permissions27.py; do
+    cmp assets/ming_permissions27.py "$root/usr/local/lib/ming-os/$rel"
+done
 cmp assets/ming-first-run.py "$root/usr/libexec/ming-first-run"
 cmp assets/ming_cursor27.py "$root/usr/local/lib/ming-os/ming_cursor27.py"
 cmp assets/ming-cursors27/apply-session "$root/usr/local/lib/ming-os/ming-cursors27/apply-session"

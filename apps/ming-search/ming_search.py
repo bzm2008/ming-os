@@ -53,7 +53,7 @@ PAGES = {
     "display": ("显示与无障碍", "分辨率、缩放和显示器", "屏幕 分辨率 亮度 缩放 外接显示器 大小", "video-display-symbolic"),
     "appearance": ("外观与指针", "更换壁纸、主题或指针", "壁纸 背景 桌面 主题 深色 暗色 鼠标", "preferences-desktop-theme-symbolic"),
     "storage": ("存储", "查看磁盘和可用空间", "磁盘 硬盘 空间 容量", "drive-harddisk-symbolic"),
-    "安全": ("安全", "检查系统安全设置", "密码 防火墙", "security-high-symbolic"),
+    "安全": ("安全", "管理应用权限和系统保护", "密码 防火墙 隐私 录屏 摄像头 麦克风 定位 应用权限 沙盒", "security-high-symbolic"),
     "restore": ("系统还原", "查看可用还原选项", "恢复 还原 回退", "view-refresh-symbolic"),
     "care": ("关怀模式", "调整易用性选项", "大字 老人", "preferences-desktop-accessibility-symbolic"),
     "advanced": ("高级设置", "更多系统工具与兼容性选项", "声音 音量 音频 输入法 键盘 时间 日期", "preferences-other-symbolic"),

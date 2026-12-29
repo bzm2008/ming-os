@@ -2038,7 +2038,7 @@ class MingSettings(Adw.ApplicationWindow):
             terms = {
                 "常用操作": "铭卫 电脑管家 体检 铭察 任务管理器 进程 无响应",
                 "Ming 账户": "账号 登录 退出 密码 云服务 额度 授权 Scallion 拥有者 开发者模式 开发者工具 恢复",
-                "安全": "隐私 剪贴板 剪切板 历史 近期 全局搜索 防火墙 远程 权限",
+                "安全": "隐私 剪贴板 剪切板 历史 近期 全局搜索 防火墙 远程 权限 录屏 麦克风 摄像头 定位 后台运行 沙盒",
                 "网络与蓝牙": "无线 wifi wi-fi 有线 蓝牙 手机 互传 铭传",
                 "电源与电池": "电池 电量 充电 电源模式 节能 续航 电池健康 均衡 性能 energy battery",
                 "日期与时间": "时间同步 时间不准 时区 校时 时钟 NTP 自动 时间差 日期 双系统",
@@ -3056,6 +3056,9 @@ class MingSettings(Adw.ApplicationWindow):
             summary.add(self.agent_runtime_row)
         box.append(summary)
         if self.native_shell:
+            permissions = Adw.PreferencesGroup(title="隐私与访问")
+            self.add_tool(permissions, "应用权限", "查看或撤回屏幕录制、麦克风、文件、网络和系统门户授权。", "ming-permissions")
+            box.append(permissions)
             self.add_privacy_settings(box)
 
         controls = Adw.PreferencesGroup(

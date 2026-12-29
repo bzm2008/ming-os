@@ -72,6 +72,7 @@ class Window(Adw.ApplicationWindow):
         self.addresses = addresses
         self.host = self.picker = self.last = self.qr = None
         self.closed = self.starting = False
+        self.privacy_grant = None
         self.clock_id = None
         self.style = Adw.StyleManager.get_default()
         self.theme_signal = self.style.connect("notify::dark", self.theme)
@@ -149,7 +150,25 @@ class Window(Adw.ApplicationWindow):
         if self.starting or self.host or not self.choices:
             return
         choice = self.choices[self.network.get_selected()]
+        try:
+            import ming_permissions27 as permissions
+        except ImportError:
+            self.toast("缺少局域网授权组件，请在应用商店修复互传。")
+            return
         self.starting = True
+
+        def granted(grant, message):
+            if self.closed or not grant or not grant.active():
+                self.starting = False
+                if not self.closed:
+                    self.toast(message or "当前无法确认网络授权。")
+                return
+            self.privacy_grant = grant
+            self.start_authorized(choice)
+
+        permissions.request(self, "ming-share", ["listen"], granted)
+
+    def start_authorized(self, choice):
         self.page(col(Gtk.Spinner(spinning=True), label("正在准备临时证书和二维码…", halign=Gtk.Align.CENTER),
                       css="sheet"))
 
@@ -158,6 +177,8 @@ class Window(Adw.ApplicationWindow):
             try:
                 if choice not in self.addresses():
                     raise ShareError("网络已改变，请重新选择。")
+                if not self.privacy_grant or not self.privacy_grant.active():
+                    raise ShareError("局域网访问权限已撤回。")
                 host = Host(choice)
                 data = qr_png(host.url)
             except (ShareError, ValueError, KeyError, OSError, subprocess.SubprocessError) as error:
@@ -185,6 +206,10 @@ class Window(Adw.ApplicationWindow):
             host.stop()
             self.home("二维码生成失败，请检查图像组件。")
             return
+        if not self.privacy_grant or not self.privacy_grant.active():
+            host.stop()
+            self.home("局域网访问权限已撤回。")
+            return
         self.host = host
         self.stop_button.set_visible(True)
         host.start()
@@ -193,6 +218,10 @@ class Window(Adw.ApplicationWindow):
 
     def tick(self):
         if not self.host:
+            return False
+        if not self.privacy_grant or not self.privacy_grant.active():
+            self.clock_id = None
+            self.stop("局域网权限已撤回，已停止共享。")
             return False
         info = self.host.state.status(desktop=True)
         if info["phase"] == "closed":
@@ -351,6 +380,7 @@ class Window(Adw.ApplicationWindow):
             self.toast(str(error))
 
     def stop(self, notice="已停止共享。"):
+        self.privacy_grant = None
         if self.picker:
             self.picker.cancel()
             self.picker = None

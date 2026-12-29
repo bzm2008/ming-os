@@ -40,6 +40,8 @@ python3 -B assets/ming-ime27/install.py "$root"
 install -m644 assets/ming_levels27.py assets/ming_energy27.py assets/ming_compat_report27.py assets/ming_dock_layout27.py assets/ming_developer27.py "$lib/"
 # OOBE runs from /usr/lib/ming-os, Settings from /usr/local/lib/ming-os.
 install -m644 assets/ming_disk_preview.py assets/ming_wallpaper27.py "$lib/"
+install -m644 assets/ming_permissions27.py assets/ming_portal27.py "$lib/"
+install -m755 assets/ming-permissions.py "$bin/ming-permissions"
 backgrounds="$root/usr/share/backgrounds/ming"
 install -Dm644 assets/wallpaper-ming-2640-abstract.png "$backgrounds/white-jade.png"
 install -d "$backgrounds/thumbnails"

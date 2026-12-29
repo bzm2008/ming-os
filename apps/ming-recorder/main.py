@@ -39,6 +39,8 @@ class Recorder(Gtk.Application):
         self.capture = None
         self.exporting = False
         self.screenshot_cancel = None
+        self.privacy_pending = False
+        self.privacy_grant = None
         self.importing = False
         self.last_result = None
         self.started_at = None
@@ -371,12 +373,50 @@ class Recorder(Gtk.Application):
         dialog.destroy()
 
     def start_capture(self, *_):
-        if self.is_busy():
+        if self.is_busy() or self.privacy_pending:
             return
-        if self.screenshot_mode.get_active():
-            self.start_screenshot()
-        else:
-            self.start_recording()
+        try:
+            import ming_permissions27 as permissions
+        except ImportError:
+            self.message.set_text("缺少屏幕授权组件，请在应用商店修复铭录。")
+            return
+        screenshot = self.screenshot_mode.get_active()
+        resources = ["screen"]
+        if not screenshot and self.audio.get_selected() == 2:
+            resources.append("microphone")
+        self.privacy_pending = True
+
+        def granted(grant, message):
+            self.privacy_pending = False
+            if message:
+                self.message.set_text(message)
+                return
+            if (self.is_busy() or not self.window.get_visible() or not grant or not grant.active()
+                    or screenshot != self.screenshot_mode.get_active()
+                    or (not screenshot and self.audio.get_selected() == 2 and "microphone" not in resources)):
+                self.message.set_text("录制选项或权限已改变，请重试。")
+                return
+            self.privacy_grant = grant
+            if screenshot:
+                self.start_screenshot()
+            else:
+                self.start_recording()
+            GLib.timeout_add(300, self.watch_permission, grant)
+
+        permissions.request(self.window, "ming-recorder", resources, granted)
+
+    def watch_permission(self, grant):
+        if self.privacy_grant is not grant:
+            return GLib.SOURCE_REMOVE
+        if self.screenshot_cancel is None and self.record_state() not in ("starting", "paused", "recording"):
+            self.privacy_grant = None
+            return GLib.SOURCE_REMOVE
+        if not grant.active():
+            self.stop_capture()
+            self.privacy_grant = None
+            self.message.set_text("录制权限已撤回，已请求停止。")
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
 
     def clear_preview(self):
         self.picture.set_paintable(None)
