@@ -65,7 +65,10 @@ def verify_windows(vm, label):
 def windows_arguments(vm):
     checked(vm, 'setup')
     if not hasattr(vm, 'original_windows'):
-        vm.original_windows = storage_media.create(vm.work)
+        facts = {} if storage_media.extended_diagnostics(checked(vm, 'setup')) else None
+        vm.original_windows = storage_media.create(vm.work, diagnostic=facts)
+        if facts is not None:
+            (vm.out/'storage-partition-fixtures.json').write_text(json.dumps(facts, indent=2))
         verify_windows(vm, 'before')
     require(vm.original_windows == storage_media.digests(vm.work), 'fixture was modified')
     return storage_media.devices(vm.work)
@@ -281,7 +284,8 @@ def exercise(vm, secret):
                 if vm.storage_browser:
                     browser_evidence(vm, g)
             require(set(result) <= {'passed', 'stage', 'ntfs_sha256', 'vfat_sha256', 'error',
-                                    'synthetic_hibr_header', 'existing_directory'}
+                                    'synthetic_hibr_header', 'existing_directory', 'signature_locked',
+                                    'nvme_ntfs_unmounted_unknown', 'nvme_ntfs_count'}
                     and all(type(value) is bool or re.fullmatch('[a-zA-Z0-9_-]{1,64}', value)
                             for value in result.values()), 'bad evidence')
             (vm.out/'storage-readonly.json').write_text(json.dumps(result, indent=2))
@@ -289,7 +293,15 @@ def exercise(vm, secret):
             wanted = dict(passed=True, stage='verified', ntfs_sha256=digest, vfat_sha256=digest,
                           existing_directory=True)
             if vm.storage_browser:
-                wanted['synthetic_hibr_header'] = True
+                wanted.update(synthetic_hibr_header=True, signature_locked=True,
+                              nvme_ntfs_count=2, nvme_ntfs_unmounted_unknown=True)
+                facts = json.loads((vm.out/'storage-partition-fixtures.json').read_bytes())
+                require(facts['signature_only'] and not facts['real_encrypted_data']
+                        and facts['signature_blkid'].lower() == 'bitlocker'
+                        and facts['clean_blkid'] == facts['dirty_blkid'] == 'ntfs'
+                        and all(not v & 1 for v in facts['clean_volume_flags'])
+                        and all(v & 1 for v in facts['dirty_volume_flags'])
+                        and facts['assembled_readback'], 'unverified synthetic volume signatures')
             require(result == wanted,
                     'active user could not verify synthetic Windows files read-only')
         else:
