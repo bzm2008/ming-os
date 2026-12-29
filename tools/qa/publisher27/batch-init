@@ -45,7 +45,7 @@ for i in {1..40}; do
 done
 test -c /dev/vport0p1
 if ! runuser -u testuser -- env HOME=/home/testuser XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=x11 \
-    GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb LIBGL_ALWAYS_SOFTWARE=1 \
+    GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1 \
     xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' dbus-run-session -- \
     bash -c 'openbox >/dev/null 2>&1 & exec python3 -u batch.py "$1" "$2"' _ "$group" "$phase" >/run/phase.raw 2>/run/phase.err; then
     echo "MING_ERROR $phase"
