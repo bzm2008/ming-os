@@ -38,12 +38,6 @@ dbus-daemon --system
 cd /lab
 install -o testuser -g testuser -m700 -d /run/user/1000
 echo "MING_STAGE $group $phase"
-modprobe virtio_console
-for i in {1..40}; do
-    [[ -c /dev/vport0p1 ]] && break
-    sleep 0.1
-done
-test -c /dev/vport0p1
 if ! runuser -u testuser -- env HOME=/home/testuser XDG_RUNTIME_DIR=/run/user/1000 XDG_SESSION_TYPE=x11 \
     GDK_BACKEND=x11 GSK_RENDERER=cairo NO_AT_BRIDGE=1 QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1 \
     xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' dbus-run-session -- \
@@ -54,7 +48,7 @@ if ! runuser -u testuser -- env HOME=/home/testuser XDG_RUNTIME_DIR=/run/user/10
 fi
 sed -n 's/^MING_PUBLISHER27 //p' /run/phase.raw >/run/events
 test -s /run/events
-cat /run/events >/dev/vport0p1
+install -m 0600 /run/events "/lab/$phase.events"
 sync
 echo "MING_STAGE completed $(sha256sum /run/events | cut -d' ' -f1)"
 sleep 1

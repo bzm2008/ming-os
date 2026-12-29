@@ -8,7 +8,7 @@ tmp=$(mktemp -d "$RUNNER_TEMP/cohort.XXXXXXXX")
 out="$RUNNER_TEMP/publisher-batch"
 mkdir "$out"
 printf '{"source":"%s","group":"%s","installed_system":false,"store_search":false}\n' "$GITHUB_SHA" "$1" >"$out/source.json"
-trap 'sudo rm -f -- "$tmp/kernel" "$tmp/initrd" "$tmp/guest.img" "$tmp/console" "$tmp/events"; rmdir "$tmp"' EXIT
+trap 'sudo rm -f -- "$tmp/kernel" "$tmp/initrd" "$tmp/guest.img" "$tmp/console"; rmdir "$tmp"' EXIT
 # Generate an image from a new ordinary file. Never attach or mount any host disk.
 timeout -k 5s 520s docker run --rm -v "$PWD/apps/ming-compat:/src/app:ro" -v "$PWD/assets:/src/assets:ro" \
     -v "$PWD/$q:/src/qa:ro" -v "$tmp:/out:rw" \
@@ -49,12 +49,11 @@ boot() {
     sudo -n runuser -u "$(id -un)" -g "$(stat -c '%G' /dev/kvm)" -- timeout -k 5s "$seconds" \
       qemu-system-x86_64 -machine q35,accel=kvm -cpu host -m "$ram" -smp 2 -nodefaults -display none -no-reboot \
       "${nic[@]}" -serial stdio -kernel "$tmp/kernel" -initrd "$tmp/initrd" \
-      -chardev "file,id=proof,path=$tmp/events" -device virtio-serial-pci \
-      -device virtserialport,nr=1,chardev=proof,name=org.ming.publisher \
       -drive "if=virtio,file=$tmp/guest.img,format=raw,cache=writeback" \
       -append "console=ttyS0 quiet panic=1 root=/dev/vda rootfstype=ext4 net.ifnames=0 rw init=/init ming.group=$group ming.phase=$phase" \
       >"$tmp/console" || status=$?
-    if test -f "$tmp/events"; then cp "$tmp/events" "$out/$phase.jsonl"; fi
+    # Extract only the root-owned report from the private image after QEMU exits.
+    /usr/sbin/debugfs -R "cat /lab/$phase.events" "$tmp/guest.img" > "$out/$phase.jsonl"
     tr -d '\r' < "$tmp/console" | grep -E '^MING_STAGE|^MING_ERROR|^ALERT!|^Kernel panic|^mount:|^modprobe:|^Cannot find device|^RTNETLINK|^dbus-daemon|^mountpoint:' | tail -20 || true
     grep -E '"event": "(failure|unavailable)"' "$out/$phase.jsonl" | cut -c1-450 || true
     [[ $status == 0 ]]

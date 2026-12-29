@@ -220,8 +220,8 @@ code path. An opted-in isolated example is
   Missing or failed task evidence is no feature pass. No other app gains
   business-feature coverage by membership in the same batch.
 
-The batch writes evidence to a private guest file and transfers it through
-a dedicated virtio serial port. The host compares the complete phase digest
+The batch writes evidence to a root-owned report in the fresh guest image.
+After each shutdown, debugfs reads only that report in read-only mode. The host compares the complete phase digest
 with the separate console marker before reading it. Never reconstruct a
 truncated PNG or infer a missing pass. The isolated guest requests software
 Qt Quick rendering. If a standard launch lacks a matching window, a separate
