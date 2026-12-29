@@ -100,7 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           echo '{"passed":false,"stage":"dependency-extraction"}' > "$RUNNER_TEMP/domestic-report.json"
-          sudo apt-get -yqq --no-install-recommends squashfs-tools xorriso
+          sudo apt-get -yqq -o Acquire::Retries=3 install --no-install-recommends squashfs-tools xorriso
           /usr/bin/python3 -IB tools/qa/domestic27/dependencies.py extract "$RUNNER_TEMP"
           echo '{"passed":false,"stage":"dependency-trust"}' > "$RUNNER_TEMP/domestic-report.json"
           timeout 240s docker build --platform linux/amd64 -t ming-domestic-apt - <<'DOCKER'
