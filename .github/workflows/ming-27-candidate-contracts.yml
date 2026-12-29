@@ -84,15 +84,15 @@ jobs:
           tests=()
           for test_file in tests/test_*.py; do
             case "$test_file" in
-              tests/test_store27_gui.py)
+              tests/test_store27_gui.py|tests/test_store_home_scope27.py)
                 store+=("$test_file") ;;
               tests/test_taskbar_runtime.py|tests/test_wallpaper_rendering.py)
                 gtk3+=("$test_file") ;;
               *) tests+=("$test_file") ;;
             esac
           done
-          test "${#store[@]}" = 1
-          run_tests "${store[@]}"
+          test "${#store[@]}" = 2
+          for suite in "${store[@]}"; do run_tests "$suite"; done
           # Repeat the cancellation and immediate double-click recovery in
           # a fresh DBus/GTK session without access to real package state.
           run_tests tests/test_store27_gui.py::Store27NativeGtkTests::test_discovery_search_and_queue
