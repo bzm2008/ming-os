@@ -54,7 +54,7 @@ def plan(boot, commit):
     versions['shim-unsigned'] = links['shim-signed']['source_version']
     require(all(re.fullmatch('[0-9][0-9a-zA-Z.+:~-]*', v) for v in versions.values()),
             'invalid boot package version')
-    return versions, dict(EFI, kernel=(kernel, 'boot/vmlinuz-' + kernel.removeprefix('linux-image-')))
+    return versions, dict(EFI, kernel=(kernel, 'boot/vmlinuz-' + kernel[len('linux-image-'):]))
 
 
 def fetch(work, versions):
@@ -66,7 +66,7 @@ def fetch(work, versions):
     result = {}
     for deb in sorted(work.glob('*.deb')):
         def field(key):
-            return subprocess.check_output(['dpkg-deb', '-f', deb, key], text=True).strip()
+            return subprocess.check_output(['dpkg-deb', '-f', deb, key], universal_newlines=True).strip()
         name = field('Package')
         require(name not in result and name in versions and field('Version') == versions[name]
                 and field('Architecture') == 'amd64', 'unexpected boot package')
@@ -78,7 +78,7 @@ def fetch(work, versions):
 
 def accepted_signature(path, pem):
     status = subprocess.run(['sbverify', '--cert', pem, path], stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True)
+                            stderr=subprocess.STDOUT, universal_newlines=True)
     return status.returncode == 0 and 'Signature verification OK' in status.stdout
 
 

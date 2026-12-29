@@ -506,7 +506,7 @@ def inspect_signed_live(fs, media, work, boot, commit):
         "BOOTX64.EFI": ("shim-signed", "usr/lib/shim/shimx64.efi.signed"),
         "grubx64.efi": ("grub-efi-amd64-signed", "usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed"),
         "mmx64.efi": ("shim-helpers-amd64-signed", "usr/lib/shim/mmx64.efi.signed"),
-        "kernel": (kernel, "boot/vmlinuz-" + kernel.removeprefix("linux-image-")),
+        "kernel": (kernel, "boot/vmlinuz-" + kernel[len("linux-image-"):]),
     }
     require(data["schema"] == 1 and data["commit"] == wrappers["commit"] == commit
             and data["boot_payloads_sha256"] == profile["boot_payloads_sha256"]

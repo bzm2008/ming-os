@@ -89,6 +89,9 @@ instances:
 - id: ming-boot-check
   module: ming-boot-preflight
   config: ming-boot-check.conf
+- id: ming-boot-finish
+  module: ming-boot-preflight
+  config: ming-boot-finish.conf
 - id: ming-verify
   module: ming-installer-target-receipt
   config: ming-verify.conf
@@ -130,6 +133,7 @@ sequence:
   - shellprocess@ming-target
   - ming-boot-preflight@ming-boot-check
   - bootloader
+  - ming-boot-preflight@ming-boot-finish
   - umount
 - show:
   - finished
@@ -144,7 +148,27 @@ lightdm:
 DM
 echo '---' > modules/ming-verify.conf
 echo '---' > modules/ming-login.conf
-echo '---' > modules/ming-boot-check.conf
+printf '%s\n' '---' 'stage: before' > modules/ming-boot-check.conf
+printf '%s\n' '---' 'stage: after' > modules/ming-boot-finish.conf
+if [[ ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
+    # Debian's grub-install selects its native signed chain in the presence
+    # of the verified packages. Calamares must not replace shim with GRUB.
+    # The separate module binds this directory to the confirmed system disk.
+    cat > modules/bootloader.conf <<'LOADER'
+---
+efiBootLoader: "grub"
+efiBootloaderId: "Ming_OS"
+grubInstall: "grub-install"
+grubMkconfig: "grub-mkconfig"
+grubCfg: "/boot/grub/grub.cfg"
+grubProbe: "grub-probe"
+efiBootMgr: "efibootmgr"
+installEFIFallback: false
+LOADER
+    printf '%s\n' 'signedChain: true' >> modules/ming-boot-check.conf
+    printf '%s\n' 'signedChain: true' >> modules/ming-boot-finish.conf
+    install -Dm644 /tmp/ming-build/iso27/signed_install.py /usr/lib/ming-os/signed_install.py
+fi
 bootcheck=/usr/lib/x86_64-linux-gnu/calamares/modules/ming-boot-preflight
 install -Dm644 /tmp/ming-build/iso27/drive-policy.py /usr/lib/ming-os/drive-policy.py
 install -d "$bootcheck"
@@ -153,8 +177,26 @@ import runpy
 
 
 def run():
+    import libcalamares
     policy = runpy.run_path("/usr/lib/ming-os/drive-policy.py", run_name="ming_disk_policy")
-    return policy["run"]()
+    failure = policy["run"]()
+    if failure:
+        return failure
+    config = libcalamares.job.configuration
+    from pathlib import Path
+    import json
+    release = json.loads(Path("/etc/ming-os-build.json").read_bytes()).get("profile") == "release-candidate"
+    if release != (config.get("signedChain") is True):
+        return ("无法确认启动配置", "引导配置与安装介质版本不符，安装已停止。")
+    if release:
+        try:
+            signed = runpy.run_path("/usr/lib/ming-os/signed_install.py", run_name="ming_signed_install")
+            signed["check"](config["stage"], policy, libcalamares.globalstorage)
+        except Exception:
+            if config.get("stage") == "before":
+                return ("未能核实启动分区", "设备、签名文件或现有系统目录不符合安装条件。已停止写入引导文件。")
+            return ("启动文件校验失败", "无法确认本机签名引导链。请保留安装介质，检查引导分区和设备连接。")
+    return None
 BOOTCHECK
 cat > "$bootcheck/module.desc" <<'BOOTDESC'
 ---

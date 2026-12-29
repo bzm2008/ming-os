@@ -15,6 +15,17 @@ cmp tools/iso27/live-init "$root/usr/local/sbin/ming-live-init"
 ! grep -qs '"lock_timeout":0' "$root/etc/skel/.config/ming/settings.json" || exit 1
 cmp tools/iso27/drive-policy.py "$root/usr/lib/ming-os/drive-policy.py"
 test -s "$root/usr/lib/x86_64-linux-gnu/calamares/modules/ming-boot-preflight/main.py"
+if [[ ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
+    cmp tools/iso27/signed_install.py "$root/usr/lib/ming-os/signed_install.py"
+    dir="$root/etc/calamares/modules"
+    grep -Fxq 'installEFIFallback: false' "$dir/bootloader.conf"
+    grep -Fxq 'efiBootloaderId: "Ming_OS"' "$dir/bootloader.conf"
+    grep -Fxq 'stage: before' "$dir/ming-boot-check.conf"
+    grep -Fxq 'stage: after' "$dir/ming-boot-finish.conf"
+    grep -Fxq 'signedChain: true' "$dir/ming-boot-check.conf"
+    grep -Fxq 'signedChain: true' "$dir/ming-boot-finish.conf"
+    grep -Fxq '  - ming-boot-preflight@ming-boot-finish' "$root/etc/calamares/settings.conf"
+fi
 grep -Fq 'drive-policy.py "$disk"' "$root/usr/local/sbin/ming-fix-partition-types"
 grep -Fq 'modules-search: [ /usr/local/lib/ming-os/calamares, local,' "$root/etc/calamares/settings.conf"
 partition="$root/usr/local/lib/ming-os/calamares/partition"

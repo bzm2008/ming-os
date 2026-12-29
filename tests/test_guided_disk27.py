@@ -72,7 +72,8 @@ def test_build_installs_reviewed_module_and_both_guards():
     steps = (prefix / "calamares-config").read_text().split("- exec:\n",1)[1].split("- show:",1)[0]
     names = [line.strip()[2:] for line in steps.strip().splitlines()]
     assert names[0:2] == ["ming-login-preflight@ming-login", "partition"]
-    assert names[-3:] == ["ming-boot-preflight@ming-boot-check", "bootloader", "umount"]
+    assert names[-4:] == ["ming-boot-preflight@ming-boot-check", "bootloader",
+                          "ming-boot-preflight@ming-boot-finish", "umount"]
     assert "policy[\"record\"]" in (prefix/"login-preflight.py").read_text()
     assert "drive-policy.py" in (prefix/"install-assets.py").read_text()
     assert "/usr/local/lib/ming-os/calamares, local" in (prefix/"calamares-config").read_text()
