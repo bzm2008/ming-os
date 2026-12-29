@@ -303,6 +303,32 @@ for _marker, _token_name in (
     ("#a33e3e", "danger"),
 ):
     MING_MINT_CSS = MING_MINT_CSS.replace(_marker, TOKENS[_token_name].lower())
+# GTK logical display scaling and the user's text setting are independent.
+# Absolute px declarations are not affected by text-scaling-factor on Ming X11.
+TYPE_STEPS = (100,125,150,175,200)
+
+
+def store_type_step(factor):
+    try:
+        value = float(factor)
+    except (TypeError, ValueError, OverflowError):
+        return 100
+    return min(TYPE_STEPS, key=lambda step:abs(step-value*100))
+
+
+def _store_type_css():
+    sizes = {"":14, " .store-title":15, " .store-summary":13, " .store-heading":18,
+             " .store-side .brand":18, " .store-side .manager":12, " .search-key":12,
+             " .store-hero-title":27, " .store-subtitle":15, " .store-kicker":12,
+             " .store-hint":12, " .ming-store-card-title":15, " .ming-store-card-meta":13,
+             " .ming-store-status":13, " .ming-deb-review":14, " .ming-deb-review .deb-caption":16,
+             " .ming-deb-review .deb-heading":24, " .ming-deb-review .deb-notice .deb-body":13}
+    return "\n".join(
+        "window.ming-store.ming-type-%d%s { font-size: %gpx; }" % (step,key,px*step/100)
+        for step in TYPE_STEPS[1:] for key,px in sizes.items())
+
+
+MING_MINT_CSS += "\n" + _store_type_css() + "\n"
 SAFE_REQUEST_ID = re.compile(r"[a-f0-9]{32}\Z")
 TRANSACTION_PHASE_LABELS = {
     "resolving": "正在解析可信软件来源",
@@ -2500,7 +2526,17 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     if os.environ.get("MING_REDUCED_MOTION") == "1":
         window.add_css_class("ming-reduced-motion")
     screen = window.get_display().get_monitors().get_item(0).get_geometry()
-    window.set_default_size(min(1010, screen.width - 64), min(668, screen.height - 124))
+    type_settings = None
+    try:
+        schemas = Gio.SettingsSchemaSource.get_default()
+        schema = schemas.lookup("org.gnome.desktop.interface",True)
+        if schema and schema.has_key("text-scaling-factor"):
+            type_settings = Gio.Settings.new_full(schema,None,None)
+    except (AttributeError, TypeError, GLib.Error):
+        pass
+    initial_type = store_type_step(type_settings.get_double("text-scaling-factor") if type_settings else 1)
+    window.set_default_size(min(1070 + (initial_type-100)*3, max(460,screen.width-64)),
+                            min(680 + (initial_type-100)*2, max(410,screen.height-124)))
     window.add_css_class("ming-store")
     split = Adw.OverlaySplitView()
     split.set_min_sidebar_width(180)
@@ -2580,7 +2616,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     search_frame.append(search)
     key_hint = text("Ctrl + K", "search-key")
     search_frame.append(key_hint)
-    search.connect("notify::text", lambda entry, *_: key_hint.set_visible(not entry.get_text()))
+    current_type = [initial_type]
+    def hint_visibility(*_):
+        key_hint.set_visible(not search.get_text() and current_type[0] < 150)
+    search.connect("notify::text", hint_visibility)
     search.set_text(initial_query)
     header.pack_start(search_frame)
     header.set_title_widget(Gtk.Box())
@@ -2629,6 +2668,29 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     grid_breakpoint.add_setter(fold, "visible", True)
     grid_breakpoint.add_setter(search_frame, "width-request", 120)
     window.add_breakpoint(grid_breakpoint)
+
+    def sync_type(*_):
+        percent = store_type_step(type_settings.get_double("text-scaling-factor") if type_settings else 1)
+        current_type[0]=percent
+        for step in TYPE_STEPS[1:]:
+            flag="ming-type-%d" % step
+            (window.add_css_class if step == percent else window.remove_css_class)(flag)
+        width=196+round((percent-100)*1.16)
+        # Update both the sidebar and active results without rebuilding the
+        # selection or losing a user's current search, focus and scroll path.
+        split.set_min_sidebar_width(min(180,width))
+        split.set_max_sidebar_width(width)
+        split.set_min_sidebar_width(width-12)
+        split.set_sidebar_width_fraction(.195 if percent<150 else .245)
+        hint_visibility()
+        child = page.get_first_child()
+        while child is not None:
+            if isinstance(child,Gtk.FlowBox) and child.has_css_class("store-app-list"):
+                child.set_max_children_per_line(1 if percent>=150 else 2)
+            child = child.get_next_sibling()
+
+    sync_type()
+    type_watch = (type_settings.connect("changed::text-scaling-factor",sync_type) if type_settings else None)
 
     def clear_results():
         while results.get_first_child() is not None:
@@ -3465,7 +3527,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def shortcuts(items):
         grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
-                           min_children_per_line=1, max_children_per_line=2, column_spacing=30)
+                           min_children_per_line=1, max_children_per_line=1 if current_type[0]>=150 else 2, column_spacing=26)
         grid.add_css_class("store-app-list")
         for item in items:
             row = Gtk.Box(spacing=8, width_request=300)
@@ -3476,8 +3538,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                             valign=Gtk.Align.CENTER, hexpand=True)
             label = MARKET.title(item)
             description = summary(item)
-            words.append(text(label, "store-title", max_width_chars=18, ellipsize=Pango.EllipsizeMode.END))
-            words.append(text(description, "store-summary", max_width_chars=16, ellipsize=Pango.EllipsizeMode.END))
+            for value, role in ((label,"store-title"),(description,"store-summary")):
+                caption = text(value,role,max_width_chars=34,hexpand=True,wrap=True,lines=2,
+                               ellipsize=Pango.EllipsizeMode.END)
+                caption.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                caption.set_tooltip_text(value)
+                words.append(caption)
             body.append(words)
             tooltip = " · ".join((item["name"], description, MARKET.groups(item)[0],
                                   SOURCES.get(item["source_id"], item["source_id"])))
@@ -4157,6 +4223,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         # Do not launch queued authorization requests after the user exits.
         page_generation["value"] += 1
         current_page["name"] = "closed"
+        if not jobs.closed and type_watch is not None:
+            type_settings.disconnect(type_watch)
         jobs.closed = True
         if wps_pending["cancel"] is not None:
             wps_pending["cancel"].set()

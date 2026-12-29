@@ -86,7 +86,8 @@ def summarize(root):
             "finding": "200% requested; effective doubling of real catalog labels did not verify",
         })
     (root / "summary.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
-    return report["functional_checks_passed"]
+    return (report["functional_checks_passed"] and report["effective_200_percent_text_verified"]
+            and not report["layout_observations"])
 
 
 if __name__ == "__main__":

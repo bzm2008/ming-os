@@ -149,6 +149,7 @@ class MarketGTK(unittest.TestCase):
         while not isinstance(self.scroller, Gtk.ScrolledWindow):
             self.assertIsNotNone(self.scroller)
             self.scroller = self.scroller.get_parent()
+        self.settle(.25)
         self.report["window_px"] = [self.window.get_width(), self.window.get_height()]
         self.report["device_pixel_scale"] = self.window.get_scale_factor()
 
