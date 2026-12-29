@@ -11,6 +11,7 @@ from pilot import command, event
 
 GRAPHS = "se.sjoerd.Graphs"
 CURTAIL = "com.github.huluti.Curtail"
+QUICK = "io.github.mihnea_radulescu.quickpdfjoin"
 
 
 def require(ok, message):
@@ -158,10 +159,79 @@ def curtail(find_window, capture, close):
           output_bytes=output.stat().st_size, **proof)
 
 
+def quick_pdf(find_window, capture, close):
+    from reportlab.pdfgen.canvas import Canvas
+
+    root = Path.home() / "ming-pdf"
+    root.mkdir(mode=0o700)
+    inputs = [root / f"input-{page}.pdf" for page in (1, 2)]
+    texts = ["Alpha 147", "Beta 258"]
+    for path, text in zip(inputs, texts):
+        pdf = Canvas(str(path), pagesize=(480, 300))
+        pdf.drawString(50, 200, text)
+        pdf.showPage()
+        pdf.save()
+    originals = [digest(path) for path in inputs]
+    output = root / "joined.pdf"
+    process = subprocess.Popen(["flatpak", "run", "--user", QUICK], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    wait_for(lambda: find_window(QUICK), "Quick PDF Join")
+    time.sleep(1)
+
+    def action(fraction):
+        window, _, (x, y, width, height) = find_window(QUICK)
+        active_id, _, wm = active()
+        require("quickpdfjoin" in wm and int(window, 16) == int(active_id)
+                and (width, height) == (800, 450), "unexpected Quick PDF Join layout")
+        command("xdotool", "mousemove", str(x + width // 2), str(y + round(height * fraction)), "click", "1")
+        time.sleep(0.7)
+
+    def choose(path, save=False):
+        # Only select the synthetic files in the recognized GTK file portal.
+        def portal():
+            window, title, wm = active()
+            verbs = ("save", "join", "output", "export") if save else ("open", "select", "add", "choose")
+            if "portal" in wm and any(word in title.lower() for word in verbs):
+                return window
+        try:
+            target = wait_for(portal, "GTK chooser", 6)
+        except TimeoutError:
+            raise ValueError("unrecognized file chooser " + str(active())[:150])
+        require(path.parent == root and path.exists() != save, "unexpected input or output")
+        command("xdotool", "key", "--clearmodifiers", "ctrl+a" if save else "ctrl+l")
+        time.sleep(0.3)
+        command("xdotool", "type", "--clearmodifiers", "--delay", "14", str(path))
+        time.sleep(0.5)
+        require(target == portal(), "chooser changed")
+        command("xdotool", "key", "Return")
+        time.sleep(1.4)
+
+    for path in inputs:
+        action(0.73)
+        choose(path)
+    window, _, geometry = find_window(QUICK)
+    proof = capture(geometry, True)
+    action(0.90)
+    choose(output, save=True)
+    wait_for(lambda: output.is_file() and output.stat().st_size > 100, "joined PDF")
+    time.sleep(0.8)
+    readback = command("pdftotext", str(output), "-").split("\f")
+    require([page.strip() for page in readback if page.strip()] == texts, "joined document order")
+    info = command("pdfinfo", str(output)).splitlines()
+    require(any(row.split() == ["Pages:", "2"] for row in info), "joined document page count")
+    if "quickpdfjoin" in active()[2]:
+        command("xdotool", "key", "Escape")
+        time.sleep(0.3)
+    close(QUICK, window)
+    require(process.wait(8) == 0 and [digest(path) for path in inputs] == originals, "inputs or exit")
+    event("task_result", app_id=QUICK, pages=2, order=texts, input_sha256=originals,
+          output_sha256=digest(output), **proof)
+
+
 def exercise(app_id, find_window, capture, close):
     require(os.getuid() == 1000 and os.uname().nodename == "publisher-lab"
             and Path.cwd() == Path("/lab") and Path.home() == Path("/home/testuser")
             and os.listdir("/sys/class/net") == ["lo"], "restricted fixture only")
-    task = {GRAPHS: graphs, CURTAIL: curtail}.get(app_id)
+    task = {GRAPHS: graphs, CURTAIL: curtail, QUICK: quick_pdf}.get(app_id)
     if task:
         task(find_window, capture, close)

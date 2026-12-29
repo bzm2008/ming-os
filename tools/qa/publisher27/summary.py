@@ -118,7 +118,11 @@ def summarize(out):
             (out / (row["app_id"] + "-task.png")).write_bytes(data)
             output["local_tasks"].append({key: value for key, value in row.items() if key != "preview"})
         if row["event"] == "task_failed":
-            output["failures"].append(row)
+            if row.get("preview") and row["app_id"] in apps:
+                data = base64.b64decode(row["preview"], validate=True)
+                check(data.startswith(b"\x89PNG\r\n\x1a\n") and len(data) < 1024*1024, "task failure preview")
+                (out / (row["app_id"] + "-blocked.png")).write_bytes(data)
+            output["failures"].append({k: v for k, v in row.items() if k != "preview"})
     return output
 
 

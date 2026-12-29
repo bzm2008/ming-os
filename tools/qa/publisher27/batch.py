@@ -290,7 +290,11 @@ def main(group, phase):
                     try:
                         exercise(app_id, find_window, capture, close)
                     except Exception as exc:
-                        event("task_failed", app_id=app_id, reason=message(exc))
+                        try:
+                            proof = capture((0, 0, 1280, 800), True)
+                        except Exception:
+                            proof = {}
+                        event("task_failed", app_id=app_id, reason=message(exc), **proof)
                         if app_id in process_list():
                             subprocess.run(["flatpak", "kill", app_id], timeout=8, check=False)
         except Exception as exc:

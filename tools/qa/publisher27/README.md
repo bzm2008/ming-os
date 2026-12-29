@@ -208,14 +208,16 @@ code path. An opted-in isolated example is
   source, size, permission, current-state and user confirmation checks.
   The test verifies that this review did **not** install the other application.
   A different branch, changed policy or unavailable release remains blocked.
-* **tasks** enables two specific offline workflows after the 4 GiB checks.
+* **tasks** enables three specific offline workflows after the 4 GiB checks.
   Curtail receives a generated PNG from an isolated synthetic home. The
   test requires an independent compressed sibling, smaller size, preserved
   dimensions, bounded pixel difference and unchanged original digest.
   Graphs receives two whitespace-delimited series through Flatpak's document
   forwarding, saves a project, reads back both arrays, exports a PNG with
   colored content, reopens the project, and verifies the original inputs.
-  These actions target the [Graphs 2.0.10 interface](https://gitlab.gnome.org/World/Graphs/-/tree/v2.0.10/data/ui)
+  Quick PDF Join receives two synthetic PDFs by the GTK file chooser.
+  Its output must have two pages, exact text in order and unmodified inputs.
+  The Graphs actions target the [Graphs 2.0.10 interface](https://gitlab.gnome.org/World/Graphs/-/tree/v2.0.10/data/ui)
   and [project format](https://gitlab.gnome.org/World/Graphs/-/blob/v2.0.10/graphs/item.py).
   Missing or failed task evidence is no feature pass. No other app gains
   business-feature coverage by membership in the same batch.
