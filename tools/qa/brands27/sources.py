@@ -1,0 +1,128 @@
+"""Public vendor entry points only. Never serialize grants or mirror an installer."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+import urllib.error
+from urllib.parse import urlsplit
+from urllib.request import build_opener, HTTPRedirectHandler, Request
+
+WORKBUDDY = "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb"
+WB_ROOT = "https://download.codebuddy.cn/"
+WPS = ("https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/30327/"
+       "wps-office_12.1.2.30327.AK.preread.sw.Personal_873350_amd64.deb")
+WEB = "https://linux.wps.cn/"
+# Each tuple binds the page/selector, final public path, expected length,
+# and when available the SHA-256 returned directly by the publisher.
+STATIC = {
+    "workbuddy": (WORKBUDDY, WB_ROOT+"workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
+                  450449560, "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22"),
+    "wps": (WEB, WPS, None, None),
+    "uuyc": ("https://api.nrd.nie.163.com/api/v1/release/dl/8?channel=gwqd",
+             "https://a56.gdl.netease.com/nrd-uuyc_4.53.0.8311-1_amd64.deb",54139980,None),
+    "dingtalk": ("https://www.dingtalk.com/win/d/qd=linux_amd64",
+                 "https://dtapp-pub.dingtalk.com/dingtalk-desktop/xc_dingtalk_update/linux_deb/Release/com.alibabainc.dingtalk_9.0.0.261201001_amd64.deb",
+                 395944872,None),
+    "youdao-note": ("https://artifact.lx.netease.com/download/ynote-electron/%E6%9C%89%E9%81%93%E4%BA%91%E7%AC%94%E8%AE%B0-web.deb",
+                    "https://cowork-common-public-cdn.lx.netease.com/artifact%2F2026%2F11%2F04%2Fdf689d10.deb",202601094,None),
+    "qqmusic": ("https://y.qq.com/download/download.js",
+                "https://dldir.y.qq.com/ecosfile_plink/music_clntupate/linux/other/qqmusic_1.1.8_amd64.deb",75662164,None),
+    "todesk": (None,"https://dl.todesk.com/linux/todesk-v5.2.5.0-amd64.deb",120383888,None),
+    "todesk-previous": (None,"https://dl.todesk.com/linux/todesk-v5.2.4.0-amd64.deb",119875128,None),
+    "qwenwork": (None,"https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",373091976,None),
+    "codebuddy": (None, WB_ROOT+"aiide/linux-x64/WorkBuddyCode-linux-x64-5.1.0.46905490-03118aa3-cn.deb",253906952,None),
+    "codebuddy-previous": (None, WB_ROOT+"aiide/linux-x64/CodeBuddy-linux-x64-5.0.1.46567464-a07a64fb-cn.deb",253797052,None),
+}
+
+
+def require(condition, label):
+    if not condition:
+        raise ValueError(label)
+
+
+def validate_url(value, expected, grant=False):
+    require(isinstance(value, str) and re.fullmatch(r"[!-~]{1,4096}",value)
+            and value.startswith("https://") and "#" not in value and "\\" not in value,
+            "bad-url")
+    parts=urlsplit(value)
+    require(not parts.username and not parts.password and parts.port is None and
+            (grant or "?" not in value) and parts._replace(query="").geturl()==expected,"source-changed")
+    return value
+
+
+class BoundRedirect(HTTPRedirectHandler):
+    def __init__(self,entry,final):
+        self.entry,self.final=entry,final
+
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        require(self.entry != self.final and req.full_url==self.entry and req.get_method()=="GET",
+                "redirect-denied")
+        return Request(validate_url(newurl,self.final,True), headers={"User-Agent":"Ming-Store/1"})
+
+
+def metadata(url):
+    request=Request(url, headers={"User-Agent":"Ming-Store/1"})
+    with build_opener(BoundRedirect(url,url)).open(request,timeout=25) as remote:
+        data=remote.read(128*1024+1)
+        require(remote.status==200 and remote.geturl()==url and len(data)<=128*1024,"metadata")
+        return data.decode("utf-8")
+
+
+def release(app, read=metadata):
+    entry,expected,size,sha=STATIC[app]
+    url=entry or expected
+    if app=="workbuddy":
+        doc=json.loads(read(entry))
+        require(doc["version"]==doc["productVersion"]=="5.11.8.45417984" and doc["sha256hash"]==sha,
+                "release-changed")
+        url=validate_url(doc["url"],expected)
+    elif app=="qqmusic":
+        # Interpret only the public JSONP data. No evaluation of downloaded scripts.
+        body=read(entry).strip()
+        match=re.fullmatch(r"MusicJsonCallback\((\{.*\})\);?",body,re.S)
+        require(match,"metadata")
+        rows=[row for row in json.loads(match[1],strict=False)["data"] if row["Ftitle"]=="Linux"]
+        require(len(rows)==1 and rows[0]["Fversion"].endswith("1.1.8"),"release-changed")
+        url=validate_url(rows[0]["Flink1"],expected,True)
+    return url,expected,size,sha
+
+
+def browser(dest):
+    require(not dest.exists() and not dest.is_symlink(),"occupied")
+    result=subprocess.run(["node",str(Path(__file__).with_name("official.cjs")),str(dest)],
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=300)
+    require(result.returncode==0 and result.stdout==b"official-browser-download\n","site-download")
+    require(dest.is_file() and not dest.is_symlink() and 0<dest.stat().st_size<=950*1024**2,"size")
+
+
+def acquire(app, dest, report):
+    report["stage"]="metadata"
+    url,expected,size,sha=release(app)
+    start=time.monotonic()
+    report.update(host=urlsplit(expected).hostname, publisher_sha256=sha,
+                  primary_signature_verified=False, stage="download")
+    if app=="wps":
+        browser(dest)
+    else:
+        ua="Ming-Store/1 (X11; Linux x86_64)"
+        with build_opener(BoundRedirect(url,expected)).open(Request(url,headers={"User-Agent":ua}), timeout=45) as data:
+            validate_url(data.geturl(),expected,True)
+            require(data.status==200 and (not data.headers.get("Content-Length")
+                    or int(data.headers["Content-Length"])==size),"length")
+            with dest.open("xb") as stream:
+                for chunk in iter(lambda:data.read(256*1024),b""):
+                    require(stream.tell()+len(chunk)<=size and time.monotonic()-start<380, "limit")
+                    if stream.tell()==0:
+                        require(chunk[:8]==b"!<arch>\n","not-deb")
+                    stream.write(chunk)
+            require(dest.stat().st_size==size,"length")
+    report["stage"]="integrity"
+    with dest.open("rb") as stream:
+        require(stream.read(8)==b"!<arch>\n","not-deb")
+        stream.seek(0)
+        actual=hashlib.file_digest(stream,"sha256").hexdigest()
+    require(not sha or sha==actual,"hash-mismatch")
+    report.update(sha256=actual, bytes=dest.stat().st_size,seconds=round(time.monotonic()-start,2),
+                  publisher_digest_checked=bool(sha),stage="downloaded",download_verified=True)
