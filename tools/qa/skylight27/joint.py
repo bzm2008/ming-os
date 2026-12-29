@@ -36,7 +36,7 @@ class Memory:
         self.entry = None
 
 
-async def check(site, directory):
+async def check(site, directory, player=None):
     started = time.monotonic()
     env = {"HOME": directory, "XDG_RUNTIME_DIR": directory, "LC_ALL": "C.UTF-8",
            "PATH": "/usr/bin:/bin", "XDG_CONFIG_HOME": directory + "/config"}
@@ -127,6 +127,14 @@ async def check(site, directory):
             console.log(reply.ok && text.includes('合成响应') && text.includes('[DONE]'))
           } finally {await service.close()}
         """), "true")
+        if player:
+            executable, out = player
+            assert executable.is_file() and out.is_dir() and not any(out.iterdir())
+            def graphical():
+                proc = subprocess.run([str(executable), str(HERE / "player.cjs"), str(out)],
+                                      cwd=TREE, env=env, timeout=34)
+                return proc.returncode == 0 and json.loads((out / "player.json").read_text())["ok"]
+            await measure("tinglan-electron", local(graphical), True)
         assert calls == ["free"] * len(timings)
         for mode in ("paid", "payg"):
             assert (await command(mode=mode))["requests"] == len(timings)
@@ -157,9 +165,9 @@ async def check(site, directory):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2 or not NODE:
+    if not __debug__ or len(sys.argv) not in (2,4) or not NODE:
         raise SystemExit("Use Python 3.11+, aiohttp and Node 24+. Pass the reviewed Scallion checkout.")
     site = Path(sys.argv[1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
-        result = asyncio.run(asyncio.wait_for(check(site, directory), 75))
+        result = asyncio.run(asyncio.wait_for(check(site, directory, [Path(arg).resolve() for arg in sys.argv[2:]]), 75))
     print(json.dumps(result, indent=2))
