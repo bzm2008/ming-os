@@ -2,12 +2,17 @@
 # A read-only witness in a disposable initramfs. Never included in the product.
 set -eu
 bb=/bin/busybox
+# Keep PID 1 alive for the host to collect a failed observation without a panic.
+trap 'echo DEBIAN_CONTROL_FAILED; $bb sleep 90; $bb poweroff -f' EXIT
 $bb mount -t devtmpfs -o ro devtmpfs /dev
 $bb mount -t sysfs -o ro sysfs /sys
 $bb mount -t securityfs -o ro securityfs /sys/kernel/security
+if [ -f /efivarfs.ko ]; then
+    $bb insmod /efivarfs.ko
+fi
 $bb mount -t efivarfs -o ro efivarfs /sys/firmware/efi/efivars
 flag() {
-    $bb od -An -t u1 -j4 -N1 "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c" | $bb tr -d ' '
+    $bb hexdump -v -s 4 -n 1 -e '1/1 "%u"' "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c"
 }
 proof="SecureBoot=$(flag SecureBoot) SetupMode=$(flag SetupMode) lockdown=$($bb cat /sys/kernel/security/lockdown)"
 echo "DEBIAN_CONTROL $proof"

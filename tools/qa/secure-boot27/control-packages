@@ -14,3 +14,25 @@ done
 test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" == 4
 test -s root/usr/share/shim/debian-uefi-ca.der
 # Keep the original signed binaries in the container only.
+
+# The Debian amd64 kernel may package efivarfs as a signed module. Keep its
+# internal signature intact and only load it under the guest's lockdown policy.
+release=${kernel#linux-image-}
+echo "kernel-release $release" >> packages.txt
+if grep -qx CONFIG_EFIVAR_FS=m "root/boot/config-$release"; then
+    mapfile -t modules < <(find root -type f -path "*/modules/$release/kernel/fs/efivarfs/efivarfs.ko*")
+    [[ ${#modules[@]} == 1 ]]
+    case "${modules[0]}" in
+        *.ko.xz) xz -dc "${modules[0]}" > efivarfs.ko ;;
+        *.ko.zst) zstd -dc "${modules[0]}" > efivarfs.ko ;;
+        *.ko) cp "${modules[0]}" efivarfs.ko ;;
+        *) exit 1 ;;
+    esac
+    [[ $(modinfo -F vermagic ./efivarfs.ko) == "$release "* && -n $(modinfo -F signer ./efivarfs.ko) ]]
+    modinfo -F signer ./efivarfs.ko >> packages.txt
+    sha256sum ./efivarfs.ko >> packages.txt
+    busybox --list | grep -Fx insmod
+else
+    grep -x CONFIG_EFIVAR_FS=y "root/boot/config-$release"
+fi
+[[ $(printf '\007\000\000\000\001' | busybox hexdump -v -s 4 -n 1 -e '1/1 "%u"') == 1 ]]

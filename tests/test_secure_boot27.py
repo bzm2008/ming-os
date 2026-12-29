@@ -94,3 +94,14 @@ class DebianSignedControl(unittest.TestCase):
         for required in ('--network=none', '--read-only', 'dpkg-deb -x', 'sbverify', 'debian-uefi-ca.der',
                          'candidate_tested=False', 'installed_system_tested=False', 'SetupMode', 'lockdown'):
             self.assertIn(required, content)
+
+    def test_signed_efivarfs_module_is_bound_to_same_guest_kernel(self):
+        lab = ROOT / 'tools/qa/secure-boot27'
+        setup = (lab / 'control-packages').read_text()
+        init = (lab / 'control-init').read_text()
+        self.assertIn('CONFIG_EFIVAR_FS=m', setup)
+        self.assertIn('modinfo -F signer', setup)
+        self.assertIn('modinfo -F vermagic', setup)
+        self.assertIn('members.append(module.name)', (lab / 'control.py').read_text())
+        self.assertLess(init.index('insmod /efivarfs.ko'), init.index('mount -t efivarfs -o ro'))
+        self.assertNotIn('insmod -f', init)

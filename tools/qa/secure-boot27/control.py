@@ -65,9 +65,14 @@ def build(work):
         (initrd / name).mkdir(parents=True)
     shutil.copy('/bin/busybox', initrd / 'bin')
     shutil.copy(Path(__file__).with_name('control-init'), initrd / 'init')
+    members = ['bin', 'bin/busybox', 'dev', 'sys', 'init']
+    module = BASE.parent / 'efivarfs.ko'
+    if module.is_file():
+        shutil.copyfile(module, initrd / module.name)
+        members.append(module.name)
     with (live / 'initrd.img').open('xb') as out:
         subprocess.run(['cpio', '-o', '-H', 'newc', '--owner=0:0'], cwd=initrd,
-                       input=b'bin\nbin/busybox\ndev\nsys\ninit\n', stdout=out, check=True)
+                       input=('\n'.join(members) + '\n').encode(), stdout=out, check=True)
     (disc / 'boot/grub/grub.cfg').write_text(
         'set timeout=2\nset default=0\nmenuentry "Debian signed optical control" {\n'
         ' linux /live/vmlinuz console=tty0 console=ttyS0,115200 loglevel=7\n'
@@ -112,10 +117,10 @@ def observe(vm, name, serial):
             vm.capture('control-' + str(index))
         log = serial.read_text(errors='replace')
         facts = measure.evidence(log)
-        if 'DEBIAN_CONTROL ' in log or facts['optical_denial'] or 'Kernel panic' in log:
+        if 'DEBIAN_CONTROL_FAILED' in log or 'DEBIAN_CONTROL ' in log or facts['optical_denial'] or 'Kernel panic' in log:
             time.sleep(.5)
             vm.capture('control-result')
-            return facts, witness(log)
+            return facts, witness(log) and 'DEBIAN_CONTROL_FAILED' not in log and 'Kernel panic' not in log
     return facts, False
 
 
