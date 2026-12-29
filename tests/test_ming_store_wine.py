@@ -211,7 +211,7 @@ class MingStoreWineProviderTests(unittest.TestCase):
         vendor_path = CATALOG_PATH.parent / "vendor-official.json"
         vendor_provider = self.core.VendorOfficialProvider(catalog_root=vendor_path.parent)
         vendor_entries = vendor_provider.refresh_catalog()
-        self.assertEqual({item["app_id"] for item in vendor_entries if not item["enabled"]}, {"xmind", "utools", "rubick", "tiny-rdm"})
+        self.assertEqual({item["app_id"] for item in vendor_entries if not item["enabled"]}, self.core.VENDOR_PAGE_IDS | {"xmind", "utools", "rubick", "tiny-rdm", "switchhosts", "picgo", "yank-note", "openlist-desktop", "drawio-desktop"})
         vendor_item = vendor_provider.resolve(vendor_entries[0]["app_id"])
         self.assertTrue(vendor_item["requires_user_artifact"])
     def test_user_artifact_wine_entry_resolves_without_catalog_download(self):

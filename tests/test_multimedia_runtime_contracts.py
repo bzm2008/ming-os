@@ -122,7 +122,14 @@ class MultimediaRuntimeContracts(unittest.TestCase):
             pins[key] = (proof["package"], proof["version"], release["url"], release["sha256"])
         actual = set()
         for item in catalog["applications"]:
-            self.assertEqual(item["enabled"], item["app_id"] not in {"xmind", "utools", "rubick", "tiny-rdm"})
+            if item.get("installation_mode")=="website":
+                self.assertTrue(item["protected"])
+                self.assertFalse(item["enabled"])
+                self.assertEqual(item["identity"],{"type":"website"})
+                self.assertFalse(item["package_name"])
+                self.assertNotIn("download_url", item)
+                continue
+            self.assertEqual(item["enabled"], item["app_id"] not in {"xmind", "utools", "rubick", "tiny-rdm", "switchhosts", "picgo", "yank-note", "openlist-desktop", "drawio-desktop"})
             if item.get("installation_mode") == "user-provided":
                 self.assertTrue(item["vendor_homepage"].startswith("https://"))
                 continue

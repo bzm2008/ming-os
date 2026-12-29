@@ -5,6 +5,7 @@
 import argparse
 import importlib
 import importlib.util
+import functools
 import json
 import os
 import pathlib
@@ -103,11 +104,8 @@ SECTION_PROVIDERS = {
     "official": ("ming-official", "debian-apt", "vendor-official"),
     "catalog": ("ming-official", "debian-apt", "vendor-official", "wine-official", "spark-public"),
 }
-OFFICIAL_LINK_HOSTS = {
-    "fanyi.youdao.com", "www.jianguoyun.com", "www.feishu.cn", "meeting.tencent.com", "pan.baidu.com", "www.alipan.com",
-    "github.com", "linux.weixin.qq.com", "linux.wps.cn", "im.qq.com", "www.dingtalk.com",
-    "www.google.com", "www.microsoft.com", "code.visualstudio.com", "dbeaver.io", "obsidian.md", "zoom.us",
-}
+# Match a website to its exact publisher record. A host alone is not a
+# download policy, and a portal entry can never provide an install target.
 # Keep remote catalog data from selecting arbitrary or missing icon names.  The
 # aliases below are names shipped by Ming or Debian icon themes. Keep the
 # bundled Ming art separate from generic fallbacks for other publishers.
@@ -350,17 +348,49 @@ def source_options_for_section(section):
     return ("all",) + tuple(providers)
 
 
+@functools.lru_cache(maxsize=1)
+def _publisher_sites():
+    return dict(_load_core().VENDOR_REVIEWED_PAGES)
+
+
 def official_link(item):
-    """Return a catalog-approved HTTPS website, never an arbitrary URL."""
-    value = str((item or {}).get("vendor_homepage") or "").strip()
-    try:
-        parsed = urllib.parse.urlsplit(value)
-    except ValueError:
+    """A website is selected by the verified catalog ID, not by the URL or label."""
+    if not isinstance(item, dict) or not isinstance(item.get("app_id"),str):
         return ""
-    if (parsed.scheme != "https" or parsed.username or parsed.password or parsed.query
-            or parsed.fragment or parsed.netloc.casefold() not in OFFICIAL_LINK_HOSTS):
+    value=item.get("vendor_homepage")
+    expected=_publisher_sites().get(item["app_id"])
+    if (not expected or value != expected or item.get("source_id") not in (None,"vendor-official")):
         return ""
-    return value if parsed.hostname in OFFICIAL_LINK_HOSTS else ""
+    parsed=urllib.parse.urlsplit(expected)
+    if (parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.port or parsed.fragment):
+        return ""
+    return expected
+
+
+def website_label(item):
+    if not official_link(item):
+        return ""
+    return {"web":"打开网页版","download":"前往官方下载页"}.get(item.get("link_role"),"访问官网")
+
+
+def channel_caption(item):
+    if item.get("source_id")=="wine-official":
+        return "Windows 兼容入口 · 需核对版本"
+    if item.get("installation_mode")=="website":
+        if item.get("availability")=="hold":
+            return ("厂商 Linux 安装包 · 待验证" if item.get("vendor_channel")=="official-deb"
+                    else "厂商安装方式 · 待验证")
+        return "官方网页版" if item.get("link_role")=="web" else "仅提供官网"
+    if item.get("source_id")=="vendor-official":
+        if item.get("installation_mode")=="user-provided":
+            return "官方来源 · 本地选择 DEB"
+        if not item.get("enabled"):
+            return "厂商安装包 · 暂停提供"
+        return "厂商原生 DEB"
+    if item.get("source_id")=="publisher-flatpak":
+        return "Flatpak · 个人安装"
+    return "Linux 原生"
 
 
 def source_labels_for_section(section):
@@ -944,7 +974,7 @@ class StoreController:
                             except self.core.StoreError:
                                 pass
                     websites = sum(bool(official_link(item)) for item in items
-                                   if item.get("installation_mode") == "user-provided")
+                                   if item.get("installation_mode") in ("user-provided","website"))
                     status(key, len(items), "有固定版本" if count else "仅官网" if websites else "仅可搜索",
                            ("签名目录已验证，%d 个固定版本。" % count if key == "ming-official" else
                             "厂商直供 %d 项，另有 %d 个官网入口。下载后校验 SHA256。" % (count, websites)),
@@ -1229,6 +1259,8 @@ class StoreController:
             raise ValueError("操作不在白名单内。")
         provider = self.catalog.registry.get(source_id)
         item = provider.get(app_id)
+        if item.get("installation_mode") == "website":
+            raise ValueError("此条目不能执行软件包操作。")
         if action in ("install", "update"):
             item = provider.resolve(app_id)
         expected = item.get("resolved_version") or item.get("version")
@@ -1363,6 +1395,9 @@ class StoreController:
                 }
                 self._report_progress(progress_callback, "failed", result=result)
                 return result
+            if catalog_item.get("installation_mode") == "website":
+                return {"ok":False,"state":"provider_unavailable","action":action,"provider":source_id,
+                        "app_id":app_id,"message":"此条目仅提供官方入口，无法在商店直接安装。"}
             if catalog_item.get("installation_mode") == "user-provided":
                 result = {
                     "ok": False, "state": "local_artifact_required", "action": action,
@@ -2146,6 +2181,11 @@ def _store_inventory(controller, query="", source_id="all", curated=False, *, ho
             package = item.get("package_name") or item["app_id"]
             state = (packages.get(package, {"installed": False}) if packages is not None
                      else {"installed": False, "state": "status_unavailable"})
+            if item.get("installation_mode") == "website":
+                # An installed package with the same name could be entirely
+                # unrelated. Never merge it with a vendor's read-only entry.
+                package = ("website", item["app_id"])
+                state = {"installed": False, "state": "web_only"}
             if provider_id == "wine-official":
                 state = provider.installed_state(item["app_id"])
             if provider_id == "vendor-official" and item.get("installation_mode") == "catalog":
@@ -2856,6 +2896,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         page.append(history_link)
 
     def desktop_entry(item):
+        if item.get("installation_mode")=="website":
+            return None
         ids = item.get("desktop_ids") or []
         if not ids and item.get("package_name"):
             ids = [item["package_name"] + ".desktop"]
@@ -2946,8 +2988,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button.store_action = action
         homepage = official_link(item)
         if homepage and item.get("source_id") == "vendor-official":
-            website_button = Gtk.Button(label="访问官网", valign=Gtk.Align.CENTER)
-            website_button.set_tooltip_text("打开软件官方页面；不会自动安装")
+            website_button = Gtk.Button(label=website_label(item), valign=Gtk.Align.CENTER)
+            website_button.set_tooltip_text("在浏览器打开官方页面，软件不会自动安装")
             website_button.connect(
                 "clicked",
                 lambda *_args: open_website(homepage),
@@ -2957,7 +2999,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 action_box.append(website_button)
             else:
                 row.add_suffix(website_button)
-        if jobs.pending(item):
+            if item.get("installation_mode")=="website":
+                return website_button
+        if item.get("installation_mode")=="website":
+            button.set_label("官网地址未核实")
+            button.set_sensitive(False)
+        elif jobs.pending(item):
             button.set_label("查看进度")
             button.connect("clicked", lambda *_: navigate("downloads"))
         elif installed.get("state") == "status_unavailable":
@@ -3055,7 +3102,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             remember_detail(lambda: build_detail(item))
         page_generation["value"] += 1
         clear_results()
-        title = item.get("name") or item.get("app_id")
+        title = MARKET.title(item) or item.get("name") or item.get("app_id")
         heading(title)
         state = item.get("_installed_state") or {}
         status = {"install": "已安装", "update": "已更新", "remove": "已卸载"}.get(completion)
@@ -3114,8 +3161,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             threading.Thread(target=plan, name="ming-store-apt-plan", daemon=True).start()
         for variant in [item] + item.get("_alternatives", []):
             source_name = variant.get("repository") or SOURCES.get(variant["source_id"], variant["source_id"])
-            parts = [variant.get("package_name"), "Wine 兼容环境" if variant["source_id"] == "wine-official"
-                     else "Linux 原生", "、".join(variant.get("architectures", []))]
+            parts = [variant.get("package_name"), channel_caption(variant),
+                     "、".join(variant.get("architectures", []))]
             version = variant.get("resolved_version") or variant.get("version")
             if variant.get("disabled_reason"):
                 parts.append(variant["disabled_reason"])
@@ -3129,6 +3176,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             source_row = add_message(source_name, " · ".join(filter(None, parts)))
             if variant is not item:
                 action_button(source_row, variant)
+            if variant.get("installation_mode") == "website":
+                continue
             if variant.get("disabled_reason") and not variant.get("compatibility_state"):
                 row_button(source_row, "检查软件源", lambda: navigate("sources"))
             if variant["source_id"] in {"wine-official", "vendor-official"} or variant.get("compatibility_state"):
@@ -3138,6 +3187,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                                 ("软件依赖", "dependencies"), ("下载大小", "download_size"),
                                 ("安装后空间", "installed_size")):
             value = item.get(key)
+            if key == "installation_note" and value == item.get("disabled_reason"):
+                continue
             if value:
                 if isinstance(value, list):
                     value = "、".join(value)
@@ -3300,6 +3351,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             else:
                 if state.get("installed"):
                     caption = "已安装"
+                elif item.get("installation_mode") == "website":
+                    caption = "网页版" if item.get("link_role")=="web" else (
+                        "待验证" if item.get("availability")=="hold" else "官网")
                 elif item.get("installation_mode") == "user-provided":
                     caption = "兼容" if item["source_id"] == "wine-official" else "官网"
                 elif not item.get("enabled") or state.get("state") == "status_unavailable" or controller.live_mode():
@@ -3483,14 +3537,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     continue
                 state = item["_installed_state"]
                 version = state.get("version") if state.get("installed") else item.get("resolved_version")
-                details = [source_name]
+                details = [source_name, channel_caption(item)]
                 if version:
                     details.append(("已安装 " if state.get("installed") else "可用版本 ") + version)
                 if variant["source_id"] == "wine-official":
                     details.append("Windows 兼容入口，非兼容性认证")
                 if item.get("installation_note"):
                     details.append(item["installation_note"])
-                row = add_message(item["name"], " · ".join(details))
+                row = add_message(MARKET.title(item), " · ".join(details))
                 action_button(row, item)
 
         load_page_async(lambda: controller.featured_variants(entry), render_variants,
@@ -3538,7 +3592,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             for name, items in grouped.items():
                 if not items:
                     continue
-                examples = "、".join(item["name"] for item in items[:3])
+                examples = "、".join(MARKET.title(item) for item in items[:3])
                 row = add_message(name, "%d 个条目 · %s" % (len(items), examples))
                 button = Gtk.Button(label="查看", valign=Gtk.Align.CENTER)
                 button.connect("clicked", lambda _, title=name, entries=items: collection(title, entries))

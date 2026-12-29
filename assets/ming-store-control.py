@@ -697,6 +697,12 @@ class StoreControl:
                     redirect_hosts={"release-assets.githubusercontent.com"})
             elif request.app_id in self.core.VENDOR_AMD64_DEBS:
                 release = self.core.VENDOR_AMD64_DEBS[request.app_id]
+                if request.app_id in self.core.BRAND_DEB_PINS:
+                    if (not self.core.matches_brand_deb(request.app_id, item)
+                            or not self.core.matches_brand_deb(request.app_id, resolved)):
+                        raise StoreControlError("identity_mismatch", "厂商文件、版本或发行路径已改变。", 9)
+                    if request.app_id == "uuyc":
+                        raise StoreControlError("provider_unavailable", "远控后台服务和卸载数据保护尚未完成核验。", 9)
                 if (package_name, version, url) != release:
                     raise StoreControlError("identity_mismatch", "厂商发布地址与软件不匹配。", 9)
                 # Do not extend the GitHub or Spark downloader's redirect allowlist.
@@ -878,6 +884,8 @@ class StoreControl:
                     "provider_unavailable",
                     "星火安装必须在本轮联网刷新并完成签名校验后进行。", 9)
         item = provider.get(request.app_id)
+        if item.get("installation_mode")=="website":
+            raise StoreControlError("provider_unavailable", "官方网页不支持软件包操作。", 9)
         if request.provider == "wine-official":
             raise StoreControlError(
                 "toolbox_required",
@@ -906,7 +914,8 @@ class StoreControl:
             version = resolved.get("resolved_version") or resolved.get("version")
             if request.expected_version and request.expected_version != version:
                 raise StoreControlError("candidate_changed", "软件版本已变化，请刷新页面后重试。", 9)
-            if request.provider == "vendor-official" and request.app_id in self.core.PUBLISHER_DEB_PINS:
+            if (request.provider == "vendor-official" and
+                    request.app_id in set(self.core.PUBLISHER_DEB_PINS) | set(self.core.BRAND_DEB_PINS)):
                 installed = self._installed(package)
                 if installed.get("installed"):
                     if (installed.get("architecture") != "amd64" or action != "update"

@@ -124,7 +124,15 @@ class MingStoreCatalogTests(unittest.TestCase):
         entries = provider.refresh_catalog()
         self.assertTrue({"wechat", "wps", "qq", "dingtalk", "spark-store"} <= {item["app_id"] for item in entries})
         for item in entries:
-            if item["app_id"] in {"xmind", "utools", "rubick", "tiny-rdm"}:
+            if item["app_id"] in self.core.VENDOR_PAGE_IDS:
+                self.assertEqual("website", item["installation_mode"])
+                self.assertFalse(item["enabled"])
+                self.assertFalse(item["package_name"])
+                self.assertTrue(item["protected"])
+                with self.assertRaises(self.core.ProviderUnavailable):
+                    provider.resolve(item["app_id"])
+                continue
+            if item["app_id"] in {"xmind", "utools", "rubick", "tiny-rdm", "switchhosts", "picgo", "yank-note", "openlist-desktop", "drawio-desktop"}:
                 self.assertFalse(item["enabled"])
                 self.assertIn("暂停", item["disabled_reason"])
                 with self.assertRaises(self.core.ProviderUnavailable):
@@ -737,11 +745,13 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交": 8, "办公": 10, "浏览器": 5, "开发": 9, "影音": 10, "工具": 10, "游戏": 2, "设计": 2}
+        counts = {"社交":8, "办公":12, "浏览器":5, "开发":11, "影音":11, "工具":10,
+                  "远程控制":4, "AI效率":9,
+                  "网盘与下载":7, "输入法与系统工具":4, "学习教育":4, "游戏":2, "设计":4}
         entries = controller.featured_apps()
-        self.assertEqual(56, len(entries))
-        self.assertEqual(56, len({entry["name"] for entry in entries}))
-        self.assertEqual(34, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(79, len(entries))
+        self.assertEqual(79, len({entry["name"] for entry in entries}))
+        self.assertEqual(66, sum(bool(entry["sources"]) for entry in entries))
         self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():
@@ -772,7 +782,9 @@ class MingStoreUiLogicTests(unittest.TestCase):
                 item = items[(source_id, app_id)]
                 if source_id == "vendor-official":
                     self.assertTrue(self.ui.official_link(item))
-                    mode = "catalog" if app_id in {"dbeaver", "wechat", "qq", "tencent-meeting", "xmind", "utools"} else "user-provided"
+                    code = controller.core
+                    fixed = set(code.PUBLISHER_DEB_PINS) | {"dbeaver","wechat","qq","tencent-meeting","xmind","utools"}
+                    mode = "website" if app_id in code.VENDOR_PAGE_IDS else ("catalog" if app_id in fixed else "user-provided")
                     self.assertEqual(mode, item.get("installation_mode", "catalog"))
 
     def test_featured_apt_variant_checks_candidate_unless_already_installed(self):

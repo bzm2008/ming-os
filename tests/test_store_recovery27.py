@@ -14,13 +14,13 @@ SPEC.loader.exec_module(store)
 
 
 def record(action="install", **kw):
-    return dict(dict(provider="vendor-official", app_id="picgo", action=action, state="succeeded",
+    return dict(dict(provider="vendor-official", app_id="motrix", action=action, state="succeeded",
                      ok=True, installed_state={"installed":action!="remove"}), **kw)
 
 
 def test_use_present_catalog_not_commands_titles_or_urls_in_the_journal():
     provider=store.StoreController().catalog.registry.get("vendor-official")
-    item=dict(provider.get("picgo"), _installed_state={"installed":False})
+    item=dict(provider.get("motrix"), _installed_state={"installed":False})
     fake=record(name="wrong title", command=["not-an-app"], download_url="file:///tmp/nothing")
     with patch.object(store.subprocess, "run", side_effect=AssertionError("external action")):
         actual=store.previous_applications([item],[fake])
@@ -45,7 +45,7 @@ def test_only_read_bounded_real_file(tmp_path):
     pipe = tmp_path/"pipe"
     os.mkfifo(pipe)
     assert store.StoreController.read_log(link)==store.StoreController.read_log(pipe)==[]
-    assert store.StoreController.read_log(data)[-1]["app_id"]=="picgo"
+    assert store.StoreController.read_log(data)[-1]["app_id"]=="motrix"
 
 
 def test_personal_catalog_is_local_and_excludes_unreviewed_apps():

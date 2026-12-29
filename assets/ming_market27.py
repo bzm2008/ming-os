@@ -67,7 +67,7 @@ def _add(groups, rows):
 
 
 _add((OFFICE,), (
-    ("wps", "金山办公", "WPS Office wps办公 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
+    ("wps", "金山办公", "WPS Office 办公 wps办公 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
     ("papyrus", "文档工作台", "文档 表格 PDF 演示 文稿"),
     ("libreoffice", "开源办公套件", "文字 文档 表格 幻灯片 演示 Writer Calc Impress"),
     ("foxit", "PDF 阅读与处理", "福昕 阅读器 fuxin fx"),

@@ -39,6 +39,9 @@ class OfflineDomesticTest(unittest.TestCase):
         catalog = json.loads((ROOT / 'assets/ming-store-catalog/vendor-official.json').read_text())
         item = next(row for row in catalog['applications'] if row['app_id'] == 'switchhosts')
         _, _, plan = media['plan']('switchhosts')
+        self.assertFalse(item["enabled"])
+        self.assertFalse(guest.reviewed_removal_entry(item, plan))
+        item = dict(item, enabled=True)  # Only model the previously deployed 04 record.
         self.assertTrue(guest.reviewed_removal_entry(item, plan))
         self.assertTrue(guest.reviewed_removal_entry(dict(item, installation_mode='catalog'), plan))
         for changed in (dict(item, installation_mode='user-provided'), dict(item, protected=True),
