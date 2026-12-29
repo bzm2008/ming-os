@@ -12,7 +12,13 @@ if [ -f /efivarfs.ko ]; then
 fi
 $bb mount -t efivarfs -o ro efivarfs /sys/firmware/efi/efivars
 flag() {
-    $bb hexdump -v -s 4 -n 1 -e '1/1 "%u"' "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    value=$($bb hexdump -v -e '1/1 "%02x"' "/sys/firmware/efi/efivars/$1-8be4df61-93ca-11d2-aa0d-00e098032b8c")
+    # Four attribute bytes followed by exactly one boolean. Do not seek.
+    case "$value" in
+        ????????00) echo 0 ;;
+        ????????01) echo 1 ;;
+        *) return 1 ;;
+    esac
 }
 proof="SecureBoot=$(flag SecureBoot) SetupMode=$(flag SetupMode) lockdown=$($bb cat /sys/kernel/security/lockdown)"
 echo "DEBIAN_CONTROL $proof"

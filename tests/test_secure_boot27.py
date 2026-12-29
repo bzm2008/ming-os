@@ -105,3 +105,6 @@ class DebianSignedControl(unittest.TestCase):
         self.assertIn('members.append(module.name)', (lab / 'control.py').read_text())
         self.assertLess(init.index('insmod /efivarfs.ko'), init.index('mount -t efivarfs -o ro'))
         self.assertNotIn('insmod -f', init)
+        self.assertNotIn('hexdump -v -s', init + setup)
+        self.assertIn('????????01)', init)
+        self.assertIn('????????00)', init)

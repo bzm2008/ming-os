@@ -5,13 +5,14 @@ set -euo pipefail
 mkdir -m755 root
 kernel=$(apt-cache depends linux-image-amd64 | awk '/Depends: linux-image-[0-9]/ {print $2}')
 [[ $kernel =~ ^linux-image-[0-9][a-z0-9.+-]*-amd64$ ]]
-apt-get -o Acquire::Retries=3 download shim-signed shim-unsigned grub-efi-amd64-signed "$kernel"
-for package in ./*.deb; do
+install -d -o _apt -m755 downloads
+(cd downloads && apt-get -o Acquire::Retries=3 download shim-signed shim-unsigned grub-efi-amd64-signed "$kernel")
+for package in downloads/*.deb; do
     dpkg-deb -f "$package" Package Version Architecture Source >> packages.txt
     sha256sum "$package" >> packages.txt
     dpkg-deb -x "$package" root
 done
-test "$(find . -maxdepth 1 -name '*.deb' | wc -l)" == 4
+test "$(find downloads -maxdepth 1 -name '*.deb' | wc -l)" == 4
 test -s root/usr/share/shim/debian-uefi-ca.der
 # Keep the original signed binaries in the container only.
 
@@ -35,4 +36,4 @@ if grep -qx CONFIG_EFIVAR_FS=m "root/boot/config-$release"; then
 else
     grep -x CONFIG_EFIVAR_FS=y "root/boot/config-$release"
 fi
-[[ $(printf '\007\000\000\000\001' | busybox hexdump -v -s 4 -n 1 -e '1/1 "%u"') == 1 ]]
+[[ $(printf '\007\000\000\000\001' | busybox hexdump -v -e '1/1 "%02x"') == 0700000001 ]]

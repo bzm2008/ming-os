@@ -1,1 +1,1 @@
-02 / include kernel-matched signed efivarfs for the read-only witness
+03 / validate the complete five-byte efivarfs flag without seeking on streams
