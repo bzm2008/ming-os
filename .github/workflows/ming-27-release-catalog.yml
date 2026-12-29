@@ -29,7 +29,7 @@ jobs:
   plan:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 9
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
       shard_size: ${{ steps.plan.outputs.shard_size }}
@@ -39,8 +39,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
           persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store-catalog
+            tools/qa/catalog-release27
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 840c035ac465630abb3e45ed395cd2292239c8bb
+          path: catalog-baseline
+          sparse-checkout: |
+            assets/ming-store-catalog
       - id: plan
         env:
           DISPATCH_SHARDS: ${{ inputs.shards }}
@@ -82,8 +91,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          fetch-depth: 0
           persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store-catalog
+            tools/qa/catalog-release27
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 840c035ac465630abb3e45ed395cd2292239c8bb
+          path: catalog-baseline
+          sparse-checkout: |
+            assets/ming-store-catalog
       - name: Verify signed download and launch through actual store backend
         env:
           SHARD: ${{ matrix.shard }}

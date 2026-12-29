@@ -13,8 +13,16 @@ STANDARD = {'debian-apt', 'ming-official', 'vendor-official', 'wine-official'}
 
 def channels():
     previous = []
+    snapshot = ROOT / "catalog-baseline"
+    reference = ROOT
+    if snapshot.is_dir():
+        head = subprocess.check_output(["git", "-C", str(snapshot), "rev-parse", "HEAD"],
+                                       universal_newlines=True).strip()
+        if head != BASELINE:
+            raise RuntimeError("unrecognized catalog baseline")
+        reference = snapshot
     for name in STANDARD:
-        document = subprocess.check_output(['git', '-C', str(ROOT), 'show',
+        document = subprocess.check_output(['git', '-C', str(reference), 'show',
                                             f'{BASELINE}:{CATALOG}/{name}.json'], universal_newlines=True)
         previous.extend(json.loads(document)['applications'])
     old_names = {item['package_name'] for item in previous}
