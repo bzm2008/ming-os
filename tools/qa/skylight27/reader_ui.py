@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Drive the installed GTK reader with one preselected synthetic excerpt."""
+import json
 import os
 from pathlib import Path
 import runpy
@@ -19,6 +20,43 @@ def widgets(node):
     while child:
         yield from widgets(child)
         child = child.get_next_sibling()
+
+
+def error_stage(contents, errors, observed):
+    """Classify only the actual error panel, before any confirmation."""
+    if len(contents) != 1:
+        return 41
+    for code, name in enumerate(("auth", "conflict", "keyring", "offline", "timeout", "denied", "server"), 23):
+        if contents == [errors[name]]:
+            return code
+    for code, message in enumerate((errors["broker_unavailable"], errors["expired"], errors["chat_unavailable"],
+                                    "无法启动 Ming 账户服务。", "未能连接 Ming 账户或读取回答，请稍后重试。"), 31):
+        if contents == [message]:
+            return code
+    if contents == ["暂时无法获取要点。"]:
+        return observed[-1] if observed else 36
+    return 30
+
+
+def reply_trace(broker, Gio, GLib, observed):
+    """Observe only the installed completion handler. Never retain exception data."""
+    finished, = (code for code in broker.__code__.co_consts if getattr(code, "co_name", None) == "finished")
+
+    def trace(frame, event, arg):
+        if frame.f_code is not finished:
+            return None
+        frame.f_trace_lines = False
+        if event == "exception":
+            error = arg[1]
+            if isinstance(error, GLib.Error):
+                observed[:] = [37 if error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.BROKEN_PIPE) else 38]
+            elif isinstance(error, json.JSONDecodeError):
+                observed[:] = [39]
+            elif isinstance(error, (KeyError, TypeError, ValueError)):
+                observed[:] = [40]
+        return trace
+
+    return trace
 
 
 def main(mode):
@@ -46,13 +84,7 @@ def main(mode):
     sent = False
     start = time.monotonic()
 
-    # Never return prompt or account text. Only classify a known, fully
-    # rendered error panel, and distinguish it from an unready widget.
-    def error_stage(contents):
-        for code, name in enumerate(("auth", "conflict", "keyring", "offline", "timeout", "denied", "server"), 23):
-            if settings.ACCOUNT_ERRORS[name] in contents:
-                return code
-        return 30
+    observed = []
 
     def activate(application):
         global stage
@@ -84,13 +116,14 @@ def main(mode):
                     buttons.append(widget)
             if not sent:
                 if '本机阅读、批注和打印仍可使用。' in notices:
-                    stage = error_stage(contents)
+                    stage = error_stage(contents, settings.ACCOUNT_ERRORS, observed)
                     app.quit()
                     return False
-                stage = (15 if len(buttons) != 1 else 16 if not any('当前账户 Synthetic' in t for t in notices)
+                account = sum(text.startswith('当前账户 Synthetic。') for text in notices) == 1
+                stage = (15 if len(buttons) != 1 else 16 if not account
                          else 17 if contents != [reader['summary'].preview(SELECTION)] else 18)
                 if (contents == [reader['summary'].preview(SELECTION)] and len(buttons)==1
-                        and any('当前账户 Synthetic' in text for text in notices)
+                        and account
                         and buttons[0].get_sensitive()):
                     stage = 19
                     sent = True
@@ -106,7 +139,12 @@ def main(mode):
         GLib.timeout_add(150,inspect)
 
     app.connect('activate',activate)
-    app.run([sys.argv[0]])
+    previous = sys.gettrace()
+    try:
+        sys.settrace(reply_trace(reader["Window"].broker, Gio, GLib, observed))
+        app.run([sys.argv[0]])
+    finally:
+        sys.settrace(previous)
     return sent and accepted
 
 

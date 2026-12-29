@@ -48,6 +48,9 @@ STEPS = ('unstarted','unknown','isolated','daemon','empty','login','reread','rea
 UI_STAGES = STEPS[STEPS.index('reader-guard'):STEPS.index('reader-subprocess') + 1] + (
     'reader-auth','reader-revision','reader-keyring','reader-offline',
     'reader-network-timeout','reader-denied','reader-server','reader-unavailable')
+UI_STAGES += ('reader-broker-unavailable','reader-expired','reader-premature-404','reader-launch',
+              'reader-helper','reader-finish','reader-broken-pipe','reader-io','reader-json',
+              'reader-shape','reader-panel')
 STEPS += tuple(mode + '-' + step for mode in ('ok','offline','legacy') for step in UI_STAGES)
 
 

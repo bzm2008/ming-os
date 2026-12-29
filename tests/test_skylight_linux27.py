@@ -1,5 +1,8 @@
 """Offline contracts only, never start a keyring, VM or user session from the test suite."""
+import ast
+import json
 from pathlib import Path
+from types import SimpleNamespace
 import runpy
 import sys
 import pytest
@@ -45,7 +48,7 @@ def test_installed_account_rejects_extra_fields_and_missing_evidence():
 def test_disposable_linux_scope_and_report():
     lab = runpy.run_path(str(probe.SOURCES['keyring']))
     assert set(lab['CHECKS']) <= set(probe.STEPS)
-    assert lab['UI_STAGES'] == probe.UI_STAGES and len(probe.UI_STAGES) == 21
+    assert lab['UI_STAGES'] == probe.UI_STAGES and len(probe.UI_STAGES) == 32
     assert set(lab['UI_FAILURES']) <= set(probe.STEPS)
     assert set(lab['UI_FAILURES']).isdisjoint(lab['CHECKS'])
     assert set(probe.SOURCES)==set(probe.guest.SOURCES)
@@ -56,3 +59,60 @@ def test_disposable_linux_scope_and_report():
         assert item in workflow
     assert workflow.count('actions/upload-artifact@')==1
     assert 'workflow_dispatch' not in workflow and 'pull_request' not in workflow
+
+
+def test_reader_preflight_failures_have_closed_categories(capsys):
+    ui = runpy.run_path(str(probe.SOURCES['reader_ui']))
+    errors = runpy.run_path(str(ROOT / 'assets/ming_sca_settings.py'))['ACCOUNT_ERRORS']
+    cases = [
+        ([], 'panel'), (['unexpected'], 'unavailable'), ([errors['auth']], 'auth'),
+        ([errors['broker_unavailable']], 'broker-unavailable'), ([errors['expired']], 'expired'),
+        ([errors['chat_unavailable']], 'premature-404'), (['无法启动 Ming 账户服务。'], 'launch'),
+        (['未能连接 Ming 账户或读取回答，请稍后重试。'], 'helper'), (['暂时无法获取要点。'], 'finish'),
+    ]
+    for contents, label in cases:
+        code = ui['error_stage'](contents, errors, [])
+        assert probe.UI_STAGES[code - 10] == 'reader-' + label
+    assert capsys.readouterr() == ('', '')
+
+
+def test_reader_observe_actual_completion_without_accepting_or_exporting_failures(capsys):
+    class IOErrorStub(Exception):
+        def matches(self, domain, code):
+            return (domain, code) == ('gio', self.args[0])
+
+    ui = runpy.run_path(str(probe.SOURCES['reader_ui']))
+    errors = runpy.run_path(str(ROOT / 'assets/ming_sca_settings.py'))['ACCOUNT_ERRORS']
+    # Exercise the original nested callback without loading GTK or starting any process.
+    path = ROOT / 'apps/ming-reader/main.py'
+    method, = (node for node in ast.walk(ast.parse(path.read_text()))
+               if isinstance(node, ast.FunctionDef) and node.name == 'broker')
+    gio = SimpleNamespace(io_error_quark=lambda: 'gio', IOErrorEnum=SimpleNamespace(BROKEN_PIPE='pipe'),
+                          SubprocessFlags=SimpleNamespace(STDIN_PIPE=1, STDOUT_PIPE=2, STDERR_SILENCE=4))
+    glib = SimpleNamespace(Error=IOErrorStub)
+    scope = dict(Gio=gio, GLib=glib, json=json, sys=sys, HERE=path.parent)
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), scope)
+    broker = scope['broker']
+    for value, label in ((IOErrorStub('pipe'), 'broken-pipe'), (IOErrorStub('other'), 'io'),
+                         ('invalid', 'json'), ('null', 'shape')):
+        observed, panel, replies = [], [], []
+        window = SimpleNamespace(ai_error=panel.append)
+
+        def finish(_):
+            if isinstance(value, Exception):
+                raise value
+            return True, value, None
+
+        process = SimpleNamespace(communicate_utf8_finish=finish,
+                                  communicate_utf8_async=lambda data, cancel, callback: callback(process, None))
+        gio.Subprocess = SimpleNamespace(new=lambda argv, flags: process)
+        previous = sys.gettrace()
+        try:
+            sys.settrace(ui['reply_trace'](broker, gio, glib, observed))
+            broker(window, 'account', {}, replies.append)
+        finally:
+            sys.settrace(previous)
+        assert not replies and panel == ['暂时无法获取要点。']
+        code = ui['error_stage'](panel, errors, observed)
+        assert observed == [code] and probe.UI_STAGES[code - 10] == 'reader-' + label
+    assert capsys.readouterr() == ('', '')

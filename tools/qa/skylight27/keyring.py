@@ -30,6 +30,9 @@ UI_STAGES = ('reader-guard','reader-import','reader-app','reader-window','reader
                'reader-reply','reader-timeout','reader-subprocess')
 UI_STAGES += ('reader-auth','reader-revision','reader-keyring','reader-offline',
               'reader-network-timeout','reader-denied','reader-server','reader-unavailable')
+UI_STAGES += ('reader-broker-unavailable','reader-expired','reader-premature-404','reader-launch',
+              'reader-helper','reader-finish','reader-broken-pipe','reader-io','reader-json',
+              'reader-shape','reader-panel')
 UI_FAILURES = tuple(mode + '-' + step for mode in ('ok','offline','legacy') for step in UI_STAGES)
 CHECKS = ('isolated','daemon','empty','login','reread','reader-api','reader','offline','legacy','denied',
           'search-dismissed','switched','cancelled','stale','expired','logout','no-plaintext')
