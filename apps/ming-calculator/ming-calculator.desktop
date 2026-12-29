@@ -11,3 +11,4 @@ Categories=Utility;Calculator;
 Keywords=calculate;arithmetic;calculator;
 Keywords[zh_CN]=算式;计算;计算器;
 StartupNotify=true
+StartupWMClass=ming-calculator

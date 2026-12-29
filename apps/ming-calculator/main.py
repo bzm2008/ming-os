@@ -265,4 +265,5 @@ class Calculator(Gtk.Application):
 
 
 if __name__ == "__main__":
+    GLib.set_prgname("ming-calculator")
     raise SystemExit(Calculator().run())

@@ -17,7 +17,7 @@ APP_ID = "cn.scahub.MingChecksum"
 
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="铭 · 文件校验", icon_name="ming-checksum")
+        super().__init__(application=app, title="铭 · 文件校验")
         self.set_default_size(620, 470)
         self.set_icon_name("ming-checksum")
         self.target_path = self.manifest_path = None
@@ -238,4 +238,5 @@ class Application(Gtk.Application):
 
 
 if __name__ == "__main__":
+    GLib.set_prgname("ming-checksum")
     sys.exit(Application().run(sys.argv))

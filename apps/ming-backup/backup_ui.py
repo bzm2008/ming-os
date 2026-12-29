@@ -409,7 +409,8 @@ def style():
 
 
 def launch(mode):
-    GLib.set_prgname("ming-backup")
+    program = "ming-migrate" if mode == "migrate" else "ming-backup"
+    GLib.set_prgname(program)
     app = Adw.Application(application_id="os.ming.Backup", flags=Gio.ApplicationFlags.NON_UNIQUE)
 
     def activate(application):
@@ -417,4 +418,4 @@ def launch(mode):
         Window(application, mode).present()
 
     app.connect("activate", activate)
-    return app.run(["ming-backup"])
+    return app.run([program])

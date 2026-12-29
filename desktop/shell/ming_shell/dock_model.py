@@ -138,7 +138,8 @@ class DesktopEntry:
     __slots__ = ("app_id", "desktop_file", "name", "generic_name", "icon",
                  "exec_argv", "startup_wm_class", "no_display", "terminal",
                  "type", "missing_name", "missing_icon", "hidden",
-                 "keywords", "only_show_in", "not_show_in", "categories", "try_exec")
+                 "keywords", "only_show_in", "not_show_in", "categories", "try_exec",
+                 "source_digest", "declared_type")
 
     def __init__(self, app_id=None, desktop_file=None, name="", generic_name="",
                  icon="", exec_argv=None, startup_wm_class="", no_display=False,
@@ -172,6 +173,8 @@ class DesktopEntry:
         self.not_show_in = list(not_show_in or [])
         self.categories = list(categories or [])
         self.try_exec = try_exec
+        self.source_digest = None
+        self.declared_type = type_
 
     @property
     def display_name(self):
@@ -271,7 +274,7 @@ def parse_desktop(text, app_id=None, desktop_file=None):
         # 组合），让上层按"已失效"处理，而不是让调用方处理 None。
         return DesktopEntry(app_id=app_id, desktop_file=desktop_file)
 
-    return DesktopEntry(
+    entry = DesktopEntry(
         app_id=app_id or desktop_stem(desktop_file),
         desktop_file=desktop_file or "",
         name=fields.get("name", ""),
@@ -291,6 +294,8 @@ def parse_desktop(text, app_id=None, desktop_file=None):
         only_show_in=parse_list(fields.get("onlyshowin", "")),
         not_show_in=parse_list(fields.get("notshowin", "")),
     )
+    entry.declared_type = fields.get("type", "")
+    return entry
 
 
 def parse_list(text):

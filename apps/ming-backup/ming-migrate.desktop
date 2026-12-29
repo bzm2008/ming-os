@@ -8,4 +8,4 @@ Icon=ming-migrate
 Categories=System;Utility;
 Keywords=Windows;迁移;换机;导入;备份;书签;字体;
 Terminal=false
-StartupWMClass=ming-backup
+StartupWMClass=ming-migrate
