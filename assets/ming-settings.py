@@ -4856,6 +4856,7 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(grp)
         if self.native_shell:
             self.add_tool(grp, "我的存储", "浏览文件和各个磁盘位置。", "ming-files")
+            self.add_tool(grp, "磁盘与保存位置", "检测内置盘、Windows 数据分区和移动设备。", "ming-storage-plan")
 
         # 读取 P2 写下的合并盘信息；回退到 / 的 df
         info = {}

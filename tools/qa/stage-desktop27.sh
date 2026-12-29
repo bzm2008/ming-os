@@ -27,6 +27,8 @@ lib="$root/usr/local/lib/ming-os"
 apps="$root/usr/share/applications"
 icons="$root/usr/share/icons/hicolor/scalable/apps"
 install -d "$bin" "$lib" "$apps" "$icons"
+install -m755 assets/ming-storage-plan.py "$bin/ming-storage-plan"
+install -m644 assets/ming_storage_disks.py "$lib/"
 for tool in files store settings; do
     install -m755 "assets/ming-$tool.py" "$bin/ming-$tool"
 done

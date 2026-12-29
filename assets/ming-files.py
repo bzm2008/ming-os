@@ -628,6 +628,9 @@ if GTK_AVAILABLE:
             for key, icon in (("Desktop", "user-desktop-symbolic"), ("Downloads", "folder-download-symbolic"),
                               ("Documents", "folder-documents-symbolic"), ("Pictures", "folder-pictures-symbolic")):
                 self.sidebar.append(self._sidebar_row(LOCATION_NAMES[key], icon, self.special[key].as_uri()))
+            if Path("/usr/local/bin/ming-storage-plan").is_file():
+                self.sidebar.append(self._sidebar_row("磁盘与保存位置", "drive-harddisk-symbolic",
+                                                      uri="ming:///storage-plan"))
             separator = self._section("外接设备")
             mounted_volumes = set()
             mounted_uris = set()
@@ -787,11 +790,19 @@ if GTK_AVAILABLE:
                 self.user_media_monitor = None
 
         def _on_sidebar_activated(self, _listbox, row):
+            if getattr(row, "location_uri", None) == "ming:///storage-plan":
+                Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan"], Gio.SubprocessFlags.NONE)
+                return
             if getattr(row, "location_uri", None):
                 self.navigate(row.location_uri)
                 return
             volume = getattr(row, "volume_object", None)
             if volume:
+                device = volume.get_identifier("unix-device")
+                if device and Path("/usr/local/bin/ming-storage-plan").is_file():
+                    Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan", "--focus", device],
+                                       Gio.SubprocessFlags.NONE)
+                    return
                 operation = Gtk.MountOperation(parent=self)
 
                 def mounted(source, result):
