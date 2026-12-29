@@ -1,0 +1,415 @@
+{
+  "binary_license_cleared": false,
+  "brand": "saber",
+  "commit": "b12f6e525ee533bdc7717df1ee93b82808bb4cb0",
+  "installed": false,
+  "launched": false,
+  "manifest_sha256": "a6065bb1a7f598efa11a5637a4a50bb43e180c17004eb6957f3ec0a9504beb14",
+  "new_application_count": 0,
+  "pair_anonymous_store_verified": false,
+  "pair_inspected": true,
+  "publisher_docs": [
+    "https://saber.adil.hanney.org",
+    "https://github.com/saber-notes/saber/blob/main/README-zh-CN.md"
+  ],
+  "publisher_signature_verified": false,
+  "release_approved": false,
+  "repository": "saber-notes/saber",
+  "schema": "ming.portable-pair.v1",
+  "scope": "\u5408\u6210\u7a7a\u767d\u7b14\u8bb0\u548c\u624b\u5199\u8f68\u8ff9\uff0c\u4e0d\u6d4b\u8bd5\u8d26\u53f7\u540c\u6b65\uff1b\u666e\u901a\u9f20\u6807\u4e0d\u80fd\u8bc1\u660e\u538b\u611f\u7b14\u6216\u89e6\u63a7\u652f\u6301\u3002",
+  "source_license": "GPL-3.0",
+  "stage": "finish",
+  "static_only": true,
+  "upgrade_tested": false,
+  "versions": {
+    "current": {
+      "analysis": {
+        "app_run": "usr/bin/saber",
+        "architecture": "amd64",
+        "desktop": [
+          {
+            "argument_count": 0,
+            "brand_hint": true,
+            "command": "saber",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "e4c3c153699b22a9755a1cb01576acd3ff9bc6f5ff2acb40f06b6874dfc7d965",
+            "path": "usr/share/applications/com.adilhanney.saber.desktop",
+            "signals": [],
+            "terminal": false
+          }
+        ],
+        "entries": 302,
+        "offset": 944632,
+        "programs": [
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "image_audit": {
+              "runtime": {
+                "format": "elf",
+                "hits": [
+                  {
+                    "byte": 557667,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 562242,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 566407,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 580845,
+                    "context": "elf-literal",
+                    "token": "sudo"
+                  },
+                  {
+                    "byte": 932179,
+                    "context": "elf-literal",
+                    "token": "zsync"
+                  }
+                ],
+                "runtime_verified": false,
+                "truncated": false
+              },
+              "runtime_bytes": 944632,
+              "runtime_complete": true,
+              "world_writable": {
+                "all_rows_sha256": "ae5a47af8988b96f3c88fe182de8c067ce269709ca7f53a15b5197321d83ea5f",
+                "category_counts": {
+                  "executable": 48
+                },
+                "count": 48,
+                "effective_access_verified": false,
+                "extraction": "check-private-root-effective-modes-ancestors-and-cleanup",
+                "fuse": "read-only-if-mounted-ro",
+                "paths_by_mode_and_role": {
+                  "-rwxrwxrwx executable": [
+                    "usr/share/doc/libatk-bridge2.0-0t64/copyright",
+                    "usr/share/doc/libatk1.0-0t64/copyright",
+                    "usr/share/doc/libatomic1/copyright",
+                    "usr/share/doc/libatspi2.0-0t64/copyright",
+                    "usr/share/doc/libblkid1/copyright",
+                    "usr/share/doc/libbrotli1/copyright",
+                    "usr/share/doc/libbz2-1.0/copyright",
+                    "usr/share/doc/libcairo-gobject2/copyright",
+                    "usr/share/doc/libcairo2/copyright",
+                    "usr/share/doc/libdatrie1/copyright",
+                    "usr/share/doc/libdbus-1-3/copyright",
+                    "usr/share/doc/libepoxy0/copyright",
+                    "usr/share/doc/libffi8/copyright",
+                    "usr/share/doc/libgcrypt20/copyright",
+                    "usr/share/doc/libgdk-pixbuf-2.0-0/copyright",
+                    "usr/share/doc/libglib2.0-0t64/copyright",
+                    "usr/share/doc/libglycin-2-0/copyright",
+                    "usr/share/doc/libgraphite2-3/copyright",
+                    "usr/share/doc/libgtk-3-0t64/copyright",
+                    "usr/share/doc/liblcms2-2/copyright",
+                    "usr/share/doc/libmount1/copyright",
+                    "usr/share/doc/libpango-1.0-0/copyright",
+                    "usr/share/doc/libpangocairo-1.0-0/copyright",
+                    "usr/share/doc/libpangoft2-1.0-0/copyright",
+                    "usr/share/doc/libpcre2-8-0/copyright",
+                    "usr/share/doc/libpixman-1-0/copyright",
+                    "usr/share/doc/libpng16-16t64/copyright",
+                    "usr/share/doc/libseccomp2/copyright",
+                    "usr/share/doc/libselinux1/copyright",
+                    "usr/share/doc/libsystemd0/copyright",
+                    "usr/share/doc/libthai0/copyright",
+                    "usr/share/doc/libwayland-cursor0/copyright",
+                    "usr/share/doc/libwayland-egl1/copyright",
+                    "usr/share/doc/libxau6/copyright",
+                    "usr/share/doc/libxcb-render0/copyright",
+                    "usr/share/doc/libxcb-shm0/copyright",
+                    "usr/share/doc/libxcomposite1/copyright",
+                    "usr/share/doc/libxcursor1/copyright",
+                    "usr/share/doc/libxdamage1/copyright",
+                    "usr/share/doc/libxdmcp6/copyright",
+                    "usr/share/doc/libxext6/copyright",
+                    "usr/share/doc/libxfixes3/copyright",
+                    "usr/share/doc/libxi6/copyright",
+                    "usr/share/doc/libxinerama1/copyright",
+                    "usr/share/doc/libxkbcommon0/copyright",
+                    "usr/share/doc/libxrandr2/copyright",
+                    "usr/share/doc/libxrender1/copyright",
+                    "usr/share/doc/libxres1/copyright"
+                  ]
+                },
+                "root_mode": "drwxr-xr-x",
+                "truncated": false
+              }
+            },
+            "kind": "amd64-elf",
+            "path": "usr/bin/saber",
+            "sha256": "aa769012f4192e7590c84c605484618b87c826fefa52992d3021c09d4bf7025e",
+            "signals": []
+          }
+        ],
+        "review_flags": [
+          "world-writable"
+        ],
+        "runtime_sandbox_verified": false,
+        "runtime_signals": [
+          "privilege",
+          "self-update"
+        ],
+        "sandbox": "not-enforced-by-appimage-manager",
+        "service_activity_verified": false,
+        "service_or_sandbox_count": 0,
+        "service_or_sandbox_paths": [],
+        "startup_chain_verified": false,
+        "type": "AppImage-2"
+      },
+      "anonymous_http": [
+        {
+          "host": "api.github.com",
+          "quota_exhausted": true,
+          "status": 403
+        }
+      ],
+      "anonymous_store_verified": false,
+      "asset_url": "https://github.com/saber-notes/saber/releases/download/v1.38.0/Saber-1.38.0-x86_64.AppImage",
+      "download_verified": true,
+      "inspected": true,
+      "license_url": "https://github.com/saber-notes/saber/blob/a817561306e4ffefbf025fc521a77ce5c1d1e5b3/LICENSE.md",
+      "method": "anonymous-browser-only",
+      "pin": {
+        "asset_id": 776787005,
+        "commit": "a817561306e4ffefbf025fc521a77ce5c1d1e5b3",
+        "filename": "Saber-1.38.0-x86_64.AppImage",
+        "license_file": "LICENSE.md",
+        "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "license_size": 35149,
+        "release_id": 453960996,
+        "sha256": "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d",
+        "size": 34413048,
+        "tag": "v1.38.0",
+        "tag_object": "743686cfd4e03012e5dfd6e46dff513682180374"
+      },
+      "source_url": "https://github.com/saber-notes/saber/tree/a817561306e4ffefbf025fc521a77ce5c1d1e5b3",
+      "source_verified": true
+    },
+    "previous": {
+      "analysis": {
+        "app_run": "usr/bin/saber",
+        "architecture": "amd64",
+        "desktop": [
+          {
+            "argument_count": 0,
+            "brand_hint": true,
+            "command": "saber",
+            "dbus": false,
+            "evidence": {
+              "format": "desktop",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "exec_sha256": "e4c3c153699b22a9755a1cb01576acd3ff9bc6f5ff2acb40f06b6874dfc7d965",
+            "path": "usr/share/applications/com.adilhanney.saber.desktop",
+            "signals": [],
+            "terminal": false
+          }
+        ],
+        "entries": 417,
+        "offset": 944632,
+        "programs": [
+          {
+            "evidence": {
+              "format": "elf",
+              "hits": [],
+              "runtime_verified": false,
+              "truncated": false
+            },
+            "image_audit": {
+              "runtime": {
+                "format": "elf",
+                "hits": [
+                  {
+                    "byte": 557667,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 562242,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 566407,
+                    "context": "elf-literal",
+                    "token": "setuid"
+                  },
+                  {
+                    "byte": 580845,
+                    "context": "elf-literal",
+                    "token": "sudo"
+                  },
+                  {
+                    "byte": 932179,
+                    "context": "elf-literal",
+                    "token": "zsync"
+                  }
+                ],
+                "runtime_verified": false,
+                "truncated": false
+              },
+              "runtime_bytes": 944632,
+              "runtime_complete": true,
+              "world_writable": {
+                "all_rows_sha256": "7bf46b9dbd54359c9697126bd8659744d20b16a230fd19e5330a75ec00144a8f",
+                "category_counts": {
+                  "executable": 73
+                },
+                "count": 73,
+                "effective_access_verified": false,
+                "extraction": "check-private-root-effective-modes-ancestors-and-cleanup",
+                "fuse": "read-only-if-mounted-ro",
+                "paths_by_mode_and_role": {
+                  "-rwxrwxrwx executable": [
+                    "usr/share/doc/libatk-bridge2.0-0t64/copyright",
+                    "usr/share/doc/libatk1.0-0t64/copyright",
+                    "usr/share/doc/libatomic1/copyright",
+                    "usr/share/doc/libatspi2.0-0t64/copyright",
+                    "usr/share/doc/libblkid1/copyright",
+                    "usr/share/doc/libbrotli1/copyright",
+                    "usr/share/doc/libbz2-1.0/copyright",
+                    "usr/share/doc/libcairo-gobject2/copyright",
+                    "usr/share/doc/libcairo2/copyright",
+                    "usr/share/doc/libdatrie1/copyright",
+                    "usr/share/doc/libdbus-1-3/copyright",
+                    "usr/share/doc/libenchant-2-2/copyright",
+                    "usr/share/doc/libepoxy0/copyright",
+                    "usr/share/doc/libffi8/copyright",
+                    "usr/share/doc/libgcrypt20/copyright",
+                    "usr/share/doc/libgdk-pixbuf-2.0-0/copyright",
+                    "usr/share/doc/libglib2.0-0t64/copyright",
+                    "usr/share/doc/libglycin-2-0/copyright",
+                    "usr/share/doc/libgraphite2-3/copyright",
+                    "usr/share/doc/libgssapi-krb5-2/copyright",
+                    "usr/share/doc/libgstreamer1.0-0/copyright",
+                    "usr/share/doc/libgtk-3-0t64/copyright",
+                    "usr/share/doc/libgudev-1.0-0/copyright",
+                    "usr/share/doc/libhwy1t64/copyright",
+                    "usr/share/doc/libicu78/copyright",
+                    "usr/share/doc/libidn2-0/copyright",
+                    "usr/share/doc/libjpeg-turbo8/copyright",
+                    "usr/share/doc/libjxl0.11/copyright",
+                    "usr/share/doc/libk5crypto3/copyright",
+                    "usr/share/doc/libkeyutils1/copyright",
+                    "usr/share/doc/libkrb5-3/copyright",
+                    "usr/share/doc/libkrb5support0/copyright",
+                    "usr/share/doc/liblcms2-2/copyright",
+                    "usr/share/doc/libmount1/copyright",
+                    "usr/share/doc/libnghttp2-14/copyright",
+                    "usr/share/doc/libpango-1.0-0/copyright",
+                    "usr/share/doc/libpangocairo-1.0-0/copyright",
+                    "usr/share/doc/libpangoft2-1.0-0/copyright",
+                    "usr/share/doc/libpcre2-8-0/copyright",
+                    "usr/share/doc/libpixman-1-0/copyright",
+                    "usr/share/doc/libpng16-16t64/copyright",
+                    "usr/share/doc/libpsl5t64/copyright",
+                    "usr/share/doc/libseccomp2/copyright",
+                    "usr/share/doc/libselinux1/copyright",
+                    "usr/share/doc/libsharpyuv0/copyright",
+                    "usr/share/doc/libsqlite3-0/copyright",
+                    "usr/share/doc/libsystemd0/copyright",
+                    "usr/share/doc/libtasn1-6/copyright",
+                    "usr/share/doc/libthai0/copyright",
+                    "usr/share/doc/libudev1/copyright",
+                    "usr/share/doc/libunistring5/copyright",
+                    "usr/share/doc/libwayland-cursor0/copyright",
+                    "usr/share/doc/libwayland-egl1/copyright",
+                    "usr/share/doc/libwebp7/copyright",
+                    "usr/share/doc/libwebpdemux2/copyright",
+                    "usr/share/doc/libwebpmux3/copyright",
+                    "usr/share/doc/libxau6/copyright",
+                    "usr/share/doc/libxcb-render0/copyright",
+                    "usr/share/doc/libxcb-shm0/copyright",
+                    "usr/share/doc/libxcomposite1/copyright",
+                    "usr/share/doc/libxcursor1/copyright",
+                    "usr/share/doc/libxdamage1/copyright",
+                    "usr/share/doc/libxdmcp6/copyright",
+                    "usr/share/doc/libxext6/copyright",
+                    "usr/share/doc/libxfixes3/copyright",
+                    "usr/share/doc/libxi6/copyright",
+                    "usr/share/doc/libxinerama1/copyright",
+                    "usr/share/doc/libxkbcommon0/copyright",
+                    "usr/share/doc/libxml2-16/copyright",
+                    "usr/share/doc/libxrandr2/copyright",
+                    "usr/share/doc/libxrender1/copyright",
+                    "usr/share/doc/libxres1/copyright",
+                    "usr/share/doc/libxslt1.1/copyright"
+                  ]
+                },
+                "root_mode": "drwxr-xr-x",
+                "truncated": false
+              }
+            },
+            "kind": "amd64-elf",
+            "path": "usr/bin/saber",
+            "sha256": "864425cccf38eab1982dc067cb8a5b611844ce10d6f3e5d591fcb0f62ad6f3e8",
+            "signals": []
+          }
+        ],
+        "review_flags": [
+          "world-writable"
+        ],
+        "runtime_sandbox_verified": false,
+        "runtime_signals": [
+          "privilege",
+          "self-update"
+        ],
+        "sandbox": "not-enforced-by-appimage-manager",
+        "service_activity_verified": false,
+        "service_or_sandbox_count": 0,
+        "service_or_sandbox_paths": [],
+        "startup_chain_verified": false,
+        "type": "AppImage-2"
+      },
+      "anonymous_http": [
+        {
+          "host": "api.github.com",
+          "quota_exhausted": true,
+          "status": 403
+        }
+      ],
+      "anonymous_store_verified": false,
+      "asset_url": "https://github.com/saber-notes/saber/releases/download/v1.37.2/Saber-1.37.2-x86_64.AppImage",
+      "download_verified": true,
+      "inspected": true,
+      "license_url": "https://github.com/saber-notes/saber/blob/9b2a3b22c314f5b3487c4c43a2b3de0621809e20/LICENSE.md",
+      "method": "anonymous-browser-only",
+      "pin": {
+        "asset_id": 743288432,
+        "commit": "9b2a3b22c314f5b3487c4c43a2b3de0621809e20",
+        "filename": "Saber-1.37.2-x86_64.AppImage",
+        "license_file": "LICENSE.md",
+        "license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "license_size": 35149,
+        "release_id": 444111356,
+        "sha256": "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13",
+        "size": 97352184,
+        "tag": "v1.37.2",
+        "tag_object": "d54fa19cd5d704c1ead5e4af0fdef2997eab98f9"
+      },
+      "source_url": "https://github.com/saber-notes/saber/tree/9b2a3b22c314f5b3487c4c43a2b3de0621809e20",
+      "source_verified": true
+    }
+  }
+}
