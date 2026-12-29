@@ -132,7 +132,7 @@ class MingStoreCatalogTests(unittest.TestCase):
                 self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
                 self.assertIn("/dbeaver/dbeaver/releases/download/", artifact["download_url"])
                 continue
-            if item["app_id"] in {"wechat", "qq", "tencent-meeting"}:
+            if item["app_id"] in {"wechat", "qq", "tencent-meeting", "xmind", "utools"}:
                 artifact = provider.resolve(item["app_id"])
                 self.assertEqual("catalog", artifact["installation_mode"])
                 self.assertEqual("amd64", artifact["resolved_architecture"])
@@ -751,7 +751,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
                 item = items[(source_id, app_id)]
                 if source_id == "vendor-official":
                     self.assertTrue(self.ui.official_link(item))
-                    mode = "catalog" if app_id in {"dbeaver", "wechat", "qq", "tencent-meeting"} else "user-provided"
+                    mode = "catalog" if app_id in {"dbeaver", "wechat", "qq", "tencent-meeting", "xmind", "utools"} else "user-provided"
                     self.assertEqual(mode, item.get("installation_mode", "catalog"))
 
     def test_featured_apt_variant_checks_candidate_unless_already_installed(self):

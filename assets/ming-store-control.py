@@ -643,9 +643,11 @@ class StoreControl:
                 if (package_name, version, url) != release:
                     raise StoreControlError("identity_mismatch", "厂商发布地址与软件不匹配。", 9)
                 # Do not extend the GitHub or Spark downloader's redirect allowlist.
+                redirect = self.core.VENDOR_EXACT_REDIRECTS.get(request.app_id)
                 downloader = self.core.SecureDownloader(
                     opener=self.core.vendor_opener(request.app_id), max_bytes=resolved["download_size"],
-                    allowed_hosts={urllib.parse.urlsplit(url).hostname})
+                    allowed_hosts={urllib.parse.urlsplit(url).hostname},
+                    redirect_hosts={urllib.parse.urlsplit(redirect).hostname} if redirect else ())
         artifact_dir = self._secure_artifact_dir(request.request_id)
         destination = artifact_dir / filename
         try:

@@ -931,6 +931,12 @@ VENDOR_AMD64_DEBS = {
     "tencent-meeting": ("wemeet", "3.26.10.401",
                         "https://updatecdn.meeting.qq.com/cos/72e0e0023e1d1e6d4123fba28821aea1/"
                         "TencentMeeting_0300000000_3.26.10.401_x86_64_default.publish.officialwebsite.deb"),
+    "xmind": ("xmind-vana", "27.2.4042-202612282018",
+              "https://dl3.xmind.app/Xmind-for-Linux-amd64bit-27.02.04042-202612282018.deb"),
+    "utools": ("utools", "8.1.1", "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb"),
+}
+VENDOR_EXACT_REDIRECTS = {
+    "utools": "https://res.u-tools.cn/release/utools_8.1.1_amd64.deb",
 }
 
 
@@ -939,19 +945,54 @@ class _NoVendorRedirect(urllib.request.HTTPRedirectHandler):
         raise DownloadRejected("厂商下载路径已更改，请检查商店更新。")
 
 
+class _ExactVendorRedirect(urllib.request.HTTPRedirectHandler):
+    """Allow only the reviewed public release entry's precise CDN path."""
+    def __init__(self, base, target):
+        self.base = base
+        self.target = target
+
+    def matches(self, url):
+        if not isinstance(url, str) or not all(33 <= ord(char) <= 126 for char in url):
+            return False
+        try:
+            parsed = urllib.parse.urlsplit(url)
+        except (TypeError, ValueError):
+            return False
+        return (parsed.scheme == "https" and not parsed.username and not parsed.password
+                and not parsed.fragment and parsed._replace(query="").geturl() == self.target
+                and re.fullmatch(r"[!-~]{0,4096}", parsed.query) is not None)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.full_url != self.base or req.get_method() != "GET" or not self.matches(newurl):
+            raise DownloadRejected("厂商下载路径已更改，请检查商店更新。")
+        clean = {"User-Agent": "Ming-Store/1"}
+        if req.has_header("Range"):
+            clean["Range"] = req.get_header("Range")
+        return urllib.request.Request(newurl, headers=clean, method="GET")
+
+
 def vendor_opener(app_id):
     """Request only vetted files. QQ issues a short-lived URL for each GET.
 
     The public im.qq.com/index/#/linux button submits the URL from
     pcConfig.json to its same-origin service. Never accept a caller-supplied
-    base URL, follow a redirect, fall back to HTTP, or persist the query.
+    base URL, follow an unreviewed redirect, fall back to HTTP, or persist the query.
+    uTools permits one explicit vendor-origin redirect to its pinned CDN path.
     """
     base = VENDOR_AMD64_DEBS[app_id][2]
-    client = urllib.request.build_opener(_NoVendorRedirect())
+    target = VENDOR_EXACT_REDIRECTS.get(app_id)
+    redirect = _ExactVendorRedirect(base, target) if target else _NoVendorRedirect()
+    client = urllib.request.build_opener(redirect)
 
     def open_deb(request, timeout):
         if request.full_url != base or request.get_method() != "GET":
             raise DownloadRejected("请求与厂商发布路径不一致。")
+        if target:
+            response = client.open(request, timeout=timeout)
+            if not redirect.matches(response.geturl()):
+                response.close()
+                raise DownloadRejected("厂商 CDN 地址不再匹配已核对版本。")
+            return response
         if app_id != "qq":
             return client.open(request, timeout=timeout)
         endpoint = "https://im.qq.com/http2rpc/gotrpc/noauth/trpc.qqntv2.urlsign.UrlSign/GetSign"

@@ -18,6 +18,10 @@ IDS = {
     "qq": ("linuxqq", "3.2.36-55723", "qq.desktop", "qqdl.gtimg.cn"),
     "tencent-meeting": ("wemeet", "3.26.10.401", "wemeetapp.desktop", "updatecdn.meeting.qq.com"),
 }
+ADDITIONAL_IDS = {
+    "xmind": ("xmind-vana", "27.2.4042-202612282018", "xmind.desktop", "dl3.xmind.app"),
+    "utools": ("utools", "8.1.1", "utools.desktop", "open.u-tools.cn"),
+}
 
 
 def load(name, file):
@@ -116,7 +120,7 @@ class Vendor27Tests(unittest.TestCase):
     def exercise(self, app, failure=None):
         payload = b"!<arch>\nfixture"
         request = types.SimpleNamespace(uid=1000, provider="vendor-official", app_id=app, request_id="a" * 32)
-        package, version, _, _ = IDS[app]
+        package, version, _, _ = (dict(IDS, **ADDITIONAL_IDS))[app]
         calls = []
 
         def runner(command, timeout):
@@ -148,7 +152,8 @@ class Vendor27Tests(unittest.TestCase):
             item["sha256"] = hashlib.sha256(payload).hexdigest()
             item["download_size"] = len(payload)
             data = payload if failure != "content" else b"modified"
-            get = mock.Mock(return_value=response(item["download_url"], data))
+            url = core.VENDOR_EXACT_REDIRECTS.get(app)
+            get = mock.Mock(return_value=response(url + "?temporary=1" if url else item["download_url"], data))
             with mock.patch.object(ctl.core, "vendor_opener", return_value=get):
                 if failure:
                     with self.assertRaises(control.StoreControlError) as caught:
@@ -166,6 +171,50 @@ class Vendor27Tests(unittest.TestCase):
                 self.assertEqual(["dpkg", "dpkg-deb", "apt-get", "dpkg-query"], [cmd[0] for cmd in calls])
                 self.assertEqual(item["download_url"], get.call_args.args[0].full_url)
                 self.assertFalse(list(ctl.artifact_root.rglob("*.deb")))
+
+    def test_additional_pins_and_store_transactions(self):
+        provider = core.VendorOfficialProvider(CATALOG)
+        for app, (package, version, desktop, host) in ADDITIONAL_IDS.items():
+            item = provider.resolve(app)
+            self.assertEqual((package, version, [desktop], "amd64"),
+                             (item["package_name"], item["resolved_version"], item["desktop_ids"],
+                              item["resolved_architecture"]))
+            self.assertTrue(item["download_url"].startswith("https://" + host + "/"))
+            self.assertRegex(item["sha256"], r"^[0-9a-f]{64}$")
+            for change in ({"download_url": item["download_url"] + "?unexpected=1"},
+                           {"version": "other"}, {"package_name": "other"},
+                           {"identity": {"sha256": None}}, {"architectures": ["arm64"]}):
+                with mock.patch.object(provider, "get", return_value=dict(item, **change)):
+                    with self.assertRaises(core.ProviderUnavailable):
+                        provider.resolve(app)
+            self.exercise(app)
+            for fault, state in {"content": "integrity_failed", "package": "identity_mismatch",
+                                 "arch": "identity_mismatch", "version": "identity_mismatch"}.items():
+                self.assertEqual(state, self.exercise(app, fault))
+
+    def test_utools_public_download_redirect_is_exact_with_range_only(self):
+        base = core.VENDOR_AMD64_DEBS["utools"][2]
+        target = core.VENDOR_EXACT_REDIRECTS["utools"]
+        handler = core._ExactVendorRedirect(base, target)
+        request = urllib.request.Request(base, headers={"Range": "bytes=21-", "Cookie": "fixture"})
+        redirected = handler.redirect_request(request, None, 302, "", {}, target + "?temporary=1")
+        self.assertEqual(target + "?temporary=1", redirected.full_url)
+        self.assertEqual("bytes=21-", redirected.get_header("Range"))
+        self.assertIsNone(redirected.get_header("Cookie"))
+        for bad in (target.replace("https:", "http:"), target.replace(".cn/", ".cn.invalid/"),
+                    target + "?x#fragment", target + "/other", target + "?x\ny"):
+            with self.assertRaises(core.DownloadRejected):
+                handler.redirect_request(request, None, 302, "", {}, bad)
+        with self.assertRaises(core.DownloadRejected):
+            handler.redirect_request(redirected, None, 302, "", {}, target + "?second=1")
+        client = mock.Mock()
+        client.open.return_value = response(target + "?temporary=1", b"fixture")
+        with mock.patch.object(urllib.request, "build_opener", return_value=client):
+            opener = core.vendor_opener("utools")
+            self.assertEqual(b"fixture", opener(request, timeout=10).read())
+            client.open.return_value = response(target + "/other", b"fixture")
+            with self.assertRaises(core.DownloadRejected):
+                opener(request, timeout=10)
 
     def test_three_installs_and_negative_paths(self):
         for app in IDS:

@@ -179,6 +179,24 @@
       "installation_note": "本地音乐候选。可在项目发布页取得 0.1.8 版 amd64 DEB，再选择本地安装。仅播放有权使用的文件，在线平台功能和地区可用性未验证。",
       "enabled": true,
       "protected": false
+    },
+    {
+      "app_id": "xmind", "name": "Xmind", "package_name": "xmind-vana",
+      "version": "27.2.4042-202612282018", "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["办公"], "vendor_homepage": "https://xmind.com/download",
+      "download_url": "https://dl3.xmind.app/Xmind-for-Linux-amd64bit-27.02.04042-202612282018.deb",
+      "download_size": 243676418, "installed_size": 533586944, "desktop_ids": ["xmind.desktop"],
+      "installation_note": "Xmind 官方发布的思维导图软件。下载后核对项目固定 SHA256；首次启动需由用户阅读许可及自愿选择是否登录；正式候选运行仍待验证。",
+      "identity": {"type": "sha256", "sha256": "3d49f29317b092d87fb0a7f01f6ca16d2fabe8564eb3d890bcac7feab058bd49"}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "utools", "name": "uTools", "package_name": "utools",
+      "version": "8.1.1", "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
+      "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://www.u-tools.cn/download/",
+      "download_url": "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb",
+      "download_size": 93625264, "installed_size": 316541952, "desktop_ids": ["utools.desktop"],
+      "installation_note": "uTools 官方发布的效率工具。只接受官方版本下载入口对指定 CDN 文件的临时重定向，并核对项目固定 SHA256；插件与账号由用户自行确认；正式候选运行仍待验证。",
+      "identity": {"type": "sha256", "sha256": "bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3"}, "enabled": true, "protected": false
     }
   ]
 }
