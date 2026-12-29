@@ -253,7 +253,7 @@ def quick_pdf(find_window, capture, close):
 
 
 def clipboard():
-    result = subprocess.run(["xclip", "-selection", "clipboard", "-o"], capture_output=True, timeout=2)
+    result = subprocess.run(["xclip", "-selection", "clipboard", "-o"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=2)
     return result.stdout[:4096].decode("utf-8", "replace").strip() if result.returncode == 0 else ""
 
 
