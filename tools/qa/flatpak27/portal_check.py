@@ -1,0 +1,78 @@
+"""Private, disposable D-Bus sessions inside the existing no-NIC Flatpak guest."""
+import os
+from pathlib import Path
+import re
+import subprocess
+
+import dbus
+import ming_portal27 as privacy
+
+
+def guard():
+    root = Path(os.environ["MING_FLATPAK_FIXTURE"])
+    assert __debug__ and re.fullmatch(r"/tmp/ming-flatpak27-[a-zA-Z0-9]{8}", str(root))
+    assert Path.home() == root / "home" and root.stat().st_uid == os.getuid() != 0
+    assert os.environ["XDG_RUNTIME_DIR"] in (str(root / "session"), str(root / "new-session"))
+    assert os.environ.get("DBUS_SESSION_BUS_ADDRESS") and Path("/proc/1/comm").read_text().strip() in ("init", "bash")
+    assert sorted(i.name for i in Path("/sys/class/net").iterdir()) == ["lo"]
+
+
+def decisions(app, fresh):
+    guard()
+    other = "org.ming.BundleFixture"
+    store = privacy.Portal()
+    try:
+        for key, (table, resource, _) in privacy.PORTALS.items():
+            external = ("CITY", "1234") if key == "location" else ("yes",)
+            denied = ("NONE", "0") if key == "location" else ("no",)
+            if fresh:
+                # Deliberately seed another app's *external* rule via the real
+                # PermissionStore, not through the product under test.
+                assert not store.get(other, key) and not store.get(app, key)
+                for identity in (other, app):
+                    store.store.SetPermission(table, True, resource, identity,
+                                              dbus.Array(external, signature="s"), signature="sbssas", timeout=5)
+                    assert store.get(identity, key) == external
+                store.change(app, key, "deny")
+            assert store.get(app, key) == denied and store.get(other, key) == external
+            if not fresh:
+                store.change(app, key, "ask")
+                assert store.get(app, key) == () and store.get(other, key) == external
+        if not fresh:
+            print("PASS: persistent decisions on a fresh bus after app update, other app unchanged")
+    finally:
+        store.close()
+
+
+def document(app, other):
+    guard()
+    sample = Path.home() / "portal-sample"
+    with sample.open("xb") as fixture:
+        fixture.write(b"QA document\n")
+    store = privacy.Portal()
+    try:
+        docs = store._documents()
+        fd = os.open(sample, os.O_PATH | os.O_NOFOLLOW)
+        try:
+            doc = str(docs.Add(dbus.types.UnixFd(fd), True, True, signature="hbb", timeout=6))
+        finally:
+            os.close(fd)
+        assert re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", doc)
+
+        def check_read(identity, allowed):
+            result = subprocess.run(["/usr/bin/flatpak", "run", "--user", identity, doc],
+                                    timeout=15, check=True, text=True, stdout=subprocess.PIPE)
+            assert result.stdout.strip() == ("document-readable" if allowed else "no-document-access")
+
+        for identity in (app, other):
+            docs.GrantPermissions(doc, identity, ["read"], signature="ssas", timeout=5)
+            assert store.documents(identity).get(doc) == str(sample)
+            check_read(identity, True)
+        store.revoke(app, doc, str(sample))
+        assert doc not in store.documents(app) and store.documents(other).get(doc) == str(sample)
+        check_read(app, False)
+        check_read(other, True)
+        assert sample.read_bytes() == b"QA document\n"
+        print("PASS: document portal isolated read and revoke, second application and source unaffected")
+    finally:
+        store.close()
