@@ -354,7 +354,7 @@ class OfflineArchiveTests(unittest.TestCase):
         others = [
             ("./usr/bin/code", b"", 0o777, 0, "../share/code/code"),
             ("./usr/share/code/code", wrapper, 0o755, executable_uid, None),
-            ("./usr/share/applications/code.desktop",
+            ("./usr/share/applications/com.microsoft.VSCode.desktop",
              f"[Desktop Entry]\nType=Application\nExec={command}\n".encode(), 0o644, 0, None),
             ("./usr/share/doc/code/copyright", b"fixture licence text\n", 0o644, 0, None),
             ("./etc/apt/sources.list.d/code.sources", b"fixture content\n", 0o644, 0, None),
@@ -368,7 +368,7 @@ class OfflineArchiveTests(unittest.TestCase):
     def test_extracts_only_static_security_and_license_evidence(self):
         result = self.audit()
         self.assertTrue(result["primary_entry_passed"])
-        self.assertEqual(result["primary_desktop_ids"], ["code.desktop"])
+        self.assertEqual(result["primary_desktop_ids"], ["com.microsoft.VSCode.desktop"])
         self.assertEqual(result["launchers"][0]["target"]["resolved_path"], "/usr/share/code/code")
         self.assertIn("network_acquisition", result["maintainer_scripts"]["postinst"]["features"])
         self.assertIn("system_service", result["maintainer_scripts"]["postinst"]["features"])

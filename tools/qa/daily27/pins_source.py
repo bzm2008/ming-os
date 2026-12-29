@@ -68,7 +68,7 @@ POLICY = {
         "key_sha": MICROSOFT_SHA,
         "fingerprint": MICROSOFT_FPR,
         "key_reference": "https://learn.microsoft.com/en-us/linux/packages",
-        "launchers": ("code.desktop",),
+        "launchers": ("com.microsoft.VSCode.desktop",),
         "license_reference": "https://code.visualstudio.com/license",
         "license_scope": "Microsoft product license, distinct from the MIT source tree; no installation or acceptance.",
     },
