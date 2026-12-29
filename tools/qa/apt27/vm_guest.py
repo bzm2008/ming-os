@@ -63,7 +63,8 @@ def ready():
 
 
 def staged_files():
-    return [path for directory in (STAGING, CACHE_STAGE) for path in directory.glob("*.deb")]
+    return [path for root in (STAGING, CACHE_STAGE)
+            for directory in (root,root.parents[2]/"ming-local-deb-private") for path in directory.glob("*.deb")]
 
 
 def snapshot():
@@ -176,8 +177,9 @@ def local_input(label):
 
 def matching_request():
     paths = staged_files()
-    matched = (phase == "install" and len(paths) == 1 and paths[0].parent == STAGING
-            and STAGING.stat().st_uid == os.getuid() and not STAGING.stat().st_mode & 0o077
+    matched = (phase == "install" and len(paths) == 1
+            and paths[0].parent in (STAGING,STAGING.parents[2]/"ming-local-deb-private")
+            and paths[0].parent.stat().st_uid == os.getuid() and not paths[0].parent.stat().st_mode & 0o077
             and case.matches_stage(paths[0], os.getuid(), data["plans"]["review"], plan["fixtures"]["valid"])
             and helpers["owned_pkexec"]([INSTALLER, "install", paths[0]]))
     if matched and "path_audit" not in data:
@@ -186,10 +188,10 @@ def matching_request():
         # filename, challenge, journal text or random request token.
         path = paths[0]
         policy = runpy.run_path("/usr/local/lib/ming-os/ming_install_review.py")
-        audit = {}
+        audit = {"legacy_fallback":path.parent != STAGING}
         for key, node in (("run", STAGING.parents[4]), ("run_users", STAGING.parents[3]),
                           ("run_account", STAGING.parents[2]), ("run_ming", STAGING.parents[1]),
-                          ("run_store", STAGING.parents[0]), ("run_deb", STAGING),
+                          ("run_store", STAGING.parents[0]), ("run_deb", path.parent),
                           ("staged",path), ("home", HOME), ("cache",HOME / ".cache"),
                           ("cache_ming", CACHE_STAGE.parents[1]), ("cache_store",CACHE_STAGE.parent)):
             if node.exists():

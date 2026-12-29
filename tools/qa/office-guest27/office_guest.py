@@ -197,7 +197,8 @@ def preflight(data,plan,stage):
 def directory_evidence(levels, records, uid, gid):
     # Match the product's root-or-caller and write-bit checks. Return only
     # fixed level names, booleans, and Unix modes, never a path, uid or gid.
-    require(levels in (CACHE_STEPS,RUNTIME_STEPS) and len(records)==len(levels),"scope")
+    require(levels in (CACHE_STEPS,RUNTIME_STEPS,CACHE_STEPS[:3]+("local_deb",),
+                       RUNTIME_STEPS[:3]+("local_deb",)) and len(records)==len(levels),"scope")
     data=dict(chain_first_denial=0,chain_owner_ok=True,chain_group_writable=False,
               chain_other_writable=False,chain_not_directory=False)
     for index,(level,st) in enumerate(zip(levels,records),1):
@@ -230,9 +231,12 @@ def staged_evidence(data, plan, stage):
     uid=os.getuid()
     path,before=plan["approved_file"]
     runtime=Path("/run/user") / str(uid)
-    require(path.parent in (base.HOME/".cache/ming-os/store/local-deb",
-                            runtime/"ming-os/store/local-deb") and path.resolve()==path,"request")
-    steps=CACHE_STEPS if path.parent==base.HOME/".cache/ming-os/store/local-deb" else RUNTIME_STEPS
+    options={base.HOME/".cache/ming-os/store/local-deb":CACHE_STEPS,
+             runtime/"ming-os/store/local-deb":RUNTIME_STEPS,
+             runtime/local.PRIVATE:RUNTIME_STEPS[:3]+("local_deb",),
+             base.HOME/".cache"/local.PRIVATE:CACHE_STEPS[:3]+("local_deb",)}
+    require(path.parent in options and path.resolve()==path,"request")
+    steps=options[path.parent]
     try:
         directories=list(reversed(path.parents))[1:]
         data.update(directory_evidence(steps,[item.lstat() for item in directories],uid,os.getgid()))

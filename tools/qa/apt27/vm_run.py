@@ -184,6 +184,8 @@ def readback(vm, phase, completed):
         if not completed:
             return
         require(record["outcome"] == "done" and record["exact_installed_set"], "guest acceptance")
+        if phase == "install":
+            require(record.get("path_audit",{}).get("reason") == "accepted", "unverified private directory")
         if phase == "reject":
             require(package_snapshot(g) == vm.snapshot and not g.exists(case.DESKTOP)
                     and not g.exists(case.PROGRAM), "unapproved change")

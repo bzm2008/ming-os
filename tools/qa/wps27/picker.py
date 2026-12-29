@@ -79,8 +79,9 @@ def private_stages():
 
 def clean(base):
     return (not private_stages() and not any(
-        any((path / "ming-os/store/local-deb").glob("*.deb")) for path in
-        (CACHE, Path(os.environ["XDG_RUNTIME_DIR"]))))
+        any((path / subdir).glob("*.deb")) for path in
+        (CACHE, Path(os.environ["XDG_RUNTIME_DIR"]))
+        for subdir in ("ming-os/store/local-deb", "ming-local-deb-private")))
 
 
 def media_input(base, directory):

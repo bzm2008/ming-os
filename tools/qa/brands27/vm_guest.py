@@ -22,6 +22,11 @@ ENTRY_SCRIPT = base.ROOT / "vm_guest.py"
 ORIGINAL_MATCH = base.matching_request
 ORIGINAL_RESULT = base.result
 CACHE = base.HOME / ".cache/ming-os/store/local-deb"
+PRIVATE = "ming-local-deb-private"
+
+
+def private_stage(normal):
+    return normal.parents[2] / PRIVATE
 APPROVAL = Path("/usr/local/lib/ming-os/ming_apt_plan.py")
 BRANDS = {"workbuddy", "dingtalk", "wps", "feishu"}
 REFUSALS = ("missing", "conflict", "dpkg_broken", "identity", "protected", "untrusted", "architecture",
@@ -73,7 +78,7 @@ def matching_request(plan, phase):
     require(os.environ.get("XDG_RUNTIME_DIR") == str(runtime), "request")
     folders = [runtime / "ming-os/store/local-deb"]
     if not plan["legacy"]:
-        folders.append(CACHE)
+        folders.extend((CACHE, private_stage(CACHE),runtime / PRIVATE))
     paths = [item for folder in folders for item in folder.glob("*.deb")]
     if len(paths) != 1:
         return False
@@ -88,9 +93,9 @@ def matching_request(plan, phase):
     if "approved_file" not in plan:
         require(base.verify_file(path, plan["old"]) and location[1] == stamp(path), "file-changed")
         if not plan["legacy"] and plan["old"]["size"] > 96 * 1024**2:
-            require(path.parent == CACHE, "wrong-stage")
+            require(path.parent in (CACHE, private_stage(CACHE)), "wrong-stage")
         plan["approved_file"] = location
-        base.data.update(request_digest=True, cached_stage=path.parent == CACHE, uid_verified=True)
+        base.data.update(request_digest=True, cached_stage=path.parent in (CACHE,private_stage(CACHE)), uid_verified=True)
     require(plan["approved_file"] == location, "file-changed")
     return True
 
@@ -98,9 +103,10 @@ def matching_request(plan, phase):
 def staging(data):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming-os/store/local-deb"
     for key, directory in (("runtime_stage_clean", runtime), ("cache_stage_clean", CACHE)):
-        data[key] = not os.path.lexists(directory) or (directory.is_dir() and directory.resolve() == directory
-                    and directory.stat().st_uid == os.getuid() and not directory.stat().st_mode & 0o077
-                    and not any(p.name.endswith(".deb") for p in directory.iterdir()))
+        data[key] = all(not os.path.lexists(d) or (d.is_dir() and d.resolve() == d
+                        and d.stat().st_uid == os.getuid() and not d.stat().st_mode & 0o077
+                        and not any(p.name.endswith(".deb") for p in d.iterdir()))
+                        for d in (directory,private_stage(directory)))
     data["staging_clean"] = data["runtime_stage_clean"] and data["cache_stage_clean"]
 
 
