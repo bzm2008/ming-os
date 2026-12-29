@@ -219,6 +219,63 @@ def resource_sample():
     return rss, cpu
 
 
+def verified_onboarding(package, conn, wid, label):
+    """Perform only visually verified, known local first-run choices."""
+    if package not in {'krusader', 'noblenote', 'kphotoalbum'}:
+        return None
+    target = OUT / f'{label}-setup.png'
+    if target.exists():
+        return None
+    box = geometry(wid)
+    if not box['fits_screen']:
+        return None
+    window = conn.create_resource_object('window', wid)
+    title = (window.get_wm_name() or '').casefold()
+    if package not in title:
+        return None
+    if package == 'krusader' and not ('信息' in title or 'information' in title):
+        return None
+    if package == 'noblenote' and title != 'welcome to noblenote':
+        return None
+    with tempfile.TemporaryDirectory(prefix='catalog-onboarding-') as directory:
+        image = Path(directory) / 'screen.png'
+        if run(['scrot', str(image)]).returncode != 0:
+            return None
+        with Image.open(image) as screenshot:
+            x, y = box['x'], box['y']
+            screenshot.crop((x, y, x + box['width'], y + box['height'])).save(target)
+    ocr = run(['tesseract', str(target), 'stdout', '-l', 'chi_sim+eng', '--psm', '6'], 20)
+    if ocr.returncode != 0:
+        return None
+    text = re.sub(r'\s+', '', ocr.stdout).casefold()
+    # A generic OK button is never sufficient evidence. Licenses, consent,
+    # login, billing and privacy dialogs must remain untouched by this lane.
+    forbidden = ('license', 'agreement', 'termsandconditions', 'privacy', 'signin', 'login', 'payment',
+                 '许可', '协议', '隐私', '登录', '付款', '购买')
+    if any(word in text for word in forbidden):
+        return None
+    if package == 'krusader':
+        verified = ('krusader' in text and 'konfigurator' in text and 'ok' in text and
+                    ('首次运行' in text or 'firsttime' in text) and ('欢迎' in text or 'welcome' in text))
+        action = 'acknowledge-known-Krusader-local-tool-setup'
+    elif package == 'noblenote':
+        verified = all(token in text for token in ('welcometonoblenote', 'directory', '/home/catalogfixture/noblenote', 'ok'))
+        action = 'select-synthetic-default-nobleNote-directory'
+    else:
+        verified = ('welcometokphotoalbum' in text and 'createmyowndatabase' in text and
+                    ('创建我的数据库' in text or 'create' in text))
+        action = 'open-local-KPhotoAlbum-database-selection'
+    if not verified:
+        return None
+    run(['wmctrl', '-ia', hex(wid)])
+    active = run(['xdotool', 'getactivewindow']).stdout.strip()
+    if active != str(wid) or wid not in tree(conn):
+        return None
+    require(run(['xdotool', 'key', 'Return']).returncode == 0, 'verified local setup action failed')
+    return {'action': action, 'screenshot_sha256': hashlib.sha256(target.read_bytes()).hexdigest(),
+            'no_account_or_license_accepted': True}
+
+
 def launch_desktop(path, fixture, log):
     # Match the real installed Store's DesktopAppInfo.launch() entry point.
     # Redirect descriptors only during the asynchronous launch, so the actual
@@ -263,6 +320,12 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
 
     def observed_primary():
         windows = primary()
+        for window_id, row in matches().items():
+            if not row['primary'] and process_owned(row['pid'], owned):
+                action = verified_onboarding(path.stem.rsplit('.', 1)[-1], conn, window_id, label)
+                if action:
+                    report.setdefault('verified_local_onboarding_actions', []).append(action)
+                    return None
         if not windows and time.monotonic() - started > 15 and not app_processes(owned):
             raise RuntimeError('desktop launched but package process exited or never started')
         return windows

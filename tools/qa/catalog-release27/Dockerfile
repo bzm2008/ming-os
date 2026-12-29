@@ -10,6 +10,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/
     libgl1-mesa-dri mesa-utils libxcb-randr0 libxcb-composite0 libxcb-damage0 \
     libxcb-render0 adwaita-icon-theme shared-mime-info desktop-file-utils appstream \
     xdg-utils xdg-user-dirs at-spi2-core libnotify-bin libglib2.0-bin libgtk-3-bin \
+    tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim \
     fontconfig fonts-dejavu-core fonts-noto-cjk fonts-noto-color-emoji \
     hicolor-icon-theme xfonts-base locales dconf-gsettings-backend gsettings-desktop-schemas \
     libxcb-cursor0 libxcb-xinerama0 libxkbcommon-x11-0 \
