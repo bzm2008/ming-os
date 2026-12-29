@@ -20,6 +20,11 @@ STATIC = {
     "workbuddy": (WORKBUDDY, WB_ROOT+"workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
                   450449560, "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22"),
     "wps": (WEB, WPS, None, None),
+    # Public download selector, Linux X64 DEB beta. The opaque field "hash"
+    # is release metadata only. It is not a SHA-256 or package signature.
+    "feishu": ("https://www.feishu.cn/api/package_info?platform=10",
+               "https://lf26-ug-sign.feishucdn.com/ee-appcenter/3f2411ec/Feishu-linux_x64-8.4.23.deb",
+               434777920, None),
     "uuyc": ("https://api.nrd.nie.163.com/api/v1/release/dl/8?channel=gwqd",
              "https://a56.gdl.netease.com/nrd-uuyc_4.53.0.8311-1_amd64.deb",54139980,None),
     "dingtalk": ("https://www.dingtalk.com/win/d/qd=linux_amd64",
@@ -78,6 +83,13 @@ def release(app, read=metadata):
         require(doc["version"]==doc["productVersion"]=="5.11.8.45417984" and doc["sha256hash"]==sha,
                 "release-changed")
         url=validate_url(doc["url"],expected)
+    elif app=="feishu":
+        reply=json.loads(read(entry))
+        require(type(reply.get("code")) is int and reply["code"]==0, "metadata")
+        data=reply["data"]
+        require(data.get("version_number")=="Linux-x64-deb@V8.4.23" and
+                data.get("hash")=="4e52660e001fb4aaf1f6f53bce493342", "release-changed")
+        url=validate_url(data["download_link"],expected,True)
     elif app=="qqmusic":
         # Interpret only the public JSONP data. No evaluation of downloaded scripts.
         body=read(entry).strip()

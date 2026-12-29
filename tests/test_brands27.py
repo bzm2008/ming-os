@@ -38,3 +38,18 @@ def test_no_installer_upload_or_evaluation():
     assert "secrets." not in w and "sudo " not in w
     assert "--no-sandbox" not in (FOLDER/"official.cjs").read_text()
     assert "eval(" not in (FOLDER/"sources.py").read_text()
+
+
+def test_feishu_uses_fresh_official_selector_and_fixed_object_not_a_saved_query():
+    source,url,size,digest=src["STATIC"]["feishu"]
+    assert "?" not in url and digest is None
+    assert source=="https://www.feishu.cn/api/package_info?platform=10"
+    data=dict(version_number="Linux-x64-deb@V8.4.23",hash="4e52660e001fb4aaf1f6f53bce493342",
+              download_link=url+"?fixture=synthetic")
+    def select(**changes):
+        return src["release"]("feishu",lambda _:json.dumps(dict(code=0,data=dict(data,**changes))))
+    assert select()==(data["download_link"],url,size,None)
+    for change in (dict(hash="0"*32),dict(version_number="new"),
+                   dict(download_link="https://another.test/sample.deb"),dict(download_link=url+".exe")):
+        with pytest.raises(ValueError):
+            select(**change)
