@@ -2,7 +2,7 @@ name: Qinglan installed desktop and removable wallpaper
 on:
   push:
     branches: [codex/ming-os-27-release]
-    paths: ['tools/vm27/session-ui-request']
+    paths: ['tools/vm27/session-ui-request', 'tools/vm27/session-ui-recheck']
 permissions:
   actions: read
   contents: read

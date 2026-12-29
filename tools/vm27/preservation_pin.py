@@ -27,8 +27,8 @@ def selection(path=REQUEST):
     if raw.endswith("\n"):
         raw = raw[:-1]
     raw, separator, scope = raw.partition("\n")
-    if separator and scope not in ("c04", "preview1", "tree"):
-        raise ValueError("Retry one VM or the tree only")
+    if separator and scope not in ("c04", "preview1", "tree", "slots"):
+        raise ValueError("Unsupported preservation scope")
     if not re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,10}", raw):
         raise ValueError("Expected a single CI run, commit, SHA256 and byte count")
     fields = raw.split()
@@ -44,8 +44,8 @@ def request(path=REQUEST):
 
 
 def plan(baseline, scope):
-    assert baseline in SOURCES and scope in ("all", "tree", *SOURCES)
-    return (scope in ("all", baseline), baseline == "c04" and scope in ("all", "tree"))
+    assert baseline in SOURCES and scope in ("all", "tree", "slots", *SOURCES)
+    return (scope in ("all", "slots", baseline), baseline == "c04" and scope in ("all", "tree"))
 
 
 def identity(receipt, pin):

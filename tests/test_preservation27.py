@@ -194,6 +194,7 @@ def test_c04_to_new_profile_and_reread(qa, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("scope,c04,preview1", [
+    ("slots", (True, False), (True, False)),
     ("", (True, True), (True, False)), ("tree", (False, True), (False, False)),
     ("preview1", (False, False), (True, False)), ("c04", (True, False), (False, False))])
 def test_retry_keeps_the_same_media_request(qa, scope, c04, preview1, tmp_path):
