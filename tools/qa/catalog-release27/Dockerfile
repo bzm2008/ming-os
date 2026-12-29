@@ -6,7 +6,7 @@ RUN rm -f /etc/apt/sources.list /etc/apt/sources.list.d/debian.sources /etc/apt/
  && apt-get update -q \
  && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
     ca-certificates sudo dbus dbus-x11 dbus-user-session xvfb xauth openbox wmctrl xdotool x11-utils \
-    procps python3 python3-apt python3-yaml python3-pil python3-xlib python3-psutil scrot ffmpeg \
+    procps python3 python3-apt python3-yaml python3-pil python3-xlib python3-psutil python3-gi scrot ffmpeg \
     libgl1-mesa-dri mesa-utils libxcb-randr0 libxcb-composite0 libxcb-damage0 \
     libxcb-render0 adwaita-icon-theme shared-mime-info desktop-file-utils appstream \
     xdg-utils xdg-user-dirs at-spi2-core libnotify-bin libglib2.0-bin libgtk-3-bin \

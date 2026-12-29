@@ -6,12 +6,16 @@ import os
 import re
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
+import gi
 import psutil
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
 from PIL import Image, ImageDraw
 from Xlib import X, Xatom, display, error
 
@@ -66,6 +70,15 @@ def package_entry(package):
     classes = {package.casefold(), path.stem.casefold(), Path(tokens[0]).name.casefold()}
     if entry.get('StartupWMClass'):
         classes.add(entry['StartupWMClass'].casefold())
+    # TkGate's ordinary Tcl/Tk window exposes the installed script name as
+    # its WM_CLASS and omits an attributable EWMH PID. Confirm that exact
+    # script belongs to its required Debian data package, and later require
+    # the actual package-owned TkGate executable's lifetime as well.
+    if package == 'tkgate' and '/usr/bin/tkgate' in owned:
+        script = '/usr/share/tkgate/scripts/tkgate.tcl'
+        proof = run(['dpkg-query', '-S', script])
+        if proof.returncode == 0 and proof.stdout.strip() == 'tkgate-data: ' + script:
+            classes.add(Path(script).name.casefold())
     return path, owned, classes
 
 
@@ -183,6 +196,27 @@ def resource_sample():
     return rss, cpu
 
 
+def launch_desktop(path, fixture, log):
+    # Match the real installed Store's DesktopAppInfo.launch() entry point.
+    # Redirect descriptors only during the asynchronous launch, so the actual
+    # application can write diagnostics without blocking a subprocess pipe.
+    info = Gio.DesktopAppInfo.new_from_filename(str(path))
+    require(info is not None, 'desktop entry could not be loaded by Gio')
+    files = [Gio.File.new_for_path(str(fixture))] if fixture else []
+    stdout, stderr = os.dup(1), os.dup(2)
+    try:
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+        return info.launch(files, None)
+    except GLib.Error as exc:
+        raise RuntimeError('desktop AppInfo launch failed') from exc
+    finally:
+        os.dup2(stdout, 1)
+        os.dup2(stderr, 2)
+        os.close(stdout)
+        os.close(stderr)
+
+
 def launch(conn, path, owned, classes, fixture, label, report, log):
     report.update({'visible_primary_window': False, 'normal_window_close': False,
               'normal_application_exit': False, 'passed': False})
@@ -190,16 +224,9 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
     original_processes = app_processes(owned)
     before_rss, before_cpu = resource_sample()
     started = time.monotonic()
-    invocation = ['gio', 'launch', str(path)]
-    if fixture:
-        invocation.append(str(fixture))
-    # Redirect launch output away from subprocess pipes: a GUI descendant may
-    # keep inherited descriptors open after gio exits, which would otherwise
-    # make communicate() wait for the whole GUI instead of just its launcher.
-    result = subprocess.run(invocation, stdin=subprocess.DEVNULL, stdout=log,
-                            stderr=log, timeout=20)
-    report['desktop_launch_exit_code'] = result.returncode
-    require(result.returncode == 0, 'desktop launch command failed')
+    report['desktop_launch_method'] = 'Gio.DesktopAppInfo.launch'
+    report['desktop_launch_accepted'] = launch_desktop(path, fixture, log)
+    require(report['desktop_launch_accepted'], 'desktop launch request declined')
 
     def matches():
         return {wid: row for wid, row in tree(conn).items() if wid not in baseline and
@@ -209,7 +236,13 @@ def launch(conn, path, owned, classes, fixture, label, report, log):
     def primary():
         return {wid: row for wid, row in matches().items() if row['primary']}
 
-    found = wait_until(primary, 40)
+    def observed_primary():
+        windows = primary()
+        if not windows and time.monotonic() - started > 15 and not app_processes(owned):
+            raise RuntimeError('desktop launched but package process exited or never started')
+        return windows
+
+    found = wait_until(observed_primary, 40)
     require(bool(found), 'no attributable visible primary application window')
     report['first_window_seconds'] = round(time.monotonic() - started, 3)
     time.sleep(2)
@@ -290,6 +323,35 @@ def launch_diagnostics(conn, owned, classes, log, target):
     return diagnostics
 
 
+def cherrytree_direct_diagnostic(path, owned, log, target):
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    parser.read(str(path), encoding='utf-8')
+    tokens = shlex.split(parser['Desktop Entry']['Exec'])
+    executable = shutil.which(tokens[0]) if tokens else None
+    result = {'diagnostic_only': True, 'counted_as_desktop_launch': False}
+    if not executable or executable not in owned or tokens[1:] != ['--new_window', '%f']:
+        result['status'] = 'unexpected-desktop-entry'
+        return result
+    with subprocess.Popen([executable, '--new_window'], stdout=log, stderr=log,
+                          stdin=subprocess.DEVNULL) as process:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and process.poll() is None:
+            time.sleep(.25)
+        result['exit_code'] = process.poll()
+        result['process_still_running_after_10s'] = process.poll() is None
+        if process.poll() is None:
+            run(['scrot', str(target)])
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=3)
+        if target.is_file():
+            result['diagnostic_screenshot_sha256'] = hashlib.sha256(target.read_bytes()).hexdigest()
+    return result
+
+
 def process_uid(pid):
     try:
         return psutil.Process(pid).uids().real
@@ -334,6 +396,12 @@ def main():
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as failure:
                     launch_report['failure'] = str(failure) if type(failure) is RuntimeError else type(failure).__name__
                     launch_report['diagnostics'] = launch_diagnostics(conn, owned, classes, app_log, OUT / f'{label}.png')
+                    if package == 'cherrytree' and not app_processes(owned):
+                        with tempfile.TemporaryFile() as direct_log:
+                            target = OUT / f'{label}-direct.png'
+                            launch_report['direct_diagnostic'] = cherrytree_direct_diagnostic(path, owned, direct_log, target)
+                            launch_report['direct_diagnostic']['log'] = launch_diagnostics(
+                                conn, owned, classes, direct_log, target)
                     raise
 
         report['passed'] = (len(report['launches']) == 2 and all(
