@@ -40,6 +40,27 @@ KNOWN = {
         'user_guidance_zh': '等待本地任务后端兼容方案和正常启动验收；当前系统暂缓开放。',
         'sources': ['https://apps.kde.org/zanshin/'],
     },
+    'deepin-picker': {
+        'status': 'launch-entry-review-hold',
+        'reason_zh': '官方 6.0.3-1 DEB 的 deepin-picker.desktop 明文 NoDisplay=true 且无 MimeType，正常独立入口尚未通过。',
+        'user_guidance_zh': '等待受支持的桌面取色集成与真实运行回归。',
+        'sources': ['https://deb.debian.org/debian/pool/main/d/deepin-picker/deepin-picker_6.0.3-1_amd64.deb'],
+        'archive_sha256': '65caae9dfd7e710b73ce0594286b7d955e305b406af6de0218a764c383417295',
+    },
+    'keditbookmarks': {
+        'status': 'launch-entry-review-hold',
+        'reason_zh': '官方 25.04.0-1 DEB 的 org.kde.keditbookmarks.desktop 明文 NoDisplay=true 且无 MimeType，正常独立入口尚未通过。',
+        'user_guidance_zh': '等待受支持的 KDE 书签入口与真实运行回归。',
+        'sources': ['https://deb.debian.org/debian/pool/main/k/keditbookmarks/keditbookmarks_25.04.0-1_amd64.deb'],
+        'archive_sha256': '7bff2eded5c83d72988ffdc51cdab4674d4874afe3e2119ba34af38e1cda55fb',
+    },
+    'nsxiv': {
+        'status': 'file-association-review',
+        'reason_zh': '官方 33-1 DEB 的 nsxiv.desktop 为 NoDisplay=true、Exec=nsxiv %F，明确关联 PNG/JPEG/WebP 等图像 MIME。',
+        'user_guidance_zh': '等待 Ming Store 正常选择本地图像并显示内容的完整运行回归。',
+        'sources': ['https://deb.debian.org/debian/pool/main/n/nsxiv/nsxiv_33-1_amd64.deb'],
+        'archive_sha256': '213007b215de5b77aebac87a1463ad705e3a0ca828feec38fe38d34a307b9336',
+    },
     'caja': {
         'status': 'desktop-environment-entry-review',
         'reason_zh': '官方应用入口限制于 MATE 桌面，当前 Ming 普通应用启动入口未通过。',

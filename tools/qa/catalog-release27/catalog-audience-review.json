@@ -155,7 +155,10 @@
       "category": "影音",
       "tier": "china-publisher",
       "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
-      "priority": true
+      "priority": true,
+      "container_priority": false,
+      "verification_route": "stable-package-compatibility-hold",
+      "verification_route_reason": "当前 3.1.3-5+b3 普通用户真实启动 SIGTRAP，官方稳定包需兼容修复或隔离原生 Ming 场景再确证。"
     },
     "strawberry": {
       "category": "影音",
@@ -869,7 +872,10 @@
       "category": "设计",
       "tier": "china-publisher",
       "reason": "Deepin 或 UKUI/麒麟桌面应用；优先验证中文界面和实际运行。",
-      "priority": true
+      "priority": true,
+      "container_priority": false,
+      "verification_route": "launch-entry-review-hold",
+      "verification_route_reason": "当前 Debian 6.0.3-1 官方 DEB 的独立 desktop 明文 NoDisplay=true 且无 MimeType；需核实受支持的集成取色入口，不覆写上游隐藏属性。"
     },
     "yasw": {
       "category": "办公",
@@ -899,7 +905,10 @@
       "category": "办公",
       "tier": "professional-specialty",
       "reason": "面向专业生产、科研、教学或开发细分场景；实际适用范围需以功能证据为准。",
-      "priority": true
+      "priority": true,
+      "container_priority": false,
+      "verification_route": "launch-entry-review-hold",
+      "verification_route_reason": "当前 Debian 25.04.0-1 官方 DEB 的 desktop 明文 NoDisplay=true 且无 MimeType；暂缓作为独立软件市场图形应用。"
     },
     "dlt-viewer": {
       "category": "开发",
