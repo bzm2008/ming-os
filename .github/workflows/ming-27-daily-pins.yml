@@ -1,0 +1,104 @@
+name: Ming 27 productivity publisher pin review
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/daily27/pins-request']
+permissions:
+  contents: read
+jobs:
+  select:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      list: ${{ steps.selection.outputs.list }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: selection
+        run: |
+          set -euo pipefail
+          python3 -IB -m unittest discover -s tests -p 'test_daily27_*.py'
+          python3 -IB tools/qa/daily27/pins_source.py select >> "$GITHUB_OUTPUT"
+  review:
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BRAND: ${{ matrix.brand }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        brand: ${{ fromJSON(needs.select.outputs.list) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check official release metadata, signature and full package hashes
+        env:
+          DAILY27_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          install -d -m700 "$RUNNER_TEMP/daily-packets" "$RUNNER_TEMP/daily-report"
+          command -v gpg
+          command -v gpgv
+          timeout --kill-after=5s 16m env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_SHA="$GITHUB_SHA" \
+            DAILY27_GITHUB_API_TOKEN="$DAILY27_GITHUB_API_TOKEN" \
+            /usr/bin/python3 -IB tools/qa/daily27/pins_source.py retrieve "$BRAND" \
+              "$RUNNER_TEMP/daily-packets" "$RUNNER_TEMP/daily-report/report.json"
+      - name: Inspect each retrieved package in a network-isolated read-only container
+        if: always()
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/daily-report/report.json"
+          if [[ ! -f "$report" ]] || ! jq -e 'any(.versions[]?; .download_verified == true)' "$report" >/dev/null; then
+            exit 0
+          fi
+          timeout 4m docker build --platform linux/amd64 -t ming-daily-static - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq && \
+              apt-get -yqq --no-install-recommends install python3
+          DOCKER
+          timeout --kill-after=5s 8m docker run --rm --init --platform linux/amd64 \
+            --network none --read-only --security-opt=no-new-privileges --cap-drop=ALL \
+            --user "$(id -u):$(id -g)" --memory=1536m --cpus=2 --pids-limit=100 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m -e LANG=C.UTF-8 \
+            -v "$PWD/tools/qa/daily27:/qa:ro" \
+            -v "$RUNNER_TEMP/daily-packets:/packets:ro" \
+            -v "$RUNNER_TEMP/daily-report:/report:rw" \
+            ming-daily-static /usr/bin/python3 -IB /qa/pins_inspect.py "$BRAND" /packets /report/report.json
+      - name: Require exactly two static package inspections and no runtime claims
+        if: always()
+        run: |
+          set -euo pipefail
+          jq -e '
+            .schema == "ming.daily-pins.static.v1" and
+            .stage == "inspected" and
+            .pair_static_verified == true and
+            .static_only == true and
+            .installed == false and
+            .launched == false and
+            .upgrade_tested == false and
+            .new_application_count == 0 and
+            .release_approved == false and
+            (.versions | length) == 2 and
+            all(.versions[]; .download_verified == true and .metadata_read == true) and
+            (if has("apt") then .apt.signature_verified == true else true end)
+          ' "$RUNNER_TEMP/daily-report/report.json"
+      - name: Archive only the sanitized review JSON
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-daily-pins-${{ matrix.brand }}
+          path: ${{ runner.temp }}/daily-report/report.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove known transient publisher package files
+        if: always()
+        run: |
+          rm -f -- "$RUNNER_TEMP/daily-packets/current.deb" "$RUNNER_TEMP/daily-packets/previous.deb"
