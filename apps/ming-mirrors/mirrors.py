@@ -28,8 +28,11 @@ COMPONENTS='main contrib non-free-firmware'
 
 
 def baseline():
-    return ''.join('deb %s %s %s\n' % (MIRRORS['debian'][2 if suite.endswith('security') else 1],
-                                       suite,COMPONENTS) for suite in SUITES)
+    lines = []
+    for suite in SUITES:
+        url = MIRRORS["debian"][2 if suite.endswith("security") else 1]
+        lines.append(f"deb [signed-by={ARCHIVE_KEYS}] {url} {suite} {COMPONENTS}\n")
+    return "".join(lines)
 
 
 def render(profile, state=STATE):

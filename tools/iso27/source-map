@@ -6,9 +6,9 @@ set -Eeuo pipefail
 stage=/tmp/ming-build/debian-index
 mkdir -p "/target$stage/lists/partial" /out/sources
 cat >"/target$stage/debian.list" <<'SRC'
-deb-src https://deb.debian.org/debian trixie main contrib non-free-firmware
-deb-src https://deb.debian.org/debian trixie-updates main contrib non-free-firmware
-deb-src https://security.debian.org/debian-security trixie-security main contrib non-free-firmware
+deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main contrib non-free-firmware
+deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie-updates main contrib non-free-firmware
+deb-src [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://security.debian.org/debian-security trixie-security main contrib non-free-firmware
 SRC
 chroot /target apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any \
     -o Dir::Etc::sourcelist="$stage/debian.list" -o Dir::Etc::sourceparts=- \
