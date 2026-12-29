@@ -1,4 +1,4 @@
-name: Ming 27 installed Store Graphs lifecycle
+name: Ming 27 installed Store Quick PDF Join lifecycle
 on:
   push:
     branches: [codex/ming-os-27-release]
@@ -76,7 +76,7 @@ jobs:
           jq -e '.passed and .stage=="verified" and .pinned_installed_store and .network_approved and
             .link_down and .launcher_on_disk and .removed and .application_data_preserved and
             .runtime_preserved and .preferences_preserved and .hosts_restored and .oobe_preserved and
-            (.events|length)==21' "$RUNNER_TEMP/publisher-installed/report.json"
+            (.events|length)==23' "$RUNNER_TEMP/publisher-installed/report.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

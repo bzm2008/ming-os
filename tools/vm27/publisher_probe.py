@@ -149,6 +149,8 @@ def disk_readback(vm):
                         and all(type(item[k]) is int and 0 < item[k] < 2**34 for k in ("size", "download"))
                         and g.is_symlink(root + "/active")
                         and g.realpath(root + "/active") == root + "/" + item["commit"], "commit readback")
+                require(item["commit"] == (guest.APP_COMMIT if name == "app" else guest.RUNTIME_COMMIT),
+                        "unreviewed build")
                 vm.report[name] = item
             require(g.is_file(desktop) and guest.APP.encode() in g.read_file(desktop), "exported launcher")
             vm.report["launcher_on_disk"] = True
@@ -159,7 +161,10 @@ def disk_readback(vm):
             require(data["preserved"] == hashlib.sha256(guest.DOCUMENT).hexdigest()
                     and len(data["size"]) == 2 and all(type(v) is int and 180 < v <= 4096 for v in data["size"]),
                     "invalid final observations")
-            vm.report.update(offline_window=data["size"], removed=True, application_data_preserved=True,
+            require(len(data["second_size"]) == 2 and all(type(v) is int and 180 < v <= 4096
+                                                       for v in data["second_size"]), "second window")
+            vm.report.update(offline_window=data["size"], reopened_window=data["second_size"],
+                             removed=True, application_data_preserved=True,
                              marker_sha256=data["preserved"], runtime_preserved=True, oobe_preserved=True,
                              preferences_preserved=True, hosts_restored=True)
 
@@ -195,9 +200,10 @@ def observations(vm, step):
     require(image.size == (1280, 800), "unexpected display")
     words = ocr(image, (0, 0, 1280, 720), "eng", 11, 2).lower()
     # Synthetic desktop only. Do not retain unclassified frames.
-    recognized = ("graphs" in words or "flathub" in words)
-    if step == "window":
-        recognized = "graphs" in words and any(k in words for k in ("untitledproject", "nodata", "xvalue", "yvalue"))
+    recognized = ("quickpdfjoin" in words or "flathub" in words)
+    if step in ("window", "reopened"):
+        recognized = ("addpdffiles" in words and any(
+            k in words for k in ("quickpdfjoin", "joinpdffiles", "clearpdffiles", "removeselectedpdf")))
     if recognized:
         image.crop((0, 0, 1280, 720)).save(vm.report_path.parent / (step + ".png"))
         vm.report.setdefault("screens", []).append(step)
@@ -248,7 +254,7 @@ def session(vm, secret, phase):
             vm.permit.unlink()
             vm.call("set_link", name="publisherlink", up=False)
             vm.report["link_down"] = True
-        elif step in ("source-plan", "runtime-plan", "app-plan", "window"):
+        elif step in ("source-plan", "runtime-plan", "app-plan", "window", "reopened"):
             time.sleep(.35)
             observations(vm, step)
     vm.call("system_powerdown")
@@ -276,7 +282,7 @@ def exercise(vm, secret):
     prepare(vm)
     for phase in ("install", "offline"):
         session(vm, secret, phase)
-    require("window" in vm.report.get("screens", []), "unverified visible content")
+    require({"window", "reopened"}.issubset(vm.report.get("screens", [])), "unverified visible content")
     vm.report["passed"] = True
     save(vm, "verified")
 

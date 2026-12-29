@@ -17,8 +17,12 @@ ENTRY = "/etc/xdg/autostart/ming-publisher-qa.desktop"
 STORE = "/usr/local/bin/ming-store"
 HOME = Path("/home/mingtester")
 WIRE = "/run/ming-qa-publisher/events"
-APP = "se.sjoerd.Graphs"
-RUNTIME = "org.gnome.Platform/x86_64/51"
+APP = "io.github.mihnea_radulescu.quickpdfjoin"
+TITLE = "Quick PDF Join"
+RUNTIME = "org.freedesktop.Platform/x86_64/26.08"
+# Scope this installed pilot to the exact successful two-document test.
+APP_COMMIT = "7369149ae490ff9a8d4279e2aa9f5690448637fbf0e8048d82b45675c160915e"
+RUNTIME_COMMIT = "55c0997eecae4eeeb6701b6f95c830388eee17280bb4d9e48f5e50368200188b"
 APP_REF = "app/" + APP + "/x86_64/stable"
 RUNTIME_REF = "runtime/" + RUNTIME
 ORIGIN = "ming-flathub"
@@ -31,7 +35,7 @@ REPORTS = {name: HOME / (".cache/ming-publisher-" + name + ".json") for name in 
 STEPS = {
     "install": ("session", "search", "detail", "source-plan", "approve-source", "source-ready",
                 "runtime-plan", "runtime-ready", "app-plan", "installed", "disconnected", "done"),
-    "offline": ("session", "search", "detail", "readback", "window", "closed", "confirm-remove",
+    "offline": ("session", "search", "detail", "readback", "window", "closed", "reopened", "exited", "confirm-remove",
                 "removed", "done")}
 ERRORS = ("identity", "state", "store", "search-missing", "panel", "source", "network", "runtime", "app",
           "not-installed", "missing-window", "window-gone", "exit", "remove", "retention", "timeout", "unknown")
@@ -143,12 +147,12 @@ def click(widget):
     require(widget.activate(), "panel")
 
 
-def graphs_window():
+def pdf_window():
     if not running():
         return None
     for line in command("wmctrl", "-lx").splitlines():
         parts = line.split(None, 4)
-        if len(parts) != 5 or parts[2].lower() != "graphs.graphs" or not re.fullmatch("0x[0-9a-f]+", parts[0]):
+        if len(parts) != 5 or parts[2].lower() != "quickpdfjoin.quickpdfjoin" or not re.fullmatch("0x[0-9a-f]+", parts[0]):
             continue
         geo = command("xdotool", "getwindowgeometry", "--shell", parts[0])
         fields = dict(row.split("=", 1) for row in geo.splitlines() if "=" in row)
@@ -173,6 +177,7 @@ class Driver:
         self.step = "begin"
         self.data = {}
         self.initial_window = None
+        self.reopened = False
         self.next("start", "store")
         require(HOME == Path.home() == HOME.resolve() and HOME.stat().st_uid == os.getuid()
                 and not REPORTS[phase].exists() and not REPORTS[phase].is_symlink()
@@ -219,12 +224,12 @@ class Driver:
         if self.step == "start":
             searches = [w for w in children(main) if isinstance(w, Gtk.SearchEntry)]
             if len(searches) == 1:
-                searches[0].set_text("Graphs")
+                searches[0].set_text(TITLE)
                 mark("search")
                 self.next("search", "search-missing")
         elif self.step == "search":
             cards = [w for w in children(main) if isinstance(w, Gtk.Button) and w.has_css_class("store-shortcut")
-                     and "Graphs" in labels(w) and any("Flatpak" in s for s in labels(w))
+                     and TITLE in labels(w) and any("Flatpak" in s for s in labels(w))
                      and button(w.get_parent(), "查看") is not None]
             if len(cards) == 1:
                 click(cards[0])
@@ -259,6 +264,8 @@ class Driver:
         elif self.step == "runtime" and button(main, "仅安装共享运行时"):
             self.data["runtime"] = expected_description(text, RUNTIME_REF)
             self.data["app"] = expected_description(text, APP_REF)
+            require(self.data["runtime"]["commit"] == RUNTIME_COMMIT
+                    and self.data["app"]["commit"] == APP_COMMIT, "app")
             mark("runtime-plan")
             self.next("runtime-click", "runtime")
         elif self.step == "runtime-click" and age > 1.5:
@@ -299,22 +306,32 @@ class Driver:
             click(button(main, "打开"))
             self.next("launch", "missing-window")
         elif self.step == "launch":
-            window = graphs_window()
+            window = pdf_window()
             if window:
                 if not self.initial_window:
                     self.initial_window = window, time.monotonic()
                 if self.initial_window[0] == window and time.monotonic() - self.initial_window[1] >= 4:
-                    self.data["size"] = window[1]
-                    mark("window")
+                    self.data["second_size" if self.reopened else "size"] = window[1]
+                    mark("reopened" if self.reopened else "window")
                     self.next("close", "window-gone")
         elif self.step == "close" and age > 4:
-            require(graphs_window() == self.initial_window[0], "window-gone")
+            require(pdf_window() == self.initial_window[0], "window-gone")
             command("wmctrl", "-ic", self.initial_window[0][0])
             self.next("closed", "exit")
         elif self.step == "closed" and not running():
-            mark("closed")
+            if not self.reopened:
+                mark("closed")
+                self.reopened = True
+                self.initial_window = None
+                self.next("open-again", "missing-window")
+                return True
+            mark("exited")
             click(button(main, "卸载…"))
             self.next("remove", "remove")
+        elif self.step == "open-again" and age >= 1:
+            require(not running() and checked_ref(APP_REF) == APP_COMMIT, "not-installed")
+            click(button(main, "打开"))
+            self.next("launch", "missing-window")
         elif self.step == "remove" and button(main, "确认卸载"):
             require("保留应用资料" in text and "共享运行时" in text and button(main, "取消"), "remove")
             mark("confirm-remove")

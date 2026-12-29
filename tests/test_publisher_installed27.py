@@ -33,7 +33,11 @@ class InstalledPublisherTests(unittest.TestCase):
 
     def test_signed_plan_fields(self):
         entry = channel._entry(guest.APP)
+        self.assertEqual(guest.APP, "io.github.mihnea_radulescu.quickpdfjoin")
+        self.assertEqual(guest.TITLE, entry["name"])
         self.assertEqual(guest.RUNTIME, entry["runtime"])
+        self.assertTrue(guest.DIGEST.fullmatch(guest.APP_COMMIT))
+        self.assertTrue(guest.DIGEST.fullmatch(guest.RUNTIME_COMMIT))
         self.assertEqual(guest.FINGERPRINT, channel.FINGERPRINT)
         self.assertEqual(guest.URL, channel.URL)
         self.assertEqual(guest.ORIGIN, channel.REMOTE)
@@ -46,7 +50,7 @@ class InstalledPublisherTests(unittest.TestCase):
                 guest.expected_description(bad, guest.APP_REF)
 
     def test_offline_boot_is_distinct(self):
-        self.assertEqual(sum(map(len, guest.STEPS.values())), 21)
+        self.assertEqual(sum(map(len, guest.STEPS.values())), 23)
         self.assertIn("window", guest.STEPS["offline"])
         self.assertIn("approve-source", guest.STEPS["install"])
         self.assertNotIn("window", guest.STEPS["install"])
