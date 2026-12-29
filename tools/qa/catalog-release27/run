@@ -49,7 +49,7 @@ trap cleanup EXIT
 install -d "$context/assets" "$context/tools/qa/catalog-release27"
 cp -- "$root/assets/ming-store-core.py" "$root/assets/ming-store-control.py" "$context/assets/"
 cp -R -- "$root/assets/ming-store-catalog" "$context/assets/"
-cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$script/snapshot-versions.json" "$script/native-history-targets.json" "$context/tools/qa/catalog-release27/"
+cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$script/dialog_actions.py" "$script/dialog_rules.py" "$script/snapshot-versions.json" "$script/native-history-targets.json" "$context/tools/qa/catalog-release27/"
 if [[ $mode == native-history ]]; then
   cp -- "$script/native-rootfs.sh" "$script/NativeDockerfile" "$context/tools/qa/catalog-release27/"
 fi
@@ -148,17 +148,21 @@ session() {
       LANG=zh_CN.UTF-8 XDG_RUNTIME_DIR=/tmp/catalog-runtime XDG_SESSION_TYPE=x11 \
       XDG_CURRENT_DESKTOP=Ming XDG_SESSION_DESKTOP=ming DESKTOP_SESSION=ming LIBGL_ALWAYS_SOFTWARE=1 \
       GDK_SCALE="$scale_factor" QT_SCALE_FACTOR="$scale_factor" QT_AUTO_SCREEN_SCALE_FACTOR=0 \
+      QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 QT_ACCESSIBILITY=1 NO_AT_BRIDGE=0 \
       xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' dbus-run-session -- \
       /usr/bin/python3 /opt/catalog/session.py "$package" "$stage" || status=$?
   copy_item "session/$stage.json" "$stage.json" || status=1
   for index in 1 2; do
     copy_item "session/$stage-$index.png" "$stage-$index.png" || status=1
-    # Optional failed-launch diagnostics never replace the accepted evidence.
-    copy_item "session/$stage-$index-direct.png" "$stage-$index-direct.png" || true
-    copy_item "session/$stage-$index-failure.png" "$stage-$index-failure.png" || true
-    copy_item "session/$stage-$index-setup.png" "$stage-$index-setup.png" || true
-    copy_item "session/$stage-$index-quit.png" "$stage-$index-quit.png" || true
   done
+  # Query only actual optional review images rather than issuing dozens of
+  # failing docker cp calls per launch. Never copy arbitrary fixture files.
+  while IFS= read -r name; do
+    if [[ $name =~ ^(initial|post-update)-[12]-(setup-[0-9]+|quit-[0-9]+|setup|quit|failure|direct)\.png$ ]]; then
+      copy_item "session/$name" "$name" || status=1
+    fi
+  done < <(docker exec "$container" find /evidence/session -maxdepth 1 -type f -size -20M \
+      -name "$stage-*.png" -printf '%f\n' | head -40)
   # Do not reconnect a network if a fixture application or descendant remains.
   docker exec "$container" sh -c 'pkill -KILL -u 10001 || true
     for step in 1 2 3 4 5; do
