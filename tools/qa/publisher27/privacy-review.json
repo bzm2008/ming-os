@@ -806,9 +806,9 @@
     },
     {
       "app_id": "se.sjoerd.Graphs",
-      "tier": "priority",
+      "tier": "hold",
       "task": "实验及统计绘图",
-      "limitations": "可用合成数据绘图。窗口显示不能替代曲线导出与数值回读。",
+      "limitations": "2.0.10 能写入并重开双序列项目，写入后进程退出码 139，导出 PNG 后也未保留窗口。暂缓上架。",
       "summary_url": "https://flathub.org/api/v2/summary/se.sjoerd.Graphs",
       "summary_sha256": "e7d2c56b42d007ff92aec1a147416ea35fdbdffca794515a20b6627ccd9ceae3",
       "runtime": "org.gnome.Platform/x86_64/51",
@@ -830,8 +830,8 @@
   ],
   "counts": {
     "review": 13,
-    "hold": 6,
-    "priority": 8,
+    "hold": 7,
+    "priority": 7,
     "online": 2
   }
 }

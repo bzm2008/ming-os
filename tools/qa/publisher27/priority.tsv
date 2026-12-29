@@ -26,4 +26,4 @@ org.kde.qrca	hold	生成和识别二维码	联网并声明全部设备。摄像�
 org.qownnotes.QOwnNotes	hold	本地 Markdown 笔记	联网且个人目录可写。需评估同步、插件与资料权限，不接真实云账户。
 org.scratchmark.Scratchmark	priority	撰写 Markdown	可测无账户新文档。需另验中文输入和保存重开。
 org.triliumnotes.Trilium	review	树形个人知识库	联网且可只读访问多类资料。若首次配置涉及登录或协议仅留待审，不自动同意。
-se.sjoerd.Graphs	priority	实验及统计绘图	可用合成数据绘图。窗口显示不能替代曲线导出与数值回读。
+se.sjoerd.Graphs	hold	实验及统计绘图	2.0.10 能写入并重开双序列项目，写入后进程退出码 139，导出 PNG 后也未保留窗口。暂缓上架。

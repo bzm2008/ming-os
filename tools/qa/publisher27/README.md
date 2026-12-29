@@ -279,3 +279,32 @@ Workload probes for library edits, checksum readback, image import and color
 comparison, regex highlighting and foreground/background reversal are
 separate from the results above. Blank launches stay recorded even if a
 file association can display valid images.
+
+
+### Later business evidence through attempt 9
+
+The earlier checkpoint remains unchanged. Scope below is a disposable
+Debian 13 guest with fixed public Flatpak origins and offline application use.
+
+* [Quick PDF Join, attempt 8](https://github.com/bzm2008/ming-os/actions/runs/52524991250)
+  passed the two-input task including success notification, page count,
+  Poppler text and order, both input digests and normal exit. The result SHA256
+  was `141cde7b5d4b3cff74055960409fc2163c536f9c8d1a45406e11a3228f30a3d7`.
+  That run also included an unrelated failed Graphs job. Only this group
+  passed. The separately defined installed Store test accepts this exact
+  application and runtime commit pair.
+* [Graphs, attempt 9](https://github.com/bzm2008/ming-os/actions/runs/52526124807)
+  demonstrated a real issue. After the two input files were imported, both
+  series were found in the saved project. The saving process exited with
+  status 139. A new launch reopened the same project. PNG output at 800 by 600
+  with 6,450 colored pixels was read back but the window was gone after export.
+  Project SHA256 `833cfc2d860433dd4dc580db8b465e6e86424c00c9c172238511efa40b4e789d`;
+  image SHA256 `56f2aa410e7803955513a8b7b901baf4f4b5d136dee348922732544f11b13d41`.
+  **Hold this release.** A successful file readback does not establish stable
+  editing or safe repeated saves. The observations do not identify the cause.
+* [GNOME 50, attempt 7](https://github.com/bzm2008/ming-os/actions/runs/52523823837)
+  showed the file hash result and dual-color image in the two target windows,
+  but the clipboard and image verifier did not complete. A lingering instance
+  prevented independent business checks for the next three apps. Preserve the
+  successful prior lifecycle observations separately. No business-task pass
+  is inferred for those five from the screenshots.
