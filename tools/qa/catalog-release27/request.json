@@ -1,1 +1,1 @@
-{"shards":[60,61,62],"shard_size":6,"memory":"2g","attempt":24,"mode":"current","targets":{"60":["loook","idle-python3.13","secpanel","seascope","plm","jxplorer"],"61":["gtkterm","gcompris-qt","qttools5-dev-tools","tuxmath","xtrkcad","xcrysden"],"62":["imv","qreator","bkchem","autorenamer","gmerlin","mapivi"]}}
+{"shards":[63],"shard_size":6,"memory":"2g","attempt":25,"mode":"history","targets":{"63":["nsxiv"]}}
