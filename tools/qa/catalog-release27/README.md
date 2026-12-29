@@ -254,8 +254,7 @@ shards remain unchanged and targeted batches never accept arbitrary packages.
 
 ### Native historical ABI pilot
 
-The isolated `native-history` lane is explicitly scoped to one dupeGuru
-package. Unlike the concurrent-library history lane it initializes a fresh
+The isolated `native-history` lane was first proven with dupeGuru and is now scoped to the individually reviewed ABI targets in `native-history-targets.json`. A targeted shard includes at most six packages sharing one exact historical timestamp and InRelease digest. Unlike the concurrent-library history lane it initializes a fresh
 old trixie rootfs with `debootstrap --force-check-gpg` using the exact pinned
 Debian Snapshot InRelease digest and Debian archive keyring. It never attempts
 to downgrade a current base or to change a shipping client's source. A fresh
@@ -282,10 +281,10 @@ Guarded CI invocation:
 
 ```sh
 bash tools/qa/catalog-release27/run 11 1 2g native-history
+MING_CATALOG_TARGETS='["zeal","tomboy-ng"]' bash tools/qa/catalog-release27/run 42 6 2g native-history
 ```
 
-This emits separate `-native-history` evidence. It is bounded to one test to
-avoid repeatedly rebuilding historical environments. Dependency transitions
+This emits separate `-native-history` evidence. It reuses one built, digest-checked immutable older root image for a reviewed same-snapshot batch. Every application gets a distinct overlay with its own exact plan and a separately created container, preserving isolated user state. Dependency transitions
 that require an installed package removal/downgrade remain explicit failures.
 
 The independent `catalog-audience-review.json` records a transparent audience

@@ -92,8 +92,15 @@ def main():
         if not 1 <= args.shard_size <= 12 or not 0 <= args.shard < (len(packages) + args.shard_size - 1) // args.shard_size:
             parser.error('shard outside the bounded catalog plan')
         selected = packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]
-    if args.mode == 'native-history' and selected != ['dupeguru']:
-        parser.error('native historical base pilot is scoped to one exact dupeGuru identity')
+    native_snapshot = None
+    if args.mode == 'native-history':
+        allowed = json.loads(Path(__file__).with_name('native-history-targets.json').read_text())
+        if not 1 <= len(selected) <= 6 or not all(package in allowed for package in selected):
+            parser.error('native historical base batches require one to six reviewed ABI targets')
+        stamps = {allowed[package]['snapshot'] for package in selected}
+        if len(stamps) != 1:
+            parser.error('native historical base batch must share one exact snapshot')
+        native_snapshot = stamps.pop()
     if args.list:
         print('\n'.join(selected))
     else:
@@ -107,7 +114,7 @@ def main():
                           'shard_size': args.shard_size, 'mode': args.mode, 'toolkit_scale_percent': args.toolkit_scale,
                           'c04_installed_readback_review_matches_catalog': matches_review,
                           'c04_installed_readback_sha256': proof.get('readback_sha256'),
-                          'targeted': targeted, 'canonical_indices': [packages.index(package) for package in selected],
+                          'targeted': targeted, 'native_snapshot': native_snapshot, 'canonical_indices': [packages.index(package) for package in selected],
                           'packages': selected}))
 
 

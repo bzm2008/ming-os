@@ -260,12 +260,16 @@ def verified_history_plan(plan):
 
 def native_plan(item):
     """Choose one exact old target from the verified current-image candidate."""
-    require(item['package_name'] == 'dupeguru', 'native historical ABI pilot is scoped to dupeGuru')
-    current = candidate(item['package_name'])
+    allowed = json.loads((ROOT / 'native-history-targets.json').read_text())
+    package = item['package_name']
+    require(package in allowed, 'native historical ABI target is not reviewed')
+    current = candidate(package)
     discovery = json.loads((ROOT / 'snapshot-versions.json').read_text())
-    rows = discovery['packages'][item['package_name']]['historical_different_versions']
-    old = next((row for row in rows if command(['dpkg', '--compare-versions', row['version'], 'lt', current['version']],
-                                               check=False).returncode == 0), None)
+    rows = discovery['packages'][package]['historical_different_versions']
+    stamp = allowed[package]['snapshot']
+    old = next((row for row in rows if row['snapshot'] == stamp and command([
+        'dpkg', '--compare-versions', row['version'], 'lt', current['version'],
+    ], check=False).returncode == 0), None)
     require(old is not None, 'native historical pilot has no verified lower candidate')
     reference = discovery['snapshots'][old['snapshot']]
     return {'package': item['package_name'], 'current_signed_candidate': current,
@@ -274,8 +278,11 @@ def native_plan(item):
 
 def native_verify(item, report):
     plan = json.loads((ROOT / 'native-plan.json').read_text())
-    require(plan['package'] == item['package_name'] == 'dupeguru', 'native fixture identity mismatch')
+    allowed = json.loads((ROOT / 'native-history-targets.json').read_text())
+    package = item['package_name']
+    require(plan['package'] == package and package in allowed, 'native fixture identity mismatch')
     old, reference = plan['older'], plan['reference']
+    require(old['snapshot'] == allowed[package]['snapshot'], 'native package snapshot differs from reviewed group')
     stamp = old['snapshot']
     releases = [path for path in Path('/var/lib/apt/lists').glob('*snapshot.debian.org*InRelease')
                 if stamp in path.name and path.is_file()]
