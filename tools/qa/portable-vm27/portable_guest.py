@@ -412,7 +412,10 @@ class Launch:
 # this process, including on a parse error or timeout.
 ERROR_CLASSES = {
     "loader": (b"error while loading shared libraries", b"cannot open shared object file", b"symbol lookup error"),
-    "abi": (b"glibc_", b"glibcxx_", b"cxxabi_", b"undefined symbol"),
+    "abi": (b"glibc_", b"glibcxx_", b"cxxabi_", b"undefined symbol", "未定义的符号".encode()),
+    "undefined_symbol": (b"undefined symbol:", "未定义的符号".encode()),
+    "shared_object_missing": (b"cannot open shared object file: no such file or directory",
+                              "无法打开共享对象文件: 没有那个文件或目录".encode()),
     "fuse": (b"fuse:", b"fuse error", b"libfuse", b"fusermount", b"cannot mount appimage"),
     "extract": (b"failed to extract", b"error extracting", b"squashfs error", b"extraction failed"),
     "display": (b"cannot open display", b"failed to open display", b"unable to init gtk"),
@@ -428,10 +431,43 @@ LIBRARIES = ("libgtk-3", "libflutter_linux_gtk", "libayatana-appindicator3", "li
              "libgstreamer-1.0", "libstdc++", "libappindicator3", "libnotify", "libX11", "libfreetype")
 
 
+ABI_FAMILIES = ("GLIBC", "GLIBCXX", "CXXABI", "GCC", "GOMP", "LIBATOMIC")
+ABI_NODE = re.compile(r"\b(" + "|".join(ABI_FAMILIES) + r")_([0-9]{1,3}(?:\.[0-9]{1,3}){1,3})(?![.\w])")
+SOURCES = ("os", "bundle", "unknown")
+
+
+def missing_versions(raw):
+    """Only an explicit loader version-not-found diagnostic qualifies.
+    Emit the highest numeric node per family and path class; never the path.
+    """
+    found = {}
+    for line in raw[:65536].decode("utf8", "replace").splitlines():
+        if len(line) > 4096:
+            continue
+        for match in ABI_NODE.finditer(line):
+            prefix = line[:match.start()]
+            before = re.search(r"""(?:version|版本)\s*[`'“‘"]?$""", prefix)
+            if not before or not re.match(r"""['’”"]?\s*(?:not found\b|未找到|没有找到|找不到)""", line[match.end():]):
+                continue
+            path = prefix[:before.start()].rstrip(" :").split(": ")[-1]
+            source = "unknown"
+            if re.fullmatch(r"/(?:usr/)?lib(?:64|/x86_64-linux-gnu)?/[^/ :]+[.]so(?:[.][0-9]+)*", path):
+                source = "os"
+            elif re.match(r"/tmp/(?:[.]mount_|appimage_extracted_)[^/]+/", path):
+                source = "bundle"
+            family, version = match.groups()
+            key = f"missing_{family}_{source}"
+            found[key] = max(found.get(key, []), list(map(int, version.split("."))))
+    return found
+
+
 def classify(raw):
-    lower = raw.lower()
+    lower = raw[:65536].lower()
     result = {key: True for key, needles in ERROR_CLASSES.items() if any(n in lower for n in needles)}
-    if result.get("loader"):
+    versions = missing_versions(raw)
+    if versions:
+        result.update(versions, abi=True)
+    if result.get("loader") or result.get("shared_object_missing"):
         for lib in LIBRARIES:
             if lib.lower().encode() + b".so" in lower:
                 result["loader_" + lib] = True
@@ -442,8 +478,10 @@ def control_fields(fields):
     flags = set(ERROR_CLASSES) | {"loader_" + lib for lib in LIBRARIES} | {
         "attempted", "pid_callback", "gio_signal", "exit_observed", "stderr_seen",
         "sample_capped", "timed_out", "unavailable"}
+    nodes = {f"missing_{family}_{source}" for family in ABI_FAMILIES for source in SOURCES}
     require(type(fields) is dict and all(type(v) is bool if key in flags else
-            key in ("exit_code", "exit_signal") and type(v) is int and 0 <= v <= 255
+            (type(v) is list and 2 <= len(v) <= 4 and all(type(n) is int and 0 <= n <= 999 for n in v))
+            if key in nodes else key in ("exit_code", "exit_signal") and type(v) is int and 0 <= v <= 255
             for key, v in fields.items()), "readback")
     return fields
 

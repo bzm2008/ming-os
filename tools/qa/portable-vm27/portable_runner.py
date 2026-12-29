@@ -153,7 +153,7 @@ def diagnostics(vm, phase):
     with appliance(vm, True) as (g, _):
         path = str(base.result(phase))
         if (not g.is_file(path) or g.realpath(path) != path or g.statns(path)["st_uid"] != vm.uid
-                or not 0 < g.filesize(path) <= 2048):
+                or not 0 < g.filesize(path) <= 4096):
             return
         fields = json.loads(g.read_file(path))
         evidence = vm.report[phase]

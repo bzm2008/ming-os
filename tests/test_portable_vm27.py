@@ -268,3 +268,31 @@ class Acceptance(unittest.TestCase):
         for invalid in ({"stderr": "secret"}, {"exit_signal": -1}, {"loader": "yes"}, {"loader_unknown": True}):
             with self.assertRaises(RuntimeError):
                 guest.control_fields(invalid)
+
+    def test_loader_reports_only_explicit_missing_version_and_provider_class(self):
+        sample = (
+            b"/home/private/demo: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.9' not found (required by /home/x)\n"
+            b"demo: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.10' not found (required by /home/y)\n"
+            b"demo: /tmp/.mount_Test123/lib/libstdc++.so.6: version 'GLIBCXX_3.4.10' not found\n"
+            b"demo: /tmp/appimage_extracted_abc/lib/libstdc++.so.6: version 'CXXABI_1.3.9' not found\n"
+            b"Informational GLIBC_9.98 does not identify a failure\n"
+        )
+        result = guest.control_fields(guest.classify(sample))
+        self.assertEqual(result, {"abi": True, "missing_GLIBC_os": [2, 10],
+                                  "missing_GLIBCXX_bundle": [3, 4, 10], "missing_CXXABI_bundle": [1, 3, 9]})
+        self.assertNotIn("private", json.dumps(result))
+        self.assertEqual(guest.classify(b"unsupported GLIBC_9.98"), {"abi": True})
+        self.assertEqual(guest.classify(b"symbol lookup error: undefined symbol: private"),
+                         {"abi": True, "loader": True, "undefined_symbol": True})
+        missing = guest.classify(b"libmpv.so.2: cannot open shared object file: No such file or directory")
+        self.assertTrue(missing["shared_object_missing"] and missing["loader_libmpv"])
+        self.assertNotIn("abi", missing)
+
+    def test_loader_report_cannot_embed_text_or_arbitrary_keys(self):
+        for bad in ({"missing_GLIBC_os": "3.5"}, {"missing_GLIBC_os": [2, True]},
+                    {"missing_GLIBC_os": [2, 10, 3, 4, 5]}, {"missing_CXXABI_unknown": [1000, 1]},
+                    {"missing_GLIBC_sys": [2, 99]}, {"missing_OTHER_os": [2, 2]}):
+            with self.assertRaises(RuntimeError):
+                guest.control_fields(bad)
+        localized = "demo: /other/private.so: 版本‘GCC_4.2.0’未找到".encode()
+        self.assertEqual(guest.missing_versions(localized), {"missing_GCC_unknown": [4, 2, 0]})
