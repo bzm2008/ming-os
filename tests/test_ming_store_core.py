@@ -225,7 +225,7 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
     def test_curated_debian_main_candidate_requires_trust_and_source_identity(self):
         provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
         item = provider.get("cherrytree")
-        origin = types.SimpleNamespace(archive="stable", is_trusted=True, origin="Debian",
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian",
                                        label="Debian", codename="trixie", component="main")
         local = types.SimpleNamespace(archive="now")
         candidate = types.SimpleNamespace(version="1.0", source_name="cherrytree",
@@ -233,13 +233,17 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
         cache = {"cherrytree": types.SimpleNamespace(candidate=candidate)}
         valid = provider._debian_main_candidate
         self.assertTrue(valid(item, "1.0", cache))
-        for field, invalid in (("is_trusted", False), ("origin", "Elsewhere"),
+        for field, invalid in (("trusted", False), ("origin", "Elsewhere"),
                                ("codename", "sid"), ("component", "contrib")):
             original = getattr(origin, field)
             setattr(origin, field, invalid)
             self.assertFalse(valid(item, "1.0", cache))
             setattr(origin, field, original)
         candidate.origins = [local]
+        self.assertFalse(valid(item, "1.0", cache))
+        candidate.origins = [types.SimpleNamespace(archive="stable", is_trusted=True,
+                                                   origin="Debian", label="Debian",
+                                                   codename="trixie", component="main")]
         self.assertFalse(valid(item, "1.0", cache))
         candidate.origins = [origin]
         candidate.source_name = "another-source"
