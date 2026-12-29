@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sys
 import tempfile
@@ -12,6 +13,7 @@ from time import monotonic, sleep
 
 from PIL import Image
 
+import ab_compare
 import ab_guest as guest
 import run
 from owner_probe import login, private_network
@@ -25,7 +27,7 @@ BASE = ('52245909844', '840c035ac465630abb3e45ed395cd2292239c8bb',
 ENTRY = '/etc/xdg/autostart/ming-qa-ab.desktop'
 UNIT = '/etc/systemd/system/ming-qa-ab.service'
 LINK = '/etc/systemd/system/multi-user.target.wants/ming-qa-ab.service'
-NUMBERS = {'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
+NUMBERS = {'gpu_busy_pct', 'search_m', 'scroll_px', 'mapped_ms', 'paint_ms', 'response_ms', 'response_low_ms', 'control_pixels',
            'resident_before', 'reused', 'processes', 'pss_kib', 'pss_missing', 'cpu_ms',
            'read_bytes', 'write_bytes', 'io_missing', 'screenshot'}
 ERRORS = ('RuntimeError', 'TimeoutExpired', 'FileNotFoundError', 'PermissionError',
@@ -36,7 +38,7 @@ ERRORS = ('RuntimeError', 'TimeoutExpired', 'FileNotFoundError', 'PermissionErro
 
 def request(text):
     lines = text.splitlines()
-    require(len(lines) in (1, 2) and re.fullmatch(r'(pilot|full) [0-9]{2}', lines[0]), 'bad mode')
+    require(len(lines) in (1, 2) and re.fullmatch(r'(pilot|full|hour) [0-9]{2}', lines[0]), 'bad mode')
     pins = {'baseline': BASE}
     if len(lines) == 2:
         require(re.fullmatch(r'[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}', lines[1]),
@@ -57,7 +59,7 @@ def ci_only():
 
 def bound(vm, phase):
     build = identity(vm)
-    require(ci_only() and phase in ('installed', 'ab') and vm.ab_check in ('pilot', 'full')
+    require(ci_only() and phase in ('installed', 'ab') and vm.ab_check in ('pilot', 'full', 'hour')
             and vm.memory == vm.report['memory_mib'] in (2048, 4096) and vm.size == (1280, 800)
             and vm.firmware == 'bios' and not any((vm.flags, vm.metrics, vm.extended, vm.observe_display))
             and not any(v for k, v in vars(vm).items() if k.endswith('_check') and k != 'ab_check')
@@ -105,7 +107,7 @@ After=local-fs.target
 Type=simple
 User=mingtester
 ExecStart=/bin/sh -c 'until test -f {guest.OUT}/done; do sleep 1; done; echo MING_AB_DONE'
-RuntimeMaxSec=1100
+RuntimeMaxSec={5100 if vm.ab_check == 'hour' else 1300}
 NoNewPrivileges=yes
 StandardInput=null
 StandardOutput=file:/dev/ttyS0
@@ -122,29 +124,52 @@ def number(n):
 
 def validated(data, mode):
     allowed = guest.PRIMARY + (() if mode == 'pilot' else guest.OTHER)
-    require(set(data) <= {'initial', 'final', 'elapsed_ms', 'start_services', 'end_services', 'apps'}
+    require(set(data) <= {'initial', 'final', 'elapsed_ms', 'start_services', 'end_services', 'apps',
+                          'idle_ms', 'idle', 'idle_services', 'xdg', 'endurance', 'quiet'}
             and tuple(data['apps']) == allowed[:len(data['apps'])], 'invalid report')
-    for key in ('initial', 'final'):
+    if 'xdg' in data:
+        xdg = data['xdg']
+        require(set(xdg) == {'declared', 'eligible', 'missing_or_invalid', 'reviewed'}
+                and all(number(xdg[k]) for k in xdg if k != 'reviewed')
+                and xdg['eligible'] + xdg['missing_or_invalid'] <= xdg['declared']
+                and all(k in guest.AUTOSTART and number(v) and v <= 1 for k, v in xdg['reviewed'].items()),
+                'invalid autostart inventory')
+    for key in ('initial', 'idle', 'final'):
         if key in data:
             row = data[key]
-            require(type(row) is list and len(row) == 10 and all(map(number, row)), 'invalid counters')
-    for key in ('start_services', 'end_services'):
+            require(type(row) is list and len(row) == len(ab_compare.COUNTERS) and all(map(number, row)), 'invalid counters')
+    for key in ('start_services', 'idle_services', 'end_services'):
         for name, pair in data.get(key, {}).items():
             require(name in guest.SERVICES and type(pair) is list and len(pair) == 2
                     and all(map(number, pair)), 'invalid service')
-    require(number(data.get('elapsed_ms', 0)), 'invalid duration')
+    require(number(data.get('elapsed_ms', 0)) and number(data.get('idle_ms', 0)), 'invalid duration')
+    if 'quiet' in data or 'endurance' in data:
+        require(mode == 'hour' and type(data['endurance']) is list and type(data['quiet']) is list
+                and len(data['quiet']) <= len(data['endurance']) <= 100, 'invalid endurance')
+        for row in data['quiet']:
+            require(type(row) is list and len(row) == len(ab_compare.COUNTERS) + 1 and all(map(number, row)), 'invalid quiet interval')
+        for row in data['endurance']:
+            validate_row(row)
     for name, samples in data['apps'].items():
-        require(type(samples) is list and 1 <= len(samples) <= (2 if name in guest.PRIMARY else 1),
+        require(type(samples) is list and 1 <= len(samples) <= guest.attempts(name, mode),
                 'invalid sample count')
         for row in samples:
-            require(row.get('stage') in guest.STAGES and set(row) <= NUMBERS | {'stage', 'error'}
-                    and all(number(row[k]) for k in NUMBERS & set(row)), 'invalid sample')
-            if 'error' in row and row['error'] not in ERRORS:
-                row['error'] = 'other'
-            if row['stage'] == 'closed':
-                require('error' not in row and 0 <= row['mapped_ms'] <= row['paint_ms'] <= 35000
-                        and row['processes'] > 0 and row['reused'] in (0, 1), 'invalid success')
+            validate_row(row)
     return data
+
+
+def validate_row(row):
+    require(row.get('stage') in guest.STAGES and set(row) <= NUMBERS | {'stage', 'error'}
+            and all(number(row[k]) for k in NUMBERS & set(row)), 'invalid sample')
+    if 'error' in row and row['error'] not in ERRORS:
+        row['error'] = 'other'
+    if row['stage'] == 'closed':
+        require('error' not in row and 0 <= row['mapped_ms'] <= row['paint_ms'] <= 35000
+                and row['processes'] > 0 and row['reused'] in (0, 1), 'invalid success')
+    if 'response_ms' in row or 'response_low_ms' in row:
+        require(0 <= row['response_low_ms'] <= row['response_ms'] <= 4000, 'invalid timing interval')
+    require(row.get('search_m', 0) <= 1 and row.get('gpu_busy_pct', 0) <= 100
+            and row.get('scroll_px', 0) <= 150 and row.get('screenshot', 0) <= 1, 'invalid evidence')
 
 
 def save(vm, stage):
@@ -159,15 +184,18 @@ def save(vm, stage):
 def inspect(vm):
     with appliance(vm, True) as (g, build):
         verify_oobe(g)
-        data = validated(json.loads(read(g, str(guest.OUT / 'report'), 131072)), vm.ab_check)
+        data = validated(json.loads(read(g, str(guest.OUT / 'report'), 262144)), vm.ab_check)
         vm.report['results'] = data
         missing = vm.report['unverified_launch'] = []
         responses = vm.report['response_unresolved'] = []
         for name in guest.PRIMARY + (() if vm.ab_check == 'pilot' else guest.OTHER):
             rows = data['apps'].get(name, [])
-            if len(rows) != (2 if name in guest.PRIMARY else 1) or not all(r['stage'] == 'closed' for r in rows):
+            if len(rows) != guest.attempts(name, vm.ab_check) or not all(r['stage'] == 'closed' for r in rows):
                 missing.append(name)
-            if name in guest.PRIMARY and (len(rows) != 2 or any('response_ms' not in r for r in rows)):
+            if name in guest.PRIMARY and (len(rows) != guest.attempts(name, vm.ab_check)
+                                          or any('response_ms' not in r for r in rows)
+                                          or name == 'store' and not all(r.get('scroll_px') for r in rows)
+                                          or name == 'search' and not all(r.get('search_m') for r in rows)):
                 responses.append(name)
             if rows and rows[0].get('screenshot') == 1:
                 raw = read(g, str(guest.OUT / (name + '.png')), 8*1024**2)
@@ -179,6 +207,13 @@ def inspect(vm):
                     rows[0]['png_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
             elif name not in missing:
                 missing.append(name)
+        vm.report['response_coverage'] = not responses
+        if vm.ab_check == 'hour':
+            vm.report['endurance_passed'] = False
+            if len(data.get('quiet', [])) == 100 and all(
+                    row['stage'] == 'closed' for row in data['endurance']):
+                summary = vm.report['endurance'] = ab_compare.endurance(data['quiet'])
+                vm.report['endurance_passed'] = not summary['growth_alerts']
         vm.report['launch_passed'] = bool(not missing and data.get('elapsed_ms') and 'final' in data
                                           and vm.report.get('completed') and vm.report.get('clean_shutdown'))
 
@@ -196,7 +231,7 @@ def exercise_apps(vm, secret):
     vm.report['boot_to_login_submit_ms'] = guest.ms(start)
     save(vm, 'sample')
     before = disk_sample(vm)
-    deadline = monotonic() + (450 if vm.ab_check == 'pilot' else 950)
+    deadline = monotonic() + {'pilot': 450, 'full': 1100, 'hour': 4800}[vm.ab_check]
     with (vm.work / 'ab.serial').open('rb') as serial:
         pending = b''
         while monotonic() < deadline:
@@ -219,6 +254,8 @@ def exercise_apps(vm, secret):
 def main(folder, memory):
     require(ci_only() and memory in (2048, 4096), 'expected private KVM runner')
     mode, pins = request((HERE / 'ab-request').read_text())
+    pair = secrets.token_hex(8)  # Non-secret label for this single process / sequential runner only.
+    reports = {}
     for side, (number, commit, digest, size) in pins.items():
         media = folder / ('ab-' + side)
         require(media.resolve() == media and (media / 'build.json').is_file()
@@ -240,15 +277,22 @@ def main(folder, memory):
             vm.performance_check = None
             vm.evidence = folder / 'ab-results' / side
             vm.evidence.mkdir(parents=True)
-            vm.report = dict(schema=1, side=side, mode=mode, iso_run=number, memory_mib=memory,
+            vm.report = dict(schema=2, pair=pair, side=side, mode=mode, iso_run=number, memory_mib=memory,
                              build_id=build['build_id'], iso_sha256=digest, source_commit=commit,
-                             launch_passed=False, graphics='std VGA, no GPU busy counter', network='none',
+                             launch_passed=False, graphics='std VGA', network='none', vcpus=4, firmware='bios',
+                             gpu='optional guest gpu_busy_percent, absent means unavailable',
+                             counter_keys=ab_compare.COUNTERS, service_fields=['cpu_ms', 'pss_kib'],
+                             interactions='search: m; store: wheel down; other primary: Tab',
                              order='first invocation since login, then reopen after close; shared caches retained')
             try:
                 save(vm, 'install')
                 run.exercise(vm, iso, 1)
+                reports[side] = vm.report
             finally:
                 vm.stop()
+    if len(reports) == 2:
+        paired = ab_compare.compare(reports['baseline'], reports['candidate'])
+        (folder / 'ab-results' / 'paired.json').write_text(json.dumps(paired, indent=2) + '\n')
 
 
 if __name__ == '__main__':

@@ -18,6 +18,9 @@ OTHER = ('terminal', 'calculator', 'notes', 'calendar', 'photos', 'archive', 'vi
          'checksum', 'compat', 'feedback', 'updates')
 TOOLS = ('notes', 'calendar', 'photos', 'archive', 'video', 'print')
 SERVICES = ('ming-session', 'ming-wm', 'ming-shell', 'ming-powerd', 'ming-updated', 'fcitx5')
+ROTATION = ('search', 'files', 'settings', 'store', 'papyrus', 'music', 'tea', 'recorder', 'browser', 'search')
+AUTOSTART = ('ming-cursor', 'ming-ime-upgrade', 'ming-polkit', 'fcitx5', 'org.fcitx.Fcitx5',
+             'ming-updated', 'ming-notify', 'ming-account', 'ming-update-check')
 SOURCES = ('ab_guest', 'workspace_guest', 'performance_agent', 'candidate_identity')
 STAGES = ('entry', 'launch', 'window', 'paint', 'active', 'measure', 'close', 'closed')
 
@@ -51,6 +54,8 @@ def desktop(name):
 
 def owns(name, args):
     """Only accept the reviewed UI process, never a shared Electron or Python executable alone."""
+    if not args:
+        return False
     tokens = [Path(item).name for item in args]
     if name in TOOLS:
         return 'ming-tools' in tokens and ['--page', name] in [args[i:i+2] for i in range(len(args))]
@@ -185,9 +190,12 @@ class Screen:
 def painted(image):
     # Exclude decorations, borders and isolated loading dots from the test.
     w, h = image.size
-    sample = image.crop((20, 50, w-20, h-18)).resize((160, 96)).convert('L')
+    # Do not downsample small text into the background, which rejects genuine
+    # sparse windows and makes the comparison depend on the window dimensions.
+    sample = image.crop((20, 50, w-20, h-18)).convert('L')
     hist = sample.histogram()
-    return sum(hist[:120]) > 35 and sum(hist[150:]) > 35
+    minimum = max(180, sample.width * sample.height // 1400)
+    return sum(hist[:120]) > minimum and sum(hist[150:]) > minimum
 
 
 def ms(start):
@@ -198,6 +206,132 @@ def change(a, b):
     from PIL import ImageChops
     check(a.size == b.size)
     return sum(ImageChops.difference(a, b).convert('L').histogram()[28:])
+
+
+def search_text(pid):
+    """Only the synthetic entry of the active search process is queried, never a password field."""
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi
+    Atspi.init()
+    Atspi.set_timeout(250, 500)
+    root = Atspi.get_desktop(0)
+    for i in range(min(96, root.get_child_count())):
+        app = root.get_child_at_index(i)
+        if not app or app.get_process_id() != pid:
+            continue
+        stack = [app]
+        for _ in range(100):
+            if not stack:
+                break
+            item = stack.pop()
+            if not item or item.get_role() == Atspi.Role.PASSWORD_TEXT:
+                continue
+            if item.get_name() == '搜索内容' and item.get_role() in (Atspi.Role.ENTRY, Atspi.Role.TEXT):
+                text = item.get_text_iface()
+                return bool(text and text.get_character_count() == 1 and text.get_text(0, 1) == 'm')
+            stack.extend(item.get_child_at_index(k) for k in reversed(range(min(24, item.get_child_count()))))
+    return False
+
+
+def scroll_delta(before, after):
+    """Estimate vertical translation, rejecting stationary pixels and unrelated animations."""
+    from PIL import ImageChops, ImageStat
+    if before.size != after.size:
+        return 0
+    w, h = before.size
+    region = (w*2//5, h//4, w-50, h-55)
+    if region[2] <= region[0] or region[3] - region[1] < 150:
+        return 0
+    x, y = [im.crop(region).convert('L').resize((90, region[3]-region[1])) for im in (before, after)]
+    distance = min(150, x.height // 3)
+    sample = y.crop((0, 0, x.width, x.height - distance))
+
+    def error(offset):
+        candidate = x.crop((0, offset, x.width, sample.height + offset))
+        return ImageStat.Stat(ImageChops.difference(candidate, sample)).mean[0]
+
+    still = error(0)
+    if still < 3:
+        return 0
+    score, shift = min((error(i), i) for i in range(5, distance+1))
+    return shift if score < .55 * still else 0
+
+
+def gpu_busy():
+    # Std VGA normally exposes no engine counter. Never use CPU time or 0 as a fallback.
+    cards = [path for path in Path('/sys/class/drm').glob('card*') if re.fullmatch('card[0-9]+', path.name)]
+    if len(cards) == 1:
+        try:
+            value = int((cards[0] / 'device/gpu_busy_percent').read_text())
+            if 0 <= value <= 100:
+                return value
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def autostart():
+    """Inventory XDG declarations separately from processes actually observed."""
+    import configparser
+    import shutil
+    paths = {}
+    for folder in (Path('/etc/xdg/autostart'), HOME / '.config/autostart'):
+        for path in folder.glob('*.desktop'):
+            if path.name != 'ming-qa-ab.desktop':
+                paths[path.name] = path
+    result = dict(declared=len(paths), eligible=0, missing_or_invalid=0, reviewed={})
+    for name, path in paths.items():
+        try:
+            app = configparser.ConfigParser(interpolation=None, strict=False)
+            app.read_string(path.read_text())
+            entry = app['Desktop Entry']
+            allowed = entry.get('OnlyShowIn', '')
+            denied = entry.get('NotShowIn', '')
+            command = entry.get('TryExec')
+            eligible = int(bool(entry.get('Exec')) and entry.get('Type', 'Application') == 'Application'
+                           and not entry.getboolean('Hidden', fallback=False)
+                           and entry.getboolean('X-GNOME-Autostart-enabled', fallback=True)
+                           and (not allowed or 'Ming' in allowed.split(';'))
+                           and 'Ming' not in denied.split(';')
+                           and (not command or shutil.which(command) is not None))
+        except (OSError, configparser.Error, KeyError, ValueError):
+            result['missing_or_invalid'] += 1
+            continue
+        result['eligible'] += eligible
+        if name[:-8] in AUTOSTART:
+            result['reviewed'][name[:-8]] = eligible
+    return result
+
+
+def checkpoint(data):
+    (OUT / 'next').write_text(json.dumps(data))
+    (OUT / 'next').replace(OUT / 'report')
+
+
+def exercise_hour(data, ready, counters, generation, screen):
+    """36 seconds per round, no idle-policy changes. Stop at the first missed deadline."""
+    start = monotonic()
+    data['endurance'] = []
+    data['quiet'] = []
+    for i in range(100):
+        check(ready() and counters()[0] == generation)
+        name = ROTATION[i % len(ROTATION)]
+        row = {'stage': 'entry'}
+        data['endurance'].append(row)
+        try:
+            attempt(screen, name, i+1, row)
+        except Exception as error:
+            row['error'] = type(error).__name__
+            checkpoint(data)
+            raise
+        target = start + (i+1)*36
+        check(monotonic() < target - 3)
+        sleep(max(0, target - monotonic()))
+        current, sample = counters()
+        check(current == generation)
+        data['quiet'].append([ms(start), *sample])
+        checkpoint(data)
 
 
 def interact(screen, win, name, item):
@@ -231,6 +365,15 @@ def interact(screen, win, name, item):
         if change(control, image) > threshold:
             if first is not None:
                 item.update(response_low_ms=low, response_ms=first)
+                if scroll:
+                    sleep(.55)
+                    item['scroll_px'] = scroll_delta(control, screen.pixels(win))
+                elif name == 'search':
+                    sleep(.25)
+                    try:
+                        item['search_m'] = int(search_text(screen.ids(win, 'WM_PID')[0]))
+                    except Exception:
+                        item['search_m'] = 0
                 return
             first = stamp
         else:
@@ -276,6 +419,9 @@ def attempt(screen, name, iteration, item):
         image = screen.pixels(win)
         check(painted(image))
         item.update(family(p))
+        gpu = gpu_busy()
+        if gpu is not None:
+            item['gpu_busy_pct'] = gpu
         if iteration == 0:
             image.save(OUT / (name + '.png'))
             item['screenshot'] = 1
@@ -283,7 +429,10 @@ def attempt(screen, name, iteration, item):
             interact(screen, win, name, item)
         item['stage'] = 'close'
     finally:
+        if item['stage'] == 'close':
+            check(win.id in screen.ids(screen.root, 'CLIENT_LIST') and p.is_running() and owns(name, p.cmdline()))
         if win.id in screen.ids(screen.root, 'CLIENT_LIST') and p.is_running() and owns(name, p.cmdline()):
+            check(screen.display.intern_atom('WM_DELETE_WINDOW') in (win.get_wm_protocols() or []))
             run_command('/usr/bin/wmctrl', '-ic', hex(win.id))
             end = monotonic() + 6
             while monotonic() < end and win.id in screen.ids(screen.root, 'CLIENT_LIST'):
@@ -291,6 +440,10 @@ def attempt(screen, name, iteration, item):
             check(win.id not in screen.ids(screen.root, 'CLIENT_LIST'))
         sleep(.9)
     item['stage'] = 'closed'
+
+
+def attempts(name, mode):
+    return (2 if mode == 'pilot' else 4) if name in PRIMARY else 1
 
 
 def run(mode):
@@ -309,10 +462,17 @@ def run(mode):
     start = monotonic()
     generation, initial = counters()
     check(generation)
-    data = dict(initial=initial, start_services=service_sample(), apps={})
+    data = dict(initial=initial, start_services=service_sample(), xdg=autostart(), apps={})
+    if mode != 'pilot':
+        sleep(20)
+        current, data['idle'] = counters()
+        check(current == generation)
+        data['idle_ms'] = ms(start)
+        data['idle_services'] = service_sample()
+    checkpoint(data)
     for name in PRIMARY + (() if mode == 'pilot' else OTHER):
         samples = data['apps'][name] = []
-        for i in range(2 if name in PRIMARY else 1):
+        for i in range(attempts(name, mode)):
             check(ready() and counters()[0] == generation)
             row = {'stage': 'entry'}
             samples.append(row)
@@ -320,22 +480,25 @@ def run(mode):
                 attempt(screen, name, i, row)
             except Exception as error:
                 row['error'] = type(error).__name__
-            (OUT / 'next').write_text(json.dumps(data))
-            (OUT / 'next').replace(OUT / 'report')
+            checkpoint(data)
             if row['stage'] != 'closed':
                 break
+    if mode == 'hour':
+        exercise_hour(data, ready, counters, generation, screen)
     current, final = counters()
     check(ready() and current == generation)
     data.update(final=final, end_services=service_sample(), elapsed_ms=ms(start))
-    (OUT / 'next').write_text(json.dumps(data))
-    (OUT / 'next').replace(OUT / 'report')
-    (OUT / 'done').touch(exist_ok=False)
+    checkpoint(data)
 
 
 if __name__ == '__main__':
     try:
         identity(sys.argv[1])
-        check(sys.argv[2] in ('pilot', 'full'))
-        run(sys.argv[2])
+        check(sys.argv[2] in ('pilot', 'full', 'hour'))
+        try:
+            run(sys.argv[2])
+        finally:
+            if OUT.is_dir() and OUT.resolve(strict=True) == OUT and OUT.stat().st_uid == os.getuid():
+                (OUT / 'done').touch(exist_ok=False)
     except Exception:
         raise SystemExit(1) from None

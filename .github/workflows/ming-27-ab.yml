@@ -10,7 +10,7 @@ jobs:
   applications:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
@@ -61,13 +61,15 @@ jobs:
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B tools/vm27/ab_probe.py "$RUNNER_TEMP" "${{ matrix.memory }}"
           for report in "$RUNNER_TEMP"/ab-results/*/report.json; do
-            jq -e '.launch_passed==true and .clean_shutdown==true and .stage=="finished"' "$report"
+            jq -e '.launch_passed==true and .clean_shutdown==true and .stage=="finished" and
+                   (.mode!="hour" or .endurance_passed==true)' "$report"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: ming27-ab-${{ matrix.memory }}
           path: |
+            ${{ runner.temp }}/ab-results/paired.json
             ${{ runner.temp }}/ab-results/*/report.json
             ${{ runner.temp }}/ab-results/*/*.png
           retention-days: 7
