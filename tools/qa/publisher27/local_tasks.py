@@ -10,6 +10,10 @@ from PIL import Image, ImageChops, ImageStat
 from pilot import command, event
 
 GRAPHS = "se.sjoerd.Graphs"
+COMPARE = "io.github.gimletlove.imagecompare"
+SWITCH = "io.gitlab.adhami3310.Converter"
+SCRATCH = "org.scratchmark.Scratchmark"
+COLLISION = "dev.geopjr.Collision"
 CURTAIL = "com.github.huluti.Curtail"
 QUICK = "io.github.mihnea_radulescu.quickpdfjoin"
 
@@ -38,7 +42,7 @@ def wait_for(predicate, name, timeout=16):
 
 def launch(app, files, find_window):
     args = ["flatpak", "run", "--user"]
-    if app == GRAPHS:
+    if app in (GRAPHS, COMPARE, SWITCH, COLLISION):
         args += ["--file-forwarding", app, "@@", *(str(f) for f in files), "@@"]
     elif app == CURTAIL:
         # The package requests home access. Only the newly created test
@@ -49,15 +53,19 @@ def launch(app, files, find_window):
     proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_for(lambda: find_window(app), "application window")
     time.sleep(2)
-    require(proc.poll() is None and find_window(app), "program exited")
+    require(proc.poll() is None and wait_for(lambda: find_window(app), "stable window", 5), "program exited")
     return proc
 
 
-def active():
+def _active_once():
     window = command("xdotool", "getactivewindow")
     title = command("xdotool", "getwindowname", window)
     wm = command("xprop", "-id", window, "WM_CLASS").lower()
     return window, title, wm
+
+
+def active():
+    return wait_for(_active_once, "active window title", 4)
 
 
 def graph_key(key):
@@ -110,6 +118,7 @@ def graphs(find_window, capture, close):
     values = [item["data"][:2] for item in data["data"]]
     require(len(values) == 2 and all([xs, seq] in values for seq in ys), "project series mismatch")
     event("task_step", app_id=GRAPHS, step="saved two editable series", sha256=digest(project))
+    event("task_step", app_id=GRAPHS, step="export figure requested", series=values)
     graph_key("ctrl+e")
     graph_key("Return")
     save_file(image_path)
@@ -119,13 +128,16 @@ def graphs(find_window, capture, close):
         colors = chart.convert("RGBA").getdata()
         colorful = sum(1 for r, g, b, a in colors if a > 160 and max(r, g, b) - min(r, g, b) > 50)
         require(colorful > 100, "no colored curves")
-    window, _, _ = find_window(GRAPHS)
+    event("task_step", app_id=GRAPHS, step="PNG readback", png_sha256=digest(image_path),
+          dimensions=dims, color_pixels=colorful)
+    window, _, _ = wait_for(lambda: find_window(GRAPHS), "after export")
     close(GRAPHS, window)
     require(process.wait(8) == 0, "exit after save")
     saved = digest(project)
+    event("task_step", app_id=GRAPHS, step="reopen requested")
     process = launch(GRAPHS, [project], find_window)
-    window, _, geo = find_window(GRAPHS)
-    require("two-series" in active()[1].lower(), "saved project not reopened")
+    window, _, geo = wait_for(lambda: find_window(GRAPHS), "reopened chart")
+    wait_for(lambda: "two-series" in active()[1].lower(), "saved project not reopened", 8)
     proof = capture(geo, True)
     close(GRAPHS, window)
     require(process.wait(8) == 0 and digest(project) == saved and [digest(p) for p in paths] == initial,
@@ -219,19 +231,126 @@ def quick_pdf(find_window, capture, close):
     require([page.strip() for page in readback if page.strip()] == texts, "joined document order")
     info = command("pdfinfo", str(output)).splitlines()
     require(any(row.split() == ["Pages:", "2"] for row in info), "joined document page count")
-    if "quickpdfjoin" in active()[2]:
-        command("xdotool", "key", "Escape")
-        time.sleep(0.3)
+    require([digest(path) for path in inputs] == originals, "source changed")
+    event("task_step", app_id=QUICK, step="merged PDF readback", pages=2, order=texts,
+          originals=originals, output_sha256=digest(output))
+    dialog, title, wm = active()
+    if int(dialog) != int(window, 16):
+        require("quickpdfjoin" in wm and title.lower() == "output pdf file successfully saved",
+                "unrecognized completion window " + title[:90])
+        geometry = command("xdotool", "getwindowgeometry", "--shell", dialog)
+        info = dict(row.split("=", 1) for row in geometry.splitlines() if "=" in row)
+        x, y, w, h = [int(info[k]) for k in ("X", "Y", "WIDTH", "HEIGHT")]
+        require(350 < w < 600 and 90 < h < 220 and active()[0] == dialog, "unexpected success window")
+        command("xdotool", "mousemove", str(x + round(0.87*w)), str(y + round(0.75*h)), "click", "1")
+        wait_for(lambda: int(active()[0]) == int(window, 16), "return to PDF list", 5)
     close(QUICK, window)
     require(process.wait(8) == 0 and [digest(path) for path in inputs] == originals, "inputs or exit")
     event("task_result", app_id=QUICK, pages=2, order=texts, input_sha256=originals,
           output_sha256=digest(output), **proof)
 
 
+def clipboard():
+    result = subprocess.run(["xclip", "-selection", "clipboard", "-o"], capture_output=True, timeout=2)
+    return result.stdout[:4096].decode("utf-8", "replace").strip() if result.returncode == 0 else ""
+
+
+def press_if_active(window, key):
+    # Only local, synthetic test data is on this X display.
+    check_id, title, _ = active()
+    require(int(check_id) == int(window, 16) and not any(
+        s in title.lower() for s in ("sign in", "log in", "license", "privacy", "agreement")), "unexpected focus")
+    command("xdotool", "key", "--clearmodifiers", key)
+    time.sleep(0.12)
+
+
+def scratchmark(find_window, capture, close):
+    library = Path.home() / ".var/app" / SCRATCH / "data" / SCRATCH / "library"
+    require(library.is_dir(), "missing built-in library")
+    source = library / "MingDraft.md"
+    require(not source.exists(), "duplicate scratch file")
+    process = subprocess.Popen(["flatpak", "run", "--user", SCRATCH], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    window, _, geo = wait_for(lambda: find_window(SCRATCH), "writing window")
+    time.sleep(1)
+    press_if_active(window, "ctrl+n")
+    time.sleep(0.6)
+    press_if_active(window, "ctrl+a")
+    command("xdotool", "type", "--delay", "35", "MingDraft")
+    press_if_active(window, "ctrl+a")
+    press_if_active(window, "ctrl+c")
+    require(clipboard() == "MingDraft", "not the new document entry")
+    press_if_active(window, "Return")
+    wait_for(source.is_file, "new library document", 6)
+    time.sleep(0.8)
+    press_if_active(window, "ctrl+End")
+    text = "Test fixture 927"
+    command("xdotool", "type", "--delay", "30", text)
+    press_if_active(window, "ctrl+s")
+    wait_for(lambda: text in source.read_text(), "plain Markdown readback", 6)
+    proof = capture(geo, True)
+    saved = digest(source)
+    close(SCRATCH, window)
+    require(process.wait(8) == 0 and source.is_file() and digest(source) == saved, "saved text changed on exit")
+    event("task_result", app_id=SCRATCH, workload="library new note, save and file readback", sha256=saved, **proof)
+
+
+def image_import(app_id, find_window, capture, close):
+    root = Path.home() / ("ming-" + app_id)
+    root.mkdir(mode=0o700)
+    colors = [(17, 202, 91), (220, 77, 148)]
+    first = root / "first.png"
+    image = Image.new("RGB", (320, 240), colors[0])
+    if app_id == SWITCH:
+        image.paste(colors[1], (160, 0, 320, 240))
+    image.save(first)
+    files = [first]
+    if app_id == COMPARE:
+        second = root / "second.png"
+        Image.new("RGB", image.size, colors[1]).save(second)
+        files.append(second)
+    original = [digest(file) for file in files]
+    process = launch(app_id, files, find_window)
+    window, _, geo = find_window(app_id)
+    proof = capture(geo, True)
+    with Image.open(BytesIO(base64.b64decode(proof["preview"]))) as image:
+        pixels = list(image.convert("RGB").getdata())
+        counts = [sum(all(abs(p-c) <= 5 for p, c in zip(pixel, color)) for pixel in pixels) for color in colors]
+    require(min(counts) >= 100, "both expected source colors not visible")
+    close(app_id, window)
+    require(process.wait(8) == 0 and [digest(file) for file in files] == original, "input or exit")
+    event("task_result", app_id=app_id, workload="local image import and visible colors only", sources=original,
+          preview_color_counts=counts, conversion_tested=False, **proof)
+
+
+def collision(find_window, capture, close):
+    source = Path.home() / "ming-checksum-example.txt"
+    with source.open("xb") as stream:
+        stream.write(b"Local test document for Ming OS\n")
+    expected = digest(source)
+    process = launch(COLLISION, [source], find_window)
+    window, _, geo = find_window(COLLISION)
+    for _ in range(24):
+        press_if_active(window, "Tab")
+        press_if_active(window, "ctrl+a")
+        press_if_active(window, "ctrl+c")
+        if clipboard().lower() == expected:
+            break
+    else:
+        raise ValueError("no independently matching SHA256 result")
+    proof = capture(geo, True)
+    close(COLLISION, window)
+    require(process.wait(8) == 0 and digest(source) == expected, "input or exit")
+    event("task_result", app_id=COLLISION, workload="SHA256 displayed and copied", verified_hash=expected, **proof)
+
+
 def exercise(app_id, find_window, capture, close):
     require(os.getuid() == 1000 and os.uname().nodename == "publisher-lab"
             and Path.cwd() == Path("/lab") and Path.home() == Path("/home/testuser")
             and os.listdir("/sys/class/net") == ["lo"], "restricted fixture only")
-    task = {GRAPHS: graphs, CURTAIL: curtail, QUICK: quick_pdf}.get(app_id)
+    if app_id in (COMPARE, SWITCH):
+        return image_import(app_id, find_window, capture, close)
+    task = {GRAPHS: graphs, CURTAIL: curtail, QUICK: quick_pdf,
+            SCRATCH: scratchmark, COLLISION: collision}.get(app_id)
     if task:
         task(find_window, capture, close)

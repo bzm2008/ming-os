@@ -151,7 +151,11 @@ def find_window(app_id):
         ident = command("xprop", "-id", window, "WM_CLASS")
         if not any(token and token in normalize(ident) for token in expected):
             continue
-        title = command("xdotool", "getwindowname", window)
+        try:
+            title = command("xdotool", "getwindowname", window)
+        except subprocess.CalledProcessError:
+            # Ignore destroyed helper windows; require a named live target.
+            continue
         check(not BLOCKED.search(title), "manual agreement, error or sign-in window")
         geo = command("xdotool", "getwindowgeometry", "--shell", window)
         values = dict(row.split("=", 1) for row in geo.splitlines() if "=" in row)

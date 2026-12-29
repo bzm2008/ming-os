@@ -18,7 +18,7 @@ timeout -k 5s 520s docker run --rm -v "$PWD/apps/ming-compat:/src/app:ro" -v "$P
       linux-image-cloud-amd64 kmod busybox cpio gzip iproute2 passwd python3 ca-certificates genext2fs \
       dbus dbus-daemon xdg-desktop-portal xdg-desktop-portal-gtk flatpak gir1.2-flatpak-1.0 python3-gi \
       gir1.2-gtk-4.0 gnupg xvfb xauth openbox xdotool x11-utils fonts-dejavu-core fonts-noto-cjk \
-      python3-pil python3-dbus scrot python3-reportlab poppler-utils
+      python3-pil python3-dbus scrot xclip python3-reportlab poppler-utils
     useradd -m -u 1000 -s /bin/bash testuser
     install -d /image/{lab,dev,sys,proc,tmp,run}
     cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /image/
