@@ -138,6 +138,7 @@ class Window(Adw.ApplicationWindow):
     def switch(self, tab, mode):
         if tab.get_active() and not self.busy:
             self.mode = mode
+            self.set_icon_name("ming-migrate" if mode == "migrate" else "ming-backup")
             self.source = self.destination = None
             self.setup()
 

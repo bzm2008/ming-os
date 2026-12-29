@@ -71,6 +71,7 @@ install -m644 assets/ming-store-catalog/*.json "$lib/ming-store-catalog/"
 install -d "$lib/ming-store-art27"
 install -m644 assets/ming-store-art27/{*.svg,LUCIDE-LICENSE} "$lib/ming-store-art27/"
 app_icons=desktop/shell/ming_shell/art27
+install -m644 "$app_icons/ming-feedback.svg" apps/ming-updates/ming-updates.svg "$icons/"
 install -m644 "$app_icons/app-bin.svg" "$icons/ming-trash.svg"
 entry() {
     local id=$1 label=$2 command=$3 category=$4
@@ -85,7 +86,7 @@ cat > "$apps/ming-feedback.desktop" <<'ENTRY'
 Type=Application
 Name=错误反馈中心
 Exec=ming-feedback
-Icon=dialog-warning-symbolic
+Icon=ming-feedback
 Terminal=false
 Categories=Utility;
 ENTRY

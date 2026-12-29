@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+  <defs><linearGradient id="film" x2=".3" y2="1"><stop stop-color="#ab88fb"/><stop offset="1" stop-color="#6241bb"/></linearGradient></defs>
+  <rect x="4" y="13" width="92" height="74" rx="17" fill="url(#film)"/>
+  <path d="M42 28V55L65 41Z" fill="white"/>
+  <path d="M19 67H38M49 67H81" stroke="#eee7ff" stroke-width="7" stroke-linecap="round"/>
+</svg>

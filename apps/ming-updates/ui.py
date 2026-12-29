@@ -93,7 +93,7 @@ def package_size(apps):
 
 class Center(Adw.ApplicationWindow):
     def __init__(self, app, directory=None):
-        super().__init__(application=app, title='更新中心', default_width=800, default_height=682)
+        super().__init__(application=app, title='更新中心', icon_name="ming-updates", default_width=800, default_height=682)
         self.directory = directory or u.CACHEDIR
         self.busy = False
         self.message_timer = 0

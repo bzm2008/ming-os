@@ -102,12 +102,16 @@ unset ELECTRON_RUN_AS_NODE
 exec /usr/lib/ming-tea/app-editor/node_modules/electron/dist/electron /usr/lib/ming-tea/app-chat "$@"
 LAUNCH
     chmod 755 "$stage/data/usr/bin/ming-tea"
+    install -Dm644 "$agent/app-chat/assets/ming-tea-icon.png" \
+        "$stage/data/usr/share/icons/hicolor/512x512/apps/ming-tea.png"
     cat > "$stage/data/usr/share/applications/ming-tea.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=铭荼
 Exec=ming-tea
-Icon=/usr/lib/ming-tea/app-chat/assets/ming-tea-icon.png
+Icon=ming-tea
+Keywords=AI;助手;聊天;Ming Tea;
+Terminal=false
 Categories=Utility;
 DESKTOP
 else

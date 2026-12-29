@@ -102,7 +102,7 @@ button.transcribe:hover { background: #0e654f; }
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="字幕与摘要", default_width=900, default_height=635)
+        super().__init__(application=app, title="字幕与摘要", icon_name="ming-media-assist", default_width=900, default_height=635)
         self.source = self.job = self.poll = None
         self.closed = False
         self.saved = {"srt": "", "notes": ""}

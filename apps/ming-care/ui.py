@@ -163,7 +163,7 @@ class Window(Adw.ApplicationWindow):
         self.monitor = monitor
         name, role = ("铭察", "任务管理器") if monitor else ("铭卫", "电脑管家")
         super().__init__(application=app, title=name + " · " + role, default_width=962,
-                         default_height=650)
+                         default_height=650, icon_name="ming-monitor" if monitor else "ming-care")
         self.home = Path.home()
         self.pages = MONITOR if monitor else CARE
         self.page = None

@@ -258,7 +258,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     enabled = transport is not None or delivery_enabled()
     draft = new_draft(issue)
     busy = False
-    window = Adw.ApplicationWindow(application=application, title="错误反馈中心")
+    window = Adw.ApplicationWindow(application=application, title="错误反馈中心", icon_name="ming-feedback")
     screen = window.get_display().get_monitors().get_item(0).get_geometry()
     window.set_default_size(min(912, screen.width - 64), min(620, screen.height - 124))
     window.add_css_class("feedback27")

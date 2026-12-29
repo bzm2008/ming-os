@@ -66,7 +66,7 @@ def size(value):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app, addresses=networks):
-        super().__init__(application=app, title="手机互传 · 铭传", default_width=760, default_height=600)
+        super().__init__(application=app, title="手机互传 · 铭传", icon_name="ming-share", default_width=760, default_height=600)
         self.set_size_request(540, 380)
         self.add_css_class("share")
         self.addresses = addresses
