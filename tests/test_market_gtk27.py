@@ -1,0 +1,443 @@
+"""Native GTK catalog search and read-only publisher-details acceptance.
+
+The standalone disposable lab sets MING_MARKET_GTK27=1. Ordinary host test
+runs skip this test. The catalog and provider state are the checked-in product's
+real records; only side-effect boundaries are guarded.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCREEN_CASES = {("1366x768", "100"), ("1920x1080", "200")}
+QUERIES = (
+    ("UU", ("uuyc",)),
+    ("远程", ("uuyc", "todesk", "sunlogin")),
+    ("金山", ("wps",)),
+    ("办公", ("wps", "workbuddy")),
+    ("WPS", ("wps",)),
+    ("WorkBuddy", ("workbuddy",)),
+    ("网盘", ("baidunetdisk", "quark", "alipan")),
+    ("jsbg", ("wps",)),
+    ("uuyuancheng", ("uuyc",)),
+    ("腾讯文档", ("tencent-docs",)),
+    ("网易云音乐", ("netease-cloud-music",)),
+    ("Kimi", ("kimi",)),
+    ("哔哩哔哩", ("bilibili",)),
+)
+CATEGORIES = (
+    ("办公文档", "wps"),
+    ("远程控制", "uuyc"),
+    ("AI效率", "workbuddy"),
+    ("网盘与下载", "baidunetdisk"),
+    ("影音娱乐", "netease-cloud-music"),
+)
+# Independent expected reviewed URI values. Validate the actual click handoff,
+# including the path, while leaving browsers and external services untouched.
+DETAILS = (
+    ("uuyc", "UU", "https://uuyc.163.com/"),
+    ("workbuddy", "WorkBuddy", "https://www.workbuddy.cn/"),
+    ("wps", "WPS", "https://linux.wps.cn/"),
+    ("tencent-docs", "腾讯文档", "https://docs.qq.com/"),
+    ("netease-cloud-music", "网易云音乐", "https://music.163.com/"),
+    ("quark", "夸克", "https://pan.quark.cn/"),
+    ("kimi", "Kimi", "https://www.kimi.com/"),
+    ("wechat", "微信", "https://linux.weixin.qq.com/"),
+    ("qq", "QQ", "https://im.qq.com/linuxqq/index.shtml"),
+    ("tencent-meeting", "腾讯会议", "https://meeting.tencent.com/download/"),
+)
+HAN = re.compile(r"[\u3400-\u9fff]")
+
+
+def walk(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child:
+        yield from walk(child)
+        child = child.get_next_sibling()
+
+
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def guarded(*_args, **_kwargs):
+    raise AssertionError("network, helper or installation action is forbidden in this lab")
+
+
+@unittest.skipUnless(os.environ.get("MING_MARKET_GTK27") == "1",
+                     "run only through the isolated Debian GTK lab")
+class MarketGTK(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(Path("/.dockerenv").is_file())
+        self.assertNotEqual(os.getuid(), 0)
+        self.assertRegex(os.environ.get("DISPLAY", ""), r"^:\d+$")
+        self.assertFalse(os.environ.get("WAYLAND_DISPLAY"))
+        case = os.environ["MING_MARKET_SCREEN"], os.environ["MING_MARKET_TEXT"]
+        self.assertIn(case, SCREEN_CASES)
+        self.screen = tuple(map(int, case[0].split("x")))
+        self.out = Path(os.environ["MING_MARKET_OUTPUT"])
+        self.assertTrue(self.out.is_dir())
+
+        spec = importlib.util.spec_from_file_location("market_gtk27", ROOT / "assets/ming-store.py")
+        self.store = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.store)
+        self.assertTrue(self.store.gtk_dependency_status()["ok"])
+        from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+        self.Adw, self.Gdk, self.Gio, self.GLib, self.Gtk, self.Pango = Adw, Gdk, Gio, GLib, Gtk, Pango
+        Adw.init()
+        self.assertTrue(hasattr(Adw, "OverlaySplitView"))
+        interface = Gio.Settings.new("org.gnome.desktop.interface")
+        self.assertAlmostEqual(interface.get_double("text-scaling-factor"), int(case[1]) / 100)
+        self.app = Adw.Application(application_id="os.ming.Tests.MarketGTK",
+                                   flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.assertTrue(self.app.register(None))
+        css = Gtk.CssProvider()
+        css.load_from_data(self.store.MING_MINT_CSS.encode("utf-8"))
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self.controller = self.store.StoreController(process_spawner=guarded)
+        self.vendor = self.controller.catalog.registry.get("vendor-official")
+        self.assertFalse(self.controller.live_mode(), "lab must exercise the installed UI path")
+        self.report = {
+            "schema": 1,
+            "scope": "real GTK4 source entry point in Debian 13 Xvfb, no ISO or actual installations",
+            "screen_px": self.screen,
+            "requested_text_percent": int(case[1]),
+            "text_setting_readback": interface.get_double("text-scaling-factor"),
+            "gtk_xft_dpi": Gtk.Settings.get_default().get_property("gtk-xft-dpi"),
+            "catalog_sha256": sha256(ROOT / "assets/ming-store-catalog/vendor-official.json"),
+            "market_module_sha256": sha256(ROOT / "assets/ming_market27.py"),
+            "store_sha256": sha256(ROOT / "assets/ming-store.py"),
+            "queries": {}, "categories": {}, "details": {}, "errors": [],
+            "scenario_completed": False,
+            "screenshots": {}, "network_or_installation_attempts_allowed": False,
+        }
+        self.addCleanup(self.save_report)
+        self.guards = []
+
+        # Guard the final action boundaries, without changing catalog content,
+        # search, renderer, installation states or availability-resolution logic.
+        for patcher in (
+            patch("urllib.request.OpenerDirector.open", side_effect=guarded),
+            patch.object(self.controller, "create_transaction", side_effect=guarded),
+        ):
+            guard = patcher.start()
+            self.guards.append(guard)
+            self.addCleanup(patcher.stop)
+            self.addCleanup(guard.assert_not_called)
+        self.uri_sink = patch.object(Gio.AppInfo, "launch_default_for_uri", return_value=True)
+        self.uri_launch = self.uri_sink.start()
+        self.addCleanup(self.uri_sink.stop)
+
+        self.window = self.store._build_window(self.app, self.controller)
+        self.addCleanup(self.window.destroy)
+        self.window.present()
+        self.search = self.wait(lambda w: isinstance(w, Gtk.SearchEntry))
+        self.page = self.wait(lambda w: w.has_css_class("store-page"))
+        self.scroller = self.page.get_parent()
+        # GtkScrolledWindow may place a GtkViewport around the child.
+        while not isinstance(self.scroller, Gtk.ScrolledWindow):
+            self.assertIsNotNone(self.scroller)
+            self.scroller = self.scroller.get_parent()
+        self.report["window_px"] = [self.window.get_width(), self.window.get_height()]
+        self.report["device_pixel_scale"] = self.window.get_scale_factor()
+
+    def save_report(self):
+        self.report["forbidden_calls_observed"] = sum(guard.call_count for guard in self.guards)
+        self.report["functional_checks_passed"] = (self.report["scenario_completed"]
+                                                   and not self.report["errors"]
+                                                   and not self.report["forbidden_calls_observed"])
+        (self.out / "result.json").write_text(json.dumps(self.report, ensure_ascii=False,
+                                                        indent=2) + "\n", encoding="utf-8")
+
+    def iteration(self):
+        self.GLib.MainContext.default().iteration(False)
+
+    def settle(self, seconds=.15):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            self.iteration()
+            time.sleep(.005)
+        self.Gdk.Display.get_default().sync()
+
+    def wait(self, match, root=None, timeout=30):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            self.iteration()
+            found = next((w for w in walk(root or self.window)
+                          if w.get_mapped() and match(w)), None)
+            if found is not None:
+                return found
+            time.sleep(.005)
+        raise AssertionError("expected mapped GTK control did not appear")
+
+    def labels(self, root):
+        return [w for w in walk(root)
+                if isinstance(w, self.Gtk.Label) and w.get_mapped()]
+
+    def button_labels(self, root):
+        return [w.get_label() for w in walk(root)
+                if isinstance(w, self.Gtk.Button) and w.get_mapped() and w.get_label()]
+
+    def button(self, root, label):
+        return self.wait(lambda w: isinstance(w, self.Gtk.Button)
+                         and w.get_label() == label, root)
+
+    def heading(self, text):
+        return self.wait(lambda w: isinstance(w, self.Gtk.Label)
+                         and w.has_css_class("store-heading")
+                         and w.get_text() == text, self.page)
+
+    def item_title(self, key):
+        return self.store.MARKET.title(self.vendor.get(key))
+
+    def result_button(self, key):
+        title = self.item_title(key)
+        return self.wait(lambda w: isinstance(w, self.Gtk.Button)
+                         and w.has_css_class("store-shortcut")
+                         and "厂商官方" in (w.get_tooltip_text() or "")
+                         and any(label.get_text() == title for label in self.labels(w)),
+                         self.page)
+
+    def choose(self, button):
+        self.assertTrue(button.get_mapped())
+        self.assertTrue(button.get_sensitive(), button.get_label())
+        # Exercise the same real Gtk.Button signal connected by _build_window.
+        # No controller navigation helpers or synthetic catalog rows are used.
+        button.emit("clicked")
+
+    def bounds(self, widget):
+        ok, rect = widget.compute_bounds(self.window)
+        self.assertTrue(ok)
+        return [round(rect.get_x()), round(rect.get_y()),
+                round(rect.get_width()), round(rect.get_height())]
+
+    def reveal(self, widget):
+        self.settle()
+        _, y, _, height = self.bounds(widget)
+        _, vy, _, viewport_height = self.bounds(self.scroller)
+        adjustment = self.scroller.get_vadjustment()
+        if y < vy or y + height > vy + viewport_height:
+            adjustment.set_value(max(0, adjustment.get_value() + y - vy - 8))
+        self.settle()
+
+    def label_metrics(self, label):
+        layout = label.get_layout()
+        _, logical = layout.get_pixel_extents()
+        shaped = json.loads(layout.serialize(self.Pango.LayoutSerializeFlags.OUTPUT).get_data())
+        fonts = sorted({run["font"]["description"] for line in shaped.get("output", {}).get("lines", [])
+                        for run in line.get("runs", []) if "font" in run})
+        font_px = []
+        for font in fonts:
+            description = self.Pango.FontDescription.from_string(font)
+            multiplier = 1 if description.get_size_is_absolute() else 96 / 72
+            font_px.append(round(description.get_size() * multiplier / self.Pango.SCALE, 3))
+        return {
+            "text": label.get_text(), "bounds": self.bounds(label),
+            "viewport_bounds": self.bounds(self.scroller), "line_count": layout.get_line_count(),
+            "logical_text_px": [logical.width, logical.height],
+            "ellipsized": layout.is_ellipsized(), "unknown_glyphs": layout.get_unknown_glyphs_count(),
+            "font_descriptions": fonts, "font_px_at_96dpi": font_px,
+        }
+
+    def capture(self, name):
+        self.settle(.25)
+        path = self.out / (name + ".png")
+        subprocess.run(["scrot", str(path)], check=True, timeout=8)
+        from PIL import Image
+        with Image.open(path) as image:
+            self.assertEqual(image.size, self.screen)
+            self.assertEqual(image.format, "PNG")
+        self.report["screenshots"][name] = {"path": path.name, "sha256": sha256(path)}
+
+    def enter_search(self, query, targets):
+        # If the sidebar is showing a featured page, click Discover first. All
+        # recorded search cases must use the real general-market search entry.
+        previous = self.search.get_text()
+        old_heading = next((w for w in self.labels(self.page)
+                            if w.has_css_class("store-heading")), None)
+        start = time.monotonic()
+        self.search.grab_focus()
+        self.search.set_text(query)
+        self.assertEqual(self.search.get_text(), query)
+        # SearchEntry debounces search-changed. Wait for a new results heading
+        # and the expected item, rather than reading the pre-debounce page.
+        if query != previous:
+            self.settle(.35)
+        result_heading = self.wait(lambda w: isinstance(w, self.Gtk.Label)
+                                   and w.has_css_class("store-heading")
+                                   and w.get_text().startswith("搜索结果 · ")
+                                   and (query == previous or w is not old_heading), self.page)
+        buttons = [self.result_button(key) for key in targets]
+        return result_heading, buttons, round((time.monotonic() - start) * 1000)
+
+    def result_measurement(self, button):
+        values = [self.label_metrics(w) for w in self.labels(button)
+                  if w.has_css_class("store-title") or w.has_css_class("store-summary")]
+        self.assertEqual(len(values), 2, values)
+        self.assertTrue(all(HAN.search(value["text"]) for value in values))
+        self.assertFalse(any(value["unknown_glyphs"] for value in values))
+        return values
+
+    def search_case(self, index, query, targets):
+        heading, buttons, elapsed = self.enter_search(query, targets)
+        self.reveal(buttons[0])
+        all_buttons = [w for w in walk(self.page) if isinstance(w, self.Gtk.Button)
+                       and w.has_css_class("store-shortcut") and w.get_mapped()]
+        names = [next(label.get_text() for label in self.labels(button)
+                      if label.has_css_class("store-title")) for button in all_buttons]
+        selected = {key: self.result_measurement(button) for key, button in zip(targets, buttons)}
+        self.report["queries"][query] = {
+            "entry_text": self.search.get_text(), "heading": heading.get_text(),
+            "render_time_ms_including_debounce": elapsed, "first_twelve_titles": names[:12],
+            "target_labels": selected,
+        }
+        if query in {"远程", "金山", "WorkBuddy", "网盘"}:
+            self.capture(f"search-{index:02d}")
+
+    def nav(self, name):
+        fold = next((w for w in walk(self.window) if isinstance(w, self.Gtk.Button)
+                     and w.get_mapped() and w.get_tooltip_text() == "侧栏"), None)
+        if fold:
+            self.choose(fold)
+        row = self.wait(lambda w: isinstance(w, self.Gtk.ListBoxRow)
+                        and getattr(w, "page_name", "") == name)
+        sidebar = row.get_parent()
+        if sidebar.get_selected_row() is row:
+            sidebar.emit("row-activated", row)
+        else:
+            sidebar.select_row(row)
+
+    def category_case(self, index, category, key):
+        self.nav("categories")
+        self.heading("分类")
+        row = self.wait(lambda w: isinstance(w, self.Adw.ActionRow)
+                        and w.get_title() == category, self.page)
+        self.reveal(row)
+        subtitle = row.get_subtitle()
+        self.assertIn("个条目", subtitle)
+        self.choose(self.button(row, "查看"))
+        self.heading(category)
+        result = self.result_button(key)
+        self.reveal(result)
+        self.report["categories"][category] = {
+            "category_row_subtitle": subtitle, "target_labels": self.result_measurement(result)}
+        if category in {"远程控制", "办公文档"}:
+            self.capture(f"category-{index:02d}")
+
+    def detail_case(self, index, key, query, expected_url):
+        item = self.vendor.get(key)
+        mode = item["installation_mode"]
+        _, buttons, _elapsed = self.enter_search(query, (key,))
+        result = buttons[0]
+        self.reveal(result)
+        self.choose(result)
+        title = self.item_title(key)
+        self.heading(title)
+        intro = self.wait(lambda w: isinstance(w, self.Adw.ActionRow)
+                          and w.get_title() == "软件介绍", self.page)
+        self.assertRegex(intro.get_subtitle(), HAN)
+        expected_caption = self.store.channel_caption(item)
+        source = self.wait(lambda w: isinstance(w, self.Adw.ActionRow)
+                           and expected_caption in w.get_subtitle(), self.page)
+        self.reveal(intro)
+        actions = self.button_labels(self.page)
+        website = self.button(intro, self.store.website_label(item))
+        self.assertIn("软件不会自动安装", website.get_tooltip_text())
+        self.assertEqual(self.store.official_link(item), expected_url)
+        if mode == "website":
+            forbidden = {"安装", "更新", "卸载", "使用本地 DEB", "选择 Wine 安装包",
+                         "在工具箱安装", "兼容助手", "检查软件源"}
+            self.assertFalse(forbidden.intersection(actions), actions)
+            self.assertFalse(hasattr(website, "store_action"))
+            self.assertFalse(item["enabled"])
+            self.assertTrue(item["disabled_reason"])
+            self.assertIn(item["disabled_reason"], source.get_subtitle())
+            with self.assertRaises(self.controller.core.ProviderUnavailable):
+                self.vendor.resolve(key)
+            disposition = "read-only official website; no local installation"
+        elif mode == "user-provided":
+            self.assertIn("使用本地 DEB", actions)
+            self.assertNotIn("安装", actions)
+            disposition = "verified UI requires user-provided local DEB; no direct installation asserted"
+        else:
+            self.assertEqual(mode, "catalog")
+            enabled = True
+            try:
+                self.vendor.resolve(key)
+            except self.controller.core.StoreError:
+                enabled = False
+            if enabled:
+                install = self.button(intro, "安装")
+                self.assertTrue(install.get_sensitive())
+            else:
+                blocked = self.button(intro, "暂不可安装")
+                self.assertFalse(blocked.get_sensitive())
+            disposition = ("direct package action available; not clicked or installed"
+                           if enabled else "package action disabled by real provider")
+        self.uri_launch.reset_mock()
+        self.choose(website)
+        self.uri_launch.assert_called_once_with(expected_url, None)
+        detail_labels = [self.label_metrics(w) for w in self.labels(intro)
+                         if w.get_text() in (intro.get_title(), intro.get_subtitle())]
+        self.assertTrue(any(value["text"] == intro.get_subtitle() for value in detail_labels))
+        self.assertFalse(any(value["unknown_glyphs"] for value in detail_labels))
+        self.report["details"][key] = {
+            "name": title, "installation_mode": mode, "channel": expected_caption,
+            "description": intro.get_subtitle(), "source_text": source.get_subtitle(),
+            "actual_buttons": actions, "clicked_browser_handoff": expected_url,
+            "disposition": disposition, "actually_installed": False,
+            "detail_labels": detail_labels,
+        }
+        if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat"}:
+            self.capture(f"detail-{index:02d}")
+        self.choose(self.wait(lambda w: isinstance(w, self.Gtk.Button)
+                              and w.get_tooltip_text() == "后退"))
+        self.result_button(key)
+
+    def record_case(self, name, function, *args):
+        try:
+            function(*args)
+        except Exception as exc:
+            self.report["errors"].append({"case": name, "error": str(exc)})
+            try:
+                self.capture(f"failure-{len(self.report['errors']):02d}")
+            except Exception as capture_error:
+                self.report["errors"].append({"case": name, "error": "capture failed: " + str(capture_error)})
+            # Recover through ordinary UI navigation so an independent failure
+            # doesn't suppress subsequent evidence.
+            try:
+                self.nav("home")
+                self.settle(.4)
+            except Exception:
+                pass
+        finally:
+            self.save_report()
+
+    def test_native_market(self):
+        self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
+        self.capture("home")
+        for index, (query, keys) in enumerate(QUERIES):
+            self.record_case("search:" + query, self.search_case, index, query, keys)
+        for index, (group, key) in enumerate(CATEGORIES):
+            self.record_case("category:" + group, self.category_case, index, group, key)
+        self.nav("home")
+        self.settle(.4)
+        for index, (key, query, url) in enumerate(DETAILS):
+            self.record_case("detail:" + key, self.detail_case, index, key, query, url)
+        self.report["scenario_completed"] = True
+        self.assertFalse(self.report["errors"], self.report["errors"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
