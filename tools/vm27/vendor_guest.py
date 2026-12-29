@@ -731,6 +731,10 @@ class Probe:
             if self.check_scope:
                 self.data["permission_scope"]["launches"].append(permissions["package_window"](pid,self.owned))
             require(check["run"]("xdotool", "getwindowpid", wid) == pid, "unstable-window")
+            if self.app == "workbuddy":
+                self.require_offline()
+                probe = runpy.run_path(str(ROOT / "session_probe.py"))["SessionProbe"]
+                self.residence = probe(self.app, self.owned, self.running(), int(pid))
             check["run"]("wmctrl", "-i", "-c", wid)
             self.advance("first" if self.stage == "offline" else "reopened", "still-running")
             return True
@@ -742,11 +746,16 @@ class Probe:
                 processes = self.running()
                 self.data.setdefault("remaining_at_nine", len(processes))
                 if processes and age < 20:
+                    self.residence.sample(processes)
                     return True
                 status = diagnostics["window_observations"](processes, check["run"])
                 require(status["mapped"] == 0, "window-open")
-                self.data.update(close_remaining=len(processes), window_closed=True)
-                self.note("background-resident" if processes else "normal-exit")
+                row = self.residence.finish(processes)
+                self.data.update(close_remaining=len(processes), window_closed=True, residence=row)
+                if processes:
+                    self.note("background-resident")
+                elif not (row["fatal_signal_exits"] or row["other_signal_exits"] or row["nonzero_exits"]):
+                    self.note("normal-exit")
                 self.advance("window-closed", "readback")
                 return True
             if self.running():

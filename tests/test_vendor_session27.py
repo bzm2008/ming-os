@@ -343,6 +343,8 @@ class VendorSession(unittest.TestCase):
         probe.steps, probe.start, probe.failure = guest.COLD_STEPS["install"], 0, "still-running"
         probe.data, probe.seen = {}, set()
         probe.running = mock.Mock(return_value={n:"/test" for n in range(10)})
+        probe.residence = mock.Mock()
+        probe.residence.finish.return_value = {"package_processes": 10}
         probe.require_offline = mock.Mock()
         windows = mock.Mock()
         windows.list_toplevels.return_value = []
@@ -359,7 +361,10 @@ class VendorSession(unittest.TestCase):
             visible.return_value = {"mapped":0}
             self.assertTrue(probe.tick())
             self.assertEqual(probe.stage, "window-closed")
-            self.assertEqual(probe.data, dict(remaining_at_nine=10, close_remaining=10, window_closed=True))
+            probe.residence.sample.assert_called_once_with(probe.running.return_value)
+            probe.residence.finish.assert_called_once_with(probe.running.return_value)
+            self.assertEqual(probe.data, dict(remaining_at_nine=10, close_remaining=10, window_closed=True,
+                                               residence={"package_processes":10}))
             self.assertEqual(probe.seen, {"background-resident"})
             self.assertEqual(probe.steps[-1], "done")
             self.assertNotIn("remove", probe.steps)

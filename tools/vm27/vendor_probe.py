@@ -20,6 +20,8 @@ from update_fixture import appliance, identity, require
 HERE = Path(__file__).resolve().parent
 DIAGNOSTICS = runpy.run_path(str(HERE.parent / "qa/vendor27/launch_diagnostics.py"))
 BOUNDARY = runpy.run_path(str(HERE.parent / "qa/vendor27/permission_boundary.py"),run_name="vendor_scope_host")
+RESIDENCE_PATH = HERE.parent / "qa/brands27/session_probe.py"
+RESIDENCE = runpy.run_path(str(RESIDENCE_PATH), run_name="vendor_residence_host")
 PIN = HERE / "vendor-candidate"
 RELEASE_PIN = HERE / "vendor-release-candidate"
 RELEASE_BRANCH = "refs/heads/codex/ming-os-27-release"
@@ -216,6 +218,8 @@ def result_data(vm, g):
     path = str(guest.result_path(OFFLINE.get(vm.phase, "install")))
     require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 24576, "result")
     data = json.loads(g.read_file(path))
+    if vm.vendor_check == "workbuddy" and "residence" in data:
+        current(vm)["residence"] = RESIDENCE["checked"](data.pop("residence"), data["close_remaining"])
     if vm.vendor_check in DIAGNOSTICS["TARGETS"] and "launch_samples" in data:
         current(vm)["launch_samples"] = DIAGNOSTICS["verified"](data.pop("launch_samples"))
     return data
@@ -261,6 +265,9 @@ def prepare(vm):
         g.mkdir(str(guest.ROOT))
         g.chmod(0o755, str(guest.ROOT))
         if vm.vendor_check == "workbuddy":
+            probe_path = str(guest.ROOT / RESIDENCE_PATH.name)
+            g.write(probe_path, RESIDENCE_PATH.read_bytes())
+            g.chmod(0o644, probe_path)
             g.write(str(guest.ROOT / "phase"), b"install")
             g.chmod(0o644, str(guest.ROOT / "phase"))
         qa = HERE.parent / "qa/vendor27"
@@ -411,7 +418,11 @@ def next_boot(vm, next_phase):
                 and "approved-provider" in report["observations"] and all(
                     s["phase"] == ("offline" if vm.phase == PHASE else "closed") for s in report["launch_samples"]),
                 "missing branded window evidence")
-        vm.report.setdefault("windows", []).append(validated_window(data, report["launch_samples"]))
+        window = validated_window(data, report["launch_samples"])
+        report["close_observation"] = RESIDENCE["classify"](report["residence"], window["close_remaining"])
+        if report["close_observation"] in ("owner-fault-signal", "abnormal-exit-observed"):
+            window["normal_exit"] = False
+        vm.report.setdefault("windows", []).append(window)
         new_result = str(guest.result_path(OFFLINE[next_phase]))
         require(not g.exists(new_result) and not g.is_symlink(new_result), "prior result")
         g.write(phase, OFFLINE[next_phase].encode())
