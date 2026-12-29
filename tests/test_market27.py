@@ -127,6 +127,21 @@ class MarketTests(unittest.TestCase):
         self.assertIn("浏览器", market.title(dep11))
         self.assertEqual((market.OTHER,), market.groups(dict(name="Unknown", categories=["GTK"])))
 
+    def test_local_writing_and_transcription_pilots_are_searchable_in_chinese(self):
+        vendor=self.registry.get("vendor-official")
+        for key,caption,terms in (
+            ("note-gen","NoteGen（笔记整理）",("biji","随手记","笔记整理")),
+            ("inknote","InkNote（Markdown 写作）",("ink note","xiezuo","文稿")),
+            ("noteboard","NoteBoard（本地笔记）",("本地笔记","ziliaozhengli")),
+            ("handy","Handy（语音输入）",("口述","听写","yuyinshuru")),
+            ("vibe","Vibe（录音转文字）",("会议","字幕","zhuanxie"))):
+            row=vendor.get(key)
+            self.assertEqual(caption,market.title(row))
+            for term in terms:
+                self.assertTrue(market.matches(row,term),term)
+            self.assertNotIn(key,market.DAILY)
+            self.assertEqual([], [k for _,ids in store.DISCOVERY for k in ids if k==key])
+
     def test_both_local_providers_filter_before_copying_and_return_detached_rows(self):
         class Unrelated(dict):
             def __deepcopy__(self, memo):

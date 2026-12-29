@@ -76,6 +76,9 @@ _add((OFFICE,), (
     ("obsidian", "知识库与笔记", "双链笔记 Markdown"),
     ("yank-note", "Markdown 笔记", "文档编辑"),
     ("marktext", "Markdown 编辑器", "文本写作"),
+    ("note-gen", "笔记整理", "NoteGen 本地笔记 笔记整理 随手记 文档 写作 AI 笔记 biji bijizhengli suishouji note gen"),
+    ("inknote", "Markdown 写作", "InkNote ink note 本地笔记 写作 文本编辑 作文 文稿 Markdown biji xiezuo wenben"),
+    ("noteboard", "本地笔记", "NoteBoard note board 笔记 文档整理 资料管理 biji wendang ziliaozhengli"),
     ("simple-scan", "扫描文档与照片", "扫描仪 saomiaoyi"),
     ("io.github.mihnea_radulescu.quickpdfjoin", "PDF 合并", "合并 PDF 拼接"),
 ))
@@ -131,6 +134,12 @@ _add((CLOUD,), (
     ("qbittorrent", "种子下载", "BT 下载 磁力"),
     ("biglybt", "种子下载", "BT 下载"),
     ("ming-share", "手机互传", "铭传 局域网传输 mingchuan"),
+))
+_add((TOOLS, AI), (
+    ("handy", "语音输入", "Handy 听写 本地转写 口述 录音转文字 离线 输入法 yuyin yuyinshuru tingxie"),
+))
+_add((MEDIA, AI), (
+    ("vibe", "录音转文字", "Vibe 语音 音频转写 会议 录音转文字 字幕 听写 视频 字幕整理 语音识别 zhuanxie luyin zimu"),
 ))
 _add((MEDIA,), (
     ("ming-music", "本地音乐与歌单", "听岚音乐 听岚 tinglan tinglanyinyue tlyy"),

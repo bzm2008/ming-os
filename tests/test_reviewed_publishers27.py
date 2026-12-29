@@ -21,7 +21,9 @@ def test_verified_package_points_to_one_exact_publisher_and_uses_verified_size()
     evidence = json.loads((QA / "deb-identities.json").read_bytes())["identities"]
     releases = json.loads((QA / "releases.json").read_bytes())["applications"]
     provider = core.VendorOfficialProvider(CATALOG)
-    assert set(core.PUBLISHER_DEB_PINS) == set(evidence) and len(evidence) == 9
+    pilots = json.loads((QA.parent / "desktop-pairs27/candidate-intake.json").read_bytes())
+    assert len(evidence) == 9 and not set(evidence).intersection(pilots)
+    assert set(core.PUBLISHER_DEB_PINS) == set(evidence) | set(pilots)
     assert HOLDS | core.VENDOR_PAGE_IDS == {row["app_id"] for row in provider.search("") if not row["enabled"]}
     for key, proof in evidence.items():
         app, = [row for row in releases if row["app_id"] == key]
@@ -37,6 +39,27 @@ def test_verified_package_points_to_one_exact_publisher_and_uses_verified_size()
         assert "--no-sandbox" not in proof["exec"]
         if key not in HOLDS:
             assert core.matches_publisher_deb(key, provider.resolve(key))
+
+
+def test_development_pairs_match_both_original_asset_and_control_identity():
+    pilots = json.loads((QA.parent / "desktop-pairs27/candidate-intake.json").read_bytes())
+    locked = json.loads((QA.parent / "desktop-pairs27/locks.json").read_bytes())
+    provider = core.VendorOfficialProvider(CATALOG)
+    assert set(pilots) == {"note-gen","inknote","noteboard","handy","vibe"}
+    for app, receipt in pilots.items():
+        current, previous = locked[app]["releases"]
+        assert current["sha256"] != previous["sha256"] and receipt["staging_scope"] == "isolated-candidate"
+        assert receipt["run"] in (52564755568,52565113117,52565618790)
+        for field in ("report_sha256","desktop_sha256","program_sha256","control_sha256","command_sha256"):
+            assert core.SHA256.fullmatch(receipt[field])
+        row = provider.resolve(app)
+        assert core.matches_publisher_deb(app, row)
+        assert row["package_name"] == receipt["package"] and row["desktop_ids"] == [receipt["desktop"]]
+        assert row["version"] == receipt["version"] and row["installed_size"] == receipt["declared_bytes"]
+        assert row["dependencies"] == [term.split(" | ")[0] for term in receipt["dependencies"].split(", ")]
+        assert row["download_url"] == current["url"] and row["identity"]["sha256"] == current["sha256"]
+        assert row["download_size"] == current["bytes"] and row["architectures"] == ["amd64"]
+        assert not core.matches_publisher_deb(app, dict(row, identity=dict(type="sha256",sha256=previous["sha256"])))
 
 
 @pytest.mark.parametrize("key", sorted(HOLDS))

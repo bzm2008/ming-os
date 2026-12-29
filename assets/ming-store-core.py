@@ -954,6 +954,11 @@ class MingOfficialProvider(CatalogProvider):
 # Only these exact public pages can be opened from the relevant catalog row.
 # An HTTPS publisher page is not an installer or evidence of compatibility.
 VENDOR_REVIEWED_PAGES = {
+    "vibe": "https://github.com/thewh1teagle/vibe/releases/tag/v3.4.0",
+    "handy": "https://github.com/cjpais/Handy/releases/tag/v0.10.3",
+    "noteboard": "https://github.com/CrazyFigure/NoteBoard/releases/tag/v0.9.19",
+    "inknote": "https://github.com/likehao19/InkNote/releases/tag/v0.2.23",
+    "note-gen": "https://github.com/codexu/note-gen/releases/tag/note-gen-v0.43.0",
     "alipan": "https://www.alipan.com/",
     "baidunetdisk": "https://pan.baidu.com/download",
     "bilibili": "https://www.bilibili.com/",
@@ -1048,7 +1053,7 @@ BRAND_DEB_PINS = {
         "url": "https://download.codebuddy.cn/workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
         "selector": "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb",
         "product_version": "5.11.8.45417984",
-        "note": "从腾讯官网下载，将同时核对厂商公布的版本、SHA256 和商店记录。使用 AI 前请核对账号套餐与资料权限。",
+        "note": "从腾讯官网下载，将同时核对厂商公布的版本、SHA256 和商店记录。关窗后可能继续在后台运行。使用 AI 前请核对账号套餐与资料权限。",
     },
     "dingtalk": {
         "package": "com.alibabainc.dingtalk", "version": "9.0.0.261201001",
@@ -1086,7 +1091,7 @@ BRAND_DEB_PINS = {
         "bytes": 373091976, "installed_size": 1436098325,
         "sha256": "e23750c4b55018d7693baf40f979cb58a7fc27817f25ca4aa8cb6cf3e9ea2226",
         "url": "https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",
-        "note": "官网地址随版本更新。仅接收与商店记录完全一致的安装包，使用 AI 前请核对账号套餐与资料权限。",
+        "note": "官网地址随版本更新。仅接收与商店记录完全一致的安装包，关窗后可能继续在后台运行。使用 AI 前请核对账号套餐与资料权限。",
     },
 }
 
@@ -1299,6 +1304,22 @@ def vendor_opener(app_id):
 # digests are required together. No mutable latest URLs or repository wildcards.
 # See tools/qa/domestic27/deb-identities.json for the two-version QA receipts.
 PUBLISHER_DEB_PINS = {
+    # Additional isolated release pilots, cross-checked against desktop-pairs27/candidate-intake.json.
+    "note-gen": ("note-gen", "0.43.0", "NoteGen.desktop", 28637314,
+        "8f4b46676d0e0b06794a49e6f26364fddbc0e4cf280e9696ca5f9ec535158231",
+        "https://github.com/codexu/note-gen/releases/download/note-gen-v0.43.0/NoteGen_0.43.0_amd64.deb"),
+    "inknote": ("ink-note", "0.2.23", "InkNote.desktop", 10648222,
+        "565d0ed3d25535ad3e2b0cae27f560c7ff357674a68089eb2e210361a51e5a8d",
+        "https://github.com/likehao19/InkNote/releases/download/v0.2.23/InkNote-Linux-x86_64.deb"),
+    "noteboard": ("note-board", "0.9.19", "NoteBoard.desktop", 16752106,
+        "78f2968354b1e64b37c47e3f139b3dde137ed00f044c27b459e62a5db67719e3",
+        "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.19/NoteBoard_0.9.19_amd64.deb"),
+    "handy": ("handy", "0.10.3", "Handy.desktop", 34923886,
+        "13e50de3a4dd43b91742659d332f3797bf365169444826bc7c0e7fc192c3550e",
+        "https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_amd64.deb"),
+    "vibe": ("vibe", "3.4.0", "vibe.desktop", 36107084,
+        "b70dd5037b50dd3cd067427805df61512d6fc350510e0d84f9a28bca7cfe4142",
+        "https://github.com/thewh1teagle/vibe/releases/download/v3.4.0/vibe_3.4.0_amd64.deb"),
     "drawio-desktop": ("draw.io", "33.0.9", "drawio.desktop", 127888256,
         "906389db3214e431909eff8b882f06cbd28df363fecc77def066b6ce0f4ca8de",
         "https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/drawio-amd64-33.0.9.deb"),

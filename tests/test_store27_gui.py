@@ -1,5 +1,6 @@
 """GTK smoke and deterministic queue tests. No download, install or authorization."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -354,12 +355,14 @@ vlc:
         apt.runner.assert_called_once()
         self.assertEqual(1, rows["ming-local"]["candidates"])
         self.assertEqual(1, rows["debian-apt"]["candidates"])
-        # C04 pins, two publisher pairs and one exact Tencent test candidate. Runtime
+        # Count exact development candidates only, without making a launch claim. Runtime
         # holds must not inflate the number of installable desktop releases.
         vendor = controller.catalog.registry.get("vendor-official")
         offered = {item["app_id"] for item in vendor.search("")
                    if item["enabled"] and item["installation_mode"] == "catalog"}
-        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext","workbuddy"})
+        pilots = json.loads((ROOT / "tools/qa/desktop-pairs27/candidate-intake.json").read_bytes())
+        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext","workbuddy"}
+                         | set(pilots))
         self.assertEqual(len(offered), rows["vendor-official"]["candidates"])
         self.assertEqual("不可用", rows["ming-official"]["capability"])
         self.assertFalse(controller.refresh_provider("ming-official")["ok"])

@@ -120,6 +120,12 @@ class MultimediaRuntimeContracts(unittest.TestCase):
             upstream, = [row for row in base["applications"] if row["app_id"] == key]
             release = upstream["releases"][0]
             pins[key] = (proof["package"], proof["version"], release["url"], release["sha256"])
+        pairs = ROOT / "tools/qa/desktop-pairs27"
+        locked = json.loads((pairs / "locks.json").read_bytes())
+        for key,proof in json.loads((pairs / "candidate-intake.json").read_bytes()).items():
+            self.assertNotIn(key,pins)
+            release = locked[key]["releases"][0]
+            pins[key] = (proof["package"],proof["version"],release["url"],release["sha256"])
         actual = set()
         for item in catalog["applications"]:
             if item.get("installation_mode")=="website":

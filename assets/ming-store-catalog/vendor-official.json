@@ -12,7 +12,7 @@
       "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["社交"], "vendor_homepage": "https://www.feishu.cn/download",
-      "installation_note": "飞书官网提供 Linux 安装包。请自行选择对应架构的 DEB，经本地安装器确认。商店未核实当前版本摘要。",
+      "installation_note": "官网提供 Linux 测试版。选择与你电脑架构相符的 DEB。安装前请确认来源及插件的使用范围。",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
@@ -49,7 +49,7 @@
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "已核对厂商 Linux DEB 摘要，安装和运行仍需验证。AI 功能可能需要登录和付费。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "已核对厂商 Linux DEB 摘要。关窗后可能继续在后台运行。AI 功能可能需要登录和付费。"
     },
     {
       "app_id": "todesk", "name": "ToDesk", "categories": ["远程控制"],
@@ -57,7 +57,7 @@
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "官方 DEB 下载长度未通过核验。远控功能和商业用途另受厂商许可限制。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "不同网络下的官方下载结果不一致。远控后台服务、安装及卸载行为仍待核实。"
     },
     {
       "app_id": "sunlogin", "name": "贝锐向日葵", "categories": ["远程控制"],
@@ -81,7 +81,7 @@
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商 Linux 下载地址已变化，当前安装包未通过核验。播放权限以平台授权为准。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "已核对官方 Linux 1.1.8 安装包。桌面入口和程序目录权限仍需核实，暂不提供直装。"
     },
     {
       "app_id": "netease-cloud-music", "name": "网易云音乐", "categories": ["影音娱乐"],
@@ -758,6 +758,194 @@
       "disabled_reason": "暂时无法完成官方发行信息复核。已暂停安装和更新。",
       "protected": false,
       "installed_size": 371048448
+    },
+    {
+      "app_id": "note-gen",
+      "name": "NoteGen",
+      "package_name": "note-gen",
+      "vendor_channel": "official-deb",
+      "availability": "direct",
+      "link_role": "download",
+      "version": "0.43.0",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [
+        "libappindicator3-1",
+        "libwebkit2gtk-4.1-0",
+        "libgtk-3-0"
+      ],
+      "summary": "整理本地笔记与 Markdown 文稿",
+      "license": "项目源码 GPL-3.0，安装包及其组件以项目随附许可为准。",
+      "categories": [
+        "办公文档"
+      ],
+      "vendor_homepage": "https://github.com/codexu/note-gen/releases/tag/note-gen-v0.43.0",
+      "download_url": "https://github.com/codexu/note-gen/releases/download/note-gen-v0.43.0/NoteGen_0.43.0_amd64.deb",
+      "download_size": 28637314,
+      "installed_size": 53654528,
+      "desktop_ids": [
+        "NoteGen.desktop"
+      ],
+      "installation_note": "智能功能需要单独配置服务。本地笔记可独立使用。 从项目官方发行页获取，按商店记录校验 SHA256。该版本正在进行兼容性测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "8f4b46676d0e0b06794a49e6f26364fddbc0e4cf280e9696ca5f9ec535158231"
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "inknote",
+      "name": "InkNote",
+      "package_name": "ink-note",
+      "vendor_channel": "official-deb",
+      "availability": "direct",
+      "link_role": "download",
+      "version": "0.2.23",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [
+        "libwebkit2gtk-4.1-0",
+        "libgtk-3-0"
+      ],
+      "summary": "编辑本地 Markdown 文件",
+      "license": "项目源码 MIT，安装包及其组件以项目随附许可为准。",
+      "categories": [
+        "办公文档"
+      ],
+      "vendor_homepage": "https://github.com/likehao19/InkNote/releases/tag/v0.2.23",
+      "download_url": "https://github.com/likehao19/InkNote/releases/download/v0.2.23/InkNote-Linux-x86_64.deb",
+      "download_size": 10648222,
+      "installed_size": 30012416,
+      "desktop_ids": [
+        "InkNote.desktop"
+      ],
+      "installation_note": "适合轻量写作。请先保存更改再升级。 从项目官方发行页获取，按商店记录校验 SHA256。该版本正在进行兼容性测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "565d0ed3d25535ad3e2b0cae27f560c7ff357674a68089eb2e210361a51e5a8d"
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "noteboard",
+      "name": "NoteBoard",
+      "package_name": "note-board",
+      "vendor_channel": "official-deb",
+      "availability": "direct",
+      "link_role": "download",
+      "version": "0.9.19",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [
+        "libayatana-appindicator3-1",
+        "libwebkit2gtk-4.1-0",
+        "libgtk-3-0"
+      ],
+      "summary": "整理笔记、文档和本地资料",
+      "license": "项目源码 AGPL-3.0，安装包及其组件以项目随附许可为准。",
+      "categories": [
+        "办公文档"
+      ],
+      "vendor_homepage": "https://github.com/CrazyFigure/NoteBoard/releases/tag/v0.9.19",
+      "download_url": "https://github.com/CrazyFigure/NoteBoard/releases/download/v0.9.19/NoteBoard_0.9.19_amd64.deb",
+      "download_size": 16752106,
+      "installed_size": 41377792,
+      "desktop_ids": [
+        "NoteBoard.desktop"
+      ],
+      "installation_note": "仅测试本地工作区，云端同步需另行配置。 从项目官方发行页获取，按商店记录校验 SHA256。该版本正在进行兼容性测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "78f2968354b1e64b37c47e3f139b3dde137ed00f044c27b459e62a5db67719e3"
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "handy",
+      "name": "Handy",
+      "package_name": "handy",
+      "vendor_channel": "official-deb",
+      "availability": "direct",
+      "link_role": "download",
+      "version": "0.10.3",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [
+        "libgtk-layer-shell0",
+        "libssl3t64",
+        "libappindicator3-1",
+        "libwebkit2gtk-4.1-0",
+        "libgtk-3-0"
+      ],
+      "summary": "把口述内容转成文字",
+      "license": "项目源码 MIT，安装包及其组件以项目随附许可为准。",
+      "categories": [
+        "输入法与系统工具"
+      ],
+      "vendor_homepage": "https://github.com/cjpais/Handy/releases/tag/v0.10.3",
+      "download_url": "https://github.com/cjpais/Handy/releases/download/v0.10.3/Handy_0.10.3_amd64.deb",
+      "download_size": 34923886,
+      "installed_size": 92101632,
+      "desktop_ids": [
+        "Handy.desktop"
+      ],
+      "installation_note": "语音模型需另行获取。使用时需要麦克风权限，安装不会启用录音。 从项目官方发行页获取，按商店记录校验 SHA256。该版本正在进行兼容性测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "13e50de3a4dd43b91742659d332f3797bf365169444826bc7c0e7fc192c3550e"
+      },
+      "enabled": true,
+      "protected": false
+    },
+    {
+      "app_id": "vibe",
+      "name": "Vibe",
+      "package_name": "vibe",
+      "vendor_channel": "official-deb",
+      "availability": "direct",
+      "link_role": "download",
+      "version": "3.4.0",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [
+        "ffmpeg",
+        "libxdo-dev",
+        "libayatana-appindicator3-1",
+        "libwebkit2gtk-4.1-0",
+        "libgtk-3-0"
+      ],
+      "summary": "整理本地录音、字幕与文字稿",
+      "license": "项目源码 MIT，安装包及其组件以项目随附许可为准。",
+      "categories": [
+        "影音娱乐"
+      ],
+      "vendor_homepage": "https://github.com/thewh1teagle/vibe/releases/tag/v3.4.0",
+      "download_url": "https://github.com/thewh1teagle/vibe/releases/download/v3.4.0/vibe_3.4.0_amd64.deb",
+      "download_size": 36107084,
+      "installed_size": 105029632,
+      "desktop_ids": [
+        "vibe.desktop"
+      ],
+      "installation_note": "转写模型需要另行获取。请只导入获准处理的音视频。 从项目官方发行页获取，按商店记录校验 SHA256。该版本正在进行兼容性测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "b70dd5037b50dd3cd067427805df61512d6fc350510e0d84f9a28bca7cfe4142"
+      },
+      "enabled": true,
+      "protected": false
     }
   ]
 }
