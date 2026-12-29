@@ -9,7 +9,10 @@ from PIL import Image, ImageOps
 
 # Reviewed 05 Live (52537807181) and cold desktop (52537807267). Ignore
 # translucent borders; the icon centre is identical at both Dock positions.
-GLYPH = 'add3d1759e90b9e08d6187fe988b0bade62fc28a478ab388ccf4d37aa753e1dd'
+# One antialiased row at y=763 differs by a single RGB level between
+# optical runs 52537807181 and 52539952550. The remaining 28x21 glyph
+# matches exactly in both as well as installed run 52537807267.
+GLYPH = '3a0b7f5f218e261be8e841757493348234bf3d235143e5496c0c8be0b3c0321f'
 
 
 def frame(vm):
@@ -23,7 +26,7 @@ def point(image):
     if image.size != (1280, 800):
         return None
     found = [x for x in (734,759) if hashlib.sha256(
-        image.crop((x-14,742,x+14,766)).convert('RGB').tobytes()).hexdigest() == GLYPH]
+        image.crop((x-14,742,x+14,763)).convert('RGB').tobytes()).hexdigest() == GLYPH]
     return (found[0],754) if len(found) == 1 else None
 
 
