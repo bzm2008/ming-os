@@ -1,0 +1,129 @@
+name: Ming 27 installed catalog Store lifecycle
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/catalog-installed27/request.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scope:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      apps: ${{ steps.select.outputs.apps }}
+      image: ${{ steps.select.outputs.image }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: select
+        run: |
+          python3 -B -m unittest discover -s tests -p test_catalog_installed27.py
+          python3 -IB tools/qa/catalog-installed27/selection.py >> "$GITHUB_OUTPUT"
+  installed:
+    needs: scope
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        app: ${{ fromJSON(needs.scope.outputs.apps) }}
+    env:
+      CATALOG_APP: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind candidate to successful image job and exact release source
+        id: image
+        env:
+          IMAGE_PIN: ${{ needs.scope.outputs.image }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          install -d -m700 "$RUNNER_TEMP/installed-catalog"
+          echo '{"passed":false,"stage":"candidate"}' > "$RUNNER_TEMP/installed-catalog/report.json"
+          read -r run sha digest bytes <<< "$IMAGE_PIN"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          for file in build.json audit.json profile.json index-check.json ming-os-27.0.0-amd64.iso; do
+            test -f "$RUNNER_TEMP/media/$file" && test ! -L "$RUNNER_TEMP/media/$file" || exit 1
+          done
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok==true and .rootfs.errors==[]' "$RUNNER_TEMP/media/audit.json"
+          jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          path: pinned-catalog-source
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-store.py
+            assets/ming-store-core.py
+            assets/ming-store-control.py
+            assets/ming-store-catalog/debian-apt.json
+          sparse-checkout-cone-mode: false
+      - name: Prepare private KVM and extract signed Debian indexes from exact ISO
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          echo '{"passed":false,"stage":"dependency-extraction"}' > "$RUNNER_TEMP/installed-catalog/report.json"
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            fdisk e2fsprogs python3-guestfs python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim squashfs-tools xorriso
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+          /usr/bin/python3 -IB tools/qa/domestic27/dependencies.py extract "$RUNNER_TEMP"
+      - name: Verify signed cache against the candidate baseline and fetch official exact archives
+        run: |
+          set -euo pipefail
+          echo '{"passed":false,"stage":"signed-prefetch"}' > "$RUNNER_TEMP/installed-catalog/report.json"
+          timeout 240s docker build --platform linux/amd64 -t ming-installed-catalog-apt - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update -qq && \
+              apt-get install --no-install-recommends -yqq ca-certificates gpgv python3
+          DOCKER
+          install -d -m700 "$RUNNER_TEMP/deps"
+          timeout --kill-after=8s 450s docker run --rm --init --platform linux/amd64 --user "$(id -u):$(id -g)" \
+            --read-only --cap-drop=ALL --security-opt=no-new-privileges --memory=1536m --cpus=2 \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=384m -e LC_ALL=C \
+            -v "$PWD/tools/qa/domestic27/dependencies.py:/dependencies.py:ro" \
+            -v "$PWD/tools/qa/catalog-installed27:/catalog:ro" \
+            -v "$RUNNER_TEMP/dependency-input:/input:ro" -v "$RUNNER_TEMP/deps:/output:rw" \
+            ming-installed-catalog-apt /usr/bin/python3 -IB /catalog/fetch.py "$CATALOG_APP"
+      - name: Actual Store search, install, authenticated desktop opens and uninstall on fresh installed KVM
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C pinned-catalog-source rev-parse HEAD)" = "$CANDIDATE_SHA"
+          sudo timeout --kill-after=15s 2100s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -B tools/qa/catalog-installed27/probe.py "$RUNNER_TEMP" "$CATALOG_APP"
+          jq -e '.passed and .stage=="verified" and .install.root_journal_confirmed and .remove.root_journal_confirmed
+            and .install.guest.cache_verified and .remove.guest["cold-reopened"].normal_exit
+            and .installed_by_actual_store_ui and .online_store_tested==false' "$RUNNER_TEMP/installed-catalog/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-installed-catalog-${{ matrix.app }}
+          path: ${{ runner.temp }}/installed-catalog/
+          if-no-files-found: error
+          retention-days: 14
