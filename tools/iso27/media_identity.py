@@ -42,7 +42,7 @@ def sanitize():
     # Do not accept CLI or environment paths, nor an installed system.
     base = Path('/target')
     check(Path('/.dockerenv').is_file() and Path.cwd() == Path('/src') and os.geteuid()==0)
-    check(os.environ.get('MING_ISO_PROFILE') == 'beta-candidate'
+    check(os.environ.get('MING_ISO_PROFILE') in ('beta-candidate', 'release-candidate')
           and (base/'tmp/ming-build/iso27/.building').is_file()
           and (base/'usr/sbin/policy-rc.d').is_file()
           and not (base/'etc/ming-os-build.json').exists()

@@ -4,7 +4,7 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
-if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate ]]; then
+if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate || ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
     python3 -IB tools/iso27/beta_profile.py readback
 fi
 [[ $(cat "$root/etc/ming-version") == "$(cat tools/iso27/version)" ]]

@@ -6,8 +6,8 @@ on:
         type: boolean
         default: false
   push:
-    branches: [codex/ming-os-27-rc3]
-    paths: ['tools/vm27/candidate']
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/vm27/release-candidate']
 permissions:
   actions: read
   contents: read
@@ -24,25 +24,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: github.workflow == 'Ming 27 isolated beta candidate'
+        if: github.workflow == 'Ming 27 isolated release candidate'
         with:
-          name: ming27-beta-${{ github.sha }}
+          name: ming27-release-${{ github.sha }}
           path: ${{ runner.temp }}/media
       - name: Bind media to the current ISO build
-        if: github.workflow == 'Ming 27 isolated beta candidate'
+        if: github.workflow == 'Ming 27 isolated release candidate'
         run: echo "CANDIDATE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
       - name: Fetch exact verified test build
-        if: github.workflow != 'Ming 27 isolated beta candidate'
+        if: github.workflow != 'Ming 27 isolated release candidate'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          read -r run sha digest < tools/vm27/candidate
+          read -r run sha digest < tools/vm27/release-candidate
           [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" \
-            '.head_sha==$sha and .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml"'
+            '.head_sha==$sha and .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e \
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
-          gh run download "$run" -n "ming27-beta-$sha" --dir "$RUNNER_TEMP/media"
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
           [[ $digest =~ ^[a-f0-9]{64}$ ]]
           jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"

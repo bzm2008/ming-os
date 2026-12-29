@@ -6,7 +6,12 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export DEBIAN_FRONTEND=noninteractive
 cd /tmp/ming-build
 MING_OS_VERSION=$(cat iso27/version)
-[[ "$MING_OS_VERSION" =~ ^27[.]0[.]0-(alpha|beta|rc)[.][0-9]{1,2}$ ]]
+case "$MING_ISO_PROFILE" in
+    release-candidate) [[ $MING_OS_VERSION == 27.0.0 ]] ;;
+    beta-candidate) [[ $MING_OS_VERSION == 27.0.0-rc.3 ]] ;;
+    vm-test) [[ $MING_OS_VERSION =~ ^27[.]0[.]0-(alpha|beta|rc)[.][0-9]{1,2}$ ]] ;;
+    *) exit 64 ;;
+esac
 export MING_USER=minglive MING_OS_VERSION
 install -d /usr/share/ming-os
 printf '%s\n' '青岚流光' >/usr/share/ming-os/display-codename
@@ -129,9 +134,8 @@ install -Dm644 assets/developer27/org.mingos.Developer1.service /usr/share/dbus-
 install -Dm644 assets/developer27/org.mingos.developer.policy /usr/share/polkit-1/actions/org.mingos.developer.policy
 install -Dm644 assets/developer27/ming-developer.service /usr/lib/systemd/system/ming-developer.service
 case "${MING_ISO_PROFILE:-vm-test}" in
-beta-candidate)
+beta-candidate|release-candidate)
     # No VM probes, synthetic account, first-login override or lab keys.
-    test "$MING_OS_VERSION" = 27.0.0-rc.3
     install -Dm644 LICENSE /usr/share/doc/ming-os/copyright
     test -x /usr/sbin/make-ssl-cert
     install -Dm644 iso27/ming-local-certificate.service /usr/lib/systemd/system/ming-local-certificate.service

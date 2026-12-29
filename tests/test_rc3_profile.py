@@ -36,6 +36,22 @@ def test_build_origin(bad):
         profile.receipt(ENV | bad)
 
 
+def test_release_identity_is_bound_to_its_own_branch_and_forward_route():
+    release_env = ENV | dict(MING_ISO_PROFILE='release-candidate',
+                             MING_BUILD_REF='refs/heads/codex/ming-os-27-release')
+    build = profile.receipt(release_env)
+    assert build['version'] == '27.0.0'
+    assert build['build_id'].startswith('2700-release-' + 'a'*12 + '-')
+    assert check.match(build, 'a'*40)
+    ab.validate_identity(build['version'], build['build_id'])
+    for wrong in ('MING_BUILD_REF', 'MING_ISO_PROFILE'):
+        with pytest.raises(ValueError):
+            profile.receipt(release_env | {wrong: ENV[wrong]})
+    for changed in ({'version': check.BETA}, {'profile': 'beta-candidate'},
+                    {'release_eligible': False}, {'build_id': profile.receipt(ENV)['build_id']}):
+        assert not check.match(build | changed, 'a'*40)
+
+
 def test_eligible_is_conditional_and_no_identity_crossover():
     build = profile.receipt(ENV)
     assert check.match(build, 'a'*40)

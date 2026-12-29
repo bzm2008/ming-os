@@ -1,4 +1,4 @@
-"""Issue only an embedded *format* receipt for a fresh, reviewed beta build.
+"""Issue only an embedded *format* receipt for a fresh, reviewed candidate build.
 
 This is never a publication grant. No private key is an input, and a device
 still needs an authenticated, approved, independently signed manifest.
@@ -13,6 +13,11 @@ import time
 
 VERSION = '27.0.0-rc.3'
 PROFILE = 'beta-candidate'
+# Bind each profile to the intended source branch and embedded identity.
+CANDIDATES = {
+    PROFILE: (VERSION, 'rc3', 'refs/heads/codex/ming-os-27-rc3'),
+    'release-candidate': ('27.0.0', 'release', 'refs/heads/codex/ming-os-27-release'),
+}
 BASE = 'debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f'
 OTA = 'a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a'
 FORBIDDEN = (
@@ -57,8 +62,11 @@ def sha(path):
 
 def receipt(env):
     commit = env['SOURCE_COMMIT']
-    require(re.fullmatch('[a-f0-9]{40}', commit) and env['MING_ISO_PROFILE'] == PROFILE
-            and env['MING_BUILD_BASE'] == BASE and env['MING_BUILD_REF'] == 'refs/heads/codex/ming-os-27-rc3'
+    profile = env['MING_ISO_PROFILE']
+    require(profile in CANDIDATES, 'unsupported candidate profile')
+    version, stage, branch = CANDIDATES[profile]
+    require(re.fullmatch('[a-f0-9]{40}', commit)
+            and env['MING_BUILD_BASE'] == BASE and env['MING_BUILD_REF'] == branch
             and env['MING_BUILD_REPOSITORY'] == 'bzm2008/ming-os'
             and re.fullmatch('[1-9][0-9]{5,16}', env['MING_BUILD_RUN'])
             and re.fullmatch('[1-9][0-9]*', env['MING_BUILD_ATTEMPT']),
@@ -66,13 +74,13 @@ def receipt(env):
     epoch = int(env['SOURCE_DATE_EPOCH'])
     require(1700000000 <= epoch <= time.time() + 600, 'invalid commit time')
     date = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime(epoch))
-    return dict(build_id='2700-rc3-' + commit[:12] + '-' + date, version=VERSION, source_commit=commit,
-                profile=PROFILE, release_eligible=True, architecture='amd64', xiahai_included=False)
+    return dict(build_id=f'2700-{stage}-{commit[:12]}-{date}', version=version, source_commit=commit,
+                profile=profile, release_eligible=True, architecture='amd64', xiahai_included=False)
 
 
 def validate(root, src, build, mapping):
-    require((root / 'etc/ming-version').read_text().strip() == VERSION
-            and (src / 'tools/iso27/version').read_text().strip() == VERSION, 'wrong version')
+    require((root / 'etc/ming-version').read_text().strip() == build['version']
+            and (src / 'tools/iso27/version').read_text().strip() == build['version'], 'wrong version')
     require((root / 'etc/machine-id').read_bytes() == b'', 'persistent machine identity')
     for name in FORBIDDEN:
         require(not os.path.lexists(root / name), 'unexpected runtime path: ' + name)

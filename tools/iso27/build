@@ -3,14 +3,18 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && $PWD == /src && ! -e /target && -d /out && $SOURCE_COMMIT =~ ^[a-f0-9]{40}$ ]]
 export DEBIAN_FRONTEND=noninteractive
 export MING_ISO_PROFILE=${MING_ISO_PROFILE:-vm-test}
-[[ $MING_ISO_PROFILE == vm-test || $MING_ISO_PROFILE == beta-candidate ]]
-if [[ $MING_ISO_PROFILE == beta-candidate ]]; then
+case "$MING_ISO_PROFILE" in
+    vm-test) candidate=false ;;
+    beta-candidate|release-candidate) candidate=true ;;
+    *) exit 64 ;;
+esac
+if [[ $candidate == true ]]; then
     [[ $SOURCE_DATE_EPOCH =~ ^[1-9][0-9]{9}$ && $MING_BUILD_RUN =~ ^[0-9]+$ ]]
     test ! -e /out/build.json
     test ! -e /out/profile.json
     sha256sum --check /cache/base.sha256
 fi
-apt-get -o Acquire::Retries=3 update -qq
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
 apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends zstd xorriso grub-pc-bin grub-efi-amd64-bin grub-common mtools squashfs-tools \
     rsync jq minisign ca-certificates gnupg gpgv apt-utils qt6-l10n-tools python3-gi python3-gi-cairo python3-pil meson ninja-build build-essential pkg-config libcmocka-dev \
     libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev libxcb-damage0-dev \
@@ -45,7 +49,7 @@ cp /target/etc/ming-release /target/etc/os-release.new
 mv -f /target/etc/os-release.new /target/etc/os-release
 chroot /target bash /tmp/ming-build/tools/iso27-apps/install
 bash tools/iso27/local-repo
-if [[ $MING_ISO_PROFILE == beta-candidate ]]; then
+if [[ $candidate == true ]]; then
     bash tools/iso27/source-map
     python3 -IB tools/iso27/media_identity.py
     chroot /target dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\n' > /out/versions.tsv
@@ -57,7 +61,7 @@ rm -f /target/usr/sbin/policy-rc.d /target/var/lib/dbus/machine-id /target/var/l
 # The Debian skeleton may create an empty root SSH directory. Only rmdir
 # on this disposable, freshly debootstrapped root is allowed. Neither a
 # linked directory nor one containing a file may be emptied or shipped.
-if [[ $MING_ISO_PROFILE == beta-candidate && -d /target/root/.ssh ]]; then
+if [[ $candidate == true && -d /target/root/.ssh ]]; then
     [[ ! -L /target/root && ! -L /target/root/.ssh ]]
     rmdir -- /target/root/.ssh
 fi
@@ -65,15 +69,20 @@ fi
 ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
 version=$(cat tools/iso27/version)
-[[ $version =~ ^27[.]0[.]0-(alpha|beta|rc)[.]([0-9]{1,2})$ ]]
-channel=${BASH_REMATCH[1]}
-number=${BASH_REMATCH[2]}
-label=${channel^}
-if [[ $channel == rc ]]; then label=RC; fi
-title="Ming OS 27.0.0 $label $number"
+if [[ $MING_ISO_PROFILE == release-candidate ]]; then
+    [[ $version == 27.0.0 ]]
+    title="Ming OS 27.0.0"
+else
+    [[ $version =~ ^27[.]0[.]0-(alpha|beta|rc)[.]([0-9]{1,2})$ ]]
+    channel=${BASH_REMATCH[1]}
+    number=${BASH_REMATCH[2]}
+    label=${channel^}
+    if [[ $channel == rc ]]; then label=RC; fi
+    title="Ming OS 27.0.0 $label $number"
+fi
 echo "$title amd64" >/disc/.disk/info
 root=/target
-if [[ $MING_ISO_PROFILE == beta-candidate ]]; then
+if [[ $candidate == true ]]; then
     python3 -IB tools/iso27/beta_profile.py issue
 else
     id="2700-${channel}${number}-${SOURCE_COMMIT:0:12}-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -119,7 +128,7 @@ xorriso -indev "$iso" -report_el_torito plain >boot.txt
 grep 'BIOS' boot.txt
 grep 'UEFI' boot.txt
 sha256sum "$iso" >SHA256SUMS
-if [[ $MING_ISO_PROFILE == beta-candidate ]]; then
+if [[ $candidate == true ]]; then
     # Compare the image we will actually hand off, not just the staging root.
     for component in filesystem.squashfs filesystem.size vmlinuz initrd.img; do
         xorriso -osirrox on -indev "$iso" -extract "/live/$component" "/tmp/read-$component" >/dev/null 2>&1

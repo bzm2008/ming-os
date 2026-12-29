@@ -12,7 +12,7 @@ root=$stage/root
 export PYTHONDONTWRITEBYTECODE=1
 cd "$repo"
 options=(-Dtests=true)
-if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate ]]; then
+if [[ ${MING_ISO_PROFILE:-vm-test} == beta-candidate || ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
     # Build tests as separate binaries, never install them. Keep the
     # desktop optimized, with hardening and without embedded build paths.
     options+=(-Doptimization=2 -Ddebug=false -Db_ndebug=false -Dstrip=true)

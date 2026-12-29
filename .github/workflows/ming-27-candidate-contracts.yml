@@ -1,14 +1,14 @@
-name: Ming 27 beta source contracts
+name: Ming 27 release source contracts
 on:
   push:
-    branches: [codex/ming-os-27-rc3]
-    paths: ['tools/qa/rc3-contracts']
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/release-contracts']
 permissions:
   contents: read
 jobs:
   unit-and-contract-tests:
     name: unit-and-contract-tests
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-rc3'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
     runs-on: ubuntu-24.04
     container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
     timeout-minutes: 20

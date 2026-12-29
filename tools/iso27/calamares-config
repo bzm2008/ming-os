@@ -38,10 +38,14 @@ style:
     SidebarTextCurrent: "#ffffff"
     SidebarBackgroundCurrent: "#087358"
 EOF
-channel=${MING_OS_VERSION#27.0.0-}
-channel=${channel/./ }
-channel=${channel/rc /RC }
-sed -i "s|__MING_DISPLAY_VERSION__|27.0.0 ${channel^}|g" branding/ming/branding.desc
+display_version=27.0.0
+if [[ $MING_OS_VERSION != "$display_version" ]]; then
+    channel=${MING_OS_VERSION#27.0.0-}
+    channel=${channel/./ }
+    channel=${channel/rc /RC }
+    display_version+=" ${channel^}"
+fi
+sed -i "s|__MING_DISPLAY_VERSION__|$display_version|g" branding/ming/branding.desc
 cat >branding/ming/stylesheet.qss <<'QSS'
 #sidebarApp {background:#e2f3ec; color:#193b32}
 /* Debian's 3.3.14 users widget only reads doAutologin. Make its static

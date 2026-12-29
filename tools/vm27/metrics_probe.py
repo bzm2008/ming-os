@@ -6,7 +6,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from candidate_identity import BETA
+from candidate_identity import PROFILES
 from update_fixture import appliance, identity, require
 
 PAYLOAD = '/usr/local/lib/ming-qa-rc3-idle'
@@ -71,7 +71,7 @@ def stage_cleanup_control(g):
 def read_cleanup_control(vm):
     require(vm.extended and vm.metrics and vm.proc.poll()==0, 'expected stopped extended VM')
     with appliance(vm,True) as (g,build):
-        require(build['version']==BETA and not g.exists(SCRATCH) and not g.is_symlink(SCRATCH),
+        require(build['version'] in PROFILES and not g.exists(SCRATCH) and not g.is_symlink(SCRATCH),
                 'interrupted beta scratch was not reclaimed')
         for path in NEIGHBORS:
             require(g.is_file(path) and g.realpath(path)==path and g.read_file(path)==MARKER
@@ -84,7 +84,7 @@ def read_cleanup_control(vm):
 
 def prepare(vm):
     build = identity(vm)
-    if build['version'] != BETA:
+    if build['version'] not in PROFILES:
         return
     require(os.environ.get('CI') == 'true' and vm.metrics and (vm.extended or vm.lightweight_check)
             and vm.proc.poll() == 0 and vm.memory in (2048, 4096), 'expected stopped CI disk')
