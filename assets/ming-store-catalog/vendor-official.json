@@ -186,8 +186,8 @@
       "license": "厂商许可协议", "categories": ["办公"], "vendor_homepage": "https://xmind.com/download",
       "download_url": "https://dl3.xmind.app/Xmind-for-Linux-amd64bit-27.02.04042-202612282018.deb",
       "download_size": 243676418, "installed_size": 533586944, "desktop_ids": ["xmind.desktop"],
-      "installation_note": "Xmind 官方发布的思维导图软件。下载后核对项目固定 SHA256；首次启动需由用户阅读许可及自愿选择是否登录；正式候选运行仍待验证。",
-      "identity": {"type": "sha256", "sha256": "3d49f29317b092d87fb0a7f01f6ca16d2fabe8564eb3d890bcac7feab058bd49"}, "enabled": true, "protected": false
+      "installation_note": "此版 Xmind 的渲染进程未启用预期的沙盒隔离，已暂停安装和更新。", "disabled_reason": "此版 Xmind 的渲染进程未启用预期的沙盒隔离，已暂停安装和更新。",
+      "identity": {"type": "sha256", "sha256": "3d49f29317b092d87fb0a7f01f6ca16d2fabe8564eb3d890bcac7feab058bd49"}, "enabled": false, "protected": false
     },
     {
       "app_id": "utools", "name": "uTools", "package_name": "utools",
@@ -195,8 +195,270 @@
       "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://www.u-tools.cn/download/",
       "download_url": "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb",
       "download_size": 93625264, "installed_size": 316541952, "desktop_ids": ["utools.desktop"],
-      "installation_note": "uTools 官方发布的效率工具。只接受官方版本下载入口对指定 CDN 文件的临时重定向，并核对项目固定 SHA256；插件与账号由用户自行确认；正式候选运行仍待验证。",
-      "identity": {"type": "sha256", "sha256": "bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3"}, "enabled": true, "protected": false
+      "installation_note": "此版 uTools 未正常打开主窗口，渲染进程也未通过隔离检查。已暂停安装和更新。", "disabled_reason": "此版 uTools 未正常打开主窗口，渲染进程也未通过隔离检查。已暂停安装和更新。",
+      "identity": {"type": "sha256", "sha256": "bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3"}, "enabled": false, "protected": false
+    },
+    {
+      "app_id": "switchhosts",
+      "name": "SwitchHosts",
+      "package_name": "switch-hosts",
+      "version": "5.0.4",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 Apache-2.0，软件包以发布者随附许可为准。",
+      "categories": [
+        "开发"
+      ],
+      "vendor_homepage": "https://github.com/oldj/SwitchHosts/releases/tag/v5.0.4",
+      "download_url": "https://github.com/oldj/SwitchHosts/releases/download/v5.0.4/SwitchHosts-5.0.4-linux-amd64.deb",
+      "download_size": 5466180,
+      "desktop_ids": [
+        "SwitchHosts.desktop"
+      ],
+      "installation_note": "切换本机 hosts 配置。修改系统配置需要另行授权，请先核对内容。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "d0e6efade2b5229c20780ecd183d669c193b15055eb19601e7523ea688c7f640"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 11778048
+    },
+    {
+      "app_id": "tiny-rdm",
+      "name": "Tiny RDM",
+      "package_name": "tinyrdm",
+      "version": "1.2.7",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 GPL-3.0，软件包以发布者随附许可为准。",
+      "categories": [
+        "开发"
+      ],
+      "vendor_homepage": "https://github.com/tiny-craft/tiny-rdm/releases/tag/v1.2.7",
+      "download_url": "https://github.com/tiny-craft/tiny-rdm/releases/download/v1.2.7/tiny-rdm_1.2.7_linux_amd64_webkit2_41.deb",
+      "download_size": 7144260,
+      "desktop_ids": [
+        "tiny-rdm.desktop"
+      ],
+      "installation_note": "管理 Redis 数据库。连接信息由你提供，请仅访问有权限的数据库。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。 安装空间为按软件包内容估算的值，不含其他依赖。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "3b89658d18b5331155d8380d327290921d867291a63d475e128aafc330401c0c"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 28876800
+    },
+    {
+      "app_id": "rubick",
+      "name": "Rubick",
+      "package_name": "rubick",
+      "version": "4.3.8",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 MIT，软件包以发布者随附许可为准。",
+      "categories": [
+        "工具"
+      ],
+      "vendor_homepage": "https://github.com/rubickCenter/rubick/releases/tag/v4.3.8",
+      "download_url": "https://github.com/rubickCenter/rubick/releases/download/v4.3.8/rubick_4.3.8_amd64.deb",
+      "download_size": 76534132,
+      "desktop_ids": [
+        "rubick.desktop"
+      ],
+      "installation_note": "旧版 Rubick 实测关闭了渲染进程沙盒。当前版本完成隔离复核前暂停安装和更新。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "aee56242ac6267f963f89ec211878ce8f920a411abfa9e5068d013c7427ceb26"
+      },
+      "enabled": false,
+      "protected": false,
+      "installed_size": 301175808,
+      "disabled_reason": "旧版 Rubick 实测关闭了渲染进程沙盒。当前版本完成隔离复核前暂停安装和更新。"
+    },
+    {
+      "app_id": "picgo",
+      "name": "PicGo",
+      "package_name": "picgo",
+      "version": "3.1.0",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 MIT，软件包以发布者随附许可为准。",
+      "categories": [
+        "工具"
+      ],
+      "vendor_homepage": "https://github.com/Molunerfinn/PicGo/releases/tag/v3.1.0",
+      "download_url": "https://github.com/Molunerfinn/PicGo/releases/download/v3.1.0/PicGo-3.1.0-amd64.deb",
+      "download_size": 118703464,
+      "desktop_ids": [
+        "PicGo.desktop"
+      ],
+      "installation_note": "管理图片上传。使用前请检查目标图床和图片内容。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "530e7ed541f640518a6b6ce89bdaaf6ca4509d0542d1958c51f3653e1dad1eff"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 458042368
+    },
+    {
+      "app_id": "yank-note",
+      "name": "Yank Note",
+      "package_name": "yank.note",
+      "version": "3.93.1",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 AGPL-3.0，软件包以发布者随附许可为准。",
+      "categories": [
+        "办公"
+      ],
+      "vendor_homepage": "https://github.com/purocean/yn/releases/tag/v3.93.1",
+      "download_url": "https://github.com/purocean/yn/releases/download/v3.93.1/Yank-Note-linux-amd64-3.93.1.deb",
+      "download_size": 129691170,
+      "desktop_ids": [
+        "yank-note.desktop"
+      ],
+      "installation_note": "编写与预览 Markdown 笔记。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "69156aa70cbf76602fdd6c54e6bb7b5d57753004bebac268e3a5a56ccf3d9a3a"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 484414464
+    },
+    {
+      "app_id": "openlist-desktop",
+      "name": "OpenList Desktop",
+      "package_name": "open-list-desktop",
+      "version": "0.9.1",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 GPL-3.0，软件包以发布者随附许可为准。",
+      "categories": [
+        "工具"
+      ],
+      "vendor_homepage": "https://github.com/OpenListTeam/OpenList-Desktop/releases/tag/v0.9.1",
+      "download_url": "https://github.com/OpenListTeam/OpenList-Desktop/releases/download/v0.9.1/OpenList-Desktop_0.9.1_amd64.deb",
+      "download_size": 52863000,
+      "desktop_ids": [
+        "OpenList-Desktop.desktop"
+      ],
+      "installation_note": "管理网络存储。网络连接与服务配置需要你单独确认。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "d9591b8c2970a8ad5c2ae1d50873545b260ccba1ac47fbc5ad1972d038242534"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 142347264
+    },
+    {
+      "app_id": "motrix",
+      "name": "Motrix",
+      "package_name": "motrix",
+      "version": "2.7.2",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 MIT，软件包以发布者随附许可为准。",
+      "categories": [
+        "工具"
+      ],
+      "vendor_homepage": "https://github.com/agalwood/Motrix/releases/tag/v2.7.2",
+      "download_url": "https://github.com/agalwood/Motrix/releases/download/v2.7.2/Motrix_2.7.2_amd64.deb",
+      "download_size": 113026952,
+      "desktop_ids": [
+        "motrix.desktop"
+      ],
+      "installation_note": "管理本地下载任务。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "d1051b755f06b60a7006305e6e8f10194228b5d6af1f5fe92d9ae5868b0d4198"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 336811008
+    },
+    {
+      "app_id": "marktext",
+      "name": "MarkText",
+      "package_name": "marktext",
+      "version": "0.24.0",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 MIT，软件包以发布者随附许可为准。",
+      "categories": [
+        "办公"
+      ],
+      "vendor_homepage": "https://github.com/marktext/marktext/releases/tag/v0.24.0",
+      "download_url": "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-linux-0.24.0.deb",
+      "download_size": 139357244,
+      "desktop_ids": [
+        "marktext.desktop"
+      ],
+      "installation_note": "编辑 Markdown 文档。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "3c668b582bc5f18686bf9b47879f3b3e93a41c5e154fb35e00ac85c4c68137ed"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 467923968
+    },
+    {
+      "app_id": "drawio-desktop",
+      "name": "draw.io Desktop",
+      "package_name": "draw.io",
+      "version": "33.0.9",
+      "architectures": [
+        "amd64"
+      ],
+      "install_method": "vendor-deb",
+      "dependencies": [],
+      "license": "项目源码 GPL-3.0，软件包以发布者随附许可为准。",
+      "categories": [
+        "办公"
+      ],
+      "vendor_homepage": "https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9",
+      "download_url": "https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/drawio-amd64-33.0.9.deb",
+      "download_size": 127888256,
+      "desktop_ids": [
+        "drawio.desktop"
+      ],
+      "installation_note": "离线绘制流程图和架构图。 从项目官方发行页直接下载。已核对下载文件和软件包身份，功能兼容性仍在测试。",
+      "identity": {
+        "type": "sha256",
+        "sha256": "906389db3214e431909eff8b882f06cbd28df363fecc77def066b6ce0f4ca8de"
+      },
+      "enabled": true,
+      "protected": false,
+      "installed_size": 371048448
     }
   ]
 }

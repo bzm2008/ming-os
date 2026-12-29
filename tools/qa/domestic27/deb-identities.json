@@ -6,8 +6,11 @@
       "digest": "sha256:7026e6d71621c087fb43a64b4c0e33003beecd39100a41531bf71976ff4235eb",
       "exec": "/opt/drawio/drawio %U",
       "from_version": "33.0.6",
+      "installed_bytes": 371048448,
       "package": "draw.io",
       "run": 52511963565,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "33.0.9"
     },
     "marktext": {
@@ -16,8 +19,11 @@
       "digest": "sha256:7026e6d71621c087fb43a64b4c0e33003beecd39100a41531bf71976ff4235eb",
       "exec": "/opt/MarkText/marktext %U",
       "from_version": "0.23.0",
+      "installed_bytes": 467923968,
       "package": "marktext",
       "run": 52511963565,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "0.24.0"
     },
     "motrix": {
@@ -26,8 +32,11 @@
       "digest": "sha256:7026e6d71621c087fb43a64b4c0e33003beecd39100a41531bf71976ff4235eb",
       "exec": "/opt/Motrix/motrix %U",
       "from_version": "2.7.1",
+      "installed_bytes": 336811008,
       "package": "motrix",
       "run": 52511963565,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "2.7.2"
     },
     "openlist-desktop": {
@@ -36,8 +45,11 @@
       "digest": "sha256:7026e6d71621c087fb43a64b4c0e33003beecd39100a41531bf71976ff4235eb",
       "exec": "openlist-desktop %u",
       "from_version": "0.9.0",
+      "installed_bytes": 142347264,
       "package": "open-list-desktop",
       "run": 52511963565,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "0.9.1"
     },
     "picgo": {
@@ -46,8 +58,11 @@
       "digest": "sha256:6191c6a8c47cb9d5847e285fb65264e01de9c0fac9a775813f04c4c324de60fd",
       "exec": "/opt/PicGo/PicGo %U",
       "from_version": "3.0.5",
+      "installed_bytes": 458042368,
       "package": "picgo",
       "run": 52511963565,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "3.1.0"
     },
     "rubick": {
@@ -56,8 +71,11 @@
       "digest": "sha256:06e352fc5a2c8ef7d25443b3b1fa15119e66527fb2116168cda3efc55212901d",
       "exec": "/opt/rubick/rubick %U",
       "from_version": "4.3.7",
+      "installed_bytes": 301175808,
       "package": "rubick",
       "run": 52511306926,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "4.3.8"
     },
     "switchhosts": {
@@ -66,8 +84,11 @@
       "digest": "sha256:06e352fc5a2c8ef7d25443b3b1fa15119e66527fb2116168cda3efc55212901d",
       "exec": "switchhosts",
       "from_version": "5.0.3",
+      "installed_bytes": 11778048,
       "package": "switch-hosts",
       "run": 52511306926,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "5.0.4"
     },
     "tiny-rdm": {
@@ -76,8 +97,11 @@
       "digest": "sha256:06e352fc5a2c8ef7d25443b3b1fa15119e66527fb2116168cda3efc55212901d",
       "exec": "/usr/local/bin/tiny-rdm %U",
       "from_version": "1.2.6",
+      "installed_bytes": 28876800,
       "package": "tinyrdm",
       "run": 52511306926,
+      "size_run": 52516277188,
+      "size_source": "estimated-4k-blocks",
       "version": "1.2.7"
     },
     "yank-note": {
@@ -86,8 +110,11 @@
       "digest": "sha256:6191c6a8c47cb9d5847e285fb65264e01de9c0fac9a775813f04c4c324de60fd",
       "exec": "\"/opt/Yank Note/yank-note\" %U",
       "from_version": "3.93.0",
+      "installed_bytes": 484414464,
       "package": "yank.note",
       "run": 52511963565,
+      "size_run": 52515341566,
+      "size_source": "Installed-Size",
       "version": "3.93.1"
     }
   },

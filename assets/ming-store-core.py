@@ -1036,6 +1036,54 @@ def vendor_opener(app_id):
     return open_deb
 
 
+# Reviewed GitHub Releases objects. Matching names, release paths and byte
+# digests are required together. No mutable latest URLs or repository wildcards.
+# See tools/qa/domestic27/deb-identities.json for the two-version QA receipts.
+PUBLISHER_DEB_PINS = {
+    "drawio-desktop": ("draw.io", "33.0.9", "drawio.desktop", 127888256,
+        "906389db3214e431909eff8b882f06cbd28df363fecc77def066b6ce0f4ca8de",
+        "https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/drawio-amd64-33.0.9.deb"),
+    "marktext": ("marktext", "0.24.0", "marktext.desktop", 139357244,
+        "3c668b582bc5f18686bf9b47879f3b3e93a41c5e154fb35e00ac85c4c68137ed",
+        "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-linux-0.24.0.deb"),
+    "motrix": ("motrix", "2.7.2", "motrix.desktop", 113026952,
+        "d1051b755f06b60a7006305e6e8f10194228b5d6af1f5fe92d9ae5868b0d4198",
+        "https://github.com/agalwood/Motrix/releases/download/v2.7.2/Motrix_2.7.2_amd64.deb"),
+    "openlist-desktop": ("open-list-desktop", "0.9.1", "OpenList-Desktop.desktop", 52863000,
+        "d9591b8c2970a8ad5c2ae1d50873545b260ccba1ac47fbc5ad1972d038242534",
+        "https://github.com/OpenListTeam/OpenList-Desktop/releases/download/v0.9.1/OpenList-Desktop_0.9.1_amd64.deb"),
+    "picgo": ("picgo", "3.1.0", "PicGo.desktop", 118703464,
+        "530e7ed541f640518a6b6ce89bdaaf6ca4509d0542d1958c51f3653e1dad1eff",
+        "https://github.com/Molunerfinn/PicGo/releases/download/v3.1.0/PicGo-3.1.0-amd64.deb"),
+    "rubick": ("rubick", "4.3.8", "rubick.desktop", 76534132,
+        "aee56242ac6267f963f89ec211878ce8f920a411abfa9e5068d013c7427ceb26",
+        "https://github.com/rubickCenter/rubick/releases/download/v4.3.8/rubick_4.3.8_amd64.deb"),
+    "switchhosts": ("switch-hosts", "5.0.4", "SwitchHosts.desktop", 5466180,
+        "d0e6efade2b5229c20780ecd183d669c193b15055eb19601e7523ea688c7f640",
+        "https://github.com/oldj/SwitchHosts/releases/download/v5.0.4/SwitchHosts-5.0.4-linux-amd64.deb"),
+    "tiny-rdm": ("tinyrdm", "1.2.7", "tiny-rdm.desktop", 7144260,
+        "3b89658d18b5331155d8380d327290921d867291a63d475e128aafc330401c0c",
+        "https://github.com/tiny-craft/tiny-rdm/releases/download/v1.2.7/tiny-rdm_1.2.7_linux_amd64_webkit2_41.deb"),
+    "yank-note": ("yank.note", "3.93.1", "yank-note.desktop", 129691170,
+        "69156aa70cbf76602fdd6c54e6bb7b5d57753004bebac268e3a5a56ccf3d9a3a",
+        "https://github.com/purocean/yn/releases/download/v3.93.1/Yank-Note-linux-amd64-3.93.1.deb"),
+}
+
+
+def matches_publisher_deb(app_id, item):
+    pin = PUBLISHER_DEB_PINS.get(app_id)
+    if not pin or type(item) is not dict or item.get("app_id") != app_id:
+        return False
+    package, version, desktop, size, digest, url = pin
+    return (item.get("package_name") == package and item.get("version") == version
+            and item.get("architectures") == ["amd64"] and item.get("desktop_ids") == [desktop]
+            and item.get("download_url") == url and item.get("download_size") == size
+            and type(item["download_size"]) is int and item.get("install_method") == "vendor-deb"
+            and item.get("identity") == {"type": "sha256", "sha256": digest}
+            and item.get("enabled") is True and item.get("protected") is False
+            and item.get("installation_mode", "catalog") == "catalog")
+
+
 class VendorOfficialProvider(CatalogProvider):
     def __init__(self, catalog_root=None):
         super().__init__("vendor-official", catalog_root=catalog_root)
@@ -1043,6 +1091,8 @@ class VendorOfficialProvider(CatalogProvider):
 
     def resolve(self, app_id):
         item = self.get(app_id)
+        if not item.get("enabled"):
+            raise ProviderUnavailable(item.get("disabled_reason") or "此版本尚未通过兼容检查。")
         if item.get("installation_mode") == "user-provided":
             resolved = copy.deepcopy(item)
             resolved["requires_user_artifact"] = True
@@ -1065,6 +1115,11 @@ class VendorOfficialProvider(CatalogProvider):
             filename = "dbeaver-ce-%s-linux-x86_64.deb" % version
             expected_url = "https://github.com/dbeaver/dbeaver/releases/download/%s/%s" % (version, filename)
             expected = ("dbeaver-ce", version, expected_url)
+        elif app_id in PUBLISHER_DEB_PINS:
+            if not matches_publisher_deb(app_id, item):
+                raise ProviderUnavailable("发布者、版本或文件摘要与已核验的发行包不一致，请刷新软件目录。")
+            filename = url.rsplit("/", 1)[-1]
+            expected = (item["package_name"], version, url)
         else:
             expected = VENDOR_AMD64_DEBS.get(app_id)
             filename = url.rsplit("/", 1)[-1]

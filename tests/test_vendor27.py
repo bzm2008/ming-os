@@ -148,7 +148,12 @@ class Vendor27Tests(unittest.TestCase):
             ctl = control.StoreControl(catalog_root=CATALOG, runner=runner,
                                        artifact_root=pathlib.Path(temp) / "cache")
             ctl._journal = mock.Mock()
-            item = ctl._provider(request).resolve(app)
+            provider = ctl._provider(request)
+            # The two held packages stay unavailable in production. This
+            # synthetic test exercises only the verified download pipeline.
+            raw = provider.get(app)
+            with mock.patch.object(provider, "get", return_value=dict(raw, enabled=True)):
+                item = provider.resolve(app)
             item["sha256"] = hashlib.sha256(payload).hexdigest()
             item["download_size"] = len(payload)
             data = payload if failure != "content" else b"modified"
@@ -175,7 +180,12 @@ class Vendor27Tests(unittest.TestCase):
     def test_additional_pins_and_store_transactions(self):
         provider = core.VendorOfficialProvider(CATALOG)
         for app, (package, version, desktop, host) in ADDITIONAL_IDS.items():
-            item = provider.resolve(app)
+            raw = provider.get(app)
+            self.assertFalse(raw["enabled"])
+            with self.assertRaisesRegex(core.ProviderUnavailable, "暂停"):
+                provider.resolve(app)
+            with mock.patch.object(provider, "get", return_value=dict(raw, enabled=True)):
+                item = provider.resolve(app)
             self.assertEqual((package, version, [desktop], "amd64"),
                              (item["package_name"], item["resolved_version"], item["desktop_ids"],
                               item["resolved_architecture"]))

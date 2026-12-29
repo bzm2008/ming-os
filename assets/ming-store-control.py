@@ -638,7 +638,19 @@ class StoreControl:
             rc, native, _ = self._call(("dpkg", "--print-architecture"), timeout=10)
             if rc or native.strip() != architecture:
                 raise StoreControlError("unsupported_architecture", "此厂商安装包仅适用于 amd64 系统。", 9)
-            if request.app_id in self.core.VENDOR_AMD64_DEBS:
+            if request.app_id in self.core.PUBLISHER_DEB_PINS:
+                pin = self.core.PUBLISHER_DEB_PINS[request.app_id]
+                if (not self.core.matches_publisher_deb(request.app_id, item)
+                        or not self.core.matches_publisher_deb(request.app_id, resolved)
+                        or (package_name, version, digest, url) != (pin[0], pin[1], pin[4], pin[5])
+                        or filename != url.rsplit("/",1)[-1]):
+                    raise StoreControlError("identity_mismatch", "官方发行包与核验记录不一致。", 9)
+                # Limit this download to the one reviewed artifact, not any
+                # other project in the same hosting service.
+                downloader = self.core.SecureDownloader(
+                    max_bytes=pin[3], allowed_hosts={"github.com"},
+                    redirect_hosts={"release-assets.githubusercontent.com"})
+            elif request.app_id in self.core.VENDOR_AMD64_DEBS:
                 release = self.core.VENDOR_AMD64_DEBS[request.app_id]
                 if (package_name, version, url) != release:
                     raise StoreControlError("identity_mismatch", "厂商发布地址与软件不匹配。", 9)
@@ -849,6 +861,15 @@ class StoreControl:
             version = resolved.get("resolved_version") or resolved.get("version")
             if request.expected_version and request.expected_version != version:
                 raise StoreControlError("candidate_changed", "软件版本已变化，请刷新页面后重试。", 9)
+            if request.provider == "vendor-official" and request.app_id in self.core.PUBLISHER_DEB_PINS:
+                installed = self._installed(package)
+                if installed.get("installed"):
+                    if (installed.get("architecture") != "amd64" or action != "update"
+                            or self._call(("dpkg", "--compare-versions", str(version), "gt",
+                                           str(installed["version"])), timeout=10)[0]):
+                        raise StoreControlError("candidate_not_newer", "未找到可安全升级的同架构发行包。请刷新软件状态。", 9)
+                elif action == "update":
+                    raise StoreControlError("candidate_changed", "应用已卸载，请刷新软件状态。", 9)
             if action == "update" and request.provider == "debian-apt" and item.get("origin") == "debian-main":
                 previous = self._installed(package)
                 newer = previous["installed"] and self._call((

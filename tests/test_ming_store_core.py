@@ -124,6 +124,12 @@ class MingStoreCatalogTests(unittest.TestCase):
         entries = provider.refresh_catalog()
         self.assertTrue({"wechat", "wps", "qq", "dingtalk", "spark-store"} <= {item["app_id"] for item in entries})
         for item in entries:
+            if item["app_id"] in {"xmind", "utools", "rubick"}:
+                self.assertFalse(item["enabled"])
+                self.assertIn("暂停", item["disabled_reason"])
+                with self.assertRaises(self.core.ProviderUnavailable):
+                    provider.resolve(item["app_id"])
+                continue
             self.assertTrue(item["enabled"])
             if item["app_id"] == "dbeaver":
                 artifact = provider.resolve("dbeaver")
@@ -132,7 +138,7 @@ class MingStoreCatalogTests(unittest.TestCase):
                 self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
                 self.assertIn("/dbeaver/dbeaver/releases/download/", artifact["download_url"])
                 continue
-            if item["app_id"] in {"wechat", "qq", "tencent-meeting", "xmind", "utools"}:
+            if item["app_id"] in {"wechat", "qq", "tencent-meeting"} | set(self.core.PUBLISHER_DEB_PINS):
                 artifact = provider.resolve(item["app_id"])
                 self.assertEqual("catalog", artifact["installation_mode"])
                 self.assertEqual("amd64", artifact["resolved_architecture"])

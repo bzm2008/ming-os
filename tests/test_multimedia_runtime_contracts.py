@@ -112,9 +112,17 @@ class MultimediaRuntimeContracts(unittest.TestCase):
             "utools": ("utools", "8.1.1", "https://open.u-tools.cn/download/utools_8.1.1_amd64.deb",
                        "bf36ec8d627a7a266f76b95b790ab550771d6a204bcd19e1028e4a313928b4b3"),
         }
+        review = ROOT / "tools/qa/domestic27"
+        identifiers = json.loads((review/"deb-identities.json").read_bytes())["identities"]
+        base = json.loads((review/"releases.json").read_bytes())
+        self.assertEqual(len(identifiers), 9)
+        for key, proof in identifiers.items():
+            upstream, = [row for row in base["applications"] if row["app_id"] == key]
+            release = upstream["releases"][0]
+            pins[key] = (proof["package"], proof["version"], release["url"], release["sha256"])
         actual = set()
         for item in catalog["applications"]:
-            self.assertTrue(item["enabled"])
+            self.assertEqual(item["enabled"], item["app_id"] not in {"xmind", "utools", "rubick"})
             if item.get("installation_mode") == "user-provided":
                 self.assertTrue(item["vendor_homepage"].startswith("https://"))
                 continue
