@@ -58,6 +58,11 @@ fixture_received closing_esr esr_closed profile_removed receiving settling
 stopping_endpoint endpoint_stopped session_timeout session_exit container_ok
 container_error container_timeout container_start_failed client_wait client_active
 geometry_empty geometry_outside geometry_retry hit_wait screen_coords window_coords
+reading_name anonymous_node reading_text document_tree_ready banner_label banner_version
+deb_heading package_label deb_version_row missing_attribute type_error text_error
+value_error system_error native_error lookup_error other_error in_session in_click
+in_tree in_document in_label in_selection in_client in_hit_test in_sandbox_check
+in_pointer_check in_download
 """.split())
 
 

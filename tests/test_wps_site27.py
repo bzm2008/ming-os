@@ -223,3 +223,44 @@ class VisibleTarget(unittest.TestCase):
         self.assertFalse(site.pointer_owned(connection, 2, (211, 130)))
         root.query_pointer.return_value.child = 0
         self.assertFalse(site.pointer_owned(connection, 2, (210, 130)))
+
+
+class NativeWebsiteLabels(unittest.TestCase):
+    def test_anonymous_container_without_optional_role_is_skipped(self):
+        from types import SimpleNamespace
+        role = SimpleNamespace(TEXT=2, PARAGRAPH=3, HEADING=5)
+        node = mock.Mock()
+        node.get_name.return_value = ""
+        self.assertEqual(site.native_label(node, 1, role), "")
+        node.get_text_iface.assert_not_called()
+        node.get_text_iface.return_value.get_character_count.return_value = 12
+        node.get_text_iface.return_value.get_text.return_value = site.VERSION
+        self.assertEqual(site.native_label(node, role.PARAGRAPH, role), site.VERSION)
+        node.get_text_iface.return_value.get_text.assert_called_once_with(0, 12)
+
+    def test_empty_or_missing_text_iface_does_not_poison_siblings(self):
+        from types import SimpleNamespace
+        node = mock.Mock()
+        role = SimpleNamespace(STATIC_TEXT=9)
+        node.get_name.return_value = None
+        node.get_text_iface.return_value = None
+        self.assertEqual(site.native_label(node, 9, role), "")
+        text = mock.Mock()
+        node.get_text_iface.return_value = text
+        text.get_character_count.return_value = 0
+        self.assertEqual(site.native_label(node, 9, role), "")
+        text.get_text.assert_not_called()
+        node.get_name.return_value = "立即下载"
+        self.assertEqual(site.native_label(node, 9, role), "立即下载")
+
+    def test_no_exception_or_page_content_in_diagnostic(self):
+        node = mock.Mock()
+        node.get_name.side_effect = AttributeError("sensitive query")
+        with mock.patch.object(site, "mark") as mark:
+            try:
+                site.native_label(node, 1, None)
+            except AttributeError as error:
+                site.classify_error(error)
+        tokens = [c.args[0] for c in mark.call_args_list]
+        self.assertEqual(tokens, ["reading_name", "missing_attribute", "in_label"])
+        self.assertTrue(set(tokens) <= report.EVENTS)

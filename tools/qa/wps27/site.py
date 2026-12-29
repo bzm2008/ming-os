@@ -64,7 +64,9 @@ class LocalPage(BaseHTTPRequestHandler):
             content = (b"<title>Offline fixture</title>"
                        b'<style>body{display:grid;place-items:center;min-height:75vh}'
                        b'a{display:block;font:20px sans-serif;padding:18px}</style>'
-                       b'<a href="/sample.deb" download>Download fixture</a>')
+                       b'<main><section><h2>Local sample</h2><ul><li><p>Offline only</p>'
+                       b'<a href="/sample.deb" download>Download fixture</a>'
+                       b'</li></ul></section></main>')
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
         elif self.path == "/sample.deb":
@@ -148,17 +150,27 @@ def choose(controls, stage):
             re.search(r"同意|协议|隐私|接受条款|consent|accept|agree", text) for text in labels):
         raise Stop("consent_or_prompt")
     if stage == "deb":
+        if "64位deb格式" in labels:
+            mark("deb_heading")
+        if "forx64" in labels:
+            mark("package_label")
         deb = {row.group for row, label in zip(controls, labels)
                if label == "64位deb格式" and row.group}
         version = {row.group for row, label in zip(controls, labels)
                    if re.fullmatch("版本" + re.escape(VERSION) + r"(?:20\d\d\.\d\d?\.\d\d?)?", label) and row.group}
         rpm = {row.group for row, label in zip(controls, labels) if "rpm" in label}
         valid = (deb & version) - rpm
+        if valid:
+            mark("deb_version_row")
         matches = [row for row, label in zip(controls, labels)
                    if row.kind == "link" and label == "forx64" and row.group in valid]
     else:
-        if stage == "banner" and VERSION not in labels:
-            return None
+        if stage == "banner":
+            if "立即下载" in labels:
+                mark("banner_label")
+            if VERSION not in labels:
+                return None
+            mark("banner_version")
         exact = "立即下载" if stage == "banner" else "downloadfixture"
         matches = [row for row, label in zip(controls, labels)
                    if row.kind == "link" and label == exact]
@@ -251,6 +263,28 @@ def pointer_owned(connection, window_id, point):
     return False
 
 
+def native_label(node, kind, role):
+    """Read visible names, or short non-editable text on Firefox text roles."""
+    mark("reading_name")
+    name = node.get_name()
+    if name:
+        return name
+    # Anonymous sections/containers are common on the publisher page.
+    # Role names differ across AT-SPI typelibs, notably STATIC/STATIC_TEXT.
+    mark("anonymous_node")
+    if not any(kind == getattr(role, field, None) for field in (
+            "TEXT", "PARAGRAPH", "HEADING", "STATIC", "STATIC_TEXT")):
+        return ""
+    mark("reading_text")
+    iface = node.get_text_iface()
+    if iface is None:
+        return ""
+    count = iface.get_character_count()
+    if not count or count < 0:
+        return ""
+    return iface.get_text(0, min(160, count)) or ""
+
+
 def observe(site, stage, connection):
     for _ in range(100):
         if not GLib.MainContext.default().pending():
@@ -308,11 +342,8 @@ def observe(site, stage, connection):
         if inside and visible and kind in (role.CHECK_BOX, role.ENTRY):
             raise Stop("consent_or_prompt")
         if inside and visible and kind != role.DOCUMENT_WEB:
-            label = node.get_name() or ""
-            if not label and kind in (role.TEXT, role.PARAGRAPH, role.HEADING, role.STATIC):
-                text = node.get_text_iface()
-                if text:
-                    label = text.get_text(0, min(160, text.get_character_count()))
+            require(not states.contains(Atspi.StateType.EDITABLE), "consent_or_prompt")
+            label = native_label(node, kind, role)
             if label:
                 link = kind == role.LINK and states.contains(Atspi.StateType.ENABLED)
                 if link:
@@ -325,6 +356,7 @@ def observe(site, stage, connection):
     require(len(docs) <= 1, "unexpected_site")
     if not docs:
         return None
+    mark("document_tree_ready")
     target = choose(controls, stage)
     if not target:
         return None
@@ -473,6 +505,28 @@ def session(online):
                     pass
 
 
+def classify_error(exc):
+    # Never stringify the exception, a traceback, page text or request data.
+    family = next((tag for cls, tag in (
+        (AttributeError, "missing_attribute"), (TypeError, "type_error"),
+        (UnicodeError, "text_error"), (ValueError, "value_error"),
+        (OSError, "system_error"), (RuntimeError, "native_error"),
+        (LookupError, "lookup_error")) if isinstance(exc, cls)), "other_error")
+    mark(family)
+    locations = {fn.__code__: tag for fn, tag in (
+        (session, "in_session"), (click, "in_click"), (observe, "in_tree"),
+        (document_url, "in_document"), (native_label, "in_label"),
+        (choose, "in_selection"), (active_client, "in_client"),
+        (hit_link, "in_hit_test"), (sandbox_seen, "in_sandbox_check"),
+        (pointer_owned, "in_pointer_check"), (wps.download, "in_download"))}
+    where = "in_session"
+    frame = exc.__traceback__
+    while frame:
+        where = locations.get(frame.tb_frame.f_code, where)
+        frame = frame.tb_next
+    mark(where)
+
+
 if __name__ == "__main__":
     mark("python_ready")
     try:
@@ -482,7 +536,8 @@ if __name__ == "__main__":
         REPORT["reason"] = str(error)
     except wps.HandoffError as error:
         REPORT["reason"] = error.code
-    except Exception:
+    except Exception as error:
+        classify_error(error)
         REPORT["reason"] = "session_error"
     print("WPS27 " + json.dumps(REPORT, sort_keys=True), flush=True)
     sys.exit(0 if REPORT["passed"] else 1)
