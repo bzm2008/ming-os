@@ -37,7 +37,7 @@ def verify(raw):
         seen = {}
         with zstd.ZstdFile(io.BytesIO(compressed), "rb") as stream, tarfile.open(fileobj=stream, mode="r|") as archive:
             for entry in archive:
-                name = entry.name.removeprefix("./")
+                name = entry.name[2:] if entry.name.startswith("./") else entry.name
                 if name not in wanted:
                     continue
                 require(entry.isfile() and name not in seen and 0 < entry.size < 64*1024**2)

@@ -161,7 +161,7 @@ def preflight(data, plan, phase):
             ["--no-remove", "--no-install-recommends", "install", str(file)])
     sim = subprocess.run(["/usr/bin/apt-get", "-s", "--no-download", *args], timeout=30,
                          env=dict(os.environ, LC_ALL="C"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, errors="replace")
+                         universal_newlines=True, errors="replace")
     data["apt_actions"] = len(re.findall(r"^(?:Inst|Remv|Purg|Conf) ", sim.stdout, re.M))
     data["mentioned_libraries"] = [lib for lib in base.LIBS if lib in set(re.findall(r"[\w.+-]+", sim.stdout))]
     require(sim.returncode == 0, base.apt_error(sim.stdout))

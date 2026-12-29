@@ -48,7 +48,7 @@ def main():
              "scope": "synthetic labels, real GTK4 pages, no compositor, not an ISO or hardware test",
              "cases": {}, "problems": []}
     names = ("fonts-noto-cjk", "fontconfig", "libfreetype6", "libpango-1.0-0", "libgtk-4-1", "libadwaita-1-0")
-    notes["packages"] = subprocess.check_output(["dpkg-query", "-W", *names], text=True).splitlines()
+    notes["packages"] = subprocess.check_output(["dpkg-query", "-W", *names], universal_newlines=True).splitlines()
     for screen, percent, page, source in itertools.product(SCREENS, FACTORS, PAGES, SOURCES):
         tag = f"{screen}-{percent}-{page}-{source}"
         try:

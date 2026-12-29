@@ -17,7 +17,7 @@ LABELS = ("蓝牙管理器", "设置中心", "软件安装", "输入法")
 
 
 def command(*argv):
-    return subprocess.check_output(list(map(str, argv)), timeout=5, text=True).strip()
+    return subprocess.check_output(list(map(str, argv)), timeout=5, universal_newlines=True).strip()
 
 
 def pump(ms=320):
