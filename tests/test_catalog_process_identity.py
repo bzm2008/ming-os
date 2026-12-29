@@ -60,6 +60,9 @@ class ProcessIdentityTests(unittest.TestCase):
             self.assertFalse(identity.owned_launch_paths('/usr/bin/java', ['java', '-cp', str(root) + '/*'], str(root), {str(root), str(jar)}))
             self.assertFalse(identity.owned_launch_paths('/usr/bin/python3', ['python3', str(root)], str(root), {str(root)}))
             self.assertFalse(identity.owned_launch_paths('/usr/bin/python3', ['python3', 'client.jar'], str(root), set()))
+            data = root / 'icon.png'
+            data.write_text('')
+            self.assertFalse(identity.owned_launch_paths('/usr/bin/python3', ['python3', str(data)], str(root), {str(data)}))
 
 
 if __name__ == '__main__':
