@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import socket
 import sys
@@ -16,6 +17,7 @@ from update_fixture import appliance, identity, require
 
 
 HERE = Path(__file__).resolve().parent
+DIAGNOSTICS = runpy.run_path(str(HERE.parent / "qa/vendor27/launch_diagnostics.py"))
 PIN = HERE / "vendor-candidate"
 RELEASE_PIN = HERE / "vendor-release-candidate"
 RELEASE_BRANCH = "refs/heads/codex/ming-os-27-release"
@@ -172,6 +174,15 @@ def observe(vm):
         t.decode("ascii") for t in tokens if t.decode("ascii") in guest.OBSERVATIONS))
 
 
+def result_data(vm, g):
+    path = str(guest.RESULT)
+    require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 24576, "result")
+    data = json.loads(g.read_file(path))
+    if vm.vendor_check in DIAGNOSTICS["TARGETS"] and "launch_samples" in data:
+        vm.report["launch_samples"] = DIAGNOSTICS["verified"](data.pop("launch_samples"))
+    return data
+
+
 def disk_diagnostics(vm):
     # Only read the stopped disposable image. No raw log lines or request IDs.
     with appliance(vm, True) as (g, _):
@@ -189,6 +200,8 @@ def disk_diagnostics(vm):
         prefix = b"Package: " + vm.report["package"].encode() + b"\n"
         vm.report["dpkg_installed_at_stop"] = any(
             row.startswith(prefix) and b"Status: install ok installed\n" in row for row in records)
+        if vm.vendor_check in DIAGNOSTICS["TARGETS"] and g.is_file(str(guest.RESULT)):
+            result_data(vm, g)
 
 
 def prepare(vm):
@@ -210,7 +223,8 @@ def prepare(vm):
         g.mkdir(str(guest.ROOT))
         g.chmod(0o755, str(guest.ROOT))
         qa = HERE.parent / "qa/vendor27"
-        for source in (HERE / "vendor_guest.py", HERE / "owner_guest.py", qa / "check_session.py", qa / "fixture_user.py"):
+        for source in (HERE / "vendor_guest.py", HERE / "owner_guest.py", qa / "check_session.py", qa / "fixture_user.py",
+                       qa / "launch_diagnostics.py"):
             target = str(guest.ROOT / source.name)
             g.write(target, source.read_bytes())
             g.chmod(0o644, target)
@@ -301,9 +315,7 @@ def verified_result(data, app):
 def inspect(vm):
     with appliance(vm, True) as (g, build):
         verify_payload(vm, g)
-        path = str(guest.RESULT)
-        require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 4096, "result")
-        vm.report["windows"] = verified_result(json.loads(g.read_file(path)), vm.vendor_check)
+        vm.report["windows"] = verified_result(result_data(vm, g), vm.vendor_check)
         log = "/var/log/ming-store-transactions.jsonl"
         require(g.realpath(log) == log and g.statns(log)["st_uid"] == 0 and g.filesize(log) < 1024**2, "system journal")
         rows = [json.loads(line) for line in g.read_file(log).splitlines() if line]

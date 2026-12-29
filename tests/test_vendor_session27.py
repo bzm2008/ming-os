@@ -186,3 +186,32 @@ class VendorSession(unittest.TestCase):
         self.assertIn('tools/vm27/vendor_probe.py', flow)
         self.assertNotIn('ming27-beta-$sha', flow)
         self.assertNotIn('workflow_dispatch:', flow)
+
+    def test_launch_diagnostics_reject_unknown_and_inconsistent_fields(self):
+        diag = host.DIAGNOSTICS
+        row = dict.fromkeys(diag["COUNTS"], 0)
+        row.update(dict.fromkeys(diag["FLAGS"], False))
+        row.update(phase="offline", elapsed_ms=5300, owned_processes=5,
+                   renderer_count=2, no_new_privs=1, filtered=1)
+        self.assertEqual([row], diag["verified"]([row]))
+        for change in ({"cmdline": "private"}, {"pid": 4}, {"managed": True}, {"filtered": 3},
+                       {"mapped": 2}, {"phase": "authorized"}, {"elapsed_ms": 100000}):
+            with self.assertRaises(ValueError):
+                diag["verified"]([dict(row, **change)])
+        with self.assertRaises(ValueError):
+            diag["verified"]([row] * 17)
+        self.assertTrue(diag["unsafe_flags"](b'app "--no-sandbox" %U'))
+        self.assertTrue(diag["unsafe_flags"](b'app --disable-seccomp-filter-sandbox'))
+        self.assertFalse(diag["unsafe_flags"](b'app %U'))
+
+    def test_launch_diagnostics_distinguish_hidden_small_and_wrong_pid(self):
+        def read(*cmd, **kwargs):
+            if cmd[0] == "xprop":
+                return "0x10, 0x20, 0x30"
+            if cmd[1] == "getwindowpid":
+                return "3" if cmd[-1] == "0x30" else "2"
+            if cmd[1] == "search":
+                return "16"
+            return "WIDTH=320\nHEIGHT=64"
+        row = host.DIAGNOSTICS["window_observations"]({2: "/fixture/app"}, read)
+        self.assertEqual(dict(managed=2, mapped=1, undersized=1, max_width=320, max_height=64), row)

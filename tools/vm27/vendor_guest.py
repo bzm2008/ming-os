@@ -53,14 +53,14 @@ ERRORS = ("bad-session", "bad-receipt", "no-store", "no-product", "no-detail", "
           "auth-not-observed", "auth-timeout", "install-timeout", "no-carrier", "still-online",
           "auth-prompt-remained", "auth-focus-lost", "request-not-claimed", "user-log-missing",
           "ui-not-updated", "authorization_cancelled", "authorization_agent_missing",
-          "button-missing", "no-window", "unstable-window", "no-renderer", "still-running",
+          "unsafe-desktop-entry", "sandbox-disabled", "button-missing", "no-window", "unstable-window", "no-renderer", "still-running",
           "remove-auth-required", "remove-timeout", "readback", "unsafe-state", "unexpected",
           "network_failed", "integrity_failed", "dependency_failed", "authorization_failed",
           "insufficient_space", "provider_unavailable", "identity_mismatch", "candidate_changed",
           "readback_failed", "invalid_package", "dpkg_lock", "refresh_warning", "timeout", "failed")
 
 
-OBSERVATIONS = ("agent-raised", "request-claimed", "ui-resolving", "ui-downloading", "ui-verifying",
+OBSERVATIONS = ("launch-observation-unavailable", "agent-raised", "request-claimed", "ui-resolving", "ui-downloading", "ui-verifying",
                 "ui-installing", "ui-readback", "ui-refreshing", "ui-cancelled", "ui-authorization",
                 "dpkg-installed", "receipt-available", "agent-dismissed", "auth-window-retained")
 
@@ -300,6 +300,8 @@ class Probe:
         self.stage = "session"
         self.start = time.monotonic()
         self.data = {"windows": []}
+        self.samples = []
+        self.sample_after = 0
         self.failure = "no-product"
         self.stable = None
         self.focus_attempts = 0
@@ -355,9 +357,28 @@ class Probe:
         self.stage, self.start, self.failure = name, time.monotonic(), failure
         mark(name)
 
+    def diagnose_launch(self, age, final=False):
+        if self.app not in diagnostics["TARGETS"] or len(self.samples) >= 16:
+            return
+        if not final and age < self.sample_after:
+            return
+        self.sample_after = next((n for n in (2, 5, 12, 40, 60) if n > age), 100)
+        try:
+            processes = self.running()
+            row, target = diagnostics["desktop_entry"](Gio, self.desktop, self.owned)
+            row.update(diagnostics["process_observations"](processes, self.owned, target, driver["renderer_status"]))
+            row.update(diagnostics["window_observations"](processes, check["run"]))
+            row.update(phase=self.stage, elapsed_ms=int(age * 1000))
+            self.samples.extend(diagnostics["verified"]([row]))
+        except (OSError, RuntimeError, ValueError, TypeError, subprocess.SubprocessError):
+            self.note("launch-observation-unavailable")
+
     def record(self, name):
         with RESULT.open("x", encoding="utf-8") as out:
-            json.dump(dict(self.data, stage=self.stage, result=name), out)
+            result = dict(self.data, stage=self.stage, result=name)
+            if self.samples:
+                result["launch_samples"] = self.samples
+            json.dump(result, out)
         mark(name)
         # Keep the sender alive until SO_PASSCRED has been checked.
         time.sleep(.5)
@@ -498,9 +519,17 @@ class Probe:
                 if age < 1:
                     return True
                 require(not self.running())
+                if self.app in diagnostics["TARGETS"]:
+                    self.diagnose_launch(age, final=True)
+                    require(self.samples and self.samples[-1]["phase"] == self.stage
+                            and self.samples[-1]["entry_owned"] and self.samples[-1]["entry_visible"],
+                            "unsafe-desktop-entry")
+                    require(not self.samples[-1]["entry_disables_sandbox"], "sandbox-disabled")
+                self.sample_after = 0
                 activate(button(main, "打开"))
                 self.stable = (None, time.monotonic())
                 return True
+            self.diagnose_launch(age)
             sample = driver["window"](self.app, self.owned)
             if not sample:
                 self.stable = (None, time.monotonic())
@@ -513,7 +542,10 @@ class Probe:
             observed = dict(size=sample[2], stable_seconds=4)
             if self.app in RENDERER_CHECKS:
                 observed.update(driver["renderer_status"](self.running()))
+                self.diagnose_launch(age, final=True)
                 require(observed["renderer_restricted"], "no-renderer")
+                if self.app in diagnostics["TARGETS"]:
+                    require(not any(row["process_sandbox_off"] for row in self.samples), "sandbox-disabled")
             self.data["windows"].append(observed)
             pid, wid, _ = sample
             require(check["run"]("xdotool", "getwindowpid", wid) == pid, "unstable-window")
@@ -554,6 +586,7 @@ if __name__ == "__main__":
         from gi.repository import Gio, Gtk, Adw, GLib, Atspi
         owner = runpy.run_path(str(ROOT / "owner_guest.py"))
         driver = runpy.run_path(str(ROOT / "fixture_user.py"))
+        diagnostics = runpy.run_path(str(ROOT / "launch_diagnostics.py"))
         check = driver["CHECK"]
         time.sleep(5)
         Atspi.init()
