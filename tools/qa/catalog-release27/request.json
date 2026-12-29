@@ -1,1 +1,1 @@
-{"shards":[47,48],"shard_size":6,"memory":"2g","attempt":19,"mode":"current","targets":{"47":["feh","pdf-presenter-console","transcriber","minizinc-ide","mupdf"],"48":["tomboy-ng","cantor","umbrello","hexwalk","notedeln","gmerlin"]}}
+{"shards":[49],"shard_size":6,"memory":"2g","attempt":20,"mode":"current","targets":{"49":["kylin-video","kernelshark"]}}
