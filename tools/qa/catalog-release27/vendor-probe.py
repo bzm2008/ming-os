@@ -70,10 +70,10 @@ def stream(source, target):
 
 def inspect(path):
     fields = subprocess.check_output(['dpkg-deb', '--showformat=${Package}\t${Version}\t${Architecture}\t${Installed-Size}',
-                                      '--show', str(path)], text=True, timeout=30).split('\t')
+                                      '--show', str(path)], universal_newlines=True, timeout=30).split('\t')
     if len(fields) != 4 or not re.fullmatch(r'[a-z0-9][a-z0-9+.-]+', fields[0]) or fields[2] != 'amd64':
         raise RuntimeError('vendor DEB package identity invalid')
-    contents = subprocess.check_output(['dpkg-deb', '--contents', str(path)], timeout=120, text=True)
+    contents = subprocess.check_output(['dpkg-deb', '--contents', str(path)], timeout=120, universal_newlines=True)
     desktop_ids = sorted(set(re.findall(r'\s\./usr/share/applications/([A-Za-z0-9_.+-]+\.desktop)$', contents, re.M)))
     if not fields[1] or not desktop_ids:
         raise RuntimeError('vendor DEB lacks exact version or desktop entry')

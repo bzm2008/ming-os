@@ -56,12 +56,14 @@ def main():
     packages = set()
     indices = []
     outputs = subprocess.check_output(
-        ['apt-get', 'indextargets', '--format', '$(FILENAME)'], text=True).splitlines()
+        ['apt-get', 'indextargets', '--format', '$(FILENAME)'], universal_newlines=True).splitlines()
     for name in sorted(set(outputs)):
         path = Path(name)
         if '_dep11_Components-amd64.yml' not in path.name or not path.is_file():
             continue
-        if not path.is_relative_to('/var/lib/apt/lists'):
+        try:
+            path.resolve().relative_to('/var/lib/apt/lists')
+        except ValueError:
             raise RuntimeError('unexpected index path')
         content = subprocess.check_output(['/usr/lib/apt/apt-helper', 'cat-file', name])
         indices.append({'filename': path.name, 'uncompressed_sha256': hashlib.sha256(content).hexdigest()})

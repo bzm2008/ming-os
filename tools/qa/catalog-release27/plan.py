@@ -15,7 +15,7 @@ def channels():
     previous = []
     for name in STANDARD:
         document = subprocess.check_output(['git', '-C', str(ROOT), 'show',
-                                            f'{BASELINE}:{CATALOG}/{name}.json'], text=True)
+                                            f'{BASELINE}:{CATALOG}/{name}.json'], universal_newlines=True)
         previous.extend(json.loads(document)['applications'])
     old_names = {item['package_name'] for item in previous}
     old_ids = {item['app_id'] for item in previous}
