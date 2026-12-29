@@ -37,7 +37,7 @@ STEPS = {
                 "runtime-plan", "runtime-ready", "app-plan", "installed", "disconnected", "done"),
     "offline": ("session", "search", "detail", "readback", "window", "closed", "reopened", "exited", "confirm-remove",
                 "removed", "done")}
-ERRORS = ("identity", "state", "store", "search-missing", "panel", "source", "network", "runtime", "app",
+ERRORS = ("identity", "state", "store", "search-missing", "panel", "source", "network", "no-carrier", "no-relay-route", "runtime", "app",
           "not-installed", "missing-window", "window-gone", "exit", "remove", "retention", "timeout", "unknown")
 DIGEST = re.compile("[0-9a-f]{64}")
 
@@ -119,6 +119,23 @@ def carrier():
         return (adapters[0] / "carrier").read_text().strip() == "1"
     except OSError:
         return False
+
+
+def relay_routes():
+    # Restricted slirp can intentionally omit a default route. Only the two
+    # on-link guestfwd endpoints need to be reachable. Route queries send no
+    # packets and never add a route or enable a network service.
+    routes = []
+    for address in ("10.0.2.100", "10.0.2.101"):
+        try:
+            fields = command("/usr/sbin/ip", "-4", "route", "get", address).split()
+        except (subprocess.CalledProcessError, FileNotFoundError):
+            return False
+        if (not fields or fields[0] != address or "via" in fields or "dev" not in fields or "src" not in fields
+                or fields[fields.index("dev")+1] == "lo" or fields[fields.index("src")+1] != "10.0.2.15"):
+            return False
+        routes.append(fields[fields.index("dev")+1])
+    return len(set(routes)) == 1
 
 
 def children(root):
@@ -251,7 +268,13 @@ class Driver:
             require(button(main, "添加个人软件源") and FINGERPRINT in text and not carrier(), "source")
             mark("approve-source")
             self.next("connect", "network")
-        elif self.step == "connect" and carrier() and command("ip", "-4", "route", "show", "default"):
+        elif self.step == "connect":
+            if not carrier():
+                self.error = "no-carrier"
+                return True
+            if not relay_routes():
+                self.error = "no-relay-route"
+                return True
             require(FINGERPRINT in text and URL in text, "source")
             click(button(main, "添加个人软件源"))
             self.next("source-applied", "source")

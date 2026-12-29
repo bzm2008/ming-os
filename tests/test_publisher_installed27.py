@@ -57,3 +57,13 @@ class InstalledPublisherTests(unittest.TestCase):
         self.assertNotIn("approve-source", guest.STEPS["offline"])
         self.assertFalse(set(guest.ERRORS) & set(guest.STEPS["install"] + guest.STEPS["offline"]))
         self.assertEqual(probe.PIN.read_text().split()[0], "52523249913")
+
+    def test_only_both_explicit_on_link_routes_are_needed(self):
+        local = ["10.0.2.100 dev enp0s2 src 10.0.2.15 uid 1000", "10.0.2.101 dev enp0s2 src 10.0.2.15 uid 1000"]
+        with patch.object(guest, "command", side_effect=local) as route:
+            self.assertTrue(guest.relay_routes())
+            self.assertEqual([call.args[-1] for call in route.call_args_list], ["10.0.2.100", "10.0.2.101"])
+        for unsafe in ("10.0.2.101 via 10.0.2.2 dev enp0s2 src 10.0.2.15", "10.0.2.101 dev lo src 10.0.2.15",
+                       "10.0.2.101 dev other src 10.0.2.15", "10.0.2.101 dev enp0s2 src 10.0.2.3", ""):
+            with patch.object(guest, "command", side_effect=[local[0], unsafe]):
+                self.assertFalse(guest.relay_routes())
