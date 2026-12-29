@@ -1,5 +1,6 @@
 """No real browser, D-Bus session, user profile, volume or network access."""
 from contextlib import nullcontext
+import fcntl
 import importlib.util
 import json
 import os
@@ -73,14 +74,21 @@ def test_portal_requires_v4_directory_descriptor_no_recipient_no_persistence(tmp
     name = "Ming Downloads"
     target = root/name
     target.mkdir()
-    fd = os.open(target, os.O_DIRECTORY | os.O_RDONLY)
+    fd = os.open(target, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
     try:
         folder = SimpleNamespace(directory=fd, path=target, verify=Mock())
         doc = Mock()
         doc.Get.return_value = 4
         doc.GetMountPoint.return_value = b"/run/user/1000/doc\0"
         doc.AddFull.return_value = (["f00f"], {})
-        inspect = Mock(return_value=123)
+        def inspect(fd_number):
+            flags = fcntl.fcntl(fd_number, fcntl.F_GETFL)
+            assert fd_number != fd and not os.get_inheritable(fd_number)
+            assert os.path.samestat(os.fstat(fd_number), os.fstat(fd))
+            assert flags & os.O_ACCMODE == os.O_RDONLY
+            if sys.platform == "linux":
+                assert flags & os.O_NOFOLLOW and not flags & os.O_PATH
+            return 123
         dbus = SimpleNamespace(SessionBus=Mock(), Interface=lambda *_: doc, types=SimpleNamespace(UnixFd=inspect))
         resolved = Mock(return_value=nullcontext(fd))
         mount = Path("/run/user/1000/doc")
@@ -108,3 +116,135 @@ def test_portal_requires_v4_directory_descriptor_no_recipient_no_persistence(tmp
                 browser.export(folder, root)
     finally:
         os.close(fd)
+
+
+def test_portal_descriptor_never_reopens_replaced_name(tmp_path):
+    folder = tmp_path/"held"
+    folder.mkdir()
+    original = os.open(folder, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        folder.rename(tmp_path/"moved")
+        folder.symlink_to(tmp_path)
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(os, "open", lambda *_args, **_kw: pytest.fail("reopened name"))
+            duplicate = browser.portal_descriptor(original)
+        try:
+            assert os.path.samestat(os.fstat(duplicate), os.fstat(original))
+            assert not os.path.samestat(os.fstat(duplicate), folder.stat())
+        finally:
+            os.close(duplicate)
+    finally:
+        os.close(original)
+
+
+def test_portal_descriptor_refuses_regular_file_and_path_only(tmp_path, monkeypatch):
+    path = tmp_path/"not-a-directory"
+    path.touch()
+    with path.open("rb") as stream, pytest.raises(ValueError):
+        browser.portal_descriptor(stream.fileno())
+    root = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        flag = getattr(os, "O_PATH", 1 << 28)
+        monkeypatch.setattr(os, "O_PATH", flag, raising=False)
+        monkeypatch.setattr(fcntl, "fcntl", lambda *_: flag | os.O_NOFOLLOW)
+        with pytest.raises(ValueError):
+            browser.portal_descriptor(root)
+    finally:
+        os.close(root)
+
+
+@pytest.fixture
+def diagnostic(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("storage_browser_qa", ROOT/"tools/vm27/storage_browser.py")
+    qa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(qa)
+    monkeypatch.setattr(qa, "HOME", tmp_path)
+    monkeypatch.setattr(qa, "DIAGNOSTIC", tmp_path / "diagnostic.json")
+    return qa
+
+
+@pytest.mark.parametrize("manual,recent", [(False, False), (True, False), (False, True), (True, True)])
+def test_manual_and_last_directory_evidence_export_no_values(diagnostic, manual, recent):
+    qa = diagnostic
+    profile = qa.HOME/".mozilla/firefox/new.default-esr"
+    profile.mkdir(parents=True)
+    if manual:
+        (profile/"prefs.js").write_text('user_pref("browser.download.dir", "/private/fixture");\n')
+    if recent:
+        with qa.closing(qa.sqlite3.connect(profile/"content-prefs.sqlite")) as conn:
+            conn.executescript("""
+                CREATE TABLE settings(id INTEGER, name TEXT);
+                CREATE TABLE prefs(settingID INTEGER, value TEXT);
+                INSERT INTO settings VALUES (2, 'browser.download.lastDir');
+                INSERT INTO prefs VALUES (2, '/private/last-export');
+            """)
+    report = qa.baseline()
+    qa.profile_evidence(report)
+    assert report["profile_state"] == 1 + manual + 2*recent
+    assert report["manual_pref"] is manual and report["last_directory"] is recent
+    qa.save_report(report)
+    data = qa.DIAGNOSTIC.read_bytes()
+    assert len(data) < 1024 and b"private" not in data and b"/" not in data
+    with pytest.raises(RuntimeError):
+        qa.safe_json(dict(report, path="/private"))
+    with pytest.raises(RuntimeError):
+        qa.safe_json(dict(report, export_state="sensitive error"))
+
+
+def test_qa_disallows_untrusted_profile_links(diagnostic):
+    qa = diagnostic
+    profile = qa.HOME/".mozilla/firefox/test"
+    profile.mkdir(parents=True)
+    (profile/"prefs.js").symlink_to(qa.HOME/"unrelated")
+    report = qa.baseline()
+    qa.profile_evidence(report)
+    assert report["profile_state"] == 5 and not report["manual_pref"]
+
+
+def test_portal_diagnostic_separates_unavailable_unsupported_and_rejected(diagnostic, tmp_path, monkeypatch):
+    qa = diagnostic
+    folder = tmp_path / "Ming Downloads"
+    folder.mkdir()
+    monkeypatch.setattr(qa, "FOLDER", folder)
+    monkeypatch.setattr(qa, "ROOT", tmp_path)
+    monkeypatch.setattr(os, "O_PATH", getattr(os, "O_PATH", 0), raising=False)
+    doc = Mock()
+    doc.Get.return_value = 3
+
+    class Rejected(Exception):
+        pass
+
+    dbus = SimpleNamespace(SessionBus=Mock(), Interface=lambda *_: doc, types=SimpleNamespace(UnixFd=lambda n:n),
+                           ByteArray=bytes, DBusException=Rejected)
+    doc.Lookup.return_value = "ab12"
+    doc.Info.return_value = (os.fsencode(folder), {})
+    doc.AddFull.side_effect = Rejected("Invalid fd passed /private")
+    replay = Mock(side_effect=Rejected("Invalid fd passed /private"))
+    monkeypatch.setattr(qa.runpy, "run_path", lambda _: {"INTERFACE":"test", "export":replay})
+    monkeypatch.setitem(sys.modules, "dbus", dbus)
+    mount = Path(f"/run/user/{os.getuid()}/doc")
+    directory = os.open(folder, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        verified = SimpleNamespace(path=folder, directory=directory)
+        routes = SimpleNamespace(MIB=1024**2, storage=SimpleNamespace(
+            mounts=lambda: {mount: ("0:1", "/", "fuse.portal", ())}),
+            lease=lambda *_:nullcontext(verified))
+        monkeypatch.setitem(sys.modules, "ming_storage_routes", routes)
+        report = qa.baseline()
+        qa.probe_portal(report)
+        assert report["export_state"] == 4
+        doc.Get.side_effect = Rejected("no service")
+        qa.probe_portal(report)
+        assert report["export_state"] == 3
+        doc.Get.side_effect = None
+        doc.Get.return_value = 5
+        qa.probe_portal(report)
+        assert report["export_state"] == 8 and report["old_fd_rejected"] and report["existing_export"]
+        assert b"private" not in qa.safe_json(report)
+        replay.side_effect = None
+        replay.return_value = "1000/ab12"
+        monkeypatch.setattr(os, "access", lambda *_:True)
+        qa.probe_portal(report)
+        assert report["export_state"] == 12 and report["target_verified"] and report["fuse_ready"]
+    finally:
+        os.close(directory)
