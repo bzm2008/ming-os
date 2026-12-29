@@ -1,0 +1,978 @@
+{
+  "schema": "ming.catalog.domestic-release-review.v1",
+  "review_date": "2026-12-29",
+  "c04_source_commit": "840c035ac465630abb3e45ed395cd2292239c8bb",
+  "scope": "Publisher-hosted Linux release metadata and source-license pointers only, no actual binary verification or lifecycle claim. All downloads go to publishers, no mirror or redistribution. Spark presentation data are neither publisher authorization nor signed package verification. Country adoption is not inferred from release metadata.",
+  "source_integrity": "Official GitHub Releases HTTPS API digest and length; this is not a maintainer signature or independent cryptographic attestation. Source-license file hashes are independently retrieved metadata, not complete binary license clearance.",
+  "existing_brand_review": {
+    "c04_static_catalog": "vendor-official, wine-official, debian-apt and featured; no selected identity present",
+    "spark_listings": [
+      {
+        "category": "chat",
+        "entries": 32,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/chat/applist.json",
+        "canonical_json_sha256": "ec3de480286c89f8d079823413dcfdfef961d01f1bf57ecddbeeefede2f7fe83"
+      },
+      {
+        "category": "development",
+        "entries": 116,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/development/applist.json",
+        "canonical_json_sha256": "0c5d96e70071352d6a74da9caab323a72c994bf3993456a46f5a5340f3527456"
+      },
+      {
+        "category": "games",
+        "entries": 109,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/games/applist.json",
+        "canonical_json_sha256": "2a6aa5d569027a00df220d1a0895a194401ba053050d768b72d4a0eef15ab945"
+      },
+      {
+        "category": "image_graphics",
+        "entries": 45,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/image_graphics/applist.json",
+        "canonical_json_sha256": "bc7ca2197cd1c4f83ac4c37fffe300f82236ff27ac78e6b55f1ab37e743d8d20"
+      },
+      {
+        "category": "music",
+        "entries": 45,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/music/applist.json",
+        "canonical_json_sha256": "decbd8050e6237bc29e50e0a50cc3f767bebb578b490affe8158383737421616"
+      },
+      {
+        "category": "network",
+        "entries": 121,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/network/applist.json",
+        "canonical_json_sha256": "5a89d4f7961be5b899bac95dc88e3ddc36a8414b08bda96c079fd46cb30aa60d"
+      },
+      {
+        "category": "office",
+        "entries": 143,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/office/applist.json",
+        "canonical_json_sha256": "255493a73351457d9aa2818e0b3c93d0de1dd83468d5fec2685f0cae52afff0c"
+      },
+      {
+        "category": "others",
+        "entries": 24,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/others/applist.json",
+        "canonical_json_sha256": "afef00877cd2b5604fa9c9817ea6900e9ad45425472783c4eb8bf5459e004701"
+      },
+      {
+        "category": "reading",
+        "entries": 35,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+        "canonical_json_sha256": "26c6d70a270920ba3133397d6f06b395cc996d0378c515ae669c6fcb437308d9"
+      },
+      {
+        "category": "themes",
+        "entries": 50,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/themes/applist.json",
+        "canonical_json_sha256": "b31794a78bfb49d6974ee713f05498e331979b948f11ba215dcf5ad37cda8421"
+      },
+      {
+        "category": "tools",
+        "entries": 220,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/tools/applist.json",
+        "canonical_json_sha256": "06635be99dc8f249892493b38601a95894db03537ef3f3d6d1b2264065f5e9e8"
+      },
+      {
+        "category": "video",
+        "entries": 59,
+        "url": "https://cdn.d.store.deepinos.org.cn/store/video/applist.json",
+        "canonical_json_sha256": "5c56c225efd78cacf2cd798ac86a76b66f518cda991eb5572b32daa3b2edfae1"
+      }
+    ],
+    "spark_entries": 999,
+    "dep11": "Pending signed CI inventory comparison at actual package identity readback."
+  },
+  "applications": [
+    {
+      "app_id": "switchhosts",
+      "display_name": "SwitchHosts",
+      "category": "开发",
+      "repository": "oldj/SwitchHosts",
+      "official_release_page": "https://github.com/oldj/SwitchHosts/releases",
+      "publisher_license_reference": "Apache-2.0",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "switchhosts"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "network",
+          "package": "switchhosts",
+          "name": "SwitchHosts",
+          "listed_version": "5.0.1",
+          "website": "https://switchhosts.app",
+          "listed_download_count": 490
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "使用合成 hosts 文本、查看和编辑本地项目；不实际改测试主机 DNS 或连接外部代理。",
+      "releases": [
+        {
+          "tag": "v5.0.4",
+          "published_at": "2026-12-29T03:57:00Z",
+          "release_page": "https://github.com/oldj/SwitchHosts/releases/tag/v5.0.4",
+          "asset_id": 962469254,
+          "name": "SwitchHosts-5.0.4-linux-amd64.deb",
+          "url": "https://github.com/oldj/SwitchHosts/releases/download/v5.0.4/SwitchHosts-5.0.4-linux-amd64.deb",
+          "bytes": 5466180,
+          "sha256": "d0e6efade2b5229c20780ecd183d669c193b15055eb19601e7523ea688c7f640",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/oldj/SwitchHosts/v5.0.4/LICENSE",
+            "sha256": "974528fe926628c9d2878c1056a97045d37be6ba6fb53f67991cce87deab3e6f"
+          }
+        },
+        {
+          "tag": "v5.0.3",
+          "published_at": "2026-10-20T14:03:04Z",
+          "release_page": "https://github.com/oldj/SwitchHosts/releases/tag/v5.0.3",
+          "asset_id": 659340024,
+          "name": "SwitchHosts-5.0.3-linux-amd64.deb",
+          "url": "https://github.com/oldj/SwitchHosts/releases/download/v5.0.3/SwitchHosts-5.0.3-linux-amd64.deb",
+          "bytes": 5268120,
+          "sha256": "01c4a5af39c182dbc17aaa453a009f95bdb677ef1ba074fbbd572323ee2b027f",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/oldj/SwitchHosts/v5.0.3/LICENSE",
+            "sha256": "974528fe926628c9d2878c1056a97045d37be6ba6fb53f67991cce87deab3e6f"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "tiny-rdm",
+      "display_name": "Tiny RDM",
+      "category": "开发",
+      "repository": "tiny-craft/tiny-rdm",
+      "official_release_page": "https://github.com/tiny-craft/tiny-rdm/releases",
+      "publisher_license_reference": "GPL-3.0 license text",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "tiny-rdm",
+        "tinyrdm"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "development",
+          "package": "tinyrdm",
+          "name": "Tiny RDM",
+          "listed_version": "1.2.7",
+          "website": "https://redis.tinycraft.cc/",
+          "listed_download_count": 231
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "Debian 13 选 WebKitGTK 4.1 包；使用隔离回环 Redis 夹具创建、修改与读取测试键。",
+      "releases": [
+        {
+          "tag": "v1.2.7",
+          "published_at": "2026-03-30T15:43:48Z",
+          "release_page": "https://github.com/tiny-craft/tiny-rdm/releases/tag/v1.2.7",
+          "asset_id": 384847078,
+          "name": "tiny-rdm_1.2.7_linux_amd64_webkit2_41.deb",
+          "url": "https://github.com/tiny-craft/tiny-rdm/releases/download/v1.2.7/tiny-rdm_1.2.7_linux_amd64_webkit2_41.deb",
+          "bytes": 7144260,
+          "sha256": "3b89658d18b5331155d8380d327290921d867291a63d475e128aafc330401c0c",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/tiny-craft/tiny-rdm/v1.2.7/LICENSE",
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        },
+        {
+          "tag": "v1.2.6",
+          "published_at": "2026-02-12T16:29:22Z",
+          "release_page": "https://github.com/tiny-craft/tiny-rdm/releases/tag/v1.2.6",
+          "asset_id": 354878178,
+          "name": "tiny-rdm_1.2.6_linux_amd64_webkit2_41.deb",
+          "url": "https://github.com/tiny-craft/tiny-rdm/releases/download/v1.2.6/tiny-rdm_1.2.6_linux_amd64_webkit2_41.deb",
+          "bytes": 7133748,
+          "sha256": "84607756531c96264db3ad1af2c850e08abbe514c7d32d94f2dd2b2444b8b583",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/tiny-craft/tiny-rdm/v1.2.6/LICENSE",
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "rubick",
+      "display_name": "Rubick",
+      "category": "工具",
+      "repository": "rubickCenter/rubick",
+      "official_release_page": "https://github.com/rubickCenter/rubick/releases",
+      "publisher_license_reference": "MIT",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "rubick"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "仅搜索及打开已装测试程序；不开第三方插件市场，不执行外部插件。",
+      "releases": [
+        {
+          "tag": "v4.3.8",
+          "published_at": "2026-01-14T03:25:16Z",
+          "release_page": "https://github.com/rubickCenter/rubick/releases/tag/v4.3.8",
+          "asset_id": 340264051,
+          "name": "rubick_4.3.8_amd64.deb",
+          "url": "https://github.com/rubickCenter/rubick/releases/download/v4.3.8/rubick_4.3.8_amd64.deb",
+          "bytes": 76534132,
+          "sha256": "aee56242ac6267f963f89ec211878ce8f920a411abfa9e5068d013c7427ceb26",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/rubickCenter/rubick/v4.3.8/LICENSE",
+            "sha256": "98ec3482acc93db8661b6a794744e5eaca088cf75312d15f196abb5db7e52b77"
+          }
+        },
+        {
+          "tag": "v4.3.7",
+          "published_at": "2025-11-27T10:26:21Z",
+          "release_page": "https://github.com/rubickCenter/rubick/releases/tag/v4.3.7",
+          "asset_id": 321442468,
+          "name": "rubick_4.3.7_amd64.deb",
+          "url": "https://github.com/rubickCenter/rubick/releases/download/v4.3.7/rubick_4.3.7_amd64.deb",
+          "bytes": 76515968,
+          "sha256": "e1a1e711eef229e8aedd646794a1dbec24984d662706bbad0225fa69f1d63dbd",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/rubickCenter/rubick/v4.3.7/LICENSE",
+            "sha256": "98ec3482acc93db8661b6a794744e5eaca088cf75312d15f196abb5db7e52b77"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "reqable",
+      "display_name": "Reqable",
+      "category": "开发",
+      "repository": "reqable/reqable-app",
+      "official_release_page": "https://github.com/reqable/reqable-app/releases",
+      "publisher_license_reference": "Reqable License Agreement",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "reqable",
+        "reqable-app"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "专有软件。只读发布物审核可做；运行前需用户自行接受厂商条款。仅合成回环 HTTP，不开系统代理、抓取第三方流量、安装根 CA 或使用付费功能。",
+      "releases": [
+        {
+          "tag": "3.3.20",
+          "published_at": "2026-12-23T08:40:57Z",
+          "release_page": "https://github.com/reqable/reqable-app/releases/tag/3.3.20",
+          "asset_id": 926824823,
+          "name": "reqable-app-linux-x86_64.deb",
+          "url": "https://github.com/reqable/reqable-app/releases/download/3.3.20/reqable-app-linux-x86_64.deb",
+          "bytes": 32655172,
+          "sha256": "b4507b59aa001d2f8f7b1fa1bb16223c881f56bca563c0695bbd1bbce8a2f3cc",
+          "source_license": null
+        },
+        {
+          "tag": "3.3.19",
+          "published_at": "2026-12-08T18:41:58Z",
+          "release_page": "https://github.com/reqable/reqable-app/releases/tag/3.3.19",
+          "asset_id": 851784441,
+          "name": "reqable-app-linux-x86_64.deb",
+          "url": "https://github.com/reqable/reqable-app/releases/download/3.3.19/reqable-app-linux-x86_64.deb",
+          "bytes": 32675304,
+          "sha256": "067c566ed351bd139ad0dcf6ba8f965370bee6b72664fdac69c0e0b424e0ef17",
+          "source_license": null
+        }
+      ],
+      "publisher_terms_url": "https://reqable.com/policy/",
+      "publisher_download_url": "https://reqable.com/download/",
+      "requires_explicit_license_acceptance_for_runtime": true
+    },
+    {
+      "app_id": "another-redis-desktop-manager",
+      "display_name": "Another Redis Desktop Manager",
+      "category": "开发",
+      "repository": "qishibo/AnotherRedisDesktopManager",
+      "official_release_page": "https://github.com/qishibo/AnotherRedisDesktopManager/releases",
+      "publisher_license_reference": "MIT",
+      "format": "appimage",
+      "architecture": "amd64",
+      "package_aliases": [
+        "another-redis-desktop-manager",
+        "com.github.qishibo"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "development",
+          "package": "com.github.qishibo",
+          "name": "AnotherRedisDesktopManager",
+          "listed_version": "1.7.1",
+          "website": "https://github.com/qishibo/AnotherRedisDesktopManager",
+          "listed_download_count": 648
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "使用隔离回环 Redis 夹具，测试本地键读写及连接配置保留。",
+      "releases": [
+        {
+          "tag": "v1.7.6",
+          "published_at": "2026-12-03T10:44:57Z",
+          "release_page": "https://github.com/qishibo/AnotherRedisDesktopManager/releases/tag/v1.7.6",
+          "asset_id": 826746859,
+          "name": "Another-Redis-Desktop-Manager-linux-1.7.6-x86_64.AppImage",
+          "url": "https://github.com/qishibo/AnotherRedisDesktopManager/releases/download/v1.7.6/Another-Redis-Desktop-Manager-linux-1.7.6-x86_64.AppImage",
+          "bytes": 84483169,
+          "sha256": "6ee51c3ed14bfacbb184373c61d3f6130088441426a1d0113a95afb8738e434f",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/qishibo/AnotherRedisDesktopManager/v1.7.6/LICENSE",
+            "sha256": "c0bca7c1b149b2d86d21b24413a7fd05eaf0b4a8ae9ab361da095c9b287e6ae0"
+          }
+        },
+        {
+          "tag": "v1.7.4",
+          "published_at": "2026-08-18T04:19:12Z",
+          "release_page": "https://github.com/qishibo/AnotherRedisDesktopManager/releases/tag/v1.7.4",
+          "asset_id": 518921344,
+          "name": "Another-Redis-Desktop-Manager-linux-1.7.4-x86_64.AppImage",
+          "url": "https://github.com/qishibo/AnotherRedisDesktopManager/releases/download/v1.7.4/Another-Redis-Desktop-Manager-linux-1.7.4-x86_64.AppImage",
+          "bytes": 84351957,
+          "sha256": "089ae6c4592e1a804c38d299cd2979d1f84c58ba704d70f9c981cf0eebfa7316",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/qishibo/AnotherRedisDesktopManager/v1.7.4/LICENSE",
+            "sha256": "c0bca7c1b149b2d86d21b24413a7fd05eaf0b4a8ae9ab361da095c9b287e6ae0"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "picgo",
+      "display_name": "PicGo",
+      "category": "工具",
+      "repository": "Molunerfinn/PicGo",
+      "official_release_page": "https://github.com/Molunerfinn/PicGo/releases",
+      "publisher_license_reference": "MIT",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "picgo"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "仅使用合成图片及本地配置；不向图床上传私人内容或依赖账户。",
+      "releases": [
+        {
+          "tag": "v3.1.0",
+          "published_at": "2026-12-13T06:36:58Z",
+          "release_page": "https://github.com/Molunerfinn/PicGo/releases/tag/v3.1.0",
+          "asset_id": 873351899,
+          "name": "PicGo-3.1.0-amd64.deb",
+          "url": "https://github.com/Molunerfinn/PicGo/releases/download/v3.1.0/PicGo-3.1.0-amd64.deb",
+          "bytes": 118703464,
+          "sha256": "530e7ed541f640518a6b6ce89bdaaf6ca4509d0542d1958c51f3653e1dad1eff",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/Molunerfinn/PicGo/v3.1.0/LICENSE",
+            "sha256": "9cf46faad2b6b431e2fb8cc9ece7c4f2638fc04bff1089679686b7c53c8fc31e"
+          }
+        },
+        {
+          "tag": "v3.0.5",
+          "published_at": "2026-12-05T03:44:12Z",
+          "release_page": "https://github.com/Molunerfinn/PicGo/releases/tag/v3.0.5",
+          "asset_id": 835099595,
+          "name": "PicGo-3.0.5-amd64.deb",
+          "url": "https://github.com/Molunerfinn/PicGo/releases/download/v3.0.5/PicGo-3.0.5-amd64.deb",
+          "bytes": 126177436,
+          "sha256": "7f976fcf25a5ab6528d94caee4ed02711a67e37df1fd77720142f675504a78cc",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/Molunerfinn/PicGo/v3.0.5/LICENSE",
+            "sha256": "9cf46faad2b6b431e2fb8cc9ece7c4f2638fc04bff1089679686b7c53c8fc31e"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "thoughts",
+      "display_name": "思绪（Thoughts）",
+      "category": "办公",
+      "repository": "wanglin2/mind-map",
+      "official_release_page": "https://github.com/wanglin2/mind-map/releases",
+      "publisher_license_reference": "MIT in upstream project; desktop asset terms require readback",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "thoughts",
+        "simple-mind-map"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "创建、修改、保存、重开并导出合成导图，禁用云图床和 AI。",
+      "releases": [
+        {
+          "tag": "0.21.1",
+          "published_at": "2026-11-25T11:51:34Z",
+          "release_page": "https://github.com/wanglin2/mind-map/releases/tag/0.21.1",
+          "asset_id": 791339098,
+          "name": "thoughts_0.21.1_amd64.deb",
+          "url": "https://github.com/wanglin2/mind-map/releases/download/0.21.1/thoughts_0.21.1_amd64.deb",
+          "bytes": 73444666,
+          "sha256": "b6a6c067dc4a97848041328a100c2dfbd2b440d51751a341df36017ab98b57fd",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/wanglin2/mind-map/0.21.1/LICENSE",
+            "sha256": "8a19b651678a6a644640524d984ed89d0b9a78c662545715218a05130c7329c7"
+          }
+        },
+        {
+          "tag": "0.21.0",
+          "published_at": "2026-11-24T00:58:36Z",
+          "release_page": "https://github.com/wanglin2/mind-map/releases/tag/0.21.0",
+          "asset_id": 782997336,
+          "name": "thoughts_0.21.0_amd64.deb",
+          "url": "https://github.com/wanglin2/mind-map/releases/download/0.21.0/thoughts_0.21.0_amd64.deb",
+          "bytes": 73445018,
+          "sha256": "72c63deb040bbe208a77b92c6ee28ff860b884b6fe663520a4ac92b3d38aa068",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/wanglin2/mind-map/0.21.0/LICENSE",
+            "sha256": "8a19b651678a6a644640524d984ed89d0b9a78c662545715218a05130c7329c7"
+          }
+        }
+      ],
+      "publisher_terms_note": "发布物官方，但仓库 MIT 文本不能单独证明桌面产品各组成部分许可；运行前还需检查真实安装产品条款。"
+    },
+    {
+      "app_id": "yank-note",
+      "display_name": "Yank Note",
+      "category": "办公",
+      "repository": "purocean/yn",
+      "official_release_page": "https://github.com/purocean/yn/releases",
+      "publisher_license_reference": "AGPL-3.0 license text",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "yank-note",
+        "yn"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "只打开自己创建的 Markdown；保存普通文档并升级读回。不执行命令或启用插件和 AI。",
+      "releases": [
+        {
+          "tag": "v3.93.1",
+          "published_at": "2026-10-17T04:43:07Z",
+          "release_page": "https://github.com/purocean/yn/releases/tag/v3.93.1",
+          "asset_id": 649559184,
+          "name": "Yank-Note-linux-amd64-3.93.1.deb",
+          "url": "https://github.com/purocean/yn/releases/download/v3.93.1/Yank-Note-linux-amd64-3.93.1.deb",
+          "bytes": 129691170,
+          "sha256": "69156aa70cbf76602fdd6c54e6bb7b5d57753004bebac268e3a5a56ccf3d9a3a",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/purocean/yn/v3.93.1/LICENSE",
+            "sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+          }
+        },
+        {
+          "tag": "v3.93.0",
+          "published_at": "2026-09-19T08:17:46Z",
+          "release_page": "https://github.com/purocean/yn/releases/tag/v3.93.0",
+          "asset_id": 574378077,
+          "name": "Yank-Note-linux-amd64-3.93.0.deb",
+          "url": "https://github.com/purocean/yn/releases/download/v3.93.0/Yank-Note-linux-amd64-3.93.0.deb",
+          "bytes": 129683318,
+          "sha256": "4890121f47500c119c8128bc3cc60fa4f20843fc4a6fc6150aa5c116d9f122af",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/purocean/yn/v3.93.0/LICENSE",
+            "sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "openlist-desktop",
+      "display_name": "OpenList Desktop",
+      "category": "工具",
+      "repository": "OpenListTeam/OpenList-Desktop",
+      "official_release_page": "https://github.com/OpenListTeam/OpenList-Desktop/releases",
+      "publisher_license_reference": "GPL-3.0 license text",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "open-list-desktop",
+        "openlist-desktop"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "tools",
+          "package": "open-list-desktop",
+          "name": "OpenList 桌面版",
+          "listed_version": "0.9.1",
+          "website": "https://github.com/OpenListTeam/OpenList-Desktop",
+          "listed_download_count": 122
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "仅测试本地数据目录和隔离测试服务，不连接第三方网盘或下载授权外内容。",
+      "releases": [
+        {
+          "tag": "v0.9.1",
+          "published_at": "2026-07-26T03:49:04Z",
+          "release_page": "https://github.com/OpenListTeam/OpenList-Desktop/releases/tag/v0.9.1",
+          "asset_id": 489799124,
+          "name": "OpenList-Desktop_0.9.1_amd64.deb",
+          "url": "https://github.com/OpenListTeam/OpenList-Desktop/releases/download/v0.9.1/OpenList-Desktop_0.9.1_amd64.deb",
+          "bytes": 52863000,
+          "sha256": "d9591b8c2970a8ad5c2ae1d50873545b260ccba1ac47fbc5ad1972d038242534",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/OpenListTeam/OpenList-Desktop/v0.9.1/LICENSE",
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        },
+        {
+          "tag": "v0.9.0",
+          "published_at": "2026-02-10T06:44:03Z",
+          "release_page": "https://github.com/OpenListTeam/OpenList-Desktop/releases/tag/v0.9.0",
+          "asset_id": 353470368,
+          "name": "OpenList-Desktop_0.9.0_amd64.deb",
+          "url": "https://github.com/OpenListTeam/OpenList-Desktop/releases/download/v0.9.0/OpenList-Desktop_0.9.0_amd64.deb",
+          "bytes": 47765092,
+          "sha256": "0aa00426c4ed4c8b046e8c945ffff6f70d8926b27ed1cf5ccb3e4ba93b47a35f",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/OpenListTeam/OpenList-Desktop/v0.9.0/LICENSE",
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "motrix",
+      "display_name": "Motrix",
+      "category": "工具",
+      "repository": "agalwood/Motrix",
+      "official_release_page": "https://github.com/agalwood/Motrix/releases",
+      "publisher_license_reference": "MIT",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "motrix"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "network",
+          "package": "motrix",
+          "name": "Motrix",
+          "listed_version": "1.8.19",
+          "website": "https://motrix.app",
+          "listed_download_count": 12999
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "下载自建回环服务中的合成文件，暂停恢复并验证 SHA256；不访问BT/磁力URI或版权内容。",
+      "releases": [
+        {
+          "tag": "v2.7.2",
+          "published_at": "2026-12-23T03:48:06Z",
+          "release_page": "https://github.com/agalwood/Motrix/releases/tag/v2.7.2",
+          "asset_id": 925586446,
+          "name": "Motrix_2.7.2_amd64.deb",
+          "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.2/Motrix_2.7.2_amd64.deb",
+          "bytes": 113026952,
+          "sha256": "d1051b755f06b60a7006305e6e8f10194228b5d6af1f5fe92d9ae5868b0d4198",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/agalwood/Motrix/v2.7.2/LICENSE",
+            "sha256": "f3bf2a4fd9eef124016cd77d742cddb36642c76ebc245ab97493e4e299ae06e3"
+          }
+        },
+        {
+          "tag": "v2.7.1",
+          "published_at": "2026-12-19T07:03:29Z",
+          "release_page": "https://github.com/agalwood/Motrix/releases/tag/v2.7.1",
+          "asset_id": 904831632,
+          "name": "Motrix_2.7.1_amd64.deb",
+          "url": "https://github.com/agalwood/Motrix/releases/download/v2.7.1/Motrix_2.7.1_amd64.deb",
+          "bytes": 113006136,
+          "sha256": "593cfa3540b248a2cb1740cfd3629ad86d405d774952cd70d370e97a8f3585d4",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/agalwood/Motrix/v2.7.1/LICENSE",
+            "sha256": "f3bf2a4fd9eef124016cd77d742cddb36642c76ebc245ab97493e4e299ae06e3"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "marktext",
+      "display_name": "MarkText",
+      "category": "办公",
+      "repository": "marktext/marktext",
+      "official_release_page": "https://github.com/marktext/marktext/releases",
+      "publisher_license_reference": "MIT",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "marktext"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "office",
+          "package": "marktext",
+          "name": "MarkText",
+          "listed_version": "0.24.0",
+          "website": "https://github.com/marktext/marktext",
+          "listed_download_count": 875
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "新建、保存、重开 Markdown 测试文档，升级后检查文本内容。",
+      "releases": [
+        {
+          "tag": "v0.24.0",
+          "published_at": "2026-12-01T18:08:25Z",
+          "release_page": "https://github.com/marktext/marktext/releases/tag/v0.24.0",
+          "asset_id": 818609255,
+          "name": "marktext-linux-0.24.0.deb",
+          "url": "https://github.com/marktext/marktext/releases/download/v0.24.0/marktext-linux-0.24.0.deb",
+          "bytes": 139357244,
+          "sha256": "3c668b582bc5f18686bf9b47879f3b3e93a41c5e154fb35e00ac85c4c68137ed",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/marktext/marktext/v0.24.0/LICENSE",
+            "sha256": "dcba6003d1e8ad62de2e166a2c80ec1ad08cef24f941543ccf8690da7cb89d04"
+          }
+        },
+        {
+          "tag": "v0.23.0",
+          "published_at": "2026-10-21T05:02:06Z",
+          "release_page": "https://github.com/marktext/marktext/releases/tag/v0.23.0",
+          "asset_id": 661407616,
+          "name": "marktext-linux-0.23.0.deb",
+          "url": "https://github.com/marktext/marktext/releases/download/v0.23.0/marktext-linux-0.23.0.deb",
+          "bytes": 126657272,
+          "sha256": "08ca17b684668b0c5ef927b81ace69b2ba420e2e89a3fd7a9f192bab7443807d",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/marktext/marktext/v0.23.0/LICENSE",
+            "sha256": "dcba6003d1e8ad62de2e166a2c80ec1ad08cef24f941543ccf8690da7cb89d04"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "drawio-desktop",
+      "display_name": "draw.io Desktop",
+      "category": "办公",
+      "repository": "jgraph/drawio-desktop",
+      "official_release_page": "https://github.com/jgraph/drawio-desktop/releases",
+      "publisher_license_reference": "GPL-3.0 license text",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "drawio",
+        "draw.io",
+        "drawio-desktop"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "image_graphics",
+          "package": "draw.io",
+          "name": "draw.io",
+          "listed_version": "33.0.9",
+          "website": "https://github.com/jgraph/drawio",
+          "listed_download_count": 1917
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "离线新建合成流程图、保存、重开与导出。",
+      "releases": [
+        {
+          "tag": "v33.0.9",
+          "published_at": "2026-12-24T08:37:45Z",
+          "release_page": "https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9",
+          "asset_id": 931196265,
+          "name": "drawio-amd64-33.0.9.deb",
+          "url": "https://github.com/jgraph/drawio-desktop/releases/download/v33.0.9/drawio-amd64-33.0.9.deb",
+          "bytes": 127888256,
+          "sha256": "906389db3214e431909eff8b882f06cbd28df363fecc77def066b6ce0f4ca8de",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/jgraph/drawio-desktop/v33.0.9/LICENSE",
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        },
+        {
+          "tag": "v33.0.6",
+          "published_at": "2026-12-20T22:00:56Z",
+          "release_page": "https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.6",
+          "asset_id": 912338828,
+          "name": "drawio-amd64-33.0.6.deb",
+          "url": "https://github.com/jgraph/drawio-desktop/releases/download/v33.0.6/drawio-amd64-33.0.6.deb",
+          "bytes": 128939824,
+          "sha256": "16810174f9ec5d567b021b13e048e4bea95bc663d0253ff12d803ab8e2eaef82",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/jgraph/drawio-desktop/v33.0.6/LICENSE",
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "bambu-studio",
+      "display_name": "Bambu Studio",
+      "category": "设计",
+      "repository": "bambulab/BambuStudio",
+      "official_release_page": "https://github.com/bambulab/BambuStudio/releases",
+      "publisher_license_reference": "AGPL-3.0 license text",
+      "format": "appimage",
+      "architecture": "amd64",
+      "package_aliases": [
+        "bambu-studio",
+        "bambustudio"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "Ubuntu 24.04 amd64 AppImage；在VM导入合成STL并本地切片导出G-code；不安装非自由联网组件，不连接实体打印机或账号。",
+      "releases": [
+        {
+          "tag": "v02.09.02.65",
+          "published_at": "2026-12-08T03:03:00Z",
+          "release_page": "https://github.com/bambulab/BambuStudio/releases/tag/v02.09.02.65",
+          "asset_id": 849596308,
+          "name": "BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage",
+          "url": "https://github.com/bambulab/BambuStudio/releases/download/v02.09.02.65/BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage",
+          "bytes": 188738040,
+          "sha256": "7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555ed5bc04c",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/bambulab/BambuStudio/v02.09.02.65/LICENSE",
+            "sha256": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
+          }
+        },
+        {
+          "tag": "v02.09.02.62",
+          "published_at": "2026-11-24T14:00:16Z",
+          "release_page": "https://github.com/bambulab/BambuStudio/releases/tag/v02.09.02.62",
+          "asset_id": 787358056,
+          "name": "BambuStudio_ubu24-v02.09.02.62-20261124164959.AppImage",
+          "url": "https://github.com/bambulab/BambuStudio/releases/download/v02.09.02.62/BambuStudio_ubu24-v02.09.02.62-20261124164959.AppImage",
+          "bytes": 188738040,
+          "sha256": "01a9d25179df6495ecb3d402628232b31a10cff1f8991f052988383adf680eea",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/bambulab/BambuStudio/v02.09.02.62/LICENSE",
+            "sha256": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "orca-slicer",
+      "display_name": "OrcaSlicer",
+      "category": "设计",
+      "repository": "OrcaSlicer/OrcaSlicer",
+      "official_release_page": "https://github.com/OrcaSlicer/OrcaSlicer/releases",
+      "publisher_license_reference": "AGPL-3.0 license text",
+      "format": "appimage",
+      "architecture": "amd64",
+      "package_aliases": [
+        "orca-slicer",
+        "orcaslicer"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "官方项目已迁移至新组织，采用 API 中实际新组织 amd64 资产。独立 VM 合成 STL 本地切片；不调用插件或联网设备。",
+      "releases": [
+        {
+          "tag": "v2.5.5",
+          "published_at": "2026-12-27T13:00:59Z",
+          "release_page": "https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.5",
+          "asset_id": 952160191,
+          "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.5.AppImage",
+          "url": "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.5/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.5.AppImage",
+          "bytes": 202275320,
+          "sha256": "9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.5.5/LICENSE.txt",
+            "sha256": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
+          }
+        },
+        {
+          "tag": "v2.5.4",
+          "published_at": "2026-12-14T19:49:04Z",
+          "release_page": "https://github.com/OrcaSlicer/OrcaSlicer/releases/tag/v2.5.4",
+          "asset_id": 880007383,
+          "name": "OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
+          "url": "https://github.com/OrcaSlicer/OrcaSlicer/releases/download/v2.5.4/OrcaSlicer_Linux_AppImage_Ubuntu2404_V2.5.4.AppImage",
+          "bytes": 201214456,
+          "sha256": "aea86c5739040cec064a9e39b60ed3ac2eaa9e8955d2f5a72a2dc021cb91f594",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/OrcaSlicer/OrcaSlicer/v2.5.4/LICENSE.txt",
+            "sha256": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "creality-print",
+      "display_name": "Creality Print",
+      "category": "设计",
+      "repository": "CrealityOfficial/CrealityPrint",
+      "official_release_page": "https://github.com/CrealityOfficial/CrealityPrint/releases",
+      "publisher_license_reference": "AGPL-3.0 license text",
+      "format": "appimage",
+      "architecture": "amd64",
+      "package_aliases": [
+        "creality-print",
+        "crealityprint"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [],
+      "new_brand_status": "candidate-not-in-reviewed-spark-or-static-catalog",
+      "offline_fixture": "同一发布标签内两个官方 Linux 构建时选择后发、较高构建号的资产（6465）；仅本地合成模型切片导出，禁云服务与打印机。",
+      "releases": [
+        {
+          "tag": "v7.3.3",
+          "published_at": "2026-11-25T12:53:47Z",
+          "release_page": "https://github.com/CrealityOfficial/CrealityPrint/releases/tag/v7.3.3",
+          "asset_id": 811062923,
+          "name": "CrealityPrint-V7.3.3.6465-x86_64-Release.AppImage",
+          "url": "https://github.com/CrealityOfficial/CrealityPrint/releases/download/v7.3.3/CrealityPrint-V7.3.3.6465-x86_64-Release.AppImage",
+          "bytes": 194980344,
+          "sha256": "24797d80a9d68642c9edcdddafea7a3bad60293757630cd7970cbec8e232df35",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/CrealityOfficial/CrealityPrint/v7.3.3/LICENSE.txt",
+            "sha256": "5537d2d539c94627446bf7eb30d30fda28d1de8aa9a41c25b83012db52ff6f8b"
+          }
+        },
+        {
+          "tag": "v7.3.2",
+          "published_at": "2026-11-13T11:08:02Z",
+          "release_page": "https://github.com/CrealityOfficial/CrealityPrint/releases/tag/v7.3.2",
+          "asset_id": 743313029,
+          "name": "CrealityPrint-V7.3.2.6412-x86_64-Release.AppImage",
+          "url": "https://github.com/CrealityOfficial/CrealityPrint/releases/download/v7.3.2/CrealityPrint-V7.3.2.6412-x86_64-Release.AppImage",
+          "bytes": 194304504,
+          "sha256": "8bb5dc45a8dc5a3cbc8def89cfb8e36fcd19c839b77e9e8b622d97624b0ff05a",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/CrealityOfficial/CrealityPrint/v7.3.2/LICENSE.txt",
+            "sha256": "5537d2d539c94627446bf7eb30d30fda28d1de8aa9a41c25b83012db52ff6f8b"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "cherry-studio",
+      "display_name": "Cherry Studio",
+      "category": "开发",
+      "repository": "CherryHQ/cherry-studio",
+      "official_release_page": "https://github.com/CherryHQ/cherry-studio/releases",
+      "publisher_license_reference": "AGPL-3.0 license text",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "cherry-studio",
+        "cherrystudio"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "tools",
+          "package": "cherrystudio",
+          "name": "Cherry Studio AI",
+          "listed_version": "2.2.12",
+          "website": "https://github.com/CherryHQ/cherry-studio/",
+          "listed_download_count": 978
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "只测试离线界面、本地设置/合成对话导入导出；无需账号，不配置收费 API、代理、外部工具。",
+      "releases": [
+        {
+          "tag": "v2.2.12",
+          "published_at": "2026-12-25T12:48:44Z",
+          "release_page": "https://github.com/CherryHQ/cherry-studio/releases/tag/v2.2.12",
+          "asset_id": 940543691,
+          "name": "Cherry-Studio-2.2.12-linux-x64.deb",
+          "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.12/Cherry-Studio-2.2.12-linux-x64.deb",
+          "bytes": 285168556,
+          "sha256": "1ed4ab7a669be81af555e6dd241f5d754e968a7ad6cccac7b2bcb065044c3bcf",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/CherryHQ/cherry-studio/v2.2.12/LICENSE",
+            "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          }
+        },
+        {
+          "tag": "v2.2.11",
+          "published_at": "2026-12-23T00:36:55Z",
+          "release_page": "https://github.com/CherryHQ/cherry-studio/releases/tag/v2.2.11",
+          "asset_id": 924725211,
+          "name": "Cherry-Studio-2.2.11-linux-x64.deb",
+          "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.11/Cherry-Studio-2.2.11-linux-x64.deb",
+          "bytes": 284715276,
+          "sha256": "d7ef5a1dc2b65adcfbaf905026f233ef2c70ea43a2ea07775f8e98079756cc05",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/CherryHQ/cherry-studio/v2.2.11/LICENSE",
+            "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          }
+        }
+      ]
+    },
+    {
+      "app_id": "rustdesk",
+      "display_name": "RustDesk",
+      "category": "工具",
+      "repository": "rustdesk/rustdesk",
+      "official_release_page": "https://github.com/rustdesk/rustdesk/releases",
+      "publisher_license_reference": "AGPL-3.0 license text",
+      "format": "deb",
+      "architecture": "amd64",
+      "package_aliases": [
+        "rustdesk"
+      ],
+      "existing_c04_static": false,
+      "spark_matches": [
+        {
+          "category": "tools",
+          "package": "rustdesk",
+          "name": "RustDesk",
+          "listed_version": "1.5.5",
+          "website": "https://rustdesk.com",
+          "listed_download_count": 2346
+        }
+      ],
+      "new_brand_status": "existing-spark-brand",
+      "offline_fixture": "仅隔离断网环境启动及验证设置；远控连接和无人值守功能不计通过，不连接任何真实设备。",
+      "releases": [
+        {
+          "tag": "1.5.5",
+          "published_at": "2026-12-08T11:40:02Z",
+          "release_page": "https://github.com/rustdesk/rustdesk/releases/tag/1.5.5",
+          "asset_id": 850316596,
+          "name": "rustdesk-1.5.5-x86_64.deb",
+          "url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.deb",
+          "bytes": 25697372,
+          "sha256": "351ad84e10042e061170287ef5332c9fd8d2c8a41596441ea1fefbc452f4f26f",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/rustdesk/rustdesk/1.5.5/LICENCE",
+            "sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+          }
+        },
+        {
+          "tag": "1.5.4",
+          "published_at": "2026-12-05T04:25:33Z",
+          "release_page": "https://github.com/rustdesk/rustdesk/releases/tag/1.5.4",
+          "asset_id": 835305268,
+          "name": "rustdesk-1.5.4-x86_64.deb",
+          "url": "https://github.com/rustdesk/rustdesk/releases/download/1.5.4/rustdesk-1.5.4-x86_64.deb",
+          "bytes": 25693692,
+          "sha256": "a211bbc1bc90c613fc337d3d93030f0e922a37bb6c53126f3a36a3c678f0a696",
+          "source_license": {
+            "url": "https://raw.githubusercontent.com/rustdesk/rustdesk/1.5.4/LICENCE",
+            "sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+          }
+        }
+      ]
+    }
+  ]
+}
