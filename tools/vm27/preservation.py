@@ -24,7 +24,7 @@ import preservation_pin as pin
 import previous_transition as prev
 import run
 import storage_media
-from update_gui import color
+from update_gui import color, ocr
 
 MIGRATION = "/etc/ming-update/account-migration.json"
 EVENTS = rb"\b(?:PREVIOUS_[A-Za-z0-9_]+|PRESERVE_[A-Za-z0-9_]+|CUT_[A-Z_]+|MING_QA:[a-z-]+)\b"
@@ -141,6 +141,18 @@ class Machine(run.VM):
             self.record(key or phase, result)
 
 
+def audit_settings(vm, g, slot):
+    path = "/usr/local/bin/ming-settings"
+    assert slot in ("A", "B") and g.is_file(path) and g.realpath(path) == path
+    info = g.lstatns(path)
+    assert info["st_uid"] == 0 and info["st_mode"] & 0o777 == 0o755
+    digest = g.checksum("sha256", path)
+    if slot == "A":
+        # Exact executable from the shipped C04 source, checked after Calamares.
+        assert digest == "8c0d88576c1d11998f38787556db1b4df56a751646207e509b3987b9afce21f9"
+    vm.record("settings-entry-" + slot, dict(sha256=digest, root_owned=True, mode="0o755"))
+
+
 def install(vm, image, target, scratch):
     if vm.baseline == "preview1":
         import transition
@@ -172,6 +184,10 @@ def install(vm, image, target, scratch):
     vm.original_windows = storage_media.create(scratch)
     vm.flags.extend(["-smbios", "type=1,manufacturer=QEMU,product=MingQAPrevious"])
     with vm.mounted(write=True) as (g, parts):
+        if vm.baseline == "c04":
+            g.mount_ro(parts["A"], "/")
+            audit_settings(vm, g, "A")
+            g.umount_all()
         g.mount_ro(parts["B"], "/")
         assert set(g.ls("/")) <= {"lost+found"}
         g.umount_all()
@@ -235,6 +251,87 @@ def xfce_login(vm):
     owner_probe.submit(vm, vm.test_secret)
 
 
+def login_surface(im):
+    """Recognize the 1280×800 Ming card or its *empty* manual account page.
+    Chinese OCR of a whole translucent desktop is not a readiness probe.
+    Never infer the selected account from these pixels alone.
+    """
+    if im.size != (1280, 800) or color(im, (30, 24, 86, 76), (8, 115, 88), 35)[1] < 280:
+        return "unknown"
+    if (color(im, (580, 228, 700, 343), (15, 95, 85), 12)[1] > 850
+            and color(im, (747, 455, 804, 504), (8, 115, 88), 7)[1] > 900
+            and color(im, (474, 468, 477, 496), (114, 180, 159), 12)[1] >= 22
+            and color(im, (525, 468, 628, 495), (132, 148, 146), 20)[1] > 120
+            and color(im, (640, 468, 720, 495), (255, 255, 255), 3)[1] > 2080):
+        return "challenge"
+    # LightDM with a two-user list and greeter-show-manual-login=true.
+    # Bound the title, the focused field and its adjacent continue action.
+    if (color(im, (510, 245, 770, 306), (28, 53, 51), 9)[1] > 480
+            and color(im, (467, 395, 813, 453), (128, 165, 211), 17)[1] > 480
+            and color(im, (475, 407, 805, 441), (255, 255, 255), 4)[1] > 7950
+            and color(im, (592, 452, 688, 491), (8, 115, 88), 18)[1] > 28):
+        return "chooser"
+    return "unknown"
+
+
+def tester_challenge(im):
+    # No account substring matching. Only the synthetic account in the
+    # bounded title crop is allowed, even if multiple names are present.
+    if login_surface(im) != "challenge":
+        return False
+    return any(ocr(im, (500, 353, 780, 401), "eng", psm, scale).lower() == "mingtester"
+               for psm, scale in ((7, 3), (11, 3), (7, 2)))
+
+
+def upgraded_login(vm):
+    """Select a synthetic identity only on the isolated two-user migration."""
+    assert vm.baseline == "preview1" and vm.phase in ("upgraded", "persisted")
+    assert vm.disk == vm.work / "disposable.qcow2" and vm.memory == 4096
+    deadline = time.monotonic() + 72
+    step = "greeter"
+    last, consecutive = "", 0
+    while time.monotonic() < deadline:
+        time.sleep(.6)
+        im = owner_probe.frame(vm)
+        surface = login_surface(im)
+        consecutive = consecutive + 1 if surface == last else 1
+        last = surface
+        if consecutive < 2 or surface == "unknown":
+            continue
+        vm.size = im.size
+        if surface == "challenge" and step in ("greeter", "selected"):
+            # The first visible user can be the legacy account or the
+            # already selected test identity. Check the account text and the
+            # empty password challenge separately. Never log OCR contents.
+            if tester_challenge(im):
+                # Revalidate on a new frame immediately before input. Give
+                # LightDM time to complete any pending account switch.
+                vm.click(609, 482)
+                time.sleep(.4)
+                current = owner_probe.frame(vm)
+                if not tester_challenge(current):
+                    raise RuntimeError("selected login challenge changed")
+                owner_probe.submit(vm, vm.test_secret)
+                vm.record("challenge-" + vm.phase, dict(identity_verified=True, empty=True,
+                          switched=step == "selected", keyboard_submission_count=1))
+                return
+            if step == "greeter":
+                vm.key("f2")
+                step, consecutive = "chooser", 0
+        elif surface == "chooser" and step in ("greeter", "chooser"):
+            vm.key("ctrl+a")
+            for key in "mingtester":
+                vm.key(key)
+            vm.key("ret")
+            step, consecutive = "selected", 0
+    # No screenshot is exported before or during authentication.
+    vm.record("greeter-timeout-" + vm.phase, dict(stage=step, surface=last, credential_sent=False,
+              resolution=list(im.size), avatar=color(im, (580, 228, 700, 343), (15, 95, 85), 12)[1],
+              button=color(im, (747, 455, 804, 504), (8, 115, 88), 7)[1],
+              brand=color(im, (30, 24, 86, 76), (8, 115, 88), 35)[1]))
+    raise TimeoutError("unverified two-user greeter")
+
+
 def desktop(vm, phase, slot):
     vm.boot(phase)
     xfce = vm.baseline == "preview1" and slot == "A"
@@ -243,14 +340,9 @@ def desktop(vm, phase, slot):
         xfce_login(vm)
     else:
         if vm.baseline == "preview1":
-            vm.wait("choose-user", "选择登录账户|切换用户|欢迎回来|输入登录密码|mingtester|登录密码", 90)
-            vm.key("f2")
-            vm.wait("account-list", r"选择登录账户|输入用户名", 20, 1)
-            vm.key("ctrl+a")
-            for key in "mingtester":
-                vm.key(key)
-            vm.key("ret")
-        owner_probe.login(vm, vm.test_secret)
+            upgraded_login(vm)
+        else:
+            owner_probe.login(vm, vm.test_secret)
         if phase == "seed":
             vm.wait("welcome", r"欢迎使用MingOS|稍后设置|认识.*存储|选择桌面外观", 75)
             vm.key("esc")
@@ -429,6 +521,7 @@ def stage(vm, attempt):
             assert g.realpath("/etc/ming-version") == "/etc/ming-version"
             g.write("/etc/ming-version", b"deliberate-health-failure\n")
         else:
+            audit_settings(vm, g, "B")
             guest.install(g, vm, "B")
 
 

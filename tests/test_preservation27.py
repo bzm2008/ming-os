@@ -161,7 +161,7 @@ def test_c04_to_new_profile_and_reread(qa, tmp_path, monkeypatch):
     user.write(home / user.PORTABLE, user.APP, 0o700)
     with Image.open(io.BytesIO(user.picture())) as image:
         assert image.getpixel((36, 75)) == (33, 88, 91)
-    monkeypatch.setattr(user.runpy, "run_path", lambda _: vars(module))
+    monkeypatch.setattr(user, "installed_settings", lambda: vars(module))
     monkeypatch.setattr(oobe_launch, "fresh_install_pending", lambda: False)
     monkeypatch.setattr(user.time, "sleep", lambda *_: None)
     save = module.save_native_appearance
@@ -271,3 +271,84 @@ def test_seed_directory_does_not_shadow_its_own_systemd_payload():
     assert "mkdir -p package-root/DEBIAN package-root/usr/bin" in body
     assert "dpkg-deb --build package-root local.deb" in body
     assert "mkdir -p package/" not in body
+
+
+def test_named_settings_import_has_valid_gtypes(qa, monkeypatch, tmp_path):
+    """Exercise the shipping source, using a metadata-only GType stand-in on non-GTK hosts."""
+    import re
+    import stat
+    import preservation_user as user
+    load_module(tmp_path.resolve(), monkeypatch)
+    gi = sys.modules["gi.repository"]
+
+    class Window:
+        def __init_subclass__(cls):
+            name = cls.__module__.replace(".", "+") + "+" + cls.__name__
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_+-]+", name):
+                raise RuntimeError("invalid GType")
+            cls.__gtype__ = SimpleNamespace(name=name)
+
+    gi.Adw.ApplicationWindow = gi.Adw.Application = Window
+    path = ROOT / "assets/ming-settings.py"
+    with pytest.raises(RuntimeError, match="invalid GType"):
+        user.runpy.run_path(str(path))
+    entry = MagicMock()
+    entry.lstat.return_value = SimpleNamespace(st_uid=0, st_mode=stat.S_IFREG | 0o755)
+    entry.resolve.return_value = entry
+    entry.__str__.return_value = str(path)
+    monkeypatch.setattr(user, "SETTINGS_ENTRY", entry)
+    result = user.installed_settings()
+    assert result["MingSettingsApp"].__module__ == user.SETTINGS_MODULE
+    for uid, mode in [(0, 0o777), (1000, 0o755), (0, 0o644)]:
+        entry.lstat.return_value = SimpleNamespace(st_uid=uid, st_mode=stat.S_IFREG | mode)
+        with pytest.raises(AssertionError):
+            user.installed_settings()
+
+
+def login_image(kind):
+    from PIL import ImageDraw
+    im = Image.new("RGB", (1280, 800))
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((35, 25, 69, 60), fill=(8, 115, 88))
+    if kind == "challenge":
+        draw.rectangle((593, 297, 670, 331), fill=(15, 95, 85))
+        draw.rectangle((758, 462, 793, 500), fill=(8, 115, 88))
+        draw.rectangle((475, 468, 475, 495), fill=(114, 180, 159))
+        draw.rectangle((530, 477, 613, 485), fill=(132, 148, 146))
+        draw.rectangle((640, 468, 720, 495), fill="white")
+    elif kind == "chooser":
+        draw.rectangle((574, 270, 705, 285), fill=(28, 53, 51))
+        draw.rectangle((475, 407, 805, 441), fill=(128, 165, 211))
+        draw.rectangle((477, 409, 803, 439), fill="white")
+        draw.rectangle((626, 461, 653, 476), fill=(8, 115, 88))
+    return im
+
+
+@pytest.mark.parametrize("switch,changed", [(False, False), (True, False), (True, True)])
+def test_upgrade_never_submits_to_wrong_or_changing_identity(qa, monkeypatch, tmp_path, switch, changed):
+    frame = login_image("challenge")
+    chooser = login_image("chooser")
+    assert qa.login_surface(frame) == "challenge" and qa.login_surface(chooser) == "chooser"
+    assert qa.login_surface(login_image("other")) == "unknown"
+    images = [frame, frame, chooser, chooser] if switch else []
+    images += [frame, frame, frame]
+    answers = ["other-mingtester"] * 3 if switch else []
+    answers += ["mingtester"] + (["other"] * 3 if changed else ["mingtester"])
+    probe, submit = MagicMock(side_effect=images), MagicMock()
+    monkeypatch.setattr(qa.owner_probe, "frame", probe)
+    monkeypatch.setattr(qa.owner_probe, "submit", submit)
+    monkeypatch.setattr(qa.time, "sleep", lambda _: None)
+    monkeypatch.setattr(qa, "ocr", MagicMock(side_effect=answers))
+    vm = SimpleNamespace(baseline="preview1", phase="upgraded", work=tmp_path, memory=4096,
+                         disk=tmp_path / "disposable.qcow2", test_secret=object(), record=MagicMock(),
+                         click=MagicMock(), key=MagicMock())
+    if changed:
+        with pytest.raises(RuntimeError, match="challenge changed"):
+            qa.upgraded_login(vm)
+        submit.assert_not_called()
+        vm.record.assert_not_called()
+    else:
+        qa.upgraded_login(vm)
+        submit.assert_called_once_with(vm, vm.test_secret)
+        assert vm.record.call_args.args[1]["switched"] is switch
+    assert [c.args[0] for c in vm.key.call_args_list] == (["f2", "ctrl+a", *"mingtester", "ret"] if switch else [])

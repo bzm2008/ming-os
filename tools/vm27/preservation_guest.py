@@ -150,8 +150,21 @@ fi
 xfce=false
 if [[ '@SLOT@' == A && '@SOURCE@' == preview1 ]]; then xfce=true; fi
 check_session() {
+    local dm=0 greeter=0 desktop=0
     for ((n=0;n<145;n++)); do
         if [[ -e $tx ]]; then state=$(jq -er .status "$tx"); fi
+        if [[ $dm == 0 ]] && systemctl is-active --quiet display-manager.service; then
+            echo PRESERVE_DISPLAY_MANAGER >/dev/ttyS0
+            dm=1
+        fi
+        if [[ $greeter == 0 ]] && pgrep -u lightdm -f 'ming-lightdm-greeter|login27.py' >/dev/null; then
+            echo PRESERVE_GREETER_PROCESS >/dev/ttyS0
+            greeter=1
+        fi
+        if [[ $desktop == 0 ]] && pgrep -u mingtester -x ming-session >/dev/null; then
+            echo PRESERVE_USER_SESSION >/dev/ttyS0
+            desktop=1
+        fi
         if [[ $state == "$required" ]]; then
             if $xfce; then
                 if ! pgrep -u mingtester -x xfce4-session >/dev/null; then sleep 1; continue; fi
