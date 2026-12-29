@@ -74,6 +74,8 @@ def owns(name, args):
         return tokens[0] == 'electron' and target in args
     if name == 'terminal':
         return 'ming-term' in tokens
+    if name == 'checksum':
+        return '/usr/share/ming-checksum/app.py' in args
     if name == 'open-package':
         return 'ming-open-package' in tokens or '/usr/local/lib/ming-os/ming-compat/center.py' in args
     return ('ming-' + name in tokens or '/usr/local/lib/ming-os/ming-' + name + '/main.py' in args)
@@ -328,7 +330,7 @@ def exercise_hour(data, ready, counters, generation, screen):
         row = {'stage': 'entry'}
         data['endurance'].append(row)
         try:
-            attempt(screen, name, i+1, row)
+            attempt(screen, name, None, row)
         except Exception as error:
             row['error'] = type(error).__name__
             checkpoint(data)
@@ -342,7 +344,19 @@ def exercise_hour(data, ready, counters, generation, screen):
         checkpoint(data)
 
 
-def interact(screen, win, name, item, launched):
+def response_region(name, image):
+    # The right-hand assistant animation and the homepage's body can change
+    # independently of keyboard activity. Limit the observation to the control.
+    if name == 'tea':
+        return image.crop((0, 0, image.width * 3 // 4, image.height))
+    if name == 'browser':
+        return image.crop((0, 0, image.width, 115))
+    if name == 'search':
+        return image.crop((50, 55, 380, 103))
+    return image
+
+
+def interact(screen, win, name, item, launched, iteration):
     """Bracket a sustained paint following real XTEST events; do not identify a repaint as a semantic pass."""
     from Xlib import X, XK
     from Xlib.ext import xtest
@@ -352,24 +366,31 @@ def interact(screen, win, name, item, launched):
         w, h = screen.pixels(win).size
         run_command('/usr/bin/xdotool', 'mousemove', '--window', str(win.id), str(w*3//4), str(h//2))
         sleep(.4)
-    key = display.keysym_to_keycode(XK.string_to_keysym('m' if name == 'search' else 'Tab'))
-    check(screen.active(win))
-    before = screen.pixels(win)
+    keys = {'search': ('m',), 'browser': ('Control_L', 'l')}.get(name, ('Tab',))
+    codes = [display.keysym_to_keycode(XK.string_to_keysym(key)) for key in keys]
+    check(all(codes) and screen.active(win))
+    before = response_region(name, screen.pixels(win))
     sleep(.14)
-    control = screen.pixels(win)
+    control = response_region(name, screen.pixels(win))
     baseline = change(before, control)
     item['control_pixels'] = baseline
     threshold = max(450 if scroll else 48, 4 * baseline)
     start = monotonic()
     item["action_at_ms"] = math.ceil(1000 * (start - launched))
-    for kind in ((X.ButtonPress, X.ButtonRelease) if scroll else (X.KeyPress, X.KeyRelease)):
-        xtest.fake_input(display, kind, 5 if scroll else key)
+    if scroll:
+        xtest.fake_input(display, X.ButtonPress, 5)
+        xtest.fake_input(display, X.ButtonRelease, 5)
+    else:
+        for key in codes:
+            xtest.fake_input(display, X.KeyPress, key)
+        for key in reversed(codes):
+            xtest.fake_input(display, X.KeyRelease, key)
     display.flush()
     first = None
     low = 0
     while ms(start) < 1500 and screen.active(win):
         prior = math.floor(1000 * (monotonic() - start))
-        image = screen.pixels(win)
+        image = response_region(name, screen.pixels(win))
         stamp = math.ceil(1000 * (monotonic() - start))
         if change(control, image) > threshold:
             if first is not None:
@@ -383,6 +404,17 @@ def interact(screen, win, name, item, launched):
                         item['search_m'] = int(search_text(screen.ids(win, 'WM_PID')[0]))
                     except Exception:
                         item['search_m'] = 0
+                    if not item['search_m'] and iteration is not None and screen.active(win):
+                        # GTK may expose the labelled entry and its actual text
+                        # through separate AT-SPI objects. Establish the typed
+                        # prefix visually, without reading the clipboard or submitting.
+                        run_command('/usr/bin/xdotool', 'key', '--delay', '55', *'ingcalculator')
+                        sleep(.45)
+                        if screen.active(win):
+                            frame = screen.pixels(win)
+                            if frame.size == (696, 526):
+                                frame.crop((61, 59, 325, 99)).save(OUT / f'input-{iteration}.png')
+                                item['search_patch'] = 1
                 return
             first = stamp
         else:
@@ -435,7 +467,7 @@ def attempt(screen, name, iteration, item):
             image.save(OUT / (name + '.png'))
             item['screenshot'] = 1
         if name in PRIMARY:
-            interact(screen, win, name, item, start)
+            interact(screen, win, name, item, start, iteration)
         item['stage'] = 'close'
     finally:
         if item['stage'] == 'close':

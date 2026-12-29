@@ -80,7 +80,7 @@ def compare(before, after):
             group = app[phase] = {'compared': {}, 'unresolved': []}
             for key in METRICS:
                 unverified = key.startswith('response') and any(
-                    (name == 'search' and not row.get('search_m')) or
+                    (name == 'search' and not (row.get('search_m') or row.get('search_ocr'))) or
                     (name == 'store' and not row.get('scroll_px')) for row in left + right)
                 if len(left) != len(right) or unverified or not comparable(left + right, key):
                     group['unresolved'].append(key)
