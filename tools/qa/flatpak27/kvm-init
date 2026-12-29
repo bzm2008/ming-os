@@ -30,10 +30,10 @@ mount -t devpts devpts /dev/pts
 mount -t tmpfs -o mode=1777,size=1050m tmpfs /tmp
 # This initramfs has no udev daemon. Grant only the synthetic VM account
 # access to its private document portal, just as a normal user seat would.
-if [[ -c /dev/fuse ]]; then
-    chgrp sandboxuser /dev/fuse
-    chmod g+rw /dev/fuse
-fi
+if [[ ! -c /dev/fuse ]]; then insmod /lab/fuse.ko*; fi
+test -c /dev/fuse
+chgrp sandboxuser /dev/fuse
+chmod g+rw /dev/fuse
 ip link set lo up
 hostname pkg-lab
 dbus-uuidgen --ensure

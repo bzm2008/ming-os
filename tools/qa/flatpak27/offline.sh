@@ -50,10 +50,20 @@ EOF
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
-int main(void) {
+int main(int argc, char **argv) {
     const char *data = getenv("XDG_DATA_HOME");
     if (!data) return 10;
     char path[4096];
+    if (argc == 2) {
+        const char *runtime = getenv("XDG_RUNTIME_DIR");
+        if (!runtime || snprintf(path, sizeof(path), "%s/doc/%s/portal-sample", runtime, argv[1]) >= (int)sizeof(path)) return 20;
+        FILE *doc = fopen(path, "r");
+        if (!doc) { puts("no-document-access"); return 0; }
+        int content = fgetc(doc);
+        if (fclose(doc) || content != 'Q') return 21;
+        puts("document-readable");
+        return 0;
+    }
     if (snprintf(path, sizeof(path), "%s/ming-flatpak-marker", data) >= (int)sizeof(path)) return 11;
     FILE *marker = fopen(path, "w");
     if (!marker) return 12;
@@ -100,7 +110,7 @@ sed "s|Url=file://$fixture/repo|Url=https://example.invalid/untrusted|" "$fixtur
 mkdir -m700 "$HOME/Documents"
 printf '%s\n' 'XDG_DOCUMENTS_DIR="$HOME/Documents"' > "$XDG_CONFIG_HOME/user-dirs.dirs"
 printf '%s\n' "retained data" > "$HOME/Documents/permission-fixture"
-export PYTHONPATH="$root/apps/ming-compat" MING_FLATPAK_FIXTURE="$fixture"
+export PYTHONPATH="$root/apps/ming-compat:$root/tools/qa/flatpak27" MING_FLATPAK_FIXTURE="$fixture"
 
 # Use a temporary D-Bus session for each phase of the application lifecycle.
 cat > "$fixture/scenario.py" <<'PY'
@@ -114,6 +124,7 @@ import json
 import flatpak27 as fp
 from packages import Problem, inspect
 import ming_portal27 as privacy
+import portal_check
 
 folder = Path(os.environ['MING_FLATPAK_FIXTURE'])
 
@@ -184,6 +195,7 @@ if phase == 'first':
     app_id = remote["app_id"]
     subprocess.run(["flatpak", "list", "--user", "--app", "--columns=application,name"], check=True)
     check_portals(app_id)
+    portal_check.decisions(app_id, fresh=True)
     privacy.set_static(app_id, "network", False)
     privacy.revoke_folder(app_id, "xdg-documents")
     check_access(remote, False, "v1")
@@ -206,6 +218,10 @@ else:
     updated = fp.update_app(review)
     assert updated['commit'] == review['commit'] and updated['commit'] != item['commit']
     check_access(updated, False, 'v2')
+    local = install('local.flatpak')
+    portal_check.decisions(updated['app_id'], fresh=False)
+    portal_check.document(updated['app_id'], local['app_id'])
+    fp.remove_app(local)
     fp.remove_app(updated)
     assert marker(updated).read_text().strip() == 'v2'
     assert fp.list_apps() == []
@@ -214,4 +230,6 @@ PY
 
 dbus-run-session -- /usr/bin/python3 "$fixture/scenario.py" first
 build_app org.ming.RemoteFixture v2 "$fixture/repo" --gpg-sign="$key" --gpg-homedir="$GNUPGHOME"
+export XDG_RUNTIME_DIR="$fixture/new-session"
+mkdir -m700 "$XDG_RUNTIME_DIR"
 dbus-run-session -- /usr/bin/python3 "$fixture/scenario.py" second
