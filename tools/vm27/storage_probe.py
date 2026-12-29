@@ -206,7 +206,12 @@ def browser_download(vm):
     # No key entry, directory navigation, profile or preference injection.
     # A preselected authorized directory is a required observation.
     text = vm.wait('storage-browser-picker', 'MingDownloads', 35, 1)
-    require(re.search('保存|Save|StorageCheck', text, re.I), 'not the native save picker')
+    # OCR can miss the selected filename and bottom button on a small screen.
+    # Accept the native plain-text filter as another dialog marker. The parent
+    # folder also lists Ming Downloads, so never submit its Windows data list.
+    require(re.search('保存|Save|StorageCheck|Plaintextdocument|纯文本文档', text, re.I)
+            and not re.search('MingQA|来自Windows|Ming录屏', text, re.I), 'not the target save picker')
+    time.sleep(.5)
     vm.key('ret')
     vm.wait('storage-browser-done', 'Browserstorageverified', 45, 1)
     vm.key('ret')
