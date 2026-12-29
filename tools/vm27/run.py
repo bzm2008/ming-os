@@ -96,6 +96,15 @@ class VM:
             args.extend(windows_arguments(self))
             extra=1
         probe_disks = name in ('live', 'installed') and getattr(self, 'storage_check', False)
+        if probe_disks or name.startswith('storage-'):
+            # Give the new QCOW2 an explicit controller before any data image.
+            # Implicit virtio disks can be enumerated after explicit devices.
+            boot_disk = args.index('-drive')
+            assert args[boot_disk + 1] == f'file={self.disk},if=virtio,format=qcow2'
+            order = '' if iso else ',bootindex=1'
+            args[boot_disk:boot_disk+2] = [
+                '-drive', f'file={self.disk},if=none,format=qcow2,id=installed',
+                '-device', 'virtio-blk-pci,drive=installed,serial=MingSystem' + order]
         if probe_disks:
             from storage_probe import windows_arguments, windows_count
             if nic != 'none' or bool(iso) != (name == 'live') or self.firmware != 'bios':
@@ -107,14 +116,6 @@ class VM:
             phase = name[8:]
             if not getattr(self, 'storage_check',False) or iso or phase not in PHASES or nic!='none':
                 raise ValueError('expected disconnected storage test')
-            # SeaBIOS may treat an attached USB filesystem as hard disk
-            # zero. Only the real installed guest disk is bootable. Select
-            # it explicitly without adding any boot code to the data disks.
-            boot_disk=args.index('-drive')
-            assert args[boot_disk+1]==f'file={self.disk},if=virtio,format=qcow2'
-            args[boot_disk:boot_disk+2]=[
-                '-drive', f'file={self.disk},if=none,format=qcow2,id=installed',
-                '-device','virtio-blk-pci,drive=installed,bootindex=1']
             args.extend(arguments(self, phase))
             extra=extra_devices(self, phase)
         if name=='performance':
@@ -162,7 +163,7 @@ class VM:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingLabBeta'])
         if iso:
             args.extend(['-cdrom',str(iso),'-boot','order=d'])
-        elif name.startswith('storage-'):
+        elif probe_disks or name.startswith('storage-'):
             args.extend(['-boot','strict=on'])
         else:
             args.extend(['-boot','order=c'])
@@ -205,7 +206,9 @@ class VM:
         disks = [d for d in disks if not d['file'].endswith('.fd')]
         if probe_disks:
             writable = [item['file'] for item in disks if not item['ro']]
-            if writable != [str(self.disk)]:
+            large_disks = [item["file"] for item in disks
+                           if item["image"]["virtual-size"] == self.disk_gib * 1024**3]
+            if writable != [str(self.disk)] or large_disks != writable:
                 raise RuntimeError('the disposable system disk must be the only writable disk')
         if sorted(d['drv'] for d in disks) != ['qcow2'] + ['raw'] * (extra + int(bool(iso))):
             raise RuntimeError('unexpected virtual media')
@@ -798,10 +801,11 @@ def exercise(vm,iso,cycles):
         observe(vm)
     gib = str(vm.disk_gib)
     disk=vm.wait('partition',rf'/dev/vda|{gib}[.,]00GiB|引导加载程序|抹除磁盘',30)
+    target = "/dev/vda"
     if getattr(vm, "storage_check", False):
         from installer_view import select_disposable_storage
-        disk = select_disposable_storage(vm)
-    if not re.search(rf'{gib}[.,]00|/dev/vda',disk) or vm.size!=(1280,800):
+        disk, target = select_disposable_storage(vm)
+    if not re.search(rf'{gib}[.,]00|{target}',disk) or vm.size!=(1280,800):
         raise RuntimeError(f'no verified blank {gib} GiB device in Calamares')
     vm.click(334,133)
     time.sleep(1.7)
@@ -855,7 +859,7 @@ def exercise(vm,iso,cycles):
         return re.sub(r'\s+','',text)
     summary=recognize(p)
     markers='Erasedisk|清空磁盘|上的全部数据|无法撤销|安装引导|以下操作|安装到|创建分区|/dev/vda[123]'
-    if not re.search(markers,summary,re.I) or '/dev/vda' not in summary:
+    if not re.search(markers,summary,re.I) or target not in summary:
         # A short red warning at 13 px is easy to miss. Enlarge only
         # the heading for OCR inside private scratch; it is not exported.
         with Image.open(p) as image:
@@ -874,7 +878,7 @@ def exercise(vm,iso,cycles):
                 break
     if not re.search(markers,summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
-    if not re.search(r'/dev/vda',summary) or gib not in disk:
+    if target not in summary or gib not in disk:
         raise RuntimeError('target not confirmed in summary')
     vm.capture('summary')
     print('Confirmed installer summary on the single empty virtual disk',flush=True)

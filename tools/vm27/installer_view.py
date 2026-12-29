@@ -64,16 +64,19 @@ def select_disposable_storage(vm):
             and vm.disk_gib == 48 and media["network"] == "none" and vm.size == (1280, 800)
             and writable == ["disposable.qcow2"] and len(media["drives"]) == 5,
             "refusing a non-lab or ambiguous installation target")
+    from interaction_gui import move
     for attempt in range(6):
+        move(vm, 1200, 695)
         time.sleep(.65)
         with Image.open(vm.capture("storage-partition-" + str(attempt))) as frame:
             fields = [ocr(frame, (497, 72, 859, 107), lang="eng", mode=7, scale=k) for k in (3, 5)]
-        observed = next((value for value in fields if re.search(r"48[.,]00GiB", value, re.I)
-                         and re.search(r"/dev/vda(?![a-zA-Z0-9])", value)), None)
-        if observed:
-            (vm.out / "storage-install-target.json").write_text(json.dumps(
-                dict(device="/dev/vda", size_gib=48, selection_attempt=attempt, other_drives_readonly=True)))
-            return observed
+        for observed in fields:
+            match = re.search(r"48[.,]00GiB\(/dev/(vd[ab])\)", observed, re.I)
+            if match:
+                target = "/dev/" + match.group(1).lower()
+                (vm.out / "storage-install-target.json").write_text(json.dumps(
+                    dict(device=target, size_gib=48, selection_attempt=attempt, other_drives_readonly=True)))
+                return observed, target
         if attempt == 5:
             break
         # The list contains only the private test disk and read-only synthetic drives.
@@ -84,7 +87,7 @@ def select_disposable_storage(vm):
         for _ in range(attempt):
             vm.key("down")
         vm.key("ret")
-    raise RuntimeError("could not identify the 48 GiB vda from the partition selector")
+    raise RuntimeError("could not identify the unique 48 GiB virtual disk from the partition selector")
 
 
 def select(vm,iso):
