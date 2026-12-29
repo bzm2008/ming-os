@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import re
 import subprocess
 import sys
 import tempfile
@@ -53,6 +54,23 @@ def main():
             check(error.code=="candidate_changed","wrong rejection")
         check(hashlib.sha256(Path("/var/lib/dpkg/status").read_bytes()).digest()==before,"dpkg changed on rejection")
         check(policy.review(str(archive),name,"2.1",local=True,expected=policy.approval(first))==first,"review")
+        # Capture only the synthetic container's failure category. Never run
+        # this instrumentation in an installed guest or retain raw output.
+        original_call=installer._call
+        def traced(command, timeout):
+            result=original_call(command,timeout)
+            if result[0] and command[0]=="apt-get":
+                err=(result[1]+result[2]).lower()
+                categories=("unmet dependencies","download","order","media swap","unauthenticated",
+                            "not allowed","archive","not installable","space","unable","unsupported",
+                            "not found","not available","fetch","no installation candidate","permission",
+                            "couldn't be accessed","failed","unknown","internal error","file name",
+                            "error processing","operation not permitted","hash sum","dpkg")
+                print("synthetic APT", result[0], [k for k in categories if k in err],file=sys.stderr)
+                print("synthetic APT failure only", [re.sub(r"(?:https?://|/).*","...",line)[:140]
+                      for line in err.splitlines() if line.startswith("e:")][:4],file=sys.stderr)
+            return result
+        installer._call=traced
         reply=installer.install(str(archive))
         print("Local transaction",reply["state"],reply["error_code"],flush=True,file=sys.stderr)
         check(reply["installed"] and reply["package"]==name and reply["version"]=="2.1","not installed")
