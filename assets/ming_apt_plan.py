@@ -187,7 +187,7 @@ _ACTION = re.compile(
     r")\])? \((" + _VERSION + r") ([^\n]*) \[([a-z0-9-]+)\]\)(?:\s+\[.*\])?\s*$")
 
 
-def _actions(output, package, version, local):
+def _actions(output, package, version, local, verified_equivalent=None):
     install, configure = {}, {}
     for line in output.splitlines():
         if line.startswith(("Remv ", "Purg ")):
@@ -204,7 +204,12 @@ def _actions(output, package, version, local):
         if name in changes:
             raise _Refused("simulation", name)
         if local and name == package and origin != "local-deb":
-            raise _Refused("identity", name)
+            # apt may coalesce a local archive with the exact package from
+            # its signed index. Neither a similar version nor the printed
+            # source label is proof. Require byte-for-byte equivalence.
+            if (new != version or verified_equivalent is None or
+                    not verified_equivalent(arch)):
+                raise _Refused("identity", name)
         changes[name] = (new, arch, old)
     if len(install) > 512:
         raise _Refused("limit", package)
@@ -368,11 +373,27 @@ def _resolve(target, package, version, local, cache, apt_pkg):
                        "-o", "APT::Color=0", "install", target], timeout=28)
     if rc:
         _simulation_error(output, package)
-    changes = _actions(output, package, version, local)
     rows = []
+    matching = {}
+
+    def authenticated_rows():
+        if not rows:
+            _check_config(apt_pkg.config, package)
+            rows.extend(_source_rows(apt_pkg))
+        return rows
+
+    def identical(arch):
+        if not local or package not in cache or arch != primary["architecture"]:
+            return False
+        if arch not in matching:
+            signed = _candidate(cache[package], package, version, arch, authenticated_rows())
+            matching[arch] = all(signed[key] == primary[key] for key in
+                                 ("name","version","architecture","sha256","archive_bytes"))
+        return matching[arch]
+
+    changes = _actions(output, package, version, local, identical)
     if not local or len(changes) > 1:
-        _check_config(apt_pkg.config, package)
-        rows = list(_source_rows(apt_pkg))
+        authenticated_rows()
     dependencies = []
     for name, (new, arch, previous) in changes.items():
         pkg = cache[name] if name in cache else None

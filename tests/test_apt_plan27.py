@@ -225,6 +225,21 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(command[-2:], ["install", LOCAL])
             return result
 
+    def test_mixed_local_and_signed_origin_requires_identical_archive(self):
+        grouped=action(PKG,origin="Debian:13.8/stable, local-deb")
+        signed=version(PKG,size=primary()["archive_bytes"])
+        cache=Cache(example=package(PKG,candidate=signed))
+        self.refusal("identity",self.resolve,cache,grouped)
+        signed.record["SHA256"]=primary()["sha256"]
+        self.assertEqual(self.resolve(cache,grouped)["digest"],
+                         self.resolve(cache,action(PKG,origin="local-deb"))["digest"])
+        signed.size+=1
+        self.refusal("identity",self.resolve,cache,grouped)
+        signed.size-=1
+        signed.origins[0].trusted=False
+        self.refusal("untrusted",self.resolve,cache,grouped)
+        self.refusal("identity",self.resolve,Cache(),grouped)
+
     def test_deterministic_digest_excludes_cache_preserves_exact_solved_identity(self):
         first = action(PKG, origin="local-deb")
         cache = Cache(libfoo=package("libfoo"), libbar=package("libbar"))

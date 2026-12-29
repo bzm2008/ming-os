@@ -157,7 +157,15 @@ chroot "$root" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/b
 import json, os, pathlib, runpy, subprocess, shutil, time, pwd, secrets
 
 def run(*args):
-    p = subprocess.run(args, stdout=subprocess.PIPE, text=True, check=True, timeout=240)
+    p = subprocess.run(args, stdout=subprocess.PIPE, universal_newlines=True, timeout=240)
+    if p.returncode and args[:2]==('ming-authorized-action','package'):
+        try:
+            reply = json.loads(p.stdout)
+            print("Package smoke result", {key:reply.get(key) for key in ('state','error_code','error')},
+                  file=__import__('sys').stderr)
+        except (TypeError,ValueError):
+            pass
+    p.check_returncode()
     return p.stdout.strip()
 
 for cmd in ('ming-tools','ming-media-assist','ming-search','ming-updates','ming-care','ming-monitor','ming-backup',
@@ -198,6 +206,7 @@ info = provider.resolve('git')
 assert not provider.installed_state('git')['installed']
 folder = pathlib.Path('/tmp/ming-check')
 folder.mkdir()
+os.chown(folder,pwd.getpwnam('_apt').pw_uid,0)
 os.chdir(folder)
 run('apt-get', '-o', 'Acquire::Retries=3', 'download', info['apt_target'])
 deb, = folder.glob('git_*.deb')

@@ -36,6 +36,22 @@ def diagnose(api, target, version):
             import traceback
             print("reason",type(error).__name__,[frame.lineno for frame in traceback.extract_tb(error.__traceback__)
                  if Path(frame.filename).name=='ming_apt_plan.py'])
+        import apt
+        cache=apt.Cache(memonly=True)
+        try:
+            candidate=cache["git"].candidate
+            print("candidate",dict(same_version=candidate.version==version,
+                same_bytes=target.stat().st_size==candidate.size,
+                same_hash=hashlib.sha256(target.read_bytes()).hexdigest()==candidate.record.get("SHA256"),
+                signed=all(o.trusted for o in candidate.origins if o.archive!="now")))
+            rc,out=api._run(["/usr/bin/apt-get","-s","--no-remove","--no-install-recommends","install",str(target)])
+            for row in out.splitlines():
+                m=api._ACTION.fullmatch(row)
+                if m:
+                    print("planned",m[1],m[2],dict(is_local=m[6]=="local-deb",
+                          also_local="local-deb" in m[6],debian="Debian" in m[6], arch=m[7]))
+        finally:
+            cache.close()
         return False
     print("initial",[(d["name"], d["version"],d["source"],d["download_bytes"]) for d in result["dependencies"]])
     return True
