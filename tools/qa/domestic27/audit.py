@@ -17,6 +17,7 @@ import tarfile
 import tempfile
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 
 
@@ -177,7 +178,7 @@ def inspect_deb(path):
         require(stream.read(8) == b"!<arch>\n", "Invalid DEB archive header")
     fields = subprocess.check_output(
         ["dpkg-deb", "--showformat=${Package}\\t${Version}\\t${Architecture}", "--show", str(path)],
-        text=True, timeout=30).split("\t")
+        universal_newlines=True, timeout=30).split("\t")
     require(len(fields) == 3 and fields[2] == "amd64" and SAFE_ID.fullmatch(fields[0]) and fields[1],
             "DEB package or architecture mismatch")
     identities = []
@@ -221,7 +222,7 @@ def appimage_offset(path):
 def inspect_appimage(path):
     offset = appimage_offset(path)
     command = ["unsquashfs", "-offset", str(offset)]
-    listing = subprocess.check_output(command + ["-ls", str(path)], text=True, timeout=60)
+    listing = subprocess.check_output(command + ["-ls", str(path)], universal_newlines=True, timeout=60)
     paths = []
     for line in listing.splitlines():
         if line.startswith("squashfs-root/") and line.endswith(".desktop"):
@@ -277,7 +278,12 @@ def verify_app(app, do_download, baseline):
                     result["baseline"] = inspect_baseline(app, identity, baseline)
             result["passed"] = True
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError, tarfile.TarError) as error:
-            result["failure"] = f"{type(error).__name__}: {error}"
+            # Exceptions from transports or archive tools can contain signed redirect queries.
+            result["failure"] = type(error).__name__
+            if type(error) is ValueError and re.fullmatch(r"[A-Za-z0-9_. -]{1,100}", str(error)):
+                result["detail"] = str(error)
+            if isinstance(error, urllib.error.HTTPError):
+                result["status"] = error.code
         output["releases"].append(result)
     output["passed"] = all(item["passed"] for item in output["releases"])
     if do_download and output["passed"]:
