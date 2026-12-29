@@ -17,12 +17,14 @@ def summarize(root, plan):
     results = []
     for package in plan['packages']:
         directory = root / package
+        history = read(directory / 'history-prepare.json')
         install = read(directory / 'install.json')
         initial = read(directory / 'initial.json')
         update = read(directory / 'update.json')
         post = read(directory / 'post-update.json')
         remove = read(directory / 'remove.json')
         update_status = update.get('update_status', 'not-tested')
+        history_status = history.get('history_status', 'not-applicable' if plan.get('mode') != 'history' else 'not-tested')
         installed = install.get('passed') is True and install.get('download', {}).get('matches_signed_index') is True
         launched = initial.get('passed') is True and len(initial.get('launches', [])) == 2
         update_checked = (update.get('passed') is True and update_status in {'updated', 'no-new-version'})
@@ -32,7 +34,8 @@ def summarize(root, plan):
             and remove.get('passed') is True and install.get('delta', {}).get('new_to_current_signed_dep11') is True)
         results.append({'package': package, 'channel_lifecycle_passed': lifecycle_passed,
                         'actual_update_passed': actual_update, 'update_status': update_status,
-                        'steps': {'install': install, 'initial': initial, 'update': update,
+                        'history_status': history_status,
+                        'steps': {'history-prepare': history, 'install': install, 'initial': initial, 'update': update,
                                   'post-update': post, 'remove': remove},
                         'runner': read(directory / 'runner.json')})
     return {'schema': 'ming.catalog.release27.lifecycle.v1', 'plan': plan, 'results': results,
@@ -42,6 +45,7 @@ def summarize(root, plan):
             'channel_lifecycle_passed_count': sum(row['channel_lifecycle_passed'] for row in results),
             'actual_update_passed_count': sum(row['actual_update_passed'] for row in results),
             'no_new_version_count': sum(row['update_status'] == 'no-new-version' for row in results),
+            'no_known_older_version_count': sum(row['history_status'] == 'no-known-older-version' for row in results),
             'passed': all(row['channel_lifecycle_passed'] for row in results)}
 
 

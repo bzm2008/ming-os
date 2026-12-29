@@ -15,7 +15,7 @@ def channels():
     previous = []
     for name in STANDARD:
         document = subprocess.check_output(['git', '-C', str(ROOT), 'show',
-                                            f'{BASELINE}:{CATALOG}/{name}.json'], text=True)
+                                            f'{BASELINE}:{CATALOG}/{name}.json'], universal_newlines=True)
         previous.extend(json.loads(document)['applications'])
     old_names = {item['package_name'] for item in previous}
     old_ids = {item['app_id'] for item in previous}
@@ -49,6 +49,7 @@ def main():
     parser.add_argument('--shard-size', type=int, default=6)
     parser.add_argument('--shard', type=int, default=0)
     parser.add_argument('--list', action='store_true')
+    parser.add_argument('--mode', choices=['current', 'history'], default='current')
     args = parser.parse_args()
     packages = channels()
     if not 1 <= args.shard_size <= 12 or not 0 <= args.shard < (len(packages) + args.shard_size - 1) // args.shard_size:
@@ -57,7 +58,7 @@ def main():
         print('\n'.join(packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]))
     else:
         print(json.dumps({'total_candidates': len(packages), 'baseline': BASELINE, 'shard': args.shard,
-                          'shard_size': args.shard_size, 'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
+                          'shard_size': args.shard_size, 'mode': args.mode, 'packages': packages[args.shard*args.shard_size:(args.shard+1)*args.shard_size]}))
 
 
 if __name__ == '__main__':

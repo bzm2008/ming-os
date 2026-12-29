@@ -1014,15 +1014,29 @@ class StoreController:
 
     def available_updates(self, section=None):
         updates = []
-        for item in self.installed_apps(section=section):
+        items = self.installed_apps(section=section)
+        managed = [item for item in items if item.get("enabled", True)
+                   and item.get("source_id") == "debian-apt" and item.get("origin") == "debian-main"]
+        trusted_versions = None
+        if managed:
+            try:
+                provider = self.catalog.registry.get("debian-apt")
+                trusted_versions = provider.trusted_debian_main_versions(managed)
+            except (AttributeError, KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+                trusted_versions = {}
+        for item in items:
             if not item.get("enabled", True):
                 continue
-            try:
-                provider = self.catalog.registry.get(item["source_id"])
-                resolved = provider.resolve(item["app_id"])
-            except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
-                continue
-            candidate = resolved.get("resolved_version") or resolved.get("version")
+            if (trusted_versions is not None and item.get("source_id") == "debian-apt"
+                    and item.get("origin") == "debian-main"):
+                candidate = trusted_versions.get(item["app_id"])
+            else:
+                try:
+                    provider = self.catalog.registry.get(item["source_id"])
+                    resolved = provider.resolve(item["app_id"])
+                except (KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+                    continue
+                candidate = resolved.get("resolved_version") or resolved.get("version")
             installed = item.get("installed_version")
             if not installed or not candidate or candidate == "candidate":
                 continue

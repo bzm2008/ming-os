@@ -92,3 +92,78 @@ and it cannot count toward the new-channel result. A full installed-system VM
 must still validate the Store frontend, desktop integration, release upgrade,
 and low-resource performance. Feature-specific tests, proprietary vendor
 channels, physical hardware and user sign-in are outside this container lane.
+
+## Historical version lane
+
+A point-release archive frequently has no higher candidate available after
+refresh. `snapshot-versions.json` contains independently read official Debian
+Snapshot metadata for six exact trixie archive times between 2023-07-01 and
+2025-08-10. Discovery found a differently versioned package of matching source
+identity for 132 of the first 138 entries. Six had no different version at
+these times: `dekko`, `efte`, `hexwalk`, `prerex`, `vimb`, `xcrysden`.
+The manifest contains the InRelease and Packages-file hashes for each date and
+the exact previous package version and SHA256 for each candidate; a difference
+in strings alone is not a verified older version.
+
+The separate `history` mode selects a version using actual Linux `dpkg
+--compare-versions`, configures only the private container to use the chosen
+fixed Snapshot URL with the Debian archive keyring, and explicitly verifies
+the file hash of the authenticated InRelease. A per-source `Check-Valid-Until:
+no` applies only to this chosen superseded archive in the fixture, because it
+is deliberately historical. It does not disable signature validation, does
+not affect the current repository, and is never part of the installed client.
+The old package identity, hash, and version must match the recorded candidate.
+A real old install is followed by the same desktop launch checks, switching
+back to the signed current main/updates/security repositories before refresh,
+then an exact Store upgrade, old-version and same-version rejection, unchanged
+dpkg readback on both rejected requests, new-version launches and removal.
+Old dependencies may not match the current base; the normal APT no-removal,
+no-downgrade safety options stay enabled and a failed historical install is
+reported. Missing or non-older candidate versions are explicitly unverified.
+
+On the guarded Linux CI runner, the same stable shard numbers are used:
+
+```sh
+bash tools/qa/catalog-release27/run 0 6 2g history
+```
+
+The distinct evidence directory is `catalog-release27-<shard>-<memory>-history`.
+This lane's `actual_update_passed_count` is only incremented after a real
+successful upgrade and subsequent two launches; a skipped historical version
+or install failure cannot produce an upgrade pass.
+
+A separate check of the current public Spark presentation index found a
+second official distribution channel can still represent an existing software
+brand: CPU-X (`cpux`) and Deskflow (`deskflow`) were already presented there.
+Both new Debian-main channels retain their unique package identity and
+lifecycle coverage, but should be excluded from a count of completely new
+software brands. This check used public listing metadata and did not assert
+that the prior Spark package remains signed, entitled, or runnable. Current
+Spark availability and identity are distinct from new Debian-main availability.
+
+## Additional official vendor candidates
+
+The current public Xmind download page (https://xmind.com/download) identifies
+its official Linux 64-bit DEB. Its public download endpoint redirected on
+2026-12-29 to the exact `dl3.xmind.app` release listed in `vendor-probe.py`.
+The response to HEAD gave 243,676,418 bytes. Its brand was absent from the
+checked C04 static and current Spark presentation inventories. A second
+candidate is uTools 8.1.1 (https://www.u-tools.cn/download/), 93,625,264 bytes
+according to the official public endpoint, but uTools is an existing Spark
+brand and only a new distribution channel would be countable. The script
+accepts the vendor's expected redirect and fixed artifact base, never writes
+any query from the response, and does not accept a changed path or size.
+
+An unprivileged CI job may run the bounded discovery without installing:
+
+```sh
+python3 tools/qa/catalog-release27/vendor-probe.py --app xmind --output "$RUNNER_TEMP/xmind.json"
+```
+
+Only metadata and the computed file digest are retained. This first-party
+HTTPS hash is a candidate Ming project pin, not a publisher cryptographic
+signature. No catalog entry becomes installable until the exact DEB Package,
+Version, Architecture, desktop entry, computed SHA256 and allowed release URL
+have been reviewed and pinned in the existing official vendor provider. A
+separate genuine Store install/relaunch/remove/update and license review is
+then required. Neither vendor candidate counts as a completed lifecycle yet.

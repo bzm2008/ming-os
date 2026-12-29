@@ -25,7 +25,7 @@ def require(ok, reason):
 
 def run(args, timeout=10):
     return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          stdin=subprocess.DEVNULL, text=True, timeout=timeout)
+                          stdin=subprocess.DEVNULL, universal_newlines=True, timeout=timeout)
 
 
 def wait_until(probe, seconds):

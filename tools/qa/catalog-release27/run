@@ -10,15 +10,17 @@ umask 077
 shard="${1:-0}"
 shard_size="${2:-6}"
 memory="${3:-2g}"
-[[ $memory == 2g || $memory == 4g ]]
+mode="${4:-current}"
+[[ ( $memory == 2g || $memory == 4g ) && ( $mode == current || $mode == history ) ]]
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 script="$root/tools/qa/catalog-release27"
 output="${RUNNER_TEMP:?}/catalog-release27-${shard}-${memory}"
+if [[ $mode == history ]]; then output="$output-history"; fi
 install -d -m700 "$output"
-python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" > "$output/plan.json"
+python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --mode "$mode" > "$output/plan.json"
 mapfile -t packages < <(python3 "$script/plan.py" --shard "$shard" --shard-size "$shard_size" --list)
 [[ ${#packages[@]} -gt 0 ]]
-lab="ming-catalog-r27-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$shard-$memory"
+lab="ming-catalog-r27-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$shard-$memory-$mode"
 image="$lab-base"
 container="$lab-session"
 context=$(mktemp -d "$RUNNER_TEMP/catalog-r27-context.XXXXXXXX")
@@ -31,7 +33,7 @@ trap cleanup EXIT
 install -d "$context/assets" "$context/tools/qa/catalog-release27"
 cp -- "$root/assets/ming-store-core.py" "$root/assets/ming-store-control.py" "$context/assets/"
 cp -R -- "$root/assets/ming-store-catalog" "$context/assets/"
-cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$context/tools/qa/catalog-release27/"
+cp -- "$script/Dockerfile" "$script/backend.py" "$script/dynamic.py" "$script/session.py" "$script/snapshot-versions.json" "$context/tools/qa/catalog-release27/"
 
 base_ok=false
 if timeout --kill-after=10s 420s docker build --platform linux/amd64 \
@@ -104,6 +106,22 @@ for package in "${packages[@]}"; do
   if ! docker run --detach --name "$container" --network=bridge --memory="$memory" --memory-swap="$memory" \
       --cpus=2 --pids-limit=512 --shm-size=256m --security-opt=no-new-privileges "$image" >/dev/null; then
     continue
+  fi
+  if [[ $mode == history ]]; then
+    if ! backend history-prepare 440; then
+      record historical-candidate-failed
+      docker rm -f "$container" >/dev/null 2>&1 || true
+      continue
+    fi
+    if python3 - "$evidence/history-prepare.json" <<'PYTHON'
+import json, sys
+raise SystemExit(0 if json.load(open(sys.argv[1])).get('history_status') == 'no-known-older-version' else 1)
+PYTHON
+    then
+      record no-known-older-version
+      docker rm -f "$container" >/dev/null 2>&1 || true
+      continue
+    fi
   fi
   if ! docker exec "$container" sh -c 'install -d -m755 /run/dbus; dbus-uuidgen --ensure=/etc/machine-id; dbus-daemon --system --fork'; then
     record session-bus-setup-failed
