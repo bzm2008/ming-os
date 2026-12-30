@@ -368,7 +368,7 @@ class BrandVM(unittest.TestCase):
         classify = runner["evidence"].package_status
         for state in ("installed", "half-installed", "unpacked", "half-configured", "triggers-pending"):
             raw = ("Package: fixture\nStatus: install ok " + state + "\nVersion: 2\nArchitecture: amd64").encode()
-            self.assertEqual(classify(raw, "fixture", "2"), dict(state=state, healthy=True,
+            self.assertEqual(classify(raw, "fixture", "2"), dict(state=state, healthy=state=="installed",
                              amd64=True, version_matches=True))
         self.assertEqual(classify(raw, "other", "1"), {"state":"absent"})
         self.assertEqual(classify(raw+b"\n\n"+raw, "fixture", "2"), {"state":"ambiguous"})

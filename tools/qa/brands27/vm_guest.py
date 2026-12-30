@@ -53,6 +53,24 @@ PROTECTED_FLAGS = ("wps_namespace_checked", "wps_source_checked", "wps_version_c
                    "wps_default_cancel", "wps_dialog_dismissed", "wps_cancel_unchanged",
                    "wps_explicit_remove", "wps_version_request", "wps_remove_ui",
                    "wps_cancel_required", "wps_check_failed")
+# A terminal, matching error is different from an operation still in
+# progress. Avoid timing out after the UI already reported a refusal.
+REMOVE_MESSAGES = {
+    "WPS 资料目录无法安全隔离": "wps-state-refused",
+    "WPS 资料目录在操作期间发生变化": "wps-state-changed",
+    "个人目录或进程隔离不可用": "wps-isolation",
+    "无法锁定软件包数据库": "wps-busy",
+    "未通过保护检查": "wps-identity",
+    "卸载计划未通过单包检查": "wps-simulation",
+    "WPS 卸载时遇到只读目录": "wps-readonly",
+    "WPS 卸载时资源正被占用": "wps-mount-busy",
+    "WPS 卸载时权限受限": "wps-denied",
+    "WPS 卸载时磁盘空间不足": "wps-space",
+    "WPS 卸载时缺少文件或组件": "wps-missing",
+    "WPS 卸载准备脚本未完成": "wps-prerm",
+    "WPS 卸载收尾脚本未完成": "wps-postrm",
+    "WPS 卸载时存在依赖冲突": "wps-dependencies",
+}
 DEPLOY = "wps_install_remove_only"
 DEPLOY_BUILD = "2700-release-3f820701a94f-20261230T033054Z"
 DEPLOY_MARK = base.ROOT / "wps-deployment"
@@ -67,6 +85,7 @@ def configure():
     # Extend only the QA fixture. No modifications to the Store, desktop or policy.
     base.PHASES = ("old", "retry", "reopen", "remove")
     base.FLAGS += picker.FLAGS + WPS_FLAGS + DEPLOY_FLAGS + PROTECTED_FLAGS
+    base.ERRORS += tuple(REMOVE_MESSAGES.values())
     base.ERRORS += ("protected-removal-boundary", "wps-precheck", "wps-remove-failed")
     base.ERRORS += ("deployment-boundary", "deployment-activity", "deployment-review-timeout")
     base.COUNTS += ("wps_hit_seccomp_mode",)
@@ -796,6 +815,29 @@ def removal_state():
     return tuple(stamp(path) if os.path.lexists(path) else None for path in files)
 
 
+def removal_error(path):
+    if not path.is_file():
+        return None
+    info = path.lstat()
+    require(path.resolve() == path and info.st_uid == os.getuid() and info.st_nlink == 1
+            and info.st_size < 1024 ** 2, "protected-removal-boundary")
+    for line in path.read_bytes().splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue  # The final line may still be being written.
+        if (isinstance(entry, dict) and entry.get("provider") == "vendor-official"
+                and entry.get("app_id") == "wps" and entry.get("action") == "remove"
+                and entry.get("ok") is False):
+            message = entry.get("message")
+            if isinstance(message, str):
+                matches = [code for text, code in REMOVE_MESSAGES.items() if text in message]
+                if len(matches) == 1:
+                    return matches[0]
+            return "wps-remove-failed"
+    return None
+
+
 class ProtectedSession(DeploymentSession):
     """Two separate cold boots. Only the final boot has an authorization event."""
     def finish_review(self):
@@ -859,6 +901,9 @@ class ProtectedSession(DeploymentSession):
         if base.owner["focused_agent"]():
             require(age < 16, "authorization-timeout")
             return
+        failure = removal_error(base.JOURNAL)
+        if failure:
+            raise RuntimeError(failure)
         if not main or not base.journal(base.plan, "remove"):
             return
         if "已卸载" not in base.ui["labels"](main) or not base.ui["button"](main, "获取 WPS"):

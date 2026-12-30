@@ -38,6 +38,26 @@ def plan():
 
 
 class Guard(unittest.TestCase):
+    def test_terminal_error_never_exports_text_or_confuses_an_old_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp).resolve() / "transactions"
+            record = dict(app_id="wps", provider="vendor-official", action="remove", ok=False)
+            self.assertIsNone(guest.removal_error(log))
+            for change in (dict(app_id="other"),dict(provider="local-deb"),dict(action="install"),dict(ok=True)):
+                log.write_text(json.dumps(dict(record,**change)))
+                self.assertIsNone(guest.removal_error(log))
+            for text,reason in guest.REMOVE_MESSAGES.items():
+                log.write_text(json.dumps(dict(record,message="private "+text)))
+                self.assertIn(reason,base.ERRORS)
+                self.assertRegex(reason,"^[a-z-]{1,40}$")
+                self.assertEqual(guest.removal_error(log),reason)
+            log.write_text(json.dumps(dict(record,message="private")))
+            self.assertEqual(guest.removal_error(log),"wps-remove-failed")
+            alias=log.with_name("other")
+            alias.symlink_to(log)
+            with self.assertRaises(RuntimeError):
+                guest.removal_error(alias)
+
     def test_closed_diagnostics_have_no_guest_strings_or_dynamic_keys(self):
         try:
             guard.need(False)
@@ -72,7 +92,7 @@ class Guard(unittest.TestCase):
 
     def test_only_fixed_check_command(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
-                 "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.READ_ONLY)
+                 "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.MASKED, guard.READ_ONLY)
         cmd = ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect", "--no-ask-password",
                "--service-type=exec", "--expand-environment=no",
                *("--property=" + v for v in props), "--", "/usr/bin/python3", "-IB",
@@ -318,7 +338,8 @@ class ProtectedBoundary(unittest.TestCase):
     def test_readonly_path_must_be_exact_unique_final_property(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
                  "NoNewPrivileges=yes", "RestrictNamespaces=yes")
-        for suffix in ((), ("ReadOnlyPaths=-/opt/kingsoft/.auth",), (guard.READ_ONLY, guard.READ_ONLY),
+        for suffix in ((), (guard.READ_ONLY,), (guard.MASKED,guard.MASKED,guard.READ_ONLY),
+                       (guard.MASKED.replace(":ro",":rw"),guard.READ_ONLY), ("ReadOnlyPaths=-/opt/kingsoft/.auth",), (guard.READ_ONLY, guard.READ_ONLY),
                        ("ReadOnlyPaths=/tmp", guard.READ_ONLY), (guard.READ_ONLY, "PrivateIPC=yes")):
             command = ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect",
                        "--no-ask-password", "--service-type=exec", "--expand-environment=no",

@@ -129,7 +129,8 @@ def package_status(raw, pkg, version):
     if len(entries) != 1 or len(states) != 1 or len(states[0]) != 4:
         return {"state":"ambiguous"}
     _, _, error, actual = states[0]
-    return dict(state=next((s for s in DPKG if s.encode() == actual), "other"), healthy=error == b"ok",
+    return dict(state=next((s for s in DPKG if s.encode() == actual), "other"),
+                healthy=error == b"ok" and actual in (b"installed", b"config-files", b"not-installed"),
                 version_matches=b"Version: "+version.encode() in entries[0], amd64=b"Architecture: amd64" in entries[0])
 
 

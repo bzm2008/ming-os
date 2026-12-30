@@ -38,6 +38,7 @@ INSTALLER = Path("/usr/local/sbin/ming-package-installer")
 PRODUCT = {"helper": HELPER, "control": CONTROL, "store": STORE, "installer": INSTALLER}
 PRIVATE_DIR = Path("/opt/kingsoft/.auth")
 READ_ONLY = "ReadOnlyPaths=" + str(PRIVATE_DIR)
+MASKED = "TemporaryFileSystem=" + str(PRIVATE_DIR) + ":ro,nosuid,nodev,noexec,mode=0700"
 PACKAGE = "wps-office"
 VERSION = "12.1.2.30327.AK.preread.sw"
 DEB = "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be"
@@ -257,7 +258,8 @@ def runner_command(module):
         "--service-type=exec", "--expand-environment=no")
         and command[-5:] == ("--", "/usr/bin/python3", "-IB", str(HELPER), "--check-only")
         and command[8:-5] == tuple("--property=" + param for param in module["PROPERTIES"])
-        and module["PROPERTIES"][-1:] == (READ_ONLY,)
+        and module["PROPERTIES"][-2:] == (MASKED, READ_ONLY)
+        and sum(p.startswith("TemporaryFileSystem=") for p in module["PROPERTIES"]) == 1
         and sum(p.startswith("ReadOnlyPaths=") for p in module["PROPERTIES"]) == 1
         and {"ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
              "NoNewPrivileges=yes", "RestrictNamespaces=yes"} <= set(module["PROPERTIES"]))
