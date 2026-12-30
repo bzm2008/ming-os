@@ -599,6 +599,39 @@ class AmdChecks(unittest.TestCase):
                 with self.subTest(model=model,flag=flag), self.assertRaises(RuntimeError):
                     probe.validate_amd(dict(observed(profile),**{flag:False}),profile,2048,'bios')
 
+    def test_recording_requires_two_owned_previews_before_input(self):
+        child=Mock(pid=91)
+        child.poll.return_value=None
+        miss=guest.subprocess.CalledProcessError(1, 'xdotool', output='')
+        match=['123\n', '91', 'MING720P-84-LIVE-']
+        suffix=['WM_DELETE_WINDOW','123','123','91']
+        with patch.object(guest.time, 'sleep'), patch.object(guest,'output',side_effect=[
+                miss, *match, '', *match, *match, *suffix]) as calls:
+            self.assertEqual(guest.owned_sample_window(child),'123')
+            self.assertEqual(sum(c.args[1]=='search' for c in calls.call_args_list),5)
+            self.assertFalse(any('windowactivate' in c.args for c in calls.call_args_list))
+        with patch.object(guest.time, 'sleep'), patch.object(guest,'output',side_effect=[
+                *match, *match, 'WM_DELETE_WINDOW','25','','123','91']) as calls:
+            self.assertEqual(guest.owned_sample_window(child),'123')
+            self.assertEqual(sum('windowactivate' in c.args for c in calls.call_args_list),1)
+
+    def test_recording_rejects_foreign_windows_no_ack_on_failure(self):
+        child=Mock(pid=91)
+        child.poll.return_value=None
+        match=['123', '91', 'MING720P-70-OK']
+        for reads in (['123\n666'],['123', '22'],['123', '91', 'Other'],
+                      [*match,'456','91','MING720P-85-LIVE-'],[*match,*match,'UNKNOWN'],
+                      [*match,*match,'WM_DELETE_WINDOW','123','123','45'],
+                      [guest.subprocess.CalledProcessError(2, 'xdotool')]):
+            with self.subTest(results=len(reads)), patch.object(guest.time,'sleep'), \
+                    patch.object(guest,'output',side_effect=reads) as calls, \
+                    self.assertRaises((ValueError,guest.subprocess.CalledProcessError)):
+                guest.owned_sample_window(child)
+            self.assertFalse(any('windowactivate' in c.args for c in calls.call_args_list))
+        with patch.object(guest.time,'sleep'), patch.object(guest.time,'monotonic',side_effect=[0,1,2,16]), \
+                patch.object(guest, 'output', return_value=''), self.assertRaises(RuntimeError):
+            guest.owned_sample_window(child)
+
     def test_normal_browser_close_is_scoped_to_owned_window(self):
         child=Mock(pid=91)
         child.wait.return_value=0

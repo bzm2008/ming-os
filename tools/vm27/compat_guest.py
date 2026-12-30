@@ -236,16 +236,49 @@ def warmup_observation(values):
                 presented_frame_delta=presented,loops=wraps)
 
 
+def owned_sample_window(child, timeout=15):
+    # The first decoded title can arrive before the WM has published the
+    # client's XID and PID together. Treat only a single no-match status as
+    # pending. Never activate an ambiguous, foreign or replaced window.
+    end = time.monotonic() + timeout
+    previous = None
+    while time.monotonic() < end and child.poll() is None:
+        try:
+            windows = output('xdotool', 'search', '--all', '--onlyvisible', '--pid', str(child.pid),
+                             '--name', '^MING720P-', timeout=4).splitlines()
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1 or error.output:
+                raise
+            windows = []
+        if windows:
+            if len(windows) != 1 or re.fullmatch('[1-9][0-9]*', windows[0]) is None:
+                raise ValueError('ambiguous synthetic video window')
+            window = windows[0]
+            if (output('xdotool', 'getwindowpid', window).strip() != str(child.pid)
+                    or not re.match(r'^MING720P-[0-9]+-(OK|LIVE|SEEK|WARM)', output('xdotool', 'getwindowname', window))):
+                raise ValueError('foreign playback window')
+            if previous is not None and previous != window:
+                raise ValueError('replaced playback window')
+            if previous == window:
+                if 'WM_DELETE_WINDOW' not in output('xprop', '-id', hex(int(window)), 'WM_PROTOCOLS'):
+                    raise ValueError('missing normal browser close protocol')
+                if output('xdotool', 'getactivewindow').strip() != window:
+                    output('xdotool', 'windowactivate', '--sync', window, timeout=10)
+                if (child.poll() is not None or time.monotonic() >= end
+                        or output('xdotool', 'getactivewindow').strip() != window
+                        or output('xdotool', 'getwindowpid', window).strip() != str(child.pid)):
+                    raise ValueError('playback window lost identity')
+                return window
+            previous = window
+        else:
+            previous = None
+        time.sleep(.25)
+    raise RuntimeError('no stable synthetic video window')
+
+
 def close_sampled_video_window(child,result):
-    windows=output('xdotool','search','--all','--onlyvisible','--pid',str(child.pid),
-                   '--name','^MING720P-').splitlines()
-    if len(windows)!=1 or not windows[0].isdigit():
-        raise ValueError('missing owned synthetic sample browser')
-    window=windows[0]
-    window_hex=hex(int(window))
-    if 'WM_DELETE_WINDOW' not in output('xprop','-id',window_hex,'WM_PROTOCOLS'):
-        raise ValueError('missing normal browser close protocol')
-    output('xdotool','windowactivate','--sync',window,timeout=15)
+    window = owned_sample_window(child)
+    window_hex = hex(int(window))
     observations=[]
     continuous=None
     until=time.monotonic()+95
@@ -457,7 +490,9 @@ if __name__=='__main__' and private_desktop():
         time.sleep(8)
         sample(result)
     except Exception as exc:
-        own=[frame.lineno for frame in traceback.extract_tb(exc.__traceback__) if frame.filename==__file__]
+        # Keep a location in the QA caller, never the command, title or arguments.
+        own=[frame.lineno for frame in traceback.extract_tb(exc.__traceback__)
+             if frame.filename==__file__ and frame.name!='output']
         result['fault_line']=own[-1] if own else -1
         result['fault_code']=int(getattr(exc,'returncode',None) or getattr(exc,'errno',None) or 0)
         if not OUT.exists():
