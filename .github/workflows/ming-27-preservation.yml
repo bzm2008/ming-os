@@ -2,7 +2,7 @@ name: Ming 27 candidate 21 same-disk boot animation and rollback
 on:
   push:
     branches: [dot/ming27-bootsplash-qa21]
-    paths: ['tools/qa/bootsplash27/request', 'tools/vm27/preservation-request']
+    paths: ['tools/qa/bootsplash27/request', 'tools/vm27/preservation-request', 'tools/vm27/preservation-recheck']
 permissions:
   actions: read
   contents: read
@@ -51,7 +51,7 @@ jobs:
               .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$commit and .head_branch==$branch
               and .path==".github/workflows/ming-27-iso.yml"'
             if [[ "$1" == candidate ]]; then
-              [[ "$run" == 52740452920 && "$sha" == 88076bee2dadcfba1982806bf683d6c0692c1ca5 ]]
+              [[ "$run" == 52740452920 && "$commit" == 88076bee2dadcfba1982806bf683d6c0692c1ca5 ]]
               gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
                 [.jobs[] | select(.id==163232077010 and .name=="image" and .conclusion=="success")] | length==1'
             else
