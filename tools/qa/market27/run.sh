@@ -12,9 +12,12 @@ unset GDK_DPI_SCALE
 
 dpkg-query -W python3-gi libgtk-4-1 libadwaita-1-0 libpango-1.0-0 fonts-noto-cjk > /proof/packages.txt
 failed=0
-for case in 1366x768-100 1920x1080-200; do
+unset ADW_DEBUG_HIGH_CONTRAST ADW_DEBUG_COLOR_SCHEME GTK_THEME
+mkdir /proof/high-contrast
+for sample in 1366x768-100 1920x1080-200 high-contrast/1366x768-100 high-contrast/1920x1080-200; do
+    case="${sample##*/}"
     export MING_MARKET_SCREEN=${case%-*} MING_MARKET_TEXT=${case##*-}
-    export MING_MARKET_OUTPUT="/proof/$case"
+    export MING_MARKET_OUTPUT="/proof/$sample"
     mkdir "$MING_MARKET_OUTPUT"
     home="$(mktemp -d /tmp/market27.XXXXXX)"
     export HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" \
@@ -26,6 +29,12 @@ for case in 1366x768-100 1920x1080-200; do
         scale=2.0
     fi
     gsettings set org.gnome.desktop.interface text-scaling-factor "$scale"
+    # Per-case keyfiles in the disposable HOME. Require a real AdwStyleManager
+    # readback in summarize.py rather than relying on the requested value.
+    contrast=false
+    if [[ $sample == high-contrast/* ]]; then contrast=true; fi
+    gsettings set org.gnome.desktop.a11y.interface high-contrast "$contrast"
+    [[ "$(gsettings get org.gnome.desktop.a11y.interface high-contrast)" == "$contrast" ]]
     timeout --kill-after=5s 270s dbus-run-session -- xvfb-run -a \
         -s "-screen 0 ${MING_MARKET_SCREEN}x24 -dpi 96 -nolisten tcp" \
         python3 -IB tests/test_market_gtk27.py > "$MING_MARKET_OUTPUT/process.log" 2>&1 || failed=1
@@ -33,4 +42,5 @@ for case in 1366x768-100 1920x1080-200; do
     rm -rf -- "$home"
 done
 python3 -IB tools/qa/market27/summarize.py /proof || failed=1
+python3 -IB tools/qa/market27/summarize.py /proof/high-contrast || failed=1
 exit "$failed"

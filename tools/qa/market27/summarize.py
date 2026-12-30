@@ -5,6 +5,21 @@ import statistics
 import sys
 
 
+def check_contrast(case, expected):
+    wps = case.get("details", {}).get("wps", {})
+    if wps.get("high_contrast_active") is not expected:
+        return False
+    if wps.get("focus_checks") != ["兼容助手", "获取 WPS"]:
+        return False
+    for key in ("detail_labels", "dark_labels"):
+        rows = [row for row in wps.get(key, []) if "ink_contrast" in row]
+        if len(rows) != 4 or any(not 4.5 <= row["ink_contrast"].get("ratio", 0) <= 21 for row in rows):
+            return False
+        if not any("隔离风险" in row["text"] for row in rows):
+            return False
+    return True
+
+
 def summarize(root):
     data = {}
     errors = []
@@ -24,7 +39,14 @@ def summarize(root):
             "text_setting_readback", "gtk_xft_dpi", "errors")}
         for tag, case in data.items()
     }
+    contrast = root.name == "high-contrast"
+    report["high_contrast_requested"] = contrast
     for tag, case in data.items():
+        report["cases"][tag]["contrast_verified"] = check_contrast(case, contrast)
+        if not report["cases"][tag]["contrast_verified"]:
+            report["layout_observations"].append({
+                "case": tag, "control": "WPS detail", "finding": "contrast, focus or actual preference unverified",
+            })
         timings = [row["render_time_ms_including_debounce"] for row in case["queries"].values()]
         if timings:
             report["cases"][tag]["search_ms"] = {
