@@ -18,7 +18,12 @@ import sys
 MODE = "wps_protected_remove"
 # Integration 12 remains a recorded failure. Only a new reviewed image
 # and all four product files can be pinned here, never in a request.
-PIN = None
+PIN = dict(image='52682188614 338fec029ba6c98deaef98e6d5191a70aeb08322 77d103ec12ac2691f209a30f97e6b89ae0a689fcf0ad76efbd0a26dc5baeb19c 1882398720',
+           build='2700-release-338fec029ba6-20261230T045143Z',
+           helper='8fd233b418f4d9b3dc65e54bdef7a36efcf49eeab2fc1fbf870dc10896814b8a',
+           control='60fb5b1b132611a56a808437d3ca91b93bd4ffe8da166e847c70c9424891b0e0',
+           store='1a694eeb97c58612b19c30238f86c1600d617a07284adb9cf30fc0ba70267e7f',
+           installer='b6d2d231510afa31636721ce41ac98e202258a8038e41b8be29dcbdf1f95b6c6')
 ROOT = Path("/usr/local/lib/ming-qa-domestic")
 SCRIPT = ROOT / "wps_protection.py"
 ARM = ROOT / "wps-seed-ready"
