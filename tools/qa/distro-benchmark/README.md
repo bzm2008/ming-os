@@ -37,3 +37,29 @@ The launcher retains small pre-settle actual environment/path and exit diagnosti
 A separate nonce-bound probe_started event precedes slow metadata commands; only after the actual metadata receipt is written is desktop_session_verified marked, followed by the same 20s quiet settle. Host correlation requires prompt actual process start, bounded preflight, exact settle and full 60s idle. A QMP capture timeout is fail-closed and a damaged buffered socket is not reused for screenshot proof.
 
 The second deepin27 official image acquisition completed in 656.08s; keep that primary exact official object with its same 1200s acquisition bound unless explicitly approved otherwise. Both real VMs stopped at identical 1920x1080 graphical GRUB images: the static first Try Deepin Desktop 27 row is highlighted, the Install entries are separate and no countdown occurs. The new menu signature uses both verified original frames and exact selected-label pixel hash with independent first-row highlight contrast; recognized other/unknown rows never receive Enter or navigation keys. Only a proven first Try receives one Return. This is unrelated to desktop performance. The next comparison uses the same cold visual observation budget of 240s for every distro and 300s grace after a verified menu/desktop, then the existing 180s conditional preparation ceiling (480s absolute). A different actual desktop resolution, including deepin if it remains 1920x1080 despite the same emulated 1280x800 preference, is captured and reported separately without running comparative performance tasks at that resolution. No system failure or resource number is inferred from a harness timeout.
+
+## Revision 5: user requested gap retest, same four-system controls (all lanes)
+
+The third completed run 52767954657 remains immutable. Exact third-run media,
+hardware, stock task order and guest probe are retained. The Ming stock desktop
+terminal icon at (734,754) had identical exact 29x29 pixels across real 2/4 GiB
+third-run and second-run screenshots; the unbound Ctrl+Alt+T is replaced by one
+benign click only after a clean stock desktop match and that exact icon proof.
+In the actual third-run LXQt 2 GiB terminal, a vanished notification expanded the
+change bounding box to .7205, just above .72; the identical QTerminal title ROI
+on both real 2/4 GiB terminal frames now allows the exact known window bounds
+only when the original large geometry gate narrowly rejected it (.72,.76].
+GNOME 2 GiB visibly opened the terminal but sent the first challenge to a
+desktop Find Files dialog. The actual verified title ROI of both 2/4 GiB terminal
+windows permits a benign titlebar focus click before the independent ANSI
+challenge; wrong-focus dialog's dimmed title, desktop, unrelated image and
+unknown controls do not qualify. Real replay tests use the local verified raw
+artifact corpus (skipped without that corpus); all previous gates remain.
+
+New hosted CPU may differ. To avoid combining timings from different hosts, all
+four Linux systems with reachable stock desktop repeat both memory lanes.
+Deepin needs a separately authorized agreement decision: the prior real Try flow
+reached an unchecked EULA/privacy language page, which is never accepted by
+this four-system request. No numbers are copied from previous trials to form a
+single same-runner cohort. A later deepin-only run, if explicitly authorized,
+is separate evidence with its own host and resolution disclosure.

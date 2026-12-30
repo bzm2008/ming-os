@@ -20,7 +20,8 @@ from ui_guard import (blocking_setup, safe_try_button, desktop_hint, same_deskto
                       ubuntu_initial_close, ubuntu_shell_visible, ubuntu_quit_confirmation,
                       desktop_signature_matches, structured_desktop, changed_window,
                       COLOR_CODES, color_marker_command, new_color_marker,
-                      deepin_try_selected, deepin_menu_visible, desktop_edge_panel)
+                      deepin_try_selected, deepin_menu_visible, desktop_edge_panel,
+                      ming_terminal_dock_point, ubuntu_terminal_focus_point)
 
 
 HERE = Path(__file__).resolve().parent
@@ -611,7 +612,16 @@ def boot_live(g, distro):
         if not launched and g.reference is not None and terminal_attempts>0:
             box=changed_window(g.reference,path,distro)
             if box:
-                g.capture("launcher-candidate-window")
+                live_candidate=g.capture("launcher-candidate-window")
+                # Ubuntu's asynchronous desktop file-icon update can steal
+                # focus after Ctrl+Alt+T. A proven exact terminal titlebar
+                # permits a safe click to activate it. No unknown click.
+                if distro=="ubuntu":
+                    focus=ubuntu_terminal_focus_point(live_candidate)
+                    if focus:
+                        g.click(*focus)
+                        result["ubuntu_verified_focus"]={"frame":live_candidate.name,"point":focus}
+                        time.sleep(.3)
                 result["terminal_window_geometry"]={"frame":path.name,"bounds":list(box)}
                 # Capture/mount preparation has its own bounded interval. All
                 # guests have identical limits and the same fixed measurement.
@@ -644,7 +654,12 @@ def boot_live(g, distro):
                 and terminal_attempts<3 and same_desktop(g.reference,path)):
             # Genuine stock keyboard shortcut from a known clean desktop.
             # No OCR-dependent launcher search, title or shell prompt.
-            g.key("ctrl+alt+t")
+            dock=ming_terminal_dock_point(path) if distro=="ming" else None
+            if dock:
+                g.click(*dock)
+                row["action"]="verified exact Ming terminal dock icon"
+            else:
+                g.key("ctrl+alt+t")
             last_attempt=t;terminal_attempts+=1
         names={e["event"] for e in g.events()}
         if "desktop_session_verified" in names:
@@ -770,8 +785,8 @@ def main():
     require(Path("/dev/kvm").exists() and len(sys.argv)==3 and sys.argv[1] in CFG["media"], "bad invocation")
     distro=sys.argv[1]; root=Path(sys.argv[2]).resolve(strict=True)
     require(root.name=="distro-benchmark" and root.parent.name=="_temp", "unexpected benchmark root")
-    require(CFG.get("instrument_medium")=="usb-removable" and CFG.get("harness_revision")==4,
-            "the visual-proof repair requires a separately approved revision-4 request")
+    require(CFG.get("instrument_medium")=="usb-removable" and CFG.get("harness_revision")==5,
+            "the visual-proof repair requires a separately approved revision-5 request")
     out=root/distro
     out.mkdir()
     record=CFG["media"][distro]

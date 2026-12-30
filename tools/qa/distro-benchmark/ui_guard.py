@@ -232,6 +232,32 @@ def desktop_signature_matches(distro,path,expected):
         if sum(d>28 for d in delta)/len(delta)>(.075 if i==0 else .15):return False
     return True
 
+# Exact ROI signatures observed in both 2/4 GiB third-run real screenshots.
+# These benign, fixed control locations are used only from a verified reference
+# desktop or actual terminal candidate. ANSI proof is still mandatory.
+def _exact_control(path,rect,sha):
+    with Image.open(path) as im:
+        return im.size==(1280,800) and hashlib.sha256(im.convert("RGB").crop(rect).tobytes()).hexdigest()==sha
+
+
+def ming_terminal_dock_point(path):
+    if _exact_control(path,(720,740,749,769),"716be1e9acefed03901fe8648aa110b18220d74a6f5df420bb96d373f8a8b0f1"):
+        return (734,754)
+    return None
+
+
+def ubuntu_terminal_focus_point(path):
+    if _exact_control(path,(585,176,760,206),"2ff90b8862cf1b123e9c489d569f37572555f2ceef41c42f445a156c10a7921c"):
+        return (672,188)
+    return None
+
+
+def lubuntu_terminal_window(path):
+    if _exact_control(path,(550,70,730,96),"f6ad3e7554eddc6877041bd52052770690bf1e4f1b032d3917ceb1d011321210"):
+        return (238,67,1042,701)
+    return None
+
+
 def changed_window(before,after,distro=None):
     """Geometry of a newly opened candidate window, independent of title/text.
 
@@ -263,7 +289,14 @@ def changed_window(before,after,distro=None):
     x0,y0,x1,y1=min(xs),min(ys),max(xs)+1,max(ys)+1
     width,height=x1-x0,y1-y0
     area=width*height/(160*100)
-    if width<34 or height<22 or area<.075 or area>.72:return None
+    if width<34 or height<22 or area<.075 or area>.72:
+        # Third-run actual LXQt QTerminal was rejected at .7205 when the
+        # lower-right removable-media notification disappeared. Accept only its
+        # exact known terminal title pixels and actual observed window bounds;
+        # other large foreground changes remain rejected.
+        if distro=="lubuntu" and .72<area<=.76:
+            return lubuntu_terminal_window(after)
+        return None
     within=sum(x0<=x<x1 and y0<=y<y1 for x,y in mask)
     if within/(width*height)<.06:return None
     # Add a margin for compositor shadows and partially unchanged dark panes.
