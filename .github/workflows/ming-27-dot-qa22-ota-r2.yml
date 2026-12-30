@@ -2,7 +2,7 @@ name: Ming 27 candidate22 installed OTA R2 and C04 rollback
 on:
   push:
     branches: [dot/qa22-ota-r2]
-    paths: ['tools/qa/ota22/request']
+    paths: ['tools/qa/ota22/request', 'tools/qa/ota22/diagnostic-request']
 permissions:
   actions: read
   contents: read
