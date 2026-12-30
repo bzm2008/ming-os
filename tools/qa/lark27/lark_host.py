@@ -607,8 +607,8 @@ def main(folder, app):
 
     product = cases.PRODUCT
     if cases.GUI_EXIT in selected:
-        require(selected[cases.GUI_EXIT] is True and selected["image"] == cases.IMAGE10, "GUI request")
-        plan.update(feishu_gtk_quit=True, gui_image=cases.IMAGE10, gui_prior=feishu_exit.PRIOR)
+        require(selected[cases.GUI_EXIT] is True and selected["image"] == cases.GUI_IMAGE, "GUI request")
+        plan.update(feishu_gtk_quit=True, gui_image=cases.GUI_IMAGE, gui_prior=feishu_exit.PRIOR)
         feishu_exit.scope(plan, build["build_id"])
         for name, checksum in feishu_exit.TOOLS.items():
             source = desk.BRANDS / name

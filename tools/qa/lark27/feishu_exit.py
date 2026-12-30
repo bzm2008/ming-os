@@ -1,4 +1,4 @@
-"""Explicit 10-only QA. Read SNI state, press only the verified Shell's GTK controls once."""
+"""Explicit single-image QA. Read SNI state, press only the verified Shell's GTK controls once."""
 import os
 from pathlib import Path
 import pwd
@@ -7,9 +7,9 @@ import sys
 import time
 
 import feishu_tray as tray
-from lark_scope import GUI_EXIT, IMAGE10, OBSERVE, PRODUCT, require
+from lark_scope import GUI_EXIT, GUI_IMAGE, OBSERVE, PRODUCT, require
 
-BUILD = "2700-release-e8484bc82341-20261230T024809Z"
+BUILD = "2700-release-3f820701a94f-20261230T033054Z"
 PRIOR = "52667752692"
 PACKAGE = "bytedance-feishu-stable"
 DESKTOP = "bytedance-feishu.desktop"
@@ -28,7 +28,7 @@ def scope(plan, build):
     new = plan["new"]
     payload = new["payload"]
     require(plan.get(GUI_EXIT) is True and OBSERVE not in plan and plan["app"] == "feishu"
-            and build == BUILD and plan["gui_image"] == IMAGE10 and plan["commit"] == IMAGE10.split()[1]
+            and build == BUILD and plan["gui_image"] == GUI_IMAGE and plan["commit"] == GUI_IMAGE.split()[1]
             and plan["gui_prior"] == PRIOR and plan["mode"] == "fresh" and not plan["legacy"]
             and plan["old"] == new and plan["package"] == PACKAGE and plan["desktop"] == DESKTOP
             and plan["command"] == ENTRY + " %U" and plan["executable"] == ENTRY

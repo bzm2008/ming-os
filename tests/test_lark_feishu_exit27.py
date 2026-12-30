@@ -39,8 +39,8 @@ def case():
                    deployment_plugin=None)
     new = dict(payload=payload, size=434777920, sha256=feishu_tray.ARCHIVE, version="8.4.23-0")
     return dict(app="feishu", command=fx.ENTRY + " %U", executable=fx.ENTRY, desktop=fx.DESKTOP, new=new, old=new,
-                gui_image=cases.IMAGE10, package=fx.PACKAGE, legacy=False, mode="fresh", feishu_gtk_quit=True,
-                gui_prior=fx.PRIOR, commit=cases.IMAGE10.split()[1])
+                gui_image=cases.GUI_IMAGE, package=fx.PACKAGE, legacy=False, mode="fresh", feishu_gtk_quit=True,
+                gui_prior=fx.PRIOR, commit=cases.GUI_IMAGE.split()[1])
 
 
 class FakeNode:
@@ -86,13 +86,13 @@ class FakeNode:
 
 
 class FeishuGui(unittest.TestCase):
-    def test_explicit_10_only(self):
-        valid = dict(apps=["feishu"], image=cases.IMAGE10, attempt=16, feishu_gtk_quit=True)
+    def test_single_reviewed_candidate_only(self):
+        valid = dict(apps=["feishu"], image=cases.GUI_IMAGE, attempt=16, feishu_gtk_quit=True)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp).resolve() / "selection"
             path.write_text(json.dumps(valid))
             self.assertEqual(cases.request(path), valid)
-            for change in (dict(apps=["dingtalk"]), dict(apps=list(cases.TITLES)), dict(image=cases.IMAGE09),
+            for change in (dict(apps=["dingtalk"]), dict(apps=list(cases.TITLES)), dict(image=cases.IMAGE09), dict(image=cases.GUI_IMAGE[:-1]+"x"),
                            dict(feishu_gtk_quit=1), dict(feishu_gtk_quit=False), dict(observe_ding_helper=True)):
                 path.write_text(json.dumps(dict(valid, **change)))
                 with self.assertRaises(RuntimeError):

@@ -21,8 +21,8 @@ STEPS = {
 OPEN = ("first", "reopen")
 PRODUCT = "MingLarkQA"
 GUI_EXIT = "feishu_gtk_quit"
-IMAGE10 = ("52665760872 e8484bc82341a52249062da46c1ff35ac8b5aa3a "
-           "9521b024d7225022bafd0b665ed52527992b62c1b8160fdbc8f1fd61499af136 1882214400")
+GUI_IMAGE = ("52671562825 3f820701a94fb6cf2875575ecb33d93eef74b939 "
+           "b99ac6a54d68a230f4a0b773bf880c00f2fb840d3f7dea6ff5be672b5e43646a 1882212352")
 OBSERVE = "observe_ding_helper"
 OBSERVATION_DMI = "MingDingObserver"
 IMAGE09 = ("52659077655 f640d854197cc4c1ab5cd8e9d121a71ad9cdc8b0 "
@@ -53,7 +53,7 @@ def request(path=HERE / "request.json"):
             and re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}", image)
             and int(image.split()[0]) > 52569625288)
     if GUI_EXIT in obj:
-        require(obj[GUI_EXIT] is True and OBSERVE not in obj and apps == ["feishu"] and image == IMAGE10)
+        require(obj[GUI_EXIT] is True and OBSERVE not in obj and apps == ["feishu"] and image == GUI_IMAGE)
     if OBSERVE in obj:
         require(obj[OBSERVE] is True and apps == ["dingtalk"] and image == IMAGE09)
     return obj
