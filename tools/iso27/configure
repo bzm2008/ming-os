@@ -103,7 +103,7 @@ Exec=lxpolkit
 POL
 install -Dm644 assets/ming-os-logo.png /usr/share/pixmaps/ming-os-logo.png
 install -m644 assets/ming_argparse.py /usr/local/sbin/
-install -m644 assets/ming_apt_plan.py assets/ming_install_review.py assets/ming_market27.py assets/ming_wps_handoff.py /usr/local/lib/ming-os/
+install -m644 assets/ming_apt_plan.py assets/ming_install_review.py assets/ming_market27.py assets/ming_wps_handoff.py assets/ming_wps_maintenance.py /usr/local/lib/ming-os/
 # The final transaction can ingest authenticated local files and cached
 # dependencies only. APT's regular transport set is left untouched.
 offline=/usr/local/lib/ming-os/apt-file-methods

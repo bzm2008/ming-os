@@ -66,6 +66,8 @@ cmp assets/ming_apt_plan.py "$root/usr/local/lib/ming-os/ming_apt_plan.py"
 cmp assets/ming_market27.py "$root/usr/local/lib/ming-os/ming_market27.py"
 cmp assets/ming_wps_handoff.py "$root/usr/local/lib/ming-os/ming_wps_handoff.py"
 cmp assets/ming_install_review.py "$root/usr/local/lib/ming-os/ming_install_review.py"
+cmp assets/ming_wps_maintenance.py "$root/usr/local/lib/ming-os/ming_wps_maintenance.py"
+test -x "$root/usr/bin/systemd-run"
 offline="$root/usr/local/lib/ming-os/apt-file-methods"
 test "$(find "$offline" -mindepth 1 -maxdepth 1 | wc -l)" = 2
 for method in file copy; do

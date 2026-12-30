@@ -1313,7 +1313,7 @@ class StoreController:
             "notice": "确认软件来源后，将通过 Ming 受限授权链安装。",
         }
 
-    def create_transaction(self, action, source_id, app_id, runtime_root=None):
+    def create_transaction(self, action, source_id, app_id, runtime_root=None, *, reviewed_removal=None):
         if action not in ("install", "update", "remove", "refresh"):
             raise ValueError("操作不在白名单内。")
         provider = self.catalog.registry.get(source_id)
@@ -1325,6 +1325,15 @@ class StoreController:
         expected = item.get("resolved_version") or item.get("version")
         if expected == "candidate":
             expected = None
+        if action == "remove" and source_id == "vendor-official" and item.get("installation_mode") == "user-provided":
+            # A local DEB has no catalog version. Bind the installed object
+            # that was shown when the user confirmed, not tomorrow's one.
+            actual = provider.installed_state(app_id)
+            if (actual.get("installed") is not True or actual.get("version") != reviewed_removal
+                    or not isinstance(reviewed_removal, str) or not reviewed_removal
+                    or actual.get("architecture") not in ("amd64", "all")):
+                raise ValueError("已安装版本已变化或无法确认，请从“已安装”重新选择。")
+            expected = reviewed_removal
         request_id = secrets.token_hex(16)
         payload = {
             "schema": self.core.TRANSACTION_SCHEMA,
@@ -1434,7 +1443,7 @@ class StoreController:
 
     def run_transaction(
             self, action, source_id, app_id, timeout=960,
-            progress_callback=None):
+            progress_callback=None, *, reviewed_removal=None):
         if self.live_mode():
             result = {
                 "ok": False, "state": "live_blocked",
@@ -1517,7 +1526,8 @@ class StoreController:
                 }, progress_callback)
             return result
         try:
-            payload = self.create_transaction(action, source_id, app_id)
+            extra = {"reviewed_removal": reviewed_removal} if reviewed_removal is not None else {}
+            payload = self.create_transaction(action, source_id, app_id, **extra)
             command = self.authorization_command(action, payload["request_id"])
             self._report_progress(progress_callback, "awaiting_authorization")
             if self.command_runner is subprocess.run and progress_callback:
@@ -2686,8 +2696,11 @@ class StoreJobs:
                     job["approved"] = packet["approval"]
             if self.closed:
                 return {"state":"cancelled","ok":False,"message":"商店已关闭，尚未开始安装。"}
+            extra = {}
+            if job["action"] == "remove" and item.get("installation_mode") == "user-provided":
+                extra["reviewed_removal"] = item.get("_removal_version")
             return self.controller.run_transaction(job["action"], item["source_id"], item["app_id"],
-                                                   progress_callback=progress)
+                                                   progress_callback=progress, **extra)
 
         def worker():
             try:
@@ -3103,19 +3116,41 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     jobs.review_handler = approve_dependencies
 
     def confirm_or_enqueue(item, action, notify=None):
-        if (item.get("source_id") != "vendor-official" or action not in ("install", "update")
-                or item.get("installation_mode") != "catalog"):
+        local_remove = (action == "remove" and item.get("source_id") == "vendor-official"
+                        and item.get("installation_mode") == "user-provided")
+        if local_remove:
+            installed = item.get("_installed_state") or {}
+            version = installed.get("version")
+            if not installed.get("installed") or not isinstance(version, str) or not version:
+                add_message("未提交卸载", "请从“已安装”重新选择软件并核对版本。", "warning")
+                return
+            item = dict(item, _removal_version=version)
+            if item.get("app_id") == "wps":
+                if version != "12.1.2.30327.AK.preread.sw":
+                    add_message("未提交卸载", "尚未核实这个 WPS 版本的卸载行为。请先保留个人资料。", "warning")
+                    return
+                detail = ("此版本原有的卸载脚本会清理其他用户的设置。商店将隔离用户目录并检查当前版本。"
+                          "如无法确认保护已生效，将停止卸载。请先保存文档并完全退出 WPS。")
+            else:
+                detail = "请先保存工作并退出应用。卸载将调用软件包自己的维护脚本，请确认已备份重要资料。"
+            dialog = Adw.MessageDialog.new(window, "卸载%s？" % item["name"], "版本 " + version + "\n\n" + detail)
+            dialog.add_response("cancel", "取消")
+            dialog.add_response("accept", "检查后卸载")
+            dialog.set_response_appearance("accept", Adw.ResponseAppearance.DESTRUCTIVE)
+        elif (item.get("source_id") == "vendor-official" and action in ("install", "update")
+              and item.get("installation_mode") == "catalog"):
+            host = urllib.parse.urlsplit(item["download_url"]).hostname
+            dialog = Adw.MessageDialog.new(
+                window, "从厂商下载并安装%s？" % item["name"],
+                "%s · amd64 · %s\n%s\n\n商店通过 HTTPS 下载并核对项目记录的 SHA256，未验证厂商签名。"
+                "授权后会安装软件及所需依赖。请阅读并遵守厂商许可，首次启动时由你确认相关协议。"
+                % (item["version"], GLib.format_size(item["download_size"]), host),
+            )
+            dialog.add_response("cancel", "取消")
+            dialog.add_response("accept", "继续授权")
+        else:
             jobs.enqueue(item, action, notify)
             return
-        host = urllib.parse.urlsplit(item["download_url"]).hostname
-        dialog = Adw.MessageDialog.new(
-            window, "从厂商下载并安装%s？" % item["name"],
-            "%s · amd64 · %s\n%s\n\n商店通过 HTTPS 下载并核对项目记录的 SHA256，未验证厂商签名。"
-            "授权后会安装软件及所需依赖。请阅读并遵守厂商许可，首次启动时由你确认相关协议。"
-            % (item["version"], GLib.format_size(item["download_size"]), host),
-        )
-        dialog.add_response("cancel", "取消")
-        dialog.add_response("accept", "继续授权")
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
 

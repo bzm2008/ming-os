@@ -186,7 +186,7 @@ def test_cache_creation_keeps_home_intact(tmp_path,monkeypatch):
 
 
 def test_running_client_guard_has_exact_boundaries_and_does_not_signal(tmp_path):
-    assert set(review.INTERACTIVE_CLIENTS) == {"bytedance-feishu-stable","com.alibabainc.dingtalk","workbuddy"}
+    assert set(review.INTERACTIVE_CLIENTS) == {"bytedance-feishu-stable","com.alibabainc.dingtalk","workbuddy","wps-office"}
     review.ensure_client_closed("unrelated",tmp_path/"missing")
     (tmp_path/"4").mkdir()
     (tmp_path/"51").mkdir()

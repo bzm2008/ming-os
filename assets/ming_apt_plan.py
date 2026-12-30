@@ -36,6 +36,7 @@ _MESSAGES = {
     "architecture": "软件包与系统架构不符，请选择 amd64 或通用版本。",
     "identity": "软件包内容或版本与所选项目不一致，请重新获取并检查。",
     "dpkg_broken": "系统存在未完成配置或已损坏的软件包，请先在“铭卫 · 电脑管家”中检查。",
+    "maintenance_hold": "此版本的升级脚本可能清理其他账户的资料。已暂停覆盖安装，请先备份并核对商店的卸载保护。",
     "missing": "缺少可安装的依赖，请检查软件源并刷新索引后重试。",
     "conflict": "软件包存在冲突，请检查已安装版本或选择兼容版本。",
     "untrusted": "未找到可信签名来源，请检查系统软件源并刷新索引。",
@@ -366,6 +367,8 @@ def _resolve(target, package, version, local, cache, apt_pkg):
     if package in cache and cache[package].installed:
         old = cache[package].installed
         order = apt_pkg.version_compare(version, old.version)
+        if package == "wps-office" and order > 0:
+            raise _Refused("maintenance_hold", package)
         if order <= 0:
             raise _Refused("downgrade" if order < 0 else "already_installed", package)
     rc, output = _run(["/usr/bin/apt-get", "-s", "--no-remove", "--no-install-recommends",

@@ -99,7 +99,7 @@ class PackageRuntimeContracts(unittest.TestCase):
         execute = STORE_CONTROL.split("    def _execute_request", 1)[1].split(
             "    def execute", 1
         )[0]
-        remove = execute.split('elif action == "remove":', 1)[1].split("        else:", 1)[0]
+        remove = execute.split('elif action == "remove":', 1)[1].split("\n        else:", 1)[0]
         self.assertIn('"remove", "--no-auto-remove", package', remove)
         self.assertIn("state = self._verify_removed(package)", remove)
         self.assertLess(remove.index('"remove", "--no-auto-remove", package'),

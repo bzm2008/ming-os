@@ -52,6 +52,7 @@ INTERACTIVE_CLIENTS = {
     "bytedance-feishu-stable": ("/opt/bytedance/feishu/", "飞书"),
     "com.alibabainc.dingtalk": ("/opt/apps/com.alibabainc.dingtalk/", "钉钉"),
     "workbuddy": ("/opt/WorkBuddy/", "WorkBuddy"),
+    "wps-office": ("/opt/kingsoft/", "WPS Office"),
 }
 
 

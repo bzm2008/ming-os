@@ -790,6 +790,39 @@ class StoreControl:
             result["pending"] = True
         return result
 
+    def _removal_target(self, request, item):
+        package = item["package_name"]
+        local = item.get("installation_mode") == "user-provided" and request.provider == "vendor-official"
+        if package == "wps-office" and (request.app_id != "wps" or not local):
+            raise StoreControlError("protected_package", "请从“已安装”的 WPS 条目检查卸载。")
+        if not local:
+            return
+        version = request.expected_version
+        current = self._installed(package)
+        if (not isinstance(version, str) or not version or not current["installed"]
+                or current["version"] != version or current["architecture"] not in ("amd64", "all")
+                or (package == "wps-office" and
+                    (version != "12.1.2.30327.AK.preread.sw" or current["architecture"] != "amd64"))):
+            raise StoreControlError("candidate_changed", "应用版本已变化或未完成卸载检查。请刷新“已安装”后重试。")
+
+    def _remove_with_home_protection(self):
+        base = pathlib.Path(__file__).resolve().parent
+        path = (base if base.name == "assets" else pathlib.Path("/usr/local/lib/ming-os")) / "ming_wps_maintenance.py"
+        if not path.is_file() or path.resolve() != path:
+            raise StoreControlError("runtime_missing", "缺少 WPS 卸载保护组件，未提交卸载。")
+        spec = importlib.util.spec_from_file_location("ming_wps_maintenance", path)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        rc, output, _ = self._call(helper.service_command(), timeout=None)
+        if rc or output.strip() != "wps-removal-verified":
+            reason = {
+                "wps-removal-unverified-namespace": "个人目录或进程隔离不可用，未卸载 WPS。",
+                "wps-removal-unverified-database": "无法锁定软件包数据库，请等待其他安装完成。",
+                "wps-removal-unverified-identity": "版本、卸载脚本或本机授权资料未通过保护检查，未卸载 WPS。",
+                "wps-removal-unverified-simulation": "卸载计划未通过单包检查，请先在铭卫中检查软件包。",
+            }.get(output.strip(), "无法确认 WPS 的保护性卸载结果。请先用铭卫检查软件包。")
+            raise StoreControlError("readback_failed", reason)
+
     def _verify_removed(self, package):
         # A failed query for a single name cannot distinguish absence from a
         # database error. Require a complete readback. Keep residual configs.
@@ -993,6 +1026,7 @@ class StoreControl:
                             and actual_architecture != "all")):
                     raise StoreControlError("readback_failed", "软件操作结束，但版本读回不一致。")
         elif action == "remove":
+            self._removal_target(request, item)
             self._journal(request, "awaiting_authorization")
             rc, plan, error = self._call((
                 "apt-get", "-s", "--no-auto-remove", "remove", package), timeout=45)
@@ -1008,14 +1042,18 @@ class StoreControl:
                     policy.ensure_client_closed(package)
                 except policy.Refused as error:
                     raise StoreControlError(error.code, str(error)) from error
+            self._removal_target(request, item)
             self._journal(request, "installing")
-            rc, _output, error = self._call((
-                "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
-                "remove", "--no-auto-remove", package,
-            ), timeout=None)
-            if rc != 0:
-                state, message = self._apt_error(error)
-                raise StoreControlError(state, message)
+            if package == "wps-office":
+                self._remove_with_home_protection()
+            else:
+                rc, _output, error = self._call((
+                    "apt-get", "-y", "-o", "Dpkg::Use-Pty=0",
+                    "remove", "--no-auto-remove", package,
+                ), timeout=None)
+                if rc != 0:
+                    state, message = self._apt_error(error)
+                    raise StoreControlError(state, message)
             self._journal(request, "readback")
             state = self._verify_removed(package)
         else:
