@@ -621,7 +621,15 @@ def boot_live(g, distro):
                     if focus:
                         g.click(*focus)
                         result["ubuntu_verified_focus"]={"frame":live_candidate.name,"point":focus}
-                        time.sleep(.3)
+                        time.sleep(.8)
+                        # Re-check real rendered terminal after deferred icon
+                        # loading; only click a guarded title, never a dialog.
+                        focused=g.capture("ubuntu-after-focus")
+                        again=ubuntu_terminal_focus_point(focused)
+                        if again:
+                            g.click(*again)
+                            time.sleep(.8)
+                            g.capture("ubuntu-after-refocus")
                 result["terminal_window_geometry"]={"frame":path.name,"bounds":list(box)}
                 # Capture/mount preparation has its own bounded interval. All
                 # guests have identical limits and the same fixed measurement.

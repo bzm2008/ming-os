@@ -26,6 +26,12 @@ class ActualRevision5(unittest.TestCase):
             self.assertIsNone(guard.ubuntu_terminal_focus_point(p/"desktop-before-terminal.png"))
         # Actual wrong-focus overlay has dimmed title text and must not provide a focus target.
         self.assertIsNone(guard.ubuntu_terminal_focus_point(EVIDENCE/"ubuntu"/"2048MiB"/"visual-shell-0.png"))
+    def test_fourth_ubuntu_inactive_terminal_is_distinct_from_find_files(self):
+        q=EVIDENCE.parent/"artifacts-fourth"/"ubuntu"/"2048MiB"
+        self.assertEqual(guard.ubuntu_terminal_focus_point(q/"launcher-candidate-window.png"),(672,188))
+        self.assertEqual(guard.ubuntu_terminal_focus_point(q/"visual-shell-before.png"),(672,188))
+        self.assertIsNone(guard.ubuntu_terminal_focus_point(q/"visual-shell-0.png"))
+        self.assertIsNone(guard.ubuntu_terminal_focus_point(q/"desktop-before-terminal.png"))
     def test_exact_controls_reject_unknown_content(self):
         with TemporaryDirectory() as tmp:
             p=Path(tmp)/"white.png"

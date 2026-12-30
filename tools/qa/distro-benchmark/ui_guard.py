@@ -247,7 +247,14 @@ def ming_terminal_dock_point(path):
 
 
 def ubuntu_terminal_focus_point(path):
-    if _exact_control(path,(585,176,760,206),"2ff90b8862cf1b123e9c489d569f37572555f2ceef41c42f445a156c10a7921c"):
+    title=(585,176,760,206)
+    if _exact_control(path,title,"2ff90b8862cf1b123e9c489d569f37572555f2ceef41c42f445a156c10a7921c"):
+        return (672,188)
+    # Fourth-run 2 GiB: asynchronous GNOME desktop icon loading dimmed an
+    # actual terminal title and stole keyboard focus. Exact title AND blank
+    # interior identify that harmless target but reject Find Files overlay.
+    if (_exact_control(path,title,"a197956f27c13754fb97506972a60ca281c938ed0aff3b52ca5bd4986c64da46")
+            and _exact_control(path,(440,230,870,345),"7d89249e5effd1ee5df3f74328627c943890171b7265df96e09d56db63b22272")):
         return (672,188)
     return None
 
