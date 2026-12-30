@@ -85,6 +85,32 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def ink_contrast(image, box):
+    """Actual composited stroke samples against the dominant flat card surface."""
+    def luminance(rgb):
+        channels = (v / 255 for v in rgb)
+        linear = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
+                  for v in channels)
+        return sum(k * v for k, v in zip((.2126, .7152, .0722), linear))
+
+    x, y, w, h = box
+    crop = image.crop((x, y, x + w, y + h)).convert("RGB")
+    colors = crop.getcolors(w * h)
+    count, bg = max(colors)
+    background = luminance(bg) + .05
+    # The strongest 1% of ink pixels avoid counting just one stray pixel
+    # while still measuring antialiased strokes, including GTK opacity.
+    target = max(1, (w * h - count + 99) // 100)
+    samples = []
+    for n, rgb in colors:
+        value = luminance(rgb) + .05
+        samples.append((max(value, background) / min(value, background), n, rgb))
+    for ratio, n, rgb in sorted(samples, reverse=True):
+        target -= n
+        if target <= 0:
+            return dict(screen_px=box, surface=bg, stroke=rgb, ratio=round(ratio, 3))
+
+
 def guarded(*_args, **_kwargs):
     raise AssertionError("network, helper or installation action is forbidden in this lab")
 
@@ -289,6 +315,57 @@ class MarketGTK(unittest.TestCase):
             self.assertEqual(image.format, "PNG")
         self.report["screenshots"][name] = {"path": path.name, "sha256": sha256(path)}
 
+    def detail_metrics(self, row):
+        label, = [w for w in self.labels(row) if w.get_text() == row.get_subtitle()]
+        metrics = self.label_metrics(label)
+        layout = label.get_layout()
+        ink, _ = layout.get_pixel_extents()
+        dx, dy = label.get_layout_offsets()
+        x, y, _, _ = metrics["bounds"]
+        last = layout.get_line_readonly(layout.get_line_count() - 1)
+        metrics.update(row_title=row.get_title(), row_bounds=self.bounds(row),
+                       label_parent_bounds=self.bounds(label.get_parent()),
+                       ink_bounds=[x + dx + ink.x, y + dy + ink.y, ink.width, ink.height],
+                       last_line=label.get_text().encode("utf-8")[last.start_index:].decode("utf-8"),
+                       suffix_buttons=[self.bounds(child) for child in walk(row)
+                                       if isinstance(child, self.Gtk.Button) and child.get_mapped()])
+        return metrics
+
+    def check_detail(self, metrics):
+        self.assertFalse(metrics["unknown_glyphs"] or metrics["ellipsized"], metrics)
+        self.assertTrue(metrics["font_px_at_96dpi"], metrics)
+        self.assertGreaterEqual(min(metrics["font_px_at_96dpi"]),
+                                13.9 * self.report["text_setting_readback"], metrics)
+        x, y, w, h = metrics["bounds"]
+        ix, iy, iw, ih = metrics["ink_bounds"]
+        left, _, vw, _ = metrics["viewport_bounds"]
+        lw, lh = metrics["logical_text_px"]
+        self.assertTrue(0 < lw <= w + 1 and 0 < lh <= h + 1, metrics)
+        self.assertTrue(left <= x and x + w <= left + vw, metrics)
+        self.assertTrue(x - 1 <= ix and ix + iw <= x + w + 1 and
+                        y - 1 <= iy and iy + ih <= y + h + 1, metrics)
+        for container in ("row_bounds", "label_parent_bounds"):
+            cx, cy, cw, ch = metrics[container]
+            self.assertTrue(cx <= x and x + w <= cx + cw and cy <= y and y + h <= cy + ch, metrics)
+        for bx, _, _, _ in metrics["suffix_buttons"]:
+            self.assertGreaterEqual(bx - ix - iw, 8, metrics)
+
+    def wps_pixels(self, name, labels, dark=False):
+        from PIL import Image
+        # This unmanaged Xvfb lab maps the only window at (0,0), scale 1.
+        # GTK label bounds are window-relative, inside the CSD border.
+        self.assertEqual(self.window.get_scale_factor(), 1)
+        dx, dy = self.window.get_surface_transform()
+        with Image.open(self.out / (name + ".png")) as image:
+            for metrics in labels:
+                x, y, w, h = metrics["ink_bounds"]
+                vx, vy, vw, vh = metrics["viewport_bounds"]
+                self.assertTrue(vx <= x and x + w <= vx + vw and vy <= y and y + h <= vy + vh, metrics)
+                sample = ink_contrast(image, [round(x - dx), round(y - dy), w, h])
+                metrics["ink_contrast"] = sample
+                self.assertEqual(sum(sample["surface"]) < sum(sample["stroke"]), dark, metrics)
+                self.assertGreaterEqual(sample["ratio"], 4.5, metrics)
+
     def enter_search(self, query, targets):
         # If the sidebar is showing a featured page, click Discover first. All
         # recorded search cases must use the real general-market search entry.
@@ -437,8 +514,17 @@ class MarketGTK(unittest.TestCase):
             self.uri_launch.assert_not_called()
         else:
             self.uri_launch.assert_called_once_with(expected_url, None)
+        rows = [intro, source]
+        for field, caption in (("license", "许可说明"), ("installation_note", "安装说明")):
+            if not item.get(field) or (field == "installation_note" and item[field] == item.get("disabled_reason")):
+                continue
+            row = self.wait(lambda w: isinstance(w, self.Adw.ActionRow) and w.get_title() == caption, self.page)
+            self.assertEqual(row.get_subtitle(), item[field])
+            rows.append(row)
         detail_labels = [self.label_metrics(w) for w in self.labels(intro)
-                         if w.get_text() in (intro.get_title(), intro.get_subtitle())]
+                         if w.get_text() == intro.get_title()]
+        readings = [self.detail_metrics(row) for row in rows]
+        detail_labels.extend(readings)
         self.assertTrue(any(value["text"] == intro.get_subtitle() for value in detail_labels))
         self.assertFalse(any(value["unknown_glyphs"] for value in detail_labels))
         self.report["details"][key] = {
@@ -452,6 +538,35 @@ class MarketGTK(unittest.TestCase):
         }
         if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat", "feishu", "dingtalk"}:
             self.capture(f"detail-{index:02d}")
+        for metrics in readings:
+            self.check_detail(metrics)
+        if wps:
+            self.assertEqual([row.get_title() for row in rows[2:]], ["许可说明", "安装说明"])
+            self.assertIn("网页子进程隔离风险", rows[-1].get_subtitle())
+            self.assertGreater(len(readings[1]["last_line"].strip()), 1, readings[1])
+            self.wps_pixels(f"detail-{index:02d}", readings)
+            manager = self.Adw.StyleManager.get_default()
+            original = manager.get_color_scheme()
+            try:
+                manager.set_color_scheme(self.Adw.ColorScheme.FORCE_DARK)
+                self.capture("wps-dark")
+                self.assertTrue(manager.get_dark())
+                dark = [self.detail_metrics(row) for row in rows]
+                self.report["details"][key]["dark_labels"] = dark
+                self.report["details"][key]["high_contrast_active"] = manager.get_high_contrast()
+                for metrics in dark:
+                    self.check_detail(metrics)
+                self.wps_pixels("wps-dark", dark, dark=True)
+                # Both original GTK actions must remain focusable without
+                # activating a helper, changing permissions or opening a site.
+                focus = self.report["details"][key]["focus_checks"] = []
+                for button in (self.button(source, "兼容助手"), website):
+                    self.assertTrue(button.grab_focus())
+                    self.assertIs(self.window.get_focus(), button)
+                    focus.append(button.get_label())
+            finally:
+                manager.set_color_scheme(original)
+                self.settle(.3)
         self.choose(self.wait(lambda w: isinstance(w, self.Gtk.Button)
                               and w.get_tooltip_text() == "后退"))
         self.result_button(key)

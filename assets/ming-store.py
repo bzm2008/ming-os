@@ -282,6 +282,14 @@ window.ming-store headerbar { background: @surface; }
 .ming-store-card button.suggested-action { background: @accent; color: white; }
 .ming-store-message-list { background: transparent; }
 .ming-store-message { min-height: 62px; padding: 12px 14px; margin-bottom: 8px; }
+/* These subtitles are the actual instructions, not secondary hints.
+   Keep Adwaita's text and surface colors paired for dark and high contrast. */
+window.ming-store .store-detail-row { background: @view_bg_color; color: @view_fg_color; }
+window.ming-store .store-detail-row label.title { font-weight: 700; }
+window.ming-store .store-detail-row label.subtitle {
+    font-size: 1em; color: @view_fg_color; opacity: 1;
+    margin-right: 8px;
+}
 .ming-store-message-loading { border-left-color: @accent; background: alpha(@accent_soft, .48); }
 .ming-store-message-empty { border-left-color: alpha(@muted, .55); background: alpha(@surface_soft, .70); }
 .ming-store-message-error { border-left-color: @danger; background: alpha(#f6dddd, .70); }
@@ -3596,6 +3604,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if status and state.get("installed"):
             status += " · " + str(state["version"])
         row = add_message(status or "软件介绍", summary(item))
+        row.add_css_class("store-detail-row")
         row._detail_item = item
         row.add_prefix(app_icon(item))
         if state.get("installed"):
@@ -3662,6 +3671,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if variant_state.get("installed"):
                 parts.append("已安装 " + str(variant_state.get("version") or ""))
             source_row = add_message(source_name, " · ".join(filter(None, parts)))
+            source_row.add_css_class("store-detail-row")
             if variant is not item:
                 action_button(source_row, variant)
             if variant.get("installation_mode") == "website":
@@ -3682,7 +3692,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     value = "、".join(value)
                 elif isinstance(value, int):
                     value = GLib.format_size(value)
-                add_message(title_text, value)
+                add_message(title_text, value).add_css_class("store-detail-row")
 
     def add_software_row(item, forced_action=None, open_detail=None):
         source_name = SOURCES.get(item.get("source_id"), item.get("source_id", ""))
