@@ -262,6 +262,17 @@ def show(filename):
             self.button("返回",self.library)
 
         def manage(self, item):
+            def local_source():
+                try:
+                    from portable_store27 import source_for_install
+                    return source_for_install(item)
+                except (ImportError, OSError, RuntimeError, ValueError):
+                    # A detached volume or incomplete record must not be
+                    # mistaken for an approved channel or prevent management.
+                    return None
+            self.work("正在核对本机更新来源…", local_source, lambda source:self.show_appimage(item, source))
+
+        def show_appimage(self, item, source):
             def confirm():
                 self.heading("移除这个应用？","将移除 "+item["name"]+" 和它的启动入口，保留个人配置与原下载文件。",
                              "user-trash-symbolic")
@@ -278,8 +289,27 @@ def show(filename):
                          "application-x-executable-symbolic")
             self.label(item["sha256"],"dim-label",True)
             self.label(item["installed_file"],"pack-status",True)
+            held = source and source["hold"]
+            if not source:
+                self.label("没有已验证的更新来源。请从发布者获取新版 AppImage，再选择新版本。","dim-label")
+            elif held:
+                self.label(held,"pack-warning")
+            else:
+                status = ("可更新到 " + source["latest"] if source["update"] else "已是商店当前版本")
+                self.label("更新来源 · GitHub / " + source["repo"] + "\n当前 " + source["current"] + " · " + status,
+                           "pack-detail")
+                def review_channel():
+                    from portable_ui27 import widget
+                    self.heading(item["name"],"由 Ming 应用商店核对版本和存储位置，确认后才开始下载。",
+                                 "application-x-executable-symbolic")
+                    self.content_box.append(widget(source["app_id"]))
+                    self.button("返回", self.library)
+                action = Gtk.Button(label="查看商店更新…" if source["update"] else "查看商店版本…",
+                                    halign=Gtk.Align.START)
+                action.connect("clicked",lambda *_:review_channel())
+                self.content_box.append(action)
             previous = item.get("previous_sha256")
-            if previous:
+            if previous and not held:
                 def review():
                     self.heading("恢复上一个版本？","将切换到此前已确认的程序文件，保留当前版本和个人数据。",
                                  "document-revert-symbolic")
@@ -290,7 +320,8 @@ def show(filename):
                 restore = Gtk.Button(label="恢复上一版本…",halign=Gtk.Align.START)
                 restore.connect("clicked",lambda *_:review())
                 self.content_box.append(restore)
-            self.button("打开",launch,True)
+            if not held:
+                self.button("打开",launch,True)
             self.button("选择新版本…",lambda:self.choose(item))
             self.button("卸载…",confirm)
             self.button("返回",self.library)

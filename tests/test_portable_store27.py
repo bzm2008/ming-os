@@ -483,6 +483,43 @@ def test_manually_installed_exact_publisher_filename_survives_update(lab):
     assert store.installed_status("foo") is None
 
 
+@pytest.mark.parametrize("secondary", [True,False])
+def test_installed_appimage_update_source_requires_payload_lineage_and_no_network(lab, secondary):
+    if secondary:
+        routes.configure(lab.home, "prefer", lab.devices[0])
+    lab.publish()
+    pin=lab.item.previous
+    source=lab.base/pin.filename
+    source.write_bytes(lab.bodies[pin.sha256])
+    checked=lab.app.inspect(source)
+    assert checked["ok"] and checked["sha256"]==pin.sha256
+    receipt=lab.app.install(source,pin.sha256,placement=checked.get("placement"))
+    assert receipt["ok"],receipt
+    before=store.source_for_install(receipt)
+    assert before==dict(app_id="foo",repo="MingLab/Foo",current="1.0",latest="2.0",update=True,hold="")
+    for delta in (dict(app_id="f"*64),dict(sha256="a"*64),dict(installed_file="/tmp/not-the-payload"),
+                  dict(legacy=True),dict(ok=False),dict(architecture="arm64"),dict(size=3)):
+        assert store.source_for_install(dict(receipt,**delta)) is None
+    assert not lab.calls
+    lab.apply("update")
+    assert store.source_for_install(receipt) is None
+    count=len(lab.calls)
+    updated,=lab.app.list_installed()["apps"]
+    current=store.source_for_install(updated)
+    assert current["latest"]==current["current"]=="2.0" and not current["update"]
+    assert len(lab.calls)==count
+
+
+def test_appimage_manual_selection_keeps_local_name_unbound(lab):
+    lab.publish()
+    file=lab.base/lab.item.previous.filename
+    pin=lab.pins[2]
+    file.write_bytes(lab.bodies[pin.sha256])
+    entry=lab.app.install(file,pin.sha256)
+    assert entry["ok"] and store.source_for_install(entry) is None
+    assert not lab.calls
+
+
 def test_publisher_filename_does_not_authorize_the_other_version(lab):
     source=lab.base/lab.item.current.filename
     source.write_bytes(lab.bodies[lab.item.previous.sha256])

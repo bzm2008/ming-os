@@ -398,6 +398,34 @@ def _plan(app, storage, item, action, *, verify=True):
                 install_directory=str(directory), mount=mount, cache=cache)
 
 
+def source_for_install(receipt):
+    """Resolve one installed image locally; a name or URL is never a binding.
+
+    Run off the GTK thread. Only an exact managed identity and fully re-read
+    payload may lead to a review. No source means manual file selection.
+    """
+    if (type(receipt) is not dict or receipt.get("ok") is not True
+            or receipt.get("architecture") != "amd64" or receipt.get("legacy")
+            or not isinstance(receipt.get("app_id"), str)
+            or not isinstance(receipt.get("sha256"), str)):
+        return None
+    matches = [app for app in APPLICATIONS
+               if receipt["app_id"] in _ids(app)
+               and receipt["sha256"] in (app.previous.sha256, app.current.sha256)]
+    if len(matches) != 1:
+        return None
+    item = _entry(matches[0].app_id)
+    with _manager() as (app, storage):
+        old = _installed(app, item)
+    if not old or any(old[k] != receipt.get(field) for k,field in (
+            ("managed_id", "app_id"), ("sha256", "sha256"), ("size","size"),
+            ("installed_file","installed_file"), ("desktop_file","desktop_file"))):
+        return None
+    notice = compatibility_notice(item)
+    return dict(app_id=item.app_id, repo=item.repo, current=old["version"], latest=item.current.version,
+                update=not notice and old["sha256"] != item.current.sha256, hold=notice)
+
+
 def installed_status(app_id):
     """Read-only hint for management pages. Revalidate the payload on every action."""
     item = _entry(app_id)
