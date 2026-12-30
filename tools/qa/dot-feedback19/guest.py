@@ -542,6 +542,25 @@ def management_context(bound,phrases):
         return 'owner-ocr' if all(visual.norm(p) in rendered for p in phrases) else None
 
 
+def scroll_management_row(window,row,button):
+    # GTK widgets can be mapped and grab_focus() can return true while the
+    # actual focus remains on the top Refresh row. Use the real scroll
+    # viewport and exact selected ActionRow instead of relying on focus.
+    scroller=button.get_ancestor(Gtk.ScrolledWindow)
+    if not scroller:return None
+    ok,bounds=row.compute_bounds(scroller);bok,bb=button.compute_bounds(scroller)
+    if not ok or not bok:return None
+    adj=scroller.get_vadjustment();page=min(adj.get_page_size(),scroller.get_height())
+    decision=visual.scroll_decision(adj.get_value(),adj.get_lower(),adj.get_upper(),page,bounds.get_y(),bounds.get_height())
+    if not decision:return None
+    if not decision['visible']:
+        adj.set_value(decision['value']);return {'visible':False,'scroll':round(decision['value'],2)}
+    r=[round(x,2) for x in (bounds.get_x(),bounds.get_y(),bounds.get_width(),bounds.get_height())]
+    b=[round(x,2) for x in (bb.get_x(),bb.get_y(),bb.get_width(),bb.get_height())]
+    need(r[1]>=0 and r[1]+r[3]<=page and r[0]<=b[0]<b[0]+b[2]<=r[0]+r[2] and r[1]<=b[1]<b[1]+b[3]<=r[1]+r[3] and button.get_mapped() and button.is_sensitive(),'manager-failed')
+    return {'visible':True,'row':r,'button':b,'page':round(page,2),'scroll':round(adj.get_value(),2),'selected_name':row.get_title()}
+
+
 def manage():
     state={'step':'nav','start':time.monotonic(),'visited':False}
     errors=[]
@@ -645,10 +664,18 @@ def manage():
                 if len(rows)!=1:return True
                 need('本机托管文件' in rows[0].get_subtitle() and any('AppImage' in v for v in values)
                      and button(rows[0],'管理'),'manager-failed')
-                b=button(rows[0],'管理');need(b.grab_focus(),'manager-failed');state.update(step='portable-dispatch',portable_button=b);return True
+                state['step']='portable-dispatch';return True
             if state['step']=='portable-dispatch':
-                b=state['portable_button']
-                if not b.get_mapped() or not b.has_focus():return True
+                # Rebind the real row after asynchronous refresh, not a stale
+                # widget reference. Continue only with the exact visible row.
+                rows=[x for x in ui['mapped'](w) if isinstance(x,Adw.ActionRow) and x.get_title()==portable['name']]
+                if len(rows)!=1:return True
+                row=rows[0];b=button(row,'管理');need(b and '本机托管文件' in row.get_subtitle(),'manager-failed')
+                info=scroll_management_row(w,row,b)
+                if not info:return True
+                data.setdefault('manager_diagnostics',{})['store_row']=info;checkpoint()
+                if not info['visible']:return True
+                need(info['selected_name']==portable['name'],'manager-failed')
                 screen('portable-store-row');state['step']='portable-open';ui['activate'](b);return True
             return True
         except Exception as exc:
@@ -754,8 +781,13 @@ def workload():
     main=wait(lambda:papyrus_window('Papyrus · 文档工作台'),40)
     desk=wait(lambda:papyrus_window('Papyrus · 本地办公文件'),40)
     need(main['pid']==desk['pid'] and main['wid']!=desk['wid'] and main['identity']!=desk['identity'],'workload-failed')
-    workload_phase('papyrus-copy-record',papyrus_main_identity=main['identity'],papyrus_desk_identity=desk['identity'])
-    copy=wait(lambda:visual.papyrus_copy_record(HOME,root,previous,doc,dh,UID),35)
+    workload_phase('papyrus-copy-record',papyrus_main_identity=main['identity'],papyrus_desk_identity=desk['identity'],documents_relative=str(root.relative_to(HOME)))
+    def copy_or_probe():
+        result=visual.papyrus_copy_record(HOME,root,previous,doc,dh,UID)
+        probe=visual.papyrus_copy_probe(HOME,root,previous,doc,dh,UID)
+        if data['workload_steps'].get('copy_probe')!=probe:workload_phase('papyrus-copy-record',copy_probe=probe)
+        return result
+    copy=wait(copy_or_probe,35)
     data['workload_copy']=copy;work=visual.papyrus_safe_path(copy['working_relative'],HOME,'working_relative');need(work is not None,'workload-failed');checkpoint()
     workload_phase('wait-native-writer')
     def writer_window():

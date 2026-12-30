@@ -23,6 +23,7 @@ class FakeGS:
         return dict(st_uid=0 if self.path(p).name=='ready.json' else s.st_uid,st_nlink=s.st_nlink,st_size=s.st_size,st_mode=s.st_mode,st_dev=s.st_dev,st_ino=s.st_ino)
     def is_file(self,p):return self.path(p).is_file()
     def is_dir(self,p):return self.path(p).is_dir()
+    def ls(self,p):return sorted(x.name for x in self.path(p).iterdir())
     def is_symlink(self,p):return self.path(p).is_symlink()
     def realpath(self,p):return str(self.path(p).resolve())
     def read_file(self,p):return self.path(p).read_bytes()
@@ -207,7 +208,7 @@ class LocalRemaining(unittest.TestCase):
        identity=lambda:None,client_identity_valid=False,client_stage='identity',load_remaining_ready=lambda p,hh,f,u:c.load_remaining_ready(p,hh,f,uid),
        pkgstate=lambda:'installed 1.0 amd64',no_audit=lambda:True,ready=lambda:None,mem=lambda:memory,
        choose_context=choose,create_all=create_in,files=files,screen=screenshot,command=command,probe_directory_write=lambda d,u:real_probe(d,u),
-       main_window=lambda:window,manager_control=control,management_context=lambda b,p:'owner-atspi',package_window=package_window,package_process_count=lambda x:1,active_window=lambda:'103',owned_window=owned,live_owned_windows=lambda pred:fixture_windows(home,work[0],closed,pred),window_identity=lambda wid,needle:('a' if wid=='101' else 'b')*64,wm_close=lambda wid:closed.append(wid),
+       main_window=lambda:window,manager_control=control,management_context=lambda b,p:'owner-atspi',scroll_management_row=lambda w,r,b:{'visible':True,'row':[0,30,300,80],'button':[200,40,60,30],'page':500,'scroll':100,'selected_name':'QA19 Portable'},package_window=package_window,package_process_count=lambda x:1,active_window=lambda:'103',owned_window=owned,live_owned_windows=lambda pred:fixture_windows(home,work[0],closed,pred),window_identity=lambda wid,needle:('a' if wid=='101' else 'b')*64,wm_close=lambda wid:closed.append(wid),
        wait=lambda fn,limit=18:fn() or (_ for _ in ()).throw(TimeoutError()),
        rects=lambda label:[],content_visible=lambda wid,phrase:wid in ('101','102','104','105'),activate=lambda wid:5,
        time=FakeClock)

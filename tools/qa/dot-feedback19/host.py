@@ -121,6 +121,8 @@ Type=oneshot
 UMask=0022
 ExecStart=/usr/bin/python3 -IB {ROOT}/setup.py setup
 TimeoutStartSec=140
+ExecStop=/usr/bin/python3 -IB {ROOT}/setup.py teardown
+TimeoutStopSec=65
 RemainAfterExit=yes
 StandardOutput=file:/dev/ttyS0
 StandardError=null
@@ -260,6 +262,79 @@ def raw_fat_inventory(vm,rows=None):
     finally:g.umount_all();g.shutdown();g.close()
 
 
+def diagnostic_fat_names(g):
+    # This is a fresh synthetic volume, not a user disk. Record actual names
+    # (including '?' or escaped LFNs) and their hashes, not only expected-name exists.
+    rows={};names=g.ls('/qa-office');need(len(names)<=12,'FAT directory scope')
+    for name in names:
+        need(type(name) is str and 0<len(name)<=255 and Path(name).name==name and name not in ('.','..') and not any(ord(c)<32 for c in name),'FAT directory name')
+        path='/qa-office/'+name
+        if not g.is_file(path) or g.is_symlink(path):rows[name]={'regular':False};continue
+        st=g.statns(path);need(0<st['st_size']<=128*1024,'FAT entry size')
+        rows[name]={'regular':True,'bytes':st['st_size'],'sha256':g.checksum('sha256',path)}
+    return rows
+
+
+def mtools_names(raw):
+    lines=raw.splitlines();need(len(lines)<=12,'FAT mtools scope');names=[]
+    for line in lines:
+        need(line.startswith('::/qa-office/'),'FAT mtools path');name=line[len('::/qa-office/'):]
+        need(0<len(name)<=255 and Path(name).name==name and name not in ('.','..') and not any(ord(c)<32 for c in name),'FAT mtools name');names.append(name)
+    need(len(set(names))==len(names),'FAT mtools duplicate');return names
+
+
+def diagnostic_mtools(vm,raw):
+    """Independent user-space LFN read from the exact retained synthetic raw.
+
+    The old host gate is deliberately unchanged; diagnose before interpreting
+    an apparently empty default guestfs-mounted path. No media writes.
+    """
+    if not shutil.which('mdir') or not shutil.which('mcopy'):return {'status':'NOT_RUN-tools-unavailable'}
+    env=dict(os.environ,LC_ALL='C.UTF-8');result={'status':'started','entries':{}}
+    try:
+        cp=subprocess.run(['mdir','-b','-i',str(raw),'::/qa-office/*'],env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=18)
+        need(cp.returncode==0 and len(cp.stdout)<=8192,'FAT mtools listing');names=mtools_names(cp.stdout.decode('utf-8'));result['actual_names']=names
+        expected={STEMS[k]+'.'+k for k in MAIN}|{STEMS['docx']+' (2).docx'}
+        with tempfile.TemporaryDirectory(prefix='fat-mtools-readonly-',dir=vm.work) as tmp:
+            for name in expected:
+                if name not in names:continue
+                dest=Path(tmp)/name
+                res=subprocess.run(['mcopy','-i',str(raw),'::/qa-office/'+name,str(dest)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+                need(res.returncode==0 and dest.is_file() and dest.resolve()==dest and 0<dest.stat().st_size<=128*1024,'FAT mtools readback')
+                result['entries'][name]={'bytes':dest.stat().st_size,'sha256':digest(dest)}
+        result['status']='read-only';return result
+    except Exception as exc:result['status']='failed';result['error_class']=diagnostic_result(exc);return result
+
+
+def diagnostic_fat_readback(vm):
+    import guestfs
+    raw_path=vm.raw_fat;need(raw_path==vm.work/'fat.raw' and raw_path.resolve()==raw_path and raw_path.stat().st_uid==os.geteuid() and raw_path.stat().st_nlink==1
+                             and stat.S_ISREG(raw_path.stat().st_mode) and raw_path.stat().st_size==64*MIB,'private FAT media')
+    before=digest(raw_path);dest=vm.report_path.parent/'fat-disposable.raw'
+    # Preserve exactly the synthetic post-shutdown medium (64MiB; zero-filled
+    # content compresses well). Do not attach or copy the user's actual disk.
+    fd=os.open(dest,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644)
+    with os.fdopen(fd,'wb') as out,raw_path.open('rb') as src:
+        shutil.copyfileobj(src,out,1024*1024);out.flush();os.fsync(out.fileno())
+    need(dest.stat().st_size==64*MIB and digest(dest)==before,'FAT retained media')
+    report={'raw_sha256':before,'raw_bytes':64*MIB,'retained':'fat-disposable.raw','default':None,'utf8':None}
+    vm.report['fat_raw_diagnostics']=report;save(vm,'readback-private-fat-retained')
+    g=guestfs.GuestFS(python_return_dict=True);g.set_backend('direct');g.set_network(False);g.add_drive_opts(str(dest),format='raw',readonly=True);g.launch()
+    try:
+        disk,=g.list_devices();need(g.blockdev_getsize64(disk)==64*MIB and g.vfs_type(disk)=='vfat' and g.vfs_uuid(disk).upper()==FAT_UUID,'fixture')
+        for label in ('default','utf8'):
+            try:
+                if label=='default':g.mount_ro(disk,'/')
+                else:g.mount_options('ro,utf8=1',disk,'/')
+                report[label]={'directory_present':g.is_dir('/qa-office'),'entries':diagnostic_fat_names(g) if g.is_dir('/qa-office') else {}}
+            except Exception as exc:report[label]={'error_class':diagnostic_result(exc)}
+            finally:g.umount_all();save(vm,'readback-private-fat-'+label)
+    finally:g.shutdown();g.close()
+    report['mtools']=diagnostic_mtools(vm,dest)
+    report['immutable_after']=digest(dest)==before and digest(raw_path)==before;need(report['immutable_after'],'FAT evidence changed')
+    save(vm,'readback-private-fat-diagnostic')
+
+
 def installed_office_templates(g):
     p=TEMPLATE_ROOT;info=g.statns(p)
     result={'root_mode':stat.S_IMODE(info['st_mode']),'root_uid':info['st_uid'],
@@ -337,6 +412,11 @@ def readback(vm,completed):
             if guest:
                 need(guest['root_safe'] and all(guest['templates'][k].get('sha256')==actual['templates'][k].get('sha256') for k in MAIN),'office templates')
         checked('office_templates',template_check)
+        teardown=Path(OUT)/'fat-teardown.json'
+        if g.is_file(str(teardown)):
+            result=json.loads(bounded_read(g,teardown,0,16384));need(result.get('uuid')==FAT_UUID and result.get('serial')=='MingQAFat19' and result.get('bytes')==64*MIB,'FAT teardown identity')
+            vm.report['fat_teardown']=result;save(vm,'readback-fat-teardown')
+        else:vm.report['fat_teardown']={'missing':True}
         vm.report['office_partial_readback']={}
         for loc in OFFICE_LOCATIONS:
             try:
@@ -361,6 +441,32 @@ def readback(vm,completed):
                   ('docx',HOME/'QA19-本地办公/合成中文工作稿.docx','docx_sha256'),
                   ('page',HOME/'QA19-本地办公/合成网页.html','page_sha256'))}
             save(vm,'readback-workload-originals')
+        # Independently retain exact private synthetic copy components even
+        # when the guest's compound copy verification or writer wait failed.
+        if isinstance(ws.get('documents_relative'),str):
+            rel=Path(ws['documents_relative']);root=HOME/rel
+            if not rel.is_absolute() and '..' not in rel.parts and rel.name=='documents' and rel.parent.name=='ming-papyrus':
+                out={'root_relative':str(rel),'directory_present':g.is_dir(str(root)),'folders':[]};vm.report['workload_copy_partial']=out
+                try:
+                    if out['directory_present']:
+                        need(g.realpath(str(root))==str(root),'private copy root')
+                        st=g.statns(str(root));out['root']={k:st[k] for k in ('st_uid','st_mode','st_dev','st_ino')}
+                        names=g.ls(str(root));need(len(names)<=12,'private copy folder count')
+                        for name in names:
+                            if not re.fullmatch('[0-9a-f]{32}',name):continue
+                            folder=root/name;need(g.is_dir(str(folder)) and g.realpath(str(folder))==str(folder),'private copy folder')
+                            st=g.statns(str(folder));item={'name':name,'uid':st['st_uid'],'mode':stat.S_IMODE(st['st_mode']),'device':st['st_dev']};out['folders'].append(item)
+                            for key,filename in (('backup','original.docx'),('working','合成中文工作稿 · 副本.docx'),('record','record.json')):
+                                path=folder/filename
+                                if not g.is_file(str(path)):item[key]={'present':False};continue
+                                i=g.statns(str(path));safe=g.realpath(str(path))==str(path) and not g.is_symlink(str(path)) and i['st_uid']==uid and i['st_nlink']==1 and 0<i['st_size']<=4*MIB
+                                item[key]={'present':True,'safe':safe,'uid':i['st_uid'],'mode':stat.S_IMODE(i['st_mode']),'bytes':i['st_size'],'device':i['st_dev'],'inode':i['st_ino'],'sha256':g.checksum('sha256',str(path)) if safe else None}
+                            if item['record'].get('safe') and item['record']['bytes']<=2048:
+                                try:
+                                    v=json.loads(bounded_read(g,folder/'record.json',uid,2048));item['record_name_matches']=isinstance(v,list) and len(v)==2 and v[0]=='合成中文工作稿 · 副本.docx';item['record_digest_matches']=isinstance(v,list) and len(v)==2 and v[1]==ws.get('docx_sha256')
+                                except (ValueError,UnicodeError):item['record_parse_error']=True
+                except Exception as exc:out['error_class']=diagnostic_result(exc)
+                save(vm,'readback-workload-copy-components')
         pp=obj.get('portable_progress',{})
         if SHA.fullmatch(pp.get('source_sha256','')) and pp.get('download_relative'):
             source=checked_relative(pp['download_relative'],HOME)
@@ -399,7 +505,7 @@ def readback(vm,completed):
             for name in ('installed_relative','desktop_relative'):
                 rel=Path(q[name]);need(not rel.is_absolute() and '..' not in rel.parts and bool(rel.parts) and rel.parts[0] in ('.local','.config','Applications'),'manager path');need(not g.exists(str(HOME/rel)),'manager path')
             need(g.read_file(str(HOME/'.config/QA19Portable/user.txt'))==CONTENT,'manager data')
-            diag=obj['manager_diagnostics'];need(diag.get('completed') is True and SHA.fullmatch(diag.get('owned_window_identity','')) and all(diag.get(k) in ('owner-atspi-gui-action','owner-exact-screen-ocr') for k in ('open_method','cancel_method','reopen_method','confirm_method')) and all(diag.get(k) in ('owner-atspi','owner-ocr') for k in ('manager_context','cancel_context','cancel_return_context','confirm_context')),'manager identity')
+            diag=obj['manager_diagnostics'];row=diag['store_row'];need(row.get('visible') is True and row.get('selected_name')=='QA19 Portable' and 0<=row['row'][1]<row['row'][1]+row['row'][3]<=row['page'] and row['row'][1]<=row['button'][1]<row['button'][1]+row['button'][3]<=row['row'][1]+row['row'][3],'visible portable row');need(diag.get('completed') is True and SHA.fullmatch(diag.get('owned_window_identity','')) and all(diag.get(k) in ('owner-atspi-gui-action','owner-exact-screen-ocr') for k in ('open_method','cancel_method','reopen_method','confirm_method')) and all(diag.get(k) in ('owner-atspi','owner-ocr') for k in ('manager_context','cancel_context','cancel_return_context','confirm_context')),'manager identity')
         def verify_workload():
             screenshots('workload');w=obj['workload']
             need(w['duration_s']==60 and w['elapsed_ms']>=60000 and w['offline'] is True and w['original_docx_unchanged'] is True and len(w['ram'])>=8 and w['document_content_observed'] is True and w['browser_content_observed'] is True and SHA.fullmatch(w['browser_identity']) and SHA.fullmatch(w['papyrus_identity']) and w['browser_identity']!=w['papyrus_identity'] and len(w['window_activation_ms'])==2*len(w['ram']) and w['both_windows_closed'] is True,'workload gate')
@@ -455,7 +561,11 @@ def exercise(vm,secret):
     vm.call('system_powerdown')
     need(vm.proc.wait(timeout=145)==0,'shutdown')
     vm.stream.close();vm.sock.close()
-    phase_before_readback=vm.report['stage'];readback(vm,completed)
+    phase_before_readback=vm.report['stage']
+    try:diagnostic_fat_readback(vm)
+    except Exception as exc:
+        vm.report['fat_raw_diagnostic_error']=diagnostic_result(exc);save(vm,'readback-fat-diagnostic-error')
+    readback(vm,completed)
     if not completed:vm.report.setdefault('last_stage_before_failure',phase_before_readback)
     save(vm,'verified' if vm.report['passed'] else 'incomplete')
     need(vm.report['passed'],'incomplete acceptance')

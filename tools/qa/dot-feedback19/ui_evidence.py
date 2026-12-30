@@ -164,3 +164,50 @@ def papyrus_safe_path(raw,home,kind):
     if (kind not in (*filenames,'folder_relative') or len(folder.parts)<4 or not re.fullmatch('[0-9a-f]{32}',folder.name)
         or folder.parent.name!='documents' or folder.parent.parent.name!='ming-papyrus' or (kind in filenames and p.name!=filenames[kind])):return None
     return Path(home)/p
+
+
+def scroll_decision(value,lower,upper,page,top,height):
+    """Scroll the actual bounded Gtk adjustment until the exact row is visible."""
+    import math
+    if not all(isinstance(x,(float,int)) and math.isfinite(x) for x in (value,lower,upper,page,top,height)):return None
+    if not lower<=value<=max(lower,upper-page) or page<=0 or not 0<height<=page-8:return None
+    margin=4
+    if top>=margin and top+height<=page-margin:return {'visible':True,'value':value}
+    target=max(lower,min(max(lower,upper-page),value+top-(page-height)/2))
+    if abs(target-value)<.5:return None
+    return {'visible':False,'value':target}
+
+
+def papyrus_copy_probe(home,root,previous,source,expected,uid):
+    """Reason-rich bounded reads, never substitute for the strict copy gate."""
+    import hashlib,json,stat
+    from pathlib import Path
+    home,root,source=map(Path,(home,root,source));result={'folders':[],'expected_sha256':expected}
+    def h(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+    def info(path):
+        try:
+            st=path.lstat();safe=stat.S_ISREG(st.st_mode) and st.st_uid==uid and st.st_nlink==1 and path.resolve()==path and 0<st.st_size<=4*1024*1024
+            return {'present':True,'safe':safe,'uid':st.st_uid,'mode':stat.S_IMODE(st.st_mode),'bytes':st.st_size,'device':st.st_dev,'inode':st.st_ino,'sha256':h(path) if safe else None}
+        except (FileNotFoundError,NotADirectoryError):return {'present':False}
+        except OSError as exc:return {'error_class':type(exc).__name__}
+    if not root.is_absolute() or not root.is_relative_to(home) or root.name!='documents' or root.parent.name!='ming-papyrus':return {'stage':'root-scope'}
+    result['root_relative']=str(root.relative_to(home));result['source']=info(source)
+    try:
+        st=root.lstat();safe=stat.S_ISDIR(st.st_mode) and root.resolve()==root and st.st_uid==uid and not st.st_mode&0o022
+        result['root']={'safe':safe,'uid':st.st_uid,'mode':stat.S_IMODE(st.st_mode),'device':st.st_dev}
+        if not safe:result['stage']='root-unsafe';return result
+        folders=[p for p in root.iterdir() if re.fullmatch('[0-9a-f]{32}',p.name) and p.name not in previous]
+        result['new_folder_count']=len(folders)
+        if len(folders)!=1:result['stage']='new-folder-count';return result
+        folder=folders[0];f=folder.lstat();safe=stat.S_ISDIR(f.st_mode) and folder.resolve()==folder and f.st_uid==uid and not f.st_mode&0o022
+        item={'name':folder.name,'safe':safe,'uid':f.st_uid,'mode':stat.S_IMODE(f.st_mode),'device':f.st_dev};result['folders'].append(item)
+        if not safe:result['stage']='folder-unsafe';return result
+        work=folder/(source.stem+' · 副本.docx');backup=folder/'original.docx';record=folder/'record.json'
+        item['working']=info(work);item['backup']=info(backup);item['record']=info(record)
+        if item['record'].get('safe') and item['record']['bytes']<=2048:
+            try:
+                value=json.loads(record.read_text(encoding='utf-8'));item['record_name_matches']=isinstance(value,list) and len(value)==2 and value[0]==work.name;item['record_digest_matches']=isinstance(value,list) and len(value)==2 and value[1]==expected
+            except (ValueError,UnicodeError):item['record_parse_error']=True
+        result['stage']='components';return result
+    except FileNotFoundError:result['stage']='missing';return result
+    except (OSError,ValueError,TypeError) as exc:result['stage']='probe-error';result['error_class']=type(exc).__name__;return result

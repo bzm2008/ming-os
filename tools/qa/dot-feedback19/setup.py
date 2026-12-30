@@ -90,10 +90,38 @@ def create():
     fresh_json(READY,manifest)
     setup_phase('ready')
 
+def teardown():
+    # Only the exact disposable QEMU FAT fixture; never sync or unmount a
+    # real user's volume or a guessed block device. No force/lazy unmount.
+    user=guarded();fat=Path(FAT);dev=safe_device(FAT_UUID,'MingQAFat19',64*MIB)
+    receipt={'uuid':FAT_UUID,'serial':'MingQAFat19','bytes':64*MIB,'stage':'identity','unmounted':False,'synced':False,'files':{}}
+    try:
+        m=remaining_manifest(json.loads(READY.read_text()),home_dev=HOME.stat().st_dev,fat_dev=fat.stat().st_dev,fat_mounted=fat.is_mount())
+        need(fat.resolve()==fat and fat.stat().st_uid==user.pw_uid and m['fat_dev']==fat.stat().st_dev!=HOME.stat().st_dev,'fixture')
+        src=cmd('findmnt','-nro','SOURCE','-M',FAT);fs=cmd('findmnt','-nro','FSTYPE','-M',FAT)
+        need(src==dev and fs=='vfat','fixture');receipt.update(stage='mounted',device=dev,filesystem=fs,device_number=m['fat_dev'],mount_options=cmd('findmnt','-nro','OPTIONS','-M',FAT))
+        root=fat/'qa-office';need(root.resolve()==root and root.stat().st_dev==m['fat_dev'],'fixture')
+        allowed={STEMS[k]+'.'+k for k in MAIN}|{STEMS['docx']+' (2).docx'}
+        children=list(root.iterdir());need(len(children)<=8 and all(x.name in allowed for x in children),'fixture')
+        for path in children:
+            st=path.lstat();need(stat.S_ISREG(st.st_mode) and path.resolve()==path and st.st_dev==m['fat_dev'] and 0<st.st_size<=128*1024,'fixture')
+            receipt['files'][path.name]={'bytes':st.st_size,'sha256':digest(path),'device':st.st_dev}
+        receipt['stage']='sync';cmd('sync','-f',FAT,timeout=25);receipt['synced']=True
+        receipt['stage']='unmount';cmd('umount',FAT,timeout=25)
+        need(not fat.is_mount() and fat.stat().st_dev!=m['fat_dev'],'fixture');receipt.update(stage='complete',unmounted=True)
+        fresh_json(LAB/'fat-teardown.json',receipt)
+    except Exception as exc:
+        receipt['error_class']=diagnostic_result(exc)
+        if not (LAB/'fat-teardown.json').exists():fresh_json(LAB/'fat-teardown.json',receipt)
+        raise
+
+
 if __name__=='__main__':
     try:
-        need(sys.argv[1:]==['setup'],'identity');create()
+        need(sys.argv[1:] in (['setup'],['teardown']),'identity')
+        if sys.argv[1]=='teardown':teardown()
+        else:create()
     except Exception as e:
-        serial_diag('setup',setup_stage,diagnostic_result(e))
+        if sys.argv[1:]==['setup']:serial_diag('setup',setup_stage,diagnostic_result(e))
         print('MING_FEEDBACK19_ROOT_FAILURE:'+diagnostic_result(e),flush=True)
         raise SystemExit(1) from None
