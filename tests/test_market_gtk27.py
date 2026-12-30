@@ -115,6 +115,51 @@ def guarded(*_args, **_kwargs):
     raise AssertionError("network, helper or installation action is forbidden in this lab")
 
 
+class StoreThemeLifecycle(unittest.TestCase):
+    def test_realize_cycles_disconnect_manager_callbacks(self):
+        spec = importlib.util.spec_from_file_location("store_theme", ROOT / "assets/ming-store.py")
+        store = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(store)
+
+        class Signals:
+            def __init__(self):
+                self.handlers = {}
+
+            def connect(self, event, callback):
+                if event in self.handlers:
+                    raise AssertionError("duplicate subscription " + event)
+                self.handlers[event] = callback
+                return event
+
+            def disconnect(self, event):
+                del self.handlers[event]
+
+        manager, window = Signals(), Signals()
+        classes = {"ming-store"}
+        window.add_css_class, window.remove_css_class = classes.add, classes.discard
+        manager.get_dark = lambda: manager.dark
+        manager.get_high_contrast = lambda: manager.contrast
+        store._watch_store_theme(window, manager)
+        for cycle in range(2):
+            manager.dark, manager.contrast = bool(cycle), False
+            window.handlers["realize"](window)
+            self.assertEqual("store-dark" in classes, manager.dark)
+            manager.dark = True
+            manager.handlers["notify::dark"](manager, None)
+            manager.contrast = True
+            manager.handlers["notify::high-contrast"](manager, None)
+            self.assertEqual(classes, {"ming-store", "store-dark", "store-contrast"})
+            manager.dark = False
+            manager.handlers["notify::dark"](manager, None)
+            self.assertEqual(classes, {"ming-store", "store-contrast"})
+            manager.contrast = False
+            manager.handlers["notify::high-contrast"](manager, None)
+            self.assertEqual(classes, {"ming-store"})
+            window.handlers["unrealize"](window)
+            self.assertEqual(set(window.handlers), {"realize"})
+            self.assertFalse(manager.handlers)
+
+
 @unittest.skipUnless(os.environ.get("MING_MARKET_GTK27") == "1",
                      "run only through the isolated Debian GTK lab")
 class MarketGTK(unittest.TestCase):
@@ -361,10 +406,91 @@ class MarketGTK(unittest.TestCase):
                 x, y, w, h = metrics["ink_bounds"]
                 vx, vy, vw, vh = metrics["viewport_bounds"]
                 self.assertTrue(vx <= x and x + w <= vx + vw and vy <= y and y + h <= vy + vh, metrics)
-                sample = ink_contrast(image, [round(x - dx), round(y - dy), w, h])
+                sample = ink_contrast(image, [round(x + dx), round(y + dy), w, h])
                 metrics["ink_contrast"] = sample
                 self.assertEqual(sum(sample["surface"]) < sum(sample["stroke"]), dark, metrics)
                 self.assertGreaterEqual(sample["ratio"], 4.5, metrics)
+
+    def theme_pixels(self, name, dark, *, home=False, review=None):
+        from PIL import Image
+        manager = self.Adw.StyleManager.get_default()
+        self.assertEqual(manager.get_dark(), dark)
+        self.assertEqual(self.window.has_css_class("store-dark"), dark)
+        self.assertEqual(self.window.has_css_class("store-contrast"), manager.get_high_contrast())
+        dx, dy = self.window.get_surface_transform()
+        evidence = self.report.setdefault("theme", {})[name] = {
+            "dark": dark, "high_contrast": manager.get_high_contrast(),
+            "surface_offset": [dx, dy], "labels": {},
+        }
+
+        def sample(key, widget):
+            x, y, w, h = self.bounds(widget)
+            if isinstance(widget, self.Gtk.Label):
+                layout = widget.get_layout()
+                self.assertFalse(layout.get_unknown_glyphs_count(), key)
+                ink, _ = layout.get_pixel_extents()
+                ox, oy = widget.get_layout_offsets()
+                x, y, w, h = x + ox + ink.x, y + oy + ink.y, ink.width, ink.height
+            box = [round(x + dx), round(y + dy), w, h]
+            reading = ink_contrast(image, box)
+            evidence["labels"][key] = reading
+            self.assertEqual(sum(reading["surface"]) < sum(reading["stroke"]), dark, (key, reading))
+            self.assertGreaterEqual(reading["ratio"], 4.5, (key, reading))
+
+        with Image.open(self.out / (name + ".png")) as image:
+            if review is not None:
+                labels = self.labels(review)
+                sample("notice", next(w for w in labels if w.get_text() == "请确认软件来源"))
+                sample("error", next(w for w in labels if w.has_css_class("deb-error")))
+                sample("disabled", next(w for w in labels if w.get_text() == "查看安装详情"))
+                return
+            # The 30px content gutter remains free of cards on both screen sizes.
+            left, top, _, _ = self.bounds(self.scroller)
+            point = round(left + dx + 12), round(top + dy + 20)
+            rgb = image.getpixel(point)[:3]
+            evidence["main_surface"] = {"point": point, "rgb": rgb}
+            self.assertEqual(sum(rgb) < 3 * 128, dark, evidence)
+            sidebar = self.wait(lambda w: w.has_css_class("store-side"))
+            for text in ("应用商店", "商店设置", "发现", "管理"):
+                sample(text, next(w for w in self.labels(sidebar) if w.get_text() == text))
+            classes = ("store-hero-title", "store-title", "store-summary") if home else ("store-heading",)
+            for style in classes:
+                sample(style, next(w for w in self.labels(self.page) if w.has_css_class(style)))
+            if not home:
+                sample("search", self.wait(lambda w: isinstance(w, self.Gtk.Text) and
+                                           w.get_text() == "WPS", self.search))
+
+    def dark_home_case(self):
+        manager = self.Adw.StyleManager.get_default()
+        original = manager.get_color_scheme()
+        try:
+            manager.set_color_scheme(self.Adw.ColorScheme.FORCE_DARK)
+            self.capture("home-dark")
+            self.theme_pixels("home-dark", True, home=True)
+        finally:
+            manager.set_color_scheme(original)
+            self.settle(.3)
+
+    def dark_deb_case(self):
+        # A missing file exercises only the real inspection failure dialog.
+        missing = self.out / "missing.deb"
+        self.assertFalse(os.path.lexists(missing))
+        manager = self.Adw.StyleManager.get_default()
+        original = manager.get_color_scheme()
+        dialog = None
+        try:
+            manager.set_color_scheme(self.Adw.ColorScheme.FORCE_DARK)
+            dialog = self.store._present_local_deb(self.window, self.controller, missing)
+            self.wait(lambda w: isinstance(w, self.Gtk.Label) and w.get_text() == "无法读取安装包", dialog)
+            self.assertFalse(self.wait(lambda w: w.has_css_class("deb-details"), dialog).get_sensitive())
+            self.settle(.35)
+            self.capture("deb-error-dark")
+            self.theme_pixels("deb-error-dark", True, review=dialog)
+        finally:
+            if dialog:
+                dialog.close()
+            manager.set_color_scheme(original)
+            self.settle(.4)
 
     def enter_search(self, query, targets):
         # If the sidebar is showing a featured page, click Discover first. All
@@ -545,6 +671,7 @@ class MarketGTK(unittest.TestCase):
             self.assertIn("网页子进程隔离风险", rows[-1].get_subtitle())
             self.assertGreater(len(readings[1]["last_line"].strip()), 1, readings[1])
             self.wps_pixels(f"detail-{index:02d}", readings)
+            self.theme_pixels(f"detail-{index:02d}", False)
             manager = self.Adw.StyleManager.get_default()
             original = manager.get_color_scheme()
             try:
@@ -557,6 +684,7 @@ class MarketGTK(unittest.TestCase):
                 for metrics in dark:
                     self.check_detail(metrics)
                 self.wps_pixels("wps-dark", dark, dark=True)
+                self.theme_pixels("wps-dark", True)
                 # Both original GTK actions must remain focusable without
                 # activating a helper, changing permissions or opening a site.
                 focus = self.report["details"][key]["focus_checks"] = []
@@ -564,6 +692,13 @@ class MarketGTK(unittest.TestCase):
                     self.assertTrue(button.grab_focus())
                     self.assertIs(self.window.get_focus(), button)
                     focus.append(button.get_label())
+                manager.set_color_scheme(self.Adw.ColorScheme.FORCE_LIGHT)
+                self.capture("wps-light-restored")
+                self.theme_pixels("wps-light-restored", False)
+                restored = [self.detail_metrics(row) for row in rows]
+                self.report["details"][key]["restored_labels"] = restored
+                self.assertEqual([r["text"] for r in restored], [r["text"] for r in readings])
+                self.wps_pixels("wps-light-restored", restored)
             finally:
                 manager.set_color_scheme(original)
                 self.settle(.3)
@@ -641,6 +776,7 @@ class MarketGTK(unittest.TestCase):
     def test_native_market(self):
         self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
         self.capture("home")
+        self.record_case("theme:home", self.dark_home_case)
         for index, (query, keys) in enumerate(QUERIES):
             self.record_case("search:" + query, self.search_case, index, query, keys)
         for index, (group, key) in enumerate(CATEGORIES):
@@ -651,6 +787,7 @@ class MarketGTK(unittest.TestCase):
             self.record_case("detail:" + key, self.detail_case, index, key, query, url)
         self.record_case("personal-saber", self.portable_case)
         self.record_case("personal-localsend", self.transfer_case)
+        self.record_case("theme:missing-deb", self.dark_deb_case)
         self.report["scenario_completed"] = True
         self.assertFalse(self.report["errors"], self.report["errors"])
 

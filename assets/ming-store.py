@@ -362,6 +362,111 @@ def _store_type_css():
 
 
 MING_MINT_CSS += "\n" + _store_type_css() + "\n"
+
+
+def _store_palette_css(dark, contrast):
+    """Color overrides only. Keep the existing light palette and geometry."""
+    if not (dark or contrast):
+        return ""
+    scope = "window.ming-store" + (".store-dark" if dark else ":not(.store-dark)")
+    scope += ".store-contrast" if contrast else ":not(.store-contrast)"
+    rules = []
+
+    def paint(selectors, style):
+        targets = ", ".join((scope + " " + part.strip()).rstrip() for part in selectors.split(","))
+        rules.append(targets + " { " + style + " }")
+
+    bg, card, text = ("#10201e", "#1c302e", "#eef9f5")
+    muted, accent, line, field = ("#bad4cd", "#81e8c6", "#48635c", "#273f3b")
+    side, hero = "linear-gradient(145deg,#192e2a,#182724)", "linear-gradient(110deg,#173b34,#235147)"
+    pill, hover, action = "#20483f", "#25584d", "#076b52"
+    warning, error = "#ffda9d", "#ffbcb8"
+    if contrast:
+        bg, text = ("#000000", "#ffffff") if dark else ("#ffffff", "#000000")
+        side = card = hero = field = bg
+        line = muted = text
+        accent, warning, error = (("#89ffdb", "#ffe18e", "#ffbbb9") if dark else
+                                  ("#004f3a", "#673900", "#830a16"))
+        pill = "#13392f" if dark else "#dcf7ef"
+        hover = "#204e41" if dark else "#c4e9dc"
+        action = "#00543f"
+
+    paint(", .store-main, headerbar, .store-header", f"background: {bg}; color: {text};")
+    paint(".store-side", f"background: {side}; color: {text};")
+    paint(".store-side .brand label, .store-side .store-settings label, .store-side row, "
+          ".store-title, .store-heading, .store-hero-title", f"color: {text};")
+    paint(".store-side row:selected, button.store-pill, button.store-pill.store-reference",
+          f"background: {pill}; color: {accent};")
+    paint(".store-side row:hover, button.store-pill:hover, button.store-pill.store-reference:hover",
+          f"background: {hover};")
+    paint(".store-header .search-field", f"background: {field}; color: {text};")
+    paint(".store-header .search-field placeholder", f"color: {muted}; opacity: 1;")
+    paint(".store-side .manager, .search-key, .store-subtitle, .store-summary, .store-hint, "
+          ".ming-store-card-summary, .ming-store-card-meta, .ming-deb-review .deb-muted",
+          f"color: {muted};")
+    paint(".store-hero", f"background: {hero};")
+    paint(".store-kicker, button.store-more, .ming-store-status-pending, .ming-store-status-success, "
+          ".ming-deb-review .deb-accent, .ming-deb-review .deb-actions button.deb-details",
+          f"color: {accent};")
+    paint(".store-job, .store-app-list > flowboxchild, .ming-deb-review .deb-metadata",
+          f"border-color: {line};")
+    paint(".ming-store-card, .ming-deb-review, .ming-deb-review .deb-actions button.deb-cancel",
+          f"background: {card}; color: {text}; border-color: {line};")
+    paint(".ming-store-message label.subtitle", f"color: {text}; opacity: 1;")
+    paint(".ming-store-message-warning, .ming-deb-review .deb-notice",
+          f"background: {bg if contrast else '#402f1c'}; color: {warning}; border-left-color: {warning};")
+    paint(".ming-store-message-error",
+          f"background: {bg if contrast else '#452528'}; color: {error}; border-left-color: {error};")
+    paint(".ming-store-status-error, .ming-deb-review .deb-error", f"color: {error};")
+    paint(".ming-store-status-warning", f"color: {warning};")
+    paint(".ming-store-message-success, .ming-store-message-loading", f"border-left-color: {accent};")
+    paint(".store-hero-link, .ming-store-card button.suggested-action, "
+          ".ming-deb-review .deb-actions button.deb-confirm", f"background: {action}; color: white;")
+    paint(".store-hero-link:hover, .ming-deb-review .deb-actions button.deb-confirm:hover",
+          "background: #004e3d;")
+    paint(".ming-store-card button:disabled, .store-app-list button:disabled, "
+          ".ming-deb-review .deb-actions button:disabled",
+          f"background: {field}; color: {muted}; opacity: 1; box-shadow: inset 0 0 0 1px {line};")
+    paint(".store-header .search-field:focus-within, .store-side row:focus-visible, "
+          ".ming-store-card:focus-within, button:focus-visible",
+          f"outline: 2px solid {accent}; outline-offset: -2px;")
+    if dark:
+        # Only fixed-color line art. Leave logos, package icons and window controls intact.
+        paint(".ming-store-navigation-row image, .store-settings > button image, "
+              ".store-header .store-line-icon, button.store-more image",
+              "-gtk-icon-filter: brightness(0) invert(1);")
+    if contrast:
+        paint(".store-header .search-field, .store-side row:selected, .store-hero, "
+              ".ming-deb-review .deb-notice, button.store-pill",
+              f"box-shadow: inset 0 0 0 2px {accent};")
+        paint("button:disabled", f"opacity: 1; outline: 1px dashed {muted}; outline-offset: -3px;")
+    return "\n".join(rules)
+
+
+for _dark, _contrast in ((True, False), (False, True), (True, True)):
+    MING_MINT_CSS += _store_palette_css(_dark, _contrast) + "\n"
+
+
+def _watch_store_theme(window, manager):
+    """Only a realized window subscribes to the process-wide style manager."""
+    def realized(owner):
+        def sync(*_):
+            for name, value in (("store-dark", manager.get_dark()),
+                                ("store-contrast", manager.get_high_contrast())):
+                (owner.add_css_class if value else owner.remove_css_class)(name)
+
+        def cleanup(widget):
+            for handler in watches:
+                manager.disconnect(handler)
+            widget.disconnect(unrealize)
+
+        watches = [manager.connect(signal, sync) for signal in ("notify::dark", "notify::high-contrast")]
+        unrealize = owner.connect("unrealize", cleanup)
+        sync()
+
+    window.connect("realize", realized)
+
+
 SAFE_REQUEST_ID = re.compile(r"[a-f0-9]{32}\Z")
 TRANSACTION_PHASE_LABELS = {
     "resolving": "正在解析可信软件来源",
@@ -2751,6 +2856,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def icon_button(name, tooltip, size=20):
         button = Gtk.Button(child=art(name, size), tooltip_text=tooltip)
+        button.get_child().add_css_class("store-line-icon")
         button.add_css_class("flat")
         return button
 
@@ -2773,6 +2879,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     window.set_default_size(min(1070 + (initial_type-100)*3, max(460,screen.width-64)),
                             min(680 + (initial_type-100)*2, max(410,screen.height-124)))
     window.add_css_class("ming-store")
+    _watch_store_theme(window, Adw.StyleManager.get_default())
     split = Adw.OverlaySplitView()
     split.set_min_sidebar_width(180)
     split.set_max_sidebar_width(196)
@@ -2835,7 +2942,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
         csd = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(csd)
-        csd.attach(window, header, light_header=True)
+        csd.attach(window, header)
     except (ImportError, OSError, AttributeError):
         pass
     fold = Gtk.Button(icon_name="open-menu-symbolic", tooltip_text="侧栏", visible=False)
@@ -2881,6 +2988,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     results.add_css_class("ming-store-results")
     scroller = Gtk.ScrolledWindow(child=page, hexpand=True, vexpand=True,
                                   hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroller.add_css_class("store-main")
     toolbar = Adw.ToolbarView()
     toolbar.set_top_bar_style(Adw.ToolbarStyle.FLAT)
     toolbar.add_top_bar(header)
