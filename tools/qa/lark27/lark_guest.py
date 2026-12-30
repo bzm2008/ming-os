@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lark_scope as cases
 import ding_observe as observer
+import feishu_tray
 import guest_tx as desktop
 from guest_tx import base, daily, local, quiet, require
 
@@ -38,6 +39,7 @@ def configure():
     base.FLAGS += ("open_clicked", "window_elf", "single_visible_entry", "launch_without_agent")
     base.ERRORS += ("launch-identity", "no-launch", "shadow-entry", "receipt-changed", "helper-scope",
                     "helper-count", "helper-mode", "helper-owner", "helper-file", "helper-process", "helper-exit")
+    base.FLAGS += feishu_tray.FLAGS
     base.FLAGS += ("observation_identity", "ordinary_window_owner", "owner_clean_exit")
 
 
@@ -242,6 +244,8 @@ class Session(desktop.Session):
         data.update(window_stable=True, window_elf=True, owner_executable=True, launch_without_agent=True,
                     width=size[0], height=size[1], sandbox_disabled=False)
         local.renderer(data, pids)
+        if app == "feishu":
+            stamp = feishu_tray.owner_stamp(int(pid))
         if cases.OBSERVE in plan:
             stamp = observer.process_identity(int(pid), pids[int(pid)], plan)
             data["ordinary_window_owner"] = True
@@ -257,6 +261,8 @@ class Session(desktop.Session):
         data["exited_after_close"] = bool(base.driver["wait_for"](lambda: not check["vendor_processes"](app), 20))
         data["window_closed"] = base.driver["window"](app, self.owned) is None
         data["close_remaining"] = len(check["vendor_processes"](app))
+        if app == "feishu" and data["close_remaining"] and data["window_closed"] and data["renderer_restricted"]:
+            data.update(feishu_tray.observe(base, int(pid), stamp, self.bus))
         if cases.OBSERVE in plan:
             require(data["owner_clean_exit"] and data["exited_after_close"] and data["window_closed"]
                     and data["close_remaining"] == 0, "helper-exit")

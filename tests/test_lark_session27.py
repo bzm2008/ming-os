@@ -153,6 +153,49 @@ class StrictObservation(unittest.TestCase):
         self.assertFalse(host.acceptable("new", {"files_verified":True}, observation()))
 
 
+class FeishuTrayReadOnly(unittest.TestCase):
+    @staticmethod
+    def probe(owners, views):
+        tray = host.feishu_tray
+        flags = dict.fromkeys(tray.FLAGS, False)
+        flags["sni_readonly"] = True
+        member = {726:tray.MAIN}
+        ids = ("org.example.Synthetic/StatusNotifierItem",)
+        index = iter(views)
+        registry = SimpleNamespace(watcher=lambda: ("synthetic", ids),
+                                   snapshot=lambda pid: ("synthetic", ids, "opaque", "do-not-export",
+                                                         SimpleNamespace(kind="quit", revision=next(index))))
+        probe = lambda visible, resolve, current: owners
+        with patch.object(tray.time, "sleep"):
+            tray.observed(registry, probe, 726, lambda: member, flags)
+        return dict(flags, close_remaining=1, exited_after_close=False, window_closed=True, renderer_restricted=True)
+
+    def test_matching_stable_entry_is_not_exit(self):
+        record = self.probe(({726},1), [1,1])
+        self.assertTrue(host.feishu_tray.confirmed(record))
+        self.assertFalse(record["exited_after_close"])
+        self.assertNotIn("do-not-export", json.dumps(record))
+        self.assertTrue(all(type(record[key]) is bool for key in host.feishu_tray.FLAGS))
+        for change in (dict(sni_unavailable=True), dict(sni_no_exact_quit=True),
+                       dict(renderer_restricted=False), dict(sni_window_owner=False)):
+            self.assertFalse(host.feishu_tray.confirmed(dict(record, **change)))
+
+    def test_another_owner_duplicate_or_changed_revision_is_not_proof(self):
+        for ownership in ((set(),0), ({727},1), ({726},2), ({726,727},2)):
+            self.assertFalse(host.feishu_tray.confirmed(self.probe(ownership, [])))
+        changed = self.probe(({726},1), [1,2])
+        self.assertTrue(changed["sni_changed"])
+        self.assertFalse(host.feishu_tray.confirmed(changed))
+
+    def test_only_existing_read_methods(self):
+        source = (HERE / "feishu_tray.py").read_text()
+        for term in ("AboutToShow", ".dispatch(", ".do_action(", "_navigate(", ".activate(",
+                     "Event", "wmctrl", "xdotool", "subprocess", "exercise("):
+            self.assertNotIn(term, source)
+        self.assertIn("registry.snapshot(pid)", source)
+        self.assertIn("registry.watcher()", source)
+
+
 class StoreSafety(unittest.TestCase):
     def test_schema_and_no_request_side_effect(self):
         with tempfile.TemporaryDirectory() as tmp:

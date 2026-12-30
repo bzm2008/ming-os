@@ -21,6 +21,7 @@ sys.path[:0] = [str(DESK), str(HERE)]
 import host_tx as desk
 import ding_inventory as ding
 import ding_observe as observer
+import feishu_tray
 import lark_scope as cases
 import lark_guest as guest
 import receipt
@@ -150,9 +151,13 @@ def product_identity(vm, g):
     checked = common.protected(vm, g)
     # The new Store delegates desktop activation to the installed shell.
     # Bind this policy before any launch and again after every transaction.
-    for name in ("catalog27.py", "web_launch27.py"):
-        path = "/usr/lib/ming-os/ming_shell/" + name
-        source = vm.source / "desktop/shell/ming_shell" / name
+    paths = [("/usr/lib/ming-os/ming_shell/" + name, vm.source / "desktop/shell/ming_shell" / name)
+             for name in ("catalog27.py", "web_launch27.py")]
+    if getattr(vm, "vendor_check", None) == "feishu":
+        paths.append(("/usr/bin/ming-shell", vm.source / "desktop/shell/ming-shell"))
+        paths.extend(("/usr/lib/ming-os/ming_shell/" + name, vm.source / "desktop/shell/ming_shell" / name)
+                     for name in ("__init__.py", "tray27.py", "tray27_bus.py", "tray27_gtk.py"))
+    for path, source in paths:
         require(source.is_file() and source.resolve() == source and g.is_file(path)
                 and g.realpath(path) == path and g.statns(path)["st_uid"] == 0
                 and not g.statns(path)["st_mode"] & 0o022 and g.read_file(path) == source.read_bytes(),
@@ -171,7 +176,8 @@ def prepare(vm):
                   "/etc/alternatives/bytedance-feishu-stable", "/opt/bytedance/feishu",
                   "/var/log/bytedance-feishu-installer"):
             require(not g.exists(p) and not g.is_symlink(p), "prior file")
-        for source in (HERE / "lark_guest.py", HERE / "lark_scope.py", HERE / "receipt.py", HERE / "ding_observe.py",
+        tray = (desk.BRANDS / "tray_action.py", desk.BRANDS / "session_probe.py") if vm.vendor_check == "feishu" else ()
+        for source in (*tray, HERE / "feishu_tray.py", HERE / "lark_guest.py", HERE / "lark_scope.py", HERE / "receipt.py", HERE / "ding_observe.py",
                        DESK / "guest_tx.py", DESK / "tx.py", DESK / "pins.json",
                        desk.DAILY / "daily_guest.py", desk.BRANDS / "vm_guest.py", QA / "wps27/picker.py"):
             dest = str(base.ROOT / source.name)
@@ -459,6 +465,9 @@ def inspect(vm, phase, done):
             vm.before = current
             data = row.get("guest", {})
             row["renderer_verified"] = common.renderer_evidence(data)
+            if plan["app"] == "feishu":
+                row["readonly_quit_item_confirmed"] = bool(row["renderer_verified"] and feishu_tray.confirmed(data))
+                row["tray_action_taken"] = False
             row["normal_exit"] = bool(data.get("exited_after_close") and data.get("window_closed")
                                       and data.get("close_remaining") == 0)
         elif phase == "remove":
