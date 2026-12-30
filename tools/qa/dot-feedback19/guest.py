@@ -739,6 +739,34 @@ def observe_content(wid,phrases,shot):
     return 'ocr' if any(clean(p) in clean(text) for p in phrases) else None
 
 
+def observe_native_writer(writer,recheck,work,sha):
+    # The real, exact known working copy and its own foreground Writer
+    # window. Never ask OCR to search arbitrary text or the title bar.
+    wid=writer['wid']
+    def frame():
+        if recheck()!=writer or active_window()!=wid or digest(work)!=sha:return None
+        return visual.writer_frame_from_xwininfo(command('xwininfo','-id',wid,'-stats',limit=4))
+    def ocr(png,language,psm):
+        need(language in ('chi_sim+eng','chi_sim') and psm==6,'workload-failed')
+        cp=subprocess.run(['tesseract','stdin','stdout','-l',language,'--psm',str(psm)],input=png,
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20)
+        need(cp.returncode==0,'workload-failed');return cp.stdout.decode('utf-8')
+    with tempfile.TemporaryDirectory(prefix='ming-qa-writer-',dir=CACHE) as tmp:
+        before=Path(tmp)/'before.png';after=Path(tmp)/'after.png'
+        f=frame();need(f is not None,'workload-failed')
+        ready();command('scrot',str(before));saved_screen('workload-doc-preflight',before)
+        q=visual.writer_page_regions(before,f)
+        workload_phase('observe-native-document',writer_visual_region=q)
+        need(q is not None,'workload-failed')
+        proof=visual.writer_content_proof(before,f,ocr);need(proof is not None,'workload-failed')
+        need(frame()==f,'workload-failed')
+        ready();command('scrot',str(after));saved_screen('workload-doc-preflight-recheck',after)
+        need(visual.stable_writer_content(before,after,proof) and frame()==f,'workload-failed')
+        proof.update(owner=writer['identity'],working_sha256=sha,before_sha=digest(before),after_sha=digest(after),stable=True)
+        workload_phase('observe-native-document',writer_visual_proof=proof)
+        return 'owned-writer-body-dual-exact'
+
+
 def workload():
     ready();data['idle_before_workload']=mem();workload_phase('prepare-files',manager_residual_window=bool(portable is not None and package_window(portable['app_id'])))
     folder=HOME/'QA19-本地办公';folder.mkdir(mode=0o700)
@@ -803,7 +831,7 @@ def workload():
     need(desk_content,'workload-failed')
     workload_phase('observe-native-document',filedesk_content=desk_content,editor='LibreOffice Writer',papyrus_identity=pid)
     activate(pw)
-    doc_content=observe_content(pw,('中文日常办公验收','本地合成文字'),'workload-doc-preflight')
+    doc_content=observe_native_writer(writer,writer_window,work,dh)
     need(doc_content and digest(doc)==dh and visual.papyrus_copy_record(HOME,root,previous,doc,dh,UID)==copy,'workload-failed')
     workload_phase('sample-60s',document_content=doc_content)
     samples=[];latencies=[];sample_elapsed=[];began=time.monotonic();deadline=began+60
@@ -883,9 +911,7 @@ def main():
     client_phase('ready','session')
     time.sleep(3);ready()
     data['desktop_idle']=mem();mark('session');client_phase('session')
-    need(manifest['fixture_preinstalled'] is True and pkgstate()=='installed 1.0 amd64','fixture')
-    execute_stage('portable',portable_install)
-    execute_stage('manager',manage)
+    need(manifest=={'workload_fixture':True,'source_commit':SOURCE} and pkgstate()=='absent','fixture')
     execute_stage('workload',workload)
     finish('done')
 

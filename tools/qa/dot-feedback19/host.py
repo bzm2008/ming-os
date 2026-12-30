@@ -96,7 +96,6 @@ def portable_fixture(vm):
 
 
 def prepare(vm):
-    portable=portable_fixture(vm)
     with appliance(vm,False) as (g,build):
         vm.original=verify_product(g)
         vm.report['product_sha256']=vm.original
@@ -109,8 +108,6 @@ def prepare(vm):
                  HERE.parent/'vendor27/check_session.py']
         for src in scripts:
             put(g,ROOT+'/'+src.name,src.read_bytes())
-        put(g,ROOT+'/QA19 Portable.AppImage',portable)
-        vm.report['synthetic_appimage_sha256']=hashlib_sha(portable)
         unit(g,SETUP,f'''[Unit]
 Description=Set up fixed synthetic storage for Ming QA
 ConditionVirtualization=vm
@@ -402,7 +399,7 @@ def readback(vm,completed):
             save(vm,'readback-screenshot-'+label)
         required_shots={loc:tuple([loc+'-office']+[f'{loc}-{action}-{phase}' for action in OFFICE_ACTIONS for phase in ('before','menu','confirm','result')]) for loc in OFFICE_LOCATIONS}
         required_shots.update(manager=('portable-store-row','portable-manager-open','portable-manager','portable-cancel','portable-cancel-return','portable-confirm','portable-removed')+tuple(k+'-recheck' for k in CONTROL_SHOTS),
-                              workload=('workload-browser','workload','workload-doc-preflight','workload-browser-preflight','workload-papyrus-desk','workload-papyrus-main'))
+                              workload=('workload-browser','workload','workload-doc-preflight','workload-doc-preflight-recheck','workload-browser-preflight','workload-papyrus-desk','workload-papyrus-main'))
         def checked(stage,fn):
             try:
                 fn();readback[stage]=True
@@ -412,16 +409,12 @@ def readback(vm,completed):
             save(vm,'readback-'+stage)
         def screenshots(stage):
             need(set(required_shots.get(stage,()))<=valid_shots,'stage screenshot')
-        def tiny_check():
-            status=g.read_file('/var/lib/dpkg/status')
-            need(re.search(rb'(?m)^Package: '+APP.encode()+rb'\n(?:(?!\n\n).)*?^Status: install ok installed$',status,re.S|re.M)
-                 and g.is_file(PAYLOAD) and g.read_file(PAYLOAD)==CONTENT,'tiny fixture')
-            ready=Path(OUT)/'ready.json';tiny=Path(OUT)/'tiny.deb'
-            manifest=remaining_manifest(json.loads(bounded_read(g,ready,0,4096)))
-            need(g.filesize(str(tiny))==manifest['tiny_archive_bytes'] and g.checksum('sha256',str(tiny))==manifest['tiny_archive_sha256'],'tiny fixture')
-            vm.report['tiny_deb_bytes']=manifest['tiny_archive_bytes']
-        # Tiny package provenance is independent of each ordinary-stage result.
-        checked('tiny_deb',tiny_check)
+        def workload_setup():
+            ready=Path(OUT)/'ready.json'
+            need(remaining_manifest(json.loads(bounded_read(g,ready,0,4096)))=={'workload_fixture':True,'source_commit':SOURCE},'workload fixture')
+            need(g.checksum('sha256','/var/lib/dpkg/status')==vm.before_status and not g.exists(PAYLOAD)
+                 and not g.exists(PROGRAM) and not g.exists(DESKTOP),'no package changes')
+        checked('workload_setup',workload_setup)
         def template_check():
             actual=installed_office_templates(g);vm.report['installed_office_templates']=actual
             guest=obj.get('office_templates')
@@ -520,6 +513,20 @@ def readback(vm,completed):
             ids=[w.get(k) for k in ('browser_identity','editor_identity','papyrus_main_identity','papyrus_desk_identity')]
             need(all(isinstance(i,str) and SHA.fullmatch(i) for i in ids) and len(set(ids))==4 and w['papyrus_identity']==w['editor_identity'] and w['editor']=='LibreOffice Writer'
                  and w['filedesk_copy_observed'] is True and w['papyrus_windows_closed'] is True and w['working_copy_sha256']==w['docx_sha256'],'native editor identity')
+            # Independently replay the exact original two raw-screen crops;
+            # fixed body paragraphs, not fuzzy OCR or a visible title alone.
+            proof=obj['workload_steps'].get('writer_visual_proof',{})
+            a_path=vm.report_path.parent/'workload-doc-preflight.png';b_path=vm.report_path.parent/'workload-doc-preflight-recheck.png'
+            need(proof.get('owner')==w['editor_identity'] and proof.get('working_sha256')==w['docx_sha256']
+                 and proof.get('before_sha')==hashes['workload-doc-preflight'] and proof.get('after_sha')==hashes['workload-doc-preflight-recheck']
+                 and proof.get('stable') is True and obj['workload_steps'].get('document_content')=='owned-writer-body-dual-exact','writer proof identity')
+            def writer_ocr(png,language,psm):
+                need(language in ('chi_sim+eng','chi_sim') and psm==6,'writer proof')
+                cp=subprocess.run(['tesseract','stdin','stdout','-l',language,'--psm',str(psm)],input=png,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20)
+                need(cp.returncode==0,'writer proof');return cp.stdout.decode('utf-8')
+            actual=visual.writer_content_proof(a_path,proof['frame'],writer_ocr)
+            expected={k:v for k,v in proof.items() if k not in ('owner','working_sha256','before_sha','after_sha','stable')}
+            need(actual==expected and visual.stable_writer_content(a_path,b_path,actual),'writer proof readback')
             q=obj['workload_copy'];paths={k:visual.papyrus_safe_path(q[k],HOME,k) for k in ('folder_relative','working_relative','backup_relative','record_relative')};need(all(paths.values()) and all(g.realpath(str(p))==str(p) for p in paths.values()),'native editor copy')
             folder=paths['folder_relative'];work=paths['working_relative'];backup=paths['backup_relative'];record=paths['record_relative']
             need(re.fullmatch('[0-9a-f]{32}',folder.name) and folder.parent.name=='documents' and folder.parent.parent.name=='ming-papyrus' and all(p.parent==folder for p in (work,backup,record))
@@ -543,7 +550,7 @@ def readback(vm,completed):
                 checked(stage,{'desktop':verify_desktop,'files':verify_files,'fat':verify_fat,'portable':verify_portable,
                                'manager':verify_manager,'workload':verify_workload}[stage])
         vm.report['passed']=bool(completed and obj.get('outcome')=='done' and obj['events']==list(EVENTS) and not obj['failures']
-            and not vm.report['readback_errors'] and readback.get('tiny_deb') is True and readback.get('office_templates') is True and set(obj['stages'])==set(REMAIN_STAGES)
+            and not vm.report['readback_errors'] and readback.get('workload_setup') is True and readback.get('office_templates') is True and set(obj['stages'])==set(REMAIN_STAGES)
             and all(obj['stages'][s]=='passed' and readback.get(s) is True for s in REMAIN_STAGES))
 
 
@@ -590,18 +597,18 @@ class PrivateVM(run.VM):
 
 def main(folder):
     need(__debug__ and sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true'
-         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa23-manager-papyrus'
+         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa23-native-workload-only'
          and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and
          os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and folder==Path('/home/runner/work/_temp'),'hosted isolated CI only')
     number,sha,dig,size=pin((HERE/'request').read_text())
     build=json.loads((folder/'media/build.json').read_bytes())
     need(build['iso_size']==int(size) and build['source_commit']==sha==os.environ['CANDIDATE_SHA'] and build['iso_sha256']==dig,'identity')
     iso=run.verified_iso(folder/'media')
-    out=folder/'feedback23';need(out.is_dir() and not out.is_symlink(),'fixture')
+    out=folder/'workload23';need(out.is_dir() and not out.is_symlink(),'fixture')
     report=owner_probe.candidate(' '.join((number,sha,dig)),build,sha)
     report.update(memory_mib=2048,passed=False,real_accounts=False,online_install_tested=False,events=[],
                   firmware='bios',remaining_only=True,large_deb_repeated=False,wps_installed=False,
-                  QA_fixture=True,network='none',product_replaced=False,physical_hardware=False,night_remaining_only=True,fat_repeated=False,excluded=['desktop','ordinary-files','fat','monitor','standard-four','large-deb','ota','portable-launch','debian-detail'])
+                  QA_fixture=True,network='none',product_replaced=False,physical_hardware=False,night_remaining_only=True,fat_repeated=False,appimage_repeated=False,workload_only=True,excluded=['desktop','ordinary-files','fat','monitor','standard-four','large-deb','ota','portable-launch','portable-manager','debian-detail','tiny-deb'])
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         work=Path(tmp);private=work/'private';private.mkdir(mode=0o700)
         shutil.copyfile(folder/'media/build.json',private/'build.json')

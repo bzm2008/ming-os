@@ -316,3 +316,110 @@ def stable_manager_button(before,after,a,b):
     from PIL import ImageStat
     diff=ImageChops.difference(aa,bb)
     return ImageStat.Stat(diff).mean[0]<=.7 and sum(diff.histogram()[12:])<=aa.width*aa.height*.008
+
+
+def writer_frame_from_xwininfo(raw):
+    if not isinstance(raw,str) or not re.search(r'(?m)^\s*Map State:\s*IsViewable\s*$',raw):return None
+    result=[]
+    for name in ('Absolute upper-left X','Absolute upper-left Y','Width','Height'):
+        v=re.findall(r'(?m)^\s*'+name+r':\s*(-?\d+)\s*$',raw)
+        if len(v)!=1:return None
+        result.append(int(v[0]))
+    x,y,w,h=result
+    return [x,y,x+w,y+h] if 0<=x<x+w<=1280 and 0<=y<y+h<=800 and w>=650 and h>=450 else None
+
+
+def writer_page_regions(image,frame):
+    """Find the actual visible white document page, blue heading and body rows.
+
+    This is only for the exact synthetic document's default style; no fixed
+    screen position or arbitrary OCR of the toolbar/title bar is accepted.
+    """
+    from collections import Counter
+    if not isinstance(frame,(list,tuple)) or len(frame)!=4 or not all(type(x) is int for x in frame):return None
+    fx,fy,fr,fb=frame;w=fr-fx;h=fb-fy
+    im=Image.open(image).convert('RGB') if not isinstance(image,Image.Image) else image.convert('RGB')
+    if im.size!=(1280,800) or not (0<=fx<fr<=1280 and 0<=fy<fb<=800 and w>=650 and h>=450):return None
+    p=im.load();white=lambda x,y:min(p[x,y])>=245 and max(p[x,y])-min(p[x,y])<=12
+    runs=Counter()
+    for y in range(fy+int(h*.22),fb-int(h*.05),2):
+        start=None
+        for x in range(fx,fr+1):
+            ok=x<fr and white(x,y)
+            if ok and start is None:start=x
+            elif not ok and start is not None:
+                if x-start>=w*.48 and start>fx+12 and x<fr-12 and start<fx+w*.5<x:runs[(start,x)]+=1
+                start=None
+    ranked=runs.most_common(2)
+    if not ranked or ranked[0][1]<h*.08 or len(ranked)>1 and ranked[1][1]>=ranked[0][1]*.7:return None
+    l,r=ranked[0][0];rows=[y for y in range(fy+int(h*.22),fb-int(h*.04)) if white(l+8,y) and white(r-9,y)]
+    if len(rows)<h*.4 or max(rows)-min(rows)+1>len(rows)*1.04:return None
+    top,bottom=min(rows),max(rows)+1
+    blue=lambda x,y:(lambda a:a[2]>=a[0]+14 and a[1]>=a[0]+8 and a[2]<210)(p[x,y])
+    dark=lambda x,y:max(p[x,y])<185 and max(p[x,y])-min(p[x,y])<50
+    def bands(pred,start,end):
+        ret=[]
+        for y in range(start,end):
+            xs=[x for x in range(l+10,r-10) if pred(x,y)]
+            if len(xs)<5:continue
+            if ret and y<=ret[-1][1]+3:
+                ret[-1][1]=y;ret[-1][2]=min(ret[-1][2],min(xs));ret[-1][3]=max(ret[-1][3],max(xs))
+            else:ret.append([y,y,min(xs),max(xs)])
+        return ret
+    hd=[q for q in bands(blue,top,bottom) if 17<=q[1]-q[0]+1<=70 and q[3]-q[2]>=(r-l)*.22]
+    if len(hd)!=1:return None
+    y0,y1,x0,x1=hd[0];lh=y1-y0+1
+    body=[q for q in bands(dark,y1+10,bottom) if 7<=q[1]-q[0]+1<=30 and q[3]-q[2]>=(r-l)*.22]
+    if len(body)<4:return None
+    body=body[:4];hh=sorted(q[1]-q[0]+1 for q in body)[1]
+    if not all(22<=b[0]-a[0]<=75 for a,b in zip(body,body[1:])):return None
+    head=[max(l,x0-round(.6*lh)),max(top,y0-round(.45*lh)),min(r,x1+4*lh),min(bottom,y1+round(.67*lh))]
+    bodyx=[max(l,min(q[2] for q in body)-round(1.1*hh)),max(top,body[0][0]-round(1.1*hh)),min(r,max(q[3] for q in body)+round(11.2*hh)),min(bottom,body[-1][1]+round(.75*hh))]
+    if not head[1]<head[3]<bodyx[1]<bodyx[3]:return None
+    return {'frame':list(frame),'page':[l,top,r,bottom],'heading':head,'body':bodyx,'body_rows':body}
+
+
+def writer_without_red_marks(image):
+    """Synthetic page OCR only. Never edit original doc, actual screenshot or
+    normal dark-blue/black lettering. Suppress saturated red proofing marks."""
+    im=image.convert('RGB').copy()
+    im.putdata([(255,255,255) if r>=130 and r>=g+35 and r>=b+35 else (r,g,b) for r,g,b in im.getdata()])
+    return im
+
+
+def writer_text_exact(head1,head2,body):
+    if not all(isinstance(s,str) and len(s)<=4096 for s in (head1,head2,body)):return False
+    clean=lambda x:re.sub(r'\s+','',x)
+    heading='中文日常办公验收';full='本地合成文字，仅用于检验浏览器与文档同时运行。'
+    return (heading in clean(head1) and heading in clean(head2)
+            and all(len(re.findall(r'第'+str(i)+r'段[:：]'+re.escape(full),clean(body)))==1 for i in (1,2)))
+
+
+def writer_content_proof(image,frame,run):
+    import io
+    im=Image.open(image).convert('RGB') if not isinstance(image,Image.Image) else image.convert('RGB')
+    regions=writer_page_regions(im,frame)
+    if not regions:return None
+    def read(key,scale,language):
+        q=writer_without_red_marks(im.crop(regions[key]))
+        q=q.resize((q.width*scale,q.height*scale),Image.Resampling.LANCZOS)
+        blob=io.BytesIO();q.save(blob,'PNG')
+        return run(blob.getvalue(),language,6)
+    h1=read('heading',1,'chi_sim+eng');h2=read('heading',3,'chi_sim');body=read('body',1,'chi_sim+eng')
+    if not writer_text_exact(h1,h2,body):return None
+    return dict(regions,heading_exact_twice=True,body_exact_numbered=[1,2])
+
+
+def stable_writer_content(before,after,evidence):
+    if not evidence:return False
+    a=Image.open(before).convert('RGB') if not isinstance(before,Image.Image) else before.convert('RGB')
+    b=Image.open(after).convert('RGB') if not isinstance(after,Image.Image) else after.convert('RGB')
+    q=writer_page_regions(b,evidence['frame']);base={k:v for k,v in evidence.items() if k not in ('heading_exact_twice','body_exact_numbered')}
+    if q!=base:return False
+    from PIL import ImageStat
+    for key in ('heading','body'):
+        r=evidence[key];aa=writer_without_red_marks(a.crop(r)).convert('L');bb=writer_without_red_marks(b.crop(r)).convert('L')
+        diff=ImageChops.difference(aa,bb)
+        # Allow only a blinking caret/small layout artifacts, not changed body.
+        if ImageStat.Stat(diff).mean[0]>.8 or sum(diff.histogram()[12:])>aa.width*aa.height*.008:return False
+    return True

@@ -136,8 +136,8 @@ class Papyrus(unittest.TestCase):
             folder.chmod(0o700);record.unlink();record.symlink_to(src);self.assertIsNone(v.papyrus_copy_record(home,root,set(),src,h,os.getuid()))
             self.assertEqual(src.read_bytes(),data);self.assertEqual(backup.read_bytes(),data);self.assertEqual(work.read_bytes(),data)
     def test_no_fat_manifest_and_data_protocol(self):
-        self.assertEqual(c.EVENTS,('session','portable','manager','workload','done'))
-        m={'tiny_archive_sha256':'a'*64,'tiny_archive_bytes':100,'fixture_preinstalled':True}
+        self.assertEqual(c.EVENTS,('session','workload','done'))
+        m={'workload_fixture':True,'source_commit':c.SOURCE}
         self.assertEqual(c.remaining_manifest(m),m)
         with self.assertRaises(RuntimeError):c.remaining_manifest(dict(m,fat_dev=65040))
         with tempfile.TemporaryDirectory() as tmp:
@@ -147,7 +147,7 @@ class Papyrus(unittest.TestCase):
             with self.assertRaises(RuntimeError):c.load_remaining_ready(p,home,os.getuid())
         s={}
         for stage in c.REMAIN_STAGES:c.stage_receipt(s,stage,'running');c.stage_receipt(s,stage,'passed')
-        self.assertEqual(set(s),{'portable','manager','workload'})
+        self.assertEqual(set(s),{'workload'})
     def test_exact_pin_fails_closed_before_inventory(self):
         if c.ISO_BYTES==0:
             with self.assertRaises(RuntimeError):c.pin(f'{c.RUN} {c.SOURCE} {c.ISO_SHA} {c.ISO_BYTES}')

@@ -23,9 +23,9 @@ DMI='MingQAFeedback19'
 # The Q35 pcie.0 root bus is not a hotplug bus. Match the existing
 # storage_replacement QA's pre-allocated real root-port pattern.
 PORTS={'qa-fat':('qa-fat-port',28,8,'MingQAFat19')}
-EVENTS=('session','portable','manager','workload','done')
+EVENTS=('session','workload','done')
 REMAIN_STAGES=EVENTS[1:-1]
-BUDGETS={'session':90,'portable':110,'manager':210,'workload':330,'done':25}
+BUDGETS={'session':90,'workload':330,'done':25}
 CHECKPOINT='ming-qa-feedback19-partial.json'
 STAGE_STATES=('running','passed','failed')
 
@@ -40,7 +40,7 @@ OFFICE_ACTIONS=('docx','xlsx','pptx','docx-repeat')
 MAIN_SHOTS=('desktop-office','files-office','fat-office','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
 CONTROL_SHOTS=('portable-manager','portable-cancel','portable-cancel-return','portable-confirm')
 SHOTS=tuple(x+'-recheck' for x in CONTROL_SHOTS)+MAIN_SHOTS+tuple(f'{loc}-{action}-{phase}' for loc in OFFICE_LOCATIONS for action in OFFICE_ACTIONS
-    for phase in ('before','menu','confirm','postclick','result','failure'))+tuple(f'{loc}-failure' for loc in OFFICE_LOCATIONS)+('workload-failure','workload-doc-preflight','workload-browser-preflight','portable-store-row','portable-manager-open','portable-cancel-return','portable-confirm','portable-removed','manager-failure','workload-papyrus-desk','workload-papyrus-main')
+    for phase in ('before','menu','confirm','postclick','result','failure'))+tuple(f'{loc}-failure' for loc in OFFICE_LOCATIONS)+('workload-failure','workload-doc-preflight','workload-browser-preflight','portable-store-row','portable-manager-open','portable-cancel-return','portable-confirm','portable-removed','manager-failure','workload-papyrus-desk','workload-papyrus-main','workload-doc-preflight-recheck')
 
 MAIN={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}
 LABELS={'docx':'新建 Word 文档','xlsx':'新建 Excel 表格','pptx':'新建 PowerPoint 演示文稿'}
@@ -135,11 +135,10 @@ def pin(text):
 
 
 def remaining_manifest(obj):
-    # Only the isolated inert inventory fixture. No attached FAT or test disk.
-    need(type(obj) is dict and set(obj)=={'tiny_archive_sha256','tiny_archive_bytes','fixture_preinstalled'},'fixture')
-    need(type(obj['tiny_archive_sha256']) is str and SHA.fullmatch(obj['tiny_archive_sha256'])
-         and type(obj['tiny_archive_bytes']) is int and 0<obj['tiny_archive_bytes']<64*1024
-         and obj['fixture_preinstalled'] is True,'fixture')
+    # Only a root-written identity marker. No synthetic DEB, AppImage, disk
+    # attachment, network or production modification for this workload.
+    need(type(obj) is dict and set(obj)=={'workload_fixture','source_commit'}
+         and obj['workload_fixture'] is True and obj['source_commit']==SOURCE,'fixture')
     return obj
 
 

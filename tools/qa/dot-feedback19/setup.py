@@ -61,25 +61,10 @@ def fresh_json(path,obj,mode=0o644):
         if temp.exists():temp.unlink()
 
 def create():
-    user=guarded();setup_phase('identity','package')
+    guarded();setup_phase('identity','ready')
     need(not LAB.exists() and not Path(FAT).exists() and pkgstate()=='absent','fixture')
     LAB.mkdir(mode=0o755)
-    staging=LAB/'package';(staging/'DEBIAN').mkdir(parents=True)
-    (staging/'DEBIAN/control').write_text(f'Package: {APP}\nVersion: {VERSION}\nArchitecture: amd64\nInstalled-Size: 16\nMaintainer: Ming QA <qa@example.invalid>\nDescription: Synthetic read-only store inventory fixture\n')
-    for target,body,mode in ((PROGRAM,b'#!/bin/sh\nexit 0\n',0o755),
-            (DESKTOP,f'[Desktop Entry]\nType=Application\nName={TITLE}\nName[zh_CN]={TITLE}\nExec={PROGRAM}\nIcon=utilities-terminal\nCategories=Utility;\nTerminal=false\n'.encode(),0o644),
-            (PAYLOAD,CONTENT,0o644)):
-        p=staging/target.lstrip('/');p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(body);p.chmod(mode)
-    archive=LAB/'tiny.deb'
-    cmd('dpkg-deb','--root-owner-group','-Znone','--build',str(staging),str(archive),timeout=25)
-    need(0<archive.stat().st_size<64*1024 and cmd('dpkg-deb','-f',str(archive),'Package')==APP,'fixture')
-    # Test inventory only, not another user installation or any vendor package.
-    cmd('dpkg','-i',str(archive),timeout=30)
-    need(pkgstate()=='installed 1.0 amd64' and no_audit() and Path(PAYLOAD).read_bytes()==CONTENT,'fixture')
-    setup_phase('package','ready')
-    manifest=remaining_manifest({'tiny_archive_sha256':digest(archive),'tiny_archive_bytes':archive.stat().st_size,
-                                 'fixture_preinstalled':True})
-    fresh_json(READY,manifest)
+    fresh_json(READY,remaining_manifest({'workload_fixture':True,'source_commit':SOURCE}))
     setup_phase('ready')
 
 
