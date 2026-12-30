@@ -59,6 +59,52 @@ def qmp_class(exc):
     reason=next((key for key in ('hotplug','bus','device','node','permission','format') if key in text),'other')
     return dict(error_class=kind,reason=reason)
 
+
+# Independent, finite diagnostic channel. It never authorizes input or marks
+# an application/fixture test successful. No arbitrary exception strings.
+DIAGNOSTIC_PHASES={'setup':('identity','package','devices','mounts','space','ready'),
+                   'relay':('identity','wire','first-message'),
+                   'client':('identity','imports','helpers','bus','wait-ready','ready','session')}
+DIAGNOSTIC_RESULTS=('ok','RuntimeError','OSError','FileNotFoundError','PermissionError','ImportError','ModuleNotFoundError',
+                    'ValueError','KeyError','TypeError','AttributeError','TimeoutError','CalledProcessError','TimeoutExpired','other')
+
+def diagnostic_result(exc):
+    kind=type(exc).__name__
+    return kind if kind in DIAGNOSTIC_RESULTS and kind!='ok' else 'other'
+
+def diagnostic_fields(component,stage,result):
+    need(component in DIAGNOSTIC_PHASES and stage in DIAGNOSTIC_PHASES[component]
+         and result in DIAGNOSTIC_RESULTS,'invalid diagnostic')
+    return dict(component=component,stage=stage,result=result)
+
+def serial_diagnostics(raw):
+    found=re.findall(rb'MING_FB_DIAG:([^;\r\n]{1,180});',raw)
+    need(len(found)<=24,'invalid diagnostic')
+    rows=[]
+    for record in found:
+        fields=record.decode('ascii').split(':')
+        need(len(fields)==3 and fields[0] in ('setup','relay'),'invalid diagnostic')
+        row=diagnostic_fields(*fields)
+        need(not any((x['component'],x['stage'])==(row['component'],row['stage']) for x in rows),'invalid diagnostic')
+        rows.append(row)
+    return rows
+
+def client_diagnostics(raw):
+    need(0<len(raw)<=2048,'invalid diagnostic')
+    rows=[]
+    for record in raw.decode('ascii').splitlines():
+        fields=record.split(':')
+        need(len(fields)==2,'invalid diagnostic')
+        row=diagnostic_fields('client',*fields)
+        del row['component']
+        need(len(rows)<len(DIAGNOSTIC_PHASES['client']) and row['stage'] not in {previous['stage'] for previous in rows},'invalid diagnostic')
+        rows.append(row)
+    return rows
+
+def serial_diag(component,stage,result='ok'):
+    diagnostic_fields(component,stage,result)
+    print('MING_FB_DIAG:'+component+':'+stage+':'+result+';',flush=True)
+
 def pin(text):
     require=re.fullmatch(r'([1-9][0-9]{5,15}) ([a-f0-9]{40}) ([a-f0-9]{64}) ([1-9][0-9]{8,9})\n?',text)
     need(require and require.group(1)==RUN and require.group(2)==SOURCE and 1024**3<int(require.group(4))<4*1024**3,'identity')

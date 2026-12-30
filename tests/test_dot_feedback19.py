@@ -42,6 +42,21 @@ class Feedback19(unittest.TestCase):
         self.assertEqual(m.qmp_class(err),{'error_class':'GenericError','reason':'hotplug'})
         self.assertNotIn('private',str(m.qmp_class(err)))
 
+    def test_fixed_diagnostic_channels(self):
+        raw=(b'ignored boot text /private/path\nMING_FB_DIAG:setup:identity:ok;\n'
+             b'MING_FB_DIAG:setup:devices:OSError;\nMING_FB_DIAG:relay:wire:ok;')
+        self.assertEqual(m.serial_diagnostics(raw),[
+            {'component':'setup','stage':'identity','result':'ok'},
+            {'component':'setup','stage':'devices','result':'OSError'},
+            {'component':'relay','stage':'wire','result':'ok'}])
+        for forged in (b'MING_FB_DIAG:setup:private:ok;', b'MING_FB_DIAG:relay:wire:/private/path;',
+                       b'MING_FB_DIAG:root:identity:ok;',b'MING_FB_DIAG:setup:identity:ok;'*30):
+            with self.assertRaises(RuntimeError):m.serial_diagnostics(forged)
+        self.assertEqual(m.client_diagnostics(b'identity:ok\nimports:ImportError\n'),[
+            {'stage':'identity','result':'ok'},{'stage':'imports','result':'ImportError'}])
+        for forged in (b'private:path\n',b'identity:ok\nidentity:ok\n',b'session:secret\n',b'x'*2049):
+            with self.assertRaises(RuntimeError):m.client_diagnostics(forged)
+
     def test_mem_metrics(self):
         row='MemTotal: 2048000 kB\nMemAvailable: 500000 kB\nSwapTotal: 1000 kB\nSwapFree: 900 kB'
         self.assertEqual(m.read_mem(row,'some avg10=0.01 avg60=0.00')['swap_used'],102400)

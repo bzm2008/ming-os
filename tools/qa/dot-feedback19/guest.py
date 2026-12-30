@@ -13,6 +13,21 @@ PROBE=Path(ROOT)/'guest.py'
 UID=os.getuid()
 data=dict(events=[],screenshots={},flags={},failures={})
 portable=None
+DIAG=CACHE/'ming-qa-feedback19-client-phase'
+client_stage='identity'
+relay_stage='identity'
+client_identity_valid=False
+
+def client_phase(done,next_stage=None,result='ok'):
+    global client_stage
+    diagnostic_fields('client',done,result)
+    need(client_identity_valid and CACHE.resolve()==CACHE and CACHE.stat().st_uid==UID,'identity')
+    flags=os.O_WRONLY|os.O_APPEND|os.O_NOFOLLOW|os.O_CREAT
+    if done=='identity':flags|=os.O_EXCL
+    with os.fdopen(os.open(DIAG,flags,0o600),'ab') as f:
+        info=os.fstat(f.fileno());need(stat.S_ISREG(info.st_mode) and info.st_uid==UID and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o600 and info.st_size<2048,'identity')
+        f.write((done+':'+result+'\n').encode('ascii'));f.flush();os.fsync(f.fileno())
+    if next_stage is not None:client_stage=next_stage
 
 def identity():
     p=pwd.getpwuid(UID)
@@ -30,11 +45,14 @@ def identity():
     return receipt
 
 def relay():
+    global relay_stage
     identity()
+    serial_diag('relay','identity');relay_stage='wire'
     expected=[b'/usr/bin/python3',b'-IB',os.fsencode(PROBE),b'client',b'']
     with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as channel:
         channel.setsockopt(socket.SOL_SOCKET,socket.SO_PASSCRED,1)
         channel.bind(WIRE);channel.settimeout(780)
+        serial_diag('relay','wire');relay_stage='first-message'
         pid0=None
         for event in EVENTS:
             payload,meta,flags,_=channel.recvmsg(64,socket.CMSG_SPACE(12))
@@ -44,6 +62,8 @@ def relay():
             pid,uid,_gid=struct.unpack('iII',raw)
             need(uid==UID and pid>1 and pid0 in (None,pid)
                  and Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')==expected,'identity')
+            if pid0 is None:
+                serial_diag('relay','first-message');relay_stage=None
             pid0=pid
             key=payload.decode('ascii')
             need(key==event or key in ERRORS,'identity')
@@ -564,22 +584,29 @@ def workload():
     mark('workload')
 
 def main():
-    global owner,helpers,ui,bus,manifest,Gtk,Adw,Atspi,Gio,GLib
+    global owner,helpers,ui,bus,manifest,Gtk,Adw,Atspi,Gio,GLib,client_identity_valid
     identity()
+    client_identity_valid=True
+    client_phase('identity','imports')
     need(not REPORT.exists(),'fixture')
     import gi
     for lib,v in (('Gtk','4.0'),('Adw','1'),('Atspi','2.0')):gi.require_version(lib,v)
     from gi.repository import Gtk,Adw,Atspi,Gio,GLib
+    client_phase('imports','helpers')
     owner=runpy.run_path(str(Path(ROOT)/'owner_guest.py'))
     check=runpy.run_path(str(Path(ROOT)/'check_session.py'))
     helpers=runpy.run_path(str(Path(ROOT)/'domestic_guest.py'),init_globals={'Atspi':Atspi,'owner':owner})
     ui=runpy.run_path(str(Path(ROOT)/'vendor_guest.py'),init_globals={'Gtk':Gtk,'Atspi':Atspi,'owner':owner,'check':check})
+    client_phase('helpers','bus')
     Atspi.init();bus=owner['connect']()
+    client_phase('bus','wait-ready')
     wait(lambda:READY.is_file() and WIRE.exists(),35)
+    client_phase('wait-ready','ready')
     manifest=json.loads(READY.read_text())
     need(READY.stat().st_uid==0 and manifest['data_dev']!=HOME.stat().st_dev,'fixture')
+    client_phase('ready','session')
     time.sleep(3);ready()
-    data['desktop_idle']=mem();mark('session')
+    data['desktop_idle']=mem();mark('session');client_phase('session')
     try:office_gui()
     except Exception as exc:
         data['failures']['office']=type(exc).__name__
@@ -608,6 +635,13 @@ if __name__=='__main__':
         need(sys.argv[1:] in (['client'],['relay']),'identity')
         if sys.argv[1]=='relay':relay()
         else:main()
-    except Exception:
+    except Exception as e:
+        if sys.argv[1:]==['relay'] and relay_stage in DIAGNOSTIC_PHASES['relay']:
+            # Only first-message failures before success are distinct; later
+            # relay failures continue to be reflected by the ordered gate.
+            serial_diag('relay',relay_stage,diagnostic_result(e))
+        if sys.argv[1:]==['client'] and client_identity_valid and not data['events']:
+            try:client_phase(client_stage,result=diagnostic_result(e))
+            except (OSError,RuntimeError):pass
         if sys.argv[1:] == ['client'] and WIRE.exists() and not REPORT.exists():finish('unexpected')
         raise SystemExit(1) from None

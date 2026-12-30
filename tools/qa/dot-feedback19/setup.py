@@ -15,6 +15,13 @@ MARKER=LAB/'root-observation.json'
 ENROLL=CACHE/'ming-qa-feedback19-enroll'
 ENROLLED=LAB/'enrolled'
 CONF=Path('/etc/ming-os/storage27.json')
+setup_stage='identity'
+
+def setup_phase(done,next_stage=None):
+    global setup_stage
+    serial_diag('setup',done)
+    if next_stage is not None:setup_stage=next_stage
+
 
 def cmd(*a,timeout=25):
     return subprocess.check_output(a,stderr=subprocess.DEVNULL,timeout=timeout,universal_newlines=True).strip()
@@ -52,6 +59,7 @@ def fresh_json(path,obj,mode=0o644):
 
 def create():
     user=guarded()
+    setup_phase('identity','package')
     need(not LAB.exists() and not Path(DATA).exists() and not Path(FAT).exists(),'fixture')
     LAB.mkdir(mode=0o755)
     staging=LAB/'package'; (staging/'DEBIAN').mkdir(parents=True)
@@ -68,9 +76,11 @@ def create():
     cmd('dpkg-deb','--root-owner-group','-Znone','--build',str(staging),str(archive),timeout=75)
     need(ARCHIVE<archive.stat().st_size<ARCHIVE+2*MIB and cmd('dpkg-deb','-f',str(archive),'Package')==APP,'fixture')
     archive.chmod(0o644)
+    setup_phase('package','devices')
     # QMP hotplugs only two fixed, synthetic files AFTER normal installation.
     data=safe_device(DATA_UUID,'MingQAData19',1024*MIB)
     fat=safe_device(FAT_UUID,'MingQAFat19',64*MIB)
+    setup_phase('devices','mounts')
     Path(DATA).mkdir(parents=True,mode=0o755,exist_ok=False)
     Path(FAT).mkdir(mode=0o755)
     cmd('mount','-t','ext4','-o','rw,nosuid,nodev,noexec',data,DATA)
@@ -84,6 +94,7 @@ def create():
     else:fresh_json(CONF,{'joined':[]})
     # Only dedicated test VM. Deliberately limit both root staging anchors,
     # leave real /, /var, /home and the sole approved external ext4 ample.
+    setup_phase('mounts','space')
     cmd('mount','-t','tmpfs','-o','size=96m,mode=0755,nosuid,nodev','ming-qa19-cache','/var/cache')
     cmd('mount','-t','tmpfs','-o','size=96m,mode=1777,nosuid,nodev','ming-qa19-tmp','/var/tmp')
     apt=Path('/var/cache/apt/archives/partial');apt.mkdir(parents=True,mode=0o700)
@@ -94,7 +105,9 @@ def create():
     need(fatdoc.stat().st_uid==user.pw_uid,'fixture')
     manifest={'archive_bytes':archive.stat().st_size,'archive_sha256':digest(archive),'payload_sha256':payload_digest,
               'data_dev':Path(DATA).stat().st_dev,'fat_dev':Path(FAT).stat().st_dev,'caps':caps}
+    setup_phase('space','ready')
     fresh_json(READY,manifest)
+    setup_phase('ready')
 
 def free(p):
     v=os.statvfs(p);return v.f_bavail*(v.f_frsize or v.f_bsize)
@@ -147,5 +160,6 @@ if __name__=='__main__':
         need(sys.argv[1:] in (['setup'],['watch']),'identity')
         (create if sys.argv[1]=='setup' else watch)()
     except Exception as e:
-        print('MING_FEEDBACK19_ROOT_FAILURE:'+type(e).__name__,flush=True)
+        if sys.argv[1:]==['setup']:serial_diag('setup',setup_stage,diagnostic_result(e))
+        print('MING_FEEDBACK19_ROOT_FAILURE:'+diagnostic_result(e),flush=True)
         raise SystemExit(1) from None

@@ -52,5 +52,6 @@ Only bounded synthetic screenshots (re-encoded), fixed structured
 observations and digests are uploaded, no VM disk, credentials, source
 archives, application profiles or raw serial line dump. A fail is not
 masked; independently observed earlier stage results remain in the report.
+Candidate21 preserved its once-run failure at the second isolated session: the clean installed disk and both explicit ports were confirmed, but no first guest event appeared. Diagnostic-only follow-up records finite setup/relay/client phases and fixed post-shutdown fixture existence, does not permit any additional input or weaken any gate, and never uploads raw serial, password prompts, or system journals.
 Historical candidate19 source-contract failures and the installed splash
 template issue remain documented; this QA cannot authorize formal release.

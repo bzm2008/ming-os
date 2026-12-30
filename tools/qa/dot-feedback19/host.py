@@ -19,6 +19,7 @@ ROOT_PATH=Path(ROOT)
 HOME=Path('/home/mingtester')
 REPORT_IN=HOME/'.cache/ming-qa-feedback19.json'
 ROOT_REPORT=Path(OUT)/'root-observation.json'
+CLIENT_DIAG=HOME/'.cache/ming-qa-feedback19-client-phase'
 SETUP='ming-qa-feedback19-setup.service'
 WATCH='ming-qa-feedback19-watch.service'
 RELAY='ming-qa-feedback19-relay.service'
@@ -110,8 +111,8 @@ UMask=0022
 ExecStart=/usr/bin/python3 -IB {ROOT}/setup.py setup
 TimeoutStartSec=140
 RemainAfterExit=yes
-StandardOutput=journal
-StandardError=journal
+StandardOutput=file:/dev/ttyS0
+StandardError=null
 ''')
         unit(g,WATCH,f'''[Unit]
 Description=Observe only fixed synthetic staging paths
@@ -198,6 +199,7 @@ def events(vm):
     path=vm.work/'feedback.serial'
     need(path.is_file() and path.stat().st_size<2*MIB,'serial limit')
     raw=path.read_bytes()
+    vm.report['qa_diagnostic_serial']=serial_diagnostics(raw)
     return [s.decode('ascii') for s in re.findall(rb'MING_FEEDBACK19:([a-z-]{1,40});',raw)],b'MING_FEEDBACK19_ROOT_DONE' in raw
 
 def observe(vm,secret,started):
@@ -227,6 +229,14 @@ def observe(vm,secret,started):
                 save(vm,step);break
             if time.monotonic()>deadline:
                 vm.report['guest_failure']='timeout-'+step
+                if step=='session' and not seen:
+                    try:
+                        frame=owner_probe.frame(vm)
+                        if owner_probe.empty_login(frame):vm.report['qa_login_surface']='greeter-empty'
+                        elif frame.size==(1280,800) and re.search('我的存储|应用商店',ocr(frame,(0,0,*frame.size),mode=11,scale=1)):
+                            vm.report['qa_login_surface']='desktop'
+                        else:vm.report['qa_login_surface']='other'
+                    except (OSError,RuntimeError,subprocess.SubprocessError):vm.report['qa_login_surface']='unavailable'
                 save(vm,'timeout');return False
             time.sleep(.1)
     end=time.monotonic()+12
@@ -244,6 +254,15 @@ def readback(vm,completed):
     with appliance(vm,True) as (g,_):
         need(verify_product(g)==vm.original,'product files changed')
         uid=g.statns(str(HOME))['st_uid']
+        # Read back only fixed fixture existence and ownership; not arbitrary
+        # system journal contents, device IDs, user files or credentials.
+        lab=Path(OUT)
+        vm.report['qa_fixture_readback']={
+            label:bool(g.is_file(str(path)) and g.statns(str(path))['st_uid']==0)
+            for label,path in (('archive',lab/'large.deb'),('ready',lab/'ready.json'),('observer',ROOT_REPORT))}
+        if g.is_file(str(CLIENT_DIAG)):
+            vm.report['qa_client_diagnostics']=client_diagnostics(bounded_read(g,CLIENT_DIAG,uid,2048))
+        else:vm.report['qa_client_diagnostics']=[]
         if g.is_file(str(REPORT_IN)):
             obj=json.loads(bounded_read(g,REPORT_IN,uid,64000))
             need(type(obj) is dict and set(obj)<=set(('events','screenshots','flags','failures','desktop_idle','desktop','files','fat','personal_stage','negative_personal_stage','portable',
@@ -321,7 +340,9 @@ def exercise(vm,secret):
     vm.call('system_powerdown')
     need(vm.proc.wait(timeout=145)==0,'shutdown')
     vm.stream.close();vm.sock.close()
-    readback(vm,completed);save(vm,'verified' if completed else 'incomplete')
+    readback(vm,completed)
+    if not completed:vm.report.setdefault('last_stage_before_failure',vm.report['stage'])
+    save(vm,'verified' if completed else 'incomplete')
     need(vm.report['passed'],'incomplete acceptance')
 
 class PrivateVM(run.VM):
@@ -363,7 +384,7 @@ def main(folder):
             need(vm.report['passed'],'actual gate')
         except Exception as exc:
             vm.report['host_failure']=type(exc).__name__
-            vm.report['last_stage_before_failure']=vm.report['stage']
+            vm.report.setdefault('last_stage_before_failure',vm.report['stage'])
             if str(exc) in ('composite gate','office gate','portable lifecycle gate','office identity','workload gate','disk readback','root stage evidence','source changed'):vm.report['failed_gate']=str(exc)
             save(vm,'incomplete')
             raise
