@@ -47,7 +47,13 @@ EMPTY_STATE = "TemporaryFileSystem=" + str(STATE) + ":ro,nosuid,nodev,noexec,mod
 # Do not also set ReadOnlyPaths or NoExecPaths on this path. On the
 # installed systemd those can replace the mask with a bind of the real
 # directory. Require all four flags on the tmpfs itself and verify in worker.
-PROPERTIES = COMMON + (EMPTY_STATE,)
+# The verified post-removal program probes the owner of /home/* before
+# checking that the glob matched. An empty tmpfs would make it abort. A
+# single inert child is visible in the removal namespace only. It is never
+# a bind of a real home, never initialized on disk and never used at launch.
+EMPTY_HOME = Path("/home/ming-maintenance-empty")
+HOME_MASK = "TemporaryFileSystem=" + str(EMPTY_HOME) + ":ro,nosuid,nodev,noexec,mode=0700"
+PROPERTIES = COMMON + (EMPTY_STATE, HOME_MASK)
 CONTEXT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
            "HOME": "/root", "DEBIAN_FRONTEND": "noninteractive"}
 
@@ -71,9 +77,20 @@ def _worker(properties, *args):
             *("--property=" + p for p in properties), "--", "/usr/bin/python3", "-IB", SCRIPT, *args)
 
 
+def ensure_placeholder_absent():
+    parent = EMPTY_HOME.parent.lstat()
+    need(stat.S_ISDIR(parent.st_mode) and parent.st_uid == 0 and not parent.st_mode & 0o022)
+    try:
+        EMPTY_HOME.lstat()
+    except FileNotFoundError:
+        return
+    raise Refused()
+
+
 def host_boundary():
-    """Confirm the real directory, without opening it or any of its children."""
+    """Confirm directory boundaries using only metadata on the host."""
     need(os.geteuid() == 0)
+    ensure_placeholder_absent()
     for parent in (BASE.parent, BASE):
         info = parent.lstat()
         need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
@@ -159,6 +176,7 @@ def check_namespace(mountinfo, status):
         fields = left.split()
         need(sep and len(fields) >= 6 and right.split())
         if fields[4] in ("/home", "/root", "/run/user"):
+            need(fields[4] not in rows and fields[3] == "/")
             rows[fields[4]] = (right.split()[0], set(fields[5].split(",")))
     need(len(rows) == 3 and all(fs == "tmpfs" and "ro" in flags for fs, flags in rows.values()))
     limits = dict(row.split(":", 1) for row in status.splitlines() if ":" in row)
@@ -178,10 +196,30 @@ def protected():
     else:
         need(sys.argv[1:] in (["--check-only"], ["--remove-reviewed"]))
     need(Path(__file__) == Path(SCRIPT).resolve(strict=True) == Path(SCRIPT))
-    check_namespace(Path("/proc/self/mountinfo").read_text(), Path("/proc/self/status").read_text())
+    mounts = Path("/proc/self/mountinfo").read_text()
+    check_namespace(mounts, Path("/proc/self/status").read_text())
     need(set(os.listdir("/sys/class/net")) == {"lo"})
-    for home in ("/home", "/root", "/run/user"):
-        need(not os.listdir(home))
+    verify_home_views(mounts, removing=sys.argv[1] != "--install-reviewed")
+
+
+def verify_home_views(mounts, *, removing):
+    """Run only after check_namespace checked all three private parents."""
+    need(type(removing) is bool)
+    for line in mounts.splitlines():
+        parts = line.partition(" - ")[0].split()
+        need(len(parts) >= 6)
+        if parts[4].startswith(("/home/", "/root/", "/run/user/")):
+            need(removing and parts[4] == str(EMPTY_HOME))
+    need(not os.listdir("/root") and not os.listdir("/run/user"))
+    if not removing:
+        need(not os.listdir("/home"))
+        return
+    require_read_only_view(EMPTY_HOME, mounts, masked=True)
+    need(os.listdir("/home") == [EMPTY_HOME.name])
+    info = EMPTY_HOME.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0
+         and stat.S_IMODE(info.st_mode) == 0o700
+         and os.statvfs(EMPTY_HOME).f_flag & os.ST_RDONLY and not os.listdir(EMPTY_HOME))
 
 
 def checked_file(path, expected):

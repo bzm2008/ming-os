@@ -838,6 +838,15 @@ def removal_error(path):
     return None
 
 
+def retained_detail(items, labels, actions):
+    """A repeated or disabled button is still visible. Do not interpret it as absent."""
+    return (len(items) == 1 and isinstance(items[0], dict) and picker.product_row(items[0])
+            and (items[0].get("_installed_state") or {}).get("installed") is False
+            and labels.count("已卸载") == labels.count("已保留原有目录") == 1
+            and actions.count("检查软件包") == 1
+            and not set(actions).intersection({"获取 WPS", "卸载", "安装", "使用本地 DEB", "重试", "重试安装"}))
+
+
 class ProtectedSession(DeploymentSession):
     """Two separate cold boots. Only the final boot has an authorization event."""
     def finish_review(self):
@@ -909,8 +918,11 @@ class ProtectedSession(DeploymentSession):
         labels = base.ui["labels"](main)
         if "已卸载" not in labels or "已保留原有目录" not in labels:
             return
-        require(base.ui["button"](main, "检查软件包") and not base.ui["button"](main, "获取 WPS")
-                and not base.ui["button"](main,"卸载"), "wps-remove-failed")
+        widgets = list(base.ui["mapped"](main))
+        items = [w._detail_item for w in widgets if hasattr(w, "_detail_item")]
+        actions = [w.get_label() for w in widgets if isinstance(w, base.Gtk.Button)]
+        require(retained_detail(items, labels, actions) and base.ui["button"](main, "检查软件包"),
+                "wps-remove-failed")
         staging(base.data)
         require(not base.check["package_state"](picker.PACKAGE)["installed"]
                 and not base.check["run"]("dpkg", "--audit") and base.marker()

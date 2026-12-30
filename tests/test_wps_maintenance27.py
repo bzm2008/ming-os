@@ -191,7 +191,9 @@ class FreshOnly(unittest.TestCase):
         info=SimpleNamespace(st_mode=0o40770,st_uid=0,st_gid=0,st_dev=44,st_ino=705,st_ctime_ns=17)
         parent=SimpleNamespace(st_mode=0o40755,st_uid=0)
         def metadata(path):
-            self.assertIn(path,(service.BASE.parent,service.BASE,service.STATE))
+            if path == service.EMPTY_HOME:
+                raise FileNotFoundError()
+            self.assertIn(path,(service.BASE.parent,service.BASE,service.STATE,service.EMPTY_HOME.parent))
             return info if path == service.STATE else parent
         with patch.object(service.os,"geteuid",return_value=0),patch.object(Path,"lstat",metadata), \
                 patch.object(Path,"read_text",autospec=True) as mounts:
@@ -206,6 +208,48 @@ class FreshOnly(unittest.TestCase):
             for change in (dict(st_mode=0o120777),dict(st_mode=0o40777),dict(st_gid=125),dict(st_uid=125)):
                 with patch.multiple(info,**change),self.assertRaises(service.Refused):
                     service.host_boundary()
+
+    def test_no_placeholder_collision_or_parent_link_on_the_host(self):
+        for mode in (0o40755, 0o120755, 0o40777):
+            info = SimpleNamespace(st_mode=mode, st_uid=0)
+            with patch.object(Path, "lstat", return_value=info), self.assertRaises(service.Refused):
+                service.ensure_placeholder_absent()
+        with patch.object(Path, "lstat", side_effect=[
+                SimpleNamespace(st_mode=0o40755, st_uid=0), PermissionError()]), self.assertRaises(PermissionError):
+            service.ensure_placeholder_absent()
+
+    def test_removal_requires_only_one_inert_private_child_and_install_sees_none(self):
+        empty = service.EMPTY_HOME
+        row = "99 1 0:11 / %s ro,nosuid,nodev,noexec - tmpfs tmpfs ro" % empty
+        listing = {"/root": [], "/home": [empty.name], "/run/user": [], str(empty): []}
+        info = SimpleNamespace(st_mode=0o40700, st_uid=0, st_gid=0)
+        flags = SimpleNamespace(f_flag=service.os.ST_RDONLY)
+        with patch.object(service.os, "listdir", side_effect=lambda p:listing[str(p)]), \
+                patch.object(Path, "lstat", return_value=info), \
+                patch.object(service.os, "statvfs", return_value=flags):
+            service.verify_home_views(row, removing=True)
+            for bad in ("", row.replace("tmpfs", "ext4"), row.replace("ro,", "rw,"),
+                        row.replace("noexec", "exec"), row+"\n"+row, row.replace(" / ", " /bind "),
+                        row+"\n"+row.replace(str(empty), "/root/extra"),
+                        row+"\n"+row.replace(str(empty), "/run/user/extra")):
+                with self.assertRaises(service.Refused):
+                    service.verify_home_views(bad, removing=True)
+            with self.assertRaises(service.Refused):
+                service.verify_home_views(row, removing=False)
+            for key in listing:
+                with patch.dict(listing,{key:listing[key]+["unexpected"]}), self.assertRaises(service.Refused):
+                    service.verify_home_views(row, removing=True)
+            for bad in (dict(st_mode=0o40755),dict(st_mode=0o120700),dict(st_uid=1000),dict(st_gid=1000)):
+                with patch.multiple(info,**bad), self.assertRaises(service.Refused):
+                    service.verify_home_views(row, removing=True)
+            with patch.object(flags,"f_flag",0), self.assertRaises(service.Refused):
+                service.verify_home_views(row, removing=True)
+            with patch.dict(listing,{"/home":[]}):
+                service.verify_home_views("", removing=False)
+                with self.assertRaises(service.Refused):
+                    service.verify_home_views(row, removing=True)
+        self.assertEqual(service.PROPERTIES,service.COMMON+(service.EMPTY_STATE,service.HOME_MASK))
+        self.assertFalse(any(str(empty) in prop for prop in service.COMMON))
 
     def test_failed_dpkg_events_are_only_exported_as_fixed_codes(self):
         for message,tag in ((b"Read-only file system", "readonly"), (b"post-removal script", "postrm"),

@@ -38,6 +38,20 @@ def plan():
 
 
 class Guard(unittest.TestCase):
+    def test_retained_detail_requires_exact_product_and_unambiguous_actions(self):
+        item = dict(app_id="wps", source_id="vendor-official", package_name="wps-office",
+                    installation_mode="user-provided", vendor_homepage="https://linux.wps.cn/",
+                    _installed_state={"installed":False})
+        labels = ["已卸载", "已保留原有目录"]
+        actions = [None, "检查软件包"]
+        self.assertTrue(guest.retained_detail([item],labels,actions))
+        for fields in (dict(app_id="other"),dict(_installed_state={}),dict(_installed_state={"installed":True})):
+            self.assertFalse(guest.retained_detail([dict(item,**fields)],labels,actions))
+        for invalid in ([None], actions+["获取 WPS"]*2, actions+["卸载"]*2, actions+actions):
+            self.assertFalse(guest.retained_detail([item],labels,invalid))
+        self.assertFalse(guest.retained_detail([item,item],labels,actions))
+        self.assertFalse(guest.retained_detail([item],labels[:1],actions))
+
     def test_terminal_error_never_exports_text_or_confuses_an_old_install(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp).resolve() / "transactions"
@@ -92,7 +106,7 @@ class Guard(unittest.TestCase):
 
     def test_only_fixed_check_command(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
-                 "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.MASKED,)
+                 "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.MASKED, guard.HOME_MASK)
         cmd = ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect", "--no-ask-password",
                "--service-type=exec", "--expand-environment=no",
                *("--property=" + v for v in props), "--", "/usr/bin/python3", "-IB",
@@ -277,7 +291,7 @@ class FinalReadback(unittest.TestCase):
         report = cycle.report()
         report.update(installation_verified=True, cancel_disk_verified=True)
         for phase in ("old", "reopen", "remove"):
-            report[phase] = dict(protected_readback=True, events=cycle.order(phase), guest={"outcome":"done"},
+            report[phase] = dict(protected_readback=True, no_home_created=True, events=cycle.order(phase), guest={"outcome":"done"},
                                  guarded_install_verified=True, root_samples_retained=True,
                                  user_samples_retained=True, preinstall_samples_verified=True,
                                  private_directory_safe=True, private_directory_preserved=True,
@@ -338,7 +352,11 @@ class ProtectedBoundary(unittest.TestCase):
     def test_mask_must_be_exact_unique_and_not_combined_with_a_bind(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
                  "NoNewPrivileges=yes", "RestrictNamespaces=yes")
-        for suffix in ((), (guard.READ_ONLY,), (guard.MASKED, guard.MASKED),
+        for suffix in ((), (guard.READ_ONLY,), (guard.MASKED, guard.MASKED), (guard.MASKED,),
+                       (guard.MASKED, guard.HOME_MASK.replace(":ro",":rw")),
+                       (guard.MASKED, guard.HOME_MASK.replace("mode=0700","mode=0777")),
+                       (guard.READ_ONLY, guard.MASKED, guard.HOME_MASK),
+                       ("BindReadOnlyPaths=/home", guard.MASKED, guard.HOME_MASK),
                        (guard.MASKED.replace(":ro", ":rw"),), (guard.MASKED, guard.READ_ONLY),
                        (guard.READ_ONLY, guard.MASKED), ("ReadOnlyPaths=-/opt/kingsoft/.auth", guard.MASKED),
                        ("NoExecPaths=/opt/kingsoft/.auth", guard.MASKED),

@@ -334,6 +334,8 @@ def readback(vm, g, phase, row, sensitive, package_files):
         except (RuntimeError, OSError, ValueError, KeyError):
             row["preinstall_samples_verified"] = False
         return
+    need(not exists(g, guard.EMPTY_HOME))
+    row["no_home_created"] = True
     boundary(vm, g, phase, row)
     current = inventory(g)
     row["preexisting_user_files_retained"] = unchanged(vm.preexisting, current)
@@ -384,7 +386,7 @@ def finish(report):
     need(permissions.get("root_owner") is True and permissions.get("mode") == "0o600")
     for phase in ("old", "reopen", "remove"):
         row = report[phase]
-        need(row["protected_readback"] and row["events"] == order(phase)
+        need(row["protected_readback"] and row.get("no_home_created") is True and row["events"] == order(phase)
              and all(row.get(key) is True for key in ("preinstall_samples_verified", "private_directory_safe",
                      "user_samples_retained", "root_samples_retained", "guarded_install_verified"))
              and (phase == "old" or row.get("private_directory_preserved") is True

@@ -38,6 +38,8 @@ INSTALLER = Path("/usr/local/sbin/ming-package-installer")
 PRODUCT = {"helper": HELPER, "control": CONTROL, "store": STORE, "installer": INSTALLER}
 PRIVATE_DIR = Path("/opt/kingsoft/.auth")
 READ_ONLY = "ReadOnlyPaths=" + str(PRIVATE_DIR)
+EMPTY_HOME = Path("/home/ming-maintenance-empty")
+HOME_MASK = "TemporaryFileSystem=" + str(EMPTY_HOME) + ":ro,nosuid,nodev,noexec,mode=0700"
 MASKED = "TemporaryFileSystem=" + str(PRIVATE_DIR) + ":ro,nosuid,nodev,noexec,mode=0700"
 PACKAGE = "wps-office"
 VERSION = "12.1.2.30327.AK.preread.sw"
@@ -258,11 +260,11 @@ def runner_command(module):
         "--service-type=exec", "--expand-environment=no")
         and command[-5:] == ("--", "/usr/bin/python3", "-IB", str(HELPER), "--check-only")
         and command[8:-5] == tuple("--property=" + param for param in module["PROPERTIES"])
-        and module["PROPERTIES"][-1:] == (MASKED,)
-        and sum(p.startswith("TemporaryFileSystem=") for p in module["PROPERTIES"]) == 1
+        and module["PROPERTIES"][-2:] == (MASKED, HOME_MASK)
+        and sum(p.startswith("TemporaryFileSystem=") for p in module["PROPERTIES"]) == 2
         and not any(p.startswith(("ReadOnlyPaths=", "ReadWritePaths=", "NoExecPaths=",
                                   "ExecPaths=", "BindPaths=", "BindReadOnlyPaths="))
-                    or str(PRIVATE_DIR) in p for p in module["PROPERTIES"][:-1])
+                    or str(PRIVATE_DIR) in p or str(EMPTY_HOME) in p for p in module["PROPERTIES"][:-2])
         and {"ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
              "NoNewPrivileges=yes", "RestrictNamespaces=yes"} <= set(module["PROPERTIES"]))
     return command
@@ -323,6 +325,7 @@ def main():
     need(trusted(INSTALLED, 128) == json.dumps(metadata).encode())
     # The trusted product decides the complete namespace contract. No other
     # worker argument, shell, service, or fallback removal is available here.
+    need(not os.path.lexists(EMPTY_HOME))
     command = runner_command(runpy.run_path(str(HELPER)))
     result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, check=False, timeout=85,
@@ -334,7 +337,7 @@ def main():
     elif token in (b"wps-removal-unverified-namespace", b"wps-removal-unverified-identity",
                    b"wps-removal-unverified-database", b"wps-removal-unverified-simulation"):
         outcome = token.rsplit(b"-", 1)[1]
-    need(private_directory(dir_fields) == metadata)
+    need(private_directory(dir_fields) == metadata and not os.path.lexists(EMPTY_HOME))
     write_once(proof_path(phase), outcome + b" " + boot_token())
     need(outcome == b"verified")
 
