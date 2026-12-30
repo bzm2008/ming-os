@@ -1,0 +1,99 @@
+name: Ming 27 Dot isolated Readest AppImage pair
+on:
+  push:
+    branches: [dot/ming-27-ecosystem18]
+    paths: ['tools/qa/portable27/readest-request.json']
+permissions:
+  contents: read
+
+jobs:
+  select:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming-27-ecosystem18'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      brands: ${{ steps.selection.outputs.brands }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: selection
+        run: |
+          set -euo pipefail
+          python3 -IB -m unittest discover -s tests -p test_portable_pair27.py
+          python3 -IB tools/qa/portable27/collect.py select >> "$GITHUB_OUTPUT"
+
+  review:
+    needs: select
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        brand: ${{ fromJSON(needs.select.outputs.brands) }}
+    env:
+      BRAND: ${{ matrix.brand }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check fixed tag, commit, license and public release metadata only
+        env:
+          PORTABLE_METADATA_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -m700 "$RUNNER_TEMP/portable27"
+          mkdir -m700 "$RUNNER_TEMP/portable27/packets"
+          timeout -k 5s 4m python3 -IB tools/qa/portable27/collect.py source "$BRAND"
+      - name: Probe actual anonymous store transport and verify both objects
+        run: |
+          set -euo pipefail
+          umask 077
+          timeout -k 5s 12m env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GITHUB_ACTIONS=true \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" RUNNER_TEMP="$RUNNER_TEMP" GITHUB_SHA="$GITHUB_SHA" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/qa/portable27/collect.py fetch "$BRAND"
+      - name: Inspect bytes only in isolated read-only unprivileged container
+        run: |
+          set -euo pipefail
+          area="$RUNNER_TEMP/portable27"
+          if ! jq -e 'any(.versions[]; .download_verified)' "$area/report.json" >/dev/null; then
+            exit 0
+          fi
+          timeout -k 5s 4m docker build --platform linux/amd64 -t ming-portable-static - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq && \
+              apt-get -yqq --no-install-recommends install python3 squashfs-tools
+          DOCKER
+          ulimit -f 256
+          timeout -k 5s 7m docker run --rm --init --platform linux/amd64 --network=none --read-only \
+            --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=48 --cpus=2 --memory=1024m --memory-swap=1024m --ulimit core=0 \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=16m -e LANG=C.UTF-8 -e HOME=/tmp \
+            -v "$area/packets:/packets:ro" \
+            -v "$PWD/tools/qa/portable27:/audit/tools/qa/portable27:ro" \
+            -v "$PWD/tools/qa/beta-audit27/audit.py:/audit/tools/qa/beta-audit27/audit.py:ro" \
+            -v "$PWD/assets/ming-appimage-installer.py:/audit/assets/ming-appimage-installer.py:ro" \
+            -v "$PWD/apps/ming-compat/packages.py:/audit/apps/ming-compat/packages.py:ro" \
+            -v "$PWD/apps/ming-compat/portable_store27.py:/audit/apps/ming-compat/portable_store27.py:ro" \
+            ming-portable-static /usr/bin/python3 -IB /audit/tools/qa/portable27/inspect_pair.py "$BRAND" \
+            > "$area/inspection.json"
+      - name: Require both exact pairs, anonymous store path and static evidence
+        if: always()
+        run: |
+          set -euo pipefail
+          python3 -IB tools/qa/portable27/collect.py finish "$BRAND"
+      - name: Archive sanitized review only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dot-portable27-${{ matrix.brand }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/portable27/report.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove only the two runner-local transient binaries
+        if: always()
+        run: |
+          rm -f -- "$RUNNER_TEMP/portable27/packets/previous.AppImage" "$RUNNER_TEMP/portable27/packets/current.AppImage"

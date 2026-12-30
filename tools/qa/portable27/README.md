@@ -42,3 +42,22 @@
 - 在非 root、无网络、只读挂载且清空 Linux capabilities 的容器内再次核对文件和摘要，复用兼容中心的 ELF、Type-2、amd64 解析及 [Debian unsquashfs](https://manpages.debian.org/trixie/squashfs-tools/unsquashfs.1.en.html) 的目录和指定文件只读输出。没有挂载 AppImage、执行包内文件、启动脚本或运行安装流程。
 - 每款只保留 `portable27-<brand>-<attempt>` 中的 `report.json`。检查两条版本的 `source_verified`、`anonymous_store_verified`、`download_verified`、`inspected` 和 `analysis.review_flags`。绿色工作流仅说明这两版完成静态取证和常规匿名获取。入口风险、间接脚本、特权标记、沙盒禁用、自动启动和服务迹象均须复审。扫描只覆盖指定入口、有限钩子和路径，二进制字符串可能误报，缺少线索也不能证明安全。
 - 管理器不会为 AppImage 自动提供运行沙盒。候选仍需隔离 VM 验证桌面启动、实际子进程、网络与自启、升级、回退和卸载保留数据。所有发布、安装和计数状态保持未通过。
+
+## Readest isolated publisher pair (Dot QA)
+
+[Readest's Linux page](https://readest.com/download/linux) identifies the native
+amd64 AppImages and upstream release channel. The separate branch
+`dot/ming-27-ecosystem18` accepts only the exact Readest case in
+`readest-request.json`; the regular release QA branch cannot select this case.
+The two pins in `readest.json` bind the tag, commit, GitHub asset length and
+published hash for [0.12.20](https://github.com/readest/readest/releases/tag/v0.12.20)
+and [0.12.26](https://github.com/readest/readest/releases/tag/v0.12.26).
+The fixed source LICENSE is not a complete binary redistribution analysis.
+Track Chinese search terms as “Readest 电子书阅读器”, “阅读”, “电子书” and “EPUB”.
+
+Only the archive structure and the exact Store transport receive a static
+receipt. Do not run either package, install into an ISO, change sandbox
+settings, or test with a real library or service account. In particular,
+the historical version is not a recommendation to install old code; check the
+[upstream security policy](https://github.com/readest/readest/security) before
+any downstream rollout. New-brand and actual upgrade counts remain zero.

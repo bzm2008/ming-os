@@ -21,6 +21,9 @@ PINS = "a6065bb1a7f598efa11a5637a4a50bb43e180c17004eb6957f3ec0a9504beb14"
 # Historical Saber reports bind PINS; a new independent review must not rekey them.
 LOCALSEND_PINS = "81fc798c8aa39a7b5ba8e4534e278a10693f9527751464a88964532cf2ed08b0"
 GHOST_DOWNLOADER_PINS = "802d2e53ebd5364913369f4cdb7f98539a4f97b877b03af311eedb8874a7c545"
+READEST_PINS = "040dd8d56ad85895a02481363223a66c0a2e1fafe255defc588bd530fe67f73c"
+MAIN_REF = "refs/heads/codex/ming-os-27-release"
+READEST_QA_REF = "refs/heads/dot/ming-27-ecosystem18"
 LABELS = ("previous", "current")
 SCHEMA = "ming.portable-pair.v1"
 
@@ -47,7 +50,12 @@ def catalog():
     ghost = json.loads(ghost_raw)
     require(set(ghost) == {"ghost-downloader"} and "ghost-downloader" not in original,
             "ghost-candidate-overlap")
-    return {**original, **candidate, **ghost}
+    readest_raw = (HERE / "readest.json").read_bytes()
+    require(hashlib.sha256(readest_raw).hexdigest() == READEST_PINS, "readest-pins-changed")
+    readest = json.loads(readest_raw)
+    other = {**original, **candidate, **ghost}
+    require(set(readest) == {"readest"} and "readest" not in other, "readest-overlap")
+    return {**other, **readest}
 
 
 def select(data):
@@ -58,6 +66,13 @@ def select(data):
     require(type(brands) is list and 1 <= len(brands) <= 3
             and all(type(b) is str and b in catalog() for b in brands)
             and len(brands) == len(set(brands)), "bad-selection")
+    return brands
+
+
+def select_for_ref(data, ref):
+    brands = select(data)
+    require((ref == MAIN_REF and "readest" not in brands) or
+            (ref == READEST_QA_REF and brands == ["readest"]), "wrong-case-ref")
     return brands
 
 
@@ -183,7 +198,8 @@ def fetch(repo, pin, path, result):
 
 def run(stage, brand, folder, commit, token=None):
     group = catalog()[brand]
-    manifest = {"localsend": LOCALSEND_PINS, "ghost-downloader": GHOST_DOWNLOADER_PINS}.get(brand, PINS)
+    manifest = {"localsend": LOCALSEND_PINS, "ghost-downloader": GHOST_DOWNLOADER_PINS,
+                "readest": READEST_PINS}.get(brand, PINS)
     repo = group["repository"]
     file = folder / "report.json"
     if stage == "source":
@@ -244,13 +260,14 @@ def run(stage, brand, folder, commit, token=None):
 
 def main():
     env = os.environ
+    ref = env.get("GITHUB_REF")
     require(env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and env.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and env.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-release"
+            and ref in (MAIN_REF, READEST_QA_REF)
             and re.fullmatch("[0-9a-f]{40}", env.get("GITHUB_SHA", "")) and os.geteuid() != 0, "wrong-runner")
-    request = HERE / "request.json"
+    request = HERE / ("readest-request.json" if ref == READEST_QA_REF else "request.json")
     require(request.resolve(strict=True) == request and request.stat().st_size <= 1024, "bad-request")
-    brands = select(json.loads(request.read_bytes()))
+    brands = select_for_ref(json.loads(request.read_bytes()), ref)
     if sys.argv[1:] == ["select"]:
         print("brands=" + json.dumps(brands))
         return

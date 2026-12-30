@@ -52,8 +52,8 @@ class Pairs(unittest.TestCase):
 
     def test_pins_bind_both_versions_and_source_objects(self):
         groups = qa.catalog()
-        self.assertEqual(set(groups), {"saber", "seafile", "vnote", "localsend", "ghost-downloader"})
-        self.assertEqual(len({p[k]["sha256"] for p in groups.values() for k in qa.LABELS}), 10)
+        self.assertEqual(set(groups), {"saber", "seafile", "vnote", "localsend", "ghost-downloader", "readest"})
+        self.assertEqual(len({p[k]["sha256"] for p in groups.values() for k in qa.LABELS}), 12)
         for name, group in groups.items():
             for k in qa.LABELS:
                 pin = group[k]
@@ -171,6 +171,32 @@ class Pairs(unittest.TestCase):
             self.assertEqual(report["source_review"], review)
             self.assertTrue(report["pair_anonymous_store_verified"])
             self.assertFalse(report["release_approved"] or report["installed"] or report["new_application_count"])
+
+    def test_readest_is_confined_to_dedicated_qa_branch_and_static_report(self):
+        rows = dict(schema=qa.SCHEMA, brands=["readest"], run="readest-review-1")
+        qa_ref = "refs/heads/dot/ming-27-ecosystem18"
+        regular_ref = "refs/heads/codex/ming-os-27-release"
+        # The original and the experimental runner cannot launch one another's cases.
+        self.assertEqual(qa.select_for_ref(rows, qa_ref), ["readest"])
+        for ref, values in ((regular_ref, rows), ("refs/heads/master", rows),
+                            (qa_ref, dict(rows, brands=["readest", "localsend"])),
+                            (qa_ref, dict(rows, brands=["localsend"]))):
+            with self.assertRaises(qa.Refused):
+                qa.select_for_ref(values, ref)
+        review = qa.catalog()["readest"]
+        self.assertEqual(review["repository"], "readest/readest")
+        self.assertEqual(review["license"], "AGPL-3.0")
+        self.assertEqual(review["previous"]["sha256"],
+                         "6c0dc3af96f989006b10d9680cd1ee928b3ee577af6befdab4ae18cff083b262")
+        self.assertEqual(review["current"]["sha256"],
+                         "52e36a5c8c38ed4d37e593a78da6825f3231a55db1fcdbd2564c1107ac86a25a")
+        with TemporaryDirectory() as tmp, patch.object(qa, "verify_source"):
+            folder = Path(tmp)
+            qa.run("source", "readest", folder, "f" * 40)
+            report = json.loads((folder / "report.json").read_bytes())
+            self.assertEqual(report["manifest_sha256"], qa.READEST_PINS)
+            self.assertFalse(report["release_approved"] or report["installed"] or report["upgrade_tested"])
+            self.assertEqual(report["new_application_count"], 0)
 
     def test_metadata_has_no_redirect_or_arbitrary_request(self):
         pin = self.pin
