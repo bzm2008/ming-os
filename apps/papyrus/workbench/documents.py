@@ -57,21 +57,21 @@ def _read(path):
             raise WorkbenchError("文件正在变化，请保存并关闭编辑器后重试。")
 
 
-def _copy(src, dst):
+def _copy(src, dst, *, hasher=None):
+    """Copy privately; only a recoverable original needs a recorded fingerprint."""
     with _read(src) as source, dst.open("xb") as target:
         os.fchmod(target.fileno(), 0o600)
-        digest = hashlib.sha256()
         left = os.fstat(source.fileno()).st_size
         while left:
             data = source.read(min(left, 1024 * 1024))
             if not data:
                 raise WorkbenchError("文件复制中断。")
-            digest.update(data)
+            if hasher is not None:
+                hasher.update(data)
             target.write(data)
             left -= len(data)
         target.flush()
         os.fsync(target.fileno())
-    return digest.hexdigest()
 
 
 def _new_link(src, dest):
@@ -313,7 +313,9 @@ def acquire(library, source, title=None, *, expected_sha256=None):
     with tempfile.TemporaryDirectory(prefix=".opening-", dir=root) as tmp:
         stage = Path(tmp)
         original = stage / ("original." + kind)
-        digest = _copy(source, original)
+        hasher = hashlib.sha256()
+        _copy(source, original, hasher=hasher)
+        digest = hasher.hexdigest()
         if expected_sha256 is not None and digest != expected_sha256:
             raise WorkbenchError("备份校验失败，没有覆盖工作副本。")
         inspect(original)

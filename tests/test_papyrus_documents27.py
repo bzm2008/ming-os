@@ -1,5 +1,7 @@
 """Papyrus third-round working files. Synthetic inputs, no desktop profile or AI transport."""
+import base64
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -80,6 +82,88 @@ def test_protected_open_as_recover_and_publish(tmp_path, library, kind, monkeypa
     doc.original.write_bytes(b"corrupt")
     with pytest.raises(WorkbenchError, match="校验"):
         doc.restore(library)
+
+
+def test_only_recoverable_originals_are_hashed(tmp_path, library, monkeypatch):
+    source = sample(tmp_path / "private.odt")
+    payload = source.read_bytes()
+    checksum = hashlib.sha256(payload).hexdigest()
+    fingerprint = Mock(wraps=hashlib.sha256)
+    monkeypatch.setattr(files.hashlib, "sha256", fingerprint)
+
+    doc = files.acquire(library, source)
+    assert doc.checksum == checksum
+    assert doc.file.read_bytes() == doc.original.read_bytes() == payload
+    assert fingerprint.call_count == 1
+
+    output = files.save_as(doc.file, tmp_path / "export.odt")
+    assert output.read_bytes() == source.read_bytes() == payload
+    assert fingerprint.call_count == 1
+
+    restored = doc.restore(library)
+    assert restored.checksum == checksum and restored.file.read_bytes() == payload
+    assert fingerprint.call_count == 2
+    doc.original.chmod(0o600)
+    doc.original.write_bytes(b"corrupted backup")
+    with pytest.raises(WorkbenchError, match="校验"):
+        doc.restore(library)
+    assert fingerprint.call_count == 3
+    assert doc.file.read_bytes() == output.read_bytes() == source.read_bytes() == payload
+
+
+@pytest.mark.parametrize("kind", ("docx", "xlsx", "pptx"))
+def test_native_copy_preserves_chinese_tables_and_embedded_images(tmp_path, library, kind):
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMB/6iRAC8AAAAASUVORK5CYII="
+    )
+    source = tmp_path / ("中文原件." + kind)
+    if kind == "docx":
+        docx = pytest.importorskip("docx")
+        container = docx.Document()
+        container.add_table(rows=1, cols=1).cell(0, 0).text = "青岚示例"
+        container.add_picture(BytesIO(png))
+        container.save(source)
+        text_path, media_path = "word/document.xml", "word/media/"
+    elif kind == "xlsx":
+        xlsxwriter = pytest.importorskip("xlsxwriter")
+        with xlsxwriter.Workbook(str(source)) as container:
+            sheet = container.add_worksheet("示范表")
+            sheet.add_table("A1:A2", {"columns": [{"header": "青岚示例"}], "data": [[42]]})
+            sheet.insert_image("B1", "synthetic.png", {"image_data": BytesIO(png)})
+        text_path, media_path = "xl/sharedStrings.xml", "xl/media/"
+    else:
+        pptx = pytest.importorskip("pptx")
+        container = pptx.Presentation()
+        slide = container.slides.add_slide(container.slide_layouts[6])
+        size = pptx.util.Inches(1)
+        slide.shapes.add_table(1, 1, size, size, size, size).table.cell(0, 0).text = "青岚示例"
+        slide.shapes.add_picture(BytesIO(png), size, size * 2, width=size)
+        container.save(source)
+        text_path, media_path = "ppt/slides/slide1.xml", "ppt/media/"
+
+    exact_contents = source.read_bytes()
+    draft = files.acquire(library, source)
+    dest = files.save_as(draft.file, tmp_path / ("不改原件." + kind))
+    assert dest.read_bytes() == draft.original.read_bytes() == source.read_bytes() == exact_contents
+    assert draft.restore(library).file.read_bytes() == exact_contents
+    with zipfile.ZipFile(dest) as copied:
+        assert "青岚示例".encode() in copied.read(text_path)
+        assert [copied.read(name) for name in copied.namelist() if name.startswith(media_path)] == [png]
+
+
+def test_plain_copy_preserves_zip_crc_validation(tmp_path, library):
+    source = sample(tmp_path / "crc.odt")
+    original = source.read_bytes()
+    doc = files.acquire(library, source)
+    # Damage content only: keep the original ZIP directory and CRC metadata.
+    contents = doc.file.read_bytes()
+    assert contents.count(b"<test/>") == 1
+    doc.file.write_bytes(contents.replace(b"<test/>", b"<best/>"))
+    output = tmp_path / "not-published.odt"
+    with pytest.raises(WorkbenchError, match="校验"):
+        files.save_as(doc.file, output)
+    assert not output.exists()
+    assert doc.original.read_bytes() == source.read_bytes() == original
 
 
 @pytest.mark.parametrize("part", ["word/vbaProject.bin", "_xmlsignatures/sig1.xml",
