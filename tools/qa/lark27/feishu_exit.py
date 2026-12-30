@@ -9,7 +9,7 @@ import time
 import feishu_tray as tray
 from lark_scope import GUI_EXIT, GUI_IMAGE, OBSERVE, PRODUCT, require
 
-BUILD = "2700-release-6c83cdac6d01-20261230T063030Z"
+BUILD = "2700-release-5621d4db7bcd-20261230T071019Z"
 PRIOR = "52667752692"
 PACKAGE = "bytedance-feishu-stable"
 DESKTOP = "bytedance-feishu.desktop"
