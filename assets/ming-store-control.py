@@ -805,7 +805,8 @@ class StoreControl:
                     (version != "12.1.2.30327.AK.preread.sw" or current["architecture"] != "amd64"))):
             raise StoreControlError("candidate_changed", "应用版本已变化或未完成卸载检查。请刷新“已安装”后重试。")
 
-    def _remove_with_home_protection(self):
+    @staticmethod
+    def _office_helper():
         base = pathlib.Path(__file__).resolve().parent
         path = (base if base.name == "assets" else pathlib.Path("/usr/local/lib/ming-os")) / "ming_wps_maintenance.py"
         if not path.is_file() or path.resolve() != path:
@@ -813,13 +814,35 @@ class StoreControl:
         spec = importlib.util.spec_from_file_location("ming_wps_maintenance", path)
         helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(helper)
+        return helper
+
+    def _remove_with_home_protection(self):
+        helper = self._office_helper()
+        try:
+            boundary = helper.host_boundary()
+        except (OSError, ValueError, helper.Refused):
+            raise StoreControlError("protected_package", "WPS 资料目录无法安全隔离，未提交卸载。") from None
         rc, output, _ = self._call(helper.service_command(check_only=False), timeout=None)
+        try:
+            unchanged = helper.host_boundary() == boundary
+        except (OSError, ValueError, helper.Refused):
+            unchanged = False
+        if not unchanged:
+            raise StoreControlError("readback_failed", "WPS 资料目录在操作期间发生变化。请先检查应用和软件包状态。")
         if rc or output.strip() != "wps-removal-verified":
             reason = {
                 "wps-removal-unverified-namespace": "个人目录或进程隔离不可用，未卸载 WPS。",
                 "wps-removal-unverified-database": "无法锁定软件包数据库，请等待其他安装完成。",
                 "wps-removal-unverified-identity": "版本、卸载脚本或本机授权资料未通过保护检查，未卸载 WPS。",
                 "wps-removal-unverified-simulation": "卸载计划未通过单包检查，请先在铭卫中检查软件包。",
+                "wps-removal-unverified-removal-readonly": "WPS 卸载时遇到只读目录。请先用铭卫检查软件包，不要重复卸载。",
+                "wps-removal-unverified-removal-busy": "WPS 卸载时资源正被占用。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-denied": "WPS 卸载时权限受限。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-space": "WPS 卸载时磁盘空间不足。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-missing": "WPS 卸载时缺少文件或组件。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-prerm": "WPS 卸载准备脚本未完成。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-postrm": "WPS 卸载收尾脚本未完成。请先用铭卫检查软件包。",
+                "wps-removal-unverified-removal-dependencies": "WPS 卸载时存在依赖冲突。请先用铭卫检查软件包。",
             }.get(output.strip(), "无法确认 WPS 的保护性卸载结果。请先用铭卫检查软件包。")
             raise StoreControlError("readback_failed", reason)
 

@@ -1,5 +1,7 @@
 """Closed WPS removal scope. All mutation and authorization calls are synthetic."""
+import contextlib
 import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -106,14 +108,17 @@ class Isolation(unittest.TestCase):
                 self.assertEqual(kw["env"]["DPKG_FRONTEND_LOCKED"], "1")
                 self.assertIs(kw["stdin"], subprocess.DEVNULL)
                 self.assertNotIn("timeout", kw)
-                return SimpleNamespace(returncode=int(refusal == "failed"))
+                self.assertIs(kw["stderr"], subprocess.PIPE)
+                self.assertIs(kw["stdout"], subprocess.DEVNULL)
+                return contextlib.nullcontext(SimpleNamespace(stderr=io.BytesIO(b"private\n"),
+                                                           wait=lambda:int(refusal == "failed")))
 
             argv = [service.SCRIPT] + ([] if refusal == "missing" else
                     ["--check-only" if refusal == "check-only" else "--remove-reviewed"])
             with patch.object(sys, "argv", argv), patch.dict(sys.modules, {"apt_pkg": lib}), \
                     patch.object(service, "protected", log("isolated")), \
                     patch.object(service, "verify_installed", identity), patch.object(service, "query", query), \
-                    patch.object(service.subprocess, "run", command):
+                    patch.object(service.subprocess, "Popen", command):
                 if refusal and refusal != "check-only":
                     with self.assertRaises(service.Refused):
                         service.run_reviewed_action()
@@ -167,6 +172,50 @@ class FreshOnly(unittest.TestCase):
             with self.assertRaises(service.Refused):
                 service.require_read_only_view(root,text)
         self.assertIn("--property=ReadOnlyPaths=/opt/kingsoft/.auth", service.service_command(check_only=True))
+
+    def test_private_view_cannot_be_replaced_by_a_read_only_copy_of_the_real_tree(self):
+        root = service.STATE
+        row = "12 1 0:33 / %s ro,nosuid,nodev,noexec - tmpfs tmpfs ro,mode=700" % root
+        service.require_read_only_view(root, row, masked=True)
+        for entry in (row.replace(" - tmpfs", " - ext4"), row.replace(" / ", " /real/ "),
+                      row.replace(",nodev", ""), row.replace(",noexec", ""), row.replace(",nosuid", ""),
+                      row.replace(" ro,", " rw,"), row+"\n"+row):
+            with self.assertRaises(service.Refused):
+                service.require_read_only_view(root,entry,masked=True)
+        self.assertIn("--property=" + service.EMPTY_STATE, service.service_command(check_only=False))
+
+    def test_host_only_reads_boundary_and_rejects_overmounts_and_unowned_directories(self):
+        info=SimpleNamespace(st_mode=0o40770,st_uid=0,st_gid=0,st_dev=44,st_ino=705,st_ctime_ns=17)
+        parent=SimpleNamespace(st_mode=0o40755,st_uid=0)
+        def metadata(path):
+            self.assertIn(path,(service.BASE.parent,service.BASE,service.STATE))
+            return info if path == service.STATE else parent
+        with patch.object(service.os,"geteuid",return_value=0),patch.object(Path,"lstat",metadata), \
+                patch.object(Path,"read_text",autospec=True) as mounts:
+            mounts.return_value="12 1 0:33 / / ro - tmpfs tmpfs rw"
+            self.assertEqual(service.host_boundary(),(44,705,0o40770,17))
+            mounts.assert_called_once_with(Path("/proc/self/mountinfo"))
+            for mount in (str(service.STATE),str(service.STATE)+"/sub"):
+                mounts.return_value="12 1 0:33 / %s ro - tmpfs tmpfs rw" % mount
+                with self.assertRaises(service.Refused):
+                    service.host_boundary()
+            mounts.return_value="12 1 0:33 / / ro - tmpfs tmpfs rw"
+            for change in (dict(st_mode=0o120777),dict(st_mode=0o40777),dict(st_gid=125),dict(st_uid=125)):
+                with patch.multiple(info,**change),self.assertRaises(service.Refused):
+                    service.host_boundary()
+
+    def test_failed_dpkg_events_are_only_exported_as_fixed_codes(self):
+        for message,tag in ((b"Read-only file system", "readonly"), (b"post-removal script", "postrm"),
+                            (b"Operation not permitted","denied"),(b"Device or resource busy", "busy"),
+                            (b"unknown","failed")):
+            diagnostic = io.BytesIO(b"a"*16384+b"\nprivate-path "+message+b"\n")
+            process=SimpleNamespace(stderr=diagnostic,wait=lambda:1)
+            with patch.object(service.subprocess,"Popen",return_value=contextlib.nullcontext(process)) as started:
+                with self.assertRaises(service.Refused):
+                    service.remove_package()
+                self.assertEqual(service.PHASE,"removal-"+tag)
+                self.assertEqual(diagnostic.tell(),len(diagnostic.getvalue()))
+                started.assert_called_once()
 
     def test_no_missing_permission_or_namespace_proof_can_reach_the_installer(self):
         with patch.object(service, "protected", side_effect=service.Refused), \
@@ -258,6 +307,14 @@ class Binding(unittest.TestCase):
                 with self.assertRaises(control.StoreControlError):
                     ctl._removal_target(REQ, ITEM)
 
+    def test_private_directory_cannot_disappear_or_be_substituted_during_removal(self):
+        for outcomes, calls in (([service.Refused()],0),([1,2],1),([1,OSError()],1)):
+            ctl=control.StoreControl(runner=Mock(return_value=(0,"wps-removal-verified","")))
+            ctl._office_helper=lambda:service
+            with patch.object(service,"host_boundary",side_effect=outcomes), self.assertRaises(control.StoreControlError):
+                ctl._remove_with_home_protection()
+            self.assertEqual(ctl.runner.call_count,calls)
+
     def test_authorization_never_falls_back_to_unprotected_removal(self):
         for failure in ("isolation", "identity", "changed", None):
             commands = []
@@ -271,6 +328,8 @@ class Binding(unittest.TestCase):
                     return 1, "wps-removal-unverified-"+failure, "private data"
                 return 0, "wps-removal-verified\n", ""
             ctl = control.StoreControl(runner=run)
+            ctl._office_helper = lambda: SimpleNamespace(host_boundary=lambda:(55,12,0o40770,17),
+                service_command=service.service_command, Refused=service.Refused)
             valid = dict(installed=True, version=VER, architecture="amd64")
             ctl._installed = Mock(side_effect=[valid, dict(valid, version="1") if failure=="changed" else valid])
             ctl._is_protected = lambda name: False

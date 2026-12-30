@@ -2,8 +2,8 @@
 
 No app launch. Fresh installs use only a root-owned reviewed copy, the
 authenticated installer UID and a sealed, cached dependency plan. Existing
-state is never migrated. The opaque vendor state directory must be mounted
-read-only for removal. This does not claim the interactive app is sandboxed.
+state is never migrated. Removal sees only a new, empty, read-only tmpfs in
+place of protected data. This does not change interactive application startup.
 """
 import contextlib
 import errno
@@ -40,7 +40,11 @@ COMMON = (
     "SystemCallFilter=~@mount @swap @module @reboot @raw-io @debug",
     "InaccessiblePaths=-/media -/mnt -/srv -/run/media -/run/systemd/private -/run/dbus/system_bus_socket",
 )
-PROPERTIES = COMMON + ("ReadOnlyPaths=" + str(STATE),)
+# postrm may test and delete shared state even on ordinary removal. A
+# read-only bind still exposes the original files. Isolate removal scripts
+# from those files altogether, just as ProtectHome does for home directories.
+EMPTY_STATE = "TemporaryFileSystem=" + str(STATE) + ":ro,nosuid,nodev,noexec,mode=0700"
+PROPERTIES = COMMON + (EMPTY_STATE, "ReadOnlyPaths=" + str(STATE))
 CONTEXT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
            "HOME": "/root", "DEBIAN_FRONTEND": "noninteractive"}
 
@@ -62,6 +66,20 @@ def _worker(properties, *args):
     return ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect", "--no-ask-password",
             "--service-type=exec", "--expand-environment=no",
             *("--property=" + p for p in properties), "--", "/usr/bin/python3", "-IB", SCRIPT, *args)
+
+
+def host_boundary():
+    """Confirm the real directory, without opening it or any of its children."""
+    need(os.geteuid() == 0)
+    for parent in (BASE.parent, BASE):
+        info = parent.lstat()
+        need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
+    info = STATE.lstat()
+    need(stat.S_ISDIR(info.st_mode) and info.st_uid == info.st_gid == 0 and not info.st_mode & 0o7007)
+    for row in Path("/proc/self/mountinfo").read_text().splitlines():
+        fields = row.partition(" - ")[0].split()
+        need(len(fields) >= 6 and fields[4] != str(STATE) and not fields[4].startswith(str(STATE) + "/"))
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_ctime_ns)
 
 
 def service_command(*, check_only):
@@ -191,17 +209,24 @@ def check_plan(text):
 
 
 def read_only_mount(path):
-    require_read_only_view(path, Path("/proc/self/mountinfo").read_text())
+    require_read_only_view(path, Path("/proc/self/mountinfo").read_text(), masked=path == STATE)
     need(os.statvfs(path).f_flag & os.ST_RDONLY)
 
 
-def require_read_only_view(path, text):
+def require_read_only_view(path, text, *, masked=False):
     found = 0
     for line in text.splitlines():
         parts = line.partition(" - ")[0].split()
         need(len(parts) >= 6)
         if parts[4] == str(path):
-            need("ro" in parts[5].split(","))
+            options = set(parts[5].split(","))
+            need("ro" in options)
+            if masked:
+                # A writable view, a read-only bind of the original medium,
+                # and a bind of an arbitrary subdirectory are all invalid.
+                fields = line.partition(" - ")[2].split()
+                need(parts[3] == "/" and len(fields) >= 3 and fields[0] == "tmpfs"
+                     and {"nosuid", "nodev", "noexec"} <= options)
             found += 1
         need(not parts[4].startswith(str(path) + "/"))
     need(found == 1)
@@ -291,15 +316,44 @@ def fresh_install():
 def verify_installed():
     fields = query("/usr/bin/dpkg-query", "-W", "-f=${Status}\\t${Version}\\t${Architecture}", PACKAGE)
     need(fields.split("\t") == ["install ok installed", VERSION, "amd64"])
-    # The official installer always creates this directory, even without
-    # activation. Verify only its boundary; never inspect its contents.
-    _state_dir()
+    # The outer controller pins the real directory. Here only the transient
+    # filesystem may be visible; never inspect any authorization data.
     read_only_mount(STATE)
+    need(stat.S_IMODE(_state_dir().st_mode) == 0o700)
     for parent in (Path("/opt"), Path("/opt/kingsoft"), Path("/opt/kingsoft/wps-office")):
         info = parent.lstat()
         need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
     for name, digest in CONTROLS.items():
         checked_file(Path("/var/lib/dpkg/info") / (PACKAGE + "." + name), digest)
+
+
+def removal_reason(chunk):
+    """Categorize standard package-manager errors. Never retain the original text."""
+    labels = (
+        (b"read-only file system", "readonly"), (b"device or resource busy", "busy"),
+        (b"permission denied", "denied"), (b"operation not permitted", "denied"),
+        (b"no space left", "space"), (b"not found", "missing"),
+        (b"pre-removal script", "prerm"), (b"post-removal script", "postrm"),
+        (b"dependency problems", "dependencies"),
+    )
+    lower = chunk.lower()
+    return next((tag for term, tag in labels if term in lower), None)
+
+
+def remove_package():
+    """Keep the single dpkg action, draining only fixed-size diagnostic chunks."""
+    global PHASE
+    reason = None
+    with subprocess.Popen(("/usr/bin/dpkg", "--remove", PACKAGE), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          env=dict(CONTEXT, DPKG_FRONTEND_LOCKED="1")) as child:
+        for chunk in iter(lambda: child.stderr.readline(4096), b""):
+            if reason is None:
+                reason = removal_reason(chunk)
+        rc = child.wait()
+    if rc:
+        PHASE = "removal-" + (reason or "failed")
+        raise Refused()
 
 
 def run_reviewed_action():
@@ -326,12 +380,9 @@ def run_reviewed_action():
         PHASE = "removal"
         apt_pkg.pkgsystem_unlock_inner()
         try:
-            result = subprocess.run(("/usr/bin/dpkg", "--remove", PACKAGE),
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     env=dict(CONTEXT, DPKG_FRONTEND_LOCKED="1"), check=False)
+            remove_package()
         finally:
             apt_pkg.pkgsystem_lock_inner()
-        need(result.returncode == 0)
         PHASE = "audit"
         need(not query("/usr/bin/dpkg", "--audit"))
     finally:
