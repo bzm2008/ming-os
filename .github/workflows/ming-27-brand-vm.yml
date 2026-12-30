@@ -23,6 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B -m unittest discover -s tests -p test_brand_vm27.py
+          python3 -IB -m unittest discover -s tests -p test_brand_vm27_wps_deployment.py
           python3 -IB tools/qa/brands27/vm_scope.py select >> "$GITHUB_OUTPUT"
   offline:
     needs: scope
@@ -67,6 +68,12 @@ jobs:
             .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
           jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
           jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
+          if jq -e '.wps_install_remove_only == true' tools/qa/brands27/vm-request.json >/dev/null; then
+            test "$BRAND" = wps && test "$run" = 52671562825 || exit 1
+            jq -e --argjson run "$run" '.run==$run and .run_attempt==1' "$RUNNER_TEMP/media/profile.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e --arg sha "$sha" --argjson run "$run" '
+              [.jobs[] | select(.name=="image" and .head_sha==$sha and .run_id==$run and .conclusion=="success")] | length==1'
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: needs.scope.outputs.mode == 'vm'
@@ -170,9 +177,20 @@ jobs:
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -B tools/qa/brands27/vm_run.py "$RUNNER_TEMP" "$BRAND"
-          jq -e '.passed and .installation_verified and .reopened_after_cold_boot and .normal_exit_verified
-                  and .renderer_verified and .uninstall_verified and .online_store_verified == false
-                  and .vendor_functionality_verified == false' "$RUNNER_TEMP/brand-report.json"
+          if jq -e '.wps_install_remove_only == true' tools/qa/brands27/vm-request.json >/dev/null; then
+            jq -e '.wps_install_remove_only==true and .deployment_preflight_verified==true
+                    and .installation_verified==true and .cold_installation_verified==true
+                    and .stage=="deployment-removal-held" and .remove.submitted==false
+                    and .passed==false and .deployment_cycle_verified==false and .uninstall_verified==false
+                    and .release_hold==true and .launch_attempted==false and .reopened_after_cold_boot==false
+                    and .normal_exit_verified==false and .renderer_verified==false
+                    and .online_store_verified==false and .vendor_functionality_verified==false' "$RUNNER_TEMP/brand-report.json"
+            echo "::notice::WPS installation and cold preflight only. No launch. Removal held. No cycle or release pass."
+          else
+            jq -e '.passed and .installation_verified and .reopened_after_cold_boot and .normal_exit_verified
+                    and .renderer_verified and .uninstall_verified and .online_store_verified == false
+                    and .vendor_functionality_verified == false' "$RUNNER_TEMP/brand-report.json"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -48,10 +48,21 @@ WPS_FLAGS = (tuple("wps_hit_" + kind + "_" + form for kind, _ in WPS_MARKERS
                 "wps_hit_nnp", "wps_hit_incomplete"))
 
 
+DEPLOY = "wps_install_remove_only"
+DEPLOY_BUILD = "2700-release-3f820701a94f-20261230T033054Z"
+DEPLOY_MARK = base.ROOT / "wps-deployment"
+DEPLOY_FLAGS = ("deployment_only", "deployment_entry_only", "deployment_warning", "deployment_service",
+                "deployment_process", "deployment_checked", "deployment_cold_state", "deployment_apt_remove",
+                "deployment_installed_tab", "deployment_card", "deployment_detail", "deployment_remove_button",
+                "deployment_exact_version", "deployment_version_bound", "deployment_data_preserving",
+                "deployment_remove_submitted", "deployment_no_mutation")
+
+
 def configure():
     # Extend only the QA fixture. No modifications to the Store, desktop or policy.
     base.PHASES = ("old", "retry", "reopen", "remove")
-    base.FLAGS += picker.FLAGS + WPS_FLAGS
+    base.FLAGS += picker.FLAGS + WPS_FLAGS + DEPLOY_FLAGS
+    base.ERRORS += ("deployment-boundary", "deployment-activity", "deployment-review-timeout")
     base.COUNTS += ("wps_hit_seccomp_mode",)
     base.ERRORS += picker.ERRORS
     base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed",
@@ -397,6 +408,7 @@ def wps_hit_status(path):
 
 
 def launch(data, plan):
+    require(DEPLOY not in plan, "deployment-boundary")
     app = plan["app"]
     staging(data)
     require(data["staging_clean"], "staging-residue")
@@ -553,6 +565,170 @@ class Session(base.Session):
         super().challenge(age)
 
 
+def deployment_guard(plan, build, phase):
+    enabled = plan.get(DEPLOY) is True
+    require((DEPLOY not in plan or enabled) and os.path.lexists(DEPLOY_MARK) == enabled, "deployment-boundary")
+    if enabled:
+        meta = DEPLOY_MARK.lstat()
+        require(DEPLOY_MARK.resolve() == DEPLOY_MARK and DEPLOY_MARK.is_file()
+                and meta.st_uid == 0 and meta.st_nlink == 1 and meta.st_mode & 0o7777 == 0o644
+                and meta.st_size == len(DEPLOY_BUILD) and DEPLOY_MARK.read_bytes() == DEPLOY_BUILD.encode()
+                and build == DEPLOY_BUILD and phase in ("old", "reopen")
+                and picker.pinned(plan) and plan["old"] == plan["new"], "deployment-boundary")
+    return enabled
+
+
+def watch_deployment(data, services=True):
+    # Sample only; short-lived processes between samples remain unverified.
+    # No titles, argv, environment, service names or PIDs leave the VM.
+    require(set(os.listdir("/sys/class/net")) == {"lo"}, "deployment-boundary")
+    for item in Path("/proc").iterdir():
+        if not item.name.isdigit():
+            continue
+        try:
+            exe = os.readlink(item / "exe")
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+        if exe.startswith("/opt/kingsoft/wps-office/"):
+            data["deployment_process"] = True
+            raise RuntimeError("deployment-activity")
+    if services:
+        for args in ((), ("--user",)):
+            units = base.check["run"]("systemctl", *args, "list-units", "--plain", "--no-legend",
+                                      "--no-pager", "--type=service", "--state=active,activating,reloading")
+            if any(re.search(r"wps|kingsoft", row.split()[0], re.I) for row in units.splitlines() if row.split()):
+                data["deployment_service"] = True
+                raise RuntimeError("deployment-activity")
+        data["deployment_checked"] = True
+
+
+def installed_entry_only(data, plan):
+    """Replacement only for the QA post-transaction hook; no Gio launch."""
+    require(plan.get(DEPLOY) is True and picker.pinned(plan) and base.phase in ("old", "reopen"),
+            "deployment-boundary")
+    watch_deployment(data)
+    require(not base.check["vendor_processes"]("wps"), "auto-started")
+    owned = set(base.check["run"]("dpkg-query", "-L", picker.PACKAGE).splitlines())
+    entry(plan, owned, data)
+    data["deployment_entry_only"] = True
+
+
+def simulate_wps_remove():
+    proc = subprocess.run(["/usr/bin/apt-get", "-s", "--no-download", "--no-auto-remove",
+                           "remove", picker.PACKAGE], env=dict(os.environ, LC_ALL="C"), timeout=30,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+    return (proc.returncode == 0 and base.apt_plan(proc.stdout, picker.PACKAGE, picker.VERSION, True)
+            and bool(re.search(r"^Remv wps-office \[" + re.escape(picker.VERSION) + r"\](?: |$)",
+                               proc.stdout, re.M)))
+
+
+class DeploymentSession(Session):
+    """Never open, close, automate or send input to a vendor process."""
+
+    def review(self, main):
+        require(base.phase == "old", "deployment-boundary")
+        widget = super().review(main)
+        if widget:
+            require(any("此版 WPS 的网页子进程出现关闭沙盒的参数" in label
+                        for label in base.ui["labels"](main)), "preview")
+            base.data["deployment_warning"] = True
+        return widget
+
+    def cold_review(self):
+        # The second boot has no authorization event. Observe the real
+        # installed-card actions only, never use a CLI or fabricate a request.
+        data, ui, Gtk = base.data, base.ui, base.Gtk
+        require(time.monotonic() - self.start < 55, "deployment-review-timeout")
+        require(not base.owner["focused_agent"](), "agent")
+        windows = [w for w in Gtk.Window.list_toplevels() if w.get_mapped()
+                   and w.is_active() and isinstance(w, base.Adw.ApplicationWindow)]
+        if len(windows) != 1:
+            return True
+        main, = windows
+        require(not main.get_application().get_is_remote() and
+                base.check["run"]("/usr/bin/xdotool", "getactivewindow", "getwindowpid") == str(os.getpid()),
+                "active-window")
+        if not data.get("deployment_installed_tab"):
+            rows = [w for w in ui["mapped"](main) if isinstance(w, Gtk.ListBoxRow)
+                    and getattr(w, "page_name", "") == "installed" and "已安装" in ui["labels"](w)]
+            if not rows:
+                fold = [w for w in ui["mapped"](main) if isinstance(w, Gtk.Button)
+                        and w.get_tooltip_text() == "侧栏"]
+                if len(fold) == 1 and not self.search:
+                    self.search = True
+                    ui["activate"](fold[0])
+                return True
+            require(len(rows) == 1 and rows[0].is_sensitive(), "deployment-boundary")
+            rows[0].get_parent().select_row(rows[0])
+            data["deployment_installed_tab"] = True
+            return True
+        if not data.get("deployment_card"):
+            if not any(isinstance(w, Gtk.Label) and w.has_css_class("store-heading")
+                       and w.get_text() == "已安装" for w in ui["mapped"](main)):
+                return True
+            cards = [w for w in ui["mapped"](main) if isinstance(w, Gtk.Button)
+                     and w.has_css_class("store-shortcut") and picker.TITLE in ui["labels"](w)]
+            require(len(cards) <= 1, "deployment-boundary")
+            if not cards:
+                more = ui["button"](main, "显示更多")
+                if more:
+                    ui["activate"](more)
+                    return True
+                return self.finish_review()
+            # Only the detail area has store-shortcut. Its sibling may launch
+            # the untrusted application, so never press a generic app button.
+            ui["activate"](cards[0])
+            data["deployment_card"] = True
+            return True
+        rows = [w for w in ui["mapped"](main)
+                if isinstance(w, base.Adw.ActionRow) and hasattr(w, "_detail_item")]
+        if not rows:
+            return True
+        require(len(rows) == 1, "deployment-boundary")
+        row, = rows
+        item = row._detail_item
+        if picker.product_row(item):
+            data["deployment_detail"] = True
+            state = item.get("_installed_state") or {}
+            data["deployment_exact_version"] = (state.get("installed") is True and
+                state.get("version") == picker.VERSION and state.get("architecture") == "amd64")
+            remove = ui["button"](row, "卸载")
+            data["deployment_remove_button"] = bool(remove and getattr(remove, "store_action", "") == "remove")
+            # In image 11 create_transaction uses the catalog version, not
+            # _installed_state. This local artifact has no catalog version.
+            data["deployment_version_bound"] = bool(item.get("version") == picker.VERSION)
+        return self.finish_review()
+
+    def finish_review(self):
+        data = base.data
+        watch_deployment(data)
+        staging(data)
+        require(data["staging_clean"] and base.marker() and not base.owner["focused_agent"]()
+                and not base.check["run"]("dpkg", "--audit") and not base.check["vendor_processes"]("wps")
+                and base.check["package_state"](picker.PACKAGE) ==
+                dict(installed=True, version=picker.VERSION, architecture="amd64")
+                and base.profile("wps") == self.initial, "deployment-boundary")
+        # The reviewed postrm remove path can delete other accounts' settings.
+        # This exact package must never receive a removal transaction here.
+        data.update(marker_retained=True, audit_clean=True, deployment_no_mutation=True,
+                    deployment_data_preserving=False, deployment_remove_submitted=False)
+        base.finish("done")
+
+    def tick(self):
+        try:
+            now = time.monotonic()
+            due = now >= getattr(self, "next_service_check", 0)
+            watch_deployment(base.data, services=due)
+            if due:
+                self.next_service_check = now + 1.5
+            if base.phase == "reopen":
+                return self.cold_review()
+            require(base.phase == "old", "deployment-boundary")
+            return super().tick()
+        except Exception as exc:
+            base.failed(exc)
+
+
 def guarded(build, app):
     # The imported module must authenticate its own file. The relay separately
     # authenticates the entry script that actually appears in the sender argv.
@@ -560,7 +736,9 @@ def guarded(build, app):
     for source, expected in ((Path(__file__), ENTRY_SCRIPT), (Path(base.__file__), base.PROBE)):
         require(source == source.resolve() == expected and source.is_file() and source.stat().st_uid == 0
                 and not source.stat().st_mode & 0o022, "identity")
-    return base.guarded(build, app)
+    phase, plan = base.guarded(build, app)
+    deployment_guard(plan, build, phase)
+    return phase, plan
 
 
 def main():
@@ -600,13 +778,26 @@ def main():
         base.check["OWNED_EXECUTABLE_PACKAGES"][app] = base.plan["package"]
         base.ui = runpy.run_path(str(base.ROOT / "vendor_guest.py"), init_globals={
             "Gtk": Gtk, "Atspi": Atspi, "owner": base.owner, "check": base.check})
-        base.preflight, base.matching_request, base.launch = preflight, matching_request, launch
+        deploy = base.plan.get(DEPLOY) is True
+        base.preflight, base.matching_request = preflight, matching_request
+        base.launch = installed_entry_only if deploy else launch
+        if deploy:
+            base.data["deployment_only"] = True
+            watch_deployment(base.data)
         Atspi.init()
         time.sleep(5)
-        session = Session()
+        session = DeploymentSession() if deploy else Session()
         if observed == "old" and app == "wps" and not base.plan["legacy"]:
             picker.before_install(base, build)
             session.start = time.monotonic()
+        if deploy and observed == "reopen":
+            installed_entry_only(base.data, base.plan)
+            base.data.update(deployment_cold_state=True, deployment_apt_remove=simulate_wps_remove())
+            session.start = time.monotonic()
+            GLib.timeout_add(230, session.tick)
+            sys.argv = [base.STORE]
+            runpy.run_path(base.STORE, run_name="__main__")
+            raise RuntimeError("deployment-boundary")
         if observed == "reopen":
             launch(base.data, base.plan)
             require(base.marker() and set(os.listdir("/sys/class/net")) == {"lo"}, "state")

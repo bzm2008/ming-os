@@ -19,6 +19,13 @@ PINS["feishu"] = json.loads((HERE / "feishu-pin.json").read_bytes())
 # offline evidence gathering only. Store admission is always held.
 FEISHU_REVIEW = "bf7bcc1ac5f43ff76135a895f2c3eaf22a115a01aaf2c503796f33d3091cd09f"
 AUDIT = 52536611558
+WPS_IMAGE = ("52671562825 3f820701a94fb6cf2875575ecb33d93eef74b939 "
+             "b99ac6a54d68a230f4a0b773bf880c00f2fb840d3f7dea6ff5be672b5e43646a 1882212352")
+WPS_BUILD = "2700-release-3f820701a94f-20261230T033054Z"
+WPS_SHA = "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be"
+WPS_VERSION = "12.1.2.30327.AK.preread.sw"
+WPS_MODE = "wps_install_remove_only"
+WPS_POSTRM = "5f22411a7180b4c99785c7c09afb5c15dd946a93b4bb61cdd0547e7beca003e6"
 OLD = "7a61e33e72b58fd8adb76d7c06f7e83a70c770f2"
 IMAGE = ("52533652684 " + OLD + " 3251d6d0bbd55bb543e6fe45442a131e152cf1d148424929fdb504330f86e094 1872930816")
 
@@ -35,7 +42,15 @@ def request(path):
         require(set(obj) == {"mode", "brands", "attempt"} and obj["brands"] == ["feishu"]
                 and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
         return obj
-    require(type(obj) is dict and set(obj) == {"brands", "image", "attempt"})
+    keys = {"brands", "image", "attempt"}
+    if type(obj) is dict and WPS_MODE in obj:
+        pin = PINS["wps"]
+        require(obj[WPS_MODE] is True and obj.get("brands") == ["wps"] and obj.get("image") == WPS_IMAGE
+                and pin["maintainers"]["postrm"]["sha256"] == WPS_POSTRM
+                and (pin["package"], pin["bytes"], pin["sha256"], pin["version"]) ==
+                ("wps-office", 574534378, WPS_SHA, WPS_VERSION), "deployment identity")
+        keys.add(WPS_MODE)
+    require(type(obj) is dict and set(obj) == keys)
     brands = obj["brands"]
     require(type(brands) is list and 1 <= len(brands) <= len(LIVE_BRANDS) and all(v in LIVE_BRANDS and v in PINS for v in brands)
             and len(set(brands)) == len(brands) and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
@@ -46,6 +61,20 @@ def request(path):
         require(FEISHU_REVIEW and int(obj["image"].split()[0]) > 52546966744,
                 "new candidate and completed static assessment required")
     return obj
+
+
+def bind_deployment(request, build, plan):
+    if WPS_MODE not in request:
+        return
+    _, sha, digest, size = WPS_IMAGE.split()
+    require(request[WPS_MODE] is True and request["brands"] == ["wps"] and request["image"] == WPS_IMAGE
+            and build["build_id"] == WPS_BUILD and build["source_commit"] == sha
+            and build["iso_sha256"] == digest and build["iso_size"] == int(size)
+            and plan["app"] == "wps" and plan["package"] == "wps-office" and plan["legacy"] is False
+            and plan["old"] == plan["new"] and plan["old"]["sha256"] == WPS_SHA
+            and plan["old"]["size"] == 574534378 and plan["old"]["version"] == WPS_VERSION,
+            "deployment receipt")
+    plan[WPS_MODE] = True
 
 
 def verified(app, report, pin=None):

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -32,6 +33,121 @@ def order(phase):
     if phase == "reopen":
         return ["session", "launched", "done"]
     return ordinary_order(phase)
+
+
+def deployment_order(phase):
+    require(phase in ("old", "reopen"), "deployment phase")
+    if phase == "old":
+        return ["session", "review", "authorization", "transaction", "done"]
+    # The second boot is a read-only UI review, never a second challenge.
+    return ["session", "done"]
+
+
+def deployment_report():
+    return dict(wps_install_remove_only=True, deployment_cycle_verified=False,
+                deployment_preflight_verified=False, launch_attempted=False,
+                launch_sandbox_failure_known=True, launch_failure_run=52669919853,
+                passed=False, release_hold=True, renderer_verified=False,
+                reopened_after_cold_boot=False, normal_exit_verified=False,
+                uninstall_verified=False, application_data_semantics_verified=False,
+                scope="offline WPS install and cold removal preflight only")
+
+
+def deployment_files(g):
+    """Private comparison of bounded synthetic user data, not an exported inventory."""
+    home = str(guest.HOME)
+    existing, settings = {}, {}
+    for record, paths in (
+            (existing, ("Documents", "文档", ".config/ming-os/oobe-account-done", ".profile", ".bashrc")),
+            (settings, (".config/Kingsoft", ".config/kingsoft", ".config/wps", ".local/share/Kingsoft",
+                        ".local/share/kingsoft", ".local/share/wps", ".kingsoft", ".wps"))):
+        for name in paths:
+            root = home + "/" + name
+            if not g.exists(root) and not g.is_symlink(root):
+                continue
+            require(not g.is_symlink(root) and g.realpath(root) == root, "user root")
+            entries = [root]
+            if g.is_dir(root):
+                entries.extend(root + "/" + child for child in g.find(root))
+            require(len(record) + len(entries) <= 500, "fixture bound")
+            for path in entries:
+                info = g.lstatns(path)
+                identity = tuple(info[k] for k in ("st_uid", "st_gid", "st_mode"))
+                if g.is_symlink(path):
+                    record[path] = identity + (g.readlink(path),)
+                elif g.is_dir(path):
+                    record[path] = identity
+                else:
+                    require(g.is_file(path) and g.realpath(path) == path
+                            and 0 <= info["st_size"] <= 8 * 1024**2, "fixture file")
+                    record[path] = identity + (g.checksum("sha256", path),)
+    require(home + "/.config/ming-os/oobe-account-done" in existing, "missing provisioned user")
+    return existing, settings
+
+
+def deployment_readback(vm, g, phase, row):
+    data = row["guest"]
+    now = sensitive_inventory(g)
+    row["sensitive_changes"] = {k: now[k] != v for k, v in vm.before_sensitive.items()}
+    originals, configs = deployment_files(g)
+    row["preexisting_user_files_retained"] = all(originals.get(k) == v for k, v in vm.original_user.items())
+    row["configuration_sample_present"] = any(stat.S_ISREG(v[2]) for v in vm.original_config.values())
+    row["configuration_inventory_unchanged"] = vm.original_config == configs
+    row["observed_vendor_activity"] = any(data.get(k) for k in (
+        "deployment_process", "deployment_service", "unplanned_process", "process_started_early"))
+    row["reviewed_removal_scripts_intact"] = True
+    for kind in ("prerm", "postrm"):
+        path = "/var/lib/dpkg/info/wps-office." + kind
+        if not (g.is_file(path) and g.realpath(path) == path and g.statns(path)["st_uid"] == 0
+                and not g.statns(path)["st_mode"] & 0o7022 and g.filesize(path) < 512*1024
+                and g.checksum("sha256", path) == scope.PINS["wps"]["maintainers"][kind]["sha256"]):
+            row["reviewed_removal_scripts_intact"] = False
+    # Compare files created by the vendor during installation separately
+    # from the original user's state. Neither is a launch-created profile.
+    if phase == "old":
+        vm.install_config = configs
+        vm.install_snapshot = changes(g)
+    else:
+        row["installation_files_unchanged"] = changes(g) == vm.install_snapshot
+        row["install_created_configuration_retained"] = vm.install_config == configs
+        row["configuration_sample_present"] = any(stat.S_ISREG(v[2]) for v in vm.install_config.values())
+    save(vm, phase + "-deployment-readback")
+    require(row["preexisting_user_files_retained"] and not row["observed_vendor_activity"]
+            and not any(row["sensitive_changes"].values()), "deployment side effects")
+    if phase == "old":
+        require(all(configs.get(k) == v for k, v in vm.original_config.items()), "user settings changed")
+    else:
+        require(row["installation_files_unchanged"] and row["install_created_configuration_retained"]
+                and not row.get("submitted"), "cold inspection changed state")
+
+
+def deployment_result(report):
+    old, cold = report["old"], report["reopen"]
+    data = cold["guest"]
+    require(old.get("install_verified") and report["installation_verified"]
+            and data.get("deployment_cold_state") and data.get("deployment_installed_tab")
+            and data.get("deployment_no_mutation") and data.get("deployment_remove_submitted") is False
+            and data.get("deployment_data_preserving") is False and not cold.get("submitted")
+            and not report.get("passed"), "incomplete deployment review")
+    reasons = ["pinned-postrm-cross-account-cleanup"]
+    if not data.get("deployment_card"):
+        reasons.append("installed-card-not-found")
+    elif not data.get("deployment_detail"):
+        reasons.append("installed-provider-unverified")
+    elif not data.get("deployment_remove_button"):
+        reasons.append("remove-button-unavailable")
+    if not data.get("deployment_exact_version"):
+        reasons.append("installed-version-not-shown")
+    if not data.get("deployment_version_bound"):
+        reasons.append("unbound-catalog-version")
+    if not data.get("deployment_apt_remove"):
+        reasons.append("remove-plan-not-exclusive")
+    verified = all(data.get(k) is True for k in ("deployment_apt_remove", "deployment_card",
+                                                  "deployment_detail", "deployment_remove_button",
+                                                  "deployment_exact_version"))
+    report.update(deployment_preflight_completed=True, deployment_preflight_verified=verified,
+                  cold_installation_verified=True,
+                  remove=dict(verified=False, submitted=False, reasons=reasons))
 
 
 def available_mib():
@@ -160,6 +276,16 @@ def prepare(vm):
         g.write(picker, source)
         g.chmod(0o644, picker)
         require(g.read_file(picker) == source and g.statns(picker)["st_uid"] == 0, "picker readback")
+        if vm.plan.get(scope.WPS_MODE):
+            require(json.loads(g.read_file(str(guest.ROOT / "plan.json"))) == vm.plan, "deployment plan")
+            marker = str(vm_guest.DEPLOY_MARK)
+            require(not g.exists(marker) and not g.is_symlink(marker), "deployment marker")
+            g.write(marker, scope.WPS_BUILD.encode())
+            g.chmod(0o644, marker)
+            require(g.read_file(marker) == scope.WPS_BUILD.encode()
+                    and g.statns(marker)["st_uid"] == 0, "deployment marker")
+            vm.before_sensitive = sensitive_inventory(g)
+            vm.original_user, vm.original_config = deployment_files(g)
         if vm.plan["app"] == "feishu":
             vm.before_sensitive = sensitive_inventory(g)
             for path in (vm.plan["executable"], "/etc/alternatives/bytedance-feishu-stable",
@@ -208,6 +334,8 @@ def inspect(vm, phase, complete):
         require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 8192
                 and g.statns(path)["st_uid"] == g.statns(str(guest.HOME))["st_uid"], "guest evidence")
         row["guest"] = data = lab.checked(json.loads(g.read_file(path)))
+        if plan.get(scope.WPS_MODE):
+            deployment_readback(vm, g, phase, row)
         if plan["app"] == "feishu":
             now = sensitive_inventory(g)
             row["sensitive_changes"] = {k: now[k] != v for k,v in vm.before_sensitive.items()}
@@ -237,6 +365,17 @@ def inspect(vm, phase, complete):
             deployment = row["deployment"]
             require(deployment["shipped"] == deployment["present"]
                     and (not deployment["present"] or deployment["file_verified"]), "unexpected deployment plugin")
+        if plan.get(scope.WPS_MODE) and complete:
+            disk = row["disk_evidence"]
+            require(row["events"] == deployment_order(phase) and row["installed_on_disk"]
+                    and row["reviewed_removal_scripts_intact"] and data.get("deployment_checked")
+                    and data.get("deployment_entry_only") and data.get("deployment_only")
+                    and data.get("entry_verified") and data.get("staging_clean")
+                    and not data.get("window_stable") and (phase != "old" or data.get("deployment_warning"))
+                    and disk["dpkg_target"] == dict(state="installed", healthy=True, version_matches=True, amd64=True)
+                    and all(disk[key][flag] for key in ("program", "desktop") for flag in
+                            ("present", "canonical", "owned_by_root", "mode_safe", "digest_matches")),
+                    "deployment package readback")
         if not plan["legacy"] and complete:
             require(row["disk_evidence"]["root_staging_left"] == 0, "root staging residue")
             if plan["app"] == "wps" and phase == "old":
@@ -328,7 +467,9 @@ def exercise(vm, secret):
     save(vm, "prepare")
     prepare(vm)
     install = "old"
-    for phase in guest.PHASES:
+    deploy = vm.plan.get(scope.WPS_MODE) is True
+    phases = ("old", "reopen") if deploy else guest.PHASES
+    for phase in phases:
         if phase == "retry":
             if not can_retry(vm.plan, vm.report["old"]):
                 continue
@@ -351,7 +492,7 @@ def exercise(vm, secret):
         row["relay_guard"] = boot_status(vm.work / (phase + ".serial"))
         save(vm, phase + "-awaiting-session")
         try:
-            with patch.object(lab, "order", order):
+            with patch.object(lab, "order", deployment_order if deploy else order):
                 complete = lab.observe(vm, phase, secret)
         except RuntimeError as exc:
             if row["events"] or row.get("submitted") or str(exc) != "timeout":
@@ -379,6 +520,11 @@ def exercise(vm, secret):
         if not complete and not (phase == "old" and can_retry(vm.plan, row)):
             save(vm, phase + "-failed")
             return
+    if deploy:
+        deployment_result(vm.report)
+        save(vm, "deployment-removal-held" if vm.report["deployment_preflight_verified"]
+             else "deployment-preflight-incomplete")
+        return
     phases = (vm.report[install], vm.report["reopen"])
     vm.report.update(reopened_after_cold_boot=all(p["window_verified"] for p in phases),
                      normal_exit_verified=all(p["normal_exit_verified"] for p in phases),
@@ -404,6 +550,7 @@ def main(folder, app):
     report = owner_probe.candidate(" ".join((number, sha, iso_hash)), build, os.environ["CANDIDATE_SHA"])
     require(build["iso_size"] == int(length), "image size")
     plan = scope.plan(app, folder / "packet", sha)
+    scope.bind_deployment(request, build, plan)
     medium = folder / "brand.iso"
     require(medium.resolve() == medium and medium.is_file() and medium.stat().st_nlink == 1, "input medium")
     report["maintainer_signal_lines"] = evidence.checked_static(plan["old"]["payload"]["control_signals"], scope.PINS[app])
@@ -420,6 +567,9 @@ def main(folder, app):
                   uninstall_verified=False, reopened_after_cold_boot=False, real_accounts=False, agreement_accepted=False,
                   online_store_verified=False, vendor_functionality_verified=False, publisher_signature_verified=False,
                   scope="offline local DEB only; distinct cold boots, no vendor interaction")
+
+    if plan.get(scope.WPS_MODE):
+        report.update(deployment_report())
 
     class PrivateVM(run.VM):
         def wait(self, name, pattern, timeout=100, interval=3):
@@ -457,7 +607,12 @@ def main(folder, app):
             save(vm, "clean-install")
             with patch.object(owner_probe, "exercise_owner", exercise):
                 run.exercise(vm, iso, 1)
-            require(vm.report["passed"], "incomplete")
+            if plan.get(scope.WPS_MODE):
+                require(vm.report["deployment_preflight_verified"] and not vm.report["passed"]
+                        and not vm.report["deployment_cycle_verified"] and vm.report["release_hold"],
+                        "incomplete deployment")
+            else:
+                require(vm.report["passed"], "incomplete")
         finally:
             vm.stop()
             save(vm, vm.report["stage"])
