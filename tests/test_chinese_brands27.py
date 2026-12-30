@@ -2,6 +2,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest import mock
 from urllib.parse import urlsplit
@@ -12,6 +13,14 @@ SPEC = importlib.util.spec_from_file_location("brand_store", ROOT / "assets/ming
 store = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(store)
 CATALOG = ROOT / "assets/ming-store-catalog"
+
+# DAILY is an editorial priority across sources, not a vendor allowlist.
+# These are the only explicit native-repository exceptions to its historical
+# vendor-official requirement. Do not infer exceptions from missing vendor rows.
+DAILY_APT_CHANNELS = {
+    "steam-installer": ("debian-contrib", "steam.desktop", store.MARKET.GAME),
+    "blender": ("debian-main", "blender.desktop", store.MARKET.DESIGN),
+}
 
 
 class DailyBrands(unittest.TestCase):
@@ -25,7 +34,10 @@ class DailyBrands(unittest.TestCase):
             (CATALOG / "vendor-official.json").read_text())["applications"]}
 
     def test_reviewed_links_and_honest_channel(self):
-        self.assertTrue(set(store.MARKET.DAILY) <= self.items.keys())
+        daily = set(store.MARKET.DAILY)
+        self.assertLessEqual(set(DAILY_APT_CHANNELS), daily)
+        self.assertTrue(set(DAILY_APT_CHANNELS).isdisjoint(self.items))
+        self.assertLessEqual(daily - set(DAILY_APT_CHANNELS), self.items.keys())
         self.assertEqual(set(self.core.VENDOR_REVIEWED_PAGES), set(self.items))
         for key, row in self.items.items():
             with self.subTest(key=key):
@@ -93,6 +105,40 @@ class DailyBrands(unittest.TestCase):
             with self.subTest(delta=delta), self.assertRaises(self.core.InvalidCatalog):
                 self.vendor._validate_item(dict(self.raw["wecom"], **delta))
 
+    def test_daily_native_exceptions_have_exact_repository_identity_and_no_synthetic_install(self):
+        # Debian AppStream can be absent before index refresh. Editorial
+        # discovery must not invent an installable Blender in that state.
+        runner = mock.Mock(return_value=(1, "", "candidate unavailable"))
+        offline = self.core.DebianAptProvider(CATALOG, runner=runner, appstream_paths=())
+        with self.assertRaises(KeyError):
+            offline.get("blender")
+        with tempfile.TemporaryDirectory() as directory:
+            appstream = Path(directory) / "apps.xml"
+            appstream.write_text(
+                '<components><component type="desktop-application"><id>blender.desktop</id>'
+                '<name>Blender</name><pkgname>blender</pkgname><summary>3D modelling</summary>'
+                '<categories><category>Graphics</category></categories></component></components>',
+                encoding="utf-8")
+            apt = self.core.DebianAptProvider(CATALOG, runner=runner, appstream_paths=(appstream,))
+            for key, (origin, desktop, category) in DAILY_APT_CHANNELS.items():
+                with self.subTest(key=key):
+                    row = apt.get(key)
+                    self.assertEqual((row["package_name"], row["source_package"]), (key, key))
+                    self.assertEqual(row["origin"], origin)
+                    self.assertEqual(row["desktop_ids"], [desktop])
+                    self.assertEqual(row["architectures"], ["amd64"])
+                    self.assertEqual(row["install_method"], "apt")
+                    self.assertEqual(row["identity"], {"type": "apt-repository-signature", "required": True})
+                    self.assertNotIn("vendor_homepage", row)
+                    self.assertNotIn("download_url", row)
+                    self.assertIn(category, store.MARKET.groups(row))
+                    self.assertRegex(store.MARKET.title(row), "[一-鿿]")
+                    self.assertRegex(store.MARKET.summary(row), "[一-鿿]")
+                    # An editorial AppStream or static catalog entry does not
+                    # itself establish an obtainable trusted install version.
+                    with self.assertRaises(self.core.ProviderUnavailable):
+                        apt.resolve(key)
+
     def test_actual_vendor_search_uses_one_identity_per_brand(self):
         # The same local filtering entry point as the GTK search box.
         with mock.patch.object(store, "_store_packages", return_value={}), \
@@ -119,8 +165,14 @@ class DailyBrands(unittest.TestCase):
         linked = [key for row in featured for provider, key in row["sources"]
                   if provider == "vendor-official"]
         self.assertEqual(len(linked), len(set(linked)))
-        self.assertTrue(set(store.MARKET.DAILY).issubset(linked))
+        self.assertLessEqual(set(store.MARKET.DAILY) - set(DAILY_APT_CHANNELS), set(linked))
         self.assertTrue(set(linked).issubset(self.items))
+        for key, (_, _, category) in DAILY_APT_CHANNELS.items():
+            with self.subTest(key=key):
+                rows = [r for r in featured if any(app_id == key for _, app_id in r["sources"])]
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["sources"], [["debian-apt", key]])
+                self.assertIn(rows[0], self.controller.featured_apps(category=category))
         for key in ("wps", "wechat", "qq", "dingtalk"):
             row, = [r for r in featured if ["vendor-official", key] in r["sources"]]
             self.assertEqual(row["sources"], [["vendor-official", key], ["wine-official", key + "-wine"]])
