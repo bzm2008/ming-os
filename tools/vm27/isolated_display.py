@@ -14,7 +14,7 @@ def require(value, reason):
         raise RuntimeError(reason)
 
 
-def permitted_output(work, filename):
+def permitted_output(work, filename, phase=None):
     dest = Path(filename)
     if dest.parent == work and dest.name in ('frame.ppm', 'performance.ppm', 'check.ppm', 'interaction.ppm', 'observed.ppm'):
         require(not dest.is_symlink() and dest.resolve() == dest and
@@ -25,8 +25,14 @@ def permitted_output(work, filename):
     require(str(dest).startswith(prefix) and str(dest)[len(prefix):].isdecimal(), 'unexpected virtual scanout')
     fd = int(str(dest)[len(prefix):])
     info = os.fstat(fd)
-    require(os.readlink(dest) in ('/memfd:fixture-selection (deleted)', '/memfd:fixture-review (deleted)')
-            and stat.S_ISREG(info.st_mode) and info.st_nlink == 0 and info.st_uid == os.geteuid(),
+    # With VirGL, QMP can have no software surface. Keep login observations
+    # in the caller's fresh anonymous buffer, never in a frame artifact.
+    target = os.readlink(dest)
+    allowed = target in ('/memfd:fixture-selection (deleted)', '/memfd:fixture-review (deleted)')
+    if target == '/memfd:owner-preinput (deleted)':
+        allowed = (phase in ('installed', 'compat-hardware') and info.st_size == 0
+                   and not os.get_inheritable(fd))
+    require(allowed and stat.S_ISREG(info.st_mode) and info.st_nlink == 0 and info.st_uid == os.geteuid(),
             'unrecognized volatile fixture')
     return dest
 
@@ -106,7 +112,7 @@ def present(vm, filename):
             and vm.work.parent==Path('/tmp') and vm.work.resolve()==vm.work
             and vm.disk==vm.work/'disposable.qcow2' and os.environ.get('GITHUB_ACTIONS')=='true',
             'unexpected isolated scanout state')
-    dest=permitted_output(vm.work,filename)
+    dest=permitted_output(vm.work,filename,phase)
     deadline=time.monotonic()+12
     while time.monotonic()<deadline:
         image=read_window(vm.proc)

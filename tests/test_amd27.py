@@ -368,6 +368,42 @@ class AmdChecks(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 isolated_display.permitted_output(base,base/'check.ppm')
 
+    def test_virgl_empty_owner_check_uses_fresh_private_volatile_output(self):
+        fd = 523
+        path = Path('/proc', str(os.getpid()), 'fd', str(fd))
+        base = Path('/tmp/private-gl-test')
+        info = SimpleNamespace(st_nlink=0, st_mode=0o100600, st_size=0, st_uid=os.geteuid())
+        with patch.object(os, 'readlink', return_value='/memfd:owner-preinput (deleted)') as target, \
+                patch.object(os, 'fstat', return_value=info), patch.object(os, 'get_inheritable', return_value=False) as passed:
+            for phase in ('installed', 'compat-hardware'):
+                self.assertEqual(isolated_display.permitted_output(base, path, phase), path)
+            for phase in (None, 'live', 'other'):
+                with self.assertRaises(RuntimeError):
+                    isolated_display.permitted_output(base, path, phase)
+            for name in ('st_nlink', 'st_size', 'st_mode', 'st_uid'):
+                with patch.object(info, name, getattr(info, name) + 1 if name != 'st_mode' else 0o040700):
+                    with self.assertRaises(RuntimeError):
+                        isolated_display.permitted_output(base, path, 'installed')
+            passed.return_value = True
+            with self.assertRaises(RuntimeError):
+                isolated_display.permitted_output(base, path, 'installed')
+            passed.return_value = False
+            target.return_value = '/memfd:owner-preinput-copy (deleted)'
+            with self.assertRaises(RuntimeError):
+                isolated_display.permitted_output(base, path, 'installed')
+
+    @unittest.skipUnless(hasattr(os, 'memfd_create'), 'Linux volatile image')
+    def test_virgl_reads_real_memfd_once_without_persisting_a_login(self):
+        with os.fdopen(os.memfd_create('owner-preinput', os.MFD_CLOEXEC), 'w+b') as frame:
+            path = Path('/proc', str(os.getpid()), 'fd', str(frame.fileno()))
+            base = Path('/tmp/ignored-vol')
+            self.assertEqual(isolated_display.permitted_output(base, path, 'installed'), path)
+            path.write_bytes(b'preinput')
+            frame.seek(0)
+            self.assertEqual(frame.read(), b'preinput')
+            with self.assertRaises(RuntimeError):
+                isolated_display.permitted_output(base, path, 'installed')
+
     def test_login_failure_exports_enum_labels_only(self):
         labels=compat_login_failure.classify('A synthetic field /placeholder, lightdm greeter exited with signal 11 in libgallium.so')
         self.assertEqual(labels,['graphics','greeter_exit','login_service','signal'])
