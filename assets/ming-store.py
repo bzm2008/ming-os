@@ -1850,6 +1850,11 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
                         "deb-body", wrap=True)
     notice_text.append(source_title)
     notice_text.append(source_hint)
+    office_warning = label("此版 WPS 的网页子进程出现关闭沙盒的参数。建议等待新版，避免打开不可信文件或链接。",
+                           "deb-body", wrap=True)
+    office_warning.add_css_class("deb-office-warning")
+    office_warning.set_visible(False)
+    notice_text.append(office_warning)
     risk_ack = Gtk.CheckButton(visible=False)
     risk_text = label("", wrap=True)
     risk_ack.set_child(risk_text)
@@ -1971,6 +1976,8 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
             source_title.set_text("已比对金山官网样本")
             source_hint.set_text("文件大小、SHA256、包名、版本和架构均与商店记录一致。未验证厂商签名。请自行阅读厂商协议。")
             values[1].set_text("本次下载的私有暂存目录")
+        office_warning.set_visible(detail["package"] == "wps-office" and
+                                   detail["version"] == "12.1.2.30327.AK.preread.sw")
         if detail["package"] == "uuyc":
             source_title.set_text("远程服务与数据清理风险")
             source_hint.set_text("已核查的 UU 远程 4.53.0.8311-1 安装后会启动系统级远控服务。"
@@ -2021,6 +2028,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         approval = None
         risk_ack.set_visible(False)
         risk_ack.set_active(False)
+        office_warning.set_visible(False)
         check_packages.set_visible(False)
         source_title.set_text("请确认软件来源")
         source_hint.set_text("此文件来自本地，尚未验证发布者。请仅安装从可信渠道获取的软件。")
@@ -3372,7 +3380,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     def ask_wps():
         dialog = Adw.MessageDialog.new(window, "从金山官网获取 WPS？",
             "将打开独立的临时浏览器窗口，约下载 575 MB。只检查此次下载的 DEB，不读取其他下载。"
-            "若已下载相同版本，也可直接选择本地文件。")
+            "若已下载相同版本，也可直接选择本地文件。\n\n"
+            "当前核验的 30327 版有网页子进程隔离风险，建议等待新版。")
         dialog.add_response("cancel","取消")
         dialog.add_response("local","已有 DEB")
         dialog.add_response("site","前往官网下载")

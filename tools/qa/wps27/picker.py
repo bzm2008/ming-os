@@ -165,6 +165,7 @@ def before_install(base, build):
 def preview_matches(labels, expected):
     return ({"软件安装", "安装 " + TITLE, "版本 " + VERSION + "　·　本地安装包", "amd64",
              "wps-office.deb", "已比对金山官网样本", "本次下载的私有暂存目录", "依赖检查",
+             "此版 WPS 的网页子进程出现关闭沙盒的参数。建议等待新版，避免打开不可信文件或链接。",
              "文件大小、SHA256、包名、版本和架构均与商店记录一致。未验证厂商签名。请自行阅读厂商协议。"}
             <= set(labels) and any("无需联网" in line and summary_hash(line) == expected for line in labels))
 

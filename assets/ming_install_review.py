@@ -68,7 +68,10 @@ def ensure_client_closed(package, proc=Path("/proc")):
             except (FileNotFoundError, ProcessLookupError):
                 continue  # process exited, or a kernel thread with no executable
             if program.startswith(root):
-                raise Refused("请先保存工作并完全退出%s，包括后台应用，再重试。" % display, "application_running")
+                hint = ("可在控制中心的“后台应用”中打开 WorkBuddy 菜单，选择“退出”。"
+                        if package == "workbuddy" else "")
+                raise Refused("请先保存工作并完全退出%s，包括后台应用，再重试。" % display + hint,
+                              "application_running")
     except OSError:
         raise Refused("暂时无法检查%s是否已退出，未执行软件包操作。" % display, "package_busy") from None
 

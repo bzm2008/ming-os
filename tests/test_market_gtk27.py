@@ -424,6 +424,7 @@ class MarketGTK(unittest.TestCase):
                            isinstance(w, self.Adw.MessageDialog) and "金山官网" in w.get_heading()), None)
             self.assertIsNotNone(prompt)
             self.assertTrue(prompt.has_response("site") and prompt.has_response("local"))
+            self.assertIn("30327 版有网页子进程隔离风险", prompt.get_body())
             self.assertEqual(prompt.get_default_response(),"cancel")
             # Adw.MessageDialog.response() alone emits a signal and leaves
             # its window mapped. Activate the real Cancel button instead.

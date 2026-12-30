@@ -1078,7 +1078,7 @@ BRAND_DEB_PINS = {
         "url": "https://download.codebuddy.cn/workbuddy/saas/linux-x64-deb/WorkBuddy-linux-x64-deb-5.11.8.45417984-2cb2a2cb.deb",
         "selector": "https://www.workbuddy.cn/v2/update?platform=workbuddy-linux-x64-deb",
         "product_version": "5.11.8.45417984",
-        "note": "从腾讯官网下载，将同时核对厂商公布的版本、SHA256 和商店记录。关窗后可能继续在后台运行。使用 AI 前请核对账号套餐与资料权限。",
+        "note": "核对腾讯官网版本、SHA256 和商店记录。关闭窗口后仍在后台运行。要完全退出，请打开控制中心 → 后台应用 → WorkBuddy 的菜单 → 退出。登录、AI 和渲染隔离尚未验证。",
     },
     "dingtalk": {
         "package": "com.alibabainc.dingtalk", "version": "9.0.0.261201001",

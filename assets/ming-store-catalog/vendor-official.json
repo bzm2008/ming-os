@@ -396,7 +396,7 @@
       "identity": {"type": "sha256", "sha256": null},
       "enabled": true,
       "installation_mode": "user-provided",
-      "installation_note": "点击“获取 WPS”，在临时的金山官网窗口选择 64 位 DEB。下载完成后回到商店检查依赖并确认。使用范围以厂商许可为准。",
+      "installation_note": "已核对 30327 版的安装包和依赖。启动时发现网页子进程隔离风险，建议等待新版。点击“获取 WPS”可查看官网或检查本地 DEB。",
       "protected": false
     },
     {

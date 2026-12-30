@@ -202,6 +202,19 @@ class LocalDebGtkReview(unittest.TestCase):
         self.cancel.emit("clicked")
         self.assertFalse(self.calls)
 
+    def test_wps_install_from_file_also_discloses_observed_runtime_risk(self):
+        folder = self.root / "build"
+        control = folder / "DEBIAN/control"
+        control.write_text(control.read_text().replace("ming+demo", "wps-office")
+                           .replace("2:1.0~rc1-1", "12.1.2.30327.AK.preread.sw"))
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(folder), str(self.source)],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        self.open_review()
+        self.assertTrue(self.widget("deb-office-warning").get_visible())
+        self.assertIn("关闭沙盒", self.widget("deb-office-warning").get_text())
+        self.cancel.emit("clicked")
+        self.assertFalse(self.calls)
+
     def test_pending_configuration_opens_read_only_health_check_without_reinstall(self):
         self.controller.process_spawner = mock.Mock()
         self.controller.install_local_deb = mock.Mock(return_value={
@@ -223,6 +236,7 @@ class LocalDebGtkReview(unittest.TestCase):
     def test_deb_preview_real_fields_details_and_cancel_without_staging(self):
         self.open_review()
         self.assertIn("安装 ming+demo", self.labels())
+        self.assertFalse(self.widget("deb-office-warning").get_visible())
         self.assertIn("版本 2:1.0~rc1-1　·　本地安装包", self.labels())
         for value in (self.source.name, str(self.root), "all", self.GLib.format_size(self.source.stat().st_size)):
             self.assertIn(value, self.labels())
