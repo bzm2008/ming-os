@@ -906,8 +906,11 @@ class ProtectedSession(DeploymentSession):
             raise RuntimeError(failure)
         if not main or not base.journal(base.plan, "remove"):
             return
-        if "已卸载" not in base.ui["labels"](main) or not base.ui["button"](main, "获取 WPS"):
+        labels = base.ui["labels"](main)
+        if "已卸载" not in labels or "已保留原有目录" not in labels:
             return
+        require(base.ui["button"](main, "检查软件包") and not base.ui["button"](main, "获取 WPS")
+                and not base.ui["button"](main,"卸载"), "wps-remove-failed")
         staging(base.data)
         require(not base.check["package_state"](picker.PACKAGE)["installed"]
                 and not base.check["run"]("dpkg", "--audit") and base.marker()

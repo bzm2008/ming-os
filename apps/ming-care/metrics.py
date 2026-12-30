@@ -221,6 +221,8 @@ def pending_packages(run):
         if not re.fullmatch(r"[uihrp][ncHUFtWi][ R]", flags):
             return default
         problem = "需要重新安装" if flags[2] == "R" else states.get(flags[1])
+        if flags[0] in "rp" and flags[1] in "HUF" and flags[2] != "R":
+            problem = "卸载中断"
         if problem:
             entries.append((name, problem))
     if not entries:

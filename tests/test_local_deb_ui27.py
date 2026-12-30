@@ -264,6 +264,36 @@ class LocalDebGtkReview(unittest.TestCase):
         self.cancel.emit("clicked")
         self.assertFalse(self.calls)
 
+    def test_wps_existing_directory_allows_readback_but_never_authorization(self):
+        folder = self.root / "build"
+        control = folder / "DEBIAN/control"
+        control.write_text(control.read_text().replace("ming+demo", "wps-office")
+                           .replace("2:1.0~rc1-1", "12.1.2.30327.AK.preread.sw"))
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(folder), str(self.source)],
+                       check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
+        self.controller.process_spawner=mock.Mock()
+        self.controller.install_local_deb=mock.Mock(side_effect=AssertionError("must not reinstall"))
+        with mock.patch.object(STORE,"_wps_existing_notice",return_value="已有目录，暂停覆盖。") as seen:
+            self.open_review()
+            self.assertIn("已有目录，暂停覆盖。", self.labels())
+            self.assertIn("重新检查", self.labels())
+            self.confirm.emit("clicked")
+            self.wait(lambda:seen.call_count==2 and self.confirm.get_sensitive())
+            check=self.widget("deb-check-packages")
+            self.assertTrue(check.get_visible())
+            check.emit("clicked")
+            self.controller.process_spawner.assert_called_once_with(
+                ("/usr/local/bin/ming-care","--page","check"),shell=False)
+            self.controller.install_local_deb.assert_not_called()
+            self.assertFalse(self.calls)
+
+    def test_missing_deb_message_does_not_expose_local_directories(self):
+        self.source=self.root/"missing-example.deb"
+        self.open_review()
+        self.assertTrue(any("找不到安装包" in s for s in self.labels()))
+        self.assertFalse(any(str(self.root) in s or "Errno" in s for s in self.labels()))
+        self.assertFalse(self.calls)
+
     def test_pending_configuration_opens_read_only_health_check_without_reinstall(self):
         self.controller.process_spawner = mock.Mock()
         self.controller.install_local_deb = mock.Mock(return_value={

@@ -294,6 +294,13 @@ def test_offline_diagnostics_distinguish_unknown_from_fault(home):
     assert "待处理" in packages and "关闭" in security
 
 
+def test_incomplete_removal_is_distinct_from_kept_config_and_installation():
+    raw = b"removed\trc \nlegacy\trH \nother\tpH \nnew\tiH \n"
+    text = metrics.pending_packages(lambda *args, **kw: SimpleNamespace(returncode=0, stdout=raw))
+    assert "legacy（卸载中断）" in text and "other（卸载中断）" in text
+    assert "new（安装中断）" in text and "removed" not in text
+
+
 def test_package_audit_names_pending_only_and_keeps_descriptions_private():
     lines = b"ok-app\tii \nheld\thi \nold-config\trc \nbroken\tiiR\ndemo\tiF \nnew-app\tiU \nthird\tiW \n"
     calls = []

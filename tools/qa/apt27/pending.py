@@ -33,6 +33,7 @@ def main():
     installer = runpy.run_path("/code/assets/ming-package-installer.py")["PackageInstaller"]()
     controller = runpy.run_path("/code/assets/ming-store-control.py")
     control = controller["StoreControl"]()
+    packages = runpy.run_path("/code/assets/ming-store.py", run_name="store_probe")["_store_packages"]
     name = "ming-qa-clock-pending"
     ready = Path("/run/ming-qa-clock-ready")
     count = Path("/run/ming-qa-clock-count")
@@ -71,6 +72,10 @@ def main():
         check(pending["pending"] and not pending["installed"], "readback")
         before = hashlib.sha256(db.read_bytes()).hexdigest()
         check(name + "（配置中断）" in care["audit"]()[0], "health check")
+        listing = packages()
+        check(listing is not None and name not in listing
+              and listing.pending[name]["state"] == "configuration_pending"
+              and "配置中断" in listing.pending[name]["notice"], "pending Store readback")
         deny = preview.preview(str(obj), name, "2.1", local=True)
         check(not deny["ok"] and deny["code"] == "dpkg_broken" and count.read_bytes() == b"x"
               and hashlib.sha256(db.read_bytes()).hexdigest() == before, "implicit reconfiguration")
@@ -85,13 +90,20 @@ def main():
         run("dpkg", "--configure", name)
         check(count.read_bytes() == b"xx" and not run("dpkg", "--audit")
               and control._installed(name)["installed"], "single fixture repair")
+        listing = packages()
+        check(listing is not None and listing[name]["installed"] and name not in listing.pending,
+              "configured Store readback")
         config.write_bytes(b"preserve-this-adjustment\n")
         run("dpkg", "--remove", name)
         check(state() == "config-files" and not control._verify_removed(name)["installed"]
               and "pending" not in control._installed(name)
               and config.read_bytes() == b"preserve-this-adjustment\n" and not run("dpkg", "--audit"),
               "configuration preservation")
+        listing = packages()
+        check(listing is not None and name not in listing and name not in listing.pending,
+              "config-files Store readback")
         print(json.dumps(dict(passed=True, synthetic=True, production=False, network="none",
+                              store_observations=["pending", "installed", "config-preserved"],
                               gui_repair_tested=False, attempted_before_explicit_repair=1,
                               initial_status="half-configured", retry_rejected=True,
                               health_identified=True, read_only_check=True, explicit_fixture_recovery=True,

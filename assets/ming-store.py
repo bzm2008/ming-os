@@ -2112,6 +2112,17 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         office_warning.set_visible(detail["package"] == "wps-office" and
                                    detail["version"] == "12.1.2.30327.AK.preread.sw")
         office_scope.set_visible(office_warning.get_visible())
+        if detail["package"] == "wps-office" and not controller.live_mode():
+            notice = _wps_existing_notice()
+            if notice:
+                phase = "dependency_failed"
+                approval = None
+                check_packages.set_visible(True)
+                lock.set_visible(False)
+                confirm_text.set_text("重新检查")
+                confirm.set_sensitive(True)
+                set_status(notice, "deb-error")
+                return False
         if detail["package"] == "uuyc":
             source_title.set_text("远程服务与数据清理风险")
             source_hint.set_text("已核查的 UU 远程 4.53.0.8311-1 安装后会启动系统级远控服务。"
@@ -2188,6 +2199,12 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
                 if stamp != _local_deb_stamp(path):
                     raise ValueError("文件在读取时已变化，请重新读取。")
                 GLib.idle_add(inspected, detail, stamp, "", plan, problem)
+            except FileNotFoundError:
+                GLib.idle_add(inspected, None, None, "找不到安装包。请检查文件是否已移动，或重新连接存放文件的设备。")
+            except PermissionError:
+                GLib.idle_add(inspected, None, None, "没有读取这个安装包的权限。请选择你有权访问的文件。")
+            except OSError:
+                GLib.idle_add(inspected, None, None, "暂时无法读取安装包，请检查文件和存储设备后重试。")
             except Exception as exc:
                 GLib.idle_add(inspected, None, None, str(exc) or "无法读取本地文件。")
 
@@ -2204,7 +2221,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         close.set_sensitive(True)
         cancel.set_sensitive(True)
         outcome, message = _local_deb_outcome(result)
-        check_packages.set_visible(result.get("state") == "configuration_pending")
+        check_packages.set_visible(result.get("state") in ("configuration_pending", "maintenance_hold"))
         if outcome == "retry":
             risk_ack.set_sensitive(True)
             changed = result.get("state") in ("file_changed","candidate_changed","network_failed",
@@ -2337,6 +2354,46 @@ def _wps_handoff_available(item):
             and official_link(item) == "https://linux.wps.cn/")
 
 
+class _StorePackages(dict):
+    """Keep completed and interrupted operations distinct after one dpkg scan."""
+    def __init__(self):
+        super().__init__()
+        self.pending = {}
+
+
+def _pending_label(flags):
+    if not re.fullmatch(r"[uihrp][ncHUFtWi]R?", flags):
+        return ""
+    if flags.endswith("R"):
+        return "软件包需要修复"
+    if flags[0] in "rp" and flags[1] in "HUF":
+        return "卸载中断"
+    return {"H":"安装中断", "F":"配置中断", "U":"等待配置",
+            "W":"等待关联任务", "t":"待处理触发器"}.get(flags[1], "")
+
+
+def _wps_existing_notice():
+    # Match the installer's fresh-only rule. Never open a file or enumerate
+    # entries in the vendor directory, even to identify a previous account.
+    try:
+        pathlib.Path("/opt/kingsoft").lstat()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return "暂时无法核对 WPS 的目录状态，已暂停获取和安装。请先检查软件包。"
+    return ("检测到已有 WPS 目录。为保护原有资料，暂不支持覆盖安装或重新安装。"
+            "无需再次下载，请勿手动清理目录。")
+
+
+def _maintenance_notice(item, state):
+    if state.get("state") == "configuration_pending":
+        return state["notice"]
+    if (not state.get("installed") and state.get("state") != "status_unavailable"
+            and _wps_handoff_available(item)):
+        return _wps_existing_notice()
+    return ""
+
+
 def _store_packages(runner=subprocess.run):
     """One local read for all visible apps, including vendor-provided packages."""
     try:
@@ -2347,13 +2404,25 @@ def _store_packages(runner=subprocess.run):
         return None
     if result.returncode:
         return None
-    installed = {}
+    installed = _StorePackages()
     for line in result.stdout.splitlines():
         fields = line.split("\t")
         # The third dpkg flag is significant. In particular, iiR is a
         # damaged package that requires reinstallation, not a usable app.
-        if len(fields) == 4 and fields[1].strip() in ("ii", "hi"):
-            installed[fields[0]] = {"installed": True, "version": fields[2], "architecture": fields[3]}
+        if len(fields) != 4:
+            continue
+        name, flags, version, arch = fields
+        flags = flags.strip()
+        if flags in ("ii", "hi"):
+            installed[name] = {"installed": True, "version": version, "architecture": arch}
+        else:
+            label = _pending_label(flags)
+            if label:
+                installed.pending[name] = {"installed":False, "state":"configuration_pending",
+                    "notice":label+"。请先保存工作并在铭卫检查软件包状态，暂勿重复安装或卸载。"}
+    # If architectures disagree, never treat the incomplete package as ready.
+    for name in installed.pending:
+        installed.pop(name, None)
     return installed
 
 
@@ -2496,7 +2565,8 @@ def previous_applications(items, records):
         state = item.get("_installed_state") or {}
         if (last.get((item.get("source_id"), item.get("app_id"))) and item.get("enabled") is True
                 and not item.get("protected") and item.get("installation_mode") != "user-provided"
-                and state.get("installed") is False and state.get("state") != "status_unavailable"):
+                and state.get("installed") is False
+                and state.get("state") not in ("status_unavailable","configuration_pending")):
             matches.append(item)
     return matches
 
@@ -2584,8 +2654,8 @@ def _store_inventory(controller, query="", source_id="all", curated=False, *, ho
         for raw in matches:
             item = dict(raw)
             package = item.get("package_name") or item["app_id"]
-            state = (packages.get(package, {"installed": False}) if packages is not None
-                     else {"installed": False, "state": "status_unavailable"})
+            state = (packages.get(package) or getattr(packages, "pending", {}).get(package) or {"installed":False}
+                     if packages is not None else {"installed": False, "state":"status_unavailable"})
             if item.get("installation_mode") == "website":
                 # An installed package with the same name could be entirely
                 # unrelated. Never merge it with a vendor's read-only entry.
@@ -3465,6 +3535,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         """Receive a user-requested website file. The UI never handles a download grant."""
         if jobs.closed or wps_pending["cancel"] is not None or controller.live_mode():
             return
+        notice = _wps_existing_notice()
+        if notice:
+            add_message("已暂停获取 WPS", notice, "warning")
+            return
         helper = _wps_helper()
         stop = threading.Event()
         wps_pending["cancel"] = stop
@@ -3603,6 +3677,10 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         elif controller.live_mode():
             button.set_sensitive(False)
             button.set_tooltip_text("Live 模式只能浏览，请先安装系统并完成账户设置。")
+        elif _maintenance_notice(item, installed):
+            button.store_action = "check"
+            button.set_label("检查软件包")
+            button.connect("clicked", lambda *_: launch_helper("ming-care", "--page", "check"))
         elif action == "remove" and item.get("protected"):
             button.set_sensitive(False)
             button.set_label("系统组件")
@@ -3731,10 +3809,14 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         primary_action = None
         if item.get("source_id") != "desktop":
             primary_action = action_button(row, item)
+        notice = _maintenance_notice(item, state)
+        if notice:
+            add_message("请先检查软件包" if state.get("state")=="configuration_pending" else "已保留原有目录",
+                        notice, "warning").add_css_class("store-detail-row")
         if item.get("origin") == "ming-local" and state.get("installed"):
             managed = add_message("独立更新", "此应用的更新和版本检查由统一更新中心管理。")
             row_button(managed, "打开更新中心", lambda: launch_helper("ming-updates"))
-        if item["source_id"] == "debian-apt" and item.get("enabled") and not state.get("installed"):
+        if item["source_id"] == "debian-apt" and item.get("enabled") and not state.get("installed") and not notice:
             preview = add_message("安装前检查", "正在检查所需空间和其他软件包…")
             generation = page_generation["value"]
 
@@ -3965,7 +4047,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 button.set_label(open_label(item))
                 button.connect("clicked", open_app, app, item)
             else:
-                if state.get("installed"):
+                if _maintenance_notice(item, state):
+                    caption = "需检查" if state.get("state")=="configuration_pending" else "详情"
+                elif state.get("installed"):
                     caption = "已安装"
                 elif item.get("installation_mode") == "website":
                     caption = "网页版" if item.get("link_role")=="web" else (
@@ -4233,6 +4317,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             items = with_desktop([item for item in payload["items"] if item["_installed_state"].get("installed")], "")
             items.extend(payload["portable"])
             heading("已安装")
+            pending = [entry for entry in payload["items"] if
+                       entry["_installed_state"].get("state") == "configuration_pending"]
+            if pending:
+                names = "、".join(MARKET.title(i) for i in pending[:3])
+                suffix = " 等软件的操作尚未完成。" if len(pending)>3 else " 的操作尚未完成。"
+                row = add_message("软件包需要检查", names + suffix, "warning")
+                row_button(row, "检查软件包", lambda: launch_helper("ming-care", "--page", "check"))
             if payload["partial_portable"]:
                 add_message("部分个人应用暂不可用", "请确认安装盘在线，或在兼容中心重新检查。", "warning")
             if payload["previous"]:
@@ -4484,7 +4575,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 str(record.get("app_id") or "未知软件"),
                 str(record.get("message") or record.get("state") or "操作未完成。"),
             )
-            if record.get("state") == "configuration_pending":
+            if (record.get("state") in ("configuration_pending","maintenance_hold") or
+                    (record.get("app_id")=="wps" and record.get("provider")=="vendor-official"
+                     and record.get("action")=="remove" and record.get("state")=="readback_failed")):
                 row_button(row, "检查软件包", lambda: launch_helper("ming-care", "--page", "check"))
             elif record.get("provider") == "local-deb":
                 row_button(row, "重新选包", lambda: navigate("local"))

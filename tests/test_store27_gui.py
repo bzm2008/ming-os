@@ -55,6 +55,37 @@ class Store27Tests(unittest.TestCase):
         self.assertEqual("dpkg-query", runner.call_args.args[0][0])
         self.assertFalse(runner.call_args.kwargs["shell"])
 
+    def test_single_scan_preserves_interruptions_without_treating_them_as_installed(self):
+        run=mock.Mock(return_value=subprocess.CompletedProcess([],0,
+            "wps-office\trH \t3\tamd64\nother\tii \t4\tamd64\nold\trc \t1\tall\n"
+            "held\thi \t2\tamd64\nother\tiF \t1\ti386\nbad\tiiR\t1\tall\n",""))
+        packages=store._store_packages(run)
+        self.assertEqual(set(packages),{"held"})
+        self.assertEqual(set(packages.pending),{"wps-office","other","bad"})
+        self.assertIn("卸载中断",packages.pending["wps-office"]["notice"])
+        self.assertIn("配置中断",packages.pending["other"]["notice"])
+        self.assertIn("需要修复",packages.pending["bad"]["notice"])
+        for row in packages.pending.values():
+            self.assertFalse(row["installed"])
+            self.assertEqual(row["state"],"configuration_pending")
+        run.assert_called_once()
+        controller=store.StoreController()
+        with mock.patch.object(store,"_store_packages",return_value=packages):
+            rows=store._store_inventory(controller,"金山",curated=True)["items"]
+        office=next(item for item in rows if item["app_id"]=="wps")
+        self.assertIn("卸载中断",store._maintenance_notice(office,office["_installed_state"]))
+
+    def test_retained_office_data_is_detected_without_following_links_or_opening_files(self):
+        with mock.patch.object(Path,"lstat",return_value=object()) as inspect, \
+                mock.patch.object(Path,"open",side_effect=AssertionError("read not allowed")), \
+                mock.patch.object(Path,"iterdir",side_effect=AssertionError("listing not allowed")):
+            self.assertIn("暂不支持覆盖安装",store._wps_existing_notice())
+            inspect.assert_called_once()
+        with mock.patch.object(Path,"lstat",side_effect=PermissionError):
+            self.assertIn("暂停",store._wps_existing_notice())
+        with mock.patch.object(Path,"lstat",side_effect=FileNotFoundError):
+            self.assertEqual("",store._wps_existing_notice())
+
     def test_store_resources_are_local_svg(self):
         for name in ("office", "store", "compass", "download", "circle-check", "layout-grid",
                      "chart-no-axes-column", "refresh-cw", "folder-open", "circle-alert", "settings"):
