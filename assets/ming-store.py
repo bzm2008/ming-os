@@ -3,6 +3,7 @@
 
 
 import argparse
+import concurrent.futures
 import errno
 import importlib
 import importlib.util
@@ -2495,6 +2496,241 @@ def _store_packages(runner=subprocess.run):
     return installed
 
 
+_MANAGEMENT_PACKAGE_RE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,199}(?::[a-z0-9-]{1,40})?\Z")
+_MANAGEMENT_IMAGE_RE = re.compile(r"(?:[a-f0-9]{12}|[a-f0-9]{64})\Z")
+_MANAGEMENT_WINE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_MANAGEMENT_FLATPAK_RE = re.compile(
+    r"app/[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*){2,}"
+    r"/[A-Za-z0-9][A-Za-z0-9_.-]{0,199}/[A-Za-z0-9][A-Za-z0-9_.-]{0,199}\Z")
+_MANAGEMENT_MAX_OUTPUT = 4 * 1024**2
+
+
+def _management_size(value):
+    return value if type(value) is int and 0 < value <= 2**50 else None
+
+
+def _management_text(value, limit=120):
+    # These values are display-only and may originate in third-party receipts.
+    return "".join(c for c in value if c.isprintable()).strip()[:limit] if isinstance(value, str) else ""
+
+
+def _management_read(argv, runner=subprocess.run, timeout=5):
+    try:
+        result = runner(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                        shell=False, timeout=timeout, encoding="utf-8", errors="replace")
+        return result if len(result.stdout) <= _MANAGEMENT_MAX_OUTPUT else None
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+
+
+def _management_packages(runner=subprocess.run):
+    """dpkg status for the manager only; Installed-Size is package metadata."""
+    result = _management_read(["/usr/bin/dpkg-query", "--admindir=/var/lib/dpkg", "-W",
+        "-f=${Package}\t${db:Status-Abbrev}\t${Version}\t${Architecture}\t"
+        "${Installed-Size}\t${Essential}\t${Protected}\t${Priority}\n"], runner)
+    if result is None or result.returncode:
+        return None
+    packages, duplicate = {}, set()
+    for line in result.stdout.splitlines():
+        fields = line.split("\t")
+        if len(fields) != 8:
+            continue
+        name, flags, version, arch, kib, essential, protected, priority = fields
+        if not _MANAGEMENT_PACKAGE_RE.fullmatch(name) or ":" in name or not re.fullmatch(r"[a-z0-9-]{1,40}", arch):
+            continue
+        if name in packages:
+            duplicate.add(name)
+        packages[name] = {
+            "installed": flags.strip() in ("ii", "hi"), "version": _management_text(version),
+            "architecture": arch, "size": _management_size(int(kib) * 1024) if re.fullmatch(r"[0-9]{1,13}", kib) else None,
+            "protected": essential == "yes" or protected == "yes" or priority in ("required", "important"),
+        }
+    # A management row represents a package, not an arbitrarily picked architecture.
+    return {name: item for name, item in packages.items() if name not in duplicate}
+
+
+def _management_desktop(path, uid, languages):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as source:
+            info = os.fstat(source.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o022
+                    or not 0 < info.st_size <= 64 * 1024):
+                return None
+            data = source.read(64 * 1024 + 1).decode("utf-8")
+        if len(data) > 64 * 1024:
+            return None
+    except (OSError, UnicodeError):
+        return None
+    # Parse only presentation fields in [Desktop Entry]. In particular Exec
+    # and DBusActivatable are never interpreted or passed to a launcher.
+    name_keys = ["Name[" + tag + "]" for tag in languages if re.fullmatch(r"[A-Za-z_@-]{1,32}", tag)]
+    fields, active = {}, False
+    for line in data.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            if active:
+                break
+            active = line == "[Desktop Entry]"
+        elif active:
+            key, sep, value = line.partition("=")
+            if sep and key in (*name_keys, "Name", "Type", "Hidden", "NoDisplay"):
+                if key in fields:
+                    return None
+                fields[key] = value
+    if fields.get("Type") != "Application" or any(
+            fields.get(key, "").lower() == "true" for key in ("Hidden", "NoDisplay")):
+        return None
+    for rank, key in enumerate((*name_keys, "Name")):
+        name = _management_text(fields.get(key))
+        if name:
+            return rank, name
+    return None
+
+
+def _management_debs(packages, *, runner=subprocess.run, applications=pathlib.Path("/usr/share/applications"),
+                     trusted_uid=None, languages=()):
+    """Identify a visible app only through a non-diverted, unambiguous dpkg owner."""
+    if packages is None:
+        return [], False
+    try:
+        if applications.resolve(strict=True) != applications:
+            return [], False
+        checked = (applications, *applications.parents) if trusted_uid is None else (applications,)
+        trusted_uid = 0 if trusted_uid is None else trusted_uid
+        for path in checked:
+            info = path.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != trusted_uid or info.st_mode & 0o022:
+                return [], False
+    except OSError:
+        return [], False
+    result = _management_read(["/usr/bin/dpkg-query", "--admindir=/var/lib/dpkg", "--search",
+                               str(applications / "*.desktop")], runner)
+    if result is None or result.returncode not in (0, 1):
+        return [], False
+    # Code 1 with no owners is normal on an installation without Debian GUI apps.
+    if result.returncode == 1 and result.stdout:
+        return [], False
+    matching, blocked = {}, set()
+    for line in result.stdout.splitlines():
+        owners, sep, file = line.partition(": ")
+        if not sep:
+            continue
+        path = pathlib.Path(file)
+        if path.parent != applications or path.suffix != ".desktop":
+            continue
+        parsed = owners.split(", ")
+        if len(parsed) != 1 or not _MANAGEMENT_PACKAGE_RE.fullmatch(parsed[0]):
+            blocked.add(path)  # diversions and shared file records are not application identities
+            continue
+        package, _, arch = parsed[0].partition(":")
+        state = packages.get(package, {})
+        if state.get("installed") and (not arch or state.get("architecture") == arch):
+            matching.setdefault(path, set()).add(package)
+        else:
+            blocked.add(path)
+    named = {}
+    for path, owners in matching.items():
+        if path in blocked or len(owners) != 1:
+            continue
+        descriptor = _management_desktop(path, trusted_uid, languages)
+        if descriptor:
+            package = next(iter(owners))
+            choice = (*descriptor, path.name)
+            if package not in named or choice < named[package]:
+                named[package] = choice
+    return [dict(kind="deb", id=package, name=value[1], desktop_id=value[2], route="inspect",
+                 origin="来源未与商店核实", **packages[package])
+            for package, value in sorted(named.items())], True
+
+
+def _management_compatible(runner=subprocess.run):
+    # Installed compatibility helper does the user's reads with its existing
+    # AppImage and libflatpak validators. A broken lane never hides other formats.
+    result = _management_read(["/usr/local/bin/ming-open-package", "--inventory"], runner, timeout=7)
+    if result is None or result.returncode:
+        return {"unavailable": ["AppImage", "Flatpak", "Windows"]}
+    try:
+        report = json.loads(result.stdout)
+        if isinstance(report, dict) and report.get("schema") == 1 and all(
+                isinstance(report.get(key), list) for key in ("appimages", "flatpaks", "wine", "unavailable")):
+            return report
+    except (ValueError, RecursionError):
+        pass
+    return {"unavailable": ["AppImage", "Flatpak", "Windows"]}
+
+
+def _management_rows(catalog, debs, compatible, packages=None, portable=()):
+    rows = {}
+    packages = packages or {}
+    for item in debs:
+        rows[("deb", item["id"])] = item
+    for item in catalog:
+        state = item.get("_installed_state", {})
+        if not state.get("installed") or item.get("installation_mode") == "website":
+            continue
+        key = item.get("package_name") or item["app_id"]
+        wine = item.get("source_id") == "wine-official"
+        kind = "wine" if wine else "deb"
+        identity = (item.get("wine_app_id") or item["app_id"]) if wine else key
+        current = rows.get((kind, identity), {})
+        package = {} if wine else packages.get(key, {})
+        if current.get("item") is not None:
+            continue
+        protected = bool(current.get("protected") or package.get("protected")
+                         or item.get("protected") or state.get("protected"))
+        rows[(kind, identity)] = dict(kind=kind, id=identity, name=MARKET.title(item),
+            version=_management_text(state.get("version")), size=current.get("size") or package.get("size"),
+            desktop_id=current.get("desktop_id"),
+            protected=protected, route="inspect" if protected else "wine" if wine else "catalog", item=item,
+            origin="商店兼容目录" if wine else "商店可管理")
+    for item in compatible.get("flatpaks", ()):
+        if not isinstance(item, dict):
+            continue
+        ref = _management_text(item.get("ref"), 660)
+        scope = item.get("scope")
+        if (ref != item.get("ref") or not _MANAGEMENT_FLATPAK_RE.fullmatch(ref)
+                or scope not in ("user", "system")):
+            continue
+        installation = _management_text(item.get("installation"), 80) if scope == "system" else ""
+        rows.setdefault(("flatpak", scope, installation, ref), dict(kind="flatpak", id=ref,
+            name=_management_text(item.get("name")) or ref.split("/")[1], scope=scope,
+            installation=installation, version=_management_text(item.get("version")),
+            size=_management_size(item.get("installed_size")), origin=_management_text(item.get("origin")),
+            signed=item.get("can_update") is True, route="flatpak" if scope == "user" else "inspect"))
+    recognized = {item["_installed_state"].get("managed_id"): item for item in portable
+                  if item.get("_installed_state", {}).get("managed_id")}
+    for item in compatible.get("appimages", ()):
+        if not isinstance(item, dict):
+            continue
+        app_id = item.get("app_id")
+        if (not isinstance(app_id, str) or not _MANAGEMENT_IMAGE_RE.fullmatch(app_id)
+                or item.get("ok") is not True or item.get("state") != "installed"):
+            continue
+        recipe = recognized.get(app_id)
+        approved = None
+        if recipe and recipe["_installed_state"].get("sha256") == item.get("sha256"):
+            approved = recipe
+        rows.setdefault(("appimage", app_id), dict(kind="appimage", id=app_id,
+            name=MARKET.title(approved) if approved else _management_text(item.get("name")) or app_id[:12],
+            version=_management_text(approved["_installed_state"].get("version")) if approved else "",
+            origin="与商店目录匹配" if approved else "本机托管文件",
+            size=_management_size(item.get("size")),
+            route="catalog" if approved else "appimage", item=approved))
+    for item in compatible.get("wine", ()):
+        if not isinstance(item, dict):
+            continue
+        app_id = item.get("app_id")
+        if (not isinstance(app_id, str) or not _MANAGEMENT_WINE_RE.fullmatch(app_id)
+                or item.get("state") not in ("installed", "installed_with_refresh_warning")):
+            continue
+        rows.setdefault(("wine", app_id), dict(kind="wine", id=app_id,
+            name=_management_text(item.get("name")) or app_id, origin="本机托管的兼容环境",
+            version="", route="wine"))
+    order = {"deb": 0, "flatpak": 1, "appimage": 2, "wine": 3}
+    return sorted(rows.values(), key=lambda row: (order[row["kind"]], row["name"].casefold(), row["id"]))
+
+
 # These are separate, unprivileged Flatpak plans. They must not enter the
 # DEB queue, the system transaction helper, or automatic bulk updates.
 # The review catalog also holds candidates. Graphs remains off the shelf
@@ -2586,7 +2822,7 @@ def _portable_installed():
         return rows,partial
     for item in _portable_search(""):
         try:
-            status = _portable_module().installed_status(item["app_id"])
+            status = _portable_module().installed_status(item["app_id"], with_identity=True)
             if status:
                 item["_installed_state"] = status
                 rows.append(item)
@@ -4442,38 +4678,160 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         load_page_async(full_index, render, "暂无分类", "软件目录当前为空。")
 
     def show_installed():
+        def scan_debs():
+            tags = os.environ.get("LANGUAGE", "").split(":")
+            tags.extend(os.environ.get(name, "") for name in ("LC_ALL", "LC_MESSAGES", "LANG"))
+            languages = []
+            for tag in tags:
+                tag = tag.split(".")[0]
+                for choice in (tag, tag.split("_")[0]):
+                    if choice and choice not in languages:
+                        languages.append(choice)
+            packages = _management_packages()
+            debs, ready = _management_debs(packages, languages=tuple(languages[:12]))
+            return packages, debs, ready
+
         def load():
-            payload = full_index()
-            history = getattr(controller, "read_log", None)
-            payload["previous"] = previous_applications(payload["items"],history(limit=500) if history else [])
-            payload["portable"],payload["partial_portable"] = _portable_installed()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as inventory:
+                debs_job = inventory.submit(scan_debs)
+                compat_job = inventory.submit(_management_compatible)
+                payload = full_index()
+                history = getattr(controller, "read_log", None)
+                payload["previous"] = previous_applications(payload["items"], history(limit=500) if history else [])
+                portable, partial_portable = _portable_installed()
+                packages, debs, has_debs = debs_job.result()
+                compat = compat_job.result()
+            visible = list(payload["items"])
+            visible.extend(alt for item in payload["items"] for alt in item.get("_alternatives", ())
+                           if alt.get("source_id") == "wine-official")
+            payload["managed"] = _management_rows(visible, debs, compat, packages, portable)
+            payload["debs_ready"] = has_debs
+            payload["partial"] = compat.get("unavailable", []) + (["商店便携版"] if partial_portable else [])
             return payload
 
+        def inspect_managed(item):
+            remember_detail(show_installed)
+            page_generation["value"] += 1
+            clear_results()
+            heading(item["name"])
+            if item.get("protected"):
+                add_message("系统组件", "为保护桌面和系统更新，应用商店不从此处卸载。")
+            elif item["kind"] == "flatpak":
+                add_message("系统范围的 Flatpak", "这份安装供整台电脑使用。商店不会以当前账户修改它。"
+                            "需要更新或移除时，请使用原来的系统级安装工具。")
+            else:
+                add_message("已识别的软件包", "包名：" + item["id"] +
+                            "。未能从受信任的商店目录核实来源，不直接更新或卸载。请从原安装渠道管理。")
+            row_button(add_message("应用管理"), "返回", show_installed)
+
+        def manage_app(item):
+            route = item["route"]
+            if route == "catalog":
+                build_detail(item["item"])
+            elif route == "flatpak":
+                launch_helper("ming-open-package", "--manage-flatpak", item["id"])
+            elif route == "appimage":
+                launch_helper("ming-open-package", "--manage-appimage", item["id"])
+            elif route == "wine":
+                launch_helper("ming-compat", "--manage", item["id"])
+            else:
+                inspect_managed(item)
+
         def render(payload):
-            items = with_desktop([item for item in payload["items"] if item["_installed_state"].get("installed")], "")
-            items.extend(payload["portable"])
-            heading("已安装")
+            heading("应用管理")
+            row = add_message("查看已安装的软件", "按实际安装格式分组。卸载前会另行确认。"
+                              "不扫描无法安全识别的散装脚本、手动解压文件或未托管的程序。")
+            row_button(row, "刷新", show_installed)
             pending = [entry for entry in payload["items"] if
                        entry["_installed_state"].get("state") == "configuration_pending"]
             if pending:
                 names = "、".join(MARKET.title(i) for i in pending[:3])
-                suffix = " 等软件的操作尚未完成。" if len(pending)>3 else " 的操作尚未完成。"
+                suffix = " 等软件的操作尚未完成。" if len(pending) > 3 else " 的操作尚未完成。"
                 row = add_message("软件包需要检查", names + suffix, "warning")
                 row_button(row, "检查软件包", lambda: launch_helper("ming-care", "--page", "check"))
-            if payload["partial_portable"]:
-                add_message("部分个人应用暂不可用", "请确认安装盘在线，或在兼容中心重新检查。", "warning")
+            if not payload["debs_ready"]:
+                add_message("部分 Debian 应用暂不可用", "无法核对软件包状态或应用归属。请稍后刷新。", "warning")
+            partial = [_management_text(name, 30) for name in payload["partial"]]
+            if any(partial):
+                add_message("部分应用暂不可用", "未能完整核对：" + "、".join(filter(None, partial)) + "。", "warning")
             if payload["previous"]:
                 previous_apps = payload["previous"]
                 row = add_message("找回应用", "历史记录中有 %d 个应用当前未安装。可查看新版本，逐个确认后重新安装。" % len(previous_apps))
                 row_button(row, "查看", lambda: collection("找回应用", previous_apps))
-            if items:
-                paged_shortcuts(items)
-            elif any(item["_installed_state"].get("state") == "status_unavailable" for item in payload["items"]):
-                add_message("无法读取安装状态", "请检查系统软件包管理组件。", "error")
-            else:
-                add_message("未找到目录中的已安装软件", "可以在发现页浏览更多应用。")
+            if not payload["managed"] and payload["debs_ready"] and not any(partial):
+                add_message("未找到可识别的已安装应用", "可以在发现页浏览更多应用。", "empty")
+            for name, key in (("Debian 软件包", "deb"), ("Flatpak", "flatpak"),
+                              ("AppImage", "appimage"), ("Windows 兼容应用", "wine")):
+                items = [item for item in payload["managed"] if item["kind"] == key]
+                if items:
+                    heading(name + " · " + str(len(items)))
+                    managed_page(items)
+            # Retain existing built-in launchers that are not represented by an
+            # installed Debian identity; these remain protected, not removals.
+            known_ids = {i["id"] for i in payload["managed"] if i["kind"] == "deb"}
+            known_desktop = {i.get("desktop_id") for i in payload["managed"] if i["kind"] == "deb"}
+            native = [i for i in local_desktop_apps("") if i["app_id"] not in known_ids
+                      and not known_desktop.intersection(i["desktop_ids"])
+                      and not (i["app_id"] == "papyrus" and "ming-papyrus-workbench" in known_ids)]
+            if native:
+                heading("系统内置入口")
+                paged_shortcuts(native)
             for status in payload["statuses"]:
                 add_message("部分来源暂不可用", status["message"], "warning")
+
+        def managed_page(items):
+            # Starting a fresh section creates a separate list. More app rows
+            # are inserted before its own pagination control, not in another section.
+            pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            group = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+            group.add_css_class("ming-store-message-list")
+            pane.append(group)
+            page.append(pane)
+            offset = 0
+            more = Gtk.Button(label="显示更多", halign=Gtk.Align.CENTER)
+
+            def next_rows(*_args):
+                nonlocal offset
+                for item in items[offset:offset + 24]:
+                    row = Adw.ActionRow()
+                    row.set_use_markup(False)
+                    row.set_title(item["name"])
+                    row.add_css_class("ming-store-card")
+                    chunks = ["版本 " + item["version"] if item.get("version") else "版本未知"]
+                    size = _management_size(item.get("size"))
+                    if size:
+                        chunks.append(("约 " if item["kind"] in ("deb", "flatpak") else "") + GLib.format_size(size))
+                    else:
+                        chunks.append("大小未知")
+                    if item["kind"] == "flatpak":
+                        chunks.append("当前账户" if item["scope"] == "user" else
+                                      ("整台电脑 " + item.get("installation", "")).strip())
+                    if item.get("origin"):
+                        chunks.append(item["origin"])
+                        if item.get("signed"):
+                            chunks.append("来源已启用签名校验")
+                    if item.get("protected"):
+                        chunks.append("系统保护")
+                    elif item["route"] == "inspect":
+                        chunks.append("只读")
+                    subtitle = " · ".join(chunks)
+                    row.set_subtitle(subtitle)
+                    wrap_identifier(row, item["name"])
+                    wrap_identifier(row, subtitle)
+                    button = row_button(row, "详情" if item["route"] == "inspect" else "管理",
+                                        lambda selected=item: manage_app(selected))
+                    row.set_activatable_widget(button)
+                    if item["route"] == "wine" and item.get("item"):
+                        row_button(row, "商店详情", lambda selected=item["item"]: build_detail(selected))
+                    group.append(row)
+                offset += 24
+                if offset >= len(items) and more.get_parent():
+                    pane.remove(more)
+
+            if len(items) > 24:
+                pane.append(more)
+                more.connect("clicked", next_rows)
+            next_rows()
 
         load_page_async(load, render, "暂无已安装软件", "可以在发现页浏览更多应用。")
 

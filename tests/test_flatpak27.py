@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import hashlib
 import importlib
 from pathlib import Path
@@ -150,3 +151,41 @@ GPGKey=YWJj
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+def test_management_inventory_keeps_real_scope_and_does_not_infer_version_or_trust(monkeypatch):
+    class FakeGIError(Exception):
+        pass
+
+    item = Mock()
+    item.format_ref.return_value = REF
+    item.get_appdata_name.return_value = "Fixture"
+    item.get_appdata_version.return_value = None
+    item.get_origin.return_value = "example"
+    item.get_installed_size.return_value = 2048
+    remote = Mock()
+    remote.get_name.return_value = "example"
+    remote.get_disabled.return_value = False
+    remote.get_url.return_value = "https://example.org/flatpak/"
+    remote.get_gpg_verify.return_value = True
+    user, system, unavailable = Mock(), Mock(), Mock()
+    user.list_remotes.return_value = [remote]
+    system.list_remotes.return_value = []
+    system.get_id.return_value = "secondary"
+    for installation in (user, system):
+        installation.list_installed_refs_by_kind.return_value = [item]
+    unavailable.list_installed_refs_by_kind.side_effect = FakeGIError()
+    flatpak = Mock()
+    flatpak.get_system_installations.return_value = [system, unavailable]
+    @contextmanager
+    def operation(seconds):
+        yield flatpak, None, user, object()
+    monkeypatch.setattr(fp, "backend", lambda: (flatpak, None, SimpleNamespace(Error=FakeGIError)))
+    monkeypatch.setattr(fp, "operation", operation)
+
+    rows, incomplete = fp.managed_inventory()
+    assert incomplete == ["系统 Flatpak"]
+    assert [(r["scope"], r["installation"], r["can_update"]) for r in rows] == [
+        ("user", "", True), ("system", "secondary", False)]
+    assert all(r["version"] == "" and r["installed_size"] == 2048 for r in rows)

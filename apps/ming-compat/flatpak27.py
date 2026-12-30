@@ -398,6 +398,45 @@ def list_apps():
         return [app_record(item, user, cancel) for item in user.list_installed_refs_by_kind(flatpak.RefKind.APP, cancel)]
 
 
+def managed_inventory():
+    """Read all installation scopes locally without loading any remote catalog."""
+    _backend_flatpak, _gio, glib = backend()
+    rows, unavailable = [], []
+    with operation(4) as (flatpak, _gio, user, cancel):
+        installations = [(user, "user")]
+        try:
+            installations.extend((system, "system") for system in flatpak.get_system_installations(cancel))
+        except glib.Error:
+            unavailable.append("系统 Flatpak")
+        for installation, scope in installations:
+            try:
+                label = "系统 Flatpak" if scope == "system" else "个人 Flatpak"
+                refs = installation.list_installed_refs_by_kind(flatpak.RefKind.APP, cancel)
+                try:
+                    remotes = [remote.get_name() for remote in installation.list_remotes(cancel)
+                               if remote_allowed(remote)]
+                    allowed = {name for name in remotes if remotes.count(name) == 1}
+                except glib.Error:
+                    allowed = set()
+                    unavailable.append(label + " 来源")
+                identifier = (installation.get_id() or "default") if scope == "system" else ""
+                for item in refs:
+                    ref = item.format_ref()
+                    try:
+                        validated_ref(ref)
+                    except Problem:
+                        unavailable.append(label)
+                        continue
+                    origin = item.get_origin() or ""
+                    rows.append(dict(ref=ref, name=item.get_appdata_name(), origin=origin,
+                                     can_update=origin in allowed, version=item.get_appdata_version() or "",
+                                     installed_size=item.get_installed_size(), scope=scope,
+                                     installation=identifier))
+            except glib.Error:
+                unavailable.append(label)
+    return rows, sorted(set(unavailable))
+
+
 def check_record(flatpak, user, cancel, item):
     ref = item["ref"]
     commit = item["commit"]

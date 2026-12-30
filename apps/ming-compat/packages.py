@@ -127,11 +127,11 @@ def bounded(argv, limit=131072, seconds=15, sink=None):
                 proc.wait()
 
 
-def read_object(argv):
+def read_object(argv, *, timeout=120):
     # Each installed helper independently verifies its own format. Never infer
     # a launch command, executable or package identity from presentation text.
     result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, timeout=120)
+                            stderr=subprocess.DEVNULL, timeout=timeout)
     if len(result.stdout)>2**20:
         raise Problem("软件包信息过长。")
     obj = json.loads(result.stdout)

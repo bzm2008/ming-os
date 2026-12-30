@@ -438,15 +438,18 @@ def source_for_install(receipt):
                 update=not notice and old["sha256"] != item.current.sha256, hold=notice)
 
 
-def installed_status(app_id):
+def installed_status(app_id, *, with_identity=False):
     """Read-only hint for management pages. Revalidate the payload on every action."""
     item = _entry(app_id)
     with _manager() as (app, storage):
         old = _installed(app, item, verify=False)
         if not old:
             return None
-        return dict(installed=True, version=old["version"],
-                    update=item != _HELD_SABER and old["sha256"] != item.current.sha256)
+        status = dict(installed=True, version=old["version"],
+                      update=item != _HELD_SABER and old["sha256"] != item.current.sha256)
+        if with_identity:
+            status.update(managed_id=old["managed_id"], sha256=old["sha256"])
+        return status
 
 
 def review(app_id, action="auto"):

@@ -626,6 +626,36 @@ class WindowsReviewTests(unittest.TestCase):
         self.assertFalse(pathlib.Path(result["desktop_file"]).exists())
         self.assertTrue(self.source.is_file())
 
+    def test_archive_keeps_whole_prefix_without_executing_vendor_uninstaller(self):
+        review = self.installer.inspect(self.source)
+        installed = self.installer.install(self.source, reviewed=review["identity"], portable=True)
+        prefix = pathlib.Path(installed["prefix"])
+        personal = prefix / "Documents" / "notes.txt"
+        personal.parent.mkdir()
+        personal.write_bytes(b"private fixture")
+        self.runner.reset_mock()
+        self.assertEqual([installed["app_id"]],
+                         [row["app_id"] for row in self.installer.list_apps(verified=True)])
+        result = self.installer.archive(installed["app_id"])
+        self.assertTrue(result["ok"])
+        self.assertEqual("archived", result["state"])
+        self.assertEqual(b"private fixture", (pathlib.Path(result["recovery"]) /
+                                              "prefix/Documents/notes.txt").read_bytes())
+        self.assertFalse(pathlib.Path(installed["desktop_file"]).exists())
+        self.assertFalse(prefix.exists())
+        self.assertTrue(all(call.args[0][0] == "update-desktop-database"
+                            for call in self.runner.call_args_list))
+
+    def test_archive_rejects_unverified_receipt_without_executing_or_moving(self):
+        root = self.installer.app_dir_for("fake")
+        root.mkdir(parents=True)
+        metadata = root / "metadata.json"
+        metadata.write_text(json.dumps({"app_id": "fake", "state": "installed"}))
+        self.assertFalse(self.installer.list_apps(verified=True))
+        self.assertFalse(self.installer.archive("fake")["ok"])
+        self.assertTrue(metadata.exists())
+        self.runner.assert_not_called()
+
     def test_invalid_or_changed_input_never_launches_a_managed_installation(self):
         result = self.installer.install_managed(
             self.source, "test", "drive_c/Program Files/Test/test.exe", artifact_sha256="0" * 64)

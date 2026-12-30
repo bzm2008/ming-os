@@ -1,8 +1,11 @@
 #!/usr/bin/python3 -IB
 """Ming 软件安装. This process runs as the desktop user; never a privileged loader."""
 import argparse
+import concurrent.futures
+import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -26,7 +29,45 @@ def dispatch(plan, start=subprocess.Popen):
     return start(argv, cwd=Path.home(), stdin=subprocess.DEVNULL, close_fds=True)
 
 
-def show(filename):
+
+_APPIMAGE_ID = re.compile(r"(?:[0-9a-f]{12}|[0-9a-f]{64})\Z")
+
+
+def _helper_inventory(helper, fields, *flags):
+    report = pkg.read_object([helper, "list", *flags], timeout=4)
+    apps = report.get("apps")
+    if not isinstance(apps, list):
+        raise pkg.Problem("无法读取应用清单。")
+    return [{key: item[key] for key in fields if key in item} for item in apps if isinstance(item, dict)]
+
+
+def inventory():
+    from flatpak27 import managed_inventory
+    jobs = {
+        "appimages": ("AppImage", lambda: _helper_inventory(pkg.APPIMAGE,
+                        ("app_id", "name", "state", "ok", "size", "sha256"))),
+        "wine": ("Windows", lambda: _helper_inventory(pkg.WINDOWS, ("app_id", "name", "state"), "--verified")),
+        "flatpaks": ("Flatpak", managed_inventory),
+    }
+    report = dict(schema=1, unavailable=[])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(jobs)) as executor:
+        futures = {key: executor.submit(fn) for key, (_, fn) in jobs.items()}
+        for key, (title, _) in jobs.items():
+            try:
+                result = futures[key].result()
+                if key == "flatpaks":
+                    result, missing = result
+                    report["unavailable"].extend(missing)
+                if key == "appimages" and any(item.get("ok") is not True for item in result):
+                    report["unavailable"].append("部分 AppImage 记录")
+                report[key] = result
+            except (ImportError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                report[key] = []
+                report["unavailable"].append(title)
+    return report
+
+
+def show(filename, selection=None):
     import gi
     gi.require_version("Gtk","4.0")
     gi.require_version("Adw","1")
@@ -66,7 +107,7 @@ def show(filename):
             if filename:
                 self.load(filename)
             else:
-                self.library()
+                self.library(selection)
 
         def update_style(self,*_):
             (self.add_css_class if self.style.get_dark() else self.remove_css_class)("dark")
@@ -187,11 +228,26 @@ def show(filename):
             self.picker=picker
             picker.show()
 
-        def library(self):
+        def library(self, selected=None):
             def ready(results):
+                if selected:
+                    kind, app_id = selected
+                    if kind == "appimage":
+                        entry = next((i for i in results.get("apps", [])
+                                      if i.get("app_id") == app_id and i.get("ok") is True), None)
+                        if entry:
+                            self.manage(entry)
+                            return
+                    else:
+                        entry = next((i for i in results.get("flatpaks", []) if i.get("ref") == app_id), None)
+                        if entry:
+                            self.flatpak_item(entry)
+                            return
                 self.heading("安装本地软件","选择文件后先核对格式和运行环境，再由你决定是否安装。","ming-store")
                 group=Adw.PreferencesGroup(title="管理应用")
                 self.content_box.append(group)
+                if selected:
+                    self.label("应用清单已变化或暂不能读取。请重新选择应用。", "pack-warning")
                 def row(name,detail,label,cb):
                     item=Adw.ActionRow()
                     item.set_use_markup(False)
@@ -215,6 +271,8 @@ def show(filename):
                                 [pkg.APPIMAGE,"remove",value["app_id"]]), lambda _:self.library()))
                     else:
                         self.label(item.get("error") or "部分个人应用的记录不完整。请检查原始文件。","dim-label")
+                if results.get("appimage_error"):
+                    self.label("暂时无法读取此账户的 AppImage 清单。","dim-label")
                 for item in results.get("flatpaks", []):
                     row(item["name"],"Flatpak · "+item["version"],"管理",
                         lambda value=item:self.flatpak_item(value))
@@ -222,7 +280,10 @@ def show(filename):
                     self.label("暂时无法读取此账户的 Flatpak 清单。","dim-label")
                 self.button("选择软件包…",self.choose,True)
             def inventory():
-                result=pkg.read_object([pkg.APPIMAGE,"list"])
+                try:
+                    result=pkg.read_object([pkg.APPIMAGE,"list"])
+                except (ValueError,OSError,subprocess.SubprocessError):
+                    result={"apps": [], "appimage_error": True}
                 try:
                     from flatpak27 import list_apps
                     result["flatpaks"] = list_apps()
@@ -384,9 +445,29 @@ def show(filename):
 def main(argv=None):
     parser=argparse.ArgumentParser()
     parser.add_argument("file",nargs="?")
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument("--inventory", action="store_true")
+    modes.add_argument("--manage-appimage")
+    modes.add_argument("--manage-flatpak")
     args=parser.parse_args(argv)
+    if args.file and (args.inventory or args.manage_appimage is not None or args.manage_flatpak is not None):
+        parser.error("文件安装与应用管理不能同时使用。")
     if os.getuid()!=os.geteuid() or not os.getuid():
         return 3
+    if args.inventory:
+        print(json.dumps(inventory(), ensure_ascii=False))
+        return 0
+    if args.manage_appimage is not None:
+        if not _APPIMAGE_ID.fullmatch(args.manage_appimage):
+            parser.error("AppImage 应用 ID 无效。")
+        return show(None, ("appimage", args.manage_appimage))
+    if args.manage_flatpak is not None:
+        from flatpak27 import validated_ref
+        try:
+            validated_ref(args.manage_flatpak)
+        except pkg.Problem:
+            parser.error("Flatpak 应用 ID 无效。")
+        return show(None, ("flatpak", args.manage_flatpak))
     if args.file and Path(args.file).suffix.lower() in (".deb",".exe",".msi"):
         try:
             plan=pkg.inspect(args.file)

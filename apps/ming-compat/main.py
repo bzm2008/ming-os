@@ -43,7 +43,7 @@ def identity(path):
     return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 
 
-def launch(path=None, query=''):
+def launch(path=None, query='', selected=None):
     import gi
     gi.require_version('Gtk','4.0')
     gi.require_version('Adw','1')
@@ -161,16 +161,24 @@ def launch(path=None, query=''):
                     result=json.loads(p.stdout)
                     if p.returncode or not result.get('ok'):
                         return str(result.get('error') or '未完成操作。')[:200]
-                    if command=='uninstall':
+                    if command in ('uninstall', 'archive'):
                         managed.remove(row)
-                        return '已卸载。剩余文件保留在 ~/.local/share/ming-wine/recovery/。'
+                        notice = ('已从列表移除，整个兼容环境已保留在 ~/.local/share/ming-wine/recovery/。'
+                                  if command == 'archive' else
+                                  '已卸载。剩余文件保留在 ~/.local/share/ming-wine/recovery/。')
+                        return notice + str(result.get('cleanup_warning') or '')
                     return '进程已启动。请在应用窗口确认是否可用。'
                 worker([manager,command,app_id],completed,330)
-            for label,callback in (
-                    ('打开',lambda _:operation('launch')),
-                    ('卸载',lambda _:confirm('卸载 Windows 应用？',
-                        name+' 将交给卸载程序处理。成功后，剩余文件会移到本机恢复目录。','卸载',
-                        lambda:operation('uninstall')))):
+            choices = [('打开', lambda _: operation('launch'))]
+            if selected is not None:
+                choices.append(('移除并保留数据', lambda _: confirm('从列表移除 Windows 应用？',
+                    '请先关闭 '+name+'。应用的完整兼容环境会移到恢复目录，不运行厂商卸载程序，也不会释放这部分空间。',
+                    '移除并保留数据', lambda: operation('archive'))))
+            else:
+                choices.append(('卸载', lambda _: confirm('卸载 Windows 应用？',
+                    name+' 将交给厂商卸载程序处理，可能删除兼容环境内的文件。请先备份重要资料。',
+                    '卸载', lambda: operation('uninstall'))))
+            for label,callback in choices:
                 button=Gtk.Button(label=label,valign=Gtk.Align.CENTER)
                 button.connect('clicked',callback)
                 row.add_suffix(button)
@@ -223,9 +231,12 @@ def launch(path=None, query=''):
             def listed(p):
                 items=json.loads(p.stdout)
                 for item in items.get('apps',[]):
-                    manage(item)
-                return '请先尝试原生版本。仅打开此窗口不会运行安装包。'
-            worker([manager,'list'],listed,15)
+                    if selected is None or (isinstance(item, dict) and item.get('app_id') == selected):
+                        manage(item)
+                if selected is not None and not managed.get_visible():
+                    return '应用清单已变化或暂不能读取。请返回商店刷新。'
+                return '仅打开此窗口不会运行应用或卸载程序。' if selected else '请先尝试原生版本。仅打开此窗口不会运行安装包。'
+            worker([manager,'list'] + (['--verified'] if selected is not None else []),listed,15)
         def pick(_):
             file=Gtk.FileChooserNative(title='选择 Windows 安装包',transient_for=window,action=Gtk.FileChooserAction.OPEN)
             mask=Gtk.FileFilter()
@@ -252,5 +263,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('path',nargs='?',type=Path)
     parser.add_argument('--search',default='')
+    parser.add_argument('--manage')
     args=parser.parse_args()
-    raise SystemExit(launch(args.path,args.search))
+    if args.manage is not None and (args.path is not None or args.search
+                                    or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', args.manage)):
+        parser.error('Windows 应用 ID 无效。')
+    raise SystemExit(launch(args.path,args.search,args.manage))

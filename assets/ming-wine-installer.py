@@ -941,7 +941,6 @@ class WineInstaller:
             return {"ok": False, "state": "permission_denied", "error": "请以普通用户运行 Wine。"}
         app_dir = self.app_dir_for(application)
         prefix = self.prefix_for(application)
-        desktop = self.desktop_for(application)
         metadata = self._load_metadata(application) or {}
         launch_target = self._validated_launch_target(application, metadata)
         if not launch_target or metadata.get("state") not in ("installed", "installed_with_refresh_warning"):
@@ -979,32 +978,65 @@ class WineInstaller:
             error = "卸载程序已关闭，但应用文件仍存在；为避免误删数据，Ming 工具箱没有清理该兼容环境。"
             self._log("uninstall", "uninstall_cancelled_or_incomplete", application, error)
             return {"ok": False, "state": "uninstall_cancelled_or_incomplete", "error": error}
+        return self._retire(application, "uninstalled")
+
+    def _managed_target(self, app_id, metadata):
+        if (not metadata or metadata.get("schema") != "ming.wine.app.v1"
+                or metadata.get("state") not in ("installed", "installed_with_refresh_warning")
+                or metadata.get("architecture") not in ("win32", "win64")
+                or metadata.get("prefix") != str(self.prefix_for(app_id))):
+            return None
+        return self._validated_launch_target(app_id, metadata)
+
+    def archive(self, app_id):
+        """Remove a managed entry while retaining the whole Wine environment."""
+        if self.uid_getter() == 0:
+            return {"ok": False, "state": "permission_denied", "error": "请以普通用户管理 Windows 应用。"}
+        if (not isinstance(app_id, str) or not APP_ID_PATTERN.fullmatch(app_id)
+                or self.app_id(app_id) != app_id or not self._managed_target(app_id, self._load_metadata(app_id))):
+            return {"ok": False, "state": "archive_unverified",
+                    "error": "无法确认这个已安装的 Windows 应用，未移动应用或个人数据。"}
+        return self._retire(app_id, "archived")
+
+    def _retire(self, application, state):
+        app_id = self.app_id(application)
+        prefix = self.prefix_for(application)
+        saved = None
+        moved = False
+        entries = (self.desktop_for(application), self.target_desktop_dir / ("ming-wine-target-%s.desktop" % app_id))
         try:
             resolved_root = self._ensure_private_directory(self.root, create=False)
-            resolved_app = self._ensure_private_directory(app_dir, create=False)
+            resolved_app = self._ensure_private_directory(self.app_dir_for(application), create=False)
             if resolved_app.parent != resolved_root:
                 raise OSError("拒绝清理 Wine 应用目录以外的路径。")
-            # A vendor uninstaller can leave user data behind. Move the one
-            # managed prefix out of the active list, preserving its contents.
+            for entry in entries:
+                if os.path.lexists(entry):
+                    self._ensure_private_directory(entry.parent, create=False)
             recovery = self._ensure_private_directory(self.root.parent / "recovery", create=True)
-            saved = pathlib.Path(tempfile.mkdtemp(prefix=self.app_id(application) + "-", dir=str(recovery)))
+            saved = pathlib.Path(tempfile.mkdtemp(prefix=app_id + "-", dir=str(recovery)))
             os.rename(resolved_app, saved / "app")
-            try:
-                desktop.unlink()
-            except FileNotFoundError:
-                pass
-            try:
-                (self.target_desktop_dir / ("ming-wine-target-%s.desktop" % self.app_id(application))).unlink()
-            except FileNotFoundError:
-                pass
+            moved = True
+            for entry in entries:
+                try:
+                    entry.unlink()
+                except FileNotFoundError:
+                    pass
         except OSError as exc:
             self._log("uninstall", "cleanup_failed", application, exc)
+            if moved:
+                return {"ok": True, "state": state, "prefix": str(prefix), "recovery": str(saved / "app"),
+                        "cleanup_warning": "已保留数据，部分桌面入口未能移除，刷新后检查。"}
+            if saved:
+                try:
+                    saved.rmdir()
+                except OSError:
+                    pass
             return {"ok": False, "state": "cleanup_failed", "error": self._redact(exc)}
         self._refresh_desktop()
-        self._log("uninstall", "uninstalled", application)
-        return {"ok": True, "state": "uninstalled", "prefix": str(prefix), "recovery": str(saved / "app")}
+        self._log("uninstall", state, application)
+        return {"ok": True, "state": state, "prefix": str(prefix), "recovery": str(saved / "app")}
 
-    def list_apps(self):
+    def list_apps(self, *, verified=False):
         items = []
         try:
             self._ensure_private_directory(self.root, create=False)
@@ -1030,24 +1062,29 @@ class WineInstaller:
                 data = json.loads(metadata_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if isinstance(data, dict) and data.get("app_id") == app_dir.name:
+            if (isinstance(data, dict) and data.get("app_id") == app_dir.name
+                    and (not verified or (self.app_id(app_dir.name) == app_dir.name
+                                          and self._managed_target(app_dir.name, data)))):
                 items.append(data)
         return items
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="ming-wine-installer")
-    parser.add_argument("action", choices=("runtime", "inspect", "install", "portable", "launch", "run", "uninstall", "list"))
+    parser.add_argument("action", choices=("runtime", "inspect", "install", "portable", "launch", "run", "uninstall", "archive", "list"))
     parser.add_argument("value", nargs="?")
     parser.add_argument("--reviewed", help="identity returned by inspect")
+    parser.add_argument("--verified", action="store_true", help="verify managed application records for list")
     args = parser.parse_args(argv)
+    if args.verified and args.action != "list":
+        parser.error("--verified only applies to list")
     installer = WineInstaller()
     if installer.uid_getter() == 0:
         result = {"ok": False, "state": "permission_denied", "error": "请以普通用户运行 Windows 兼容助手。"}
     elif args.action == "runtime":
         result = installer.detect_runtime()
     elif args.action == "list":
-        result = {"ok": True, "state": "listed", "apps": installer.list_apps()}
+        result = {"ok": True, "state": "listed", "apps": installer.list_apps(verified=args.verified)}
     elif not args.value:
         result = {"ok": False, "state": "invalid_request", "error": "缺少应用或安装文件。"}
     elif args.action == "inspect":
@@ -1061,6 +1098,8 @@ def main(argv=None):
         result = installer.launch(args.value)
     elif args.action == "run":
         result = installer.run_foreground(args.value)
+    elif args.action == "archive":
+        result = installer.archive(args.value)
     else:
         result = installer.uninstall(args.value)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
