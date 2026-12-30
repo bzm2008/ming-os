@@ -735,6 +735,13 @@ class Probe:
                 self.require_offline()
                 probe = runpy.run_path(str(ROOT / "session_probe.py"))["SessionProbe"]
                 self.residence = probe(self.app, self.owned, self.running(), int(pid))
+                action = ROOT / "tray_action.py"
+                if action.is_file():
+                    require(action.resolve() == action and action.stat().st_uid == 0
+                            and not action.stat().st_mode & 0o022, "readback")
+                    self.tray_visible = runpy.run_path(str(action))["observe_visible"](self, check, owner)
+                    self.require_offline()
+                    require(check["run"]("xdotool", "getwindowpid", wid) == str(pid), "window-open")
             check["run"]("wmctrl", "-i", "-c", wid)
             self.advance("first" if self.stage == "offline" else "reopened", "still-running")
             return True
