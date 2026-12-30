@@ -489,6 +489,30 @@ class MarketGTK(unittest.TestCase):
                                    "automatic_download":False,"installed":False}
         self.capture("portable-saber")
 
+    def transfer_case(self):
+        self.nav("home")
+        self.settle(.35)
+        heading, _, elapsed = self.enter_search("局域网互传", ())
+        self.assertIn("搜索结果", heading.get_text())
+        title = "LocalSend（局域网互传）"
+        card = self.wait(lambda w: isinstance(w,self.Gtk.Button) and w.has_css_class("store-shortcut")
+                         and "个人应用 · AppImage" in (w.get_tooltip_text() or "")
+                         and any(v.get_text()==title for v in self.labels(w)), self.page)
+        self.reveal(card)
+        labels = self.result_measurement(card)
+        self.assertIn("查看", self.button_labels(card.get_parent()))
+        self.choose(card)
+        self.heading(title)
+        button = self.button(self.page, "查看本机状态")
+        self.reveal(button)
+        self.assertTrue(button.get_sensitive())
+        self.assertFalse({"安装", "授权并安装", "预览更新", "确认更新"} & set(self.button_labels(self.page)))
+        self.assertTrue(any("1.19.1" in v.get_text() for v in self.labels(self.page)))
+        self.assertTrue(any("确认安装或更新后才会联网下载" in v.get_text() for v in self.labels(self.page)))
+        self.report["portable_transfer"] = dict(query="局域网互传", labels=labels, elapsed_ms=elapsed,
+                identity="localsend", state_review_visible=True, downloaded=False, installed=False)
+        self.capture("portable-localsend")
+
     def test_native_market(self):
         self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
         self.capture("home")
@@ -501,6 +525,7 @@ class MarketGTK(unittest.TestCase):
         for index, (key, query, url) in enumerate(DETAILS):
             self.record_case("detail:" + key, self.detail_case, index, key, query, url)
         self.record_case("personal-saber", self.portable_case)
+        self.record_case("personal-localsend", self.transfer_case)
         self.report["scenario_completed"] = True
         self.assertFalse(self.report["errors"], self.report["errors"])
 
