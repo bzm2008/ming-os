@@ -2,6 +2,7 @@
 import errno
 import hashlib
 import http.client
+from html.parser import HTMLParser
 import os
 import socket
 import ssl
@@ -22,8 +23,20 @@ WPS = ("https://wps-linux-personal.wpscdn.cn/wps/download/ep/Linux2023/30327/"
 WEB = "https://linux.wps.cn/"
 # Each tuple binds the page/selector, final public path, expected length,
 # and when available the SHA-256 returned directly by the publisher.
+MEITU_PAGE = "https://pc.meitu.com/ai-ps"
+MEITU_OBJECTS = {
+    "meitu-kylin": ("mtxx-x86_64-2.0.4.deb", 96557744),
+    "meitu-uos": ("com.meitu.mtxx_2.0.4_x86_64.deb", 57915924),
+    "meitu-fangde": ("zkfd_5.0_mtxx-x86_64-2.0.4.deb", 147390304),
+}
 STATIC = {
+    **{key: (MEITU_PAGE, "https://xiuxiupc-dl.meitudata.com/" + filename, size, None)
+       for key, (filename, size) in MEITU_OBJECTS.items()},
     # Static discovery only. No redistribution or publisher signature claim.
+    "tencent-docs": ("https://docs.qq.com/api/package/get?channel_id=30001&version_id=latest&package_name=TencentDocs-x64.deb",
+                     "https://desktop-gz.docs.qq.com/Installer/30001/3.15.0/TencentDocs-x64.deb",387385044,None),
+    "mailmaster": ("https://u.163.com/linuxds", "https://res.126.net/dl/client/linuxmail/dashi/mail.deb",
+                   103549100,None),
     "wolai": ("", "https://cdn.wostatic.cn/dist/installers/wolai_1.3.5_amd64.deb",67446120,None),
     "wolai-previous": ("", "https://cdn.wostatic.cn/dist/installers/wolai_1.2.12_amd64.deb",63830268,None),
     "brave": ("", "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_1.101.68_amd64.deb",
@@ -107,17 +120,37 @@ class BoundRedirect(HTTPRedirectHandler):
 
 
 def metadata(url):
+    limit = 512*1024 if url == MEITU_PAGE else 128*1024
     request=Request(url, headers={"User-Agent":"Ming-Store/1"})
     with build_opener(BoundRedirect(url,url)).open(request,timeout=25) as remote:
-        data=remote.read(128*1024+1)
-        require(remote.status==200 and remote.geturl()==url and len(data)<=128*1024,"metadata")
+        data=remote.read(limit+1)
+        require(remote.status==200 and remote.geturl()==url and len(data)<=limit,"metadata")
         return data.decode("utf-8")
+
+
+class _PublishedX86(HTMLParser):
+    """Accept actual anchors only. Never execute the publisher's page or its scripts."""
+    def __init__(self):
+        super().__init__()
+        self.objects = set()
+
+    def handle_starttag(self, tag, attrs):
+        urls = [value for key, value in attrs if key=="href" and value]
+        if tag=="a" and len(urls)==1 and urls[0].startswith("https://xiuxiupc-dl.meitudata.com/") and "x86_64" in urls[0]:
+            self.objects.add(urls[0])
 
 
 def release(app, read=metadata):
     entry,expected,size,sha=STATIC[app]
     url=entry or expected
-    if app=="classin":
+    if app in MEITU_OBJECTS:
+        require(entry == MEITU_PAGE and sha is None, "identity")
+        parser=_PublishedX86()
+        parser.feed(read(entry))
+        parser.close()
+        require(parser.objects == {STATIC[k][1] for k in MEITU_OBJECTS}, "release-changed")
+        url=validate_url(expected,expected)
+    elif app=="classin":
         rows=json.loads(read(entry))
         require(type(rows) is list and 2<=len(rows)<=256 and all(type(r) is dict for r in rows),"metadata")
         def published(name):
@@ -226,6 +259,15 @@ def fetch_bound(url, expected, size, sha, dest, report, start):
 
 def acquire(app, dest, report):
     report["stage"]="metadata"
+    if app in ("tencent-docs","mailmaster"):
+        report.update(static_only=True, release_hold=True, new_application_count=0,
+                      store_direct_install=False, independent_signature_verified=False,
+                      authorized_for_redistribution=False, update_verified=False)
+    if app in MEITU_OBJECTS:
+        report.update(static_only=True, release_hold=True, source_page=MEITU_PAGE, brand="meitu",
+                      new_application_count=0, distribution_variant=app.split("-")[1],
+                      independent_signature_verified=False, authorized_for_redistribution=False,
+                      store_direct_install=False, disk_growth_tested=False, update_verified=False)
     url,expected,size,sha=release(app)
     start=time.monotonic()
     report.update(host=urlsplit(expected).hostname, publisher_sha256=sha,

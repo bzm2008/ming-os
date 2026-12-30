@@ -123,6 +123,16 @@ def inspect(path, report):
         report["mixed_case_package"] = True
     require((SAFE.fullmatch(info["Package"]) or raw_todesk) and re.fullmatch("[a-zA-Z0-9:~+.-]{1,120}",info["Version"])
             and info["Architecture"]=="amd64" and all("://" not in value for value in data))
+    if report["app"] in ("tencent-docs","mailmaster"):
+        require(report["static_only"] is True and report["release_hold"] is True
+                and report["store_direct_install"] is False and report["new_application_count"]==0
+                and report["bytes"]==sources.STATIC[report["app"]][2],"identity")
+    if report["app"] in sources.MEITU_OBJECTS:
+        require(report["static_only"] is True and report["release_hold"] is True
+                and report["new_application_count"] == 0 and report["brand"]=="meitu"
+                and report["store_direct_install"] is False
+                and report["bytes"] == sources.MEITU_OBJECTS[report["app"]][1], "identity")
+        report["version_matches_selector"] = info["Version"] == "2.0.4"
     if report["app"] == "baidunetdisk":
         require(report["static_only"] is True and report["release_hold"] is True
                 and report["store_direct_install"] is False and report["bytes"] == 265624332

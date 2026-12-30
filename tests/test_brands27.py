@@ -162,3 +162,35 @@ def test_publisher_partial_restart_is_exact_and_never_overwrites(tmp_path, monke
     with pytest.raises(ValueError,match="hash-mismatch"):
         action(url,url,len(payload),"a"*64,tmp_path/"second",report,0)
     assert len(attempts)==3 and list(tmp_path.iterdir())==[dest]
+
+
+def test_meitu_distro_targets_are_one_held_brand_and_must_remain_on_the_official_page():
+    targets=src["MEITU_OBJECTS"]
+    assert set(targets)=={"meitu-uos","meitu-kylin","meitu-fangde"}
+    links=[src["STATIC"][k][1] for k in targets]
+    doc="".join('<a href="%s">Linux</a>' % item for item in links)
+    for key in targets:
+        page, url, expected, sha=src["STATIC"][key]
+        assert page=="https://pc.meitu.com/ai-ps"
+        assert sha is None and expected>50000000
+        assert src["release"](key,lambda _:doc+doc)==(url,url,expected,None)
+        for changed in (doc.replace(url,url+"?other"),doc.replace(url,""),doc.replace(url,url+".exe"),
+                        doc.replace(url,url.replace("meitudata.com","meitudata.com.invalid")),
+                        "<script>"+doc+"</script>", '<span data-href="'+url+'">X</span>'):
+            with pytest.raises(ValueError):
+                src["release"](key,lambda _:changed)
+
+
+def test_office_and_mail_follow_only_the_single_official_object():
+    from urllib.request import Request
+    for key in ("tencent-docs", "mailmaster"):
+        url, dest, length, sig=src["release"](key)
+        assert url != dest and length in (387385044,103549100) and sig is None
+        handler=src["BoundRedirect"](url,dest)
+        request=Request(url,headers={"User-Agent":"Ming-Store/1"})
+        target=handler.redirect_request(request,None,302,"",{},dest+"?fixture=once")
+        assert target.full_url==dest+"?fixture=once"
+        with pytest.raises(ValueError):
+            handler.redirect_request(target,None,302,"",{},dest)
+        with pytest.raises(ValueError):
+            handler.redirect_request(request,None,302,"",{},dest.replace(".deb","-other.deb"))
