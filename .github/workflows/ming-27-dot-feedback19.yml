@@ -1,8 +1,8 @@
-name: Ming 27 exact candidate 21 private remaining Office management and workload
+name: Ming 27 exact candidate 21 private remaining verified fixture contract
 on:
   push:
     branches: [dot/qa21-remaining]
-    paths: ['tools/qa/dot-feedback19/remaining-request']
+    paths: ['tools/qa/dot-feedback19/remaining-final-request']
 permissions:
   actions: read
   contents: read
@@ -23,6 +23,7 @@ jobs:
           cmp tools/qa/dot-feedback19/request tools/qa/dot-feedback19/diagnostic-request
           cmp tools/qa/dot-feedback19/request tools/qa/dot-feedback19/wire-repair-request
           cmp tools/qa/dot-feedback19/request tools/qa/dot-feedback19/remaining-request
+          cmp tools/qa/dot-feedback19/request tools/qa/dot-feedback19/remaining-final-request
           python3 -B -m unittest discover -s tests -p test_dot_feedback19.py
           python3 -B -c 'import sys; sys.path.insert(0,"tools/qa/dot-feedback19"); from case import pin; from pathlib import Path; print(pin(Path("tools/qa/dot-feedback19/request").read_text()))'
       - id: image
@@ -37,7 +38,7 @@ jobs:
             .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
             .head_branch=="codex/ming-os-27-release" and .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
-            [.jobs[] | select(.name=="image" and .conclusion=="success")] | length==1'
+            [.jobs[] | select(.name=="image" and .id==163232077010 and .conclusion=="success")] | length==1'
           gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
           jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$bytes" '
               .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
@@ -87,7 +88,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming27-dot-feedback21-remaining
+          name: ming27-dot-feedback21-remaining-final
           path: ${{ runner.temp }}/feedback19/
           if-no-files-found: error
           retention-days: 14
