@@ -126,6 +126,15 @@ jobs:
           RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update -qq && \
               apt-get install --no-install-recommends -yqq ca-certificates gpgv python3
           DOCKER
+          echo '{"stage":"archive-aliases","release_hold":true,"release_approved":false}' > "$RUNNER_TEMP/pair-report.json"
+          timeout --kill-after=5s 350s docker run --rm --init --platform linux/amd64 --user "$(id -u):$(id -g)" \
+            --network none --read-only --security-opt=no-new-privileges --cap-drop=ALL --memory=1536m --cpus=2 \
+            --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -v "$PWD/tools/qa:/qa:ro" -v "$RUNNER_TEMP/objects:/objects:ro" \
+            ming-pair-deps /usr/bin/python3 -IB /qa/localbrands27/pair_media.py inspect-aliases 115life \
+              > "$RUNNER_TEMP/archive-aliases.json"
+          test "$(wc -c < "$RUNNER_TEMP/archive-aliases.json")" -lt 2048
+          echo '{"stage":"dependencies","release_hold":true,"release_approved":false}' > "$RUNNER_TEMP/pair-report.json"
           timeout --kill-after=8s 450s docker run --rm --init --platform linux/amd64 --user "$(id -u):$(id -g)" \
             --read-only --cap-drop=ALL --security-opt=no-new-privileges --memory=1536m --cpus=2 \
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=384m -e LC_ALL=C \

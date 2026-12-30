@@ -121,8 +121,33 @@ def plan(app):
     return data
 
 
+# These are the only two direct spellings from /usr/bin/115life. Do not
+# normalize arbitrary link text, traverse other aliases or accept wrappers.
+LIFE_TARGETS={"absolute":"/opt/115life/Life115","relative":"../../opt/115life/Life115"}
+
+
+def life_aliases(records):
+    require(type(records) is dict and set(records)==set(SUFFIX), "alias-record")
+    shapes={}
+    for stage,suffix in SUFFIX.items():
+        name="115life"+suffix
+        row=records[stage]
+        require(row["shape"] in LIFE_TARGETS and row==dict(
+            shape=row["shape"], package_sha256=PINS[name]["sha256"],
+            program_sha256=STATIC[name]["files"]["program"]["sha256"],
+            direct=True,root_link=True,secure_parents=True,helper_absent=True,
+            desktop_shadows_absent=True), "alias-record")
+        shapes[stage]=row["shape"]
+    return shapes
+
+
 def valid_plan(value):
     expected=plan(APP)
+    if APP=="115life":
+        aliases=value.get("archive_aliases")
+        require(type(aliases) is dict and set(aliases)==set(SUFFIX)
+                and all(v in LIFE_TARGETS for v in aliases.values()),"alias-record")
+        expected["archive_aliases"]=aliases
     require({k:v for k,v in value.items() if k!="dependencies"}==expected, "changed-plan")
     deps=value.get("dependencies",[])
     require(type(deps) is list and len(deps)<=64 and (bool(deps)==(APP in ROOTS)), "dependencies")

@@ -24,6 +24,8 @@ def configure():
     base.ELECTRON={"wolai"}
     base.WEBKIT |= {"115life"}
     base.FLAGS+=("no_capture_device","no_unplanned_helper","helper_checked","alias_checked")
+    base.FLAGS+=("shadow_home","shadow_local","helper_present","alias_present","alias_from_package",
+                 "alias_secure_parents","alias_root_symlink","alias_exact_target","alias_same_file")
     base.MARKER=base.HOME/"localbrands-sample.md"
 
 
@@ -58,10 +60,28 @@ def installed_files(plan,stage,data):
         require(local.secure(path,owned,case.APP) and base.payload_matches(path,meta)
                 and path.stat().st_size==meta["bytes"] and path.stat().st_nlink==1
                 and stat.S_IMODE(path.stat().st_mode)==int(meta["mode"],8),"binary-owner")
-    require(not any(os.path.lexists(p) for p in (
-        base.HOME/".local/share/applications"/case.DESKTOP,Path("/usr/local/share/applications")/case.DESKTOP,
-        case.ALIAS,case.HELPER)), "desktop-shadow")
-    data.update(no_unplanned_helper=True,prior_program=True)
+    alias=Path(case.ALIAS)
+    target=Path(case.EXECUTABLE)
+    data.update(shadow_home=os.path.lexists(base.HOME/".local/share/applications"/case.DESKTOP),
+                shadow_local=os.path.lexists(Path("/usr/local/share/applications")/case.DESKTOP),
+                helper_present=os.path.lexists(case.HELPER),alias_present=os.path.lexists(alias))
+    require(not data["shadow_home"] and not data["shadow_local"],"desktop-shadow")
+    require(not data["helper_present"],"helper")
+    require(data["alias_present"],"alias")
+    link=alias.lstat()
+    data.update(alias_from_package=case.ALIAS in owned and base.single_owner(alias,case.APP),
+                alias_secure_parents=all(parent.resolve()==parent and parent.is_dir()
+                    and parent.stat().st_uid==parent.stat().st_gid==0
+                    and not parent.stat().st_mode&0o7022 for parent in (*alias.parents,*target.parents)),
+                alias_root_symlink=stat.S_ISLNK(link.st_mode) and stat.S_IMODE(link.st_mode)==0o777
+                    and link.st_uid==link.st_gid==0 and link.st_nlink==1)
+    require(data["alias_from_package"] and data["alias_secure_parents"] and data["alias_root_symlink"],"alias")
+    data["alias_exact_target"]=os.readlink(alias)==case.LIFE_TARGETS[plan["archive_aliases"][stage]]
+    require(data["alias_exact_target"],"alias")
+    data["alias_same_file"]=(alias.resolve()==target and alias.samefile(target) and
+                             base.digest(alias)==plan[stage]["payload"]["program"]["sha256"])
+    require(data["alias_same_file"],"alias")
+    data.update(no_unplanned_helper=True,prior_program=True,alias_verified=True)
     return owned
 
 

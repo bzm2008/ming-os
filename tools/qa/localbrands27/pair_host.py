@@ -214,7 +214,26 @@ def payload(g,vm,stage,row):
                     and not g.statns(db)["st_mode"]&0o022 and g.filesize(db)<8192
                     and case.EXECUTABLE.encode() in g.read_file(db).splitlines(),"alternative")
     else:
-        require(not any(exists(g,p) for p in (case.ALIAS,case.HELPER)),"unexpected helper")
+        path=case.ALIAS
+        require(row["alias_present"] and not any(row[k] for k in ("shadow_home","shadow_local","helper_present")),
+                "shadow")
+        for parent in Path(path).parents:
+            info=g.lstatns(str(parent))
+            require(g.realpath(str(parent))==str(parent) and stat.S_ISDIR(info["st_mode"])
+                    and info["st_uid"]==info["st_gid"]==0 and not info["st_mode"]&0o7022,"unsafe alias parent")
+        info=g.lstatns(path)
+        row["alias_root_symlink"]=(stat.S_ISLNK(info["st_mode"]) and info["st_uid"]==info["st_gid"]==0
+                                   and info["st_nlink"]==1 and stat.S_IMODE(info["st_mode"])==0o777)
+        require(row["alias_root_symlink"],"alias metadata")
+        row["alias_direct"]=g.readlink(path)==case.LIFE_TARGETS[vm.plan["archive_aliases"][stage]]
+        require(row["alias_direct"] and g.realpath(path)==case.EXECUTABLE,"alias target")
+        owned="/var/lib/dpkg/info/115life.list"
+        require(g.is_file(owned) and g.realpath(owned)==owned and g.statns(owned)["st_uid"]==0
+                and not g.statns(owned)["st_mode"]&0o022 and g.filesize(owned)<4*1024**2,"ownership list")
+        files=g.read_file(owned).splitlines()
+        row["alias_ownership"]=all(files.count(p.encode())==1 for p in (path,case.EXECUTABLE))
+        row["alias_digest"]=g.checksum("sha256",path)==vm.plan[stage]["payload"]["program"]["sha256"]
+        require(row["alias_ownership"] and row["alias_digest"],"alias identity")
     row["payload_verified"]=True
 
 
@@ -232,7 +251,9 @@ def safe_cycle(row,phase,plan):
                 return False
             if data.get("helper_4755") is not (row.get("helper_mode")=="0o4755"):
                 return False
-        elif not flags("no_unplanned_helper"):
+        elif not (flags("no_unplanned_helper","alias_verified","alias_exact_target","alias_same_file",
+                        "alias_root_symlink","alias_from_package","alias_secure_parents")
+                  and all(row.get(k) is True for k in ("alias_root_symlink","alias_ownership","alias_digest","alias_direct"))):
             return False
     if phase in ("first","reopen"):
         return (not row.get("submitted") and flags("window_stable","command_exact","entry_verified")
@@ -276,6 +297,10 @@ def inspect(vm,phase,done):
         row["prior_documents_unchanged"]=vm.documents==template.personal(g,vm.uid)
         row["extra_policies_unchanged"]=vm.policies==policies(g)
         row["mime"]=mime_delta(vm.mime,mime(g),case.APP)
+        if case.APP=="115life":
+            row.update(alias_present=exists(g,case.ALIAS),helper_present=exists(g,case.HELPER),
+                       shadow_home=exists(g,HOME+"/.local/share/applications/"+case.DESKTOP),
+                       shadow_local=exists(g,"/usr/local/share/applications/"+case.DESKTOP))
         if phase=="remove":
             row.update(removed_files=not any(exists(g,p) for p in reserved()),
                        alias_left=exists(g,case.ALIAS),helper_left=exists(g,case.HELPER),
@@ -337,6 +362,9 @@ def main(folder,app):
         case.check_static(app+suffix,folder/stage/"static.json")
     guest.bind(app)
     plan=case.plan(app)
+    if app=="115life":
+        plan["archive_aliases"]=case.life_aliases(case.read(folder/"archive-aliases.json"))
+        report["archive_aliases"]=plan["archive_aliases"]
     objects=folder/"objects"
     medium=objects/"pair.iso"
     require(medium.resolve()==medium and medium.is_file() and medium.stat().st_nlink==1

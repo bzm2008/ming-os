@@ -1,5 +1,8 @@
 """Static and synthetic negative controls only. Never instantiate a guest or touch a profile."""
 from copy import deepcopy
+import hashlib
+import io
+import tarfile
 import json
 from pathlib import Path
 import runpy
@@ -12,10 +15,11 @@ from types import SimpleNamespace
 ROOT=Path(__file__).resolve().parents[1]
 HERE=ROOT/"tools/qa/localbrands27"
 with patch.dict(sys.modules), patch.object(sys,"path",sys.path.copy()):
-    for key in ("office_guest","office_host","contract","pair_guest","pair_contract","domestic_guest",
+    for key in ("office_guest","office_host","contract","review","pair_guest","pair_contract","domestic_guest",
                 "domestic_probe","vm_guest","vm_run","vm_scope","vm_evidence","vendor_probe","vendor_guest"):
         sys.modules.pop(key,None)
     host=runpy.run_path(str(HERE/"pair_host.py"))
+    media=runpy.run_path(str(HERE/"pair_media.py"))
 
 case,guest=host["case"],host["guest"]
 
@@ -24,6 +28,7 @@ def plan(app):
     guest.bind(app)
     p=case.plan(app)
     if app=="115life":
+        p["archive_aliases"]={"old":"absolute","new":"relative"}
         p["dependencies"]=[dict(package="libwebkit2gtk-4.1-0",architecture="amd64",version="1.0",
                                 file="libwebkit2gtk-4.1-0_1.0_amd64.deb",sha256="a"*64,size=42)]
     return p
@@ -70,6 +75,71 @@ class OfflinePairs(unittest.TestCase):
             case.bind(app)
             with self.assertRaises(ValueError):
                 case.valid_plan(bad)
+
+    def test_archive_alias_receipts(self):
+        name="115life"
+        target=case.APPS[name][1]
+        program=b"synthetic"
+        def stream(link=target,uid=0,mode=0o755,extra="",body=program):
+            raw=io.BytesIO()
+            with tarfile.open(fileobj=raw,mode="w") as archive:
+                for parent in (".","usr","usr/bin","opt","opt/115life"):
+                    entry=tarfile.TarInfo(parent)
+                    entry.type=tarfile.DIRTYPE
+                    entry.mode=mode
+                    archive.addfile(entry)
+                entry=tarfile.TarInfo(target[1:])
+                entry.mode=0o755
+                entry.size=len(body)
+                archive.addfile(entry,io.BytesIO(body))
+                if link:
+                    entry=tarfile.TarInfo("usr/bin/115life")
+                    entry.type=tarfile.SYMTYPE
+                    entry.linkname=link
+                    entry.uid=uid
+                    entry.mode=0o777
+                    archive.addfile(entry)
+                if extra:
+                    archive.addfile(tarfile.TarInfo(extra))
+            raw.seek(0)
+            return raw
+        records={}
+        fake=dict(mode="0o755",sha256=hashlib.sha256(program).hexdigest(),bytes=len(program))
+        with patch.dict(case.STATIC[name]["files"],program=fake), patch.dict(case.STATIC[name+"-previous"]["files"],program=fake):
+            for stage,suffix in case.SUFFIX.items():
+                records[stage]=media["alias_tree"](stream(),name+suffix)
+            self.assertEqual(case.life_aliases(records),dict(old="absolute",new="absolute"))
+            self.assertEqual(media["alias_tree"](stream("../../opt/115life/Life115"),name)["shape"],"relative")
+            for kwargs in (dict(link="/tmp/other"),dict(link="/opt/115life/../115life/Life115"),
+                           dict(link=""),dict(uid=1000),dict(mode=0o775),dict(body=b"synthetix"),
+                           dict(extra="opt/115life/chrome-sandbox"),dict(extra="usr/bin/115life"),
+                           dict(extra="usr/local/share/applications/life115.desktop")):
+                with self.assertRaises(ValueError):
+                    media["alias_tree"](stream(**kwargs),name)
+            records["old"]["shape"]="indirect"
+            with self.assertRaises(ValueError):
+                case.life_aliases(records)
+        p=plan("115life")
+        p.pop("archive_aliases")
+        with self.assertRaises(ValueError):
+            case.valid_plan(p)
+
+    def test_alias_helper_flags_are_checked(self):
+        p=plan("115life")
+        flags=("alias_from_package","alias_same_file","alias_root_symlink","alias_secure_parents",
+               "alias_verified","alias_exact_target","no_unplanned_helper","userns_checked","offline",
+               "input_verified","media_readonly","no_vendor_interaction","marker_retained","staging_clean",
+               "audit_clean","no_capture_device","window_stable","command_exact","entry_verified")
+        data=dict.fromkeys(flags,True)
+        data.update(userns_usable=True,outcome="done",sandbox_disabled=False,descendant_unsafe=False,
+                    width=500,height=520,process_count=1)
+        row=dict(guest=data,events=case.expected_steps("first"),qmp_readonly=True,alias_digest=True,
+                 alias_direct=True,alias_ownership=True,alias_root_symlink=True)
+        self.assertTrue(host["safe_cycle"](row,"first",p))
+        for key in flags[:7]:
+            self.assertFalse(host["safe_cycle"](dict(row,guest=dict(data,**{key:False})),"first",p))
+        for key in ("alias_digest","alias_direct","alias_ownership","alias_root_symlink"):
+            self.assertFalse(host["safe_cycle"](dict(row,**{key:False}),"first",p))
 
     def test_apt_rejects_extra_changes(self):
         p=plan("115life")
@@ -151,7 +221,7 @@ class OfflinePairs(unittest.TestCase):
         text=(ROOT/".github/workflows/ming-27-localbrands-guest.yml").read_text()
         for part in ("branches: [codex/ming-os-27-release]","paths: ['tools/qa/localbrands27/guest-request']",
                      "unshare --net -- env -i","--cap-drop=ALL","no-new-privileges","pair-report.json",
-                     "max-parallel: 2","timeout -k","52579111441","/input:ro","pair_media.py dependencies 115life"):
+                     "max-parallel: 2","--network none --read-only","/objects:ro","inspect-aliases 115life","timeout -k","52579111441","/input:ro","pair_media.py dependencies 115life"):
             self.assertIn(part,text)
         for part in ("workflow_dispatch","pull_request","--privileged","self-hosted","--no-sandbox","purge"):
             self.assertNotIn(part,text)
