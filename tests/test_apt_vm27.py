@@ -28,13 +28,16 @@ class AptVMTests(unittest.TestCase):
     def test_control_only_uses_synthetic_mount_and_reports_finite_fields(self):
         m=load("mount_view")
         original="/opt/kingsoft/.auth"
-        spec={"COMMON":("PrivatePIDs=yes",), "STATE":original,
-              "PROPERTIES":("PrivatePIDs=yes","TemporaryFileSystem="+original+":ro,nosuid,nodev,noexec,mode=0700",
-                            "ReadOnlyPaths="+original)}
+        base=("PrivatePIDs=yes","ProtectHome=tmpfs")
+        mask="TemporaryFileSystem="+original+":ro,nosuid,nodev,noexec,mode=0700"
+        spec={"COMMON":base, "STATE":original, "PROPERTIES":base+(mask,)}
         variants=m.properties(spec)
-        self.assertEqual(len(variants),4)
-        self.assertTrue(all(original not in v and (v.startswith("Private") or str(m.DEMO) in v)
+        self.assertEqual(set(variants),{"current","combined","separate"})
+        self.assertTrue(all(original not in v and (v in base or str(m.DEMO) in v or str(m.EMPTY) in v)
                             for seq in variants.values() for v in seq))
+        self.assertEqual(variants["current"],base+(mask.replace(original,str(m.DEMO)),))
+        self.assertNotIn(str(m.EMPTY)," ".join(variants["current"]))
+        self.assertTrue(all("ProtectHome=tmpfs" in row for row in variants.values()))
         shapes={k:dict(dict.fromkeys(m.KEYS,True),mode=0o700) for k in variants}
         self.assertEqual(m.schema(shapes),shapes)
         for bad in (dict(mode="private"),dict(mode=True),dict(state="private"),dict(accepted=1)):

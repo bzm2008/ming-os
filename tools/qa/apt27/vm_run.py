@@ -65,7 +65,7 @@ def prepare(vm):
     require(source.is_file() and source.resolve() == source and source.stat().st_size < 65536, "dependency cache")
     vm.proof = proof = json.loads(source.read_bytes())
     with appliance(vm, False) as (g, build):
-        vm.mount_fixture = ((HERE / "vm-recheck").read_text().strip() == "04 synthetic service view on 15"
+        vm.mount_fixture = ((HERE / "vm-recheck").read_text().strip() == "05 synthetic owner probe on 16"
                             and build["source_commit"] == mount_view.SRC)
         vm.original = verify_product(vm, g)
         vm.report["installed_payloads"] = vm.original
@@ -134,9 +134,11 @@ StandardError=null
         if vm.mount_fixture:
             require(vm.report["iso_sha256"] == mount_view.IMAGE and build["build_id"] == mount_view.ID
                     and g.checksum("sha256",str(mount_view.SERVICE)) == mount_view.EXPECTED
-                    and not g.exists("/opt/kingsoft"), "wrong image for synthetic check")
-            unit = "/etc/systemd/system/ming-qa-view15.service"
-            link = "/etc/systemd/system/multi-user.target.wants/ming-qa-view15.service"
+                    and not g.exists("/opt/kingsoft") and g.realpath("/home") == "/home"
+                    and not g.exists(str(mount_view.EMPTY)) and not g.is_symlink(str(mount_view.EMPTY)),
+                    "wrong image for synthetic check")
+            unit = "/etc/systemd/system/ming-qa-view16.service"
+            link = "/etc/systemd/system/multi-user.target.wants/ming-qa-view16.service"
             for key in (unit, link, str(mount_view.DEMO), str(mount_view.FILE), str(mount_view.OUT)):
                 require(not g.exists(key) and not g.is_symlink(key) and
                         g.realpath(str(Path(key).parent)) == str(Path(key).parent), "fixture exists")
@@ -162,7 +164,7 @@ ExecStart=/usr/bin/python3 -IB {mount_view.FILE}
 TimeoutStartSec=60
 """.encode())
             g.chmod(0o644,unit)
-            g.ln_s("../ming-qa-view15.service",link)
+            g.ln_s("../ming-qa-view16.service",link)
 
 
 def read_evidence(vm, g, phase):
@@ -200,8 +202,9 @@ def readback(vm, phase, completed):
         require(verify_product(vm, g) == vm.original, "source, policy or mirrors changed")
         if vm.mount_fixture and phase=="reject":
             proof=str(mount_view.OUT)
-            require(g.is_file(proof) and g.realpath(proof)==proof and 0<g.filesize(proof)<=2048
+            require(g.is_file(proof) and g.realpath(proof)==proof and 0<g.filesize(proof)<=3072
                     and g.statns(proof)["st_uid"]==0 and g.statns(proof)["st_nlink"]==1
+                    and not g.exists(str(mount_view.EMPTY)) and not g.is_symlink(str(mount_view.EMPTY))
                     and g.read_file(str(mount_view.FLAG))==b"inert\n", "no mount control")
             vm.report["synthetic_mounts"]=mount_view.schema(json.loads(g.read_file(proof)))
             save(vm,"mount-control")

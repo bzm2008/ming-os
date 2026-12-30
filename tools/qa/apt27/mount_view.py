@@ -18,12 +18,16 @@ OUT = ROOT / "mount-result.json"
 DEMO = ROOT / "synthetic-volume"
 FLAG = DEMO / "placeholder"
 SERVICE = Path("/usr/local/lib/ming-os/ming_wps_maintenance.py")
-EXPECTED = "6907a0af6bcf4d72f9a54ed5f855b587e8f864c239e8e0077f12e986ddee38b6"
-SRC = "6c83cdac6d01db98446635918f92511bf0a2d1da"
-IMAGE = "f54aba395e74fe5447af1d9d0180b18cdf867aa698901e09d5c29700fc39ed84"
-ID = "2700-release-6c83cdac6d01-20261230T063030Z"
+EXPECTED = "c5c9bfd2e11998351da54cd5439b1702ab24bd139b20c2f7ac2294ff706d0c72"
+SRC = "5621d4db7bcd28d08541cdaf51802ac963af27ee"
+IMAGE = "e55e952d6e59c9748ab63e5ecaced4a925662fff589883e84496e5b19567c147"
+ID = "2700-release-5621d4db7bcd-20261230T071019Z"
+EMPTY = Path("/home/ming-maintenance-empty")
+OPTIONS = ":ro,nosuid,nodev,noexec,mode=0700"
 KEYS = {"one", "top", "tmpfs", "ro", "noexec", "nosuid", "nodev", "marker_hidden",
-        "private", "owner", "statvfs_ro", "accepted", "worker_pid", "ok"}
+        "private", "owner", "statvfs_ro", "accepted", "worker_pid", "ok",
+        "home_empty", "only_synthetic_home", "home_restricted", "owner_loop_completed",
+        "owner_loop_exit_one", "no_home_created"}
 
 
 def require(value):
@@ -32,7 +36,7 @@ def require(value):
 
 
 def schema(records):
-    require(type(records) is dict and set(records) == {"current", "tmpfs", "explicit", "small"})
+    require(type(records) is dict and set(records) == {"current", "separate", "combined"})
     for row in records.values():
         require(type(row) is dict and set(row) == KEYS | {"mode"}
                 and all(type(row[key]) is bool for key in KEYS)
@@ -41,15 +45,42 @@ def schema(records):
 
 
 def properties(module):
-    path = str(DEMO)
-    tmpfs = "TemporaryFileSystem=" + path + ":ro,nosuid,nodev,noexec,mode=0700"
-    readonly = "ReadOnlyPaths=" + path
-    extra = "NoExecPaths=" + path
     base = module["COMMON"]
-    options = tuple(s.replace(str(module["STATE"]), path) for s in module["PROPERTIES"])
-    require(options == base + (tmpfs, readonly))
-    return {"current": options, "tmpfs": base + (tmpfs,), "explicit": options + (extra,),
-            "small": base + (tmpfs + ",size=64K", extra)}
+    require("ProtectHome=tmpfs" in base and "PrivatePIDs=yes" in base)
+    opts = tuple(s.replace(str(module["STATE"]), str(DEMO)) for s in module["PROPERTIES"])
+    tmpfs = "TemporaryFileSystem=" + str(DEMO) + OPTIONS
+    require(opts == base + (tmpfs,))
+    return {"current": opts, "separate": opts + ("TemporaryFileSystem=" + str(EMPTY) + OPTIONS,),
+            "combined": base + (tmpfs + " " + str(EMPTY) + OPTIONS,)}
+
+
+def owner_loop(module, text):
+    # No shell until we have verified a synthetic read-only /home and its
+    # entire visible set. This test writes nothing, even in the synthetic tree.
+    module["check_namespace"](text, Path("/proc/self/status").read_text())
+    require(not os.listdir("/root") and not os.listdir("/run/user"))
+    children = os.listdir("/home")
+    require(children in ([], [EMPTY.name]))
+    restricted = False
+    if children:
+        module["require_read_only_view"](EMPTY, text, masked=True)
+        meta = EMPTY.lstat()
+        require(stat.S_ISDIR(meta.st_mode) and stat.S_IMODE(meta.st_mode) == 0o700
+                and meta.st_uid == meta.st_gid == 0 and not os.listdir(EMPTY)
+                and os.statvfs(EMPTY).f_flag & os.ST_RDONLY)
+        restricted = True
+    # Small independent reproduction of a failing owner probe, no supplier
+    # code, no user-controlled interpreter options, no logging of any name.
+    script = ('set -e\nfor candidate in /home/*; do\n'
+              '  owner="$(/usr/bin/stat -c %U -- "$candidate" 2>/dev/null)"\n'
+              '  test -d "$candidate" && test "$owner" = root\ndone')
+    proc = subprocess.run(("/bin/bash", "--noprofile", "--norc", "-c", script),
+                          env={"LC_ALL":"C.UTF-8", "PATH":"/usr/bin:/bin"},
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=4)
+    return dict(home_empty=not children, only_synthetic_home=bool(children),
+                home_restricted=restricted, owner_loop_completed=proc.returncode == 0,
+                owner_loop_exit_one=proc.returncode == 1)
 
 
 def observation(text, helper):
@@ -93,11 +124,15 @@ def observe():
     module = runpy.run_path(str(SERVICE))
     if sys.argv[1:] == ["--read-view"]:
         require(os.getpid() == 1)
-        print(json.dumps(observation(Path("/proc/self/mountinfo").read_text(),
-                                     module["require_read_only_view"])))
+        text = Path("/proc/self/mountinfo").read_text()
+        row = observation(text, module["require_read_only_view"])
+        row.update(owner_loop(module, text))
+        print(json.dumps(row))
         return
     require(not sys.argv[1:] and os.getpid() > 1 and not os.path.lexists(OUT)
             and FLAG.read_bytes() == b"inert\n")
+    require(not os.path.lexists(EMPTY) and Path("/home").resolve(strict=True) == Path("/home"))
+    before = Path("/home").lstat()
     records = {}
     for key, props in properties(module).items():
         cmd = ("/usr/bin/systemd-run","--wait","--quiet","--pipe","--collect","--no-ask-password",
@@ -107,7 +142,10 @@ def observe():
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12)
         records[key] = (json.loads(proc.stdout) if proc.returncode == 0 and 0 < len(proc.stdout) <= 1024
                         else dict(dict.fromkeys(KEYS,False),mode=0))
-        require(FLAG.read_bytes() == b"inert\n")
+        after = Path("/home").lstat()
+        require(not os.path.lexists(EMPTY) and os.path.samestat(before, after) and
+                before.st_ctime_ns == after.st_ctime_ns and FLAG.read_bytes() == b"inert\n")
+        records[key]["no_home_created"] = True
     with OUT.open("x") as stream:
         json.dump(schema(records),stream,sort_keys=True)
 
