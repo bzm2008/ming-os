@@ -1,6 +1,6 @@
 # 听岚 0.1.8+ming3-1 离线装机验证
 
-仅限 `bzm2008/ming-os` 的 `codex/ming-os-27-release` 分支。先合入测试，再由集成负责人提交本目录下的 `request`。内容为一行，用单个空格分隔镜像工作流 run ID、完整源码提交、ISO SHA256 和字节数。只接受集成 10 的 `e8484bc82341a52249062da46c1ff35ac8b5aa3a`。工作流会检查来源仓库、工作流、分支、成功的 image 作业、发行配置、清单与实际 ISO。无需下载上游播放器。
+仅限 `bzm2008/ming-os` 的 `codex/ming-os-27-release` 分支。先合入测试，再由集成负责人提交本目录下的 `request`。内容为一行，用单个空格分隔镜像工作流 run ID、完整源码提交、ISO SHA256 和字节数。只接受集成 11 的 `3f820701a94fb6cf2875575ecb33d93eef74b939`。工作流会检查来源仓库、工作流、分支、成功的 image 作业、发行配置、清单与实际 ISO。无需下载上游播放器。
 
 每档各开全新 48 GiB 虚拟盘，BIOS、标准 VGA、KVM、2048 或 4096 MiB，使用无外网的主机网络命名空间及无网卡客户机。实际安装并走完 OOBE，关机后在独立 QA 目录放入只读测试，正常重新登录。主包、源码、启动器、桌面文件和图标在测试前后比对。`manifest.json` 的源码来自该提交下的 `apps/ming-music` 以及 `tools/iso27-apps/build-music`，启动器取自该打包脚本，17 个 core 模块按 source.cjs 和 build.cjs 在临时目录离线生成。测试文件仅从已装系统的对应源码包读取，QA 目录中的 main.cjs 链接到真实安装文件。
 
