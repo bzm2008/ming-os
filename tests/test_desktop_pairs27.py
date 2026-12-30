@@ -150,7 +150,7 @@ class StaticPairs(unittest.TestCase):
             self.assertFalse(any(v["bytes_verified"] for v in record["versions"]))
 
     def test_pairs_match_scope_and_unique_assets(self):
-        self.assertEqual(len(catalog.REPOSITORIES),21)
+        self.assertEqual(len(catalog.REPOSITORIES),23)
         ids=set()
         for app in catalog.LOCKS:
             rows=catalog.releases(app)
@@ -205,6 +205,76 @@ class StaticPairs(unittest.TestCase):
                 file.write_text(json.dumps(dict(apps=apps,attempt=1)))
                 with self.assertRaises(ValueError):
                     catalog.selected(file)
+
+    @patch.object(catalog,"store_matches",lambda *args, **kwargs: [])
+    def test_pinned_domestic_pairs_are_static_privacy_holds(self):
+        targets={"piclist":("v3.7.1","v3.7.0"),"ecopaste":("v2.4.1","v2.4.0")}
+        doc=catalog.domestic_snapshot()
+        self.assertEqual(set(targets),set(catalog.DOMESTIC))
+        for app,tags in targets.items():
+            rows=catalog.releases(app)
+            self.assertEqual(tuple(pin["tag"] for pin in rows),tags)
+            self.assertTrue(review.license_url(app,0).endswith("/"+tags[0]+"/LICENSE"))
+            with patch.object(catalog,"selected",return_value=dict(apps=[app],attempt=1)):
+                result=catalog.initial(app)
+            self.assertTrue(result["fetch_allowed"] and result["privacy_review_required"])
+            self.assertEqual(result["static_class"],"conditional")
+            self.assertTrue(result["release_hold"])
+            for flag in ("vm_admitted","installed","new_application_count","release_approved",
+                         "external_transfer_tested","file_server_started","image_upload_tested",
+                         "clipboard_access_tested","private_data_accessed","account_login_tested","online_services_tested"):
+                self.assertFalse(result[flag])
+            with self.assertRaises(ValueError):
+                catalog.eligibility(inventory(app),app)
+            row=next(i for i in doc["applications"] if i["app_id"]==app)
+            for subject,edit in ((row,dict(review_scope="unspecified")),
+                    (row,dict(candidate_status=catalog.CHECK)),(row["project"],dict(fork=True)),
+                    (row["release_assets"][0],dict(release_prerelease=True)),
+                    (row["release_assets"][0],dict(asset_state="pending")),
+                    (row["release_assets"][1],dict(url=rows[1]["url"]+"?token")),
+                    (row["source_licenses"][0],dict(source_commit="0"*40)),
+                    (row["source_licenses"][1],dict(source_license_sha256="0"*64))):
+                with patch.dict(subject,edit):
+                    self.assertFalse(catalog.eligibility(doc,app)["fetch_allowed"])
+            with patch.object(catalog,"store_matches",return_value=["vendor-official"]):
+                self.assertEqual(catalog.eligibility(doc,app)["hold_reason"],"already-listed")
+            for i,pin in enumerate(rows):
+                review.check_metadata(app,i,reply(app,i))
+                for diff in (dict(id=1),dict(published_at="later"),dict(draft=True)):
+                    with self.assertRaises(ValueError):
+                        review.check_metadata(app,i,dict(reply(app,i),**diff))
+                for diff in (dict(id=1),dict(size=pin["bytes"]+1),dict(digest="sha256:"+"a"*64)):
+                    metadata=reply(app,i)
+                    with patch.dict(metadata["assets"][0],diff),self.assertRaises(ValueError):
+                        review.check_metadata(app,i,metadata)
+        with tempfile.TemporaryDirectory() as tmp:
+            file=Path(tmp).resolve()/"drift"
+            file.write_bytes(catalog.DOMESTIC_FILE.read_bytes()+b" ")
+            with self.assertRaisesRegex(ValueError,"domestic-snapshot-drift"):
+                catalog.domestic_snapshot(file)
+            file.write_text(json.dumps(dict(apps=list(targets),attempt=1)))
+            self.assertEqual(catalog.selected(file)["apps"],list(targets))
+
+    def test_domestic_summary_rejects_privacy_or_admission_drift(self):
+        for app in catalog.DOMESTIC:
+            record=dict(grouped(app,app),static_class="conditional",pair_static_verified=True,
+                        inventory_status=catalog.CONDITIONAL,review_scope=catalog.DOMESTIC_SCOPE[app],
+                        **catalog.DOMESTIC_BOUNDARY)
+            for version in record["versions"]:
+                version.update(release_metadata_verified=True,bytes_verified=True,source_text_verified=True)
+            request=dict(apps=[app],attempt=1)
+            result=summary.group({app:record},request,"1"*40)
+            self.assertTrue(result["apps"][app]["privacy_review_required"])
+            self.assertFalse(result["new_application_count"] or result["vm_admitted"])
+            for subject,edit in ((record,dict(static_class="staged")),
+                    (record,dict(privacy_review_required=False)),(record,dict(clipboard_access_tested=True)),
+                    (record,dict(file_server_started=True)),(record,dict(external_transfer_tested=True)),
+                    (record,dict(image_upload_tested=True)),(record,dict(private_data_accessed=True)),
+                    (record,dict(account_login_tested=True)),(record,dict(online_services_tested=True)),
+                    (record,dict(inventory_sha256="0"*64)),
+                    (record["versions"][0],dict(source_text_verified=False))):
+                with patch.dict(subject,edit),self.assertRaises(ValueError):
+                    summary.group({app:record},request,"1"*40)
 
     def test_real_extra_duplicate_refusal_survives_later_store_intake(self):
         doc=catalog.extra_snapshot()

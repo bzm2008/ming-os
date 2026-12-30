@@ -778,5 +778,77 @@
         "license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
       }
     ]
+  },
+  "piclist": {
+    "repository": "Kuingsmile/PicList",
+    "aliases": [
+      "piclist"
+    ],
+    "releases": [
+      {
+        "release_id": 481356262,
+        "asset_id": 878798067,
+        "tag": "v3.7.1",
+        "published_at": "2026-12-14T09:14:34Z",
+        "name": "PicList-3.7.1-amd64.deb",
+        "sha256": "1c47f0b2ad946a0704a1db69efcf670549c69618e442291f99ed68be0cd60b12",
+        "url": "https://github.com/Kuingsmile/PicList/releases/download/v3.7.1/PicList-3.7.1-amd64.deb",
+        "bytes": 138997724,
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1161,
+        "license_sha256": "e0fd688f9f2597479e9c9e7c052886f0018c37460b8e21d706f3fd375d3cbed3"
+      },
+      {
+        "release_id": 475224594,
+        "asset_id": 855493985,
+        "tag": "v3.7.0",
+        "published_at": "2026-12-09T13:22:36Z",
+        "name": "PicList-3.7.0-amd64.deb",
+        "sha256": "1874c2e08269d112ec287e67d17354a8c39eb9b4f5bd9632332acef40592f80e",
+        "url": "https://github.com/Kuingsmile/PicList/releases/download/v3.7.0/PicList-3.7.0-amd64.deb",
+        "bytes": 138998080,
+        "license_name": "LICENSE",
+        "license_spdx": "MIT",
+        "license_bytes": 1161,
+        "license_sha256": "e0fd688f9f2597479e9c9e7c052886f0018c37460b8e21d706f3fd375d3cbed3"
+      }
+    ]
+  },
+  "ecopaste": {
+    "repository": "ayangweb/EcoPaste",
+    "aliases": [
+      "ecopaste"
+    ],
+    "releases": [
+      {
+        "release_id": 500262821,
+        "asset_id": 955752222,
+        "tag": "v2.4.1",
+        "published_at": "2026-12-28T02:35:11Z",
+        "name": "ecopaste-2.4.1-linux-x64.deb",
+        "sha256": "1be46d12a0d64d419d1253ab8dfa3b66e6bbe0d0534096a94b9bda390f0f8602",
+        "url": "https://github.com/ayangweb/EcoPaste/releases/download/v2.4.1/ecopaste-2.4.1-linux-x64.deb",
+        "bytes": 9808766,
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11338,
+        "license_sha256": "7ed4da0b4bce325887dabd997fc5b58cd4080ce8cd83f7adc3140fe694a9ba8a"
+      },
+      {
+        "release_id": 498559921,
+        "asset_id": 947159355,
+        "tag": "v2.4.0",
+        "published_at": "2026-12-26T15:29:05Z",
+        "name": "ecopaste-2.4.0-linux-x64.deb",
+        "sha256": "06fafdfe1703e99328460d1460b00de59a5ea1b35cb875b64349fb4ab7845960",
+        "url": "https://github.com/ayangweb/EcoPaste/releases/download/v2.4.0/ecopaste-2.4.0-linux-x64.deb",
+        "bytes": 9805150,
+        "license_name": "LICENSE",
+        "license_spdx": "Apache-2.0",
+        "license_bytes": 11338,
+        "license_sha256": "7ed4da0b4bce325887dabd997fc5b58cd4080ce8cd83f7adc3140fe694a9ba8a"
+      }
+    ]
   }
 }

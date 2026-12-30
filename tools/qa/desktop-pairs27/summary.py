@@ -59,6 +59,18 @@ def group(inputs,requested,source):
                     require(all(v.get("paired_tag_license_verified") is True and v.get("paired_license_url")==
                             f"https://raw.githubusercontent.com/ente/ente/photos-desktop-{pin['tag']}/LICENSE"
                             for v,pin in zip(record["versions"],policy.releases(app))),"split-source")
+        if app in policy.DOMESTIC:
+            require(status in ("conditional","identity-hold","existing-channel","noncandidate")
+                    and record.get("review_scope")==policy.DOMESTIC_SCOPE[app]
+                    and all(type(record[k]) is type(v) and record[k]==v for k,v in policy.DOMESTIC_BOUNDARY.items()),
+                    "domestic-scope")
+            if record["stage"]=="inspected":
+                require(record.get("inventory_status")==policy.CONDITIONAL
+                        and status!="noncandidate" and len(record["versions"])==2
+                        and all(v.get(k) is True for v in record["versions"] for k in
+                                ("release_metadata_verified","bytes_verified","source_text_verified"))
+                        and (status=="conditional" or record.get("pair_static_verified") is False),
+                        "domestic-conditional")
         if app=="xournalpp" and record["stage"]=="inspected":
             require(status in (policy.XOURNAL_HOLD,"identity-hold","existing-channel")
                     and record.get("license_review_required") is True
@@ -79,6 +91,8 @@ def group(inputs,requested,source):
                          "conditional":record.get("inventory_status")==policy.CONDITIONAL,
                          "requires_locale_review":app=="bruno", "requires_license_review":app=="xournalpp",
                          "duplicates":[]}
+        if app in policy.DOMESTIC:
+            categories[app].update(privacy_review_required=True,review_scope=policy.DOMESTIC_SCOPE[app])
         for key in identity_keys(record):
             seen.setdefault(key,set()).add(app)
     for key,brands in seen.items():

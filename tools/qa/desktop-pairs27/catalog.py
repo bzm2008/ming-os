@@ -16,6 +16,15 @@ EXTRA_SHA = "616135a70d802815a63aeae21481339bb9038f27ce1901a65fd084c4f8eeca2c"
 EXTRA = {"ente-photos":"ente/photos-desktop", "mattermost":"mattermost/desktop",
          "rocketchat":"RocketChat/Rocket.Chat.Electron", "zulip":"zulip/zulip-desktop",
          "deltachat":"deltachat/deltachat-desktop"}
+DOMESTIC_FILE = HERE / "domestic-source11.json"
+DOMESTIC_SCHEMA = "ming.catalog.domestic-source-review11.static-pairs.v1"
+DOMESTIC_SHA = "fa2baef344c1a2a01176fbe4cd6c832fae45b3e9b66979784fbb57fac0718058"
+DOMESTIC = {"piclist":"Kuingsmile/PicList", "ecopaste":"ayangweb/EcoPaste"}
+DOMESTIC_SCOPE = {"piclist":"network-and-privacy-hold", "ecopaste":"clipboard-privacy-hold"}
+DOMESTIC_BOUNDARY = dict(inventory_sha256=DOMESTIC_SHA,privacy_review_required=True,
+                         external_transfer_tested=False,file_server_started=False,image_upload_tested=False,
+                         clipboard_access_tested=False,private_data_accessed=False,
+                         account_login_tested=False,online_services_tested=False)
 EXTRA_BOUNDARY = dict(inventory_source=EXTRA_SOURCE,inventory_sha256=EXTRA_SHA,
                       binary_runtime_locale_verified=False,account_login_tested=False,
                       messages_sent=False,photos_accessed=False,online_services_tested=False,
@@ -23,6 +32,7 @@ EXTRA_BOUNDARY = dict(inventory_source=EXTRA_SOURCE,inventory_sha256=EXTRA_SHA,
 REQUEST = HERE / "request.json"
 REPOSITORIES = {
     **EXTRA,
+    **DOMESTIC,
     "note-gen":"codexu/note-gen", "inknote":"likehao19/InkNote",
     "super-productivity":"super-productivity/super-productivity", "bruno":"usebruno/bruno",
     "jitsi-meet":"jitsi/jitsi-meet-electron", "noteboard":"CrazyFigure/NoteBoard",
@@ -66,7 +76,7 @@ def read(path, limit=2*1024**2):
 
 
 LOCKS = read(HERE/"locks.json")
-LOCK_DIGEST = "dcca5ce38b624ef205a05eafdfadebab391722b97b8b61935391b6d9937fd46a"
+LOCK_DIGEST = "e20db1a9a17cecd2c73edeaed317a9c3a3831073eb4d835120946f54b625f823"
 
 
 def digest(obj):
@@ -102,7 +112,7 @@ def xournal_source_review(row):
 def license_filename(app,tag,name):
     if app=="mattermost":
         return tag in ("v6.4.3","v6.4.2") and name=="LICENSE.txt"
-    if app in EXTRA:
+    if app in EXTRA or app in DOMESTIC:
         return name=="LICENSE"
     return name in ("LICENSE","license.md")
 
@@ -176,6 +186,25 @@ def extra_snapshot(path=EXTRA_FILE):
     return doc
 
 
+def domestic_snapshot(path=DOMESTIC_FILE):
+    require(path.resolve()==path and path.is_file() and 0<path.stat().st_size<=2*1024**2,"domestic-source")
+    raw=path.read_bytes()
+    require(hashlib.sha256(raw).hexdigest()==DOMESTIC_SHA,"domestic-snapshot-drift")
+    doc=json.loads(raw)
+    require(doc.get("schema")==DOMESTIC_SCHEMA
+            and len(doc["applications"])==len(DOMESTIC)
+            and {r["app_id"] for r in doc["applications"]}==set(DOMESTIC),"domestic-scope")
+    return doc
+
+
+def domestic_eligible(app,doc,row,locks):
+    return (digest(doc)==digest(domestic_snapshot()) and row.get("candidate_status")==CONDITIONAL
+            and row.get("priority")=="conditional" and row.get("review_scope")==DOMESTIC_SCOPE[app]
+            and all(re.fullmatch("[0-9a-f]{40}",s.get("source_commit",""))
+                    for s in row["source_licenses"])
+            and row.get("project",{}).get("repo_spdx")==locks[0]["license_spdx"])
+
+
 def extra_eligible(app,row,locks):
     locale=row.get("locale_source_evidence") or {}
     evidence=locale.get("source_paths") or []
@@ -210,7 +239,8 @@ def extra_eligible(app,row,locks):
 
 def eligibility(doc, app, location=STORE):
     locks=releases(app)
-    schema="ming.catalog.extra-release-review.v1" if app in EXTRA else "ming.catalog.community-release-review.v1"
+    schema=("ming.catalog.extra-release-review.v1" if app in EXTRA else
+            DOMESTIC_SCHEMA if app in DOMESTIC else "ming.catalog.community-release-review.v1")
     require(doc.get("schema")==schema
             and doc.get("new_application_count")==0 and re.fullmatch("[0-9]{4}-[0-9]{2}-[0-9]{2}",doc["review_date"]),
             "inventory")
@@ -226,6 +256,8 @@ def eligibility(doc, app, location=STORE):
                  static_class="noncandidate",fetch_allowed=False,**BOUNDARY)
     if app in EXTRA:
         summary.update(EXTRA_BOUNDARY)
+    if app in DOMESTIC:
+        summary.update(DOMESTIC_BOUNDARY,review_scope=DOMESTIC_SCOPE[app])
     def stop(reason):
         summary.update(hold_reason=reason)
         return summary
@@ -252,6 +284,8 @@ def eligibility(doc, app, location=STORE):
         return stop("incomplete-pair")
     if app in EXTRA and not extra_eligible(app,row,locks):
         return stop("extra-review-drift")
+    if app in DOMESTIC and not domestic_eligible(app,doc,row,locks):
+        return stop("domestic-review-drift")
     if app=="xournalpp":
         if not xournal_source_review(row):
             return stop("unverified-tag-license")
@@ -261,7 +295,7 @@ def eligibility(doc, app, location=STORE):
     for asset,source,lock in zip(row["release_assets"],row["source_licenses"],locks):
         if any(asset.get(k)!=lock[k] for k in ("release_id","asset_id","tag","published_at","name","bytes","sha256","url")):
             return stop("asset-drift")
-        if (app in EXTRA or app in ("handy","vibe","readmd","xournalpp")) and not (
+        if (app in EXTRA or app in DOMESTIC or app in ("handy","vibe","readmd","xournalpp")) and not (
                 asset.get("asset_state")=="uploaded" and asset.get("filename")==lock["name"]
                 and asset.get("digest")=="sha256:"+lock["sha256"]
                 and asset.get("release_draft") is asset.get("release_prerelease") is False):
@@ -297,7 +331,7 @@ def eligibility(doc, app, location=STORE):
 def initial(app):
     config=selected()
     require(app in config["apps"],"out-of-request")
-    doc=extra_snapshot() if app in EXTRA else read(CANDIDATES)
+    doc=extra_snapshot() if app in EXTRA else domestic_snapshot() if app in DOMESTIC else read(CANDIDATES)
     return dict(eligibility(doc,app),attempt=config["attempt"])
 
 
@@ -309,6 +343,8 @@ if __name__=="__main__":
         apps=selected()["apps"]
         if any(a in EXTRA for a in apps):
             extra_snapshot()
+        if any(a in DOMESTIC for a in apps):
+            domestic_snapshot()
         print("apps="+json.dumps(apps))
     except Exception:
         raise SystemExit("Invalid static desktop pair request") from None
