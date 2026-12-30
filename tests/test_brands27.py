@@ -53,7 +53,7 @@ def test_feishu_uses_fresh_official_selector_and_fixed_object_not_a_saved_query(
     assert select(download_link=secondary)[1]==secondary.split("?")[0]
     third = data["download_link"].replace("lf26-","lf3-")
     assert select(download_link=third)==(third,third.split("?")[0],size,None)
-    assert set(src["FEISHU_HOSTS"])=={"lf9-ug-sign.feishucdn.com","lf26-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com"}
+    assert set(src["FEISHU_HOSTS"])=={"lf9-ug-sign.feishucdn.com","lf26-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com", "lf6-ug-sign.feishucdn.com"}
     for change in (dict(hash="0"*32),dict(version_number="new"),
                    dict(download_link=secondary.replace("lf9-","lf8-")),
                    dict(download_link="https://another.test/sample.deb"),dict(download_link=url+".exe")):

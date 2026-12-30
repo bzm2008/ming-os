@@ -67,7 +67,7 @@ STATIC = {
 # Two observed nodes of the same official Linux beta selector, with the
 # same path. The project pin comes from the first full byte-for-byte review,
 # not the selector's 32-digit metadata and not a publisher signature.
-FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com"))
+FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com", "lf6-ug-sign.feishucdn.com"))
 REVIEWED = {
     # Corroboration from the public wolai-bin source recipes, not the
     # publisher, and never authority to execute or add a repository.

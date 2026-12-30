@@ -227,7 +227,7 @@ class ReleasePins(unittest.TestCase):
         key = "feishu"
         pin = self.pins[key]
         request = urllib.request.Request(pin["url"], headers={"Cookie":"secret", "Range":"bytes=100-"})
-        self.assertEqual(self.core.FEISHU_HOSTS, {"lf3-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com",
+        self.assertEqual(self.core.FEISHU_HOSTS, {"lf3-ug-sign.feishucdn.com", "lf6-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com",
                                                  "lf26-ug-sign.feishucdn.com"})
         for host in self.core.FEISHU_HOSTS:
             link = pin["url"].replace("lf26-ug-sign.feishucdn.com",host)+"?test=ephemeral"
@@ -248,6 +248,7 @@ class ReleasePins(unittest.TestCase):
         for delta in (dict(hash="f"*32),dict(version_number="different"),
                       *(dict(download_link=value) for value in (
                         link.replace("https:", "http:"),link.replace(host,host+".test"),
+                        link.replace(host,"lf123-ug-sign.feishucdn.com"),
                         link.replace(host,"user@"+host),link.replace(host,host+":443"),
                         link+"#frag",link.replace(".deb",".deb.other"),link+"\\\\bad",
                         link+"x"*4097,link+"\\n"))):

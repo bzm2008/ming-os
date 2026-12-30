@@ -1052,8 +1052,10 @@ _VENDOR_PAGE_ROWS = frozenset({
 # build shipped no deployment plugin. The exact digest prevents substitution.
 # DingTalk 52666596834 reached a sandbox opt-out at launch after installing
 # a setuid helper. Keep its identity for diagnosis only, never automatic intake.
+# The publisher's 2026-12-30 Linux selector also returned lf6 for
+# the identical path and release. No wildcard or rewritten temporary URL.
 FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com", "lf9-ug-sign.feishucdn.com",
-                         "lf3-ug-sign.feishucdn.com"))
+                         "lf3-ug-sign.feishucdn.com", "lf6-ug-sign.feishucdn.com"))
 APPROVED_BRAND_DEBS = frozenset({
     "916d1a8e08f33b0b6376d6fe99d30fe3e15ba680a03f7ebe50237ee8d7576a22",
     "5212a8706d24c34fdf472850295a8e0d5a2f6843b46274905fbd896474bcbd46",
