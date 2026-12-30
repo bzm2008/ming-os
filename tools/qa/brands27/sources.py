@@ -56,6 +56,8 @@ STATIC = {
                     "https://cowork-common-public-cdn.lx.netease.com/artifact%2F2026%2F11%2F04%2Fdf689d10.deb",202601094,None),
     "qqmusic": ("https://y.qq.com/download/download.js",
                 "https://dldir.y.qq.com/ecosfile_plink/music_clntupate/linux/other/qqmusic_1.1.8_amd64.deb",75662164,None),
+    "baidunetdisk": (None, "https://pkg-ant.baidu.com/issue/netdisk/LinuxGuanjia/8.11.2/baidunetdisk_8.11.2_amd64.deb",
+                     265624332, None),
     "todesk": (None,"https://dl.todesk.com/linux/todesk-v5.2.5.0-amd64.deb",120383888,None),
     "todesk-previous": (None,"https://dl.todesk.com/linux/todesk-v5.2.4.0-amd64.deb",119875128,None),
     "qwenwork": (None,"https://assets.qwenwork.cn/release/latest/qwenworkcn-linux-amd64.deb",373091976,None),
@@ -230,6 +232,11 @@ def acquire(app, dest, report):
                   primary_signature_verified=False, stage="download")
     if app=="wps":
         browser(dest)
+    elif app=="baidunetdisk":
+        import netdisk_public
+        require((url,expected,size,sha)==(netdisk_public.ORIGIN,netdisk_public.ORIGIN,netdisk_public.SIZE,None),
+                "identity")
+        netdisk_public.retrieve(dest,report)
     else:
         fetch_bound(url,expected,size,sha or REVIEWED.get(app),dest,report,start)
     report["stage"]="integrity"

@@ -123,6 +123,10 @@ def inspect(path, report):
         report["mixed_case_package"] = True
     require((SAFE.fullmatch(info["Package"]) or raw_todesk) and re.fullmatch("[a-zA-Z0-9:~+.-]{1,120}",info["Version"])
             and info["Architecture"]=="amd64" and all("://" not in value for value in data))
+    if report["app"] == "baidunetdisk":
+        require(report["static_only"] is True and report["release_hold"] is True
+                and report["store_direct_install"] is False and report["bytes"] == 265624332
+                and info["Package"] == "baidunetdisk" and info["Version"] == "8.11.2")
     report["fields"]=info
     check_tree(path,"control",report)
     report["stage"]="payload"
