@@ -25,7 +25,8 @@ def check(ok):
 
 def main():
     mode = os.environ["CASE"]
-    sizes = {"1366x768-100": (1366, 768, 100), "1920x1080-200": (1920, 1080, 200)}
+    sizes = {"1366x768-%d" % step: (1366, 768, step) for step in (100, 125, 150, 200)}
+    sizes["1920x1080-200"] = (1920, 1080, 200)
     width, height, scale = sizes[mode]
     root = Path("/proof") / mode
     check(sys.flags.isolated and sys.dont_write_bytecode and __debug__ and os.geteuid() != 0
