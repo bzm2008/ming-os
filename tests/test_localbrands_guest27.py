@@ -6,6 +6,7 @@ import tarfile
 import json
 from pathlib import Path
 import runpy
+import stat
 import sys
 import tempfile
 import unittest
@@ -58,6 +59,125 @@ class OfflinePairs(unittest.TestCase):
                     case.request(path)
             with self.assertRaises(ValueError):
                 case.check_static("115life",path)
+
+    def test_diagnostic_image_has_only_one_exact_scope(self):
+        number,commit,digest,size=case.DIAGNOSTIC_IMAGE.split()
+        value=dict(apps=["115life"],image=case.DIAGNOSTIC_IMAGE,static_run=case.RUN,attempt=1)
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder).resolve()/"sample"
+            path.write_text(json.dumps(value))
+            self.assertEqual(case.request(path),value)
+            for bad in (dict(apps=["wolai"]),dict(apps=["115life","wolai"]),
+                        dict(image=" ".join((number,commit,digest,str(int(size)+1)))),
+                        dict(image=case.DIAGNOSTIC_IMAGE+" ")):
+                path.write_text(json.dumps(dict(value,**bad)))
+                with self.assertRaises(ValueError):
+                    case.request(path)
+        p=plan("115life")
+        p.update(commit=commit,iso_sha256=digest)
+        self.assertIs(case.valid_plan(p),p)
+        for bad in (dict(commit="a"*40),dict(iso_sha256=case.IMAGE.split()[2])):
+            with self.assertRaises(ValueError):
+                case.valid_plan(dict(p,**bad))
+        with self.assertRaises(ValueError):
+            case.plan("wolai",case.DIAGNOSTIC_IMAGE)
+
+    def test_shadow_diagnostic_scope(self):
+        p=plan("115life")
+        number,commit,digest,size=case.DIAGNOSTIC_IMAGE.split()
+        p.update(commit=commit,iso_sha256=digest)
+        vm=SimpleNamespace(plan=p,proc=SimpleNamespace(poll=lambda:0),
+            report=dict(iso_run=number,network="none",memory_mib=4096,disk_gib=48,
+                        pristine=True,old=dict(verified=True)))
+        build=dict(source_commit=commit,iso_sha256=digest,iso_size=int(size))
+        flags=("offline","input_verified","media_readonly","no_vendor_interaction","no_capture_device",
+               "entry_verified","command_exact","window_stable","alias_verified","no_unplanned_helper")
+        data=dict.fromkeys(flags,True)
+        data.update(outcome="done",descendant_unsafe=False,sandbox_disabled=False,shadow_home=False,
+                    shadow_local=False,helper_present=False)
+        row=dict.fromkeys(("installed_set_exact","exact_action","marker","product_unchanged",
+                           "prior_documents_unchanged","extra_policies_unchanged"),True)
+        row.update(events=case.expected_steps("first"),qmp_readonly=True,sensitive_changes={"accounts":False},
+                   guest=data,shadow_home=1,shadow_local=0,helper_present=0)
+        scope=host["shadow_diagnostic_scope"]
+        self.assertTrue(scope(vm,build,"first",True,row))
+        for changes in (dict(events=row["events"]+["done"]),dict(qmp_readonly=False),dict(shadow_home=0),
+                        dict(shadow_local=1),dict(helper_present=1),dict(submitted=True),
+                        dict(sensitive_changes={"accounts":True}),dict(guest=dict(data,offline=False)),
+                        dict(guest=dict(data,command_exact=False))):
+            self.assertFalse(scope(vm,build,"first",True,dict(row,**changes)))
+        self.assertFalse(scope(vm,build,"reopen",True,row))
+        self.assertFalse(scope(vm,build,"first",False,row))
+        self.assertFalse(scope(vm,dict(build,iso_size=1),"first",True,row))
+        vm.proc.poll=lambda:None
+        self.assertFalse(scope(vm,build,"first",True,row))
+
+    def test_shadow_checksum_only_and_no_raw_data(self):
+        plan("115life")
+        known=case.STATIC["115life-previous"]["files"]
+        system="/usr/share/applications/life115.desktop"
+        program="/opt/115life/Life115"
+        shadow=host["HOME"]+"/.local/share/applications/life115.desktop"
+        class Tree:
+            def __init__(self):
+                self.files={}
+                for path,meta,uid in ((system,known["desktop"],0),(program,known["program"],0),
+                                      (shadow,known["desktop"],1000)):
+                    for p in Path(path).parents:
+                        user=str(p)==host["HOME"] or str(p).startswith(host["HOME"]+"/")
+                        self.files[str(p)]=dict(st_mode=stat.S_IFDIR|0o755,st_uid=1000 if user else 0,
+                                                st_gid=1000 if user else 0)
+                    self.files[path]=dict(st_mode=stat.S_IFREG|int(meta["mode"],8),st_uid=uid,st_gid=uid,
+                                          st_nlink=1,st_size=meta["bytes"],sha256=meta["sha256"])
+                self.checks=[]
+            def lstatns(self,path):
+                return self.files[path]
+            def realpath(self,path):
+                return path
+            def statns(self,path):
+                return self.lstatns(path)
+            def is_file(self,path):
+                return stat.S_ISREG(self.files[path]["st_mode"])
+            def checksum(self,algorithm,path):
+                self.checks.append((algorithm,path))
+                return self.files[path]["sha256"]
+        compare=host["shadow_compare"]
+        tree=Tree()
+        row=compare(tree,1000)
+        self.assertEqual(row["status"],"match")
+        self.assertTrue(row["shadow_refused"])
+        self.assertEqual(tree.checks,[("sha256",system),("sha256",program),("sha256",shadow)])
+        for name,digest in case.STATIC["115life"]["scripts"].items():
+            tree.files["/var/lib/dpkg/info/115life."+name]=dict(st_uid=0,st_mode=stat.S_IFREG|0o644,sha256=digest)
+        original_refusal=dict(alias_present=True,shadow_home=1,shadow_local=0,helper_present=0,
+                              shadow_diagnostic=row)
+        with self.assertRaisesRegex(RuntimeError,"shadow"):
+            host["payload"](tree,SimpleNamespace(plan=plan("115life")),"old",original_refusal)
+        for secret in (shadow,known["desktop"]["sha256"],known["program"]["sha256"]):
+            self.assertNotIn(secret,json.dumps(row))
+        tree=Tree()
+        tree.files[shadow]["sha256"]="f"*64
+        row=compare(tree,1000)
+        self.assertEqual(row["status"],"different")
+        self.assertNotIn("f"*64,json.dumps(row))
+        tree=Tree()
+        tree.files[shadow]["st_size"]+=1
+        self.assertEqual(compare(tree,1000)["status"],"different")
+        self.assertNotIn(("sha256",shadow),tree.checks)
+        for key,value in (("st_mode",stat.S_IFLNK|0o777),("st_mode",stat.S_IFIFO|0o600),
+                          ("st_mode",stat.S_IFREG|0o666),("st_nlink",2),("st_uid",0),("st_gid",0)):
+            tree=Tree()
+            tree.files[shadow][key]=value
+            self.assertEqual(compare(tree,1000)["status"],"unknown")
+            self.assertNotIn(("sha256",shadow),tree.checks)
+        tree=Tree()
+        tree.files[str(Path(shadow).parent)]["st_mode"]=stat.S_IFLNK|0o777
+        self.assertEqual(compare(tree,1000)["status"],"unknown")
+        self.assertNotIn(("sha256",shadow),tree.checks)
+        tree=Tree()
+        tree.files[system]["sha256"]="f"*64
+        self.assertEqual(compare(tree,1000)["status"],"unknown")
+        self.assertNotIn(("sha256",shadow),tree.checks)
 
     def test_immutable_plans(self):
         for app in case.APPS:

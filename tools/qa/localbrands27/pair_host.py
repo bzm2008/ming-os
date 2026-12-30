@@ -1,4 +1,4 @@
-"""Read back changes on one fresh integration-08 disk, never the host or a real owner."""
+"""Read back changes on one fresh disposable disk, never a real owner."""
 import configparser
 import json
 import os
@@ -271,10 +271,92 @@ def safe_cycle(row,phase,plan):
                   "chain_checked","stage_private_source_ok","stage_same_stamp","stage_approval_match"))
 
 
+def shadow_diagnostic_scope(vm, build, phase, done, row):
+    # The supplemental check applies only after the original, exact first-launch
+    # events on integration 17. It cannot authorize another guest action.
+    run,commit,digest,size=case.DIAGNOSTIC_IMAGE.split()
+    data=row.get("guest",{})
+    return (case.APP=="115life" and phase=="first" and done is True
+            and vm.report.get("iso_run")==run and vm.report.get("network")=="none"
+            and vm.report.get("memory_mib")==4096 and vm.report.get("disk_gib")==48
+            and build.get("source_commit")==vm.plan.get("commit")==commit
+            and build.get("iso_sha256")==vm.plan.get("iso_sha256")==digest
+            and build.get("iso_size")==int(size) and vm.proc.poll()==0
+            and vm.report.get("pristine") is True and vm.report.get("old",{}).get("verified") is True
+            and data.get("outcome")=="done" and row.get("events")==case.expected_steps("first")
+            and row.get("qmp_readonly") is True and not row.get("submitted")
+            and all(data.get(k) is True for k in ("offline","input_verified","media_readonly",
+                "no_vendor_interaction","no_capture_device","entry_verified","command_exact","window_stable",
+                "alias_verified","no_unplanned_helper"))
+            and all(row.get(k) is True for k in ("installed_set_exact","exact_action","marker",
+                "product_unchanged","prior_documents_unchanged","extra_policies_unchanged"))
+            and all(v is False for v in row["sensitive_changes"].values())
+            and data.get("descendant_unsafe") is data.get("sandbox_disabled") is False
+            and data.get("shadow_home") is data.get("shadow_local") is data.get("helper_present") is False
+            and row["shadow_home"]==1 and row["shadow_local"]==row["helper_present"]==0)
+
+
+def shadow_compare(g, uid):
+    """Only checksum the one fixed desktop entry in the disconnected appliance.
+
+    No file contents or home-side digest appear in the report. Matching a SHA256
+    and length is evidence of identical bytes, not a literal byte-by-byte read.
+    The existing desktop-shadow refusal remains independent of this result.
+    """
+    result=dict(status="unknown", method="sha256-and-length", shadow_refused=True)
+    known=case.STATIC["115life-previous"]["files"]
+    shadow=HOME+"/.local/share/applications/life115.desktop"
+    for path,meta in (("/usr/share/applications/life115.desktop",known["desktop"]),
+                      ("/opt/115life/Life115",known["program"])):
+        for parent in reversed(Path(path).parents):
+            info=g.lstatns(str(parent))
+            if not (stat.S_ISDIR(info["st_mode"]) and info["st_uid"]==info["st_gid"]==0
+                    and not info["st_mode"]&0o7022 and g.realpath(str(parent))==str(parent)):
+                return result
+        info=g.lstatns(path)
+        if not (stat.S_ISREG(info["st_mode"]) and info["st_uid"]==info["st_gid"]==0
+                and info["st_nlink"]==1 and stat.S_IMODE(info["st_mode"])==int(meta["mode"],8)
+                and info["st_size"]==meta["bytes"] and g.realpath(path)==path
+                and g.checksum("sha256",path)==meta["sha256"]):
+            return result
+    result["system_payload_verified"]=True
+    home_group=None
+    if not 1000<=uid<60000:
+        return result
+    for parent in reversed(Path(shadow).parents):
+        name=str(parent)
+        info=g.lstatns(name)
+        owner=uid if name==HOME or name.startswith(HOME+"/") else 0
+        if name==HOME:
+            home_group=info["st_gid"]
+            if not 1000<=home_group<60000:
+                return result
+        if not (stat.S_ISDIR(info["st_mode"]) and info["st_uid"]==owner
+                and info["st_gid"]==(home_group if owner==uid else 0)
+                and not info["st_mode"]&0o7022 and g.realpath(name)==name):
+            return result
+    result["parents_verified"]=True
+    info=g.lstatns(shadow)
+    result.update(regular_file=stat.S_ISREG(info["st_mode"]), owner_matches=info["st_uid"]==uid,
+                  group_matches=info["st_gid"]==home_group, single_link=info["st_nlink"]==1,
+                  safe_mode=not info["st_mode"]&0o7022, owner_readable=bool(info["st_mode"]&stat.S_IRUSR))
+    if not all(result[k] for k in ("regular_file","owner_matches","group_matches","single_link","safe_mode","owner_readable")):
+        return result
+    if g.realpath(shadow)!=shadow:
+        return result
+    result["same_length"]=info["st_size"]==known["desktop"]["bytes"]
+    if not result["same_length"]:
+        result["status"]="different"
+        return result
+    result["same_sha256"]=g.checksum("sha256",shadow)==known["desktop"]["sha256"]
+    result["status"]="match" if result["same_sha256"] else "different"
+    return result
+
+
 def inspect(vm,phase,done):
     stage="old" if phase in ("old","first") else "new"
     row=vm.report[phase]
-    with appliance(vm,True) as (g,_):
+    with appliance(vm,True) as (g,build):
         path=str(base.result(phase))
         if g.is_file(path) and g.realpath(path)==path and 2<g.filesize(path)<8192 and g.statns(path)["st_uid"]==vm.uid:
             row["guest"]=lab.checked(json.loads(g.read_file(path)))
@@ -301,6 +383,12 @@ def inspect(vm,phase,done):
             row.update(alias_present=exists(g,case.ALIAS),helper_present=exists(g,case.HELPER),
                        shadow_home=exists(g,HOME+"/.local/share/applications/"+case.DESKTOP),
                        shadow_local=exists(g,"/usr/local/share/applications/"+case.DESKTOP))
+            if shadow_diagnostic_scope(vm,build,phase,done,row):
+                try:
+                    if lab.records(vm,phase)==row["events"]:
+                        row["shadow_diagnostic"]=shadow_compare(g,vm.uid)
+                except RuntimeError:
+                    row["shadow_diagnostic"]=dict(status="unknown", method="sha256-and-length", shadow_refused=True)
         if phase=="remove":
             row.update(removed_files=not any(exists(g,p) for p in reserved()),
                        alias_left=exists(g,case.ALIAS),helper_left=exists(g,case.HELPER),
@@ -330,6 +418,11 @@ def inspect(vm,phase,done):
             row["verified"] &= bool(row["removed_files"] and row["mime"]["original_restored"])
         save(vm,phase+"-readback")
         require(row["operation_complete"] and not row["unexpected_setuid"],"operation incomplete")
+        if phase=="first" and [vm.plan["commit"],vm.plan["iso_sha256"]]==case.DIAGNOSTIC_IMAGE.split()[1:3]:
+            # The supplemental candidate has no authority for further upgrade,
+            # reopen or removal events, even if this first phase did not refuse.
+            save(vm,"first-diagnostic-ended")
+            require(False,"diagnostic-only scope")
 
 
 def exercise(vm,secret):
@@ -361,7 +454,7 @@ def main(folder,app):
     for stage,suffix in case.SUFFIX.items():
         case.check_static(app+suffix,folder/stage/"static.json")
     guest.bind(app)
-    plan=case.plan(app)
+    plan=case.plan(app, selected["image"])
     if app=="115life":
         plan["archive_aliases"]=case.life_aliases(case.read(folder/"archive-aliases.json"))
         report["archive_aliases"]=plan["archive_aliases"]

@@ -1,4 +1,4 @@
-"""Exact offline pair policy for integration 08. No catalog or publisher approval."""
+"""Exact offline pair policy. No catalog or publisher approval."""
 import hashlib
 import json
 from pathlib import Path
@@ -8,6 +8,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 IMAGE = ("52569625288 092539f6a3904f67ba675ebd07f9fc729505e098 "
          "2249a3cb7b83e3553c7a62168330b3ee394f542722c0df8d0a7fcb85f747810b 1873037312")
+DIAGNOSTIC_IMAGE = ("52705658964 9ac702534789b43df026bdfd795d641937119ece "
+                    "4a81707150bd1bf7bc34e5443f032d444dea5ca78ab7507d1c327abd212072b6 1882411008")
 RUN = 52579111441
 APPS = {"115life": ("life115.desktop", "/opt/115life/Life115", "115生活"),
         "wolai": ("wolai.desktop", "/opt/wolai/wolai", "我来")}
@@ -43,10 +45,11 @@ STATIC = read(HERE/"guest-pins.json")
 def request(path):
     obj=read(path)
     require(type(obj) is dict and set(obj)=={"apps","attempt","image","static_run"}
-            and obj["image"]==IMAGE and type(obj["static_run"]) is int and obj["static_run"]==RUN
+            and type(obj["static_run"]) is int and obj["static_run"]==RUN
             and type(obj["attempt"]) is int and 1<=obj["attempt"]<=99 and type(obj["apps"]) is list
             and 1<=len(obj["apps"])<=2 and all(app in APPS for app in obj["apps"])
-            and len(obj["apps"])==len(set(obj["apps"])))
+            and len(obj["apps"])==len(set(obj["apps"]))
+            and (obj["image"]==IMAGE or (obj["image"]==DIAGNOSTIC_IMAGE and obj["apps"]==["115life"])))
     return obj
 
 
@@ -105,12 +108,13 @@ def check_static(app, path):
                     and not elf["writable_executable_segments"], "elf")
 
 
-def plan(app):
+def plan(app, image=IMAGE):
+    require(image==IMAGE or (image==DIAGNOSTIC_IMAGE and app=="115life"), "image")
     bind(app)
     require(STATIC[app+"-previous"]["scripts"]==STATIC[app]["scripts"])
     data=dict(app=app, package=app, desktop=DESKTOP, executable=EXECUTABLE, legacy=False,
               command=('"'+EXECUTABLE+'"' if app=="115life" else EXECUTABLE)+" %U",
-              commit=IMAGE.split()[1], iso_sha256=IMAGE.split()[2])
+              commit=image.split()[1], iso_sha256=image.split()[2])
     names={"program":EXECUTABLE,"desktop":ENTRY,"sandbox":HELPER}
     for stage, suffix in SUFFIX.items():
         pin=PINS[app+suffix]
@@ -142,7 +146,8 @@ def life_aliases(records):
 
 
 def valid_plan(value):
-    expected=plan(APP)
+    image=DIAGNOSTIC_IMAGE if value.get("commit")==DIAGNOSTIC_IMAGE.split()[1] else IMAGE
+    expected=plan(APP, image)
     if APP=="115life":
         aliases=value.get("archive_aliases")
         require(type(aliases) is dict and set(aliases)==set(SUFFIX)
@@ -167,4 +172,4 @@ if __name__=="__main__":
     value=request(HERE/"guest-request")
     require(sys.argv[1:]==["select"])
     print("apps="+json.dumps(value["apps"]))
-    print("image="+IMAGE)
+    print("image="+value["image"])
