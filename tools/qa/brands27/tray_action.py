@@ -61,7 +61,7 @@ def _menu(state):
     return dict.fromkeys(MENU_COUNTS, 0) | {"state": state}
 
 
-def _menu_summary(sni, decoded):
+def _menu_summary(sni, decoded, item=None):
     """Classify the original reply only. No new action or looser matching path."""
     if decoded is None:
         return _menu("invalid-structure")
@@ -88,9 +88,11 @@ def _menu_summary(sni, decoded):
             continue
         out["labels"] += 1
         kind = sni._kind(label)
-        if kind == "quit":
+        branded = getattr(sni, "_branded_quit", None)
+        if kind == "quit" or (branded and branded(label, item)):
             out["recognized"] += 1
-            out["eligible"] += int(bool(sni.actions(revision, [(node, props, children)])))
+            flags = {"item":item} if branded else {}
+            out["eligible"] += int(bool(sni.actions(revision, [(node, props, children)], **flags)))
         elif kind == "open":
             out["open"] += 1
         elif len(label) <= 96 and label.isprintable():
@@ -457,7 +459,7 @@ class Registry:
         require(len(ids) <= 24 and len(set(ids)) == len(ids), "registry")
         return (*shell, stamp), tuple(ids)
 
-    def _consume(self, task, source):
+    def _consume(self, task, source, item=None):
         value = None
         while True:
             try:
@@ -469,7 +471,7 @@ class Registry:
                 reply = self._read(*request)
                 value = self.wire._decode(reply, request)
                 if request[3] == "GetLayout":
-                    self.menu_stats = (_menu_summary(self.sni, value) if value is not None
+                    self.menu_stats = (_menu_summary(self.sni, value, item) if value is not None
                                        else _menu(_layout_failure(self.wire, reply, self.sni.MAX_NODES)))
                 elif request[5][1] == "Menu":
                     self.menu_stats = _menu("menu-unreadable" if value is None else "no-menu")
@@ -496,7 +498,7 @@ class Registry:
         item = self._consume(self.sni.inspect(source), source)
         require(item and item.menu, "item")
         self.menu_stats = _menu("layout-unavailable")
-        actions = self._consume(self.sni.menu_actions(source, item), source)
+        actions = self._consume(self.sni.menu_actions(source, item), source, item)
         quit_items = [a for a in actions if a.kind == "quit"]
         require(self.resolve(source.service) == (source.owner, pid), "changed")
         require(len(quit_items) == 1, "no-quit")

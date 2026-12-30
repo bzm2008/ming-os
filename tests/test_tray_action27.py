@@ -43,6 +43,7 @@ class FakeRegistry(qa.Registry):
         self.records = ("org.example.Work/StatusNotifierItem", ":1.42/other")
         self.peers = {"org.example.Work": (":1.41", 41), ":1.42": (":1.42", 42)}
         self.requests = []
+        self.title = "WorkBuddy"
         self.menu = [(1, {"label": "退出登录"}, 0), (3, {"label": "退出"}, 0)]
         self.version = 7
 
@@ -57,7 +58,7 @@ class FakeRegistry(qa.Registry):
         if request[3] == "GetLayout":
             return self.version, self.menu
         if request[3] == "Get":
-            return {"Title": "", "ToolTip": "WorkBuddy", "Id": "chrome_status_icon_1",
+            return {"Title": "", "ToolTip": self.title, "Id": "chrome_status_icon_1",
                     "ItemIsMenu": False, "Menu": "/org/chromium/DbusMenu"}[request[5][1]]
         raise AssertionError("unexpected request")
 
@@ -266,6 +267,17 @@ class TestTrayAction(unittest.TestCase):
         registry.bus.close_sync.assert_called_once_with(None)
         self.assertGreater(probe.require_offline.call_count, 5)
 
+    def test_brand_quit_labels_bind_the_visible_sender(self):
+        for label in ("退出 WorkBuddy","退出WorkBuddy","Exit WorkBuddy","Quit WorkBuddy"):
+            registry=FakeRegistry()
+            registry.menu=[(3, {"label":label}, 0)]
+            self.assertEqual(registry.snapshot(41)[-1].kind,"quit")
+            self.assertEqual(registry.menu_stats["state"],"eligible")
+            self.assertNotIn("WorkBuddy",json.dumps(registry.menu_stats))
+            registry.title="Other"
+            with self.assertRaisesRegex(qa.Stop,"no-quit"):
+                registry.snapshot(41)
+
     def test_no_quit_preserves_the_diagnostic_reason_without_text(self):
         cases = (
             ("empty", []),
@@ -283,6 +295,7 @@ class TestTrayAction(unittest.TestCase):
         for reason, nodes in cases:
             registry = FakeRegistry()
             registry.menu = nodes
+            registry.title = "Other"
             with self.subTest(reason=reason), self.assertRaisesRegex(qa.Stop, "no-quit"):
                 registry.snapshot(41)
             self.assertEqual(registry.menu_stats["state"], reason)
@@ -379,6 +392,7 @@ class TestTrayAction(unittest.TestCase):
         module = {"_processes": lambda *_: (before, 0, 0)}
         registry = FakeRegistry()
         registry.bus = Mock()
+        registry.title = "Other"
         registry.menu = [(2, {"label": "退出 WorkBuddy"}, 0)]
         with patch.object(qa, "_guard", return_value=(module, sni, None)), \
                 patch.object(qa, "Registry", return_value=registry), \

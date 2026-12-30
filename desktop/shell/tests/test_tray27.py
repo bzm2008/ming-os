@@ -85,6 +85,26 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(sni.actions(1, [(1, {"label": "退出"}, 0)] +
                                     [(i + 2, {}, 0) for i in range(sni.MAX_NODES)]))
 
+    def test_qualified_quit_is_bound_to_exact_item_and_revalidated(self):
+        for name,label in (("WorkBuddy","退出 WorkBuddy"), ("WorkBuddy","Exit WorkBuddy"),
+                           ("飞书","退出飞书"),("钉钉","退出 钉钉")):
+            self.props["ToolTip"] = name
+            self.item = self.run_task(sni.inspect(self.source))
+            self.menu = (10, [(4, {"label":label}, 0)])
+            action, = self.run_task(sni.menu_actions(self.source,self.item))
+            self.assertEqual(action.kind,"quit")
+            self.assertTrue(self.invoke(action))
+            self.props["ToolTip"]="Other"
+            self.assertFalse(self.invoke(action))
+            other=self.run_task(sni.inspect(self.source))
+            self.assertFalse(self.run_task(sni.menu_actions(self.source, other)))
+            self.assertFalse(sni.actions(10,self.menu[1]))
+            for bad in (label+" 登录",label+"\n",label+" 会议","退出登录","退出 WorkBuddy 账号"):
+                self.assertFalse(sni.actions(10,[(4,{"label":bad},0)],self.item))
+            for attr in ({"visible":False},{"enabled":False},{"children-display":"submenu"}):
+                self.assertFalse(sni.actions(10,[(4,dict(attr,label=label),0)],self.item))
+            self.assertFalse(sni.actions(10,[(4,{"label":label},0),(5,{"label":"退出"},0)],self.item))
+
     def test_fixed_destinations_and_events(self):
         self.assertTrue(self.invoke(None))
         self.assertEqual(self.requests[-1], (":1.26", "/StatusNotifierItem", sni.ITEM, "Activate",

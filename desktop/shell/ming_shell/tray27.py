@@ -81,7 +81,19 @@ def _kind(label):
     return None
 
 
-def actions(revision, nodes):
+def _branded_quit(label, item):
+    # The application can only request an action on its own connection.
+    # A generic item or an arbitrary "quit <something>" is never sufficient.
+    if (not isinstance(item, Item) or not isinstance(label, str)
+            or len(label) > 64 or not label.isprintable()):
+        return False
+    brand = plain(item.name).lower()
+    if brand not in ("workbuddy", "飞书", "feishu", "钉钉", "dingtalk"):
+        return False
+    return label.strip().lower() in ("退出"+brand, "退出 "+brand, "quit "+brand, "exit "+brand)
+
+
+def actions(revision, nodes, item=None):
     """Only unambiguous, enabled, visible, first-level leaf actions."""
     if not nodes or len(nodes) > MAX_NODES:
         return ()
@@ -95,7 +107,10 @@ def actions(revision, nodes):
                 or props.get("type", "standard") != "standard"
                 or props.get("children-display", "") != "" or props.get("toggle-type", "") != ""):
             continue
-        kind = _kind(props.get("label"))
+        label = props.get("label")
+        kind = _kind(label)
+        if not kind and _branded_quit(label, item):
+            kind = "quit"
         if kind:
             found[kind] = None if kind in found else Action(revision, node, kind, props["label"])
     return tuple(found[k] for k in ("open", "quit") if found.get(k))
@@ -136,7 +151,7 @@ def menu_actions(source, item):
         return ()
     result = yield (source.owner, item.menu, MENU, "GetLayout", "(iias)",
                     (0, 1, list(FIELDS)), "(u(ia{sv}av))")
-    return actions(*result) if result else ()
+    return actions(*result, item=item) if result else ()
 
 
 def dispatch(source, uid, item, choice, allowed):

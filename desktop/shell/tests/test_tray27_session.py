@@ -103,7 +103,7 @@ def exercise():
         def property(self, conn, sender, path, interface, key):
             self.requests.append(key)
             return {"Id": variant("s", "chrome_status_icon_1"), "Title": variant("s", ""),
-                    "ToolTip": variant("(sa(iiay)ss)", ("", [], "合成办公助手", "<b>绝不显示此内容</b>")),
+                    "ToolTip": variant("(sa(iiay)ss)", ("", [], "WorkBuddy", "<b>绝不显示此内容</b>")),
                     "ItemIsMenu": variant("b", False), "Menu": variant("o", self.menu)}[key]
 
         def method(self, conn, sender, path, interface, name, params, invocation):
@@ -114,7 +114,7 @@ def exercise():
                     self.hold.append(invocation)
                     return
                 nodes = []
-                for node_id, label in enumerate(("登录", "退出登录", "授予权限", "卸载", "退出", "Quit"), 1):
+                for node_id, label in enumerate(("登录", "退出登录", "授予权限", "卸载", "退出 WorkBuddy", "Quit"), 1):
                     fields = {"label": variant("s", label)}
                     if node_id == 5:
                         fields["visible"] = variant("b", not self.hidden)
@@ -168,7 +168,7 @@ def exercise():
         assert prop("RegisteredStatusNotifierItems") == [service + client.path]
         assert [x11.get_geometry(surface.ming_xid) for surface in bar.surfaces] == empty
         row, = tray.rows.values()
-        assert row.title.get_text() == "合成办公助手" and not row.title.get_use_markup()
+        assert row.title.get_text() == "WorkBuddy" and not row.title.get_use_markup()
         initial = len(client.requests)
         pump()
         assert len(client.requests) == initial, "idle property polling"
