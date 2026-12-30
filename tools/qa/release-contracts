@@ -1,1 +1,1 @@
-27.0.0 / 41 / verify offline desktop retries and immediate failed removal actions before the next build
+27.0.0 / 42 / isolate the maintenance owner and bind refreshed desktop state to the actual package
