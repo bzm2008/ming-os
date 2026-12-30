@@ -8,22 +8,15 @@ already be mounted at /mnt/ming-storage/<UUID> and have an existing private
 
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from datetime import datetime
 import errno
 import fcntl
-import hashlib
-import heapq
 import json
-import mimetypes
 import os
 from pathlib import Path
 import re
-import secrets
 import stat
-import tempfile
 import time
 from urllib.parse import unquote, urlsplit
-import xml.etree.ElementTree as ET
 
 HOME = "ming:///home"
 ALL = "ming:///all"
@@ -168,6 +161,7 @@ def preview_copy(source_uri, keep_both=True):
 
 
 def _digest(reader, token):
+    import hashlib
     result = hashlib.sha256()
     while True:
         token.raise_if_cancelled()
@@ -179,6 +173,7 @@ def _digest(reader, token):
 
 @contextmanager
 def _temporary_copy(directory):
+    import secrets
     # ext4 and XFS support unnamed files. A crash before linkat then leaves
     # no partial pathname to clean up, even across an unexpected shutdown.
     if hasattr(os, "O_TMPFILE"):
@@ -208,6 +203,7 @@ class CopyUncertain(ValueError):
 
 
 def _copy(plan, token, progress):
+    import hashlib
     token.raise_if_cancelled()
     size = plan.original[2]
     _check_file(plan.source, plan.original)
@@ -324,6 +320,7 @@ def read_copy_record(data_dir):
 
 @contextmanager
 def _copy_log(data_dir):
+    import tempfile
     # Multiple Ming Files windows share a single most recent copy.
     folder = data_dir / "ming-os"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -498,6 +495,7 @@ def personal_roots(home):
 
 
 def _write_preferences(home, entries):
+    import tempfile
     path = _preferences(home)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temp = None
@@ -647,6 +645,7 @@ def read_stars(file):
 
 
 def toggle_star(file, uri):
+    import tempfile
     items = read_stars(file)
     if uri in items:
         items.remove(uri)
@@ -662,6 +661,9 @@ def toggle_star(file, uri):
 
 
 def recent_uris(file):
+    from datetime import datetime
+    import heapq
+    import xml.etree.ElementTree as ET
     try:
         if file.stat().st_size > 4 * MIB:
             return []
@@ -766,6 +768,8 @@ def rel_parents(path, root):
 
 
 def query(request, token, item_class, home, data_dir):
+    import heapq
+    import mimetypes
     inventory = discover(home)
     snapshot = Snapshot(inventory, {})
     uri = request.uri

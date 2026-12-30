@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import stat
-import subprocess
 import sys
 
 LIB = Path("/usr/local/lib/ming-os")
@@ -104,6 +103,7 @@ def main():
         # Preserve the native save dialog instead of defaulting to a new disk.
         value = "ask"
         try:
+            import subprocess
             subprocess.Popen(["/usr/bin/notify-send", "若蘅 · 请确认下载位置",
                               "授权盘或文件门户不可用，可能已离线或空间不足。请手动选择位置，恢复后重启若蘅。"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

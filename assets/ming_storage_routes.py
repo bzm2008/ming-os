@@ -8,13 +8,11 @@ for each transfer. No mounts, changes to XDG defaults, or symlinks are made.
 from contextlib import contextmanager
 from dataclasses import dataclass
 import fcntl
-import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import stat
 import sys
 
@@ -155,6 +153,7 @@ def policy(home):
 
 
 def _store(folder, state):
+    import secrets
     name = ".storage-" + secrets.token_hex(16)
     fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder)
     with os.fdopen(fd, "wb") as stream:
@@ -298,6 +297,7 @@ def _identity(fd, create=False):
     except FileNotFoundError:
         if not create:
             raise
+        import secrets
         with storage._temporary_copy(fd) as (stream, temporary):
             stream.write(secrets.token_hex(32).encode("ascii"))
             stream.flush()
@@ -490,6 +490,7 @@ def migrate(home, source, purpose, expected, progress):
     commit either leaves the destination absent or fully populated. Never retry
     over an existing file, even if it has the same size and name.
     """
+    import hashlib
     if (purpose not in ("downloads", "pictures", "music", "videos", "packages") or home not in source.parents or
             any(p.startswith(".") for p in source.relative_to(home).parts)
             or not str(source).isprintable() or source.name.endswith((".part", ".crdownload"))):

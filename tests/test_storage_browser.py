@@ -59,9 +59,45 @@ console.log(JSON.stringify([run(""),run("ask"),run("1000/f00f"),run("1000/../abc
     assert selected["browser.download.folderList"] == 1
 
 
+def test_default_policy_checks_permissions_without_loading_copy_or_history_tools(tmp_path):
+    # A separate interpreter keeps the result independent of pytest's imports.
+    program = """
+import json
+import runpy
+import sys
+from pathlib import Path
+
+launch = runpy.run_path(sys.argv[1])
+sys.path.insert(0, sys.argv[2])
+import ming_storage_routes as routes
+
+home = Path.home()
+assert launch["preference"](home, routes) is None
+assert not list(home.iterdir())
+area = home / ".config/ming-os"
+area.parent.mkdir(mode=0o700)
+area.mkdir(mode=0o700)
+policy = area / routes.POLICY
+policy.write_text(json.dumps(routes.DEFAULT))
+policy.chmod(0o600)
+assert launch["preference"](home, routes) is None
+policy.chmod(0o644)
+try:
+    launch["preference"](home, routes)
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted an insecure disabled policy")
+assert not {"subprocess", "tempfile", "mimetypes", "xml.etree.ElementTree"} & sys.modules.keys()
+"""
+    subprocess.run([sys.executable, "-I", "-B", "-S", "-c", program,
+                    BROWSER/"storage-launch.py", ROOT/"assets"],
+                   env={"HOME": str(tmp_path.resolve())}, timeout=10, check=True)
+
+
 def test_offline_or_unmanaged_cannot_inherit_a_directory(monkeypatch):
     warn = Mock()
-    monkeypatch.setattr(browser.subprocess, "Popen", warn)
+    monkeypatch.setattr(subprocess, "Popen", warn)
     monkeypatch.setattr(os, "getuid", lambda: 1000)
     monkeypatch.setattr(os, "geteuid", lambda: 1000)
     monkeypatch.setattr(sys, "argv", ["launcher", "--class", "ming-browser", "about:blank"])
