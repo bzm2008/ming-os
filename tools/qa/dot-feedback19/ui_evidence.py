@@ -283,7 +283,7 @@ def manager_button_target(image,frame,label,owner,semantic):
     if label not in ('卸载…','取消','移除应用') or not isinstance(owner,str) or not re.fullmatch('[0-9a-f]{64}',owner):return None
     expected=next((layout for layout in MANAGER_LAYOUTS if label in layout),None)
     if type(semantic) is not list or len(semantic)!=len(expected):return None
-    if any(type(item) is not dict or set(item)!={'name','owner','visible','enabled','screen_rect','window_rect'} or item['owner']!=owner or item['visible'] is not True or item['enabled'] is not True for item in semantic):return None
+    if any(type(item) is not dict or set(item)!={'name','owner','visible','enabled','screen_rect','window_rect'} or type(item.get('name')) is not str or item['owner']!=owner or item['visible'] is not True or item['enabled'] is not True for item in semantic):return None
     if sorted(item['name'] for item in semantic)!=sorted(expected):return None
     if not frame or len(frame)!=4:return None
     regions=manager_button_regions(image,frame);fx,fy,_,_=frame

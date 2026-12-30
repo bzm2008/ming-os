@@ -113,6 +113,9 @@ class Manager(unittest.TestCase):
             buttons[2].children[0].states=()
             self.assertIsNone(v.manager_button_target(actual(),FRAME,'卸载…',OWNER,guest.management_semantic_buttons({'pid':'120','identity':OWNER},'卸载…')))
             buttons[2].children[0].states=('show','visible')
+            buttons[2].children[0].pid=999
+            self.assertIsNone(v.manager_button_target(actual(),FRAME,'卸载…',OWNER,guest.management_semantic_buttons({'pid':'120','identity':OWNER},'卸载…')))
+            buttons[2].children[0].pid=120
             app.children.append(Node('frame','软件安装',buttons))
             self.assertEqual(guest.management_semantic_buttons({'pid':'120','identity':OWNER},'卸载…'),[])
 

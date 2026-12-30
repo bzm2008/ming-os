@@ -479,23 +479,23 @@ def management_semantic_buttons(bound,label):
     while todo and left:
         node=todo.pop();left-=1
         try:
-            if not node or node.get_role()==Atspi.Role.PASSWORD_TEXT:continue
+            if not node or int(node.get_process_id())!=int(bound['pid']) or node.get_role()==Atspi.Role.PASSWORD_TEXT:continue
             st=node.get_state_set();role=node.get_role()
             if role in (Atspi.Role.FRAME,Atspi.Role.WINDOW) and node.get_name()=='软件安装' and st.contains(Atspi.StateType.SHOWING):
                 roots.append(node);continue
             todo.extend(node.get_child_at_index(i) for i in range(min(80,node.get_child_count())))
-        except (GLib.Error,AttributeError,TypeError):pass
+        except (GLib.Error,AttributeError,TypeError,ValueError):pass
     if len(roots)!=1:return []
     todo=roots;left=600;rows=[]
     while todo and left:
         node=todo.pop();left-=1
         try:
-            if not node or node.get_role()==Atspi.Role.PASSWORD_TEXT:continue
+            if not node or int(node.get_process_id())!=int(bound['pid']) or node.get_role()==Atspi.Role.PASSWORD_TEXT:continue
             role=node.get_role();children=[node.get_child_at_index(i) for i in range(min(80,node.get_child_count()))];todo.extend(children)
             if role!=Atspi.Role.PUSH_BUTTON:continue
             st=node.get_state_set();names={node.get_name()} & set(expected)
             for child in children:
-                if not child or child.get_role()!=Atspi.Role.LABEL:continue
+                if not child or int(child.get_process_id())!=int(bound['pid']) or child.get_role()!=Atspi.Role.LABEL:continue
                 cs=child.get_state_set()
                 if not cs.contains(Atspi.StateType.SHOWING):continue
                 value=child.get_name() or ''
@@ -514,7 +514,7 @@ def management_semantic_buttons(bound,label):
                          'visible':bool(st.contains(Atspi.StateType.SHOWING) and st.contains(Atspi.StateType.VISIBLE)),
                          'enabled':bool(st.contains(Atspi.StateType.ENABLED) or st.contains(Atspi.StateType.SENSITIVE)),
                          'screen_rect':rect(Atspi.CoordType.SCREEN),'window_rect':rect(Atspi.CoordType.WINDOW)})
-        except (GLib.Error,AttributeError,TypeError):pass
+        except (GLib.Error,AttributeError,TypeError,ValueError):pass
     return sorted(rows,key=lambda item:item['name'])
 
 
