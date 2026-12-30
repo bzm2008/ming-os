@@ -22,6 +22,7 @@ DIAGNOSTICS = runpy.run_path(str(HERE.parent / "qa/vendor27/launch_diagnostics.p
 BOUNDARY = runpy.run_path(str(HERE.parent / "qa/vendor27/permission_boundary.py"),run_name="vendor_scope_host")
 RESIDENCE_PATH = HERE.parent / "qa/brands27/session_probe.py"
 RESIDENCE = runpy.run_path(str(RESIDENCE_PATH), run_name="vendor_residence_host")
+PANEL_PATH = HERE.parent / "qa/workbuddy27/buddy_settings.py"
 TRAY_PATH = RESIDENCE_PATH.with_name("tray_action.py")
 TRAY = runpy.run_path(str(TRAY_PATH), run_name="vendor_tray_host")
 SHELL_MODULES = ("__init__", "taskbar27", "tray27", "tray27_bus", "tray27_gtk")
@@ -231,6 +232,11 @@ def result_data(vm, g):
     path = str(guest.result_path(OFFLINE.get(vm.phase, "install")))
     require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 24576, "result")
     data = json.loads(g.read_file(path))
+    if "prelogin_panel" in data:
+        require(vm.vendor_check == "workbuddy" and vm.phase == "vendor-reopen"
+                and vm.report.get("settings_trial") is True, "unexpected vendor panel")
+        review = runpy.run_path(str(PANEL_PATH))
+        current(vm)["prelogin_panel"] = review["checked"](data.pop("prelogin_panel"), TRAY)
     if vm.vendor_check == "workbuddy" and "passive_samples" in data:
         require(vm.report.get("shell_sources_bound"), "unexpected passive observation")
         current(vm)["passive_samples"] = TRAY["checked_passive"](data.pop("passive_samples"))
@@ -449,6 +455,14 @@ def next_boot(vm, next_phase):
         vm.report.setdefault("windows", []).append(window)
         new_result = str(guest.result_path(OFFLINE[next_phase]))
         require(not g.exists(new_result) and not g.is_symlink(new_result), "prior result")
+        if next_phase == "vendor-reopen" and vm.report.get("settings_trial"):
+            target = str(guest.ROOT / PANEL_PATH.name)
+            require(vm.vendor_check == "workbuddy" and vm.report.get("shell_sources_bound")
+                    and not g.exists(target) and not g.is_symlink(target) and PANEL_PATH.is_file()
+                    and PANEL_PATH.resolve() == PANEL_PATH, "panel scope")
+            g.write(target, PANEL_PATH.read_bytes())
+            g.chmod(0o644, target)
+            require(g.read_file(target) == PANEL_PATH.read_bytes(), "panel identity")
         g.write(phase, OFFLINE[next_phase].encode())
     vm.phase = next_phase
     vm.report[OFFLINE[next_phase]] = {"events": []}
@@ -649,6 +663,15 @@ def main(folder, app):
     report = candidate(pin.read_text(), json.loads((media / "build.json").read_bytes()),
                        os.environ["CANDIDATE_SHA"], app)
     require(report["version"] == ("27.0.0" if release else VERSION), "branch candidate identity")
+    if "MING_BUDDY_PANEL" in os.environ:
+        panel = runpy.run_path(str(PANEL_PATH))
+        require(release and app == "workbuddy" and os.environ["MING_BUDDY_PANEL"] == panel["COMMIT"]
+                and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                and report["build_id"] == panel["BUILD"] and report["source_commit"] == panel["COMMIT"]
+                and report["iso_run"] == "52710716424" and report["package_sha256"] == panel["DIGEST"],
+                "unexpected settings trial")
+        report.update(settings_trial=True, release_hold=True, release_approved=False, new_application_count=0,
+                      business_features_tested=False)
     iso = run.verified_iso(media)
     require(iso.name == f"ming-os-{report['version']}-amd64.iso", "filename")
     with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as temp:

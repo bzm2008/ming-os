@@ -1,4 +1,4 @@
-"""Disposable candidate user session. Exercise the installed Gtk controls, never vendor UI."""
+"""Disposable installed Gtk session. The optional cold-boot settings check has a separate scope."""
 import hashlib
 import json
 import os
@@ -751,6 +751,19 @@ class Probe:
             if self.app == "workbuddy":
                 self.require_offline()
                 probe = runpy.run_path(str(ROOT / "session_probe.py"))["SessionProbe"]
+                # Only an explicitly staged cold-boot trial may inspect the
+                # pre-login Help > Settings entry. The primary observations
+                # above are immutable even if the separate panel has a renderer.
+                trial = ROOT / "buddy_settings.py"
+                if self.phase == "reopen" and trial.is_file():
+                    require(trial.resolve() == trial and trial.stat().st_uid == 0
+                            and not trial.stat().st_mode & 0o022 and trial.stat().st_nlink == 1, "readback")
+                    reviewer = runpy.run_path(str(trial))
+                    result = reviewer["observe"](self, check, owner, sample, Atspi,
+                                                 runpy.run_path(str(ROOT / "tray_action.py")))
+                    self.data["prelogin_panel"] = result
+                    require(result["safe_return"], "unstable-window")
+                    self.require_offline()
                 self.residence = probe(self.app, self.owned, self.running(), int(pid))
                 action = ROOT / "tray_action.py"
                 if action.is_file():
