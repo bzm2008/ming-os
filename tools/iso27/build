@@ -107,7 +107,11 @@ test -s /disc/live/initrd.img
 python3 -IB tools/iso27/initrd-check.py /target /disc/live/initrd.img
 # Provide a conservative unpacked size for the authenticated A/B preflight.
 du -s --apparent-size --block-size=1 --count-links /target | cut -f1 >/disc/live/filesystem.size
-mksquashfs /target /disc/live/filesystem.squashfs -noappend -no-progress -comp zstd -Xcompression-level 8 -processors 3 -e var/cache/apt/archives var/log/installer
+# Spend additional build CPU on a smaller image without increasing the
+# existing 128 KiB decompression/read unit on memory-constrained devices.
+mksquashfs /target /disc/live/filesystem.squashfs -noappend -no-progress -comp zstd -b 131072 -Xcompression-level 15 -processors 3 -e var/cache/apt/archives var/log/installer
+python3 -IB tools/iso27/squash-profile.py /disc/live/filesystem.squashfs > /out/squash-profile.json
+cat /out/squash-profile.json
 install -m644 tools/iso27/bootsplash/live-grub.cfg /disc/boot/grub/grub.cfg
 sed -i "s|__MING_TITLE__|$title|g" /disc/boot/grub/grub.cfg
 grub-script-check /disc/boot/grub/grub.cfg
