@@ -1,0 +1,77 @@
+name: Ming 27 isolated boot animation witness
+on:
+  push:
+    branches: [dot/ming27-bootsplash-qa]
+    paths: ['tools/qa/bootsplash27/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  witness:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-bootsplash-qa'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [bios, uefi, secure-install]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 12
+      - name: Pin the candidate to the successful image job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -m700 "$RUNNER_TEMP/report"
+          read -r run sha digest bytes extra < tools/qa/bootsplash27/request
+          [[ -z "$extra" && $(wc -l < tools/qa/bootsplash27/request) == 1 ]]
+          [[ "$run" =~ ^[1-9][0-9]{5,16}$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          git merge-base --is-ancestor "$sha" HEAD || {
+            printf '%s\n' 'QA code must descend from the exact product source'; exit 1;
+          }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            select(.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+              .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml")
+            | {id,head_sha,head_branch,path}' > "$RUNNER_TEMP/report/source.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            [.jobs[] | select(.name=="image" and .conclusion=="success")] | select(length==1)
+            | .[0] | {id,name,conclusion}' > "$RUNNER_TEMP/report/job.json"
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
+      - name: Prepare isolated Debian QA environment
+        run: |
+          docker build -t ming-bootsplash-qa - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends \
+              qemu-system-x86 qemu-utils fdisk e2fsprogs util-linux seabios ovmf python3-virt-firmware python3-pil \
+              tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng sbsigntool mtools
+          WORKDIR /tmp
+          RUN apt-get -o Acquire::Retries=3 download shim-unsigned && \
+              dpkg-deb -x shim-unsigned_*_amd64.deb /ca && test -s /ca/usr/share/shim/debian-uefi-ca.der
+          DOCKER
+      - name: Read actual guest frames and preserve boot diagnostic serial
+        env:
+          BOOT_LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          mkdir -m700 "$RUNNER_TEMP/guest-private"
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --device=/dev/kvm --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+            -e HOME=/tmp -e CI=true -e CANDIDATE_SHA -e BOOT_LANE -e LC_ALL=C.UTF-8 -e OMP_THREAD_LIMIT=1 \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/guest-private:/tmp" \
+            -v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/report:/report" -w /src ming-bootsplash-qa sh -ec '
+              dpkg-query -W ovmf qemu-system-x86 qemu-utils python3-virt-firmware sbsigntool mtools > /report/versions.txt
+              python3 -IB tools/qa/bootsplash27/test_witness.py -v
+              timeout -k 15s 31m python3 -IB tools/qa/bootsplash27/probe.py "$BOOT_LANE"'
+          jq -e '.passed and .production==false' "$RUNNER_TEMP/report/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-boot-animation-${{ matrix.lane }}
+          path: ${{ runner.temp }}/report/
+          retention-days: 14
+          if-no-files-found: error
