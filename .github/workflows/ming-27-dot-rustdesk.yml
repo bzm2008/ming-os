@@ -1,0 +1,40 @@
+name: Ming 27 Dot isolated RustDesk lifecycle
+on:
+  push:
+    branches: [dot/ming-27-ecosystem18]
+    paths: ['tools/qa/dot-publisher27/request.json']
+permissions:
+  contents: read
+jobs:
+  isolated:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming-27-ecosystem18' && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 44
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact candidate Store modules and narrow fixture
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -c /dev/kvm
+          git diff --exit-code 84ad76c9fafe1da13b44617e6963f26f17b89466 -- assets apps modules desktop tools/iso27
+          python3 -IB -m unittest discover -s tests -p 'test_dot_rustdesk27.py'
+          python3 -IB -m unittest discover -s tests -p 'test_publisher*27.py'
+          python3 -IB -m unittest discover -s tests -p 'test_flatpak27.py'
+          jq -e '.cohorts.fd25==["com.rustdesk.RustDesk"] and (.cohorts|keys)==["fd25"] and .preceding_runtime and (.tasks|not)' tools/qa/dot-publisher27/request.json
+      - name: Real signed source, isolated application transactions and networkless launch
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -yqq --no-install-recommends qemu-system-x86 socat e2fsprogs
+          timeout -k 10s 2300s bash tools/qa/dot-publisher27/kvm fd25
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dot-rustdesk27-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/publisher-batch
+          if-no-files-found: error
+          retention-days: 7
