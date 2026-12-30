@@ -20,7 +20,9 @@
       {"name": "石墨文档", "aliases": ["Shimo"]},
       {"name": "腾讯文档", "aliases": ["Tencent Docs"], "sources": [["vendor-official", "tencent-docs"]]},
       {"name": "金山词霸", "aliases": ["iCIBA"]},
-      {"name": "Typora"},
+      {"name": "Typora", "aliases": ["Markdown 编辑器"], "sources": [["vendor-official", "typora"]]},
+      {"name": "ONLYOFFICE", "aliases": ["文档套件", "办公文档"], "sources": [["vendor-official", "onlyoffice"]]},
+      {"name": "思源笔记", "aliases": ["SiYuan", "双链笔记"], "sources": [["vendor-official", "siyuan"]]},
       {"name": "Obsidian", "sources": [["vendor-official", "obsidian"]]},
       {"name": "有道云笔记", "sources": [["vendor-official", "youdao-note"]]},
       {"name": "Xmind", "sources": [["vendor-official", "xmind"]]}
@@ -67,6 +69,7 @@
       {"name": "7-Zip", "aliases": ["7zip"], "sources": [["debian-apt", "7zip"], ["wine-official", "7zip-wine"]]},
       {"name": "Everything"},
       {"name": "Notepad++", "aliases": ["Notepad Plus Plus"], "sources": [["wine-official", "notepad-plus-plus-wine"]]},
+      {"name": "eSearch", "aliases": ["截图", "截屏", "屏幕识字"], "sources": [["vendor-official", "esearch"]]},
       {"name": "Flameshot", "aliases": ["截图"], "sources": [["debian-apt", "flameshot"]]},
       {"name": "FileZilla", "sources": [["debian-apt", "filezilla"]]},
       {"name": "Remmina", "aliases": ["远程桌面"], "sources": [["debian-apt", "remmina"]]}
@@ -90,6 +93,7 @@
       {"name": "贝锐向日葵", "sources": [["vendor-official", "sunlogin"]]}
     ],
     "AI效率": [
+      {"name": "Cherry Studio", "aliases": ["樱桃工作室", "智能对话"], "sources": [["vendor-official", "cherrystudio"]]},
       {"name": "WorkBuddy", "sources": [["vendor-official", "workbuddy"]]},
       {"name": "千问办公", "sources": [["vendor-official", "qwenwork"]]},
       {"name": "Kimi", "sources": [["vendor-official", "kimi"]]},

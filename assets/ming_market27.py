@@ -68,6 +68,9 @@ def _add(groups, rows):
 
 
 _add((OFFICE,), (
+    ("onlyoffice", "文档套件", "ONLY OFFICE ONLYOFFICE Desktop Editors 文档套件 办公套件 办公文档 表格 演示"),
+    ("siyuan", "双链笔记与知识库", "思源笔记 思源 双链笔记 笔记管理 Markdown siyuan siyuanbiji sybj"),
+    ("typora", "Markdown 编辑器", "Markdown 编辑器 文档编辑 文稿写作 Markdown 写作 typora"),
     ("wps", "金山办公", "WPS Office 办公 wps办公 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
     ("papyrus", "文档工作台", "文档 表格 PDF 演示 文稿"),
     ("libreoffice", "开源办公套件", "文字 文档 表格 幻灯片 演示 Writer Calc Impress"),
@@ -108,6 +111,7 @@ _add((AI, OFFICE), (
     ("ima", "腾讯智能知识库", "腾讯 知识库 ima.copilot"),
 ))
 _add((AI,), (
+    ("cherrystudio", "智能对话与AI工作台", "Cherry Studio CherryStudio 樱桃工作室 智能对话 AI助手 AI 对话 yingtaogongzuoshi"),
     ("ming-tea", "个人智能助理", "铭荼 mingtu mt ming tea"),
     ("kimi", "智能助手", "月之暗面 智能问答"),
     ("doubao", "智能助手", "豆包 字节跳动 doubao db"),
@@ -169,6 +173,7 @@ _add((BROWSER,), (
 ))
 _add((TOOLS,), (
     ("sogou-pinyin", "拼音输入法", "搜狗输入法 搜狗拼音 sougou sougoushurufa sogoupinyin sogoushurufa sg sgsrf"),
+    ("esearch", "截图与屏幕识字", "eSearch 截屏 截图 OCR 屏幕识字 文字识别 取色 贴图 jietu pingmushizi"),
     ("spark-store", "应用商店", "星火应用商店 xinghuo xh"),
     ("utools", "快捷启动工具", "启动器 工具箱"),
     ("rubick", "效率工具箱", "启动器 效率"),

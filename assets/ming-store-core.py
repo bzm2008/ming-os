@@ -980,6 +980,11 @@ class MingOfficialProvider(CatalogProvider):
 # Only these exact public pages can be opened from the relevant catalog row.
 # An HTTPS publisher page is not an installer or evidence of compatibility.
 VENDOR_REVIEWED_PAGES = {
+    "esearch": "https://github.com/xushengfeng/eSearch/releases",
+    "cherrystudio": "https://github.com/CherryHQ/cherry-studio/releases",
+    "onlyoffice": "https://www.onlyoffice.com/download-desktop",
+    "siyuan": "https://b3log.org/siyuan/download.html",
+    "typora": "https://typora.io/",
     "vibe": "https://github.com/thewh1teagle/vibe/releases/tag/v3.4.0",
     "handy": "https://github.com/cjpais/Handy/releases/tag/v0.10.3",
     "noteboard": "https://github.com/CrazyFigure/NoteBoard/releases/tag/v0.9.19",
@@ -1052,6 +1057,7 @@ VENDOR_REVIEWED_PAGES = {
     "zoom": "https://zoom.us/download",
 }
 _VENDOR_PAGE_ROWS = frozenset({
+    "esearch", "cherrystudio", "onlyoffice", "siyuan", "typora",
     "uuyc", "workbuddy", "todesk", "sunlogin", "wecom", "qqmusic",
     "netease-cloud-music", "tencent-docs", "quark", "alipan", "youdao-note", "tianyi-cloud",
     "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",

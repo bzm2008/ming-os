@@ -971,6 +971,46 @@
       },
       "enabled": true,
       "protected": false
+    },
+    {
+      "app_id": "esearch", "name": "eSearch", "categories": ["工具", "图形"],
+      "vendor_homepage": "https://github.com/xushengfeng/eSearch/releases", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "GPL-3.0 源码；二进制及第三方组件另审", "disabled_reason": "已核对 15.7.1 与 15.8.0 原厂 DEB 和控制脚本。上游源码含渲染沙盒关闭、自动剪贴板/搜索及外部更新路径；屏幕数据和网络权限未完成独立验证，暂不提供商店直装或更新。"
+    },
+    {
+      "app_id": "cherrystudio", "name": "Cherry Studio", "categories": ["AI效率"],
+      "vendor_homepage": "https://github.com/CherryHQ/cherry-studio/releases", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "AGPL-3.0 源码；二进制及第三方组件另审", "disabled_reason": "已核对 2.2.11 与 2.2.12 原厂稳定版 DEB 的发布摘要和控制包元数据。安装权限、渲染沙盒、工具和自更新边界尚未验证；不接入账号、API 或模型费用，不提供商店直装。"
+    },
+    {
+      "app_id": "onlyoffice", "name": "ONLYOFFICE", "categories": ["办公"],
+      "vendor_homepage": "https://www.onlyoffice.com/download-desktop", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "AGPL-3.0 源码；厂商许可及第三方组件另审", "disabled_reason": "历史两个原厂 DEB 已核对签名索引及文件摘要；仍需验证渲染隔离、卸载保留配置和最新稳定版。请勿使用可能删除资料的清除操作。商店暂不提供安装和更新。"
+    },
+    {
+      "app_id": "siyuan", "name": "思源笔记", "categories": ["办公", "学习教育"],
+      "vendor_homepage": "https://b3log.org/siyuan/download.html", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "AGPL-3.0 源码；云同步服务条款另计", "disabled_reason": "官网提供 Linux DEB。已验证过旧版安装，但渲染沙盒检查失败；保留用户笔记和本地数据，暂不提供商店直装或受管升级。云同步须另核许可与费用。"
+    },
+    {
+      "app_id": "typora", "name": "Typora", "categories": ["办公"],
+      "vendor_homepage": "https://typora.io/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "商业软件，使用范围以原厂授权为准", "disabled_reason": "原厂提供 Linux 软件包及独立签名软件源。须按用户本人授权处理许可、软件源和密钥，Ming OS 安装、沙盒和升级未通过完整核验；不代购、激活或安装。"
     }
   ]
 }
