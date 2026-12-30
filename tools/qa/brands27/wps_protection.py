@@ -18,7 +18,11 @@ import sys
 MODE = "wps_protected_remove"
 # Closed until the exact candidate, image job, worker and both Store files
 # have been reviewed. No request can supply or override this binding.
-PIN = None
+PIN = dict(image='52677348764 2c23deb343c7090242ee23b541a97dc113917262 999eb2237b73c409f17ef4736780548b36eb4e1cc178bb255417affc7019a274 1882216448',
+           build='2700-release-2c23deb343c7-20261230T041441Z',
+           helper='a560993c31d76ce9af3a31cc22fb6fdfc819a38338b81de2f1d3550f875a0a24',
+           control='4040dbb97fefb432d35c0c7738a359e34bdefb4214b1e4f520a80369cb01e4dd',
+           store='e13d8a95d042780de08613d6b16926862e3523602710981667cddfc7b94b6b03')
 ROOT = Path("/usr/local/lib/ming-qa-domestic")
 SCRIPT = ROOT / "wps_protection.py"
 ARM = ROOT / "wps-seed-ready"
