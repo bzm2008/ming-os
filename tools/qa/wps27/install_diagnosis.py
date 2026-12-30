@@ -118,8 +118,12 @@ def _log(g, path):
 
 def snapshot(g):
     # Only immutable, canonical root-owned log prefixes from the fresh fixture.
-    return {k: (len(data), _digest(data)) for k, path in LOGS.items()
-            if (data := _log(g, path)) is not None}
+    result = {}
+    for key, path in LOGS.items():
+        data = _log(g, path)
+        if data is not None:
+            result[key] = (len(data), _digest(data))
+    return result
 
 
 def _suffix(g, baseline, key):

@@ -146,7 +146,7 @@ class MingStoreCatalogTests(unittest.TestCase):
                 self.assertRegex(artifact["sha256"], r"^[a-f0-9]{64}$")
                 self.assertIn("/dbeaver/dbeaver/releases/download/", artifact["download_url"])
                 continue
-            if item["app_id"] in {"wechat", "qq", "tencent-meeting", "workbuddy"} | set(self.core.PUBLISHER_DEB_PINS):
+            if item["app_id"] in {"wechat", "qq", "tencent-meeting", "workbuddy", "feishu", "dingtalk"} | set(self.core.PUBLISHER_DEB_PINS):
                 artifact = provider.resolve(item["app_id"])
                 self.assertEqual("catalog", artifact["installation_mode"])
                 self.assertEqual("amd64", artifact["resolved_architecture"])

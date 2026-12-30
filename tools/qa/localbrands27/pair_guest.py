@@ -106,7 +106,7 @@ def simulate(phase):
     args=([case.REMOVE[0],"-s",*case.REMOVE[1:]] if phase=="remove" else
           ["/usr/bin/apt-get","-s","--no-download","--no-remove","--no-install-recommends",
            "install",str(base.MEDIA/(phase+".deb"))])
-    result=subprocess.run(args,timeout=40,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,
+    result=subprocess.run(args,timeout=40,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,universal_newlines=True,
                           errors="replace",env=dict(os.environ,LC_ALL="C"))
     require(result.returncode==0 and apt_exact(result.stdout,phase,base.plan),base.apt_error(result.stdout))
 
