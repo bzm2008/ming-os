@@ -202,6 +202,24 @@ class LocalDebGtkReview(unittest.TestCase):
         self.cancel.emit("clicked")
         self.assertFalse(self.calls)
 
+    def test_pending_configuration_opens_read_only_health_check_without_reinstall(self):
+        self.controller.process_spawner = mock.Mock()
+        self.controller.install_local_deb = mock.Mock(return_value={
+            "ok": False, "state": "configuration_pending", "error": "配置中断"})
+        self.open_review()
+        check = self.widget("deb-check-packages")
+        self.assertFalse(check.get_visible())
+        self.confirm.emit("clicked")
+        self.wait(check.get_visible)
+        self.assertFalse(self.confirm.get_visible())
+        self.assertNotIn("重试安装", self.labels())
+        self.confirm.emit("clicked")
+        check.emit("clicked")
+        self.controller.process_spawner.assert_called_once_with(
+            ("/usr/local/bin/ming-care", "--page", "check"), shell=False)
+        self.controller.install_local_deb.assert_called_once()
+        self.assertFalse(self.calls)
+
     def test_deb_preview_real_fields_details_and_cancel_without_staging(self):
         self.open_review()
         self.assertIn("安装 ming+demo", self.labels())

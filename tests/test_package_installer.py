@@ -387,6 +387,13 @@ class PackageInstallerInstallTests(unittest.TestCase):
         self.assertEqual(result["state"], "install_failed")
         self.assertEqual(result["error_code"], "E_RESOLVER_FAILED")
 
+    def test_package_or_filename_containing_lock_does_not_mask_incomplete_install(self):
+        classify = load_installer().PackageInstaller._install_failure
+        for line in ("cannot configure clock-app", "could not get data", "postinst: blocked"):
+            self.assertEqual(classify(line)[0], "install_failed")
+        for line in ("Could not get lock /var/lib/dpkg/lock-frontend", "Unable to acquire the dpkg frontend lock"):
+            self.assertEqual(classify(line)[0], "package_busy")
+
     def test_install_does_not_leak_apt_output_when_the_package_manager_is_busy(self):
         installer = load_installer()
         with CanonicalTempDirectory() as directory:

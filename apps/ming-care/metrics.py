@@ -199,13 +199,44 @@ def smart():
         return disk_status({})
 
 
+def pending_packages(run):
+    """Fixed status labels only. Never display maintainer text from dpkg --audit."""
+    default = "发现待处理的软件包，安装前请先检查。"
+    command = ["/usr/bin/dpkg-query", "-W", "-f=${Package}\\t${db:Status-Abbrev}\\n"]
+    try:
+        result = run(command, timeout=8, check=False, capture_output=True)
+        if result.returncode or len(result.stdout) > 4 * 1024**2:
+            return default
+        rows = result.stdout.decode("ascii").splitlines()
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return default
+    states = {"H": "安装中断", "U": "等待配置", "F": "配置中断",
+              "W": "等待关联任务", "t": "待处理触发器"}
+    entries = []
+    for row in rows:
+        parts = row.split("\t")
+        if len(parts) != 2 or not re.fullmatch(r"[a-z0-9][a-z0-9.+-]{1,159}", parts[0]):
+            return default
+        name, flags = parts
+        if not re.fullmatch(r"[uihrp][ncHUFtWi][ R]", flags):
+            return default
+        problem = "需要重新安装" if flags[2] == "R" else states.get(flags[1])
+        if problem:
+            entries.append((name, problem))
+    if not entries:
+        return default
+    sample = "、".join("%s（%s）" % (name, detail) for name, detail in entries[:3])
+    return "发现 %d 个待处理软件包。%s。请先保存工作，完成正在进行的安装。若问题持续，请从商店的“失败与帮助”查看记录。" % (
+        len(entries), sample)
+
+
 def audit(run=subprocess.run):
     security = "无法确认防火墙状态，可在设置中核对"
     packages = "无法检查软件包，请稍后重试"
     try:
         result = run(["/usr/bin/dpkg", "--audit"], timeout=8, check=False, capture_output=True)
         if result.returncode == 0:
-            packages = "发现待处理的软件包，请查看更新" if result.stdout.strip() else "未发现未完成配置的软件包"
+            packages = pending_packages(run) if result.stdout.strip() else "未发现未完成配置的软件包"
     except (OSError, subprocess.TimeoutExpired):
         pass
     try:

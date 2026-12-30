@@ -294,6 +294,29 @@ def test_offline_diagnostics_distinguish_unknown_from_fault(home):
     assert "待处理" in packages and "关闭" in security
 
 
+def test_package_audit_names_pending_only_and_keeps_descriptions_private():
+    lines = b"ok-app\tii \nheld\thi \nold-config\trc \nbroken\tiiR\ndemo\tiF \nnew-app\tiU \nthird\tiW \n"
+    calls = []
+    def fake(command, **options):
+        calls.append(command)
+        assert options["timeout"] <= 10 and not options.get("shell")
+        return SimpleNamespace(returncode=0, stdout=lines if command[0].endswith("dpkg-query") else b"SECRET")
+    message, _ = metrics.audit(fake)
+    assert "4 个待处理" in message and "broken（需要重新安装）" in message and "demo（配置中断）" in message
+    assert "new-app（等待配置）" in message and all(v not in message for v in ("old-config","held","third","SECRET"))
+    assert [cmd[0] for cmd in calls[:2]] == ["/usr/bin/dpkg", "/usr/bin/dpkg-query"]
+    assert not any("--configure" in cmd for cmd in calls)
+
+
+def test_package_audit_rejects_untrusted_and_unavailable_rows():
+    for raw in (b"data<secret>\tiF \n", b"private\tmalformed\n", b"private\trc \n", b"\xff"):
+        msg = metrics.pending_packages(lambda *a, **kw: SimpleNamespace(returncode=0, stdout=raw))
+        assert "待处理" in msg and "private" not in msg and "secret" not in msg
+    def busy(*a, **kw):
+        raise subprocess.TimeoutExpired("test", 8)
+    assert "待处理" in metrics.pending_packages(busy)
+
+
 def test_hung_flag_and_closability_are_read_from_the_current_window(monkeypatch):
     from contextlib import nullcontext
     props = {"WM_PROTOCOLS": [42], "_MING_WM_HUNG": [1], "_NET_WM_PID": [93031228]}

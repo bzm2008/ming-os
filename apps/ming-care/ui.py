@@ -732,6 +732,9 @@ def launch(monitor, page):
     def command(application, args):
         requested = args.get_arguments()[1:]
         initial = requested[0] if requested else None
+        inspect_now = initial == "check" and not monitor
+        if inspect_now:
+            initial = "home"
         window = application.get_active_window()
         if not window:
             style()
@@ -739,6 +742,8 @@ def launch(monitor, page):
         elif initial:
             window.navigate(initial)
         window.present()
+        if inspect_now and not window.busy:
+            window.check()
         return 0
     app.connect("command-line", command)
     return app.run([program] + ([page] if page else []))

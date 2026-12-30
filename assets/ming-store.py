@@ -1865,6 +1865,19 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
     status = label("", wrap=True)
     feedback.append(status)
     body.append(feedback)
+    check_packages = Gtk.Button(label="检查软件包", visible=False, halign=Gtk.Align.START)
+    check_packages.add_css_class("deb-check-packages")
+    body.append(check_packages)
+
+    def check_packages_now(_button):
+        if not check_packages.get_visible() or phase not in ("complete", "dependency_failed"):
+            return
+        try:
+            controller.process_spawner(("/usr/local/bin/ming-care", "--page", "check"), shell=False)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            set_status("无法打开铭卫。请从商店的“失败与帮助”查看安装记录。", "deb-error")
+
+    check_packages.connect("clicked", check_packages_now)
 
     actions = Gtk.Box(spacing=12)
     actions.add_css_class("deb-actions")
@@ -1982,6 +1995,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
                 overview.set_text("尚不能安全安装此软件包")
             if issue:
                 phase = "dependency_failed"
+                check_packages.set_visible(plan.get("code") == "dpkg_broken")
                 lock.set_visible(False)
                 confirm_text.set_text("重新检查")
                 confirm.set_sensitive(True)
@@ -2007,6 +2021,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         approval = None
         risk_ack.set_visible(False)
         risk_ack.set_active(False)
+        check_packages.set_visible(False)
         source_title.set_text("请确认软件来源")
         source_hint.set_text("此文件来自本地，尚未验证发布者。请仅安装从可信渠道获取的软件。")
         dependency_box.set_visible(False)
@@ -2046,6 +2061,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         close.set_sensitive(True)
         cancel.set_sensitive(True)
         outcome, message = _local_deb_outcome(result)
+        check_packages.set_visible(result.get("state") == "configuration_pending")
         if outcome == "retry":
             risk_ack.set_sensitive(True)
             changed = result.get("state") in ("file_changed","candidate_changed","network_failed",
@@ -4295,7 +4311,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 str(record.get("message") or record.get("state") or "操作未完成。"),
             )
             if record.get("state") == "configuration_pending":
-                row_button(row, "检查软件包", lambda: launch_helper("ming-care"))
+                row_button(row, "检查软件包", lambda: launch_helper("ming-care", "--page", "check"))
             elif record.get("provider") == "local-deb":
                 row_button(row, "重新选包", lambda: navigate("local"))
             elif record.get("provider") in controller.core.ALLOWED_PROVIDERS and record.get("app_id"):

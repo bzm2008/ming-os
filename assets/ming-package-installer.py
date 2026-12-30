@@ -244,7 +244,8 @@ class PackageInstaller:
     def _install_failure(error):
         """Classify apt failures without exposing repository URLs or raw output."""
         text = (error or "").lower()
-        if "lock" in text or "could not get" in text:
+        if re.search(r"\b(?:could not (?:get|open)|unable to (?:acquire|lock)|failed to (?:acquire|lock))"
+                     r"[^\n]{0,80}\block\b|\block[- ](?:frontend|held|file)\b", text):
             return "package_busy", "E_PACKAGE_BUSY", "软件安装器正在被其他任务使用，请稍后重试。"
         return "install_failed", "E_RESOLVER_FAILED", "无法满足软件包依赖或完成安装，请检查软件包和网络后重试。"
 
@@ -758,7 +759,7 @@ class PackageInstaller:
         if returncode != 0:
             self._log("APT install failed for %s (status %s)" % (inspected["package"], returncode))
             state, error_code, message = self._install_failure(error)
-            if policy is not None and state != "package_busy":
+            if policy is not None:
                 pending = self._pending_configuration(inspected, _output, error)
                 if pending:
                     state, error_code = "configuration_pending", "E_PACKAGE_PENDING"
