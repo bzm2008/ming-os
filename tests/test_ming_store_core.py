@@ -306,6 +306,13 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
         self.assertEqual("3.0.21", state["version"])
         self.assertEqual("amd64", state["architecture"])
 
+    def test_provider_ignores_config_residue_and_reinst_required(self):
+        for status in ("iiR", "hiR", "iF ", "iU ", "rc ", "iW ", "it ", "iH ", "hi ", "ii "):
+            def runner(command, timeout=15):
+                return 0, status+"\t1.0\tamd64\n", ""
+            provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, runner=runner)
+            self.assertEqual(provider.installed_state("vlc")["installed"], status in ("ii ", "hi "))
+
     def test_missing_candidate_is_reported_as_unavailable(self):
         provider = self.core.DebianAptProvider(
             catalog_root=CATALOG_ROOT,

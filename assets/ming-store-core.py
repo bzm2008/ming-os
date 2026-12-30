@@ -951,7 +951,7 @@ class MingOfficialProvider(CatalogProvider):
         if rc != 0:
             return {"installed": False, "version": None, "architecture": None}
         fields = (output or "").strip().split("\t")
-        installed = len(fields) == 3 and fields[0].strip().startswith("ii")
+        installed = len(fields) == 3 and fields[0].strip() in ("ii", "hi")
         return {
             "installed": installed,
             "version": fields[1].strip() if installed else None,
@@ -2722,7 +2722,7 @@ class SparkPublicProvider(Provider):
             item["package_name"],
         ), timeout=15)
         fields = (output or "").strip().split("\t")
-        installed = rc == 0 and len(fields) == 3 and fields[0].strip().startswith("ii")
+        installed = rc == 0 and len(fields) == 3 and fields[0].strip() in ("ii", "hi")
         return {
             "installed": installed,
             "version": fields[1].strip() if installed else None,
@@ -2977,7 +2977,7 @@ class DebianAptProvider(CatalogProvider):
         if rc != 0:
             return {"installed": False, "version": None, "architecture": None}
         fields = (output or "").strip().split("\t")
-        installed = len(fields) == 3 and fields[0].strip().startswith("ii")
+        installed = len(fields) == 3 and fields[0].strip() in ("ii", "hi")
         return {
             "installed": installed,
             "version": fields[1].strip() if installed else None,

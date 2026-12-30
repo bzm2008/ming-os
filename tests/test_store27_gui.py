@@ -48,7 +48,8 @@ class Store27Tests(unittest.TestCase):
 
     def test_bulk_package_readback_ignores_removed_or_incomplete_packages(self):
         runner = mock.Mock(return_value=subprocess.CompletedProcess([], 0,
-            "vlc\tii \t1.2\tamd64\nold\trc \t2\tall\nheld\thi \t3\tamd64\nbad\tiF \t2\tall\n", ""))
+            "vlc\tii \t1.2\tamd64\nold\trc \t2\tall\nheld\thi \t3\tamd64\nbad\tiF \t2\tall\n"
+            "broken\tiiR\t4\tamd64\nbroken-held\thiR\t4\tamd64\n", ""))
         self.assertEqual({"vlc", "held"}, set(store._store_packages(runner)))
         runner.assert_called_once()
         self.assertEqual("dpkg-query", runner.call_args.args[0][0])

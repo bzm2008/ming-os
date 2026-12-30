@@ -275,6 +275,53 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertIn("--no-remove", control._apt_download.call_args[0][0])
         control._call.assert_not_called()
 
+    def test_install_failure_checks_the_exact_object_and_suppresses_raw_output(self):
+        for status, version, expected in (("iF ", "3", "configuration_pending"), ("iiR", "3", "configuration_pending"),
+                                          ("iF ", "2", "install_failed"), ("rc ", "3", "install_failed")):
+            calls = []
+            def runner(command, timeout=15):
+                calls.append(command[0])
+                if command[0] == "apt-get":
+                    return 1, "", "private fixture"
+                return 0, "%s\t%s\tamd64\n" % (status, version), ""
+            control = self.make_control(runner)
+            control._journal = lambda *_: None
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control._apt_install(self.request(), "/local.deb", package="demo", version="3")
+            self.assertEqual(caught.exception.state, expected)
+            self.assertNotIn("private fixture", str(caught.exception))
+            self.assertEqual(calls, ["apt-get", "dpkg-query"])
+
+    def test_removal_rejects_partial_state_and_query_failure_but_preserves_config(self):
+        prefix = "dpkg\tii \n"
+        for code, raw in ((1, prefix), (0, ""), (0, "malformed"), (0, "demo\trc \n"),
+                          (0, prefix+"demo\tiiR\n"), (0, prefix+"demo\tiF \n"),
+                          (0, prefix+"demo\tih\n"), (0, prefix+"demo\trc \ndemo\thi \n")):
+            control = self.make_control(lambda *a, **kw: (code, raw, ""))
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control._verify_removed("demo")
+            self.assertEqual(caught.exception.state, "readback_failed")
+        for raw in (prefix, prefix+"demo\trc \n", prefix+"demo\tun \n"):
+            control = self.make_control(lambda *a, **kw: (0, raw, ""))
+            self.assertFalse(control._verify_removed("demo")["installed"])
+
+    def test_root_simulation_never_reconfigures_unrelated_pending_packages(self):
+        for extra in ("Conf other", "Purg other", "Inst another", "Remv ming-calculator:i386"):
+            calls = []
+            def runner(command, timeout=15):
+                calls.append(command)
+                return 0, "Remv ming-calculator [27]\n" + extra + "\n", ""
+            control = self.make_control(runner)
+            request = self.request("remove")
+            request.app_id = "ming-calculator"
+            self.prepare(control, request, pathlib.Path("unused"))
+            control._is_protected = lambda _: False
+            control._provider = lambda _: types.SimpleNamespace(get=lambda _: {"package_name":request.app_id})
+            with self.assertRaises(self.control_module.StoreControlError) as caught:
+                control.execute("remove", request.request_id)
+            self.assertEqual(caught.exception.state, "protected_package")
+            self.assertEqual(len(calls), 1)
+
     def test_remove_aborts_before_touching_dependent_app(self):
         calls = []
 

@@ -278,6 +278,13 @@ class StoreControl:
         self._journal(request, "installing")
         rc, _output, error = self._call(command, timeout=None)
         if rc:
+            # Match only the chosen object. A failing maintainer script may
+            # already have left files on disk. Never offer another blind try.
+            if package and version:
+                current = self._installed(package)
+                if current.get("pending") and current.get("version") == version:
+                    raise StoreControlError("configuration_pending",
+                        "%s 已写入磁盘，安装尚未完成。请先在铭卫中检查软件包，不要重复安装。" % package)
             raise StoreControlError(*self._apt_error(error))
 
     def _call(self, command, timeout=300):
@@ -772,11 +779,26 @@ class StoreControl:
             package,
         ), timeout=15)
         fields = (output or "").strip().split("\t")
+        status = fields[0].strip() if rc == 0 and len(fields) == 3 else ""
         return {
-            "installed": rc == 0 and len(fields) == 3 and fields[0].strip().startswith("ii"),
+            "installed": status in ("ii", "hi"),
+            "pending": bool(re.fullmatch(r"[uihrp]([HUFtW]|[ncHUFtWi]R)", status)),
             "version": fields[1].strip() if len(fields) == 3 else None,
             "architecture": fields[2].strip() if len(fields) == 3 else None,
         }
+
+    def _verify_removed(self, package):
+        # A failed query for a single name cannot distinguish absence from a
+        # database error. Require a complete readback. Keep residual configs.
+        rc, raw, _ = self._call(("dpkg-query", "-W", "-f=${Package}\t${db:Status-Abbrev}\n"), timeout=20)
+        rows = [line.split("\t") for line in (raw or "").splitlines()]
+        if (rc or not rows or any(len(row) != 2 for row in rows)
+                or not any(name == "dpkg" and state.strip() in ("ii", "hi") for name, state in rows)):
+            raise StoreControlError("readback_failed", "无法读回软件包清单，请检查软件包状态。")
+        for name, status in rows:
+            if name == package and status.strip() not in ("rc", "pc", "un", "pn", "rn"):
+                raise StoreControlError("readback_failed", "卸载尚未完成，请在铭卫中检查软件包状态。")
+        return {"installed": False, "version": None, "architecture": None}
 
     def _refresh_desktop(self, uid, user_name):
         checks = {}
@@ -974,7 +996,8 @@ class StoreControl:
             if rc:
                 raise StoreControlError(*self._apt_error(error))
             removals = {entry.split(":")[0] for entry in re.findall(r"^Remv\s+(\S+)", plan, re.M)}
-            if removals != {package}:
+            if (removals != {package} or len(re.findall(r"^Remv\s", plan, re.M)) != 1
+                    or re.search(r"^(?:Inst|Conf|Purg)\s", plan, re.M)):
                 raise StoreControlError("protected_package", "卸载会影响其他软件或目标已改变，已停止。")
             if self.runner is default_runner:
                 policy = self.core.install_review()
@@ -991,9 +1014,7 @@ class StoreControl:
                 state, message = self._apt_error(error)
                 raise StoreControlError(state, message)
             self._journal(request, "readback")
-            state = self._installed(package)
-            if state["installed"]:
-                raise StoreControlError("readback_failed", "卸载结束，但软件仍处于已安装状态。")
+            state = self._verify_removed(package)
         else:
             self._journal(request, "awaiting_authorization")
             self._journal(request, "installing")

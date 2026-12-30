@@ -2191,7 +2191,9 @@ def _store_packages(runner=subprocess.run):
     installed = {}
     for line in result.stdout.splitlines():
         fields = line.split("\t")
-        if len(fields) == 4 and fields[1].startswith(("ii", "hi")):
+        # The third dpkg flag is significant. In particular, iiR is a
+        # damaged package that requires reinstallation, not a usable app.
+        if len(fields) == 4 and fields[1].strip() in ("ii", "hi"):
             installed[fields[0]] = {"installed": True, "version": fields[2], "architecture": fields[3]}
     return installed
 
