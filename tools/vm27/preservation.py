@@ -42,6 +42,25 @@ def labels(raw):
     return [s.decode("ascii") for s in re.findall(EVENTS, raw)[:36]]
 
 
+def guard_diagnostic(before_layout, after_layout, before_boot, after_boot):
+    """Expose only synthetic fixture layout role digests and three boot-file SHA256s."""
+    def digest(value):
+        return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def pair(before, after):
+        return dict(before=digest(before), after=digest(after), same=before == after)
+
+    roles = {role: pair(before_layout.get("slots", {}).get(role), after_layout.get("slots", {}).get(role))
+             for role in ("A", "B")}
+    roles.update({role: pair(before_layout.get(role), after_layout.get(role)) for role in ("boot", "home")})
+    paths = ("/grub/grub.cfg", "/ming-slots/A/vmlinuz", "/ming-slots/A/initrd.img")
+    assert set(before_boot) == set(after_boot) == set(paths)
+    files = {path: dict(before=before_boot[path], after=after_boot[path], same=before_boot[path] == after_boot[path])
+             for path in paths}
+    assert all(re.fullmatch(r"[0-9a-f]{64}", item[key]) for item in files.values() for key in ("before", "after"))
+    return dict(layout=pair(before_layout, after_layout), roles=roles, protected_boot_files=files)
+
+
 class Machine(run.VM):
     phase = "prepare"
     preservation_media = None
@@ -104,7 +123,13 @@ class Machine(run.VM):
                 self.initial_layout = layout
                 self.boot_files = checks.boot_guard(g, parts)
             else:
-                assert layout == self.initial_layout and checks.boot_guard(g, parts) == self.boot_files
+                current_boot = checks.boot_guard(g, parts)
+                if layout != self.initial_layout or current_boot != self.boot_files:
+                    diagnostic = guard_diagnostic(self.initial_layout, layout, self.boot_files, current_boot)
+                    self.record("boot_guard_diagnostic", diagnostic)
+                    print("BOOT_GUARD_DIAGNOSTIC", json.dumps(diagnostic, sort_keys=True), flush=True)
+                # The original protection remains exact. No accepted drift.
+                assert layout == self.initial_layout and current_boot == self.boot_files
             yield g, parts
 
     def read_home(self, g, edited):

@@ -68,7 +68,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo timeout --kill-after=15s 1800s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF"             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct             CANDIDATE_SHA=e3501aef77d875a821be303857087dfcc8965f16             /usr/bin/python3 -IB tools/qa/ota22/host.py "$RUNNER_TEMP"
-          jq -e '.passed and .real_installed_client and .host_readback_trust_restored and
+          sudo test ! -L "$RUNNER_TEMP/ota22-report/report.json"
+          sudo jq -e '.passed and .real_installed_client and .host_readback_trust_restored and
              .guest.passed and .guest.trust_restored and .guest.no_nic and (.guest.cases|length==12 and all(.[];.==true))
              and (.guest.install_synthetic_bytes==false) and (.guest.private_key_uploaded==false)' "$RUNNER_TEMP/ota22-report/report.json"
       - id: rollback
@@ -80,7 +81,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           sudo timeout --kill-after=15s 3300s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8             CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF"             GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" BASELINE=c04 LIBGUESTFS_BACKEND=direct             /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
-          jq -e '.passed and .baseline=="c04" and (.production_signed_candidate==false)' "$RUNNER_TEMP/preservation/report.json"
+          sudo test ! -L "$RUNNER_TEMP/preservation/report.json"
+          sudo jq -e '.passed and .baseline=="c04" and (.production_signed_candidate==false)' "$RUNNER_TEMP/preservation/report.json"
       - name: Require both independent gates
         if: always()
         env:
@@ -89,13 +91,35 @@ jobs:
         run: |
           test "$INSTALLED_RESULT" = success
           test "$ROLLBACK_RESULT" = success
+      - name: Export only approved synthetic QA fields to runner-owned evidence
+        if: always()
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          out="$RUNNER_TEMP/ota22-public-evidence"
+          test ! -e "$out"
+          install -d -m 700 "$out"
+          source="$RUNNER_TEMP/ota22-report/report.json"
+          if sudo test -f "$source"; then
+            sudo test ! -L "$source"
+            sudo jq -e '{passed,candidate_pin,real_installed_client,host_readback_trust_restored,
+              installed_product_sha256,guest_marker,stage,guest:(.guest | {passed,source_commit,
+              installed_cli_sha256,installed_mirror_sha256,trust_restored,synthetic_only,no_nic,
+              real_installed_client,real_wget,install_synthetic_bytes,private_key_uploaded,cases})}' "$source" > "$out/installed.json"
+          fi
+          source="$RUNNER_TEMP/preservation/report.json"
+          if sudo test -f "$source"; then
+            sudo test ! -L "$source"
+            sudo jq -e '{passed,baseline,production_signed_candidate,workflow,test_commit,
+              checkpoints:(keys - ["resources"]),boot_guard_diagnostic,
+              failed_phase:(.failure.phase // null),failure_type:(.failure.error // null),
+              source_minisign_checked:(.media.source_minisign_checked // false)}' "$source" > "$out/preservation.json"
+          fi
+          find "$out" -type f -printf '%f %s bytes\n'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming27-ota22-https-and-rollback-evidence
-          path: |
-            ${{ runner.temp }}/ota22-report/report.json
-            ${{ runner.temp }}/preservation/report.json
-            ${{ runner.temp }}/preservation/c04.json
+          name: ming27-ota22-https-and-rollback-diagnostics
+          path: ${{ runner.temp }}/ota22-public-evidence/*.json
           if-no-files-found: warn
           retention-days: 14
