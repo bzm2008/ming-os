@@ -152,8 +152,11 @@ def summarize(logs, plan):
             continue
         picked = line.split(b"signals=")[-1].split(b",")
         out["configuration_signals"] = [word for word in ("postinst", "preinst", "permission", "disk",
-                   "missing-tool", "linker", "dependency", "helper-file", "desktop", "signal", "unknown")
+                   "missing-tool", "linker", "dependency", "helper-file", "helper-hexdump", "helper-readelf",
+                   "helper-python2", "helper-xdg", "desktop", "signal", "unknown")
                    if word.encode() in picked]
+    lines = re.findall(rb"dpkg postinst " + name + rb" lines=([1-9][0-9]{0,5}(?:,[1-9][0-9]{0,5}){0,7})$", raw, re.M)
+    out["postinst_lines"] = list(map(int,lines[0].split(b","))) if len(lines)==1 else []
     out["installer_signals"] = [key for key, prefix in {
         "apt-failed":b"APT install failed for ", "verification":b"package verification failed for ",
         "launcher":b"launcher verification failed for ", "refresh":b"desktop refresh failed for ",

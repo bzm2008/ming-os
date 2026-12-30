@@ -338,6 +338,21 @@ class PackageInstallerInstallTests(unittest.TestCase):
             self.assertIsNone(service._pending_configuration(pkg, "", failure))
         self.assertEqual(len(messages),3)
 
+    def test_pending_helper_classes_include_only_allowlisted_ids_and_line_numbers(self):
+        messages=[]
+        service = load_installer().PackageInstaller(logger=messages.append)
+        service.runner=lambda *a,**kw:(0,"half-configured\t3.0\tamd64\n","")
+        log=("/var/lib/dpkg/info/demo.postinst: line 219: readelf: command not found\n"
+             "/var/lib/dpkg/info/demo.postinst: line 181: hexdump: command not found\n"
+             "/var/lib/dpkg/info/other.postinst: line 320: private-user-text: not found\n")
+        service._pending_configuration(dict(package="demo",version="3.0",architecture="amd64"),"",log)
+        self.assertEqual(len(messages),2)
+        self.assertIn("helper-readelf",messages[0])
+        self.assertIn("helper-hexdump",messages[0])
+        self.assertTrue(messages[1].endswith("lines=181,219"))
+        for text in ("private-user-text", "/var/lib", "320", "unknown-user"):
+            self.assertNotIn(text,"".join(messages))
+
     def test_apt_commands_have_a_bounded_dpkg_lock_wait(self):
         installer = load_installer()
         expected = "Dpkg::Lock::Timeout=30"

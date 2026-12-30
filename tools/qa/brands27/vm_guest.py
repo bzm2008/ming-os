@@ -44,7 +44,7 @@ def configure():
     base.FLAGS += tuple("preview_" + k for k in REFUSALS)
     base.FLAGS += ("ui_plan_matches", "ui_retry", "ui_reread", "ui_warning", "ui_done",
                    "ui_offline", "ui_disk_short", "ui_launcher_warning", "ui_refresh_warning",
-                   "ui_changed", "ui_dependency_failure", "ui_auth_failure", "ui_review_rejected",
+                   "ui_changed", "ui_dependency_failure", "ui_auth_failure", "ui_review_rejected", "ui_pending",
                    "relay_active", "mount_active", "staging_clean", "cached_stage", "approval_exact", "request_digest", "uid_verified",
                    "state_matches", "auto_window", "runtime_stage_clean", "cache_stage_clean",
                    "helper_setuid_root", "helper_root_owned", "process_started_early", "preview_matches",
@@ -388,6 +388,7 @@ def visible_result(main):
                 ui_reread=bool(base.ui["button"](main, "重新读取")),
                 ui_review_rejected=bool(base.ui["button"](main, "重新检查")),
                 ui_launcher_warning="没有可验证的图形启动器" in text,
+                ui_pending="已写入磁盘，安装尚未完成" in text,
                 ui_refresh_warning="桌面刷新失败" in text,
                 ui_offline=any(v in text for v in ("需要联网下载", "依赖包下载未完成")),
                 ui_disk_short="空间不足" in text or "没有足够的临时空间" in text,
@@ -428,7 +429,7 @@ class Session(base.Session):
                 return
             if base.phase != "remove":
                 observation = visible_result(main)
-                if not any(observation[k] for k in ("ui_done", "ui_reread", "ui_retry")):
+                if not any(observation[k] for k in ("ui_done", "ui_reread", "ui_retry", "ui_pending")):
                     return
                 base.data.update(observation)
                 staging(base.data)

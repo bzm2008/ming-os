@@ -267,10 +267,20 @@ class PackageInstaller:
                 "linker": r"cannot open shared object file|error while loading shared libraries",
                 "dependency": r"unmet dependencies|dependency problems",
                 "helper-file": r"(?:^|[: /])file: (?:command )?not found",
+                "helper-readelf": r"(?:^|[: /])readelf: (?:command )?not found",
+                "helper-hexdump": r"(?:^|[: /])hexdump: (?:command )?not found",
+                "helper-python2": r"(?:^|[: /])python2: (?:command )?not found",
+                "helper-xdg": r"(?:^|[: /])xdg-(?:desktop-(?:icon|menu)|mime|icon-resource): (?:command )?not found",
                 "desktop": r"xdg-desktop-menu:|xdg-mime:|desktop-file-install:",
                 "signal": r"killed by signal|segmentation fault|illegal instruction"}
         facts = [k for k,pattern in tags.items() if re.search(pattern, diagnostic)]
         self._log("dpkg pending %s %s signals=%s" % (name, parts[0], ",".join(facts) or "unknown"))
+        # A line number in the package manager's own script can be useful
+        # for offline review. No paths, commands or untrusted text are saved.
+        reference = r"(?:^|\n)/var/lib/dpkg/info/" + re.escape(name) + r"(?::amd64)?[.]postinst: (?:line )?([1-9][0-9]{0,5}):"
+        locations = sorted({int(v) for v in re.findall(reference, diagnostic)})[:8]
+        if locations:
+            self._log("dpkg postinst %s lines=%s" % (name, ",".join(map(str,locations))))
         return parts[0]
 
     def _installed(self, package, expected=None):
