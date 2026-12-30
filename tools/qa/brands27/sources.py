@@ -29,7 +29,30 @@ MEITU_OBJECTS = {
     "meitu-uos": ("com.meitu.mtxx_2.0.4_x86_64.deb", 57915924),
     "meitu-fangde": ("zkfd_5.0_mtxx-x86_64-2.0.4.deb", 147390304),
 }
+# Static comparison of previously listed OEM packages only. These are not
+# generic Ming OS sources, nor are they authorized for execution or bundling.
+# Index and packaged-key consistency was checked in 52715577932, the public
+# vendor key lacks an independent confirmation. Do not install the keyring.
+OEM_INDEX = "aaae55420f8ffd30058e9891ff58a87d847dadc68bab3cd66cc33ee15000571a"
+OEM_BASE = "https://archive2.kylinos.cn/deb/kylin/production/PART-V10-SP1/custom/partner/V10-SP1/"
+OEM_OBJECTS = "https://archive2.kylinos.cn/DEB/KYLIN_DEB/"
+OEM_REFERENCES = {
+    "kylin-prior-qq": ("linuxqq", "3.2.35-54395", 188289372,
+        "pool/main/deb/linuxqq/linuxqq_3.2.35-54395_amd64.deb",
+        "5ebec97782248b8bfe7def841c11a18db5f31e68da0ed604c0cb3a8a15e65bf9"),
+    "kylin-prior-wechat": ("wechat", "4.1.13.23", 258268424,
+        "pool/main/deb/wechat/wechat_4.1.13.23_amd64.deb",
+        "42e7fe69c13b7fbf282df82c080eb318576bc7856d06292e0550da6e3446d54a"),
+    "kylin-prior-workbuddy": ("workbuddy", "5.11.6", 416479704,
+        "pool/main/deb/workbuddy/workbuddy_5.11.6_amd64.deb",
+        "7112dfad506989003d3e19c78aa3fc10ff665c3abc5787f1078cfac7a41954d4"),
+    "kylin-prior-meeting": ("wemeet", "3.26.10.400", 197317508,
+        "pool/main/deb/wemeet/extra/1/wemeet_3.26.10.400_amd64.deb",
+        "da663ae9c7cac7cf7b88b54f34a398b3a34abd36715231215b5b4062e4606ef5"),
+}
 STATIC = {
+    **{key: (OEM_BASE + path, OEM_OBJECTS + path, size, None)
+       for key, (_, _, size, path, _) in OEM_REFERENCES.items()},
     **{key: (MEITU_PAGE, "https://xiuxiupc-dl.meitudata.com/" + filename, size, None)
        for key, (filename, size) in MEITU_OBJECTS.items()},
     # Static discovery only. No redistribution or publisher signature claim.
@@ -84,6 +107,7 @@ STATIC = {
 # not the selector's 32-digit metadata and not a publisher signature.
 FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com", "lf6-ug-sign.feishucdn.com"))
 REVIEWED = {
+    **{key: item[4] for key, item in OEM_REFERENCES.items()},
     # Re-read the same public bytes as the first download-only receipts
     # from 52714434143. Never use these pins for automatic installation.
     "tencent-docs":"558c9dfebb6e09324c0360f6c27f73601e4176b8a8c00aa9b244d9d51912e584",
@@ -265,6 +289,16 @@ def fetch_bound(url, expected, size, sha, dest, report, start):
 
 def acquire(app, dest, report):
     report["stage"]="metadata"
+    if app in OEM_REFERENCES:
+        require(os.getuid()!=0 and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
+                and os.environ.get("GITHUB_REPOSITORY")=="bzm2008/ming-os"
+                and os.environ.get("GITHUB_REF")=="refs/heads/codex/ming-os-27-release"
+                and dest==Path(os.environ["RUNNER_TEMP"])/"packet/official.deb"
+                and dest.parent.resolve(strict=True)==dest.parent, "identity")
+        report.update(static_only=True,release_hold=True,store_direct_install=False,executed=False,
+                      new_application_count=0,source_index_sha256=OEM_INDEX,verification_run=52715577932,
+                      source_kind="other-distribution-reference",independently_trusted=False,
+                      authorized_for_redistribution=False,update_verified=False)
     if app in ("tencent-docs","mailmaster"):
         report.update(static_only=True, release_hold=True, new_application_count=0,
                       store_direct_install=False, independent_signature_verified=False,

@@ -206,7 +206,7 @@ def test_held_desktop_variants_pass_actual_inspection_guard_with_fixed_lengths(t
     with monkeypatch.context() as imports:
         imports.setattr(sys,"path",list(sys.path))
         imports.setitem(sys.modules,"sources",types.SimpleNamespace(
-            STATIC=src["STATIC"],MEITU_OBJECTS=src["MEITU_OBJECTS"]))
+            STATIC=src["STATIC"],MEITU_OBJECTS=src["MEITU_OBJECTS"],OEM_REFERENCES=src["OEM_REFERENCES"]))
         spec.loader.exec_module(probe)
     obj=tmp_path/"sample.deb"
     obj.write_bytes(b"synthetic non-package")
@@ -228,3 +228,24 @@ def test_held_desktop_variants_pass_actual_inspection_guard_with_fixed_lengths(t
                 probe.inspect(obj,dict(base,**changed))
         probe.inspect(obj,base)
         assert base["metadata_read"] and base["stage"]=="inspected" and not base["installed"]
+
+
+def test_oem_reference_is_other_distribution_static_only(tmp_path,monkeypatch):
+    import re
+    from urllib.request import Request
+    monkeypatch.delenv("RUNNER_ENVIRONMENT", raising=False)
+    assert len(src["OEM_REFERENCES"])==4
+    for name, (package,version,length,path,digest) in src["OEM_REFERENCES"].items():
+        url,target,size,signature=src["release"](name)
+        assert name.startswith("kylin-prior-") and package and version and size==length
+        assert not signature and re.fullmatch("[0-9a-f]{64}",digest) and src["REVIEWED"][name]==digest
+        assert url==src["OEM_BASE"]+path and target==src["OEM_OBJECTS"]+path
+        assert path.startswith("pool/main/deb/") and ".." not in path
+        original=Request(url)
+        guard=src["BoundRedirect"](url,target)
+        assert guard.redirect_request(original,None,302,"",{},target).full_url==target
+        with pytest.raises(ValueError):
+            guard.redirect_request(original,None,302,"",{},target.replace("archive2.","other."))
+        with pytest.raises(ValueError,match="identity"):
+            src["acquire"](name,tmp_path/"official.deb",{})
+    assert not (tmp_path/"official.deb").exists()

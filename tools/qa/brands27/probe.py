@@ -123,6 +123,12 @@ def inspect(path, report):
         report["mixed_case_package"] = True
     require((SAFE.fullmatch(info["Package"]) or raw_todesk) and re.fullmatch("[a-zA-Z0-9:~+.-]{1,120}",info["Version"])
             and info["Architecture"]=="amd64" and all("://" not in value for value in data))
+    if report["app"] in sources.OEM_REFERENCES:
+        pkg,version,length,_,checksum=sources.OEM_REFERENCES[report["app"]]
+        require(report.get("static_only") is True and report.get("release_hold") is True
+                and report.get("project_pin_checked") is True and report.get("store_direct_install") is False
+                and report.get("new_application_count")==0 and report.get("source_index_sha256")==sources.OEM_INDEX
+                and (info["Package"],info["Version"],report["bytes"],report["sha256"])==(pkg,version,length,checksum))
     if report["app"] in ("tencent-docs","mailmaster"):
         require(report["static_only"] is True and report["release_hold"] is True
                 and report["store_direct_install"] is False and report["new_application_count"]==0
