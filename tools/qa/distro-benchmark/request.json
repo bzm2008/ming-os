@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "purpose": "independently requested stock Live benchmark gap retest, all four comparable reachable desktops with both memory lanes, exact media, separate host cohort; no installed performance claim",
+  "purpose": "targeted Ubuntu 2GiB actual desktop focus supplemental retest with same-run Ming21 2GiB control; separate cohort; no Deepin authorization",
   "configuration": {
     "vcpus": 2,
     "memory_mib": [
@@ -65,34 +65,26 @@
   },
   "harness_revision": 5,
   "instrument_medium": "usb-removable",
-  "retry_of_run": 52767954657,
+  "retry_of_run": 52856491797,
   "case_memory_mib": {
     "ming": [
-      2048,
-      4096
-    ],
-    "mint": [
-      2048,
-      4096
-    ],
-    "lubuntu": [
-      2048,
-      4096
+      2048
     ],
     "ubuntu": [
-      2048,
-      4096
+      2048
     ]
   },
   "historical_runs": [
     52745599351,
     52754238811,
-    52767954657
+    52767954657,
+    52856491797
   ],
   "historical_run_review": {
     "52745599351": "Intel hosted runner; one independent Mint4 GiB idle series eligible; preserve separately",
     "52754238811": "AMD hosted runner; original five verified artifacts and desktop/diagnostic limitations retained; no comparable resource series",
-    "52767954657": "Intel Xeon 8370C hosted runner; four valid resource lanes and eight desktop observations, deepin EULA/privacy unresolved; retain separately."
+    "52767954657": "Intel Xeon 8370C hosted runner; four valid resource lanes and eight desktop observations, deepin EULA/privacy unresolved; retain separately.",
+    "52856491797": "AMD EPYC 9V74 cohort; 7/8 valid actual resource lanes and 8 desktop timings; Ubuntu2 asynchronous desktop icons stole terminal focus. Deepin omitted pending agreement authorization. Preserve separately."
   },
   "deepin_terms_accepted": false
 }
