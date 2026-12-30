@@ -7,6 +7,14 @@ root=/package-check
 # A stale/default initramfs would silently give users the wrong boot screen.
 python3 -IB tools/iso27/bootsplash/stage.py "$root" --check
 bash tools/iso27/bootsplash/check-initrd
+# Fresh Calamares setup generates explicit entries in 09_ming_os later;
+# verify the compressed root has the ISO27-specific template as well.
+fresh_grub="$root/usr/lib/ming-os/layout27.sh"
+[[ $(grep -Fc 'root=UUID=__MING_ROOT_UUID__ ro quiet splash systemd.show_status=auto' "$fresh_grub") == 2 ]]
+for slot in A B; do
+    grep -Fq "linux /ming-slots/$slot/vmlinuz root=UUID=__MING_ROOT_${slot}_UUID__ ro quiet splash systemd.show_status=auto" "$fresh_grub"
+    grep -Fq "linux /ming-slots/$slot/vmlinuz root=UUID=__MING_ROOT_${slot}_UUID__ ro nosplash systemd.show_status=true" "$fresh_grub"
+done
 # Legacy type-2 runtimes load FUSE 2 dynamically. Retain the FUSE 3
 # helper and verify that both ABIs really load in the compressed root.
 test -x "$root/usr/bin/fusermount3"

@@ -54,7 +54,59 @@ identity=heredoc(base,'MINGIDENTITY')
 start=identity.index('write_ota_ready_layout()')
 layout=identity[start:identity.index('\nwrite_file() {',start)]
 boot=identity[identity.index('kernel="$(find "${target}/boot" -maxdepth 1',identity.index('ensure_kernel_boot_links\n')):identity.index('# The Live root already carries')]
-write('/usr/lib/ming-os/layout27.sh',layout+boot,True)
+# ISO27 extracts and executes this specific fresh-install boot template from
+# the 26-series module. Adjust the extracted menu, not the historical module:
+# /etc/default/grub alone cannot change these explicitly generated linux lines.
+def ming27_fresh_grub_template(boot):
+    legacy = "quiet loglevel=3 systemd.show_status=false"
+    normal = "quiet splash systemd.show_status=auto"
+    diagnostic = "nosplash systemd.show_status=true"
+    expected_compat = ("Ming OS (Safe Graphics)", "Ming OS (Old Intel / ThinkPad / MacBook)")
+    pattern = r"(?ms)^[ \t]*menuentry '([^']+)'[^\n]*\n.*?^[ \t]*}\n"
+
+    for name, slots in (("TARGETGRUBENTRY", True), ("TARGETGRUBSINGLE", False)):
+        start = f"<<'{name}'\n"
+        end = f"\n{name}\n"
+        if boot.count(start) != 1 or boot.count(end) != 1:
+            raise ValueError("fresh boot GRUB template changed; review required")
+        section_start = boot.index(start) + len(start)
+        section_end = boot.index(end, section_start)
+        section = boot[section_start:section_end]
+        regular = ("Ming OS", "Ming OS slot A", "Ming OS slot B") if slots else ("Ming OS",)
+        compat = expected_compat + (("Ming OS (Radeon Legacy Recovery)",
+                                     "Ming OS (Radeon GCN Recovery SI/CIK)") if slots else ())
+        matches = list(re.finditer(pattern, section))
+        if tuple(m.group(1) for m in matches) != regular + compat:
+            raise ValueError("fresh boot menu entries/order changed; review required")
+        replacements = {}
+        extra = []
+        for item in matches:
+            title, entry = item.group(1), item.group(0)
+            if entry.count(legacy) != 1:
+                raise ValueError("fresh boot kernel flags changed; review required")
+            if title in regular:
+                replacements[entry] = entry.replace(legacy, normal)
+                if (slots and title != "Ming OS") or not slots:
+                    # Clone each slot's own kernel, initramfs and UUID. Never
+                    # change the old slot title used by saved_entry/next_entry.
+                    extra.append(entry.replace(f"menuentry '{title}'",
+                                               f"menuentry '{title} - Show startup messages'")
+                                 .replace(legacy, diagnostic)
+                                 .replace(" rd.udev.log_level=3", "")
+                                 .replace(" vt.global_cursor_default=0", ""))
+            else:
+                replacements[entry] = entry.replace(legacy, "nosplash " + legacy)
+        for entry, replacement in replacements.items():
+            section = section.replace(entry, replacement, 1)
+        end_submenu = "}\nEOF"
+        if not section.endswith(end_submenu):
+            raise ValueError("missing fresh boot submenu terminator")
+        section = section[:-len(end_submenu)] + "".join(extra) + end_submenu
+        boot = boot[:section_start] + section + boot[section_end:]
+    return boot
+
+
+write('/usr/lib/ming-os/layout27.sh',layout+ming27_fresh_grub_template(boot),True)
 
 write('/usr/share/polkit-1/actions/org.mingos.store.manage.policy',heredoc(desktop,'MINGSTOREPOLICY'))
 

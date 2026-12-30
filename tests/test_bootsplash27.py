@@ -113,3 +113,37 @@ def test_installed_grub_defaults_animates_normal_boot_but_not_recovery():
     assert "nosplash" in shlex.split(values["GRUB_CMDLINE_LINUX_RECOVERY"])[0].split()
     assert values["GRUB_DEFAULT"] == "saved"
     assert values["GRUB_TIMEOUT"] == "3"
+
+
+def test_real_fresh_install_grub_template_preserves_paths_and_explicit_recovery(tmp_path):
+    result=subprocess.run([sys.executable, "-IB", "tools/iso27/install-assets.py", tmp_path],
+                          cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    config=(tmp_path/"usr/lib/ming-os/layout27.sh").read_text(encoding="utf-8")
+    named={}
+    for row in config.splitlines():
+        if row.lstrip().startswith("menuentry '"):
+            title=row.split("'")[1]
+        elif row.lstrip().startswith("linux "):
+            named.setdefault(title, []).append(row.split())
+    normal=named["Ming OS"]
+    assert len(normal)==2 and all(
+        {"quiet","splash","systemd.show_status=auto","root=UUID=__MING_ROOT_UUID__"}
+        <= set(args) and "nosplash" not in args for args in normal)
+    for name in ("A","B"):
+        uuid=f"root=UUID=__MING_ROOT_{name}_UUID__"
+        paths=["/ming-slots/"+name+"/vmlinuz", uuid]
+        launch=named["Ming OS slot "+name]
+        assert len(launch)==1 and set(paths+["quiet","splash"]) <= set(launch[0])
+        text=named["Ming OS slot "+name+" - Show startup messages"]
+        assert len(text)==1 and set(paths+["nosplash","systemd.show_status=true"]) <= set(text[0])
+        assert not {"quiet","splash"} & set(text[0])
+    assert len(named["Ming OS - Show startup messages"])==1
+    compat={"Ming OS (Safe Graphics)": {"nomodeset","vga=791"},
+            "Ming OS (Old Intel / ThinkPad / MacBook)":set(),
+            "Ming OS (Radeon Legacy Recovery)":{"radeon.modeset=1","amdgpu.modeset=0"},
+            "Ming OS (Radeon GCN Recovery SI/CIK)":{"amdgpu.si_support=1","radeon.si_support=0","amdgpu.cik_support=1","radeon.cik_support=0"}}
+    for title,kernel_args in compat.items():
+        assert all((kernel_args | {"nosplash","root=UUID=__MING_ROOT_UUID__"}) <= set(args)
+                   and "splash" not in args for args in named[title])
+    assert config.count("seed both shared-boot slot payloads before GRUB generation")==1
