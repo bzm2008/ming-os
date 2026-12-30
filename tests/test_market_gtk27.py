@@ -100,6 +100,14 @@ class MarketGTK(unittest.TestCase):
         case = os.environ["MING_MARKET_SCREEN"], os.environ["MING_MARKET_TEXT"]
         self.assertIn(case, SCREEN_CASES)
         self.screen = tuple(map(int, case[0].split("x")))
+        # Xvfb starts the pointer over a card. Park it in the free margin
+        # before GTK maps the first window, so normal hover hints don't
+        # cover the subject while recording an unrelated keyboard action.
+        x, y = self.screen[0] - 3, self.screen[1] - 3
+        subprocess.run(["xdotool","mousemove","--sync",str(x),str(y)],check=True,timeout=5)
+        position = subprocess.check_output(["xdotool","getmouselocation","--shell"],timeout=5).splitlines()
+        self.assertIn(("X=%d"%x).encode(),position)
+        self.assertIn(("Y=%d"%y).encode(),position)
         self.out = Path(os.environ["MING_MARKET_OUTPUT"])
         self.assertTrue(self.out.is_dir())
 
@@ -127,7 +135,7 @@ class MarketGTK(unittest.TestCase):
         self.report = {
             "schema": 1,
             "scope": "real GTK4 source entry point in Debian 13 Xvfb, no ISO or actual installations",
-            "screen_px": self.screen,
+            "screen_px": self.screen, "pointer_outside_cards": True,
             "requested_text_percent": int(case[1]),
             "text_setting_readback": interface.get_double("text-scaling-factor"),
             "gtk_xft_dpi": Gtk.Settings.get_default().get_property("gtk-xft-dpi"),
