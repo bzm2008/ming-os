@@ -72,10 +72,40 @@ def monitor_same_surface(before, after):
     return changed<=int(a.width*a.height*.005)
 
 
-def monitor_preflight(vm,trigger,check=None,stable=None,max_attempts=2):
+
+def monitor_header_same(before,after):
+    from PIL import ImageChops
+    if before.size!=after.size or before.size!=(1280,800):return False
+    a,b=(x.crop(HEADER).convert('RGB') for x in (before,after))
+    delta=ImageChops.difference(a,b).convert('L')
+    # The header has no caret or query text. A moving/closed search panel is
+    # diagnostic even when a later screenshot happens to land on the desktop.
+    return sum(delta.histogram()[14:])<=int(a.width*a.height*.025)
+
+def monitor_input_trace(vm,number,header_same=None):
+    from PIL import Image
+    if number not in (1,2):raise ValueError('invalid monitor trace attempt')
+    header_same=header_same or monitor_header_same
+    prefix='monitor-input-'+str(number)+'-'
+    start=vm.capture(prefix+'00-before')
+    record=[dict(stage='before',sha256=hashlib.sha256(start.read_bytes()).hexdigest(),same_header=True)]
+    with Image.open(start) as first:
+        for index,key in enumerate(('ctrl+a',*MONITOR_QUERY),1):
+            stage='select' if index==1 else 'key-%02d'%(index-1)
+            vm.key(key)
+            frame=vm.capture(prefix+'%02d-'%index+stage)
+            with Image.open(frame) as now: same=header_same(first,now)
+            record.append(dict(stage=stage,sha256=hashlib.sha256(frame.read_bytes()).hexdigest(),same_header=same))
+            # Avoid typing further into an unknown surface; never turn an
+            # early disappearance into a later successful first pass.
+            if not same:break
+    return record
+
+def monitor_preflight(vm,trigger,check=None,stable=None,max_attempts=2,trace=None):
     from PIL import Image
     check=check or monitor_match_frame
     stable=stable or monitor_same_surface
+    trace=trace or monitor_input_trace
     if max_attempts not in (1,2):raise ValueError('invalid monitor preflight budget')
     attempts=[]
     for number in range(1,max_attempts+1):
@@ -95,16 +125,17 @@ def monitor_preflight(vm,trigger,check=None,stable=None,max_attempts=2):
                 attempts.append(dict(attempt=number,state='retry-search-absent',
                                      frame_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
                 return False,attempts
-        vm.key('ctrl+a')
-        for key in MONITOR_QUERY:vm.key(key)
+        keys=trace(vm,number)
         time.sleep(.95)
         label='match-monitor' if number==1 else 'match-monitor-retry'
         path=vm.capture(label)
         with Image.open(path) as first:
             state=check(first)
             row=dict(attempt=number,state=state,frame_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
-                     panel_visible=state not in ('geometry','search-not-visible'))
-            if state=='ready':
+                     panel_visible=state not in ('geometry','search-not-visible'),input_trace=keys)
+            if keys and not keys[-1]['same_header']:
+                row['state']='input-surface-lost'
+            if row['state']=='ready':
                 # The OCR can take seconds. Observe again immediately; never
                 # type Return into the desktop if the panel disappeared.
                 confirm=vm.capture(label+'-confirmed')
@@ -182,6 +213,7 @@ def verify_apps(vm):
         (vm.out/'app-launch.json').write_text(json.dumps(results,indent=2))
         vm.key('alt+f4')
         time.sleep(2.5)
+        if name=='care':vm.capture('monitor-before-search-care-dismissed')
     missing=[k for k,r in results.items() if not r['seen']]
     if missing:
         raise RuntimeError('unverified app windows: '+','.join(missing))

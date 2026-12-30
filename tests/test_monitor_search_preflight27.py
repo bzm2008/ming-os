@@ -43,11 +43,22 @@ class MonitorPreflight(unittest.TestCase):
         b=a.copy();b.paste('black',(500,180,501,197))
         self.assertTrue(target.monitor_same_surface(a,b))
 
+    def test_trace_stops_at_first_surface_loss(self):
+        with tempfile.TemporaryDirectory() as folder:
+            vm=VM(folder)
+            headers=iter((True,True,False))
+            rows=target.monitor_input_trace(vm,1,header_same=lambda a,b:next(headers))
+            self.assertEqual(vm.keys,['ctrl+a','m','i'])
+            self.assertEqual([row['stage'] for row in rows],['before','select','key-01','key-02'])
+            self.assertFalse(rows[-1]['same_header'])
+            self.assertNotIn('ret',vm.keys)
+            self.assertNotIn('alt+f4',vm.keys)
+
     def test_retry_no_direct_launch_or_enter_on_absent(self):
         with tempfile.TemporaryDirectory() as folder:
             vm=VM(folder)
             with patch.object(target.time,'sleep'):
-                ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:'search-not-visible',stable=lambda a,b:True)
+                ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:'search-not-visible',stable=lambda a,b:True,trace=lambda vm,n:([]))
             self.assertFalse(ok)
             self.assertEqual([r['state'] for r in rows],['search-not-visible','search-not-visible'])
             self.assertEqual(vm.keys.count('meta_l+spc'),1)
@@ -59,7 +70,7 @@ class MonitorPreflight(unittest.TestCase):
             vm=VM(folder)
             with patch.object(target.time,'sleep'):
                 ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:'different-result',
-                                                 stable=lambda a,b:True,max_attempts=1)
+                                                 stable=lambda a,b:True,max_attempts=1,trace=lambda vm,n:[])
             self.assertFalse(ok)
             self.assertEqual(len(rows),1)
             self.assertNotIn('meta_l+spc',vm.keys)
@@ -69,7 +80,7 @@ class MonitorPreflight(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             vm=VM(folder);states=iter(('query-not-exact','ready'))
             with patch.object(target.time,'sleep'):
-                ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:next(states),stable=lambda a,b:True)
+                ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:next(states),stable=lambda a,b:True,trace=lambda vm,n:[])
             self.assertTrue(ok)
             self.assertEqual([r['state'] for r in rows],['query-not-exact','ready'])
             self.assertIn('confirm_sha256',rows[1])
