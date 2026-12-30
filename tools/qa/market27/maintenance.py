@@ -42,7 +42,7 @@ def main():
     text = Gio.Settings.new("org.gnome.desktop.interface").get_double("text-scaling-factor")
     check(abs(text * 100 - scale) < .01)
     subprocess.run(["xdotool", "mousemove", str(width-4), str(height-4)], check=True, timeout=5)
-    proof = dict(schema=1, real_widgets=True, transaction="synthetic", installed=False, launched=False,
+    proof = dict(schema=2, real_widgets=True, transaction="synthetic", installed=False, launched=False,
                  network="none", scale=scale, window_system="xvfb", screen=[width,height],
                  files={file:hashlib.sha256((CODE / file).read_bytes()).hexdigest() for file in (
                      "assets/ming-store.py","assets/ming-store-core.py","assets/ming-store-catalog/vendor-official.json")},
@@ -67,6 +67,9 @@ def main():
             check(button.grab_focus())
         settle()
         fields={}
+        active = window.is_active()
+        belongs = (subprocess.check_output(["xdotool","getactivewindow","getwindowpid"], timeout=3,
+                                            stderr=subprocess.DEVNULL).decode().strip() == str(os.getpid()))
         bounds=rect(button,window)
         w,h=window.get_width(),window.get_height()
         for token in TARGETS[name]:
@@ -79,7 +82,13 @@ def main():
             data=json.loads(layout.serialize(Pango.LayoutSerializeFlags.OUTPUT).get_data())
             fonts=sorted({run["font"]["description"] for line in data["output"]["lines"]
                           for run in line.get("runs",[]) if "font" in run})
+            metrics=[]
+            for font in fonts:
+                description=Pango.FontDescription.from_string(font)
+                multiplier=1 if description.get_size_is_absolute() else 96/72
+                metrics.append(round(description.get_size()*multiplier/Pango.SCALE,3))
             fields[token]=dict(box=rect(label,window), text_box=[logical.width,logical.height],
+                               font_px=metrics,
                                lines=layout.get_line_count(), fonts=fonts, ellipsized=layout.is_ellipsized(),
                                fits=logical.height<=label.get_height()+2 and logical.width<=label.get_width()+2)
         path=root/(name+".png")
@@ -90,6 +99,7 @@ def main():
         x,y,bw,bh=bounds
         proof["cases"][name]=dict(action=action,button=bounds,window=[w,h],fields=fields,
             target_in_window=0<=x and 0<=y and x+bw<=w+1 and y+bh<=h+1 and w<=width and h<=height,
+            window_active=active, active_owner=belongs, current_focus=window.get_focus() is button,
             has_focus=button.has_focus(),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 
     try:
@@ -101,8 +111,10 @@ def main():
             finally:
                 sample.doCleanups()
         check(set(proof["cases"])==set(TARGETS))
-        proof["passed"]=all(row["target_in_window"] and (name=="confirm" or row["has_focus"])
-            and all(not x["ellipsized"] and x["fits"] for x in row["fields"].values())
+        proof["passed"]=all(row["target_in_window"] and row["window_active"] and row["active_owner"]
+            and (name=="confirm" or (row["has_focus"] and row["current_focus"]))
+            and all(not x["ellipsized"] and x["fits"] and x["font_px"]
+                    and min(x["font_px"]) >= 13*scale/100-.1 for x in row["fields"].values())
             for name,row in proof["cases"].items())
     finally:
         case.doClassCleanups()

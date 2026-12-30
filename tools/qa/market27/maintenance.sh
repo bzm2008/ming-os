@@ -16,6 +16,8 @@ for CASE in 1366x768-100 1920x1080-200; do
     gsettings set org.gnome.desktop.interface text-scaling-factor "$scale"
     timeout --kill-after=5s 120s dbus-run-session -- xvfb-run -a \
         -s "-screen 0 ${CASE%-*}x24 -dpi 96 -nolisten tcp" \
-        python3 -IB tools/qa/market27/maintenance.py || failed=1
+        bash -ceu 'openbox >/dev/null 2>&1 & manager=$!
+            trap "kill $manager 2>/dev/null || true" EXIT
+            python3 -IB tools/qa/market27/maintenance.py' || failed=1
 done
 exit "$failed"

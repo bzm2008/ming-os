@@ -20,6 +20,15 @@ SPEC.loader.exec_module(store)
 
 
 class Store27Tests(unittest.TestCase):
+    def test_store_prompt_has_exactly_one_scale_class_in_both_directions(self):
+        classes = {"ming-store-prompt", "destructive-action"}
+        dialog = types.SimpleNamespace(add_css_class=classes.add, remove_css_class=classes.discard)
+        for scale in (*store.TYPE_STEPS, *reversed(store.TYPE_STEPS)):
+            store._scale_prompt(dialog, scale)
+            self.assertEqual(classes, {"ming-type-%d" % scale, "ming-store-prompt", "destructive-action"})
+            self.assertIn("window.ming-store-prompt.ming-type-%d { font-size: %gpx; }" %
+                          (scale, 14*scale/100), store.MING_MINT_CSS)
+
     def test_offline_curated_index_is_small_and_uses_one_local_read(self):
         controller = store.StoreController()
         provider = controller.catalog.registry.get("debian-apt")

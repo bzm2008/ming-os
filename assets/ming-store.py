@@ -368,6 +368,18 @@ def _store_type_css():
 
 
 MING_MINT_CSS += "\n" + _store_type_css() + "\n"
+# Transient Adw message windows do not inherit the parent window's
+# stylesheet. Set an absolute base once, independent of X11's Xft DPI.
+MING_MINT_CSS += "\n".join(
+    "window.ming-store-prompt.ming-type-%d { font-size: %gpx; }" % (step, 14*step/100)
+    for step in TYPE_STEPS) + "\n"
+
+
+def _scale_prompt(dialog, percent):
+    for step in TYPE_STEPS:
+        flag = "ming-type-%d" % step
+        (dialog.add_css_class if step == percent else dialog.remove_css_class)(flag)
+
 
 
 def _store_palette_css(dark, contrast):
@@ -3110,9 +3122,18 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     grid_breakpoint.add_setter(search_frame, "width-request", 120)
     window.add_breakpoint(grid_breakpoint)
 
+    def present_prompt(dialog):
+        dialog.add_css_class("ming-store-prompt")
+        _scale_prompt(dialog, current_type[0])
+        dialog.present()
+
     def sync_type(*_):
         percent = store_type_step(type_settings.get_double("text-scaling-factor") if type_settings else 1)
         current_type[0]=percent
+        for transient in Gtk.Window.list_toplevels():
+            if (transient.get_transient_for() is window and
+                    transient.has_css_class("ming-store-prompt")):
+                _scale_prompt(transient, percent)
         for step in TYPE_STEPS[1:]:
             flag="ming-type-%d" % step
             (window.add_css_class if step == percent else window.remove_css_class)(flag)
@@ -3300,7 +3321,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         if answer:
             report.add_response("install", "补齐依赖并安装")
             report.connect("response", lambda _dialog, key: answer(key == "install"))
-        report.present()
+        present_prompt(report)
         return report
 
     def approve_dependencies(job, packet):
@@ -3399,7 +3420,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                                 lambda: jobs.enqueue(item, action, notify), blocked)
 
         dialog.connect("response", response)
-        dialog.present()
+        present_prompt(dialog)
 
     def run_item_action(_clicked, row, button, item):
         action = str(getattr(button, "store_action", "install") or "")
@@ -3586,7 +3607,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         info.set_close_response("cancel")
         info.set_default_response("cancel")
         info.connect("response", lambda *_:stop.set())
-        info.present()
+        present_prompt(info)
         application.hold()
 
         def completed(result, message):
@@ -3612,7 +3633,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     warning.set_default_response("stop")
                     warning.set_close_response("stop")
                     warning.connect("response", lambda _, response: wps_entry() if response=="retry" else None)
-                    warning.present()
+                    present_prompt(warning)
             except Exception:
                 if not jobs.closed:
                     add_message("无法交接 WPS 安装包", "文件已变化或无法读取，请重新获取。", "warning")
@@ -3673,7 +3694,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                         pass
                 picker.open(window,None,finish)
         dialog.connect("response",choose)
-        dialog.present()
+        present_prompt(dialog)
 
     def action_button(row, item, forced_action=None):
         installed = item.get("_installed_state") or {"installed": False}
@@ -4594,7 +4615,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 run_diagnostic(button, upload=True, confirmed=True)
 
         dialog.connect("response", response)
-        dialog.present()
+        present_prompt(dialog)
 
     def show_failures():
         page_generation["value"] += 1
