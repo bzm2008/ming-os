@@ -7,6 +7,10 @@ root=/package-check
 # A stale/default initramfs would silently give users the wrong boot screen.
 python3 -IB tools/iso27/bootsplash/stage.py "$root" --check
 bash tools/iso27/bootsplash/check-initrd
+cmp tools/iso27/bootsplash/migrate-menu.py "$root/usr/libexec/ming-boot-splash-migrate"
+grep -Fxq 'ExecStartPost=-/usr/bin/systemctl --no-block start ming-boot-splash-migrate.service' "$root/etc/systemd/system/ming-ota-ab-health.service.d/40-ming-bootsplash.conf"
+grep -Fxq 'After=ming-ota-ab-health.service' "$root/etc/systemd/system/ming-boot-splash-migrate.service"
+grep -Fxq 'ExecStart=/usr/libexec/ming-boot-splash-migrate' "$root/etc/systemd/system/ming-boot-splash-migrate.service"
 # Fresh Calamares setup generates explicit entries in 09_ming_os later;
 # verify the compressed root has the ISO27-specific template as well.
 fresh_grub="$root/usr/lib/ming-os/layout27.sh"

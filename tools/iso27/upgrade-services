@@ -3,11 +3,30 @@
 set -Eeuo pipefail
 [[ -f /tmp/ming-build/iso27/.building && $PWD == /tmp/ming-build && $EUID == 0 ]]
 install -m755 assets/ming-slot-users.py /usr/local/sbin/ming-slot-users
+install -Dm755 iso27/bootsplash/migrate-menu.py /usr/libexec/ming-boot-splash-migrate
 install -m755 assets/ming-state-compat.py /usr/local/sbin/ming-state-compat
 install -Dm644 assets/ming-state-compat.json /etc/ming-update/state-compat.json
 # Ordering alone allows LightDM to start even after a rejected migration.
 # The independent health timer must still be able to roll that boot back.
 install -d /etc/systemd/system/{lightdm,ming-ota-ab-health}.service.d
+# Queue an independent, bounded service after health finishes. Failure or
+# timeout in this optional visual feature cannot fail the health service.
+# Legacy firmware/menu shapes may safely keep their old UI.
+cat >/etc/systemd/system/ming-ota-ab-health.service.d/40-ming-bootsplash.conf <<'UNIT'
+[Service]
+ExecStartPost=-/usr/bin/systemctl --no-block start ming-boot-splash-migrate.service
+UNIT
+cat >/etc/systemd/system/ming-boot-splash-migrate.service <<'UNIT'
+[Unit]
+Description=Promote the confirmed A/B slot to the Ming boot animation
+After=ming-ota-ab-health.service
+ConditionPathExists=/home/.ming-ota/ab-transaction.json
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ming-boot-splash-migrate
+TimeoutStartSec=25s
+NoNewPrivileges=true
+UNIT
 cat >/etc/systemd/system/lightdm.service.d/20-ming-migration.conf <<'UNIT'
 [Unit]
 Requires=ming-slot-users.service
