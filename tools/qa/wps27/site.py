@@ -150,6 +150,8 @@ def choose(controls, stage):
             re.search(r"同意|协议|隐私|接受条款|consent|accept|agree", text) for text in labels):
         raise Stop("consent_or_prompt")
     if stage == "deb":
+        if "立即下载" in labels:
+            mark("banner_still_visible")
         if "64位deb格式" in labels:
             mark("deb_heading")
         if "forx64" in labels:
@@ -366,6 +368,11 @@ def observe(site, stage, connection):
     target = choose(controls, stage)
     if not target:
         return None
+    # An accessible banner can precede initialization of the publisher's
+    # dialog. Wait for the browser's load signal, never send a second click.
+    if stage == "banner" and docs[0].get_state_set().contains(Atspi.StateType.BUSY):
+        mark("document_busy")
+        return None
     mark("control_found")
     REPORT["control_found"] = True
     screen = connection.screen()
@@ -435,7 +442,7 @@ def click(site, stage, task):
                     REPORT["sandbox_observed"] = True
                     xtest.fake_input(display_conn, X.MotionNotify, x=point[0], y=point[1])
                     display_conn.sync()
-                    time.sleep(.3)
+                    time.sleep(1.25 if stage == "banner" else .3)
                     if (observe(site, stage, display_conn) == match and not task.done()
                             and active_client(display_conn) == client
                             and pointer_owned(display_conn, client[1], point)):

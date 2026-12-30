@@ -35,6 +35,14 @@ class Website(unittest.TestCase):
         self.controls = [self.rpm, item("text", "64位 Rpm格式", 99, ()),
                          self.head, self.version, self.deb]
 
+    def test_unchanged_download_banner_never_counts_as_a_package_choice(self):
+        with mock.patch.object(site, "mark") as mark:
+            banner = [site.Control("link", "立即下载", 1, ()), site.Control("text", site.VERSION, 1, ())]
+            self.assertIsNone(site.choose(banner, "deb"))
+            mark.assert_called_once_with("banner_still_visible")
+        self.assertIn("banner_still_visible", report.EVENTS)
+        self.assertIn("document_busy", report.EVENTS)
+
     def test_reviewed_card_not_first_link(self):
         self.assertIs(site.choose(self.controls, "deb"), self.deb)
         self.assertIs(site.choose(list(reversed(self.controls)), "deb"), self.deb)
