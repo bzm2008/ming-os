@@ -36,7 +36,7 @@ _MESSAGES = {
     "architecture": "软件包与系统架构不符，请选择 amd64 或通用版本。",
     "identity": "软件包内容或版本与所选项目不一致，请重新获取并检查。",
     "dpkg_broken": "系统存在未完成配置或已损坏的软件包，请先在“铭卫 · 电脑管家”中检查。",
-    "maintenance_hold": "此版本的升级脚本可能清理其他账户的资料。已暂停覆盖安装，请先备份并核对商店的卸载保护。",
+    "maintenance_hold": "此安装包的维护流程可能影响其他账户的资料。请使用商店内已核对的 WPS 版本，不要覆盖已有目录。",
     "missing": "缺少可安装的依赖，请检查软件源并刷新索引后重试。",
     "conflict": "软件包存在冲突，请检查已安装版本或选择兼容版本。",
     "untrusted": "未找到可信签名来源，请检查系统软件源并刷新索引。",
@@ -360,6 +360,10 @@ def _resolve(target, package, version, local, cache, apt_pkg):
         raise _Refused("dpkg_broken")
     if local:
         primary, replaces = _local_info(target, package, version)
+        if package == "wps-office" and (version != "12.1.2.30327.AK.preread.sw"
+                or primary.get("architecture") != "amd64" or primary.get("archive_bytes") != 574534378
+                or primary.get("sha256") != "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be"):
+            raise _Refused("maintenance_hold", package)
         for group in apt_pkg.parse_depends(replaces) if replaces else ():
             for name, _, _ in group:
                 if name != package and name in cache and cache[name].installed:
@@ -371,6 +375,8 @@ def _resolve(target, package, version, local, cache, apt_pkg):
             raise _Refused("maintenance_hold", package)
         if order <= 0:
             raise _Refused("downgrade" if order < 0 else "already_installed", package)
+    if package == "wps-office" and not local:
+        raise _Refused("maintenance_hold", package)
     rc, output = _run(["/usr/bin/apt-get", "-s", "--no-remove", "--no-install-recommends",
                        "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
                        "-o", "APT::Color=0", "install", target], timeout=28)
@@ -399,6 +405,8 @@ def _resolve(target, package, version, local, cache, apt_pkg):
         authenticated_rows()
     dependencies = []
     for name, (new, arch, previous) in changes.items():
+        if name == "wps-office" and name != package:
+            raise _Refused("maintenance_hold", name)
         pkg = cache[name] if name in cache else None
         if pkg and pkg._pkg.selected_state == apt_pkg.SELSTATE_HOLD:
             raise _Refused("held", name)

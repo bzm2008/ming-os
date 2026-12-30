@@ -685,6 +685,38 @@ class PackageInstaller:
         spec.loader.exec_module(module)
         return module
 
+    def _guarded_office_install(self, inspected, policy, plan):
+        # Only the authorized, root-owned copy can be mounted read-only in
+        # the isolated worker. No fallback to an unsupervised APT process.
+        root = pathlib.Path(__file__).resolve().parent
+        path = (root if root.name == "assets" else pathlib.Path("/usr/local/lib/ming-os")) / "ming_wps_maintenance.py"
+        if not path.is_file() or path.resolve() != path:
+            raise policy.Refused("缺少安装保护组件，已停止安装 WPS。", "runtime_missing")
+        spec = importlib.util.spec_from_file_location("ming_wps_maintenance", path)
+        office = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(office)
+        try:
+            with office.staged_install(inspected["file"], self.environ.get("PKEXEC_UID"), plan) as command:
+                code, output, _ = self._call(command, timeout=None)
+        except (OSError, ValueError, office.Refused):
+            raise policy.Refused("仅能通过商店确认已核对的官方 WPS 安装包。请检查文件与暂存空间。",
+                                 "integrity_failed") from None
+        if not code and output.strip() == "wps-install-verified":
+            self._log("wps guarded install verified")
+            return 0, "", ""
+        phase = output.strip()
+        known = {"wps-install-unverified-"+stage:stage for stage in
+                 ("namespace", "input", "prior-state", "install", "directory", "audit")}
+        self._log("wps guarded install stopped phase=" + known.get(phase, "unknown"))
+        if phase == "wps-install-unverified-prior-state":
+            raise policy.Refused("发现已有 WPS 目录或旧版配置，为保护资料已停止安装。", "maintenance_hold")
+        if phase in ("wps-install-unverified-input", "wps-install-unverified-namespace"):
+            raise policy.Refused("安装包或个人目录的保护检查未通过，未安装 WPS。", "maintenance_hold")
+        if phase in ("wps-install-unverified-directory", "wps-install-unverified-audit"):
+            raise policy.Refused("WPS 已写入磁盘，但尚未确认目录保护与最终状态。请在铭卫检查，暂勿重复安装。",
+                                 "configuration_pending")
+        return 1, "", "protected WPS operation incomplete"
+
     def install(self, package_file):
         # Production always enters here through the real command runner. A
         # supplied executor implements the lower-level package test interface.
@@ -751,11 +783,15 @@ class PackageInstaller:
                 if code:
                     raise policy.Refused("依赖包下载未完成，尚未开始安装。请检查网络及软件源后重试。",
                                          "network_failed")
-            policy.checked_after_download(approved, resolve())
+            current = resolve()
+            policy.checked_after_download(approved, current)
             policy.ensure_client_closed(inspected["package"])
             command = policy.secure_target(command, cached=True)
         # Like Store, never kill dpkg on a GUI or authorization timeout.
-        returncode, _output, error = self._call(command, timeout=None if policy else 180)
+        if policy is not None and inspected["package"] == "wps-office":
+            returncode, _output, error = self._guarded_office_install(inspected, policy, current)
+        else:
+            returncode, _output, error = self._call(command, timeout=None if policy else 180)
         if returncode != 0:
             self._log("APT install failed for %s (status %s)" % (inspected["package"], returncode))
             state, error_code, message = self._install_failure(error)
@@ -864,16 +900,17 @@ class PackageInstaller:
                 package=package,
                 error="请先完成首次开机账户设置，再修复需要管理员权限的软件。",
             )
+        if package == "wps-office":
+            return self._result(False, action="repair", state="maintenance_hold", package=package,
+                                error="此版本的维护脚本涉及个人资料，暂不支持直接重装。")
+        if self.runner is _run:
+            audit, rows, _ = self._call(("dpkg", "--audit"), timeout=15)
+            if audit or rows.strip():
+                return self._result(False, action="repair", state="configuration_pending", package=package,
+                                    error="存在未处理的软件包，请先在铭卫中检查。")
         command = self._apt_reinstall_command(package)
-        returncode, _output, error = self._call(command, timeout=180)
+        returncode, _output, error = self._call(command, timeout=None)
         dependency_repair_attempted = False
-        if returncode != 0:
-            dependency_repair_attempted = True
-            fix_code, _fix_output, fix_error = self._call(self._apt_fix_command(), timeout=180)
-            if fix_code == 0:
-                returncode, _output, error = self._call(command, timeout=180)
-            else:
-                error = fix_error or error
         if returncode != 0:
             self._log("repair failed for %s (status %s)" % (package, returncode))
             return self._result(
@@ -882,7 +919,7 @@ class PackageInstaller:
                 state="repair_failed",
                 package=package,
                 dependency_repair_attempted=dependency_repair_attempted,
-                error="修复软件包失败：%s" % (error.strip() or "apt-get 失败"),
+                error="修复未完成，请检查软件包状态和软件源。",
             )
         if not self._installed(package):
             self._log("repair verification failed for %s" % package)

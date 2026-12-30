@@ -1,18 +1,21 @@
-"""Remove one reviewed WPS build inside an isolated system service.
+"""Maintain one exact WPS build inside a transient, restricted system service.
 
-Never invokes a publisher launcher. The only caller is an already authorized
-Store transaction. No argument, path or environmental value selects a package,
-script, account, command or policy. Other programs keep the standard removal
-flow. This is filesystem and process protection for the known removal scripts,
-not containment of an arbitrary root package or of the interactive WPS app.
+No app launch. Fresh installs use only a root-owned reviewed copy, the
+authenticated installer UID and a sealed, cached dependency plan. Existing
+state is never migrated. The opaque vendor state directory must be mounted
+read-only for removal. This does not claim the interactive app is sandboxed.
 """
+import contextlib
+import errno
 import hashlib
+import importlib.util
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
 import sys
+import tempfile
 
 
 PACKAGE = "wps-office"
@@ -23,7 +26,11 @@ CONTROLS = {
     "postrm": "5f22411a7180b4c99785c7c09afb5c15dd946a93b4bb61cdd0547e7beca003e6",
     "postinst": "dd6be003e90c7508caf17ac466eb60d8448cb4c261f140b88c58d206fda095ef",
 }
-PROPERTIES = (
+BASE = Path("/opt/kingsoft")
+STATE = BASE / ".auth"
+SIZE = 574534378
+DEB_SHA = "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be"
+COMMON = (
     "PrivatePIDs=yes", "PrivateMounts=yes", "PrivateNetwork=yes", "PrivateTmp=yes",
     "PrivateDevices=yes", "PrivateIPC=yes", "ProtectHome=tmpfs",
     "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectKernelLogs=yes",
@@ -33,6 +40,7 @@ PROPERTIES = (
     "SystemCallFilter=~@mount @swap @module @reboot @raw-io @debug",
     "InaccessiblePaths=-/media -/mnt -/srv -/run/media -/run/systemd/private -/run/dbus/system_bus_socket",
 )
+PROPERTIES = COMMON + ("ReadOnlyPaths=" + str(STATE),)
 CONTEXT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
            "HOME": "/root", "DEBIAN_FRONTEND": "noninteractive"}
 
@@ -50,12 +58,76 @@ def need(ok):
         raise Refused()
 
 
-def service_command(*, check_only):
-    need(type(check_only) is bool)
+def _worker(properties, *args):
     return ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect", "--no-ask-password",
             "--service-type=exec", "--expand-environment=no",
-            *("--property=" + p for p in PROPERTIES), "--", "/usr/bin/python3", "-IB", SCRIPT,
-            "--check-only" if check_only else "--remove-reviewed")
+            *("--property=" + p for p in properties), "--", "/usr/bin/python3", "-IB", SCRIPT, *args)
+
+
+def service_command(*, check_only):
+    need(type(check_only) is bool)
+    return _worker(PROPERTIES, "--check-only" if check_only else "--remove-reviewed")
+
+
+def install_args(token, uid, approval):
+    need(type(uid) is str and re.fullmatch(r"[1-9][0-9]{3,4}", uid) and 1000 <= int(uid) < 60000)
+    need(type(token) is str and re.fullmatch(r"ming-wps-[0-9a-z_]{8}", token))
+    need(type(approval) is str and re.fullmatch(r"[0-9a-f]{64}", approval))
+    return Path("/var/cache") / token / "reviewed.deb"
+
+
+def verify_plan(plan):
+    primary = plan["primary"]
+    need(plan["ok"] is True and (primary["name"], primary["version"], primary["architecture"],
+         primary["sha256"], primary["archive_bytes"]) == (PACKAGE, VERSION, "amd64", DEB_SHA, SIZE))
+    need(not primary.get("previous_version") and len(plan["dependencies"]) <= 1
+         and all(row["name"] == "libglu1-mesa" and not row.get("previous_version")
+                 for row in plan["dependencies"]))
+
+
+def _private_copy(path):
+    folder = path.parent
+    need(path.name == "reviewed.deb" and path.resolve(strict=True) == path)
+    st, parent = path.lstat(), folder.lstat()
+    need(parent.st_uid == 0 and stat.S_IMODE(parent.st_mode) == 0o700 and stat.S_ISDIR(parent.st_mode)
+         and stat.S_ISREG(st.st_mode) and st.st_uid == 0 and st.st_nlink == 1
+         and stat.S_IMODE(st.st_mode) == 0o600 and st.st_size == SIZE)
+
+
+@contextlib.contextmanager
+def staged_install(source, uid, plan):
+    """Only a previously authorized system copy may be moved out of PrivateTmp."""
+    verify_plan(plan)
+    need(os.geteuid() == 0 and not plan["needs_network"] and plan["download_bytes"] == 0)
+    need(re.fullmatch(r"/var/tmp/ming-install-[0-9a-z_]{8}/reviewed[.]deb", source))
+    origin = Path(source)
+    _private_copy(origin)
+    cache = Path("/var/cache")
+    need(cache.resolve(strict=True) == cache and cache.lstat().st_uid == 0 and not cache.lstat().st_mode & 0o022)
+    with tempfile.TemporaryDirectory(prefix="ming-wps-", dir=str(cache)) as directory:
+        token = Path(directory).name
+        dest = install_args(token, uid, plan["digest"])
+        need(dest.parent == Path(directory) and not os.path.lexists(dest))
+        try:
+            os.rename(origin, dest)
+        except OSError as error:
+            if error.errno != errno.EXDEV:
+                raise
+            need(os.statvfs(cache).f_bavail * os.statvfs(cache).f_frsize > SIZE + 64 * 1024**2)
+            with origin.open("rb") as src, dest.open("xb") as out:
+                os.fchmod(out.fileno(), 0o600)
+                remaining = SIZE
+                while remaining:
+                    buf = src.read(min(remaining, 1024**2))
+                    need(buf)
+                    out.write(buf)
+                    remaining -= len(buf)
+                need(not src.read(1))
+                out.flush()
+                os.fsync(out.fileno())
+        _private_copy(dest)
+        yield _worker(COMMON + ("ReadOnlyPaths=" + directory,), "--install-reviewed",
+                      token, uid, plan["digest"])
 
 
 def check_namespace(mountinfo, status):
@@ -78,7 +150,12 @@ def check_namespace(mountinfo, status):
 
 def protected():
     need(sys.platform == "linux" and sys.flags.isolated and sys.dont_write_bytecode
-         and os.getuid() == os.geteuid() == 0 and os.getpid() == 1 and sys.argv[1:] in (["--check-only"], ["--remove-reviewed"]))
+         and os.getuid() == os.geteuid() == 0 and os.getpid() == 1)
+    if sys.argv[1:2] == ["--install-reviewed"]:
+        need(len(sys.argv) == 5)
+        install_args(*sys.argv[2:])
+    else:
+        need(sys.argv[1:] in (["--check-only"], ["--remove-reviewed"]))
     need(Path(__file__) == Path(SCRIPT).resolve(strict=True) == Path(SCRIPT))
     check_namespace(Path("/proc/self/mountinfo").read_text(), Path("/proc/self/status").read_text())
     need(set(os.listdir("/sys/class/net")) == {"lo"})
@@ -113,11 +190,111 @@ def check_plan(text):
         r"Remv wps-office(?::amd64)? \[" + re.escape(VERSION) + r"\]", actions[0]))
 
 
+def read_only_mount(path):
+    require_read_only_view(path, Path("/proc/self/mountinfo").read_text())
+    need(os.statvfs(path).f_flag & os.ST_RDONLY)
+
+
+def require_read_only_view(path, text):
+    found = 0
+    for line in text.splitlines():
+        parts = line.partition(" - ")[0].split()
+        need(len(parts) >= 6)
+        if parts[4] == str(path):
+            need("ro" in parts[5].split(","))
+            found += 1
+        need(not parts[4].startswith(str(path) + "/"))
+    need(found == 1)
+
+
+def _state_dir(fresh=False):
+    info = STATE.lstat()
+    need(STATE.resolve(strict=True) == STATE and stat.S_ISDIR(info.st_mode)
+         and info.st_uid == info.st_gid == 0 and not info.st_mode & 0o7000)
+    need(fresh or not info.st_mode & 0o007)
+    return info
+
+
+def restricted_access(uid):
+    """Only narrow the new directory boundary. Do not read or edit license data."""
+    before = _state_dir(fresh=True)
+    need(re.fullmatch("[1-9][0-9]{3,4}", uid) and 1000 <= int(uid) < 60000)
+    fd = os.open(STATE, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_RDONLY)
+    try:
+        need(os.path.samestat(before, os.fstat(fd)))
+        os.fchmod(fd, 0o700)
+        rule = "u::rwx,u:" + uid + ":rwx,g::---,m::rwx,o::---"
+        query("/usr/bin/setfacl", "--set", rule, "--", str(STATE))
+        acl = query("/usr/bin/getfacl", "-cpn", "--", str(STATE))
+        need(acl.splitlines() == ["user::rwx", "user:" + uid + ":rwx", "group::---",
+                                 "mask::rwx", "other::---"])
+        need(os.path.samestat(_state_dir(), before))
+    finally:
+        os.close(fd)
+
+
+def fresh_install():
+    global PHASE
+    PHASE = "namespace"
+    protected()
+    token, uid, approved = sys.argv[2:]
+    current = install_args(token, uid, approved)
+    PHASE = "input"
+    _private_copy(current)
+    read_only_mount(current.parent)
+    review_path = Path(SCRIPT).with_name("ming_install_review.py")
+    need(review_path.resolve(strict=True) == review_path and review_path.stat().st_uid == 0
+         and not review_path.stat().st_mode & 0o022)
+    spec = importlib.util.spec_from_file_location("ming_install_review", str(review_path))
+    policy = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(policy)
+    plan = policy.review(str(current), PACKAGE, VERSION, local=True)
+    verify_plan(plan)
+    need(not plan["needs_network"] and not plan["download_bytes"] and plan["digest"] == approved)
+    PHASE = "prior-state"
+    opt = BASE.parent.lstat()
+    need(stat.S_ISDIR(opt.st_mode) and opt.st_uid == 0 and not opt.st_mode & 0o022)
+    need(all(not os.path.lexists(p) for p in (BASE, "/opt/.auth", "/etc/wps-office/Auth.conf")))
+    need(not query("/usr/bin/dpkg", "--audit"))
+    # The parent belongs to this fresh transaction only. No existing
+    # directory is taken over, and no application is published on failure.
+    BASE.mkdir(mode=0o700)
+    original = BASE.lstat()
+    need(original.st_uid == 0 and stat.S_IMODE(original.st_mode) == 0o700)
+    command = policy.secure_target(("apt-get", "-y", "--no-remove", "--no-install-recommends",
+                  "-o", "Dpkg::Use-Pty=0", "-o", "Dpkg::Lock::Timeout=30", "install", str(current)), cached=True)
+    PHASE = "install"
+    result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, env=CONTEXT, check=False)
+    if result.returncode:
+        # Only remove this attempt's empty reservation. Keep any partial
+        # state private for inspection, never recursively delete a tree.
+        if os.path.samestat(BASE.lstat(), original):
+            try:
+                BASE.rmdir()
+            except OSError:
+                pass
+        raise Refused()
+    PHASE = "directory"
+    parent = BASE.lstat()
+    need(os.path.samestat(parent, original) and stat.S_IMODE(parent.st_mode) == 0o700)
+    restricted_access(uid)
+    PHASE = "audit"
+    status = query("/usr/bin/dpkg-query", "-W", "-f=${Status}\\t${Version}\\t${Architecture}", PACKAGE)
+    need(status.split("\t") == ["install ok installed", VERSION, "amd64"] and not query("/usr/bin/dpkg","--audit"))
+    for name, digest in CONTROLS.items():
+        checked_file(Path("/var/lib/dpkg/info") / (PACKAGE + "." + name), digest)
+    need(os.path.samestat(BASE.lstat(), original))
+    BASE.chmod(0o755)
+
+
 def verify_installed():
     fields = query("/usr/bin/dpkg-query", "-W", "-f=${Status}\\t${Version}\\t${Architecture}", PACKAGE)
     need(fields.split("\t") == ["install ok installed", VERSION, "amd64"])
-    # Never remove system licensing state or a linked installation tree.
-    need(not os.path.lexists("/opt/kingsoft/.auth"))
+    # The official installer always creates this directory, even without
+    # activation. Verify only its boundary; never inspect its contents.
+    _state_dir()
+    read_only_mount(STATE)
     for parent in (Path("/opt"), Path("/opt/kingsoft"), Path("/opt/kingsoft/wps-office")):
         info = parent.lstat()
         need(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022)
@@ -162,10 +339,17 @@ def run_reviewed_action():
 
 
 if __name__ == "__main__":
+    installing = sys.argv[1:2] == ["--install-reviewed"]
     try:
-        run_reviewed_action()
+        if installing:
+            fresh_install()
+        else:
+            run_reviewed_action()
     except Exception:
         # No maintainer output, paths or account state crosses the service.
-        print("wps-removal-unverified-" + PHASE)
+        print(("wps-install-unverified-" if installing else "wps-removal-unverified-") + PHASE)
         raise SystemExit(1) from None
+    if installing:
+        print("wps-install-verified")
+        raise SystemExit(0)
     print("wps-check-verified" if sys.argv[1:] == ["--check-only"] else "wps-removal-verified")

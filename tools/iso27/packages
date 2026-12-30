@@ -19,7 +19,7 @@ fcitx5 fcitx5-chinese-addons fcitx5-table fcitx5-module-chttrans fcitx5-frontend
 firefox-esr firefox-esr-l10n-zh-cn ffmpeg python3-mlt libmlt-data gir1.2-gstreamer-1.0
 gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
 cups cups-client cups-filters printer-driver-gutenprint system-config-printer
-zram-tools earlyoom procps psmisc rsync wget curl jq minisign zenity yad nano zip unzip msitools
+zram-tools earlyoom acl procps psmisc rsync wget curl jq minisign zenity yad nano zip unzip msitools
 gnome-text-editor eog mpv file bsdextrautils binutils file-roller xterm xdotool wmctrl scrot appstream
 firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics
 firmware-misc-nonfree intel-microcode amd64-microcode

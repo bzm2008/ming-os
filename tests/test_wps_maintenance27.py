@@ -125,6 +125,107 @@ class Isolation(unittest.TestCase):
             self.assertEqual(events, expected+["unlock"])
 
 
+class FreshOnly(unittest.TestCase):
+    def approved(self):
+        return dict(ok=True, primary=dict(name=PKG, version=VER, archive_bytes=service.SIZE,
+                   architecture="amd64", sha256=service.DEB_SHA), digest="f"*64,
+                   dependencies=[dict(name="libglu1-mesa", previous_version=None)],
+                   needs_network=False,download_bytes=0)
+
+    def test_package_and_all_dependencies_are_bound_to_the_reviewed_file(self):
+        plan = self.approved()
+        service.verify_plan(plan)
+        record = json.loads((ROOT/"tools/qa/brands27/vm-pins.json").read_bytes())["wps"]
+        self.assertEqual((service.SIZE, service.DEB_SHA),(record["bytes"],record["sha256"]))
+        for changes in (dict(sha256="b"*64),dict(name="another"),dict(architecture="all"),dict(version="99"),
+                        dict(previous_version=VER),dict(archive_bytes=service.SIZE+1)):
+            with self.assertRaises(service.Refused):
+                service.verify_plan(dict(plan,primary=dict(plan["primary"],**changes)))
+        for deps in ([dict(name="other")],plan["dependencies"]*2,[dict(name="libglu1-mesa",previous_version="0.8")]):
+            with self.assertRaises(service.Refused):
+                service.verify_plan(dict(plan, dependencies=deps))
+
+    def test_only_a_short_private_staging_identity_and_admin_uid_cross_the_boundary(self):
+        name, uid, receipt = "ming-wps-a01_2345","1000","4"*64
+        self.assertEqual(str(service.install_args(name,uid,receipt)), "/var/cache/"+name+"/reviewed.deb")
+        for tok in ("../"+name, name+"/../", name+"%", "ming-wps-ABCDEFGH", "ming-install-a01_2345", ""):
+            with self.assertRaises(service.Refused):
+                service.install_args(tok,uid,receipt)
+        for other in ("0", "999", "60000", "1000;other", None, 1000):
+            with self.assertRaises(service.Refused):
+                service.install_args(name,other,receipt)
+        for digest in (None,"40",receipt+" ", "f"*63+"g"):
+            with self.assertRaises(service.Refused):
+                service.install_args(name,uid,digest)
+
+    def test_existing_state_must_have_a_single_read_only_mount_without_children(self):
+        root = service.STATE
+        row = "12 1 0:33 /ignored %s ro,nosuid - ext4 /dev/synthetic rw" % root
+        service.require_read_only_view(root, row)
+        for text in ("", row.replace("ro,nosuid", "rw,nosuid"), row+"\n"+row,
+                     row.replace(str(root),str(root)+"-other"), row+"\n"+row.replace(str(root),str(root)+"/nested")):
+            with self.assertRaises(service.Refused):
+                service.require_read_only_view(root,text)
+        self.assertIn("--property=ReadOnlyPaths=/opt/kingsoft/.auth", service.service_command(check_only=True))
+
+    def test_no_missing_permission_or_namespace_proof_can_reach_the_installer(self):
+        with patch.object(service, "protected", side_effect=service.Refused), \
+                patch.object(service.subprocess,"run") as launch:
+            with self.assertRaises(service.Refused):
+                service.fresh_install()
+            launch.assert_not_called()
+
+    def test_no_touch_to_prior_state_even_after_an_exact_approval(self):
+        policy = Mock()
+        policy.review.return_value = self.approved()
+        loader = Mock()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp).resolve()
+            base = path / "vendor"
+            base.mkdir()
+            held = base / "personal"
+            held.write_bytes(b"synthetic only")
+            script = path / "worker"
+            helper = path / "ming_install_review.py"
+            helper.write_text("# placeholder")
+            original = Path.stat
+            def owner(p, *a, **kw):
+                if p == helper or p == path:
+                    return SimpleNamespace(st_uid=0, st_mode=0o100644 if p==helper else 0o40755)
+                return original(p,*a,**kw)
+            with patch.object(service, "BASE", base),patch.object(service, "SCRIPT", str(script)), \
+                    patch.object(service, "protected"),patch.object(service,"_private_copy"), \
+                    patch.object(service, "read_only_mount"),patch.object(Path,"stat",owner), \
+                    patch.object(service.importlib.util,"spec_from_file_location",return_value=SimpleNamespace(loader=loader)), \
+                    patch.object(service.importlib.util,"module_from_spec",return_value=policy), \
+                    patch.object(sys,"argv",["test","--install-reviewed","ming-wps-a01_2345","1000","f"*64]), \
+                    patch.object(service.subprocess,"run") as run:
+                with self.assertRaises(service.Refused):
+                    service.fresh_install()
+                run.assert_not_called()
+            self.assertEqual(held.read_bytes(),b"synthetic only")
+
+    def test_ordinary_repair_cannot_invoke_this_package_or_global_configuration(self):
+        installer = module("ming-package-installer")
+        runner=Mock()
+        inst=installer.PackageInstaller(runner=runner,uid_getter=lambda:0,environ={})
+        self.assertEqual(inst.repair(PKG)["state"],"maintenance_hold")
+        runner.assert_not_called()
+        runner.return_value=(1,"","sensitive text")
+        result=inst.repair("ordinary")
+        self.assertFalse(result["ok"])
+        runner.assert_called_once()
+        self.assertNotIn("sensitive",str(result))
+
+    def test_staging_requires_an_authorized_root_copy_not_an_arbitrary_path(self):
+        with patch.object(service.os,"geteuid",return_value=0):
+            for path in ("/tmp/other.deb", "/var/tmp/ming-install-12345678/other.deb",
+                         "/var/tmp/ming-install-abcd1234/../reviewed.deb", "/home/user/reviewed.deb"):
+                with self.assertRaises(service.Refused):
+                    with service.staged_install(path,"1000",self.approved()):
+                        self.fail("wrong path reached service")
+
+
 class Binding(unittest.TestCase):
     def test_ui_never_substitutes_another_installed_version_after_review(self):
         ui = store.StoreController()

@@ -1166,7 +1166,7 @@ class StoreController:
             if isinstance(item, dict) and item.get("state") in {
                 "failed", "timeout", "runtime_missing", "authorization_failed",
                 "network_failed", "dependency_failed", "dpkg_lock", "authorization_agent_missing",
-                "application_running", "package_busy", "configuration_pending",
+                "application_running", "package_busy", "configuration_pending", "maintenance_hold",
                 "readback_failed", "refresh_warning", "live_blocked", "integrity_failed",
                 "insufficient_space", "install_failed", "provider_unavailable", "paused",
             }:
@@ -1747,8 +1747,8 @@ def _local_deb_outcome(result):
     state = result.get("state")
     if state == "installed" and result.get("ok") is True:
         return "complete", "软件已安装。"
-    if state == "configuration_pending":
-        return "warning", result.get("error") or "应用安装未完成，请先检查软件包状态。"
+    if state in ("configuration_pending", "maintenance_hold"):
+        return "warning", result.get("error") or result.get("message") or "应用安装未完成，请先检查软件包状态。"
     if result.get("installed") is True and state in (
             "installed_without_launcher", "installed_with_refresh_warning"):
         return "warning", result.get("error") or "软件已安装，请检查桌面启动入口。"
@@ -1865,6 +1865,10 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
     office_warning.add_css_class("deb-office-warning")
     office_warning.set_visible(False)
     notice_text.append(office_warning)
+    office_scope = label("仅支持全新安装。维护程序不能访问用户主目录，新建的共享配置目录仅向当前用户与系统管理员开放。",
+                         "deb-body", wrap=True)
+    office_scope.set_visible(False)
+    notice_text.append(office_scope)
     risk_ack = Gtk.CheckButton(visible=False)
     risk_text = label("", wrap=True)
     risk_ack.set_child(risk_text)
@@ -1988,6 +1992,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
             values[1].set_text("本次下载的私有暂存目录")
         office_warning.set_visible(detail["package"] == "wps-office" and
                                    detail["version"] == "12.1.2.30327.AK.preread.sw")
+        office_scope.set_visible(office_warning.get_visible())
         if detail["package"] == "uuyc":
             source_title.set_text("远程服务与数据清理风险")
             source_hint.set_text("已核查的 UU 远程 4.53.0.8311-1 安装后会启动系统级远控服务。"
@@ -2039,6 +2044,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         risk_ack.set_visible(False)
         risk_ack.set_active(False)
         office_warning.set_visible(False)
+        office_scope.set_visible(False)
         check_packages.set_visible(False)
         source_title.set_text("请确认软件来源")
         source_hint.set_text("此文件来自本地，尚未验证发布者。请仅安装从可信渠道获取的软件。")
@@ -3416,7 +3422,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         dialog = Adw.MessageDialog.new(window, "从金山官网获取 WPS？",
             "将打开独立的临时浏览器窗口，约下载 575 MB。只检查此次下载的 DEB，不读取其他下载。"
             "若已下载相同版本，也可直接选择本地文件。\n\n"
-            "当前核验的 30327 版有网页子进程隔离风险，建议等待新版。")
+            "当前核验的 30327 版有网页子进程隔离风险，建议等待新版。仅支持全新安装，新建的配置目录限制其他账户访问。")
         dialog.add_response("cancel","取消")
         dialog.add_response("local","已有 DEB")
         dialog.add_response("site","前往官网下载")

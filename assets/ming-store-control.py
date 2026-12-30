@@ -960,6 +960,8 @@ class StoreControl:
             raise StoreControlError("protected_package", "该软件是系统核心组件，不能卸载。", 8)
 
         if action in ("install", "update"):
+            if package == "wps-office":
+                raise StoreControlError("maintenance_hold", "请从 WPS 官方条目核对文件并确认本地安装。", 9)
             if min(shutil.disk_usage("/").free, shutil.disk_usage("/var").free) < 64 * 1024**2:
                 raise StoreControlError("insufficient_space", "可用空间不足 64 MiB，请清理后重试。")
             if self._legacy_package_name(package):
