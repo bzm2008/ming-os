@@ -127,7 +127,7 @@ class TraceVM(run.VM):
         return super().key(chord)
 
 def main(folder):
-    require(sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa21-monitor-evidence' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and folder==Path('/home/runner/work/_temp'))
+    require(sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa21-monitor-ocr-proof' and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and folder==Path('/home/runner/work/_temp'))
     num,sha,dig,size=pin((HERE/'request').read_text());build=json.loads((folder/'media/build.json').read_text());require(build['iso_size']==size and build['source_commit']==sha==os.environ['CANDIDATE_SHA'] and build['iso_sha256']==dig)
     iso=run.verified_iso(folder/'media');out=folder/'monitor21';require(out.is_dir() and not out.is_symlink())
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
