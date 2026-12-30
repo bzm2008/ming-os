@@ -1,4 +1,5 @@
 """Real round-trips and safety contracts for the independent New File actions."""
+import errno
 import importlib.util
 from pathlib import Path
 
@@ -111,3 +112,112 @@ def test_native_desktop_routes_blank_area_menu_to_real_file(generated, tmp_path)
     assert not any(p.text for p in Document(tmp_path / "新建文档.docx").paragraphs)
     assert "桌面文件夹" in notices[-1]
     assert "打开桌面文件夹" in dict(menu)
+
+
+@pytest.mark.parametrize("hardlink_errno", sorted({errno.EOPNOTSUPP, errno.ENOTSUP}))
+def test_create_on_filesystem_without_hardlinks(generated, tmp_path, monkeypatch, hardlink_errno):
+    import os
+
+    from docx import Document
+
+    office, _ = generated
+    target = tmp_path / "外部磁盘·项目"
+    target.mkdir()
+    occupied = target / "新建文档.docx"
+    occupied.write_bytes(b"preserve")
+
+    def missing_links(*_args, **_kwargs):
+        raise OSError(hardlink_errno, "this filesystem has no hard links")
+
+    monkeypatch.setattr(os, "link", missing_links)
+    output = office.create_blank(target, "docx")
+    assert output.name == "新建文档 (2).docx"
+    assert Document(output).paragraphs == []
+    assert occupied.read_bytes() == b"preserve"
+    assert output.stat().st_mode & 0o777 == 0o600
+    assert not list(target.glob(".ming-office-*"))
+
+
+def test_missing_hardlinks_does_not_leave_partial_output_on_cancel(generated, tmp_path, monkeypatch):
+    import os
+
+    office, _ = generated
+
+    def missing_links(*_args, **_kwargs):
+        raise OSError(errno.EOPNOTSUPP, "this filesystem has no hard links")
+
+    count = 0
+
+    def cancelled():
+        nonlocal count
+        count += 1
+        if count == 3:
+            raise InterruptedError("cancelled")
+
+    monkeypatch.setattr(os, "link", missing_links)
+    with pytest.raises(InterruptedError):
+        office.create_blank(tmp_path, "xlsx", check=cancelled)
+    assert not list(tmp_path.glob("*.xlsx"))
+    assert not list(tmp_path.glob(".ming-office-*"))
+
+
+def test_files_background_actions_create_real_file_in_open_directory(generated, tmp_path):
+    import ast
+    from functools import partial
+    from types import SimpleNamespace
+
+    from openpyxl import load_workbook
+
+    office, _ = generated
+    source = ROOT / "assets/ming-files.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    window = next(node for node in ast.walk(tree)
+                  if isinstance(node, ast.ClassDef) and node.name == "MingFiles")
+    methods = [node for node in window.body if getattr(node, "name", None)
+               in ("_write_uri", "_show_background_menu", "_new_office_file")]
+    menu, reloads, notices = {}, [], []
+
+    class Widget:
+        def __init__(self, **kwargs):
+            self.label = kwargs.get("label")
+
+        def connect(self, why, action):
+            if why == "clicked":
+                menu[self.label] = partial(action, self)
+
+        def __getattr__(self, _name):
+            return lambda *_args, **_kwargs: None
+
+    dest = tmp_path / "资料 与表格"
+    dest.mkdir()
+    source_uri = dest.as_uri()
+    storage = SimpleNamespace(HOME="home", ALL="all", TITLES={"devices"},
+                              local_path=lambda uri: dest if uri == source_uri else None)
+    scope = {"Gtk": SimpleNamespace(Popover=Widget, Box=Widget, Button=Widget,
+                                    Orientation=SimpleNamespace(VERTICAL=0)),
+             "Gdk": SimpleNamespace(Rectangle=SimpleNamespace), "STORAGE": storage,
+             "MODEL": SimpleNamespace(TRASH_URI="trash"), "OFFICE": office, "Path": Path}
+    exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), scope)
+    window = SimpleNamespace(has_location=True, pending_query=False, clipboard_uri=None,
+                             toast=notices.append, reload=lambda: reloads.append(True),
+                             model=SimpleNamespace(current_uri=source_uri),
+                             _new_file_dialog=lambda: None, _new_folder_dialog=lambda: None)
+
+    def run_task(_title, job, done):
+        done(job(SimpleNamespace(raise_if_cancelled=lambda: None), None))
+
+    window._storage_task = run_task
+    window._write_uri = partial(scope["_write_uri"], window)
+    window._new_office_file = partial(scope["_new_office_file"], window)
+    scope["_show_background_menu"](window, object(), 21, 12)
+    assert not list(dest.glob("*.xlsx"))
+    menu["新建 Excel 表格"]()
+    filename = dest / "新建表格.xlsx"
+    assert load_workbook(filename).active["A1"].value is None
+    assert filename.stat().st_mode & 0o777 == 0o600
+    assert "新建表格.xlsx" in notices[-1] and reloads == [True]
+
+    menu.clear()
+    window.model.current_uri = "smb://not-a-local-path/"
+    scope["_show_background_menu"](window, object(), 3, 4)
+    assert "新建 Excel 表格" not in menu

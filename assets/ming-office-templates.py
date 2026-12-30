@@ -1,4 +1,5 @@
 """Publish only bundled blank document templates, never a vendor binary or script."""
+import errno
 from io import BytesIO
 import os
 from pathlib import Path
@@ -16,6 +17,8 @@ KINDS = {
     "pptx": ("新建 PowerPoint 演示文稿", "新建演示文稿"),
 }
 DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+NO_HARDLINK = {errno.EOPNOTSUPP, errno.ENOTSUP, errno.ENOSYS, errno.EPERM}
 MAIN = {"docx": "word/document.xml", "xlsx": "xl/workbook.xml", "pptx": "ppt/presentation.xml"}
 
 
@@ -66,6 +69,29 @@ def available():
     return tuple(entries)
 
 
+def _unlink_owned(directory, name, stream):
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except FileNotFoundError:
+        return
+    if os.path.samestat(info, os.fstat(stream.fileno())):
+        os.unlink(name, dir_fd=directory)
+
+
+def _write_exclusive(directory, name, data, check):
+    # FAT/exFAT and some mount drivers cannot publish via a hard link. A
+    # destination-local O_EXCL creation still cannot replace an existing file.
+    with os.fdopen(os.open(name, NEW_FILE, 0o600, dir_fd=directory), "wb") as out:
+        try:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+            check()
+        except BaseException:
+            _unlink_owned(directory, name, out)
+            raise
+
+
 def create_blank(parent, kind, *, check=lambda: None):
     """Copy a known template on the destination filesystem without clobbering."""
     check()
@@ -76,7 +102,7 @@ def create_blank(parent, kind, *, check=lambda: None):
     fd = os.open(parent, DIR)
     name = ".ming-office-" + secrets.token_hex(16)
     try:
-        temp = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        temp = os.open(name, NEW_FILE, 0o600, dir_fd=fd)
         with os.fdopen(temp, "wb") as stream:
             try:
                 stream.write(data)
@@ -90,10 +116,16 @@ def create_blank(parent, kind, *, check=lambda: None):
                         os.link(name, target, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
                     except FileExistsError:
                         continue
+                    except OSError as error:
+                        if error.errno not in NO_HARDLINK:
+                            raise
+                        try:
+                            _write_exclusive(fd, target, data, check)
+                        except FileExistsError:
+                            continue
                     return parent / target
                 raise FileExistsError("同名办公文件太多。")
             finally:
-                if os.path.samestat(os.stat(name, dir_fd=fd, follow_symlinks=False), os.fstat(stream.fileno())):
-                    os.unlink(name, dir_fd=fd)
+                _unlink_owned(fd, name, stream)
     finally:
         os.close(fd)
