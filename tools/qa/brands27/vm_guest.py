@@ -616,7 +616,7 @@ def installed_entry_only(data, plan):
 def simulate_wps_remove():
     proc = subprocess.run(["/usr/bin/apt-get", "-s", "--no-download", "--no-auto-remove",
                            "remove", picker.PACKAGE], env=dict(os.environ, LC_ALL="C"), timeout=30,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, errors="replace")
     return (proc.returncode == 0 and base.apt_plan(proc.stdout, picker.PACKAGE, picker.VERSION, True)
             and bool(re.search(r"^Remv wps-office \[" + re.escape(picker.VERSION) + r"\](?: |$)",
                                proc.stdout, re.M)))
