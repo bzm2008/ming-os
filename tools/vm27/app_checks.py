@@ -61,6 +61,10 @@ def verify_apps(vm):
                 raise RuntimeError('still in search')
             results[name]=dict(seen=True,trigger=trigger,attempts=attempt,observed_after_seconds=round(time.monotonic()-start,2))
         except RuntimeError:
+            # finder.png will be overwritten by the next app. Preserve the
+            # identified launcher *before* the synthetic query, alongside
+            # match-<app> and app-<app>. No second launch or relaxed OCR.
+            (vm.out / ('finder-before-' + name + '.png')).write_bytes((vm.out / 'finder.png').read_bytes())
             results[name]=dict(seen=False,trigger=trigger,attempts=attempt)
         (vm.out/'app-launch.json').write_text(json.dumps(results,indent=2))
         vm.key('alt+f4')
