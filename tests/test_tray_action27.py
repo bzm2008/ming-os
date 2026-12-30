@@ -25,7 +25,7 @@ sni = load("tray_policy", "desktop/shell/ming_shell/tray27.py")
 
 
 def residence():
-    return dict(package_processes=4, same_window_owner=True, owner_has_sni=True,
+    return dict(tracked_before=4, package_processes=4, same_window_owner=True, owner_has_sni=True,
                 watcher="registered-host", sni_owners=1, sni_items=1, unconfirmed_processes=0,
                 fatal_signal_exits=0, other_signal_exits=0, nonzero_exits=0)
 
@@ -255,6 +255,7 @@ class TestTrayAction(unittest.TestCase):
         with patch.dict(sys.modules, {"gi": ModuleType("gi"), "gi.repository": repo}), \
                 patch.object(qa, "_guard", return_value=(module, sni, None)), \
                 patch.object(qa, "Registry", return_value=registry), patch.object(qa, "time", watch), \
+                patch.object(qa, "_process_row", side_effect=OSError), \
                 patch.object(Path, "samefile", return_value=True), \
                 patch.object(qa, "_tree", side_effect=lambda *_: int(not buttons[-1].count)):
             row = qa.exercise(probe, {}, owner)
@@ -264,6 +265,150 @@ class TestTrayAction(unittest.TestCase):
         self.assertEqual(json.dumps(probe.data), pristine)
         registry.bus.close_sync.assert_called_once_with(None)
         self.assertGreater(probe.require_offline.call_count, 5)
+
+    def test_no_quit_preserves_the_diagnostic_reason_without_text(self):
+        cases = (
+            ("empty", []),
+            ("invalid-ids", [(4, {"label": "退出"}, 0), (4, {"label": "打开"}, 0)]),
+            ("unreadable-fields", [(1, None, 0)]),
+            ("ambiguous", [(1, {"label": "退出"}, 0), (2, {"label": "_Quit"}, 0)]),
+            ("submenu-only", [(1, {"label": "菜单", "children-display": "submenu"}, 0)]),
+            ("blocked", [(1, {"label": "退出", "enabled": False}, 0)]),
+            ("blocked", [(1, {"label": "退出", "visible": False}, 0)]),
+            ("blocked", [(1, {"label": "退出", "toggle-type": "checkmark"}, 0)]),
+            ("unrecognized-label", [(1, {"label": "退出 WorkBuddy"}, 0)]),
+            ("unrecognized-label", [(1, {"label": "退出私人会话"}, 0)]),
+            ("no-match", [(1, {"label": "关闭窗口"}, 0), (2, {"label": "退出登录"}, 0)]),
+        )
+        for reason, nodes in cases:
+            registry = FakeRegistry()
+            registry.menu = nodes
+            with self.subTest(reason=reason), self.assertRaisesRegex(qa.Stop, "no-quit"):
+                registry.snapshot(41)
+            self.assertEqual(registry.menu_stats["state"], reason)
+            report = json.dumps(registry.menu_stats, ensure_ascii=False)
+            self.assertNotIn("WorkBuddy", report)
+            self.assertNotIn("退出", report)
+            self.assertNotIn("私人", report)
+        self.assertEqual(registry.menu_stats["logout"], 1)
+        self.assertEqual(registry.menu_stats["close"], 1)
+
+    def test_no_menu_and_read_failure_are_distinct(self):
+        registry = FakeRegistry()
+        read = registry._read
+        registry._read = lambda *r: "/" if r[5][1] == "Menu" else read(*r)
+        with self.assertRaisesRegex(qa.Stop, "item"):
+            registry.snapshot(41)
+        self.assertEqual(registry.menu_stats["state"], "no-menu")
+        registry._read = lambda *r: None if r[5][1] == "Menu" else read(*r)
+        with self.assertRaisesRegex(qa.Stop, "item"):
+            registry.snapshot(41)
+        self.assertEqual(registry.menu_stats["state"], "menu-unreadable")
+        gio = SimpleNamespace(io_error_quark=lambda: 5, IOErrorEnum=SimpleNamespace(TIMED_OUT=1),
+                              DBusError=SimpleNamespace(get_remote_error=lambda err: err.remote))
+        for timeout, remote, expected in ((True, None, "layout-timeout"),
+                                          (False, "org.freedesktop.DBus.Error.UnknownMethod", "layout-unsupported"),
+                                          (False, "secret", "layout-unavailable")):
+            error = SimpleNamespace(matches=lambda *_: timeout, remote=remote)
+            self.assertEqual(qa._layout_error(gio, error), expected)
+
+    def test_layout_root_rejections_are_distinct(self):
+        for root_id, size, fields, expected in (
+                (9, 1, {}, "invalid-root"), (0, 60, {}, "node-limit"),
+                (0, 1, None, "unreadable-fields"), (0, 2, {"enabled": False}, "root-disabled"),
+                (0, 3, {"visible": False}, "root-hidden"), (0, 1, {}, "invalid-structure")):
+            value = Mock()
+            root = value.get_child_value.return_value
+            root.get_child_value.return_value.get_int32.return_value = root_id
+            root.get_child_value.return_value.n_children.return_value = size
+            wire = SimpleNamespace(_fields=lambda _: fields)
+            self.assertEqual(qa._layout_failure(wire, value, 48), expected)
+
+    def test_process_hints_are_not_treated_as_renderer_identity(self):
+        status = {b"Name": b"WorkBuddy", b"NoNewPrivs": b"1", b"Seccomp": b"2", b"NSpid": b"11 12"}
+        command = b"app\0--type=zygote\0--secret=private\0"
+        hinted = qa._role(False, command, status, [b"WebContents", b"CrRendererMain", b"Compositor"])
+        self.assertEqual(hinted["role"], "zygote")
+        self.assertTrue(hinted["named_both"] and hinted["name_only"])
+        self.assertFalse(hinted["renderer_both"])
+        self.assertNotIn("private", json.dumps(hinted))
+        rendered = qa._role(False, b"exe --type=renderer --renderer-client-id=34", status, [])
+        self.assertTrue(rendered["renderer_both"] and rendered["renderer_id_switch"])
+        self.assertTrue(rendered["flattened_renderer"])
+        off = qa._role(False, b"exe\0--type=renderer\0--no-sandbox", status, [])
+        self.assertTrue(off["sandbox_off"])
+        self.assertFalse(off["renderer_both"])
+        self.assertEqual(qa._role(False, b"exe\0--url=--type=renderer", status, [])["role"], "other")
+        self.assertEqual(qa._role(False, b"exe --type=zygote --type=renderer", status, [])["role"], "other_type")
+
+    def test_diagnostics_only_include_counts_and_closed_enums(self):
+        before = {k: (90, qa.MAIN) for k in (41, 42, 43, 44)}
+        original = SimpleNamespace(before=before, owner=41)
+        status = {b"NoNewPrivs": b"1", b"Seccomp": b"2"}
+
+        def sample(pid, *_):
+            if pid == 44:
+                raise PermissionError("do not repeat secrets")
+            cmd = b"--type=zygote" if pid == 42 else b"unknown"
+            return pid - 1, qa._role(pid == 41, cmd, status, [b"WebContents"] if pid == 43 else [])
+
+        with patch.object(qa, "_process_row", side_effect=sample):
+            data = qa._diagnose(FakeRegistry(), before, original, 4)
+        processes = data["processes"]
+        self.assertEqual(processes["zygote_children"], 1)
+        self.assertEqual(processes["webcontents_thread"], 1)
+        self.assertEqual(processes["renderer"], 0)
+        self.assertEqual(processes["unavailable"], 1)
+        self.assertEqual(data["menu"]["state"], "eligible")
+        row = dict(evidence(), diagnostics={"visible": data, "resident": data})
+        self.assertEqual(qa.checked(row, residence(), 4), row)
+        for part, change in (("menu", {"state": "secret"}), ("menu", {"nodes": 99}),
+                             ("menu", {"labels": "private"}), ("menu", {"eligible": 0}),
+                             ("processes", {"filtered": True}), ("processes", {"total": 6}),
+                             ("processes", {"renderer": 4}), ("processes", {"pid": 123})):
+            with patch.dict(data[part], change), self.assertRaises(ValueError):
+                qa.checked(row, residence(), 4)
+        self.assertNotIn("secret", json.dumps(row))
+
+    def test_no_quit_both_phases_never_navigate_or_leak(self):
+        before = {k: (90, qa.MAIN) for k in (41, 42, 43, 44)}
+        probe = SimpleNamespace(residence=SimpleNamespace(before=before, owner=41), owned={qa.MAIN},
+                                running=lambda: {pid: qa.MAIN for pid in before}, bus=None, require_offline=Mock(),
+                                data={"close_remaining": 4, "residence": residence()})
+        owner = {"session": lambda *_: (None, False), "focused_agent": lambda: None}
+        module = {"_processes": lambda *_: (before, 0, 0)}
+        registry = FakeRegistry()
+        registry.bus = Mock()
+        registry.menu = [(2, {"label": "退出 WorkBuddy"}, 0)]
+        with patch.object(qa, "_guard", return_value=(module, sni, None)), \
+                patch.object(qa, "Registry", return_value=registry), \
+                patch.object(qa, "_process_row", side_effect=PermissionError), \
+                patch.object(Path, "samefile", return_value=True), \
+                patch.object(qa, "_tree", return_value=4), patch.object(qa, "_navigate") as nav:
+            probe.tray_visible = qa.observe_visible(probe, {}, owner)
+            registry.menu = []
+            row = qa.exercise(probe, {}, owner)
+        nav.assert_not_called()
+        self.assertEqual(qa.checked(row, residence(), 4), row)
+        self.assertEqual(row["result"], "no-quit")
+        self.assertEqual(row["steps"], [])
+        self.assertEqual(row["diagnostics"]["visible"]["menu"]["branded"], 1)
+        self.assertEqual(row["diagnostics"]["resident"]["menu"]["state"], "empty")
+        self.assertNotIn("WorkBuddy", json.dumps(row))
+        self.assertLess(len(json.dumps(row)), 3300)
+
+    def test_uid_and_birth_must_match_before_reading_process_arguments(self):
+        path = Mock()
+        path.__truediv__ = Mock(return_value=path)
+        path.samefile.return_value = True
+        path.read_bytes.return_value = b"Uid:\t999\t999\t999\t999\n"
+        with patch.object(qa, "Path", return_value=path), patch.object(qa.os, "getuid", return_value=1001), \
+                patch.object(qa.os, "readlink", return_value=qa.MAIN), \
+                patch.object(qa, "_proc", return_value=(12, b"S", 0)):
+            for start in (11, 12):
+                with self.assertRaisesRegex(qa.Stop, "identity"):
+                    qa._process_row(41, (start, qa.MAIN), 41, float("inf"))
+        path.open.assert_not_called()
 
     def test_no_launch_coordinates_or_process_signalling(self):
         source = Path(qa.__file__).read_text()

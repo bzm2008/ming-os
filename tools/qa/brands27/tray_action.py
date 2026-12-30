@@ -6,6 +6,14 @@ In the host, pop that field before validated_window and call
 checked(row, report["residence"], data["close_remaining"]). Never reinterpret
 the original close or renderer results. Only the shell's GTK accessibility
 actions are used. The session bus here is read-only, including for the menu.
+Optional pre-close observation: immediately after creating probe.residence,
+set probe.tray_visible = observe_visible(probe, check, owner). This never
+presses a control and does not qualify any renderer or exit action.
+
+Process counters count package processes, not threads. "both" means leader
+NoNewPrivs=1 and Seccomp=2 with no known disable flag. This does not establish
+the contents of a filter, all thread states, or a WebContents association.
+Menu categories describe a bounded depth-one GetLayout, not private submenus.
 """
 
 import os
@@ -29,6 +37,142 @@ FAILURES = ("fixture", "package", "session", "not-resident", "identity", "watche
             "ambiguous", "refused", "timeout", "residual", "not-cleared", "abnormal", "unavailable")
 
 
+MENU_STATES = (
+    "not-sampled", "invalid-item", "menu-unreadable", "no-menu", "layout-unavailable",
+    "layout-timeout", "layout-unsupported", "layout-too-large", "invalid-root", "root-hidden",
+    "root-disabled", "node-limit", "invalid-structure", "invalid-ids", "empty", "unreadable-fields",
+    "submenu-only", "no-match", "unrecognized-label", "blocked", "ambiguous", "eligible",
+)
+MENU_COUNTS = (
+    "nodes", "malformed", "submenus", "separators", "toggles", "hidden", "disabled",
+    "labels", "recognized", "eligible", "branded", "qualified", "logout", "close", "open",
+)
+ROLES = ("owner", "renderer", "zygote", "gpu", "utility", "crashpad", "other_type", "other")
+ROLE_COUNTS = (
+    "total", "unchanged", "inspected", "unavailable", "no_new_privs", "filtered", "both",
+    "sandbox_off", "nested_pid_namespace", "renderer_id_switch", "renderer_comm",
+    "webcontents_comm", "renderer_thread", "webcontents_thread", "compositor_thread",
+    "incomplete_threads", "zygote_children", "flattened_renderer", "name_only",
+    "renderer_both", "named_both", "zygote_children_both",
+) + ROLES
+
+
+def _menu(state):
+    return dict.fromkeys(MENU_COUNTS, 0) | {"state": state}
+
+
+def _menu_summary(sni, decoded):
+    """Classify the original reply only. No new action or looser matching path."""
+    if decoded is None:
+        return _menu("invalid-structure")
+    revision, rows = decoded
+    if len(rows) > sni.MAX_NODES:
+        return _menu("node-limit")
+    out = _menu("empty")
+    out["nodes"] = len(rows)
+    ids = set()
+    for node, props, children in rows:
+        if type(node) is not int or node <= 0 or node in ids:
+            return _menu("invalid-ids")
+        ids.add(node)
+        if not isinstance(props, dict):
+            out["malformed"] += 1
+            continue
+        out["submenus"] += int(bool(children or props.get("children-display")))
+        out["toggles"] += int(bool(props.get("toggle-type")))
+        out["separators"] += int(props.get("type") == "separator")
+        out["hidden"] += int(props.get("visible", True) is not True)
+        out["disabled"] += int(props.get("enabled", True) is not True)
+        label = props.get("label")
+        if not isinstance(label, str) or not label:
+            continue
+        out["labels"] += 1
+        kind = sni._kind(label)
+        if kind == "quit":
+            out["recognized"] += 1
+            out["eligible"] += int(bool(sni.actions(revision, [(node, props, children)])))
+        elif kind == "open":
+            out["open"] += 1
+        elif len(label) <= 96 and label.isprintable():
+            # Hints only, never authorization. Do not retain text, IDs or hashes.
+            text = label.casefold().strip()
+            if text in ("退出workbuddy", "退出 workbuddy", "quit workbuddy", "exit workbuddy"):
+                out["branded"] += 1
+            elif text in ("退出登录", "退出登陆", "退出账号", "注销", "log out", "sign out", "logout"):
+                out["logout"] += 1
+            elif text in ("close", "关闭", "关闭窗口", "close window"):
+                out["close"] += 1
+            elif re.search(r"退出|(?:^|[^a-z])(?:quit|exit)(?:$|[^a-z])", text):
+                out["qualified"] += 1
+    if out["eligible"]:
+        out["state"] = "eligible" if out["eligible"] == 1 else "ambiguous"
+    elif out["recognized"]:
+        out["state"] = "blocked"
+    elif out["branded"] or out["qualified"]:
+        out["state"] = "unrecognized-label"
+    elif out["malformed"]:
+        out["state"] = "unreadable-fields"
+    elif out["submenus"] and out["submenus"] + out["separators"] == len(rows):
+        out["state"] = "submenu-only"
+    elif rows:
+        out["state"] = "no-match"
+    return out
+
+
+def _layout_failure(wire, reply, limit):
+    # Keep the same type, depth and size limits as the installed shell decoder.
+    root = reply.get_child_value(1)
+    if root.get_child_value(0).get_int32() != 0:
+        return "invalid-root"
+    if root.get_child_value(2).n_children() > limit:
+        return "node-limit"
+    props = wire._fields(root)
+    if props is None:
+        return "unreadable-fields"
+    if not props.get("visible", True):
+        return "root-hidden"
+    if not props.get("enabled", True):
+        return "root-disabled"
+    return "invalid-structure"
+
+
+def _layout_error(gio, error):
+    if error.matches(gio.io_error_quark(), gio.IOErrorEnum.TIMED_OUT):
+        return "layout-timeout"
+    remote = gio.DBusError.get_remote_error(error)
+    if remote in ("org.freedesktop.DBus.Error.UnknownMethod", "org.freedesktop.DBus.Error.UnknownObject",
+                  "org.freedesktop.DBus.Error.UnknownInterface"):
+        return "layout-unsupported"
+    if remote in ("org.freedesktop.DBus.Error.NoReply", "org.freedesktop.DBus.Error.Timeout"):
+        return "layout-timeout"
+    return "layout-unavailable"
+
+
+def _valid_sample(sample, limit):
+    if type(sample) is not dict or set(sample) != {"menu", "processes"}:
+        return False
+    m, p = sample["menu"], sample["processes"]
+    if not (type(m) is dict and set(m) == set(MENU_COUNTS) | {"state"} and m["state"] in MENU_STATES
+            and all(type(m[k]) is int and 0 <= m[k] <= 48 for k in MENU_COUNTS)
+            and all(m[k] <= m["nodes"] for k in MENU_COUNTS)
+            and m["eligible"] <= m["recognized"] <= m["labels"]
+            and sum(m[k] for k in ("recognized", "branded", "qualified", "logout", "close", "open")) <= m["labels"]
+            and (m["state"] == "eligible") == (m["eligible"] == 1)
+            and (m["state"] == "ambiguous") == (m["eligible"] > 1)):
+        return False
+    return (type(p) is dict and set(p) == set(ROLE_COUNTS)
+            and all(type(p[k]) is int and 0 <= p[k] < 512 for k in ROLE_COUNTS)
+            and 0 < p["total"] == p["inspected"] + p["unavailable"]
+            and (limit is None or p["total"] == limit)
+            and p["unchanged"] <= p["total"] and p["owner"] <= 1
+            and sum(p[k] for k in ROLES) == p["inspected"]
+            and all(p[k] <= p["inspected"] for k in ROLE_COUNTS if k not in ("total", "unavailable", "unchanged"))
+            and p["both"] <= min(p["no_new_privs"], p["filtered"])
+            and p["renderer_both"] <= min(p["both"], p["renderer"])
+            and p["named_both"] <= min(p["both"], p["name_only"])
+            and p["zygote_children_both"] <= min(p["both"], p["zygote_children"]))
+
+
 class Stop(Exception):
     pass
 
@@ -47,8 +191,8 @@ def eligible(row, remaining):
 
 def checked(row, residence, close_remaining):
     """Host-side closed schema. No titles, IDs, paths, process data or error strings."""
-    if not (type(row) is dict and set(row) == {"result", "steps", "remaining", "registry_clear",
-                                               "clean_samples", "quiet_ms"}
+    fields = {"result", "steps", "remaining", "registry_clear", "clean_samples", "quiet_ms"}
+    if not (type(row) is dict and set(row) in (fields, fields | {"diagnostics"})
             and type(close_remaining) is int and 0 <= close_remaining < 512
             and row["result"] in (*FAILURES, SUCCESS) and type(row["steps"]) is list
             and row["steps"] == STEPS[:len(row["steps"])]
@@ -63,6 +207,14 @@ def checked(row, residence, close_remaining):
             and (row["result"] != SUCCESS or
                  row["steps"] == STEPS and row["clean_samples"] >= 3 and row["quiet_ms"] >= 2000)):
         raise ValueError("invalid tray observation")
+    if "diagnostics" in row:
+        samples = row["diagnostics"]
+        if not (type(samples) is dict and set(samples) == {"visible", "resident"}
+                and (samples["visible"] is None or _valid_sample(samples["visible"], residence["tracked_before"]))
+                and (samples["resident"] is None or _valid_sample(samples["resident"], None))
+                and (row["result"] != SUCCESS or samples["resident"] is not None
+                     and samples["resident"]["menu"]["state"] == "eligible")):
+            raise ValueError("invalid tray diagnostics")
     return row
 
 
@@ -72,13 +224,14 @@ def _trusted(path):
             "fixture")
 
 
-def _guard(probe, check):
+def _guard(probe, check, visible=False):
     for path in (ROOT / "session_probe.py", ROOT / "tray_action.py", ROOT / "phase",
                  Path("/usr/bin/ming-shell"), Path(MAIN)):
         _trusted(path)
     require(Path(__file__) == ROOT / "tray_action.py" and probe.app == probe.pkg == "workbuddy"
-            and probe.stage == "window-closed" and probe.phase in ("install", "reopen")
-            and (ROOT / "phase").read_text() == probe.phase and probe.data["window_closed"] is True, "fixture")
+            and probe.phase in ("install", "reopen") and (ROOT / "phase").read_text() == probe.phase
+            and (probe.stage in ("offline", "closed") if visible
+                 else probe.stage == "window-closed" and probe.data["window_closed"] is True), "fixture")
     module = runpy.run_path(str(ROOT / "session_probe.py"))
     module["guard"]()  # isolated Python, mingtester, exact desktop hash, disposable QEMU slot A, offline
     require(probe.digest == SHA256 and probe.item["sha256"] == SHA256
@@ -86,11 +239,12 @@ def _guard(probe, check):
             and MAIN in probe.owned and str(module["DESKTOP"]) in probe.owned
             and probe.owned == set(check["run"]("dpkg-query", "-L", "workbuddy").splitlines())
             and os.access(MAIN, os.X_OK), "package")
-    row = probe.data["residence"]
-    require(probe.data["close_remaining"], "not-resident")
-    require(row["watcher"] == "registered-host", "watcher")
-    require(row["owner_has_sni"] and row["sni_owners"] == row["sni_items"] == 1, "registry")
-    require(eligible(row, probe.data["close_remaining"]), "identity")
+    if not visible:
+        row = probe.data["residence"]
+        require(probe.data["close_remaining"], "not-resident")
+        require(row["watcher"] == "registered-host", "watcher")
+        require(row["owner_has_sni"] and row["sni_owners"] == row["sni_items"] == 1, "registry")
+        require(eligible(row, probe.data["close_remaining"]), "identity")
     for name in ("__init__", "tray27", "tray27_bus", "tray27_gtk"):
         _trusted(LIB / "ming_shell" / (name + ".py"))
     sys.path.insert(0, str(LIB))
@@ -146,6 +300,102 @@ def _tree(tracked, processes):
     return count
 
 
+def _role(owner, command, status, threads):
+    """Local classification only. A thread name does not attest a WebContents PID."""
+    args = set(re.split(rb"[\x00 \t]+", command))
+    kinds = {v for v in args if v.startswith(b"--type=")}
+    tokens = {b"--type=renderer": "renderer", b"--type=zygote": "zygote",
+              b"--type=gpu-process": "gpu", b"--type=utility": "utility",
+              b"--type=crashpad-handler": "crashpad"}
+    if owner:
+        role = "owner"
+    elif len(kinds) == 1:
+        role = tokens.get(next(iter(kinds)), "other_type")
+    else:
+        role = "other_type" if kinds else "other"
+    nnp = status.get(b"NoNewPrivs") == b"1"
+    filtered = status.get(b"Seccomp") == b"2"
+    off = bool(args & {b"--no-sandbox", b"--disable-seccomp-filter-sandbox", b"--disable-setuid-sandbox"})
+    both = nnp and filtered and not off
+    comm = status.get(b"Name", b"").lower()
+    renderer = {b"crrenderermain", b"renderer", b"renderermain"}
+    web = {b"webcontents", b"webcontentsimpl"}
+    names = {name.lower() for name in threads}
+    named = role != "renderer" and (comm in renderer | web or bool(names & (renderer | web)))
+    return dict(role=role, no_new_privs=nnp, filtered=filtered, both=both, sandbox_off=off,
+                nested_pid_namespace=len(status.get(b"NSpid", b"").split()) > 1,
+                renderer_id_switch=any(re.fullmatch(rb"--renderer-client-id=[0-9]+", a) for a in args),
+                renderer_comm=comm in renderer, webcontents_comm=comm in web,
+                renderer_thread=bool(names & renderer), webcontents_thread=bool(names & web),
+                compositor_thread=bool(names & {b"compositor", b"compositortilew"}),
+                flattened_renderer=role == "renderer" and b"--type=renderer" not in command.split(b"\0"),
+                name_only=named, renderer_both=role == "renderer" and both, named_both=named and both)
+
+
+def _process_row(pid, identity, owner, deadline):
+    """Read only same-UID package executables whose birth stamps still match."""
+    start, exe = identity
+    root = Path("/proc") / str(pid)
+    uid = str(os.getuid()).encode()
+
+    def inspect():
+        stamp, state, _ = _proc(pid)
+        require(time.monotonic() < deadline and stamp == start and state not in (b"Z", b"X")
+                and exe.startswith("/opt/WorkBuddy/") and os.readlink(root / "exe") == exe
+                and (root / "exe").samefile(exe), "identity")
+        fields = dict((k, v.strip()) for k, _, v in
+                      (line.partition(b":") for line in (root / "status").read_bytes().splitlines())
+                      if k in (b"Uid", b"Name", b"PPid", b"Seccomp", b"NoNewPrivs", b"NSpid"))
+        require(set(fields[b"Uid"].split()) == {uid}, "identity")
+        return fields
+
+    fields = inspect()
+    with (root / "cmdline").open("rb") as stream:
+        command = stream.read(65537)
+    require(0 < len(command) <= 65536, "identity")
+    names, incomplete = set(), False
+    for i, thread in enumerate((root / "task").iterdir()):
+        if i >= 256 or time.monotonic() >= deadline:
+            incomplete = True
+            break
+        if thread.name == str(pid):
+            continue
+        try:
+            names.add((thread / "comm").read_bytes().rstrip(b"\n"))
+        except OSError:
+            incomplete = True
+    require(inspect() == fields, "changed")
+    row = _role(pid == owner, command, fields, names)
+    row["incomplete_threads"] = incomplete
+    return int(fields[b"PPid"]), row
+
+
+def _process_summary(current, original, expected):
+    out = dict.fromkeys(ROLE_COUNTS, 0)
+    out["total"] = expected
+    out["unchanged"] = sum(original.before.get(pid) == identity for pid, identity in current.items())
+    deadline = time.monotonic() + 1.25
+    samples = {}
+    for pid, identity in current.items():
+        if time.monotonic() >= deadline:
+            break
+        try:
+            samples[pid] = _process_row(pid, identity, original.owner, deadline)
+        except (OSError, ValueError, Stop, IndexError, KeyError):
+            continue
+    out["inspected"] = len(samples)
+    out["unavailable"] = expected - len(samples)
+    for parent, fields in samples.values():
+        if parent in samples and samples[parent][1]["role"] == "zygote":
+            out["zygote_children"] += 1
+            out["zygote_children_both"] += int(fields["both"])
+        out[fields["role"]] += 1
+        for key, value in fields.items():
+            if key != "role":
+                out[key] += int(value)
+    return out
+
+
 class Registry:
     """Only daemon queries, exact SNI properties and a bounded first-level layout."""
 
@@ -166,6 +416,9 @@ class Registry:
         value = self.bus.call_sync(destination, path, interface, method, self.GLib.Variant(signature, args),
                                    self.GLib.VariantType.new(result), self.Gio.DBusCallFlags.NO_AUTO_START,
                                    timeout, None)
+        if method == "GetLayout" and value.get_size() > 32768:
+            self.menu_stats = _menu("layout-too-large")
+            raise Stop("no-quit")
         require(value.get_size() <= 32768, "registry")
         return value
 
@@ -213,8 +466,18 @@ class Registry:
                 return done.value
             require(request[0] == source.owner and request[3] in ("Get", "GetLayout"), "item")
             try:
-                value = self.wire._decode(self._read(*request), request)
-            except self.GLib.Error:
+                reply = self._read(*request)
+                value = self.wire._decode(reply, request)
+                if request[3] == "GetLayout":
+                    self.menu_stats = (_menu_summary(self.sni, value) if value is not None
+                                       else _menu(_layout_failure(self.wire, reply, self.sni.MAX_NODES)))
+                elif request[5][1] == "Menu":
+                    self.menu_stats = _menu("menu-unreadable" if value is None else "no-menu")
+            except self.GLib.Error as error:
+                if request[3] == "GetLayout":
+                    self.menu_stats = _menu(_layout_error(self.Gio, error))
+                elif request[5][1] == "Menu":
+                    self.menu_stats = _menu("menu-unreadable")
                 value = None
 
     def snapshot(self, pid):
@@ -229,12 +492,14 @@ class Registry:
                 matched.append(self.sni.Peer(unique, service, "/" + path))
         require(len(matched) == 1, "registry")
         source = matched[0]
+        self.menu_stats = _menu("invalid-item")
         item = self._consume(self.sni.inspect(source), source)
         require(item and item.menu, "item")
+        self.menu_stats = _menu("layout-unavailable")
         actions = self._consume(self.sni.menu_actions(source, item), source)
         quit_items = [a for a in actions if a.kind == "quit"]
-        require(len(quit_items) == 1, "no-quit")
         require(self.resolve(source.service) == (source.owner, pid), "changed")
+        require(len(quit_items) == 1, "no-quit")
         return shell, ids, source, item, quit_items[0]
 
     def cleared(self, snapshot):
@@ -363,6 +628,44 @@ def _observe(result, sample, deadline):
     return "residual" if result["remaining"] else "not-cleared"
 
 
+def _diagnose(registry, current, original, expected):
+    summary = dict(processes=_process_summary(current, original, expected), menu=_menu("not-sampled"))
+    try:
+        registry.snapshot(original.owner)
+    except Stop as exc:
+        if exc.args[0] not in ("no-quit", "item"):
+            return summary
+    except Exception:
+        return summary
+    summary["menu"] = registry.menu_stats
+    return summary
+
+
+def observe_visible(probe, check, owner):
+    """Optional single passive observation on the verified, still-mapped window."""
+    registry = None
+    try:
+        module, sni, wire = _guard(probe, check, visible=True)
+        probe.require_offline()
+        require(owner["session"](probe.bus)[1] is False and owner["focused_agent"]() is None, "session")
+        original = probe.residence
+        current, _, _ = module["_processes"](probe.owned, probe.running())
+        require(current == original.before and current[original.owner][1] == MAIN
+                and Path(f"/proc/{original.owner}/exe").samefile(MAIN), "identity")
+        registry = Registry(sni, wire, time.monotonic() + 3)
+        sample = _diagnose(registry, current, original, len(original.before))
+        probe.require_offline()
+        return sample
+    except Exception:
+        return None
+    finally:
+        if registry:
+            try:
+                registry.bus.close_sync(None)
+            except Exception:
+                pass
+
+
 def exercise(probe, check, owner):
     """Run once from the existing unprivileged vendor GTK callback after WM close."""
     result = dict(result="unavailable", steps=[], remaining=None, registry_clear=False,
@@ -370,6 +673,7 @@ def exercise(probe, check, owner):
     registry = None
     try:
         result["result"] = "fixture"
+        diagnostics = result["diagnostics"] = dict(visible=getattr(probe, "tray_visible", None), resident=None)
         module, sni, wire = _guard(probe, check)
         deadline = time.monotonic() + 22
         original = probe.residence
@@ -388,12 +692,20 @@ def exercise(probe, check, owner):
                     and current[original.owner][1] == MAIN
                     and Path(f"/proc/{original.owner}/exe").samefile(MAIN), "identity")
             _tree(tracked, processes)
+            return current
 
         result["result"] = "identity"
-        live()
+        current = live()
         result["result"] = "watcher"
         registry = Registry(sni, wire, deadline)
-        first = registry.snapshot(original.owner)
+        # This sample is after the independent close observation. Do not
+        # replace close_remaining or assume that its process count is frozen.
+        diagnostics["resident"] = dict(processes=_process_summary(current, original, len(current)),
+                                       menu=_menu("not-sampled"))
+        try:
+            first = registry.snapshot(original.owner)
+        finally:
+            diagnostics["resident"]["menu"] = getattr(registry, "menu_stats", _menu("not-sampled"))
         result["steps"].append("verified")
 
         def validate():
