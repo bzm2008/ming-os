@@ -273,6 +273,22 @@ class StoreSafety(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     host.lab.nic({"example.com": "1.1.1.1"}, Path("/tmp/ming27-12345678/vendor-access"))
 
+    def test_shell_launch_policy_is_read_back(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(host.common, "protected", return_value={}):
+            root = Path(tmp).resolve()
+            code = root / "desktop/shell/ming_shell"
+            code.mkdir(parents=True)
+            for name in ("catalog27.py", "web_launch27.py"):
+                (code / name).write_bytes(b"original")
+            vm = SimpleNamespace(source=root)
+            disk = SimpleNamespace(is_file=lambda _: True, realpath=lambda p: p,
+                                   statns=lambda p: dict(st_uid=0, st_mode=0o644), read_file=lambda _: b"original",
+                                   checksum=lambda *args: "x")
+            self.assertEqual(len(host.product_identity(vm, disk)), 2)
+            disk.read_file = lambda _: b"modified"
+            with self.assertRaises(RuntimeError):
+                host.product_identity(vm, disk)
+
     def test_static_checks_and_workflow_scope(self):
         for script in [*HERE.glob("*.py"), Path(__file__)]:
             ast.parse(script.read_text(), feature_version=(3, 6))

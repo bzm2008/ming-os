@@ -145,6 +145,21 @@ def profile(g, vm):
     return files
 
 
+def product_identity(vm, g):
+    checked = common.protected(vm, g)
+    # The new Store delegates desktop activation to the installed shell.
+    # Bind this policy before any launch and again after every transaction.
+    for name in ("catalog27.py", "web_launch27.py"):
+        path = "/usr/lib/ming-os/ming_shell/" + name
+        source = vm.source / "desktop/shell/ming_shell" / name
+        require(source.is_file() and source.resolve() == source and g.is_file(path)
+                and g.realpath(path) == path and g.statns(path)["st_uid"] == 0
+                and not g.statns(path)["st_mode"] & 0o022 and g.read_file(path) == source.read_bytes(),
+                "changed launch helper")
+        checked[path] = g.checksum("sha256", path)
+    return checked
+
+
 def prepare(vm):
     guest.configure()
     lab.lab.prepare(vm)
@@ -179,7 +194,8 @@ def prepare(vm):
         vm.before = {}
         vm.fixture = fixture(g)
         vm.logs = evidence.snapshot(g)
-        vm.protected = common.protected(vm, g)
+        vm.protected = product_identity(vm, g)
+        vm.report["installed_launch_policy"] = True
         vm.sensitive = common.sensitive_inventory(g)
         vm.snapshot = common.changes(g)
         vm.report["baseline_sha256"] = DEPS["fingerprint"](vm.initial)
@@ -203,7 +219,7 @@ def guarded_records(vm, name):
 def policies(g, vm, row):
     now = common.sensitive_inventory(g)
     row["changed"] = {k: now[k] != v for k, v in vm.sensitive.items()}
-    row["policy_unchanged"] = not any(row["changed"].values()) and common.protected(vm, g) == vm.protected
+    row["policy_unchanged"] = not any(row["changed"].values()) and product_identity(vm, g) == vm.protected
     row["fixture_unchanged"] = vm.fixture == fixture(g)
     marker = str(base.MARKER)
     row["marker"] = (g.is_file(marker) and g.realpath(marker) == marker and g.statns(marker)["st_uid"] == vm.user_id

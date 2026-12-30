@@ -80,6 +80,8 @@ jobs:
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
+            desktop/shell/ming_shell/catalog27.py
+            desktop/shell/ming_shell/web_launch27.py
           sparse-checkout-cone-mode: false
       - name: Install disposable QA tools on the hosted runner
         run: |
@@ -143,7 +145,7 @@ jobs:
             LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -IB tools/qa/lark27/lark_host.py "$RUNNER_TEMP" "$BRAND"
           jq -e --arg app "$BRAND" --arg sha "$GITHUB_SHA" '
-            .app==$app and .qa_source==$sha and .passed and .stage=="verified" and .release_hold
+            .app==$app and .qa_source==$sha and .passed and .installed_launch_policy and .stage=="verified" and .release_hold
             and .release_approved==false and .update_verified==false and .new_application_count==0
             and .store_transaction_verified and .cancellation_verified and .cold_reopen_verified
             and .normal_exit and .renderer_verified and .profile_preserved and .uninstall_verified
