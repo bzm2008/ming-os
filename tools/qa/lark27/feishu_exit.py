@@ -15,7 +15,7 @@ PACKAGE = "bytedance-feishu-stable"
 DESKTOP = "bytedance-feishu.desktop"
 ENTRY = "/usr/bin/bytedance-feishu-stable"
 DESKTOP_SHA = "3709ceb0f70377791deba99c3279dcbde1282ab7f2c0f8567b9442578e8cd0da"
-TOOLS = {"tray_action.py": "291377ca0fbb549c6958fb6c4b2340c99a7ba4539806c570d7a0916a64a480d8",
+TOOLS = {"tray_action.py": "0ceba3a9b9417db433b6c324ae66fa2b5a28dd3bef13d65057d565de90a628a2",
          "session_probe.py": "619a4cfa2851feb01db4900a75429a3dccab23de20e170c2e9c4f95deef2a268"}
 STEPS = ("verified", "center", "expanded", "menu", "quit")
 FLAGS = tuple("tray_gui_" + key for key in STEPS) + (

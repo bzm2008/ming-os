@@ -1,6 +1,7 @@
 """All GTK controls, timing, bus peers and processes below are synthetic."""
 import ast
 import copy
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -86,6 +87,12 @@ class FakeNode:
 
 
 class FeishuGui(unittest.TestCase):
+    def test_reviewed_control_helpers_still_match_the_files_staged_in_the_vm(self):
+        self.assertEqual(set(fx.TOOLS), {"tray_action.py", "session_probe.py"})
+        for name,digest in fx.TOOLS.items():
+            path = HERE.parent / "brands27" / name
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
     def test_single_reviewed_candidate_only(self):
         valid = dict(apps=["feishu"], image=cases.GUI_IMAGE, attempt=16, feishu_gtk_quit=True)
         with tempfile.TemporaryDirectory() as tmp:
