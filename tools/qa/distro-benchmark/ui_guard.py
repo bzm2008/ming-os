@@ -1,5 +1,6 @@
 """Evidence-driven non-destructive selection and terminal/desktop gates."""
 import re
+import hashlib
 from statistics import mean
 
 from PIL import Image, ImageChops
@@ -115,7 +116,8 @@ def desktop_hint(distro,text,tried=False):
         brand={"mint":"installlinuxmint","lubuntu":"installlubuntu","ubuntu":"installubuntu"}[distro]
         if brand in c:return True
         if distro=="ubuntu" and ("activities" in t or "applications" in t):return True
-    if distro=="deepin" and ("应用商店" in c or "计算机" in c or "文件管理器" in c):return True
+    if distro=="deepin" and (any(v in c for v in ("应用商店","计算机","此电脑","我的电脑","文件管理器","回收站","控制中心","启动器"))
+                              or any(v in t for v in ("computer","file manager","app store","trash (empty)"))):return True
     # Trying the Live option is not by itself proof the next graphical page
     # is the real desktop: insist on recognizable desktop evidence and never
     # accept a merely colorful onboarding/installation screen.
@@ -330,11 +332,86 @@ def structured_desktop(path):
     must also have affirmative desktop semantics and no stock setup dialog.
     """
     with Image.open(path) as im:
-        if im.size!=(1280,800):return False
-        center=im.convert("RGB").crop((128,105,1160,700)).resize((80,48))
+        if im.size not in ((1280,800),(1920,1080)):return False
+        w,h=im.size
+        center=im.convert("RGB").crop((int(.10*w),int(.13*h),int(.906*w),int(.875*h))).resize((80,48))
         tiles=[]
         for y in range(0,48,8):
             for x in range(0,80,10):
                 tile=center.crop((x,y,x+10,y+8))
                 tiles.append(len(set(tile.getdata()))>=3)
         return sum(tiles)>=len(tiles)*.65 and len(set(center.getdata()))>=12
+
+def deepin_menu_signature(path):
+    """Signature of the verified stock deepin27 graphical GRUB first Try row."""
+    with Image.open(path) as im:
+        if im.size!=(1920,1080):return None
+        rgb=im.convert("RGB")
+        regions=[((0,0,1920,1080),(80,45)),((300,460,1690,750),(96,30)),
+                 ((810,325,1110,420),(40,12)),((470,1000,1455,1045),(80,8))]
+        return {"schema":1,"resolution":[1920,1080],
+                "label_sha256":hashlib.sha256(rgb.crop((350,482,575,508)).tobytes()).hexdigest(),
+                "regions":[[list(p) for p in rgb.crop(rect).resize(size).getdata()] for rect,size in regions]}
+
+
+def deepin_try_selected(path,expected):
+    """Only press Return when the actual pinned first Try selection is proven.
+
+    The stock graphical GRUB has no readable GNU GRUB header and no countdown.
+    Never infer the selection from OCR of an Install label or press a navigation
+    key; the exact selected-label pixels plus a highlighted first row are
+    independently required.
+    """
+    got=deepin_menu_signature(path)
+    if (not got or not isinstance(expected,dict) or expected.get("schema")!=1
+            or got["resolution"]!=expected.get("resolution")
+            or got["label_sha256"]!=expected.get("label_sha256")):return False
+    a,b=got["regions"],expected.get("regions")
+    if not isinstance(b,list) or len(a)!=len(b):return False
+    for one,two in zip(a,b):
+        if len(one)!=len(two):return False
+        delta=[max(abs(x-y) for x,y in zip(p,q)) for p,q in zip(one,two)]
+        if mean(delta)>3 or sum(d>18 for d in delta)/len(delta)>.035:return False
+    with Image.open(path) as im:
+        rgb=im.convert("RGB")
+        rows=[mean(max(rgb.getpixel((x,y))) for x in range(1150,1600,15))
+              for y in (493,537,582,628,674,720)]
+        return rows[0]-max(rows[1:])>=25
+
+
+def desktop_edge_panel(path):
+    """Non-OCR fallback evidence of repeated stock desktop dock structures.
+
+    Used only after a separately proven deepin Try action; the actual shell
+    color challenge and independent full-screen review are still mandatory.
+    """
+    with Image.open(path) as im:
+        if im.size not in ((1280,800),(1920,1080)):return False
+        pix=im.convert("RGB").resize((320,200)).load()
+        def delta(a,b):return max(abs(x-y) for x,y in zip(a,b))
+        good=[]
+        for i in range(40):
+            start=i*8
+            def edges(y0,y1):
+                return sum(delta(pix[x,y],pix[x+1,y])>20 or delta(pix[x,y],pix[x,y+1])>20
+                           for x in range(start,min(start+8,319)) for y in range(y0,y1))
+            lower,above=edges(180,199),edges(160,179)
+            if lower>=15 and lower>=1.3*above:good.append(i)
+        return len(good)>=6 and any(i+1 in good and i+2 in good for i in good)
+
+
+def deepin_menu_visible(path,expected):
+    """Recognize the pinned graphical menu even if another row is selected.
+
+    Recognition is not authorization: only deepin_try_selected allows Return.
+    The logo/help regions are unaffected by changing the highlighted entry.
+    """
+    got=deepin_menu_signature(path)
+    if not got or not isinstance(expected,dict) or expected.get("resolution")!=got["resolution"]:return False
+    a,b=got["regions"],expected.get("regions")
+    if not isinstance(b,list) or len(a)!=len(b):return False
+    for i in (2,3):
+        if len(a[i])!=len(b[i]):return False
+        d=[max(abs(x-y) for x,y in zip(one,two)) for one,two in zip(a[i],b[i])]
+        if mean(d)>2 or sum(v>12 for v in d)/len(d)>.02:return False
+    return True

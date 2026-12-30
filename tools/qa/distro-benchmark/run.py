@@ -19,7 +19,8 @@ from PIL import Image
 from ui_guard import (blocking_setup, safe_try_button, desktop_hint, same_desktop,
                       ubuntu_initial_close, ubuntu_shell_visible, ubuntu_quit_confirmation,
                       desktop_signature_matches, structured_desktop, changed_window,
-                      COLOR_CODES, color_marker_command, new_color_marker)
+                      COLOR_CODES, color_marker_command, new_color_marker,
+                      deepin_try_selected, deepin_menu_visible, desktop_edge_panel)
 
 
 HERE = Path(__file__).resolve().parent
@@ -27,6 +28,7 @@ REPO = "bzm2008/ming-os"
 FIRMWARE = Path("/usr/share/OVMF")
 CFG = json.loads((HERE / "request.json").read_text())
 DESKTOP_SIGNATURES = json.loads((HERE / "desktop-reference-signatures.json").read_text())
+DEEPIN_TRY_REFERENCE = json.loads((HERE / "deepin-graphical-try-reference.json").read_text())
 BRANCH = "refs/heads/dot/ming27-distro-benchmark"
 
 
@@ -403,7 +405,7 @@ def observed_desktop(distro,path,text,tried):
         return desktop_signature_matches(distro,path,signature)
     # No template can be invented for an unobserved stock release. Require
     # affirmative real desktop semantics AND structure; never use brightness.
-    return desktop_hint(distro,text,tried) and structured_desktop(path)
+    return (desktop_hint(distro,text,tried) or (distro=="deepin" and tried and desktop_edge_panel(path))) and structured_desktop(path)
 
 
 def color_challenge(g,box,result,label,command=None,define=False,deadline=None):
@@ -501,12 +503,12 @@ def confirm_terminal_closed(g,result):
 
 def boot_live(g, distro):
     result = {"status": "desktop not instrumented within the bounded stock Live observation",
-              "boot_limit_seconds":180,"instrumentation_limit_seconds":480,"timeline":[],
+              "boot_limit_seconds":240,"instrumentation_limit_seconds":480,"timeline":[],
               "first_desktop_visual_timestamp_requires_review":True}
     tried_menu=False; try_attempts=0; last_try=-100; terminal_attempts=0
     launched=False; last_attempt=-100; launch_t=None; reference_candidate=None
     ubuntu_close_attempted=False
-    while g.elapsed()<180 or ((g.reference is not None or try_attempts>0 or result.get("visible_desktop_seconds") is not None) and g.elapsed()<300):
+    while g.elapsed()<240 or ((g.reference is not None or tried_menu or try_attempts>0 or result.get("visible_desktop_seconds") is not None) and g.elapsed()<300):
         if g.proc.poll() is not None:
             result["status"]="guest exited before desktop instrumentation";break
         name="boot-%03d"%int(g.elapsed())
@@ -516,6 +518,21 @@ def boot_live(g, distro):
             result["status"]="QMP/frame acquisition failed; no additional GUI commands"
             result["capture_failure"]=type(error).__name__
             break
+        if distro=="deepin" and deepin_menu_visible(path,DEEPIN_TRY_REFERENCE):
+            t=g.elapsed()
+            selected_try=deepin_try_selected(path,DEEPIN_TRY_REFERENCE)
+            row={"seconds":t,"capture":path.name,"resolution":g.size,
+                 "stock_menu_visual_verified":True,"selected_entry":"Try Deepin Desktop 27" if selected_try else "unproven/other"}
+            result["timeline"].append(row)
+            if selected_try and not tried_menu:
+                # Exact actual selected label pixels and relative highlight of
+                # the first Try row were verified. Never navigate to Install.
+                g.key("ret");tried_menu=True
+                row["action"]="verified deepin first graphical Try entry; Return once"
+                result["deepin_graphical_try_confirmed"]=True
+            else:row["action"]="verified menu still visible or wrong selection; no additional selection"
+            write(g.out/"boot-observation.json",result)
+            time.sleep(3);continue
         # OCR assists only known non-destructive stock welcome controls. A
         # failure cannot prevent reference matching or terminal geometry/color
         # proof, and after the shortcut it is entirely unnecessary.
@@ -531,7 +548,7 @@ def boot_live(g, distro):
         row={"seconds":t,"capture":path.name,"resolution":g.size,"ocr":text,"ocr_state":ocr_state}
         result["timeline"].append(row)
         write(g.out/"boot-observation.json",result)
-        if not tried_menu and 6<t<40 and "grub" in text.lower() and re.search(r"start linux mint|try or install|try deepin desktop|live / install",text,re.I):
+        if distro!="deepin" and not tried_menu and 6<t<40 and "grub" in text.lower() and re.search(r"start linux mint|try or install|try deepin desktop|live / install",text,re.I):
             g.key("ret");tried_menu=True
             time.sleep(3);continue
         if distro=="ubuntu" and ubuntu_shell_visible(path):
@@ -564,9 +581,20 @@ def boot_live(g, distro):
                 g.capture("try-after-"+str(try_attempts))
             time.sleep(3);continue
         if not launched and g.reference is None:
-            ready_choice=(distro not in ("ming","lubuntu","ubuntu") or try_attempts>0
-                          or (distro=="ubuntu" and ubuntu_close_attempted))
-            if ready_choice and observed_desktop(distro,path,text,try_attempts>0):
+            ready_choice=(distro not in ("ming","lubuntu","ubuntu","deepin") or try_attempts>0
+                          or (distro=="ubuntu" and ubuntu_close_attempted) or (distro=="deepin" and tried_menu))
+            visual_desktop=ready_choice and observed_desktop(distro,path,text,try_attempts>0 or tried_menu)
+            if visual_desktop and g.size!=(1280,800):
+                # Firmware and stock desktop resolutions can differ. Do not
+                # run performance tasks at a different actual desktop size.
+                result.setdefault("visible_desktop_seconds",t)
+                result.setdefault("visible_desktop_frame",path.name)
+                result.setdefault("desktop_resolution_mismatch",list(g.size))
+                row["action"]="desktop candidate at other actual resolution; retain for review only"
+                write(g.out/"boot-observation.json",result)
+                reference_candidate=None
+                time.sleep(3);continue
+            if visual_desktop:
                 if reference_candidate and same_desktop(reference_candidate,path):
                     g.reference=g.out/"desktop-before-terminal.png"
                     shutil.copyfile(path,g.reference)

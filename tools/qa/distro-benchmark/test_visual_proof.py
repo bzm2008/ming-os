@@ -68,6 +68,58 @@ class VisualProof(unittest.TestCase):
         blocked=before.copy();ImageDraw.Draw(blocked).rectangle((120,80,1160,745),fill=(232,232,232))
         self.assertFalse(guard.desktop_signature_matches("mint",self.save("installer.png",blocked),s))
 
+    def test_deepin_graphical_grub_only_accepts_matching_highlighted_first_try(self):
+        def menu(selected):
+            im=Image.new("RGB",(1920,1080),(3,19,39));d=ImageDraw.Draw(im)
+            d.text((850,365),"deepin",fill=(240,240,240))
+            rows=[493,537,582,628,674,720]
+            for i,y in enumerate(rows):
+                if i==selected:d.rounded_rectangle((326,y-18,1667,y+21),6,fill=(51,69,87))
+                label="Try Deepin Desktop 27" if i==0 else ("Check SHA256" if i==5 else "Install Deepin 27")
+                d.text((364,y-7),label,fill=(220,220,220))
+            d.text((500,1020),"Use keys Enter to confirm",fill="white")
+            return im
+        first=self.save("first-try.png",menu(0));sig=getattr(guard,"deepin_menu_signature",lambda *_:None)(first)
+        self.assertIsNotNone(sig)
+        self.assertTrue(guard.deepin_try_selected(first,sig))
+        wrong_highlight=self.save("install-highlighted.png",menu(1))
+        self.assertTrue(guard.deepin_menu_visible(wrong_highlight,sig))
+        self.assertFalse(guard.deepin_try_selected(wrong_highlight,sig))
+        changed=menu(0);ImageDraw.Draw(changed).rectangle((350,482,575,508),fill=(51,69,87))
+        self.assertFalse(guard.deepin_try_selected(self.save("wrong-label.png",changed),sig))
+        self.assertFalse(guard.deepin_try_selected(self.save("wrong-resolution.png",menu(0).resize((1280,800))),sig))
+        self.assertFalse(guard.deepin_try_selected(self.save("blank-grub.png",Image.new("RGB",(1920,1080),"black")),sig))
+
+        class FakeBoot:
+            def __init__(self,outer,screens):
+                self.t=0;self.out=outer.d;self.proc=self;self.reference=None
+                self.screens=screens;self.index=0;self.keys=[];self.size=(1920,1080)
+            def elapsed(self):return self.t
+            def poll(self):return None
+            def capture(self,label):
+                return self.screens[min(self.index,len(self.screens)-1)]
+            def key(self,chord):self.keys.append(chord)
+            def click(self,*_):raise AssertionError("unexpected deepin mouse/install choice")
+            def events(self):return []
+            def advance(self,_):self.t+=120;self.index+=1
+        correct=FakeBoot(self,[first])
+        with patch.object(run,"DEEPIN_TRY_REFERENCE",sig),patch.object(run.time,"sleep",side_effect=correct.advance),patch.object(run,"ocr",return_value=("",[])):
+            result=run.boot_live(correct,"deepin")
+        self.assertEqual(correct.keys,["ret"])
+        self.assertTrue(result["deepin_graphical_try_confirmed"])
+        wrong=FakeBoot(self,[self.d/"install-highlighted.png"])
+        with patch.object(run,"DEEPIN_TRY_REFERENCE",sig),patch.object(run.time,"sleep",side_effect=wrong.advance),patch.object(run,"ocr",return_value=("GNU GRUB\nTry Deepin Desktop 27\nInstall Deepin 27",[])):
+            result=run.boot_live(wrong,"deepin")
+        self.assertEqual(wrong.keys,[])
+        self.assertNotIn("deepin_graphical_try_confirmed",result)
+        other=self.save("deepin-other-resolution.png",self.dark_desktop().resize((1920,1080)))
+        mismatch=FakeBoot(self,[first,other])
+        with patch.object(run,"DEEPIN_TRY_REFERENCE",sig),patch.object(run.time,"sleep",side_effect=mismatch.advance),patch.object(run,"ocr",return_value=("计算机\n应用商店",[])):
+            result=run.boot_live(mismatch,"deepin")
+        self.assertEqual(mismatch.keys,["ret"])
+        self.assertEqual(result["desktop_resolution_mismatch"],[1920,1080])
+        self.assertNotIn("idle_gate",result)
+
     def test_changed_terminal_window_rect_is_detected_not_full_screen_change(self):
         d=self.dark_desktop();p=self.save("desktop.png",d)
         changed=self.save("terminal.png",self.terminal(d))
