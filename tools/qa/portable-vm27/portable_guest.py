@@ -32,7 +32,7 @@ PHASES = {
 }
 MANUAL_EVENTS = ("session", "manual-preview", "manual-installed", "manual-source", "manual-removed", "done")
 ERRORS = ("system-loader", "source-mismatch", "manual-control", "identity", "network", "runtime-mode", "no-window", "not-private", "launch-path", "not-readonly",
-          "preflight", "readback", "changed", "card-missing", "panel", "no-carrier", "not-updated", "not-removed",
+          "preflight", "readback", "changed", "card-missing", "detail-panel", "version-panel", "update-notice", "panel", "no-carrier", "not-updated", "not-removed",
           "unknown", "no-exit", "cleanup", "no-click", "no-process-observed", "process-lost",
           "no-window-pid", "not-viewable", "undersized", "unstable-window", "not-painted", "pid-changed", "unexpected-launch", "cancel-failed", "unsafe-process", "state")
 MARKER = HOME / "Saber-保留测试.md"
@@ -712,7 +712,9 @@ def preview_matches(text, plan):
                 f"https://github.com/{plan['repository']}/releases/tag/{plan['new']['tag']}",
                 f"当前 {plan['old']['tag'][1:]} → {plan['new']['tag'][1:]} · {plan['new']['size']:,} 字节",
                 "SHA256 " + plan["new"]["sha256"], "位置 " + str(paths(plan)["meta"].parent))
-    return all(line in text.splitlines() for line in expected) and "未验证厂商签名" in text and "个人文件" in text
+    notice = ("仅从官方发布下载并核对系统内置摘要，未验证厂商签名。不会自动运行。"
+              "启动后可访问本账户的文件和网络，不受额外沙盒隔离。")
+    return all(line in text.splitlines() for line in expected) and notice in text
 
 
 class Driver:
@@ -792,11 +794,11 @@ class Driver:
                 detail = ui.button(matches[0].get_parent(), "查看")
                 ui.click(detail)
                 base.mark("card")
-                self.go("detail", "panel")
+                self.go("detail", "detail-panel")
         elif self.state == "detail" and control("查看本机状态"):
             require(PRODUCTS[pair["app"]][1] in text and "个人应用 · AppImage" in text, "panel")
             ui.click(control("查看本机状态"))
-            self.go("status", "panel")
+            self.go("status", "version-panel")
         elif self.state == "status":
             if phase == "new" and control("预览更新"):
                 require("可更新" in text and str(paths(pair)["old"]) in text, "panel")
@@ -812,7 +814,7 @@ class Driver:
                     ui.click(control("卸载…"))
                     self.go("remove", "panel")
         elif self.state in ("preview", "review") and control("确认更新"):
-            require(preview_matches(text, pair) and control("取消"), "panel")
+            require(preview_matches(text, pair) and control("取消"), "update-notice")
             if self.state == "preview":
                 base.mark("preview")
                 ui.click(control("取消"))
@@ -827,7 +829,7 @@ class Driver:
             ui.click(control("预览更新"))
             self.go("review", "panel")
         elif self.state == "connect" and ui.carrier() and ui.relay_routes():
-            require(preview_matches(text, pair), "panel")
+            require(preview_matches(text, pair), "update-notice")
             def confirmed(_button):
                 require(self.state == "confirm-click", "panel")
                 self.go("transfer", "not-updated", 315)

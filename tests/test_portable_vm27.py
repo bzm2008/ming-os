@@ -62,7 +62,7 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(files["old"].parent, files["new"].parent)
         fields = ["更新 Saber · amd64 · 个人 AppImage", "当前 1.37.2 → 1.38.0 · 34,413,048 字节",
                   "SHA256 " + plan["new"]["sha256"], "位置 " + str(files["meta"].parent),
-                  "https://github.com/saber-notes/saber/releases/tag/v1.38.0", "未验证厂商签名", "个人文件"]
+                  "https://github.com/saber-notes/saber/releases/tag/v1.38.0", "仅从官方发布下载并核对系统内置摘要，未验证厂商签名。不会自动运行。启动后可访问本账户的文件和网络，不受额外沙盒隔离。"]
         self.assertTrue(guest.preview_matches("\n".join(fields), plan))
         for field in fields:
             self.assertFalse(guest.preview_matches("\n".join(v for v in fields if v != field), plan))
@@ -141,7 +141,7 @@ class Acceptance(unittest.TestCase):
         plan, events, checked = self.plan, [], []
         text = "\n".join(["更新 Saber · amd64 · 个人 AppImage", "当前 1.37.2 → 1.38.0 · 34,413,048 字节",
                          "SHA256 " + plan["new"]["sha256"], "位置 " + str(guest.paths(plan)["meta"].parent),
-                         "https://github.com/saber-notes/saber/releases/tag/v1.38.0", "未验证厂商签名", "个人文件"])
+                         "https://github.com/saber-notes/saber/releases/tag/v1.38.0", "仅从官方发布下载并核对系统内置摘要，未验证厂商签名。不会自动运行。启动后可访问本账户的文件和网络，不受额外沙盒隔离。"])
         status = ["可更新", str(guest.paths(plan)["old"])]
         final = ["已更新。", "已是商店当前版本", str(guest.paths(plan)["new"])]
         class Button:

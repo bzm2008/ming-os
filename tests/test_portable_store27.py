@@ -135,6 +135,27 @@ def test_read_only_review_and_fresh_confirmation(lab):
     assert not lab.calls and not list(lab.home.iterdir())
 
 
+def test_guest_approval_matches_real_store_update_description(lab, monkeypatch):
+    # Use the product formatter, not a duplicated dialog in the guest test.
+    guest = contracts.load_module("ming_portable_guest_copy",
+                                  ROOT / "tools/qa/portable-vm27/portable_guest.py")
+    monkeypatch.setattr(guest, "HOME", lab.home)
+    initial = replace(lab.item, current=replace(lab.pins[1], tag="v2.0"))
+    lab.publish(initial)
+    lab.apply()
+    product = replace(initial, previous=initial.current, current=replace(lab.pins[2], tag="v3.0"))
+    lab.publish(product)
+    review = store.review("foo", "update")
+    pair = dict(name=product.name, repository=product.repo,
+                old=vars(product.previous), new=vars(product.current))
+    text = review["description"]
+    assert guest.preview_matches(text, pair)
+    for phrase in (product.repo, product.current.sha256, "未验证厂商签名", "不会自动运行",
+                   "本账户的文件和网络", "不受额外沙盒隔离", str(Path(review["install_directory"]))):
+        assert phrase in text
+        assert not guest.preview_matches(text.replace(phrase, "…"), pair)
+
+
 @pytest.mark.parametrize("secondary", [False, True])
 def test_real_installer_lifecycle_multi_generation(lab, secondary):
     if secondary:
