@@ -327,7 +327,13 @@ window.ming-store .store-detail-row label.subtitle {
 .ming-deb-review .deb-actions button.deb-confirm { background: #08745b; color: white; font-weight: 700; }
 .ming-deb-review .deb-actions button.deb-confirm:hover { background: #065f4b; }
 .ming-deb-review .deb-actions button.deb-details { padding: 4px; color: #08745b; }
-.ming-deb-review .deb-actions button:disabled { opacity: .55; }
+/* Adwaita also applies a compositing filter to insensitive controls. Keep
+   labels readable and indicate unavailable actions with a dashed outline.
+   GTK sensitivity, activation and focus behavior are unchanged. */
+window.ming-store .ming-deb-review .deb-actions button:disabled {
+    background: #edf3f1; color: #47605a; filter: none; opacity: 1;
+    outline: 1px dashed currentColor; outline-offset: -3px;
+}
 """
 for _marker, _token_name in (
     ("#f4f8f6", "canvas"), ("#e6f1ec", "surface_subtle"),
@@ -426,7 +432,7 @@ def _store_palette_css(dark, contrast):
           "background: #004e3d;")
     paint(".ming-store-card button:disabled, .store-app-list button:disabled, "
           ".ming-deb-review .deb-actions button:disabled",
-          f"background: {field}; color: {muted}; opacity: 1; box-shadow: inset 0 0 0 1px {line};")
+          f"background: {field}; color: {muted}; filter: none; opacity: 1; box-shadow: inset 0 0 0 1px {line};")
     paint(".store-header .search-field:focus-within, .store-side row:focus-visible, "
           ".ming-store-card:focus-within, button:focus-visible",
           f"outline: 2px solid {accent}; outline-offset: -2px;")
@@ -439,7 +445,7 @@ def _store_palette_css(dark, contrast):
         paint(".store-header .search-field, .store-side row:selected, .store-hero, "
               ".ming-deb-review .deb-notice, button.store-pill",
               f"box-shadow: inset 0 0 0 2px {accent};")
-        paint("button:disabled", f"opacity: 1; outline: 1px dashed {muted}; outline-offset: -3px;")
+        paint("button:disabled", f"filter: none; opacity: 1; outline: 1px dashed {muted}; outline-offset: -3px;")
     return "\n".join(rules)
 
 

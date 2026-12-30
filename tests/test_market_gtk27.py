@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -85,8 +86,8 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def ink_contrast(image, box):
-    """Actual composited stroke samples against the dominant flat card surface."""
+def ink_contrast(image, box, *, search=False):
+    """Sample actual whitespace separately from the Pango ink rectangle."""
     def luminance(rgb):
         channels = (v / 255 for v in rgb)
         linear = (v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4
@@ -94,9 +95,20 @@ def ink_contrast(image, box):
         return sum(k * v for k, v in zip((.2126, .7152, .0722), linear))
 
     x, y, w, h = box
+    # A bold CJK label can have more solid ink pixels than any one shade
+    # of a gradient. Use the median-luminance pixel in the line spacing
+    # just outside the ink bounds. Gtk.Text is the full entry allocation,
+    # so sample its trailing blank quarter, away from the short WPS query.
+    if search:
+        points = [(i, y + h // 2) for i in range(x + 3 * w // 4, x + w - 2)]
+    else:
+        points = [(i, j) for i in range(x, x + w) for j in (y - 2, y + h + 1)]
+    candidates = [(point, image.getpixel(point)[:3]) for point in points]
+    candidates.sort(key=lambda pair: luminance(pair[1]))
+    surface_point, bg = candidates[len(candidates) // 2]
     crop = image.crop((x, y, x + w, y + h)).convert("RGB")
     colors = crop.getcolors(w * h)
-    count, bg = max(colors)
+    count = sum(n for n, rgb in colors if rgb == bg)
     background = luminance(bg) + .05
     # The strongest 1% of ink pixels avoid counting just one stray pixel
     # while still measuring antialiased strokes, including GTK opacity.
@@ -108,7 +120,8 @@ def ink_contrast(image, box):
     for ratio, n, rgb in sorted(samples, reverse=True):
         target -= n
         if target <= 0:
-            return dict(screen_px=box, surface=bg, stroke=rgb, ratio=round(ratio, 3))
+            return dict(screen_px=box, surface=bg, surface_px=surface_point,
+                        stroke=rgb, ratio=round(ratio, 3))
 
 
 def guarded(*_args, **_kwargs):
@@ -116,6 +129,23 @@ def guarded(*_args, **_kwargs):
 
 
 class StoreThemeLifecycle(unittest.TestCase):
+    def test_dense_ink_on_gradient_and_faded_disabled_text(self):
+        try:
+            from PIL import Image
+        except ImportError:
+            self.skipTest("Pillow is part of the GTK lab")
+        for bg, fg in ((20, 246), (246, 20), (0, 76)):
+            frame = Image.new("RGB", (40, 20))
+            for x in range(40):
+                level = bg + x // 5
+                frame.paste((level,) * 3, (x, 0, x + 1, 20))
+            # Ink dominates the crop, never the independently sampled gutters.
+            frame.paste((fg,) * 3, (2, 4, 36, 16))
+            reading = ink_contrast(frame, [2, 4, 36, 12])
+            self.assertEqual(reading["stroke"], (fg,) * 3)
+            self.assertEqual(frame.getpixel(reading["surface_px"]), reading["surface"])
+            self.assertEqual(reading["ratio"] >= 4.5, fg != 76)
+
     def test_realize_cycles_disconnect_manager_callbacks(self):
         spec = importlib.util.spec_from_file_location("store_theme", ROOT / "assets/ming-store.py")
         store = importlib.util.module_from_spec(spec)
@@ -347,18 +377,38 @@ class MarketGTK(unittest.TestCase):
             "font_descriptions": fonts, "font_px_at_96dpi": font_px,
         }
 
-    def capture(self, name):
+    def capture(self, name, *, transition=False):
         self.settle(.25)
         if not name.startswith("failure-"):
             self.assertFalse(any(w.get_mapped() and isinstance(w, self.Adw.MessageDialog)
                                  for w in self.Gtk.Window.list_toplevels()), "unexpected foreground dialog")
         path = self.out / (name + ".png")
-        subprocess.run(["scrot", str(path)], check=True, timeout=8)
         from PIL import Image
+        if transition:
+            # A reported scheme change precedes the actual repaint. Require
+            # two consecutive equal frames, without assuming any palette.
+            previous = None
+            with tempfile.TemporaryDirectory(dir=self.out) as temp:
+                for attempt in range(5):
+                    frame = Path(temp) / f"frame-{attempt}.png"
+                    subprocess.run(["scrot", str(frame)], check=True, timeout=8)
+                    with Image.open(frame) as screenshot:
+                        current = hashlib.sha256(screenshot.convert("RGB").tobytes()).digest()
+                    if current == previous:
+                        frame.rename(path)
+                        break
+                    previous = current
+                    self.settle(.12)
+                else:
+                    self.fail("theme did not reach two stable frames: " + name)
+        else:
+            subprocess.run(["scrot", str(path)], check=True, timeout=8)
         with Image.open(path) as image:
             self.assertEqual(image.size, self.screen)
             self.assertEqual(image.format, "PNG")
         self.report["screenshots"][name] = {"path": path.name, "sha256": sha256(path)}
+        if transition:
+            self.report["screenshots"][name]["frames_until_stable"] = attempt + 1
 
     def detail_metrics(self, row):
         label, = [w for w in self.labels(row) if w.get_text() == row.get_subtitle()]
@@ -432,7 +482,7 @@ class MarketGTK(unittest.TestCase):
                 ox, oy = widget.get_layout_offsets()
                 x, y, w, h = x + ox + ink.x, y + oy + ink.y, ink.width, ink.height
             box = [round(x + dx), round(y + dy), w, h]
-            reading = ink_contrast(image, box)
+            reading = ink_contrast(image, box, search=isinstance(widget, self.Gtk.Text))
             evidence["labels"][key] = reading
             self.assertEqual(sum(reading["surface"]) < sum(reading["stroke"]), dark, (key, reading))
             self.assertGreaterEqual(reading["ratio"], 4.5, (key, reading))
@@ -465,7 +515,7 @@ class MarketGTK(unittest.TestCase):
         original = manager.get_color_scheme()
         try:
             manager.set_color_scheme(self.Adw.ColorScheme.FORCE_DARK)
-            self.capture("home-dark")
+            self.capture("home-dark", transition=True)
             self.theme_pixels("home-dark", True, home=True)
         finally:
             manager.set_color_scheme(original)
@@ -482,9 +532,12 @@ class MarketGTK(unittest.TestCase):
             manager.set_color_scheme(self.Adw.ColorScheme.FORCE_DARK)
             dialog = self.store._present_local_deb(self.window, self.controller, missing)
             self.wait(lambda w: isinstance(w, self.Gtk.Label) and w.get_text() == "无法读取安装包", dialog)
-            self.assertFalse(self.wait(lambda w: w.has_css_class("deb-details"), dialog).get_sensitive())
+            details = self.wait(lambda w: w.has_css_class("deb-details"), dialog)
+            self.assertFalse(details.get_sensitive())
             self.settle(.35)
-            self.capture("deb-error-dark")
+            self.capture("deb-error-dark", transition=True)
+            self.assertFalse(details.is_sensitive())
+            self.assertIsNot(self.window.get_focus(), details)
             self.theme_pixels("deb-error-dark", True, review=dialog)
         finally:
             if dialog:
@@ -676,7 +729,7 @@ class MarketGTK(unittest.TestCase):
             original = manager.get_color_scheme()
             try:
                 manager.set_color_scheme(self.Adw.ColorScheme.FORCE_DARK)
-                self.capture("wps-dark")
+                self.capture("wps-dark", transition=True)
                 self.assertTrue(manager.get_dark())
                 dark = [self.detail_metrics(row) for row in rows]
                 self.report["details"][key]["dark_labels"] = dark
@@ -693,7 +746,7 @@ class MarketGTK(unittest.TestCase):
                     self.assertIs(self.window.get_focus(), button)
                     focus.append(button.get_label())
                 manager.set_color_scheme(self.Adw.ColorScheme.FORCE_LIGHT)
-                self.capture("wps-light-restored")
+                self.capture("wps-light-restored", transition=True)
                 self.theme_pixels("wps-light-restored", False)
                 restored = [self.detail_metrics(row) for row in rows]
                 self.report["details"][key]["restored_labels"] = restored
