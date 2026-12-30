@@ -5,6 +5,7 @@ import threading
 from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import launcher_model as model
+from .web_launch27 import open_desktop
 
 
 def icon_paths():
@@ -30,7 +31,7 @@ def launch(app):
         if not info or info.get_nodisplay() or info.get_is_hidden():
             return False
         # Honor Path, file placeholders, startup notification and D-Bus activation.
-        return bool(info.launch([], None))
+        return bool(open_desktop(info, Gio, []))
     except (GLib.Error, OSError, ValueError, TypeError):
         return False
 

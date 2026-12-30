@@ -45,7 +45,7 @@ def configure(mode):
                  "install_clicked","cached_consent","cost_exact","fresh_without_deb","relaunch_closed",
                  "rx_covers_object","profile_observed","closed_after_grace")
     base.ERRORS+=("context-scope","context-runtime","context-invalid")
-    base.FLAGS+=(tx.EXPERIMENT,"context_checked","context_local","runtime_matched")
+    base.FLAGS+=(tx.EXPERIMENT,"context_checked","context_local","runtime_matched","installed_store_launch")
     base.ERRORS+=("no-product","page-timeout","page-unavailable","home-busy")
     base.FLAGS+=tuple(PAGE_FLAGS)+("desk_home_ready","desk_home_loading","desk_row_selected",
                                    "desk_title_seen","desk_result_seen","desk_meta_seen")
@@ -511,8 +511,21 @@ def launch(data,plan):
     # applications: preserve a missing renderer proof as an explicit hold.
     if tx.EXPERIMENT in plan:
         context_launch(data,plan)
-    else:
+    elif plan["commit"] == tx.IMAGE08.split()[1]:
         original_launch(data,plan)
+    else:
+        # Use the installed Store's exact activation handler. Never set any
+        # environment in this lab path; only observe the actual descendants.
+        store = runpy.run_path(str(base.STORE), run_name="ming_store_launch_witness")
+        entry = store["launch_from_store"]
+        helper = store["_web_launch"]()
+        trusted = Path("/usr/lib/ming-os/ming_shell/web_launch27.py")
+        require(helper and Path(helper.__file__) == trusted == trusted.resolve()
+                and trusted.stat().st_uid == 0 and not trusted.stat().st_mode & 0o022
+                and helper.ENTRIES[plan[stage]["payload"]["desktop"]["path"]] == Path(plan["executable"]).name,
+                "context-invalid")
+        original_launch(data,plan,product_launch=entry)
+        data["installed_store_launch"]=True
     if not data["exited_after_close"]:
         data["closed_after_grace"]=bool(base.driver["wait_for"](lambda:not base.check["vendor_processes"](plan["app"]),11))
     data["residual_processes"]=len(base.check["vendor_processes"](plan["app"]))

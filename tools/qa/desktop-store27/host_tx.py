@@ -84,6 +84,14 @@ def prepare(vm):
     app=vm.plan["app"]
     with appliance(vm,True) as (g,_):
         vm.initial=DEPS["inventory"](g.read_file(common.DPKG))
+        if vm.plan["commit"] != tx.IMAGE08.split()[1]:
+            for module in ("catalog27", "web_launch27"):
+                path = "/usr/lib/ming-os/ming_shell/" + module + ".py"
+                code = vm.source / "desktop/shell/ming_shell" / (module + ".py")
+                require(g.is_file(path) and g.realpath(path)==path and g.statns(path)["st_uid"]==0
+                        and not g.statns(path)["st_mode"]&0o022 and g.read_file(path)==code.read_bytes(),
+                        "installed launch policy mismatch")
+            vm.report["installed_launch_policy"]=True
         roots=tx.roots(app,vm.plan["mode"],vm.initial)
         vm.report["dependency_roots_missing"]=list(roots)
         require(parents(g,vm.plan),"unsafe ancestors")
@@ -300,6 +308,8 @@ def inspect(vm,phase,done):
                 and data["renderer_count"]==data.get("no_new_privs")==data.get("filtered"))
             row["normal_exit"]=data.get("residual_processes")==0 and bool(data.get("exited_after_close") or
                                                                         data.get("closed_after_grace"))
+        if phase in ("old","reopen") and vm.report.get("installed_launch_policy") and done:
+            require(row["guest"].get("installed_store_launch") is True, "missing installed launch evidence")
         row["operation_verified"]=bool(done and core_checks(phase,row,plan))
         save(vm,phase+"-readback")
         require(row["operation_verified"],"incomplete evidence")

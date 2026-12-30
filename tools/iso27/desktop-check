@@ -78,7 +78,7 @@ for style in Ming-Candidate Ming-Candidate-Dark; do
         cmp "$file" "$root/usr/share/fcitx5/themes/$style/${file##*/}"
     done
 done
-for item in taskbar27 tray27 tray27_bus tray27_gtk menus27 layout27 launcher launcher_model dock_settings27 status_collect levels27 hotkeys27 osd; do
+for item in taskbar27 catalog27 web_launch27 tray27 tray27_bus tray27_gtk menus27 layout27 launcher launcher_model dock_settings27 status_collect levels27 hotkeys27 osd; do
     cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
 done
 for item in shell night; do

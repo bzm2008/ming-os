@@ -90,6 +90,8 @@ jobs:
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
+            desktop/shell/ming_shell/catalog27.py
+            desktop/shell/ming_shell/web_launch27.py
           sparse-checkout-cone-mode: false
       - name: Verify the exact two publisher release records
         env:

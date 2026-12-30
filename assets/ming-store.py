@@ -57,6 +57,28 @@ def load_ui_tokens():
     }
 
 
+@functools.lru_cache(maxsize=1)
+def _web_launch():
+    source = pathlib.Path(__file__).resolve()
+    installed = pathlib.Path("/usr/lib/ming-os/ming_shell/web_launch27.py")
+    local = source.parents[1] / "desktop/shell/ming_shell/web_launch27.py"
+    module = local if source.parent.name == "assets" and local.is_file() else installed
+    if module == installed and not installed.exists() and not pathlib.Path("/etc/ming-os-build.json").exists():
+        return None  # predecessor desktops without the 27 shell
+    if not module.is_file() or module.resolve() != module or (module == installed and any(
+            p.stat().st_uid != 0 or p.stat().st_mode & 0o022 for p in (module, *module.parents))):
+        raise ValueError("缺少受信任的应用启动组件，请检查系统安装。")
+    spec = importlib.util.spec_from_file_location("ming_web_launch27", module)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    return helper
+
+
+def launch_from_store(info, gio, files):
+    helper = _web_launch()
+    return info.launch(files, None) if helper is None else helper.open_desktop(info, gio, files)
+
+
 def _load_market():
     for path in (pathlib.Path(__file__).with_name("ming_market27.py"),
                  pathlib.Path("/usr/local/lib/ming-os/ming_market27.py")):
@@ -3200,15 +3222,15 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                     add_message("无法打开文件", "请选择本机的文件。", "error")
                     return
                 try:
-                    app.launch([selected], None)
-                except GLib.Error as exc:
+                    launch_from_store(app, Gio, [selected])
+                except (GLib.Error, OSError, ValueError) as exc:
                     add_message("无法打开软件", str(exc), "error")
 
             dialog.open(window, None, finished)
             return
         try:
-            app.launch([], None)
-        except GLib.Error as exc:
+            launch_from_store(app, Gio, [])
+        except (GLib.Error, OSError, ValueError) as exc:
             add_message("无法打开软件", str(exc), "error")
 
     def local_desktop_apps(query):

@@ -461,7 +461,9 @@ class MarketGTK(unittest.TestCase):
         self.assertNotIn("安装",self.button_labels(self.page))
         self.assertNotIn("授权并安装",self.button_labels(self.page))
         self.assertTrue(any("1.38.0" in label.get_text() for label in self.labels(self.page)))
-        self.report["portable"] = {"labels":labels,"review_visible":True,
+        self.assertTrue(any("GLIBC 2.43" in label.get_text() and "暂不提供安装/更新" in label.get_text()
+                            for label in self.labels(self.page)))
+        self.report["portable"] = {"labels":labels,"review_visible":True, "runtime_hold":True,
                                    "automatic_download":False,"installed":False}
         self.capture("portable-saber")
 
