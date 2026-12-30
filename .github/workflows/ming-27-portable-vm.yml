@@ -1,4 +1,4 @@
-name: Ming 27 Saber personal Store upgrade and offline launch
+name: Ming 27 personal AppImage Store upgrade and offline launch
 on:
   push:
     branches: [codex/ming-os-27-release]
@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     outputs:
+      app: ${{ steps.selection.outputs.app }}
       modes: ${{ steps.selection.outputs.modes }}
       image: ${{ steps.selection.outputs.image }}
     steps:
@@ -34,6 +35,7 @@ jobs:
         mode: ${{ fromJSON(needs.scope.outputs.modes) }}
     env:
       TARGET: ${{ matrix.mode }}
+      APP: ${{ needs.scope.outputs.app }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -71,6 +73,7 @@ jobs:
           path: pinned-portable-source
           persist-credentials: false
           sparse-checkout: |
+            tools/iso27/release-request
             apps/ming-compat/packages.py
             apps/ming-compat/portable_store27.py
             apps/ming-compat/portable_ui27.py
@@ -95,7 +98,7 @@ jobs:
           test -c /dev/kvm
           sudo apt-get -qq update
           sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
-            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng genisoimage
+            fdisk e2fsprogs python3-pil python3-guestfs tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng genisoimage gcc libc6-dev squashfs-tools
           if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
             sudo apt-get -yqq --no-install-recommends install linux-image-virtual
           fi
@@ -115,8 +118,12 @@ jobs:
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -IB tools/qa/portable-vm27/portable_runner.py "$RUNNER_TEMP" "$TARGET"
-          jq -e --arg mode "$TARGET" '
-            .passed and .stage=="verified" and .mode==$mode and .store_update_verified
+          jq -e --arg mode "$TARGET" --arg app "$APP" '
+            .passed and .stage=="verified" and .mode==$mode and .app==$app and .store_update_verified
+            and (if $app=="localsend" then .manual.passed and .manual.manual_only
+                 and .manual.removed and .manual.launch_requested==false and .manual.network=="none"
+                 and .old.guest.update_source_verified and .old.guest.wrapper_verified and .reopen.guest.wrapper_verified
+                 and .lan_transfer_tested==false and .sharing_requested==false else true end)
             and .old.passed and .new.passed and .reopen.passed and .remove.passed
             and .old.guest.verified_runtime==$mode and .reopen.guest.verified_runtime==$mode
             and .new.enabled_after_confirmation and .new.link_down and .uninstall_verified
@@ -125,7 +132,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming27-portable-saber-${{ matrix.mode }}
+          name: ming27-portable-${{ needs.scope.outputs.app }}-${{ matrix.mode }}
           path: |
             ${{ runner.temp }}/portable-report.json
             ${{ runner.temp }}/objects/prior.json

@@ -296,3 +296,134 @@ class Acceptance(unittest.TestCase):
                 guest.control_fields(bad)
         localized = "demo: /other/private.so: 版本‘GCC_4.2.0’未找到".encode()
         self.assertEqual(guest.missing_versions(localized), {"missing_GCC_unknown": [4, 2, 0]})
+
+
+class LocalSendAcceptance(unittest.TestCase):
+    def setUp(self):
+        self.sha = "a" * 40
+        self.plan = scope.plan("extract", self.sha, "localsend")
+        self.plan["manual"] = dict(sha256="b" * 64, size=32000)
+
+    def test_separate_selection_and_reviewed_pins(self):
+        image = f"52660096192 {self.sha} {'e' * 64} 1234567890"
+        req = dict(app="localsend", image=image, attempt=1, modes=["fuse", "extract"])
+        scope.admission(req)
+        for override in [dict(app="other"), dict(app="saber"), dict(image=image.replace("52660096192", "52569625288")),
+                         dict(image=image.replace("52660096192", "52659584760")), dict(url="direct")]:
+            with self.assertRaises(scope.static.Refused):
+                scope.admission(dict(req, **override))
+        self.assertEqual(self.plan["old"]["tag"], "v1.19.0")
+        self.assertEqual(self.plan["new"]["tag"], "v1.19.1")
+        self.assertNotEqual(self.plan["old"]["executable_sha256"], self.plan["new"]["executable_sha256"])
+        for stage in ("old", "new"):
+            self.assertNotEqual(self.plan[stage]["executable_sha256"], self.plan[stage]["launcher_sha256"])
+        self.assertEqual(guest.media_file(self.plan, "old").name, "LocalSend.AppImage")
+        self.assertNotEqual(guest.media_file(self.plan, "old"), guest.media_file(self.plan, "manual"))
+        self.assertEqual(tuple(guest.steps("localsend")), ("manual", *guest.PHASES))
+
+    def test_review_cannot_authorize_different_link_or_unresolved_main(self):
+        path = HERE / "reviews" / (scope.LOCAL_ABI + ".json")
+        data = json.loads(path.read_bytes())
+        row = data["stages"]["new"]
+        link = row["external_links"][0]
+        link["target"] = "/tmp/not-the-system-loader"
+        with self.assertRaises(scope.static.Refused):
+            scope.check_abi(data, self.plan)
+        link["target"] = "/lib64/ld-linux-x86-64.so.2"
+        row["gaps"][0]["object"] = "localsend_app"
+        with self.assertRaises(scope.static.Refused):
+            scope.check_abi(data, self.plan)
+
+    def test_old_source_must_be_visible_and_match_exact_pair(self):
+        text = "更新来源 · GitHub / localsend/localsend\n当前 1.19.0 · 可更新到 1.19.1"
+        self.assertTrue(guest.source_visible(text, self.plan))
+        for s in ("localsend/localsend", "当前 1.19.0", "可更新到 1.19.1"):
+            self.assertFalse(guest.source_visible(text.replace(s, "wrong"), self.plan))
+        self.assertFalse(guest.source_visible(text + "\n没有已验证的更新来源。", self.plan))
+
+    def test_manual_control_never_clicks_open_or_chooses_an_update(self):
+        events, clicks = [], []
+        ui = NS(click=clicks.append)
+        base = NS(mark=events.append, finish=events.append)
+        with patch.multiple(guest, create=True, ui=ui, phase="manual", pair=self.plan, base=base), \
+                patch.object(guest, "manual_state"), patch.object(guest, "installed"), \
+                patch.object(guest, "hash_file", return_value=self.plan["manual"]["sha256"]), \
+                patch.object(guest, "offline", return_value=True):
+            driver = guest.Driver()
+            def available(*names):
+                return lambda name: name if name in names else None
+            driver.manual(f"{guest.media_file(self.plan, 'manual')}\n{'b'*64}\n无法确认发布者",
+                          available("安装到我的账户"))
+            message = "没有已验证的更新来源。"
+            with self.assertRaisesRegex(RuntimeError, "source-mismatch"):
+                driver.manual(message, available("打开", "选择新版本…", "查看商店更新…", "卸载…"))
+            events.pop()
+            driver.manual(message, available("打开", "选择新版本…", "卸载…"))
+            driver.manual(guest.MANUAL + " 保留个人配置", available("取消", "移除应用"))
+            driver.manual("安装本地软件", available("选择软件包…"))
+        self.assertEqual(events, list(guest.MANUAL_EVENTS[1:]))
+        self.assertEqual(clicks, ["安装到我的账户", "卸载…", "移除应用"])
+
+    def test_close_to_tray_preserves_residence_status(self):
+        for resident in (True, False):
+            data = {}
+            events = []
+            base = NS(data=data, mark=events.append, finish=events.append)
+            launch = NS(display=NS(close=lambda: None), hidden_resident=lambda *_: resident)
+            with patch.multiple(guest, create=True, base=base, phase="old", pair=self.plan), \
+                    patch.object(guest, "apps", return_value={101} if resident else set()), \
+                    patch.object(guest, "offline", return_value=True), patch.object(guest, "installed"):
+                driver = guest.Driver()
+                driver.state, driver.launch, driver.stage = "exit", launch, "old"
+                driver.root = HERE / "not-an-app"
+                driver.first = (101, "0x123", 640, 480, 4242)
+                driver.closed_at = guest.time.monotonic() - 16
+                driver.launched()
+                self.assertEqual(data["resident_after_close"], resident)
+                self.assertEqual(events, ["closed", "done"])
+
+    def test_local_executable_is_at_exact_root_and_private(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            program = root / "localsend_app"
+            program.write_bytes(b"synthetic")
+            program.chmod(0o755)
+            mount = {"fstype": "ext4", "target": "/", "options": "rw"}
+            self.assertEqual(guest.launch_mode(program, root, mount, "extract", os.getuid(), "localsend"), 0o700)
+            with self.assertRaises(RuntimeError):
+                guest.launch_mode(program, root, mount, "extract", os.getuid(), "saber")
+            program.chmod(0o777)
+            with self.assertRaises(RuntimeError):
+                guest.launch_mode(program, root, mount, "extract", os.getuid(), "localsend")
+
+    def test_carrier_rejects_08_09_and_missing_channel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp).resolve()
+            contents = {
+                "tools/iso27/release-request": "27.0.0 / release-candidate 09 / previous",
+                "apps/ming-compat/portable_store27.py": json.dumps(self.plan),
+                "apps/ming-compat/center.py": "source_for_install",
+                "assets/ming-store.py": "localsend",
+            }
+            for name, text in contents.items():
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            for old in ("08", "09"):
+                (source / "tools/iso27/release-request").write_text(f"27.0.0 / release-candidate {old} / previous")
+                with self.assertRaises(scope.static.Refused):
+                    scope.check_carrier(source, self.plan)
+            (source / "tools/iso27/release-request").write_text("27.0.0 / release-candidate 10 / new")
+            scope.check_carrier(source, self.plan)
+            (source / "apps/ming-compat/portable_store27.py").write_text("localsend/localsend")
+            with self.assertRaises(scope.static.Refused):
+                scope.check_carrier(source, self.plan)
+
+    def test_wrong_loader_target_rejected_before_access(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            link = root / guest.LOADER_LINK
+            link.parent.mkdir(parents=True)
+            link.symlink_to(root / "unexpected")
+            with self.assertRaisesRegex(RuntimeError, "system-loader"):
+                guest.runtime_loader(root)

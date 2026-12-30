@@ -39,6 +39,20 @@ PRODUCT = {
 }
 
 
+def loader_digest(g):
+    target = str(guest.CANONICAL_LOADER)
+    require(g.realpath(str(guest.SYSTEM_LOADER)) == g.realpath(target) == target
+            and g.is_file(target) and 0 < g.filesize(target) < 8 * 1024**2, "system-loader")
+    for node in (guest.CANONICAL_LOADER, *guest.CANONICAL_LOADER.parents,
+                 guest.SYSTEM_LOADER, guest.SYSTEM_LOADER.parent):
+        info = g.statns(str(node))
+        require(info["st_uid"] == 0 and g.lstatns(str(node))["st_uid"] == 0
+                and not info["st_mode"] & 0o022, "system-loader-permission")
+    files = g.read_file("/var/lib/dpkg/info/libc6:amd64.list").decode().splitlines()
+    require(target in files or target[4:] in files, "system-loader-owner")
+    return g.checksum("sha256", target)
+
+
 def protections(vm, g):
     protected = daily.branded.protected(vm, g)
     for file, source in PRODUCT.items():
@@ -52,18 +66,22 @@ def protections(vm, g):
         require(g.read_file(RESTRICT) == RULE and g.realpath(RESTRICT) == RESTRICT, "simulation")
     else:
         require(not g.exists(RESTRICT), "natural FUSE")
+    if vm.plan["app"] == "localsend":
+        protected["system_loader"] = loader_digest(g)
     protected["dpkg"] = g.checksum("sha256", "/var/lib/dpkg/status")
     return protected, daily.branded.sensitive_inventory(g)
 
 
-def profile(g, uid):
+def profile(g, uid, app):
     # Compare generated non-secret preference files only in host memory.
     files = {}
+    pattern = {"saber": r"(?:com[.]adilhanney[.])?saber",
+               "localsend": r"(?:org[.]localsend[.])?localsend(?:_app)?"}[app]
     for parent in (".config", ".local/share"):
         folder = str(guest.HOME / parent)
         require(g.is_dir(folder) and g.realpath(folder) == folder, "config-parent")
         for name in g.ls(folder):
-            if not re.fullmatch(r"(?:com[.]adilhanney[.])?saber", name, re.I):
+            if not re.fullmatch(pattern, name, re.I):
                 continue
             root = folder + "/" + name
             require(g.is_dir(root) and g.realpath(root) == root, "config-root")
@@ -83,7 +101,7 @@ def profile(g, uid):
 
 def prepare(vm):
     base.PROBE = guest.ENTRY
-    base.PHASES = tuple(guest.PHASES)
+    base.PHASES = tuple(vm.sequence)
     vm.cache = None
     daily.lab.prepare(vm)
     vm.report.pop("catalog_present", None)  # The personal channel is not the DEB catalog.
@@ -103,13 +121,15 @@ def prepare(vm):
         require(g.realpath("/etc/hosts") == "/etc/hosts" and not any(h.encode() in hosts for h in scope.HOSTS), "hosts")
         g.write("/etc/hosts", hosts + ("\n" + daily.nic(vm.addresses, vm.permit)[1]).encode())
         vm.uid = g.statns(str(guest.HOME))["st_uid"]
-        require(1000 <= vm.uid < 60000 and not profile(g, vm.uid), "fresh-profile")
+        require(1000 <= vm.uid < 60000 and not profile(g, vm.uid, vm.plan["app"]), "fresh-profile")
         vm.protected = protections(vm, g)
+        if vm.plan["app"] == "localsend":
+            vm.report["system_loader_sha256"] = vm.protected[0]["system_loader"]
 
 
 def observe(vm, phase):
     row = vm.report[phase]
-    for expected in guest.PHASES[phase]:
+    for expected in vm.sequence[phase]:
         end = time.monotonic() + (355 if expected == "updated" else 115)
         while True:
             vm.alive()
@@ -161,7 +181,8 @@ def diagnostics(vm, phase):
             evidence["launch"] = guest.report_fields(fields["launch"])
             if fields.get("control"):
                 evidence["failure_only_desktop_control"] = guest.control_fields(fields["control"])
-        for flag in ("fuse_accessible", "observed_fuse", "observed_readonly"):
+        for flag in ("fuse_accessible", "observed_fuse", "observed_readonly", "resident_after_close",
+                     "wrapper_verified", "update_source_verified"):
             if type(fields.get(flag)) is bool:
                 evidence[flag] = fields[flag]
         mode = fields.get("observed_root_mode")
@@ -178,6 +199,13 @@ def receipt(g, vm, phase):
             "incomplete")
     if phase in ("old", "reopen"):
         wants_fuse = vm.plan["mode"] == "fuse"
+        resident = False
+        if vm.plan["app"] == "localsend":
+            resident = fields.pop("resident_after_close")
+            require(type(resident) is bool and fields.pop("wrapper_verified") is True and
+                    fields.pop("system_loader_sha256") == vm.report["system_loader_sha256"], "launcher-evidence")
+            if phase == "old":
+                require(fields.pop("update_source_verified") is True, "source-evidence")
         launch = fields.pop("launch")
         require(guest.verified_launch(launch, fields["pid"]), "launch-identity")
         require(fields.pop("observed_fuse") is fields.pop("observed_readonly") is wants_fuse
@@ -192,7 +220,9 @@ def receipt(g, vm, phase):
                 or not fields["root_mode"] & 0o077), "launch-evidence")
         stage = "old" if phase == "old" else "new"
         return dict(**fields, launch=launch, offline=True, executable_sha256=vm.plan[stage]["executable_sha256"],
-                    verified_runtime=vm.plan["mode"], exited=True)
+                    verified_runtime=vm.plan["mode"], exited=not resident, resident_after_close=resident,
+                    wrapper_verified=vm.plan["app"] == "localsend",
+                    update_source_verified=vm.plan["app"] == "localsend" and phase == "old")
     require(not fields, "unknown-field")
     return {}
 
@@ -202,7 +232,20 @@ def inspect(vm, phase):
     with appliance(vm, True) as (g, _):
         row["guest"] = receipt(g, vm, phase)
         require(protections(vm, g) == vm.protected, "system-integrity")
-        marker = str(guest.MARKER)
+        require(row["events"] == list(vm.sequence[phase]) and row["readonly_input"], "incomplete-phase")
+        if vm.plan["app"] == "localsend":
+            manual = vm.plan["manual"]["sha256"]
+            for target in [guest.MANUAL_RAN, guest.HOME / ".local/opt/appimages/managed" / manual,
+                           guest.HOME / ".local/share/applications" / f"ming-appimage-{manual}.desktop"]:
+                require(not g.exists(str(target)) and not g.is_symlink(str(target)), "control-leftover")
+        if phase == "manual":
+            require(not any(g.exists(str(f)) or g.is_symlink(str(f)) for f in guest.paths(vm.plan).values())
+                    and not profile(g, vm.uid, vm.plan["app"]) and row["network"] == "none", "control-isolation")
+            row.update(manual_only=True, launch_requested=False, execution_marker_absent=True,
+                       removed=True, passed=True, system_unchanged=True)
+            save(vm, "manual-verified")
+            return
+        marker = str(guest.marker_file(vm.plan))
         require(g.realpath(marker) == marker and g.is_file(marker) and g.filesize(marker) == len(guest.CONTENT)
                 and g.read_file(marker) == guest.CONTENT and g.statns(marker)["st_uid"] == vm.uid
                 and g.statns(marker)["st_mode"] & 0o7777 == 0o600, "synthetic-document")
@@ -224,12 +267,12 @@ def inspect(vm, phase):
                 require(data == vm.desktop, "launcher-changed")
             elif key == "meta":
                 data = json.loads(g.read_file(path))
-                require(data == dict(name="Saber", schema=1, architecture="amd64", app_id=vm.plan["old"]["sha256"],
+                require(data == dict(name=vm.plan["name"], schema=1, architecture="amd64", app_id=vm.plan["old"]["sha256"],
                                      sha256=vm.plan[stage]["sha256"], size=vm.plan[stage]["size"]), "manager")
             else:
                 require(g.checksum("sha256", path) == vm.plan[stage]["sha256"]
                         and info["st_size"] == vm.plan[stage]["size"] and info["st_mode"] & 0o100, "payload")
-        current = profile(g, vm.uid)
+        current = profile(g, vm.uid, vm.plan["app"])
         row.update(profile_count=len(current), synthetic_document_preserved=True, system_unchanged=True,
                    payload_sha256=None if phase == "remove" else vm.plan[stage]["sha256"])
         save(vm, phase + "-readback")
@@ -244,7 +287,6 @@ def inspect(vm, phase):
             require(row["enabled_after_confirmation"] and row["link_down"]
                     and all(transfers[host] == dict(hello=count, connected=count, received=count)
                             for host, count in zip(scope.HOSTS, (2, 1))), "official-transfers")
-        require(row["events"] == list(guest.PHASES[phase]) and row["readonly_input"], "incomplete-phase")
         row["lifecycle_verified"] = True
         row["passed"] = row["profile_verified"]
         save(vm, phase + ("-verified" if row["passed"] else "-profile-unobserved"))
@@ -257,7 +299,9 @@ def exercise(vm, secret):
     vm.addresses = daily.endpoints()
     save(vm, "prepare")
     prepare(vm)
-    for phase in guest.PHASES:
+    prior = vm.medium
+    for phase in vm.sequence:
+        vm.medium = vm.manual_iso if phase == "manual" else prior
         row = vm.report[phase] = dict(events=[], passed=False)
         save(vm, phase + "-boot")
         daily.boot(vm, phase)
@@ -284,7 +328,11 @@ def exercise(vm, secret):
     require(all(vm.report[p]["passed"] and vm.report[p]["profile_verified"] for p in guest.PHASES)
             and base.digest(vm.medium) == vm.report["media_sha256"],
             "input-changed")
+    if "manual" in vm.sequence:
+        require(vm.report["manual"]["passed"] and base.digest(vm.manual_iso) == vm.plan["manual"]["media_sha256"],
+                "control-medium")
     vm.report.update(passed=True, store_update_verified=True, offline_reopen_verified=True,
+                     exit_verified=all(vm.report[p]["guest"]["exited"] for p in ("old", "reopen")),
                      uninstall_verified=True, original_preserved=True)
     save(vm, "verified")
 
@@ -309,24 +357,39 @@ def main(folder, mode):
     require(daily.ci() and folder.is_dir() and folder.resolve() == folder, "ci-only")
     selection = scope.selection()
     require(mode in selection["modes"], "unselected")
+    scope.admission(selection)
+    app = selection.get("app", "saber")
     number, sha, digest, length = selection["image"].split()
     media = folder / "media"
     iso = run.verified_iso(media)
     build = json.loads((media / "build.json").read_bytes())
     require(build["iso_size"] == int(length) and build["xiahai_included"] is False, "length")
     report = owner_probe.candidate(" ".join((number, sha, digest)), build, os.environ["CANDIDATE_SHA"])
-    plan = dict(scope.plan(mode, sha), legacy=False)
+    plan = dict(scope.plan(mode, sha, app), legacy=False)
     proof = json.loads((folder / "objects/prior.json").read_bytes())
     medium = folder / "objects/prior.iso"
     require(medium.is_file() and medium.resolve() == medium and medium.stat().st_nlink == 1
             and base.digest(medium) == proof["media_sha256"] and proof["new_prefetched"] is False
             and proof["predecessor"] == plan["old"]["sha256"], "input")
-    report.update(mode=mode, simulated_fuse_unavailable=mode == "extract", app="saber", profile=build["profile"],
-                  qa_commit=os.environ["GITHUB_SHA"], attempt=selection["attempt"], static_proofs=scope.PROOFS,
+    proofs = scope.PROOFS
+    if app == "localsend":
+        proofs = scope.LOCAL_PROOFS
+        manual_iso = folder / "objects/manual.iso"
+        manual = proof["manual"]
+        require(manual_iso.resolve(strict=True) == manual_iso and manual_iso.is_file()
+                and manual_iso.stat().st_nlink == 1 and manual_iso.stat().st_size < 4 * 1024**2
+                and base.digest(manual_iso) == manual["media_sha256"] and 4096 <= manual["size"] < 1024**2
+                and re.fullmatch("[0-9a-f]{64}", manual["sha256"])
+                and manual["sha256"] not in {plan["old"]["sha256"], plan["new"]["sha256"]}, "control-input")
+        plan["manual"] = manual
+    report.update(mode=mode, simulated_fuse_unavailable=mode == "extract", app=app, profile=build["profile"],
+                  qa_commit=os.environ["GITHUB_SHA"], attempt=selection["attempt"], static_proofs=proofs,
+                  lan_transfer_tested=False, sharing_requested=False,
                   media_sha256=proof["media_sha256"], versions=[plan[k]["tag"] for k in ("old", "new")],
                   network="only restricted update boot; TLS to api.github.com and release-assets.githubusercontent.com",
                   predecessor_source=proof["source"], current_prefetched=False, real_accounts=False,
                   vendor_agreement_accepted=False, publisher_signature_verified=False, pen_or_sync_tested=False)
+    scope.check_carrier(ROOT / "pinned-portable-source", plan)
     require(daily.branded.available_mib() >= 4864, "runner-memory")
     with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as tmp, ExitStack() as stack:
         work = Path(tmp)
@@ -334,7 +397,10 @@ def main(folder, mode):
         out.mkdir(mode=0o700)
         shutil.copyfile(media / "build.json", out / "build.json")
         vm = PrivateVM(work, out, "bios", 4096)
-        vm.vendor_check = "saber"
+        vm.vendor_check = app
+        vm.sequence = guest.steps(app)
+        if app == "localsend":
+            vm.manual_iso = manual_iso
         vm.metrics = vm.extended = vm.interaction_check = vm.observe_display = False
         vm.report, vm.plan, vm.medium = report, plan, medium
         vm.source = ROOT / "pinned-portable-source"
@@ -344,8 +410,8 @@ def main(folder, mode):
         vm.stats = work / "vendor-access.stats"
         # Adapt the existing bounded daily VM harness only. No changes to
         # installed entry points, desktop files, authentication or HTTPS.
-        spec = SimpleNamespace(HOSTS=scope.HOSTS, MEDIA={"BRANCH": scope.BRANCH}, REVIEWS={"saber": scope.PROOFS})
-        stack.enter_context(patch.multiple(daily, HERE=HERE, scope=spec, PHASES=tuple(guest.PHASES),
+        spec = SimpleNamespace(HOSTS=scope.HOSTS, MEDIA={"BRANCH": scope.BRANCH}, REVIEWS={app: proofs})
+        stack.enter_context(patch.multiple(daily, HERE=HERE, scope=spec, PHASES=tuple(vm.sequence),
                                            DMI="type=1,manufacturer=QEMU,product=MingQAPortable,version="))
         stack.enter_context(patch.object(daily.https_relay, "HOSTS", scope.HOSTS))
         stack.enter_context(patch.object(vendor, "exercise_vendor", exercise))

@@ -14,16 +14,24 @@ import time
 ENTRY = Path("/usr/local/lib/ming-qa-domestic/portable_guest.py")
 CENTER = "/usr/local/lib/ming-os/ming-compat/center.py"
 HOME = Path("/home/mingtester")
-MEDIA = Path("/run/mingdom27/Saber.AppImage")
-TITLE = "Saber（手写笔记）"
-SUBTITLE = "AppImage · 课堂手写笔记与草图"
+MEDIA = Path("/run/mingdom27")
+MANUAL = "MingLocalFixture"
+MANUAL_RAN = HOME / ".cache/ming-fixture-unexpected-launch"
+LOADER_LINK = "runtime/default/lib64/ld-linux-x86-64.so.2"
+SYSTEM_LOADER = Path("/lib64/ld-linux-x86-64.so.2")
+CANONICAL_LOADER = Path("/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2")
+PRODUCTS = {
+    "saber": ("Saber", "Saber（手写笔记）", "AppImage · 课堂手写笔记与草图", "usr/bin/saber"),
+    "localsend": ("LocalSend", "LocalSend（局域网互传）", "AppImage · 同一网络下发送文件与文字", "localsend_app"),
+}
 PHASES = {
     "old": ("session", "local-preview", "local-installed", "launched", "closed", "done"),
     "new": ("session", "card", "preview", "cancelled", "review", "approved", "updated", "disconnected", "done"),
     "reopen": ("session", "card", "current", "launched", "closed", "done"),
     "remove": ("session", "card", "removal", "removed", "done"),
 }
-ERRORS = ("identity", "network", "runtime-mode", "no-window", "not-private", "launch-path", "not-readonly",
+MANUAL_EVENTS = ("session", "manual-preview", "manual-installed", "manual-source", "manual-removed", "done")
+ERRORS = ("system-loader", "source-mismatch", "manual-control", "identity", "network", "runtime-mode", "no-window", "not-private", "launch-path", "not-readonly",
           "preflight", "readback", "changed", "card-missing", "panel", "no-carrier", "not-updated", "not-removed",
           "unknown", "no-exit", "cleanup", "no-click", "no-process-observed", "process-lost",
           "no-window-pid", "not-viewable", "undersized", "unstable-window", "not-painted", "pid-changed", "unexpected-launch", "cancel-failed", "unsafe-process", "state")
@@ -34,6 +42,44 @@ CONTENT = "合成课堂笔记 · 27\n第一节  0123456789\n".encode()
 def require(ok, reason="state"):
     if not ok:
         raise RuntimeError(reason)
+
+
+def steps(app):
+    return {"manual": MANUAL_EVENTS, **PHASES} if app == "localsend" else PHASES
+
+
+def marker_file(pair):
+    return HOME / "LocalSend-保留测试.md" if pair["app"] == "localsend" else MARKER
+
+
+def media_file(pair, phase):
+    return MEDIA / ((MANUAL if phase == "manual" else pair["name"]) + ".AppImage")
+
+
+def source_visible(text, plan):
+    return (f"更新来源 · GitHub / {plan['repository']}" in text.splitlines()
+            and f"当前 {plan['old']['tag'][1:]} · 可更新到 {plan['new']['tag'][1:]}" in text.splitlines()
+            and "没有已验证的更新来源" not in text)
+
+
+def manual_state(plan, present):
+    digest = plan["manual"]["sha256"]
+    root = HOME / ".local/opt/appimages/managed" / digest
+    record = root / "metadata.json"
+    file = root / (digest + ".AppImage")
+    desktop = HOME / ".local/share/applications" / ("ming-appimage-" + digest + ".desktop")
+    require(not os.path.lexists(MANUAL_RAN), "unexpected-launch")
+    if not present:
+        require(not any(os.path.lexists(p) for p in (record, file, desktop)), "manual-control")
+        return
+    for path in (record, file, desktop):
+        info = path.lstat()
+        require(path.resolve() == path and stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and info.st_nlink == 1 and not info.st_mode & 0o022, "manual-control")
+    require(hash_file(file) == digest and json.loads(record.read_bytes()) == dict(
+                name=MANUAL, size=plan["manual"]["size"], schema=1, sha256=digest, app_id=digest, architecture="amd64")
+            and "Exec=/usr/local/bin/ming-appimage-installer run " + digest in desktop.read_text().splitlines(),
+            "manual-control")
 
 
 def paths(pair):
@@ -49,7 +95,7 @@ def guarded(build, name):
     require(__debug__ and sys.flags.isolated and sys.dont_write_bytecode and sys.platform == "linux"
             and Path(__file__).resolve() == Path(__file__) == ENTRY and os.getuid() == os.geteuid() >= 1000
             and pwd.getpwuid(os.getuid()).pw_name == "mingtester" and Path.home() == HOME == HOME.resolve()
-            and name == "saber" and not Path("/run/live").exists()
+            and name in PRODUCTS and not Path("/run/live").exists()
             and (dmi / "sys_vendor").read_text().strip() == "QEMU"
             and (dmi / "product_name").read_text().strip() == "MingQAPortable"
             and Path("/etc/ming-ota-slot").read_text().strip() == "A", "identity")
@@ -60,7 +106,8 @@ def guarded(build, name):
     phase = (dmi / "product_version").read_text().strip()
     pair = json.loads(ENTRY.with_name("plan.json").read_bytes())
     account = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    require(phase in PHASES and pair["app"] == name and pair["mode"] in ("fuse", "extract")
+    require(phase in steps(name) and pair["app"] == name and pair["name"] == PRODUCTS[name][0]
+            and pair["mode"] in ("fuse", "extract")
             and account["source_commit"] == pair["commit"] and account["build_id"] == build
             and account["architecture"] == "amd64" and account["release_eligible"] is True
             and account["profile"] == "release-candidate" and account["version"] == "27.0.0"
@@ -75,14 +122,17 @@ def hash_file(path):
 
 def apps():
     result = set()
+    names = {pair["app"], pair["app"] + ".appimage", Path(PRODUCTS[pair["app"]][3]).name,
+             *(pair[k]["sha256"] + ".appimage" for k in ("old", "new"))}
+    if "manual" in pair:
+        names.add(pair["manual"]["sha256"] + ".appimage")
     for entry in Path("/proc").iterdir():
         if entry.name.isdigit():
             try:
                 if entry.stat().st_uid != os.getuid():
                     continue
                 exe = Path(os.readlink(entry / "exe"))
-                if exe.name.lower() in ("saber", "saber.appimage",
-                                        *(pair[k]["sha256"] + ".appimage" for k in ("old", "new"))):
+                if exe.name.lower() in names:
                     result.add(int(entry.name))
                 elif exe.name == "AppRun" and any(
                         b"APPIMAGE=" + bytes(paths(pair)[k]) in (entry / "environ").read_bytes().split(b"\0")
@@ -109,7 +159,7 @@ def installed(stage):
     if stage:
         active = pair[stage]
         meta = json.loads(files["meta"].read_bytes())
-        require(meta["schema"] == 1 and meta["app_id"] == pair["old"]["sha256"] and meta["name"] == "Saber"
+        require(meta["schema"] == 1 and meta["app_id"] == pair["old"]["sha256"] and meta["name"] == pair["name"]
                 and files[stage].stat().st_size == meta["size"] == active["size"]
                 and hash_file(files[stage]) == meta["sha256"] == active["sha256"]
                 and files[stage].stat().st_mode & 0o100 and
@@ -118,9 +168,9 @@ def installed(stage):
     require(not list((HOME / ".cache").glob("ming-portable-*")), "cleanup")
 
 
-def launch_mode(executable, root, mount, mode, uid):
+def launch_mode(executable, root, mount, mode, uid, app="saber"):
     """Require a real RO FUSE mount or a private extraction tree, never infer from CLI flags."""
-    require(executable == root / "usr/bin/saber" and executable.resolve() == executable
+    require(app in PRODUCTS and executable == root / PRODUCTS[app][3] and executable.resolve() == executable
             and root.is_absolute() and root.resolve() == root and root not in (Path("/"), HOME, Path("/tmp")),
             "launch-path")
     if mode == "fuse":
@@ -130,7 +180,7 @@ def launch_mode(executable, root, mount, mode, uid):
         require(mode == "extract" and not mount["fstype"].startswith("fuse"), "runtime-mode")
         info = root.lstat()
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == uid and not info.st_mode & 0o077, "not-private")
-        for path in (root / "usr", root / "usr/bin", executable):
+        for path in (executable, *(p for p in executable.parents if root in p.parents)):
             info = path.lstat()
             require(info.st_uid == uid and not info.st_mode & 0o022, "not-private")
     return stat.S_IMODE(root.stat().st_mode)
@@ -368,7 +418,7 @@ class Launch:
                 self.data["x11_bounds"] = True
                 title = w.get_full_property(self.display.intern_atom("_NET_WM_NAME"), X.AnyPropertyType)
                 text = bytes(title.value).decode("utf8", "replace") if title and title.format == 8 else ""
-                brand = "saber" in (text + " " + str(w.get_wm_class()) + " " + str(w.get_wm_name())).casefold()
+                brand = pair["app"] in (text + " " + str(w.get_wm_class()) + " " + str(w.get_wm_name())).casefold()
                 if not brand:
                     continue
                 self.data["x11_brand"] = True
@@ -388,6 +438,26 @@ class Launch:
             except (FileNotFoundError, ProcessLookupError):
                 pass
         return True
+
+    def hidden_resident(self, pid, start):
+        # Closing a tray app may hide the window without exiting. Never click
+        # inside it, kill it or turn the test network on in this boot.
+        from Xlib import X, error
+        live = apps()
+        if pid not in live:
+            return False
+        proc = Path(f"/proc/{pid}")
+        try:
+            clients = list(self.windows())
+            if not clients:
+                return False
+            for window, owner in clients:
+                if owner in live and window.get_attributes().map_state == X.IsViewable:
+                    return False
+            return (process_stat(proc)[0] == start and
+                    hash_file(proc / "exe") == pair[self.stage]["executable_sha256"])
+        except (OSError, error.XError):
+            return False
 
     def drawn(self, pid, wid, width, height):
         from Xlib import X, error
@@ -545,6 +615,18 @@ def desktop_control(launch, result):
         os.close(readfd)
 
 
+def runtime_loader(root):
+    link = root / LOADER_LINK
+    require(link.parent.resolve(strict=True) == link.parent and link.is_symlink()
+            and os.readlink(link) == str(SYSTEM_LOADER)
+            and link.resolve(strict=True) == SYSTEM_LOADER.resolve(strict=True) == CANONICAL_LOADER,
+            "system-loader")
+    for path in (CANONICAL_LOADER, *CANONICAL_LOADER.parents, SYSTEM_LOADER, SYSTEM_LOADER.parent):
+        require(path.lstat().st_uid == path.stat().st_uid == 0 and not path.stat().st_mode & 0o022, "system-loader")
+    require(CANONICAL_LOADER.is_file() and os.path.samestat(link.stat(), CANONICAL_LOADER.stat()), "system-loader")
+    return hash_file(CANONICAL_LOADER)
+
+
 def process(pid, wid, stage, start, info):
     proc = Path("/proc") / str(pid)
     require(proc.stat().st_uid == os.getuid() and process_stat(proc)[0] == start
@@ -570,16 +652,26 @@ def process(pid, wid, stage, start, info):
     info["appdir_env"] = bool(environ.get(b"APPDIR"))
     require(info["payload_env"] and info["appdir_env"], "launch-path")
     root = Path(os.fsdecode(environ[b"APPDIR"]))
-    exe = root / "usr/bin/saber"
+    exe = root / PRODUCTS[pair["app"]][3]
     require(exe.resolve(strict=True) == exe and exe.is_file()
             and os.path.samestat(exe.stat(), (proc / "exe").stat()), "launch-path")
     info["exact_inode"] = True
     mount, = json.loads(ui.command("findmnt", "-J", "-T", str(exe), "-o", "TARGET,FSTYPE,OPTIONS"))["filesystems"]
-    require(root == exe.parents[2] and root.is_absolute() and root.resolve() == root, "launch-path")
+    require(root in exe.parents and root.is_absolute() and root.resolve() == root, "launch-path")
     base.data.update(observed_root_mode=stat.S_IMODE(root.stat().st_mode),
                      observed_fuse=mount["fstype"].startswith("fuse"),
                      observed_readonly="ro" in mount["options"].split(","))
-    mode = launch_mode(exe, root, mount, pair["mode"], os.getuid())
+    mode = launch_mode(exe, root, mount, pair["mode"], os.getuid(), pair["app"])
+    if pair["app"] == "localsend":
+        for name, field in (("AppRun", "launcher_sha256"), ("AppRun.env", "environment_sha256")):
+            component = root / name
+            details = component.lstat()
+            require(component.resolve() == component and stat.S_ISREG(details.st_mode)
+                    and 0 < details.st_size <= 4 * 1024**2 and hash_file(component) == pair[stage][field]
+                    and (pair["mode"] == "fuse" or (details.st_uid == os.getuid() and not details.st_mode & 0o022)),
+                    "launch-path")
+        base.data["wrapper_verified"] = True
+        base.data["system_loader_sha256"] = runtime_loader(root)
     base.data["writable_copyright_count"] = sum(
         bool(p.lstat().st_mode & 0o002) for p in (root / "usr/share/doc").glob("*/copyright")
         if not p.is_symlink() and p.resolve() == p and p.is_file())
@@ -595,20 +687,28 @@ def preflight():
             and not apps() and not os.path.lexists(base.result(phase)), "preflight")
     base.data["fuse_accessible"] = os.access("/dev/fuse", os.R_OK | os.W_OK)
     require(base.data["fuse_accessible"] == (pair["mode"] == "fuse"), "runtime-mode")
-    fmt, options = ui.command("findmnt", "-rn", "-M", str(MEDIA.parent), "-o", "FSTYPE,OPTIONS").split()
+    media = media_file(pair, phase)
+    fmt, options = ui.command("findmnt", "-rn", "-M", str(MEDIA), "-o", "FSTYPE,OPTIONS").split()
     require(fmt == "iso9660" and {"ro", "noexec", "nodev", "nosuid"} <= set(options.split(","))
-            and list(MEDIA.parent.iterdir()) == [MEDIA] and MEDIA.resolve() == MEDIA
-            and hash_file(MEDIA) == pair["old"]["sha256"], "preflight")
-    installed(None if phase == "old" else "old" if phase == "new" else "new")
+            and list(MEDIA.iterdir()) == [media] and media.resolve() == media
+            and hash_file(media) == pair["manual" if phase == "manual" else "old"]["sha256"], "preflight")
+    if pair["app"] == "localsend":
+        manual_state(pair, False)
+    installed(None if phase in ("manual", "old") else "old" if phase == "new" else "new")
+    if phase == "manual":
+        os.environ["MING_QA_RESULT"] = str(MANUAL_RAN)
+        base.mark("session")
+        return
+    marker = marker_file(pair)
     if phase == "old":
-        with os.fdopen(os.open(MARKER, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+        with os.fdopen(os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
             f.write(CONTENT)
-    require(MARKER.resolve() == MARKER and MARKER.read_bytes() == CONTENT, "state")
+    require(marker.resolve() == marker and marker.read_bytes() == CONTENT, "state")
     base.mark("session")
 
 
 def preview_matches(text, plan):
-    expected = ("更新 Saber · amd64 · 个人 AppImage",
+    expected = (f"更新 {plan['name']} · amd64 · 个人 AppImage",
                 f"https://github.com/{plan['repository']}/releases/tag/{plan['new']['tag']}",
                 f"当前 {plan['old']['tag'][1:]} → {plan['new']['tag'][1:]} · {plan['new']['size']:,} 字节",
                 "SHA256 " + plan["new"]["sha256"], "位置 " + str(paths(plan)["meta"].parent))
@@ -617,7 +717,7 @@ def preview_matches(text, plan):
 
 class Driver:
     def __init__(self):
-        self.go("local" if phase == "old" else "search", "panel")
+        self.go("local" if phase in ("manual", "old") else "search", "panel")
         self.first = None
 
     def go(self, state, failure, seconds=55):
@@ -661,32 +761,40 @@ class Driver:
         def control(label):
             return ui.button(window, label)
 
+        if phase == "manual":
+            self.manual(text, control)
+            return
         if self.state == "local" and control("安装到我的账户"):
-            require(str(MEDIA) in text and pair["old"]["sha256"] in text and "无法确认发布者" in text, "panel")
+            require(str(media_file(pair, phase)) in text and pair["old"]["sha256"] in text
+                    and "无法确认发布者" in text, "panel")
             base.mark("local-preview")
             ui.click(control("安装到我的账户"))
             self.go("local-ready", "readback")
         elif self.state == "local-ready" and control("打开") and control("卸载…"):
             require(str(paths(pair)["old"]) in text, "readback")
             installed("old")
+            if pair["app"] == "localsend":
+                require(source_visible(text, pair) and control("查看商店更新…")
+                        and not control("查看商店版本…"), "source-mismatch")
+                base.data["update_source_verified"] = True
             base.mark("local-installed")
             self.open(control("打开"))
         elif self.state == "search":
             search = [w for w in ui.children(window) if isinstance(w, ui.Gtk.SearchEntry)]
             if len(search) == 1:
-                search[0].set_text("Saber")
+                search[0].set_text(pair["name"])
                 self.go("card", "card-missing")
         elif self.state == "card":
             matches = [w for w in ui.children(window) if isinstance(w, ui.Gtk.Button)
-                       and w.has_css_class("store-shortcut") and TITLE in ui.labels(w)
-                       and SUBTITLE in ui.labels(w)]
+                       and w.has_css_class("store-shortcut") and PRODUCTS[pair["app"]][1] in ui.labels(w)
+                       and PRODUCTS[pair["app"]][2] in ui.labels(w)]
             if len(matches) == 1:
                 detail = ui.button(matches[0].get_parent(), "查看")
                 ui.click(detail)
                 base.mark("card")
                 self.go("detail", "panel")
         elif self.state == "detail" and control("查看本机状态"):
-            require(TITLE in text and "个人应用 · AppImage" in text, "panel")
+            require(PRODUCTS[pair["app"]][1] in text and "个人应用 · AppImage" in text, "panel")
             ui.click(control("查看本机状态"))
             self.go("status", "panel")
         elif self.state == "status":
@@ -751,6 +859,35 @@ class Driver:
             base.mark("removed")
             base.finish("done")
 
+    def manual(self, text, control):
+        require(offline(), "network")
+        if self.state == "local" and control("安装到我的账户"):
+            require(str(media_file(pair, "manual")) in text and pair["manual"]["sha256"] in text
+                    and "无法确认发布者" in text, "manual-control")
+            base.mark("manual-preview")
+            ui.click(control("安装到我的账户"))
+            self.go("manual-ready", "manual-control")
+        elif self.state == "manual-ready" and control("卸载…"):
+            manual_state(pair, True)
+            base.mark("manual-installed")
+            require("没有已验证的更新来源。" in text and "更新来源 · GitHub" not in text
+                    and control("选择新版本…") and not any(control(label) for label in (
+                        "查看商店更新…", "查看商店版本…", "预览更新", "确认更新", "恢复上一版本…")), "source-mismatch")
+            base.mark("manual-source")
+            ui.click(control("卸载…"))
+            self.go("manual-confirm", "manual-control")
+        elif self.state == "manual-confirm" and control("移除应用"):
+            require(MANUAL in text and "保留个人配置" in text and control("取消"), "manual-control")
+            ui.click(control("移除应用"))
+            self.go("manual-removed", "manual-control")
+        elif self.state == "manual-removed" and control("选择软件包…"):
+            manual_state(pair, False)
+            installed(None)
+            require(MANUAL not in text and hash_file(media_file(pair, "manual")) == pair["manual"]["sha256"],
+                    "manual-control")
+            base.mark("manual-removed")
+            base.finish("done")
+
     def open(self, button):
         from gi.repository import GLib
         require(offline(), "network")
@@ -762,10 +899,19 @@ class Driver:
     def launched(self):
         require(offline(), "network")
         if self.state == "exit":
-            if not apps() and not os.path.lexists(self.root):
-                installed(self.stage)
-                base.mark("closed")
-                base.finish("done")
+            exited = not apps() and not os.path.lexists(self.root)
+            if not exited:
+                if pair["app"] != "localsend" or time.monotonic() - self.closed_at < 15:
+                    return
+                base.data["resident_after_close"] = self.first[0] in apps()
+                if not self.launch.hidden_resident(self.first[0], self.first[4]):
+                    return
+            self.launch.display.close()
+            installed(self.stage)
+            if pair["app"] == "localsend":
+                base.data["resident_after_close"] = not exited
+            base.mark("closed")
+            base.finish("done")
             return
         window = self.launch.observe()
         if not window or window != self.first:
@@ -786,11 +932,11 @@ class Driver:
         require(process_stat(Path("/proc") / str(pid))[0] == start
                 and verified_launch(info, pid), "pid-changed")
         self.launch.finished = True
-        self.launch.display.close()
         base.data.update(pid=pid, width=width, height=height, root_mode=mode, sampled_seconds=5,
                          executable_verified=True, offline=True, runtime_verified=True)
         base.mark("launched")
         ui.command("wmctrl", "-i", "-c", wid)
+        self.closed_at = time.monotonic()
         self.go("exit", "no-exit", 35)
 
 
@@ -804,7 +950,7 @@ def start():
     sys.path.pop(0)
     base.PROBE = ENTRY
     base.phase, base.data = phase, {}
-    base.EVENTS, base.ERRORS = PHASES[phase], ERRORS
+    base.EVENTS, base.ERRORS = steps(name)[phase], ERRORS
     if sys.argv[3:] == ["relay"]:
         base.relay(build, name)
         return
@@ -818,7 +964,7 @@ def start():
         time.sleep(6)
         preflight()
         GLib.timeout_add(300, Driver().tick)
-        sys.argv = [CENTER, str(MEDIA)] if phase == "old" else [base.STORE]
+        sys.argv = [CENTER, str(media_file(pair, phase))] if phase in ("old", "manual") else [base.STORE]
         runpy.run_path(sys.argv[0], run_name="__main__")
     except Exception as exc:
         base.finish(str(exc) if type(exc) is RuntimeError and str(exc) in ERRORS else "unknown")
