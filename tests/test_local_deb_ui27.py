@@ -256,19 +256,24 @@ class LocalDebGtkReview(unittest.TestCase):
         self.wait(lambda: not dialogs())
         controller.run_transaction.assert_not_called()
 
-    def finish_removal_fixture(self, state, *, unavailable=False):
+    def finish_removal_fixture(self, state, *, unavailable=False, observe=None):
         controller, dialog, dialogs, select = self.wps_removal_dialog()
         ok = state in ("succeeded", "refresh_warning")
         controller.run_transaction.side_effect = None
         controller.run_transaction.return_value = dict(
             ok=ok, state=state, provider="vendor-official", app_id="wps",
-            installed_state={"installed": False} if ok else {}, message="离线操作回执")
+            installed_state={"installed": False} if ok else {},
+            message="软件操作已完成。" if ok else "WPS 卸载收尾脚本未完成。请先用铭卫检查软件包。")
+        if observe and state == "succeeded":
+            observe(self, "confirm", dialog, "检查后卸载")
+        with mock.patch.object(pathlib.Path, "lstat", return_value=object()):
+            retained = STORE._wps_existing_notice()
         accept, = [w for w in descendants(dialog) if isinstance(w, self.Gtk.Button)
                    and w.get_mapped() and w.get_label() == "检查后卸载"]
         def buttons(title):
             return select(self.Gtk.Button, lambda w: w.get_label() == title)
         with mock.patch.object(STORE, "_wps_existing_notice",
-                               return_value=STORE.WPS_UNREADABLE if unavailable else "保留样本"), \
+                               return_value=STORE.WPS_UNREADABLE if unavailable else retained), \
                 mock.patch.object(STORE, "after_vendor_review",
                                   side_effect=lambda _d, _w, _schedule, submit, _blocked: submit()):
             accept.emit("clicked")
@@ -281,6 +286,8 @@ class LocalDebGtkReview(unittest.TestCase):
             else:
                 self.assertNotIn("已卸载", self.labels())
             self.assertEqual(bool(buttons("重试刷新")), state=="refresh_warning")
+            if observe:
+                observe(self, state, self.body, "检查软件包")
             check, = buttons("检查软件包")
             check.emit("clicked")
             controller.process_spawner.assert_called_once_with(("/usr/local/bin/ming-care", "--page", "check"),
@@ -290,6 +297,8 @@ class LocalDebGtkReview(unittest.TestCase):
                 downloads.emit("clicked")
                 self.wait(lambda: buttons("安装与更新历史") and buttons("检查软件包"))
                 self.assertFalse(buttons("重试") or buttons("卸载"))
+                if observe:
+                    observe(self, "downloads", self.body, "检查软件包")
                 check, = buttons("检查软件包")
                 check.emit("clicked")
                 self.assertEqual(controller.process_spawner.call_count, 2)
