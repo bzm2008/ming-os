@@ -215,7 +215,7 @@ def boundary(vm, g, phase, row):
         uid, gid, mode, _ = file_identity(g, INSTALL_LOG)
         row["install_journal_permissions"] = dict(root_owner=uid == 0, root_group=gid == 0,
                                                    mode=oct(mode), new=vm.installer_prefix[0] == 0)
-        need(guarded_install(g, vm.installer_prefix))
+        need(uid == 0 and mode == 0o600 and guarded_install(g, vm.installer_prefix))
         vm.private_meta = identity
         vm.samples_before = samples
         # Cancellation is compared to the completed installation, not the
@@ -380,6 +380,8 @@ def removed(g, row, log):
 def finish(report):
     need(not report["passed"] and report["release_hold"] and not report["launch_attempted"]
          and report["installation_verified"] and report["cancel_disk_verified"])
+    permissions = report["old"].get("install_journal_permissions", {})
+    need(permissions.get("root_owner") is True and permissions.get("mode") == "0o600")
     for phase in ("old", "reopen", "remove"):
         row = report[phase]
         need(row["protected_readback"] and row["events"] == order(phase)

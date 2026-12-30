@@ -25,6 +25,13 @@ guest = load("vm_guest")
 
 
 class AptVMTests(unittest.TestCase):
+    def test_installer_log_is_private_on_the_stopped_disk(self):
+        good = dict(st_mode=0o100600, st_nlink=1, st_uid=0)
+        self.assertTrue(case.private_installer_journal(good))
+        for change in (dict(st_mode=0o100664),dict(st_mode=0o100644),dict(st_mode=0o120600),
+                       dict(st_mode=0o104600),dict(st_uid=1000),dict(st_nlink=2)):
+            self.assertFalse(case.private_installer_journal(dict(good,**change)))
+
     def test_local_install_log_requires_one_matching_source_format(self):
         helper=(ROOT/"assets/ming-package-installer.py").read_bytes()
         good=b"[2026-12-30 01:10:59] installed "+case.APP.encode()
@@ -189,7 +196,7 @@ class AptVMTests(unittest.TestCase):
         for phase in case.ORDERS:
             record[phase] = dict(events=list(case.ORDERS[phase]), submitted=phase == "install", disk_verified=True,
                                  audit_clean=True, outcome="done", exact_installed_set=True, no_write=True,
-                                 retried=True, authenticated=True, root_journal=True, normal_exit=True,
+                                 retried=True, authenticated=True, root_journal=True, normal_exit=True, private_installer_journal=True,
                                  user_journal=True, installed_set="f"*64,
                                  screenshots={label: "a"*64 for label in case.SHOTS[phase]})
         summary = dict(download_bytes=10, installed_bytes=16384, digest="c"*64, needs_network=True)
@@ -201,7 +208,8 @@ class AptVMTests(unittest.TestCase):
         for stage, field in (("reject", "retried"), ("reject", "no_write"), ("reject", "disk_verified"),
                              ("install", "authenticated"), ("install", "submitted"), ("install", "root_journal"),
                              ("install", "user_journal"), ("install", "no_write"), ("install", "normal_exit"),
-                             ("relogin", "audit_clean"), ("relogin", "normal_exit"), ("relogin", "exact_installed_set")):
+                             ("install", "private_installer_journal"), ("relogin", "private_installer_journal"),
+                             ("relogin", "root_journal"), ("relogin", "audit_clean"), ("relogin", "normal_exit"), ("relogin", "exact_installed_set")):
             broken = copy.deepcopy(record)
             broken[stage][field] = False
             with self.assertRaises(RuntimeError):

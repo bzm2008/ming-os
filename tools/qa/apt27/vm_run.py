@@ -196,6 +196,8 @@ def readback(vm, phase, completed):
             for log in (LOG, INSTALL_LOG):
                 require(g.is_file(log) and g.realpath(log) == log and g.statns(log)["st_uid"] == 0
                         and 0 < g.filesize(log) < 16 * 1024**2, "log")
+            record["private_installer_journal"] = case.private_installer_journal(g.statns(INSTALL_LOG))
+            require(record["private_installer_journal"], "installer log permissions")
             lines = g.read_file(LOG).splitlines()
             for package in (APP, dep["package"]):
                 version, arch = expected[package]

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -189,6 +190,11 @@ def path_evidence(item):
     return {k: [oct(v[0]),v[1]] if k in fixed else v for k,v in item.items()}
 
 
+def private_installer_journal(info):
+    return (stat.S_ISREG(info["st_mode"]) and stat.S_IMODE(info["st_mode"]) == 0o600
+            and info["st_nlink"] == 1 and info["st_uid"] == 0)
+
+
 def installed_marker(log, helper):
     # Use the actual pinned source format. A local filename is no longer
     # emitted in the new helper and must not be required or reintroduced.
@@ -246,6 +252,8 @@ def completed(report):
     row, = report["dependency_cache"]["archives"]
     require(rejected["no_write"] is True and installed["no_write"] is True and rejected["retried"] is True
             and installed["authenticated"] is True and installed["root_journal"] is True
+            and installed.get("private_installer_journal") is True
+            and again.get("private_installer_journal") is True and again.get("root_journal") is True
             and installed["user_journal"] is True and again["user_journal"] is True
             and installed["normal_exit"] is True and again["normal_exit"] is True
             and installed["installed_set"] == again["installed_set"] and SHA.fullmatch(again["installed_set"])

@@ -262,6 +262,9 @@ class FinalReadback(unittest.TestCase):
                                  user_samples_retained=True, preinstall_samples_verified=True,
                                  private_directory_safe=True, private_directory_preserved=True,
                                  guarded_install_log_preserved=True)
+        with self.assertRaises(RuntimeError):
+            cycle.finish(report)
+        report["old"]["install_journal_permissions"] = dict(root_owner=True, mode="0o600")
         report["remove"].update(verified=True, root_journal_confirmed=True, remove_not_purge=True,
                                 cold_files_unchanged=True)
         report["remove"]["guest"].update(wps_version_request=True, wps_explicit_remove=True, wps_remove_ui=True)
@@ -417,7 +420,7 @@ class InstallerEvidence(unittest.TestCase):
         self.data = self.prefix + self.good
         vm = SimpleNamespace(installer_prefix=self.baseline)
         sample = "not-for-export"
-        for uid,gid,mode in ((0,0,0o664),(0,52,0o666),(18765,91,0o600)):
+        for uid,gid,mode in ((0,0,0o664),(0,0,0o644),(0,52,0o666),(18765,91,0o600)):
             row = {}
             def metadata(g,path):
                 if path == guard.DEPLOY:

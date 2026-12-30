@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import runpy
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -74,7 +75,18 @@ def main():
                       for line in err.splitlines() if line.startswith("e:")][:4],file=sys.stderr)
             return result
         installer._call=traced
-        reply=installer.install(str(archive))
+        journal = Path("/var/log/ming-package-installer.log")
+        check(not os.path.lexists(journal), "fresh log expected")
+        old_mask = os.umask(0o002)
+        try:
+            reply = installer.install(str(archive))
+        finally:
+            os.umask(old_mask)
+        info = journal.lstat()
+        check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+              and info.st_nlink == 1 and info.st_uid == 0 and journal.resolve() == journal
+              and journal.read_bytes().count(("] installed " + name + "\n").encode()) == 1,
+              "privileged log not private or append missing")
         print("Local transaction",reply["state"],reply["error_code"],flush=True,file=sys.stderr)
         check(reply["installed"] and reply["package"]==name and reply["version"]=="2.1","not installed")
         for pkg in (name,"hello"):
@@ -85,7 +97,7 @@ def main():
         print(json.dumps(dict(passed=True,dependency="hello",version=first["dependencies"][0]["version"],
                               cold_cache=False,stale_refused=True,apt_mark_auto=True,network="none",owner_staging=stages,
                               release_target=False,gui_tested=False,pkexec_tested=False,
-                              dpkg_audit_clean=True,install_result=reply["state"])))
+                              dpkg_audit_clean=True,private_install_journal=True,initial_umask="0002",install_result=reply["state"])))
 
 
 if __name__=="__main__":
