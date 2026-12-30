@@ -29,7 +29,7 @@ jobs:
           [[ $(awk 'END {print NR}' "$pin") == 1 ]]
           grep -Exq '[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$pin"
           read -r run commit sha bytes <<< "$(cat "$pin")"
-          [[ "$commit" == 338fec029ba6c98deaef98e6d5191a70aeb08322 ]]
+          [[ "$commit" == abf1eb78427f5461e2e12cf234909e1d758bdfd6 ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg commit "$commit" '
             .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$commit and
             .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml"'
