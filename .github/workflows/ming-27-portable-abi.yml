@@ -76,6 +76,7 @@ jobs:
           case "${{ steps.choice.outputs.app }}" in
             saber) report=saber-abi.json ;;
             localsend) report=localsend-abi.json ;;
+            ghost-downloader) report=ghost-downloader-abi.json ;;
             *) exit 1 ;;
           esac
           cp "$RUNNER_TEMP/abi-inspection.json" "$RUNNER_TEMP/$report"
