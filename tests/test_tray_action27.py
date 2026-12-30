@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import tempfile
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -423,6 +424,125 @@ class TestTrayAction(unittest.TestCase):
                 with self.assertRaisesRegex(qa.Stop, "identity"):
                     qa._process_row(41, (start, qa.MAIN), 41, float("inf"))
         path.open.assert_not_called()
+
+    def test_passive_window_uses_fixed_samples_and_never_promotes_a_zygote(self):
+        processes = {41: (90, qa.MAIN), 42: (91, qa.MAIN)}
+        probe = SimpleNamespace(bus=None, owned={qa.MAIN}, require_offline=Mock(),
+                                running=Mock(return_value={pid: qa.MAIN for pid in processes}))
+        owner = {"session": lambda *_: (None, False), "focused_agent": lambda: None}
+        module = {"_processes": Mock(return_value=(processes, 0, 0))}
+        status = {b"NoNewPrivs": b"1", b"Seccomp": b"2"}
+
+        def process_row(pid, *_args, **kwargs):
+            self.assertTrue(kwargs["thread_evidence"])
+            return 41, qa._role(pid == 41, b"--type=zygote" if pid == 42 else b"app", status, [b"Compositor"])
+
+        sample = ("41", "0x123", [1280, 724])
+        with patch.object(qa.time, "monotonic", new_callable=Mock) as clock, \
+                patch.object(qa, "_guard", return_value=(module, None, None)) as guard, \
+                patch.object(qa, "_process_row", side_effect=process_row), \
+                patch.object(qa, "_descendant_observation", return_value=dict(unattributed_descendants=1,
+                                  unattributed_both=1, unattributed_status_unknown=0, tree_incomplete=True)), \
+                patch.object(qa, "_proc", return_value=(90, b"S", 0)), \
+                patch.object(Path, "samefile", return_value=True):
+            clock.return_value = 100
+            observer = qa.PassiveObservation(sample)
+            for seconds in (0, 1, 5, 6, 10, 11, 15, 19, 20, 25):
+                clock.return_value = 100 + seconds
+                self.assertEqual(observer.tick(probe, {}, owner, sample), seconds < 20)
+            guard.assert_called_once_with(probe, {}, visible=True)
+            self.assertEqual(module["_processes"].call_count, 5)
+        rows = qa.checked_passive(observer.rows)
+        self.assertEqual([r["elapsed_ms"] for r in rows], [0, 5000, 10000, 15000, 20000])
+        for row in rows:
+            self.assertEqual(row["processes"]["renderer"], 0)
+            self.assertEqual(row["processes"]["zygote"], 1)
+            self.assertEqual(row["processes"]["both"], 2)
+            self.assertEqual(row["isolation"]["renderer_tasks_all_both"], 0)
+            self.assertEqual(row["isolation"]["unattributed_descendants"], 1)
+        result = json.dumps(rows)
+        self.assertNotIn(qa.MAIN, result)
+        self.assertNotIn("0x123", result)
+        with patch.dict(rows[0]["isolation"], renderer_tasks_all_both=1):
+            with self.assertRaises(ValueError):
+                qa.checked_passive(rows)
+        with patch.dict(rows[0], pid=41):
+            with self.assertRaises(ValueError):
+                qa.checked_passive(rows)
+
+    def test_passive_window_stops_at_owner_birth_change_or_window_loss(self):
+        sample = ("41", "0x123", [1280, 724])
+        owner = {"session": lambda *_: (None, False), "focused_agent": lambda: None}
+        probe = SimpleNamespace(bus=None, owned={qa.MAIN}, require_offline=Mock(), running=lambda: {41: qa.MAIN})
+        first, reused = {41: (90, qa.MAIN)}, {41: (91, qa.MAIN)}
+        for second, expected in ((sample, "unavailable"), (None, "window-changed")):
+            with patch.object(qa.time, "monotonic", new_callable=Mock) as clock, \
+                    patch.object(qa, "_guard", return_value=({"_processes": Mock(side_effect=[(first, 0, 0), (reused, 0, 0)])}, None, None)), \
+                    patch.object(qa, "_process_row", return_value=(1, qa._role(True, b"app", {}, []))) as process, \
+                    patch.object(qa, "_descendant_observation", return_value=dict(unattributed_descendants=0,
+                                      unattributed_both=0, unattributed_status_unknown=0, tree_incomplete=False)), \
+                    patch.object(qa, "_proc", return_value=(90, b"S", 0)), \
+                    patch.object(Path, "samefile", return_value=True):
+                clock.return_value = 1
+                observer = qa.PassiveObservation(sample)
+                self.assertTrue(observer.tick(probe, {}, owner, sample))
+                clock.return_value = 6 if second else 2
+                self.assertFalse(observer.tick(probe, {}, owner, second))
+                self.assertFalse(observer.tick(probe, {}, owner, sample))
+                self.assertEqual(observer.rows[-1]["state"], expected)
+                self.assertIsNone(observer.rows[-1]["processes"])
+                self.assertIsNone(observer.rows[-1]["isolation"])
+                qa.checked_passive(observer.rows)
+                process.assert_called_once()
+
+    def test_renderer_task_status_requires_all_stable_same_uid_tasks(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            tasks = root / "task"
+            tasks.mkdir()
+            status = b"Tgid: 41\nUid: 1001 1001 1001 1001\nNoNewPrivs: 1\nSeccomp: 2\n"
+            for tid in (41, 42):
+                task = tasks / str(tid)
+                task.mkdir()
+                (task / "status").write_bytes(status)
+            child = tasks / "42" / "status"
+            with patch.object(qa, "_proc_stat", return_value=(12, b"S", 0)):
+                self.assertEqual(qa._thread_status(root, 41, b"1001", float("inf")), "all_both")
+                child.write_bytes(status.replace(b"Seccomp: 2", b"Seccomp: 0"))
+                self.assertEqual(qa._thread_status(root, 41, b"1001", float("inf")), "not_all_both")
+                child.write_bytes(status.replace(b"Tgid: 41", b"Tgid: 99"))
+                self.assertEqual(qa._thread_status(root, 41, b"1001", float("inf")), "unknown")
+                child.write_bytes(status.replace(b"1001", b"1002"))
+                self.assertEqual(qa._thread_status(root, 41, b"1001", float("inf")), "unknown")
+                child.write_bytes(status.replace(b"Seccomp: 2", b""))
+                self.assertEqual(qa._thread_status(root, 41, b"1001", float("inf")), "unknown")
+            child.write_bytes(status)
+            with patch.object(qa, "_proc_stat", side_effect=[(12, b"S", 0), (13, b"S", 0)]):
+                self.assertEqual(qa._thread_status(root, 41, b"1001", float("inf")), "unknown")
+
+    def test_descendant_observation_checks_nonleader_children_and_uid(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            binary = root / "fixture-executable"
+            binary.touch()
+            for pid, parent, uid in ((41, 1, 1001), (42, 41, 1001), (43, 42, 1002)):
+                process = root / str(pid)
+                process.mkdir()
+                (process / "status").write_text(f"Uid: {uid} {uid} {uid} {uid}\nPPid: {parent}\n"
+                                                "NoNewPrivs: 1\nSeccomp: 2\n")
+                stat = ["0"] * 50
+                stat[0], stat[19] = "S", str(pid + 100)
+                (process / "stat").write_text(f"{pid} (fixture) " + " ".join(stat))
+                (process / "task" / str(pid)).mkdir(parents=True)
+                (process / "task" / str(pid) / "children").write_text("43" if pid == 42 else "")
+            (root / "41" / "exe").symlink_to(binary)
+            (root / "41" / "task" / "44").mkdir()
+            (root / "41" / "task" / "44" / "children").write_text("42")
+            with patch.object(qa, "Path", side_effect=lambda p: root if p == "/proc" else Path(p)), \
+                    patch.object(qa.os, "getuid", return_value=1001):
+                result = qa._descendant_observation({41: (141, str(binary))}, float("inf"))
+            self.assertEqual(result, dict(unattributed_descendants=1, unattributed_both=1,
+                                          unattributed_status_unknown=0, tree_incomplete=True))
 
     def test_no_launch_coordinates_or_process_signalling(self):
         source = Path(qa.__file__).read_text()

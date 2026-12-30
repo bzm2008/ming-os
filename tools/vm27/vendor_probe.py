@@ -231,6 +231,9 @@ def result_data(vm, g):
     path = str(guest.result_path(OFFLINE.get(vm.phase, "install")))
     require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 24576, "result")
     data = json.loads(g.read_file(path))
+    if vm.vendor_check == "workbuddy" and "passive_samples" in data:
+        require(vm.report.get("shell_sources_bound"), "unexpected passive observation")
+        current(vm)["passive_samples"] = TRAY["checked_passive"](data.pop("passive_samples"))
     if vm.vendor_check == "workbuddy" and "residence" in data:
         current(vm)["residence"] = RESIDENCE["checked"](data.pop("residence"), data["close_remaining"])
         if vm.report.get("shell_sources_bound"):

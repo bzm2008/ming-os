@@ -310,6 +310,59 @@ class VendorSession(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 host.validated_window(data, [dict(sample, **change)])
 
+    def test_workbuddy_window_waits_for_passive_sampling_before_original_close(self):
+        for phase, stage in (("install", "offline"), ("reopen", "closed")):
+            probe = guest.Probe.__new__(guest.Probe)
+            probe.app, probe.phase, probe.stage = "workbuddy", phase, stage
+            probe.start, probe.failure = 0, "no-window"
+            sample = ("41", "0x123", [1280, 724])
+            probe.stable, probe.owned = (sample[:2], 1), set()
+            probe.passive = mock.Mock()
+            probe.passive.tick.return_value = True
+            probe.require_offline, probe.diagnose_launch = mock.Mock(), mock.Mock()
+            probe.data = {"windows": []}
+            windows = mock.Mock()
+            windows.list_toplevels.return_value = []
+            with mock.patch.multiple(guest, create=True, Gtk=types.SimpleNamespace(Window=windows),
+                                     check={"run": mock.Mock()}, owner={},
+                                     driver={"window": mock.Mock(return_value=sample)}), \
+                    mock.patch.object(guest.time, "monotonic", return_value=8):
+                self.assertTrue(probe.tick())
+                guest.check["run"].assert_not_called()
+                probe.passive.tick.assert_called_once_with(probe, guest.check, guest.owner, sample)
+            self.assertEqual(probe.stage, stage)
+            self.assertEqual(probe.data["windows"], [])
+
+    def test_passive_evidence_is_separate_from_original_window_acceptance(self):
+        counts = dict.fromkeys(host.TRAY["ROLE_COUNTS"], 0)
+        counts.update(total=2, inspected=2, owner=1, zygote=1, both=1, no_new_privs=1, filtered=1)
+        isolation = dict.fromkeys(host.TRAY["PASSIVE_COUNTS"], 0)
+        isolation.update(tree_incomplete=False, unattributed_descendants=1)
+        passive = [dict(elapsed_ms=0, state="observed", processes=counts, isolation=isolation)]
+        diag = host.DIAGNOSTICS
+        sample = dict.fromkeys(diag["COUNTS"], 0)
+        sample.update(dict.fromkeys(diag["FLAGS"], False))
+        sample.update(phase="offline", elapsed_ms=28000, owned_processes=2, mapped=1, managed=1,
+                      entry_owned=True, exec_owned=True, entry_visible=True)
+        window = dict(size=[1200, 720], stable_seconds=4, renderer_count=0, renderer_restricted=False)
+        data = dict(result="done", stage="window-closed", windows=[window], window_closed=True,
+                    remaining_at_nine=2, close_remaining=2, passive_samples=passive)
+        mock_disk = mock.Mock()
+        mock_disk.realpath.side_effect = lambda path: path
+        mock_disk.is_file.return_value = True
+        mock_disk.filesize.return_value = 1024
+        mock_disk.read_file.return_value = json.dumps(data)
+        vm = types.SimpleNamespace(vendor_check="workbuddy", phase=host.PHASE, report={"shell_sources_bound": True})
+        result = host.result_data(vm, mock_disk)
+        self.assertEqual(vm.report["passive_samples"], passive)
+        self.assertNotIn("passive_samples", result)
+        window_result = host.validated_window(result, [sample])
+        self.assertFalse(window_result["renderer_restricted"])
+        self.assertFalse(window_result["normal_exit"])
+        with mock.patch.dict(vm.report, shell_sources_bound=False):
+            with self.assertRaises(RuntimeError):
+                host.result_data(vm, mock_disk)
+
     def test_workbuddy_three_boot_order_and_separate_exit_gate(self):
         for clean, rendered in ((True, True), (False, False), (False, True), (True, False)):
             vm = types.SimpleNamespace(vendor_check="workbuddy", report={"passed":False, "windows":[]},

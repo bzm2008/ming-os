@@ -398,6 +398,7 @@ class Probe:
         self.sample_after = 0
         self.failure = "no-product"
         self.stable = None
+        self.passive = None
         self.focus_attempts = 0
         self.next_activation = 0
         self.seen = set()
@@ -702,6 +703,9 @@ class Probe:
                 return True
             self.diagnose_launch(age)
             sample = driver["window"](self.app, self.owned)
+            if self.app == "workbuddy" and self.passive is not None:
+                if self.passive.tick(self, check, owner, sample):
+                    return True
             if not sample:
                 self.stable = (None, time.monotonic())
                 return True
@@ -712,6 +716,19 @@ class Probe:
                 return True
             observed = dict(size=sample[2], stable_seconds=4)
             if self.app == "workbuddy":
+                action = ROOT / "tray_action.py"
+                if self.passive is None and "passive_samples" not in self.data and action.is_file():
+                    require(action.resolve() == action and action.stat().st_uid == 0
+                            and not action.stat().st_mode & 0o022, "readback")
+                    if age >= 40:
+                        self.data["passive_samples"] = [dict(elapsed_ms=0, state="time-limit",
+                                                              processes=None, isolation=None)]
+                    else:
+                        require(check["run"]("xdotool", "getwindowpid", sample[1]) == sample[0], "unstable-window")
+                        self.passive = runpy.run_path(str(action))["PassiveObservation"](sample)
+                        self.data["passive_samples"] = self.passive.rows
+                        if self.passive.tick(self, check, owner, sample):
+                            return True
                 previous = len(self.samples)
                 self.diagnose_launch(age, final=True)
                 require(len(self.samples) == previous + 1 and self.samples[-1]["phase"] == self.stage

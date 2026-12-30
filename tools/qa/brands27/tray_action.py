@@ -14,6 +14,10 @@ Process counters count package processes, not threads. "both" means leader
 NoNewPrivs=1 and Seccomp=2 with no known disable flag. This does not establish
 the contents of a filter, all thread states, or a WebContents association.
 Menu categories describe a bounded depth-one GetLayout, not private submenus.
+The separate passive window samples are diagnostics only; they do not affect
+renderer, normal-exit or release acceptance. A passive renderer-task count
+classifies a process by the states of all sampled tasks, and descendant counts
+remain unassigned even when the kernel exposes both isolation flags.
 """
 
 import os
@@ -55,6 +59,10 @@ ROLE_COUNTS = (
     "incomplete_threads", "zygote_children", "flattened_renderer", "name_only",
     "renderer_both", "named_both", "zygote_children_both",
 ) + ROLES
+PASSIVE_TIMES = (0, 5, 10, 15, 20)
+PASSIVE_COUNTS = ("renderer_tasks_all_both", "renderer_tasks_not_all_both", "renderer_tasks_unknown",
+                  "unattributed_descendants", "unattributed_both", "unattributed_status_unknown")
+PASSIVE_STATES = ("observed", "unavailable", "window-changed", "time-limit")
 
 
 def _menu(state):
@@ -162,6 +170,10 @@ def _valid_sample(sample, limit):
             and (m["state"] == "eligible") == (m["eligible"] == 1)
             and (m["state"] == "ambiguous") == (m["eligible"] > 1)):
         return False
+    return _valid_process_summary(p, limit)
+
+
+def _valid_process_summary(p, limit):
     return (type(p) is dict and set(p) == set(ROLE_COUNTS)
             and all(type(p[k]) is int and 0 <= p[k] < 512 for k in ROLE_COUNTS)
             and 0 < p["total"] == p["inspected"] + p["unavailable"]
@@ -173,6 +185,34 @@ def _valid_sample(sample, limit):
             and p["renderer_both"] <= min(p["both"], p["renderer"])
             and p["named_both"] <= min(p["both"], p["name_only"])
             and p["zygote_children_both"] <= min(p["both"], p["zygote_children"]))
+
+
+def checked_passive(rows):
+    """Closed schema for separate, aggregate-only pre-close observations."""
+    if type(rows) is not list or not 1 <= len(rows) <= len(PASSIVE_TIMES):
+        raise ValueError("invalid passive observations")
+    previous = -1
+    for index, row in enumerate(rows):
+        if not (type(row) is dict and set(row) == {"elapsed_ms", "state", "processes", "isolation"}
+                and type(row["elapsed_ms"]) is int
+                and 0 <= row["elapsed_ms"] <= 25000
+                and row["elapsed_ms"] > previous and row["state"] in PASSIVE_STATES
+                and (row["state"] != "observed" or row["elapsed_ms"] >= PASSIVE_TIMES[index] * 1000)):
+            raise ValueError("invalid passive sample")
+        previous = row["elapsed_ms"]
+        p, isolation = row["processes"], row["isolation"]
+        if row["state"] != "observed":
+            if p is not None or isolation is not None or index != len(rows) - 1:
+                raise ValueError("invalid unavailable observation")
+        elif not (_valid_process_summary(p, None) and p["owner"] == 1
+                  and type(isolation) is dict and set(isolation) == set(PASSIVE_COUNTS) | {"tree_incomplete"}
+                  and all(type(isolation[key]) is int and 0 <= isolation[key] < 512 for key in PASSIVE_COUNTS)
+                  and type(isolation["tree_incomplete"]) is bool
+                  and sum(isolation[key] for key in PASSIVE_COUNTS[:3]) == p["renderer"]
+                  and isolation["unattributed_both"] + isolation["unattributed_status_unknown"]
+                      <= isolation["unattributed_descendants"]):
+            raise ValueError("invalid passive process observation")
+    return rows
 
 
 class Stop(Exception):
@@ -259,9 +299,18 @@ def _guard(probe, check, visible=False):
     return module, tray27, tray27_bus
 
 
-def _proc(pid):
-    parts = (Path("/proc") / str(pid) / "stat").read_bytes().rsplit(b") ", 1)[-1].split()
+def _proc_stat(path):
+    parts = path.read_bytes().rsplit(b") ", 1)[-1].split()
     return int(parts[19]), parts[0], int(parts[49])
+
+
+def _proc(pid):
+    return _proc_stat(Path("/proc") / str(pid) / "stat")
+
+
+def _status_fields(path, keys):
+    return {k: v.strip() for k, _, v in (line.partition(b":") for line in path.read_bytes().splitlines())
+            if k in keys}
 
 
 def _tree(tracked, processes):
@@ -334,7 +383,35 @@ def _role(owner, command, status, threads):
                 name_only=named, renderer_both=role == "renderer" and both, named_both=named and both)
 
 
-def _process_row(pid, identity, owner, deadline):
+def _thread_status(root, pid, uid, deadline):
+    """Only assess all currently observable tasks of an explicitly identified renderer."""
+    def tasks():
+        entries = []
+        for thread in (root / "task").iterdir():
+            require(len(entries) < 256 and time.monotonic() < deadline and thread.name.isdigit(), "timeout")
+            entries.append(thread)
+        return entries
+
+    try:
+        entries = tasks()
+        require(any(t.name == str(pid) for t in entries), "identity")
+        restricted = True
+        for thread in entries:
+            require(time.monotonic() < deadline, "timeout")
+            start, state, _ = _proc_stat(thread / "stat")
+            fields = _status_fields(thread / "status", (b"Tgid", b"Uid", b"NoNewPrivs", b"Seccomp"))
+            require(state not in (b"Z", b"X") and fields[b"Tgid"] == str(pid).encode()
+                    and set(fields[b"Uid"].split()) == {uid}
+                    and fields[b"NoNewPrivs"] in (b"0", b"1") and fields[b"Seccomp"] in (b"0", b"1", b"2")
+                    and _proc_stat(thread / "stat")[0] == start, "identity")
+            restricted &= fields[b"NoNewPrivs"] == b"1" and fields[b"Seccomp"] == b"2"
+        require({t.name for t in entries} == {t.name for t in tasks()}, "changed")
+        return "all_both" if restricted else "not_all_both"
+    except (OSError, ValueError, KeyError, IndexError, Stop):
+        return "unknown"
+
+
+def _process_row(pid, identity, owner, deadline, *, thread_evidence=False):
     """Read only same-UID package executables whose birth stamps still match."""
     start, exe = identity
     root = Path("/proc") / str(pid)
@@ -345,9 +422,7 @@ def _process_row(pid, identity, owner, deadline):
         require(time.monotonic() < deadline and stamp == start and state not in (b"Z", b"X")
                 and exe.startswith("/opt/WorkBuddy/") and os.readlink(root / "exe") == exe
                 and (root / "exe").samefile(exe), "identity")
-        fields = dict((k, v.strip()) for k, _, v in
-                      (line.partition(b":") for line in (root / "status").read_bytes().splitlines())
-                      if k in (b"Uid", b"Name", b"PPid", b"Seccomp", b"NoNewPrivs", b"NSpid"))
+        fields = _status_fields(root / "status", (b"Uid", b"Name", b"PPid", b"Seccomp", b"NoNewPrivs", b"NSpid"))
         require(set(fields[b"Uid"].split()) == {uid}, "identity")
         return fields
 
@@ -366,23 +441,30 @@ def _process_row(pid, identity, owner, deadline):
             names.add((thread / "comm").read_bytes().rstrip(b"\n"))
         except OSError:
             incomplete = True
-    require(inspect() == fields, "changed")
     row = _role(pid == owner, command, fields, names)
+    if thread_evidence and row["role"] == "renderer":
+        row["thread_restrictions"] = _thread_status(root, pid, uid, deadline)
+    require(inspect() == fields, "changed")
     row["incomplete_threads"] = incomplete
     return int(fields[b"PPid"]), row
 
 
-def _process_summary(current, original, expected):
+def _process_summary(current, original, expected, isolation=None, limit=None):
     out = dict.fromkeys(ROLE_COUNTS, 0)
     out["total"] = expected
     out["unchanged"] = sum(original.before.get(pid) == identity for pid, identity in current.items())
     deadline = time.monotonic() + 1.25
+    if limit is not None:
+        deadline = min(deadline, limit)
     samples = {}
     for pid, identity in current.items():
         if time.monotonic() >= deadline:
             break
         try:
-            samples[pid] = _process_row(pid, identity, original.owner, deadline)
+            if isolation is None:
+                samples[pid] = _process_row(pid, identity, original.owner, deadline)
+            else:
+                samples[pid] = _process_row(pid, identity, original.owner, deadline, thread_evidence=True)
         except (OSError, ValueError, Stop, IndexError, KeyError):
             continue
     out["inspected"] = len(samples)
@@ -393,9 +475,115 @@ def _process_summary(current, original, expected):
             out["zygote_children_both"] += int(fields["both"])
         out[fields["role"]] += 1
         for key, value in fields.items():
-            if key != "role":
+            if key == "thread_restrictions":
+                isolation["renderer_tasks_" + value] += 1
+            elif key != "role":
                 out[key] += int(value)
     return out
+
+
+def _descendant_observation(current, deadline):
+    """Count same-UID descendants missed by executable ownership; never assign a role."""
+    uid = str(os.getuid()).encode()
+    pending = {pid: identity[0] for pid, identity in current.items()}
+    seen = set(pending)
+    unknown = both = status_unknown = 0
+    incomplete = False
+    while pending:
+        pid, stamp = pending.popitem()
+        root = Path("/proc") / str(pid)
+        try:
+            require(time.monotonic() < deadline and _proc(pid)[0] == stamp, "identity")
+            if pid in current:
+                require((root / "exe").samefile(current[pid][1]), "identity")
+            fields = _status_fields(root / "status", (b"Uid",))
+            require(set(fields[b"Uid"].split()) == {uid}, "identity")
+            for index, thread in enumerate((root / "task").iterdir()):
+                require(index < 256 and time.monotonic() < deadline, "timeout")
+                with (thread / "children").open("rb") as stream:
+                    children = stream.read(8193)
+                require(len(children) <= 8192, "timeout")
+                for child in children.split():
+                    require(len(seen) < 511 and time.monotonic() < deadline, "timeout")
+                    child = int(child)
+                    if child in seen:
+                        continue
+                    seen.add(child)
+                    path = Path("/proc") / str(child) / "status"
+                    keys = (b"Uid", b"PPid", b"NoNewPrivs", b"Seccomp")
+                    fields = _status_fields(path, keys)
+                    require(fields[b"PPid"] == str(pid).encode() and set(fields[b"Uid"].split()) == {uid}, "identity")
+                    start, state, _ = _proc(child)
+                    if state in (b"Z", b"X"):
+                        continue
+                    require(_status_fields(path, keys) == fields and _proc(child)[0] == start
+                            and _proc(pid)[0] == stamp, "identity")
+                    unknown += 1
+                    nnp, seccomp = fields.get(b"NoNewPrivs"), fields.get(b"Seccomp")
+                    both += int(nnp == b"1" and seccomp == b"2")
+                    status_unknown += int(nnp not in (b"0", b"1") or seccomp not in (b"0", b"1", b"2"))
+                    pending[child] = start
+            require(_proc(pid)[0] == stamp, "identity")
+        except (OSError, ValueError, KeyError, IndexError, Stop):
+            incomplete = True
+        if time.monotonic() >= deadline:
+            incomplete = True
+            break
+    return dict(unattributed_descendants=unknown, unattributed_both=both,
+                unattributed_status_unknown=status_unknown, tree_incomplete=incomplete)
+
+
+class PassiveObservation:
+    """Bounded, read-only role samples in an already verified WorkBuddy window."""
+
+    def __init__(self, sample):
+        self.start = time.monotonic()
+        self.window = sample[:2]
+        self.owner = int(sample[0])
+        self.before = None
+        self.rows = []
+        self.module = None
+
+    def tick(self, probe, check, owner, sample):
+        index = len(self.rows)
+        if (index == len(PASSIVE_TIMES) or self.rows and
+                (self.rows[-1]["state"] != "observed" or self.rows[-1]["elapsed_ms"] == 25000)):
+            return False
+        now = time.monotonic()
+        elapsed = int((now - self.start) * 1000)
+        unchanged = sample and sample[:2] == self.window
+        if unchanged and elapsed < PASSIVE_TIMES[index] * 1000:
+            return True
+        elapsed = max(elapsed, self.rows[-1]["elapsed_ms"] + 1 if self.rows else 0)
+        row = dict(elapsed_ms=min(elapsed, 25000), state="window-changed", processes=None, isolation=None)
+        if elapsed >= 25000:
+            row["state"] = "time-limit"
+        elif unchanged:
+            row["state"] = "unavailable"
+            try:
+                if self.module is None:
+                    self.module, _, _ = _guard(probe, check, visible=True)
+                probe.require_offline()
+                require(owner["session"](probe.bus)[1] is False and owner["focused_agent"]() is None, "session")
+                processes = probe.running()
+                current, _, _ = self.module["_processes"](probe.owned, processes)
+                require(current.get(self.owner, (0, ""))[1] == MAIN
+                        and Path(f"/proc/{self.owner}/exe").samefile(MAIN), "identity")
+                if self.before is None:
+                    self.before = current
+                require(current[self.owner] == self.before[self.owner], "identity")
+                isolation = dict.fromkeys(PASSIVE_COUNTS, 0)
+                summary = _process_summary(current, self, len(processes), isolation, self.start + 25)
+                require(summary["owner"] == 1, "identity")
+                isolation.update(_descendant_observation(current, min(time.monotonic() + 1.25, self.start + 25)))
+                require(_proc(self.owner)[0] == self.before[self.owner][0], "identity")
+                probe.require_offline()
+                row.update(state="observed", processes=summary, isolation=isolation)
+            except Exception:
+                pass  # optional supplement; never disclose exception text or metadata
+        self.rows.append(row)
+        checked_passive(self.rows)
+        return row["state"] == "observed" and len(self.rows) < len(PASSIVE_TIMES)
 
 
 class Registry:
