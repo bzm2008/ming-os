@@ -1,0 +1,182 @@
+name: Ming 27 exact candidate23 independent archive Secure Boot and two A/B baselines
+on:
+  push:
+    branches: [dot/qa23-boot-archive]
+    paths: ['tools/qa/mac23/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  boot23:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/qa23-boot-archive'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      CANDIDATE_SHA: aea70b2b6331f1e987dbbbea2c61446636e960e2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind and fetch exact existing 23 one time
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          cmp <(head -n1 tools/vm27/preservation-request) tools/qa/mac23/request
+          cmp tools/qa/secure-boot27/installed-request tools/qa/mac23/request
+          test "$(tail -n1 tools/vm27/preservation-request)" = slots
+          install -d -m700 "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/mac23-public" "$RUNNER_TEMP/mac23-secure" "$RUNNER_TEMP/mac23-archive-work" "$RUNNER_TEMP/mac23-secure-work" "$RUNNER_TEMP/mac23-verified"
+          read -r run sha digest bytes extra < tools/qa/mac23/request
+          test -z "$extra"
+          test "$run $sha $digest $bytes" = '52780378400 aea70b2b6331f1e987dbbbea2c61446636e960e2 174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4 1860247552'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch=="codex/ming-os-27-release" and .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '[.jobs[]|select(.name=="image" and .id==163367455969 and .conclusion=="success")]|length==1'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/candidate"
+          jq -e --arg sha "$sha" --arg digest "$digest" --argjson bytes "$bytes" '.source_commit==$sha and .iso_sha256==$digest and .iso_size==$bytes and .architecture=="amd64" and .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/candidate/build.json"
+          jq -e '.production_signed==false and .ship_authorized==false and .compressed_readback==true' "$RUNNER_TEMP/candidate/profile.json"
+          jq -e '.ok==true and .rootfs.errors==[]' "$RUNNER_TEMP/candidate/audit.json"
+          test "$(stat -c%s "$RUNNER_TEMP/candidate/ming-os-27.0.0-amd64.iso")" = "$bytes"
+          echo "$digest  $RUNNER_TEMP/candidate/ming-os-27.0.0-amd64.iso" | sha256sum -c -
+      - id: tools
+        name: Prepare pinned authenticated Debian container and host KVM tools
+        timeout-minutes: 15
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          docker build -t ming23-boot-lab - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -o APT::Get::AllowUnauthenticated=false update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -o APT::Get::AllowUnauthenticated=false -yqq install --no-install-recommends ca-certificates && \
+              rm -f /etc/apt/sources.list.d/debian.sources && printf '%s\n' \
+              'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie main contrib non-free-firmware' \
+              'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian trixie-updates main contrib non-free-firmware' \
+              'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://security.debian.org/debian-security trixie-security main contrib non-free-firmware' >/etc/apt/sources.list && \
+              apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -o APT::Get::AllowUnauthenticated=false update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -o APT::Get::AllowUnauthenticated=false -yqq install --no-install-recommends ca-certificates qemu-system-x86 qemu-utils fdisk e2fsprogs util-linux seabios ovmf python3-virt-firmware python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng sbsigntool mtools xorriso squashfs-tools initramfs-tools-bin zstd kmod openssl jq cpio xz-utils
+          DOCKER
+          sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk minisign squashfs-tools xorriso python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-guestfs
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+      - id: packages
+        name: Independently authenticate exact Debian packages (no real keys)
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --security-opt=no-new-privileges \
+            -v "$PWD/tools/qa/mac23:/qa:ro" -v "$RUNNER_TEMP/mac23-verified:/verified" \
+            -w /verified ming23-boot-lab bash /qa/fetch-debian23.sh
+      - id: archive
+        name: Offline exact ISO archive and PE readback
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nosuid,nodev,noexec,size=1g -e HOME=/tmp \
+            -v "$PWD/tools:/src/tools:ro" -v "$RUNNER_TEMP/candidate:/media:ro" \
+            -v "$RUNNER_TEMP/mac23-verified:/verified:ro" -v "$RUNNER_TEMP/mac23-archive-work:/work" \
+            -v "$RUNNER_TEMP/mac23-public:/report" -w /src ming23-boot-lab bash tools/qa/mac23/readback23.sh
+      - id: secure
+        name: Enrolled Secure Boot optical install and disk-only login
+        if: ${{ !cancelled() && steps.packages.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 28
+        run: |
+          set -Eeuo pipefail
+          test "$(df -B1 --output=avail "$RUNNER_TEMP/mac23-secure-work" | tail -n1)" -ge 32212254720
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --device=/dev/kvm --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+            -e HOME=/tmp -e CANDIDATE_SHA -e LC_ALL=C.UTF-8 -e OMP_THREAD_LIMIT=1 \
+            -v "$PWD/tools/vm27:/src/tools/vm27:ro" -v "$PWD/tools/iso27:/src/tools/iso27:ro" \
+            -v "$PWD/desktop/shell:/src/desktop/shell:ro" -v "$PWD/tools/qa/secure-boot27:/src/tools/qa/secure-boot27:ro" \
+            -v "$RUNNER_TEMP/mac23-secure-work:/tmp" -v "$RUNNER_TEMP/candidate:/media:ro" \
+            -v "$RUNNER_TEMP/mac23-verified/root:/ca:ro" -v "$RUNNER_TEMP/mac23-secure:/report" -w /src \
+            ming23-boot-lab timeout -k 10s 25m python3 -IB tools/qa/secure-boot27/installed.py
+          jq -e '.passed and .disk_only_login and .secure_boot_installed_verified and .runtime.SecureBoot==1 and .runtime.SetupMode==0 and (.runtime.lockdown=="integrity" or .runtime.lockdown=="confidentiality")' "$RUNNER_TEMP/mac23-secure/installed-result.json"
+      - id: c04
+        name: C04 independently signed archival source, same-disk A/B through exact23
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 38
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: c04
+        run: |
+          set -Eeuo pipefail
+          read -r oldrun oldsha olddigest oldbytes < <(python3 -B tools/vm27/preservation_pin.py c04)
+          test "$oldrun $oldsha $olddigest $oldbytes" = '52245909844 840c035ac465630abb3e45ed395cd2292239c8bb 83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad 1859053568'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$oldrun" | jq -e --arg sha "$oldsha" '.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch=="codex/ming-os-27-rc3" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$oldrun/jobs" | jq -e 'any(.jobs[];.name=="image" and .conclusion=="success")'
+          gh run download "$oldrun" -n "ming27-beta-$oldsha" --dir "$RUNNER_TEMP/c04"
+          unset GH_TOKEN
+          trap 'if test -d "$RUNNER_TEMP/preservation"; then mv "$RUNNER_TEMP/preservation" "$RUNNER_TEMP/mac23-c04-preservation"; fi' EXIT
+          bash tools/vm27/preservation-source.sh
+          sudo timeout --kill-after=15s 2100s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" BASELINE=c04 LIBGUESTFS_BACKEND=direct MING_BOOT_SPLASH_WITNESS=1 /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
+          sudo test ! -L "$RUNNER_TEMP/preservation/report.json"
+          sudo jq -e --arg baseline c04 -f tools/qa/mac23/ab23-gate.jq "$RUNNER_TEMP/preservation/report.json"
+      - id: preview
+        name: Public 26.4.5-preview.1 independently signed source, same-disk A/B through exact23
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 42
+        env:
+          BASELINE: preview1
+        run: |
+          set -Eeuo pipefail
+          test ! -e "$RUNNER_TEMP/preservation"
+          trap 'if test -d "$RUNNER_TEMP/preservation"; then mv "$RUNNER_TEMP/preservation" "$RUNNER_TEMP/mac23-preview1-preservation"; fi' EXIT
+          bash tools/vm27/preservation-source.sh
+          test "$(stat -c%s "$RUNNER_TEMP/ming-os-26.4.5-preview.1-home-amd64-preview1.iso")" = 2258288640
+          sudo timeout --kill-after=15s 2100s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" BASELINE=preview1 LIBGUESTFS_BACKEND=direct MING_BOOT_SPLASH_WITNESS=1 /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
+          sudo test ! -L "$RUNNER_TEMP/preservation/report.json"
+          sudo jq -e --arg baseline preview1 -f tools/qa/mac23/ab23-gate.jq "$RUNNER_TEMP/preservation/report.json"
+      - name: Require all independent outcomes
+        if: always()
+        env:
+          PACKAGES: ${{ steps.packages.outcome }}
+          ARCHIVE: ${{ steps.archive.outcome }}
+          SECURE: ${{ steps.secure.outcome }}
+          C04: ${{ steps.c04.outcome }}
+          PREVIEW: ${{ steps.preview.outcome }}
+        run: |
+          test "$PACKAGES" = success && test "$ARCHIVE" = success && test "$SECURE" = success && test "$C04" = success && test "$PREVIEW" = success
+      - name: Export only allowlisted synthetic results
+        if: always()
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          out="$RUNNER_TEMP/mac23-public"
+          test -d "$out" && test ! -L "$out"
+          secure="$RUNNER_TEMP/mac23-secure/installed-result.json"
+          if test -f "$secure" && test ! -L "$secure"; then
+            jq '{passed,disk_only_login,secure_boot_installed_verified,physical_hardware,
+              runtime:(.runtime|{SecureBoot,SetupMode,lockdown}),candidate:(.candidate|{source_commit,iso_sha256,iso_size,version})}' "$secure" > "$out/secure-installed.json"
+          fi
+          chain="$RUNNER_TEMP/mac23-secure/installed-chain.json"
+          if test -f "$chain" && test ! -L "$chain"; then
+            jq '{sha256,signer_authorities,fallback_matches,grub_config_sha256}' "$chain" > "$out/secure-installed-chain.json"
+          fi
+          for base in c04 preview1; do
+            source="$RUNNER_TEMP/mac23-$base-preservation/report.json"
+            if sudo test -f "$source"; then
+              sudo test ! -L "$source"
+              sudo jq -e -f tools/qa/mac23/ab23-public.jq "$source" > "$out/$base-semantic.json"
+            fi
+          done
+          find "$out" -maxdepth 1 -type f -printf '%f %s bytes\n'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-exact23-archive-secure-ab-proof
+          path: |
+            ${{ runner.temp }}/mac23-public/*.json
+            ${{ runner.temp }}/mac23-public/kernel-pe.txt
+            ${{ runner.temp }}/mac23-public/debian-index-sha256.txt
+          if-no-files-found: warn
+          retention-days: 14
