@@ -3,6 +3,7 @@
 
 
 import argparse
+import errno
 import importlib
 import importlib.util
 import functools
@@ -1743,34 +1744,53 @@ class StoreController:
             raise ValueError("无法确认安装版本，请刷新软件源。")
         return policy.review(target, name, version, local=False)
 
+    @staticmethod
+    def _personal_stage_base(size, margin):
+        explicit = os.environ.get("XDG_RUNTIME_DIR")
+        runtime = pathlib.Path(explicit or ("/run/user/%s" % os.getuid()))
+        # Never require a large file to fit in the per-user runtime tmpfs.
+        if (size <= 96 * 1024**2 and runtime.is_absolute() and runtime.is_dir()
+                and shutil.disk_usage(runtime).free >= size + margin):
+            return runtime
+        return pathlib.Path.home() / ".cache"
+
+    @staticmethod
+    def _check_personal_stage_space(policy, base, size):
+        # Selection preview must not create any staging directory.
+        probe = base if base.exists() else base.parent
+        free = shutil.disk_usage(probe).free
+        if free < size + policy.MARGIN:
+            raise policy.Refused("个人安装暂存需要 %s（含 %s 余量），可用 %s。请释放空间后重试。" %
+                                 (policy.magnitude(size + policy.MARGIN),
+                                  policy.magnitude(policy.MARGIN), policy.magnitude(free)),
+                                 "insufficient_space")
+
     def dependency_preview(self, detail):
         policy = self.core.install_review()
         plan = policy.load().preview(detail["path"], detail["package"], detail["version"], local=True)
         try:
             policy.check(plan)
+            size = plan["primary"]["archive_bytes"]
+            self._check_personal_stage_space(policy, self._personal_stage_base(size, policy.MARGIN), size)
         except policy.Refused as error:
             return plan, str(error)
+        except OSError:
+            return plan, "无法检查个人安装暂存目录，请确认个人目录可用后重试。"
         return plan, ""
 
-    def stage_local_deb(self, source, runtime_root=None, reviewed=None, approval=None):
+    def stage_local_deb(self, source, runtime_root=None, reviewed=None, approval=None, *, policy=None):
         if reviewed is None:
             reviewed = _local_deb_stamp(source)
         detail = self.local_deb_detail(source)
         source_path = pathlib.Path(detail["path"])
         request_id = secrets.token_hex(16)
-        policy = self.core.install_review()
+        policy = policy or self.core.install_review()
         if runtime_root:
             root = pathlib.Path(runtime_root)
         else:
-            explicit = os.environ.get("XDG_RUNTIME_DIR")
-            base = pathlib.Path(explicit or ("/run/user/%s" % os.getuid()))
-            # A large DEB must not fill a small /run tmpfs. Keep the transient
-            # copy in this owner's private disk cache in that case.
-            if (not base.is_absolute() or not base.is_dir()
-                    or shutil.disk_usage(base).free < reviewed[-1] + policy.MARGIN
-                    or reviewed[-1] > 96 * 1024**2):
-                base = pathlib.Path.home() / ".cache"
             try:
+                base = self._personal_stage_base(reviewed[-1], policy.MARGIN)
+                self._check_personal_stage_space(policy, base, reviewed[-1])
                 root = policy.prepare_stage(base)
             except OSError as exc:
                 raise ValueError(policy.STAGE_ERROR) from exc
@@ -1781,8 +1801,7 @@ class StoreController:
             if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
                     or info.st_mode & 0o077 or root.resolve(strict=True) != root):
                 raise ValueError("暂存目录需要为你的私有文件夹，请检查目录权限。")
-            if shutil.disk_usage(root).free < reviewed[-1] + policy.MARGIN:
-                raise ValueError("可用空间不足，无法暂存安装包。请释放空间后重试。")
+            self._check_personal_stage_space(policy, root, reviewed[-1])
         except OSError as error:
             raise ValueError("无法访问私有暂存目录，请检查磁盘与账户权限。") from error
         target = root / (policy.staged_name(request_id, approval) if approval else request_id + ".deb")
@@ -1803,8 +1822,12 @@ class StoreController:
                             or _local_deb_stamp(source) != reviewed
                             or target_stream.tell() != source_stat.st_size):
                         raise LocalDebChanged()
-            except Exception:
+            except Exception as exc:
                 _unlink_if_exists(target)
+                if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                    raise policy.Refused("写入个人安装暂存时空间不足，需要 %s（含余量）。请释放空间后重试。" %
+                                         policy.magnitude(reviewed[-1] + policy.MARGIN),
+                                         "insufficient_space") from None
                 raise
         finally:
             os.close(source_fd)
@@ -1816,12 +1839,15 @@ class StoreController:
                 "ok": False, "state": "live_blocked",
                 "message": "Live 模式只能浏览。请先安装系统并完成账户设置。",
             }
+        policy = self.core.install_review()
         try:
             if approval is None and self.command_runner is subprocess.run:
                 return {"state":"dependency_failed", "message":"请先检查依赖并确认此次安装。"}
-            staged = self.stage_local_deb(source, reviewed=reviewed, approval=approval)
+            staged = self.stage_local_deb(source, reviewed=reviewed, approval=approval, policy=policy)
         except LocalDebChanged:
             return {"ok": False, "state": "file_changed", "message": "安装包已变化，请重新读取并确认。"}
+        except policy.Refused as exc:
+            return {"ok": False, "state": exc.code, "message": str(exc)}
         try:
             if self.command_runner is subprocess.run:
                 # Fail before asking for a password if any part of the

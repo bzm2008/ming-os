@@ -765,8 +765,11 @@ class PackageInstaller:
         office = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(office)
         try:
-            with office.staged_install(inspected["file"], self.environ.get("PKEXEC_UID"), plan) as command:
+            with office.staged_install(inspected["file"], self.environ.get("PKEXEC_UID"), plan,
+                                       validate_stage=policy.is_system_stage) as command:
                 code, output, _ = self._call(command, timeout=None)
+        except office.SpaceRefused as exc:
+            raise policy.Refused(str(exc), "insufficient_space") from None
         except (OSError, ValueError, office.Refused):
             raise policy.Refused("仅能通过商店确认已核对的官方 WPS 安装包。请检查文件与暂存空间。",
                                  "integrity_failed") from None

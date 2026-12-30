@@ -4,16 +4,19 @@ No file path, package name, URL, executable, version or command is supplied by
 the approval response. It can only confirm one locally computed transaction.
 """
 import contextlib
+import errno
+import fcntl
 import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import select
 import shutil
 import stat
-import tempfile
+import sys
 import time
 
 DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -124,8 +127,12 @@ def check(plan, *, expected=None, online=route_available, space=shutil.disk_usag
         raise Refused(CHANGED, "candidate_changed")
     if plan["needs_network"] and not online():
         raise Refused(OFFLINE, "network_failed")
-    if min(space("/").free,space("/var").free) < MARGIN + plan["download_bytes"] + max(0,plan["installed_bytes"]):
-        raise Refused("磁盘可用空间不足，清理空间后请重新检查。", "insufficient_space")
+    free = min(space("/").free, space("/var").free)
+    needed = MARGIN + plan["download_bytes"] + max(0, plan["installed_bytes"])
+    if free < needed:
+        raise Refused("系统安装空间不足：预计需要 %s（含依赖与 %s 余量），可用 %s。"
+                      "请释放系统空间后重新检查。" %
+                      (magnitude(needed), magnitude(MARGIN), magnitude(free)), "insufficient_space")
     return plan
 
 
@@ -254,36 +261,332 @@ def private_source(path, uid, home):
     return fd, info, match[1]
 
 
+_STAGE_ADMIN_UID = 0
+_SYSTEM_STAGE_ROOTS = (Path("/var/cache"), Path("/var/tmp"))
+_STORAGE_ALLOWLIST = Path("/etc/ming-os/storage27.json")
+_STORAGE_MOUNT_ROOT = Path("/mnt/ming-storage")
+_STAGE_NAME = re.compile(r"ming-install27-([a-f0-9]{32})-[a-f0-9]{16}")
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+
+
+def _boot_id():
+    try:
+        raw = Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip().replace("-", "")
+        if re.fullmatch(r"[a-f0-9]{32}", raw):
+            return raw
+    except OSError:
+        pass
+    return "0" * 32
+
+
+def _device(info):
+    return "%d:%d" % (os.major(info.st_dev), os.minor(info.st_dev))
+
+
+def _drive(device):
+    node = (Path("/sys/dev/block") / device).resolve(strict=True)
+    if any(p.startswith(("usb", "mmc", "virtual", "firewire", "thunderbolt")) for p in node.parts):
+        raise ValueError("not a verified internal disk")
+    drive = node.parent if (node / "partition").is_file() else node
+    if ((drive / "removable").read_text().strip() != "0"
+            or (drive / "ro").read_text().strip() != "0"):
+        raise ValueError("not a writable fixed disk")
+    return drive
+
+
+def _mounts():
+    rows = {}
+    for line in Path("/proc/self/mountinfo").read_text(errors="surrogateescape").splitlines():
+        left, sep, right = line.partition(" - ")
+        fields, fs = left.split(), right.split()
+        if sep and len(fields) >= 6 and fs:
+            path = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), fields[4])
+            rows[Path(path)] = int(fields[0]), fields[2], fields[3], fs[0], fields[5].split(",")
+    return rows
+
+
+def _trusted_directory(path, *, sticky=False):
+    """Pin trusted root-owned ancestors, never user-chosen paths or symlinks."""
+    if not path.is_absolute() or ".." in path.parts:
+        raise OSError(errno.EINVAL, "invalid staging directory")
+    parent = os.open("/", _DIR)
+    try:
+        for i, part in enumerate(path.parts[1:], 1):
+            child = os.open(part, _DIR, dir_fd=parent)
+            os.close(parent)
+            parent = child
+            info = os.fstat(parent)
+            sticky_leaf = sticky and i == len(path.parts) - 1 and info.st_mode & stat.S_ISVTX
+            if info.st_uid != _STAGE_ADMIN_UID or (info.st_mode & 0o022 and not sticky_leaf):
+                raise OSError(errno.EPERM, "untrusted staging directory")
+        return parent
+    except BaseException:
+        os.close(parent)
+        raise
+
+
+def _approved_stage_mounts():
+    """Return only administrator-approved fixed data filesystems, not personal paths."""
+    if sys.platform != "linux":
+        return {}
+    try:
+        where = _trusted_directory(_STORAGE_ALLOWLIST.parent)
+        try:
+            config = os.open(_STORAGE_ALLOWLIST.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                             dir_fd=where)
+        finally:
+            os.close(where)
+        with os.fdopen(config, "rb") as stream:
+            meta = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != _STAGE_ADMIN_UID
+                    or meta.st_mode & 0o022 or meta.st_size > 8192):
+                return {}
+            value = json.loads(stream.read(8193))
+        joined = value["joined"]
+        if (not isinstance(joined, list) or len(joined) > 32 or
+                any(not isinstance(u, str) or not _UUID.fullmatch(u) for u in joined)):
+            return {}
+        rows = _mounts()
+        # An unrecognized system disk cannot validate alternatives safely.
+        protected = {_drive(_device(Path(p).stat())) for p in ("/", "/var", "/usr", "/home", "/boot")}
+    except (OSError, KeyError, ValueError, TypeError, RuntimeError):
+        return {}
+    approved = {}
+    for uuid in dict.fromkeys(joined):
+        where = _STORAGE_MOUNT_ROOT / uuid
+        try:
+            mount, device, source, fs, options = rows[where]
+            metadata = (Path("/dev/disk/by-uuid") / uuid).stat()
+            if (source != "/" or fs not in ("ext4", "xfs") or "rw" not in options
+                    or not stat.S_ISBLK(metadata.st_mode) or _drive(device) in protected
+                    or device != "%d:%d" % (os.major(metadata.st_rdev), os.minor(metadata.st_rdev))
+                    or sum(row[1] == device for row in rows.values()) != 1
+                    or any(os.path.lexists(where / name)
+                           for name in ("etc/os-release", "Windows", "EFI", "boot", "Recovery"))):
+                continue
+            approved[where] = (mount, device)
+        except (KeyError, OSError, ValueError, RuntimeError):
+            continue
+    return approved
+
+
+def _system_stage_roots():
+    return (*_SYSTEM_STAGE_ROOTS, *_approved_stage_mounts())
+
+
+def _mount_id(fd):
+    if sys.platform != "linux":
+        return None
+    for row in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines():
+        if row.startswith("mnt_id:"):
+            return int(row.split()[1])
+    raise OSError(errno.EIO, "staging mount identity unavailable")
+
+
+def _same_mount(left, right):
+    return (os.fstat(left).st_dev == os.fstat(right).st_dev and _mount_id(left) == _mount_id(right))
+
+
+def _open_stage_anchor(path):
+    baseline = _approved_stage_mounts().get(path) if path not in _SYSTEM_STAGE_ROOTS else None
+    if path not in _SYSTEM_STAGE_ROOTS and baseline is None:
+        raise OSError(errno.EPERM, "not an approved staging disk")
+    fd = _trusted_directory(path, sticky=(path == Path("/var/tmp")))
+    try:
+        if (baseline is not None and baseline != (_mount_id(fd), _device(os.fstat(fd)))
+                or os.fstatvfs(fd).f_flag & os.ST_RDONLY):
+            raise OSError(errno.EPERM, "staging mount changed or not writable")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _free_bytes(fd):
+    statvfs = os.fstatvfs(fd)
+    return max(0, statvfs.f_bavail) * (statvfs.f_frsize or statvfs.f_bsize)
+
+
+def _trusted_stage_free(path):
+    fd = _open_stage_anchor(path)
+    try:
+        _reap_system_stage(fd)
+        return _free_bytes(fd)
+    finally:
+        os.close(fd)
+
+
+def _space_refusal(size, free):
+    return Refused("安装暂存空间不足：需要 %s（含 %s 余量），可用 %s。"
+                   "请清理系统盘，或由管理员配置受信任的数据盘。" %
+                   (magnitude(size + MARGIN), magnitude(MARGIN), magnitude(free)), "insufficient_space")
+
+
+def _choose_system_stage(size):
+    largest = 0
+    for root in _system_stage_roots():
+        try:
+            free = _trusted_stage_free(root)
+        except (OSError, ValueError):
+            continue
+        largest = max(largest, free)
+        if free >= size + MARGIN:
+            return root
+    raise _space_refusal(size, largest)
+
+
+def is_system_stage(path):
+    """Check the exact root-owned service staging location before WPS uses it."""
+    path = Path(path)
+    if path.name != "reviewed.deb" or not _STAGE_NAME.fullmatch(path.parent.name):
+        return False
+    try:
+        anchor = _open_stage_anchor(path.parent.parent)
+        try:
+            folder = os.open(path.parent.name, _DIR, dir_fd=anchor)
+            try:
+                meta = os.fstat(folder)
+                return (_same_mount(anchor, folder) and meta.st_uid == _STAGE_ADMIN_UID
+                        and stat.S_IMODE(meta.st_mode) == 0o700)
+            finally:
+                os.close(folder)
+        finally:
+            os.close(anchor)
+    except (OSError, ValueError):
+        return False
+
+
+def _reap_system_stage(anchor):
+    """Opportunistically recover the root-only artifact from interrupted boots."""
+    boot = _boot_id()
+    if boot == "0" * 32:
+        return
+    for name in os.listdir(anchor):
+        previous = _STAGE_NAME.fullmatch(name)
+        if not previous or previous[1] in (boot, "0" * 32):
+            continue
+        try:
+            fd = os.open(name, _DIR, dir_fd=anchor)
+            try:
+                info = os.fstat(fd)
+                if (info.st_uid != _STAGE_ADMIN_UID or stat.S_IMODE(info.st_mode) != 0o700
+                        or not _same_mount(anchor, fd)):
+                    continue
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                children = os.listdir(fd)
+                if children == ["reviewed.deb"]:
+                    data = os.stat("reviewed.deb", dir_fd=fd, follow_symlinks=False)
+                    if (not stat.S_ISREG(data.st_mode) or data.st_uid != _STAGE_ADMIN_UID
+                            or data.st_nlink != 1 or stat.S_IMODE(data.st_mode) != 0o600):
+                        continue
+                    os.unlink("reviewed.deb", dir_fd=fd)
+                elif children:
+                    continue
+                if os.path.samestat(info, os.stat(name, dir_fd=anchor, follow_symlinks=False)):
+                    os.rmdir(name, dir_fd=anchor)
+            finally:
+                os.close(fd)
+        except OSError:
+            continue
+
+
+def _copy_reviewed_data(source, result, size):
+    remaining = size
+    while remaining:
+        chunk = source.read(min(1024**2, remaining))
+        if not chunk:
+            raise Refused(CHANGED, "file_changed")
+        result.write(chunk)
+        remaining -= len(chunk)
+    if source.read(1):
+        raise Refused(CHANGED, "file_changed")
+    result.flush()
+    os.fsync(result.fileno())
+
+
 @contextlib.contextmanager
 def authorized_copy(path, caller):
-    """Use a root-owned immutable-to-the-caller copy for the full APT transaction."""
+    """Pin an independently measured, root-only copy throughout APT."""
     if not caller:
-        # An already privileged administrator script (including offline
-        # package checks) still goes through the same APT trust checks.
+        # Offline already-privileged verification keeps its existing path.
         yield path, None
         return
     import pwd
-    if not re.fullmatch("[1-9][0-9]{3,4}",caller):
+    if not re.fullmatch("[1-9][0-9]{3,4}", caller):
         raise Refused(CHANGED, "file_changed")
     user = pwd.getpwuid(int(caller))
-    fd, info, expected = private_source(Path(path),user.pw_uid,Path(user.pw_dir))
-    with os.fdopen(fd,"rb") as stream:
-        if shutil.disk_usage("/var/tmp").free < info.st_size + MARGIN:
-            raise Refused("系统盘没有足够的临时空间。请清理后重试。","insufficient_space")
-        with tempfile.TemporaryDirectory(prefix="ming-install-",dir="/var/tmp") as folder:
-            target = Path(folder)/"reviewed.deb"
-            with target.open("xb") as result:
-                os.fchmod(result.fileno(),0o600)
-                remaining = info.st_size
-                while remaining:
-                    chunk = stream.read(min(1024**2,remaining))
-                    if not chunk:
-                        raise Refused(CHANGED, "file_changed")
-                    result.write(chunk)
-                    remaining -= len(chunk)
-                if stream.read(1) or info.st_ctime_ns != os.fstat(fd).st_ctime_ns:
+    fd, info, expected = private_source(Path(path), user.pw_uid, Path(user.pw_dir))
+    with os.fdopen(fd, "rb") as stream:
+        root = _choose_system_stage(info.st_size)
+        anchor = _open_stage_anchor(root)
+        name = f"ming-install27-{_boot_id()}-{secrets.token_hex(8)}"
+        directory = artifact = None
+        created = False
+        try:
+            try:
+                free = _free_bytes(anchor)
+                if free < info.st_size + MARGIN:
+                    raise _space_refusal(info.st_size, free)
+                os.mkdir(name, 0o700, dir_fd=anchor)
+                created = True
+                directory = os.open(name, _DIR, dir_fd=anchor)
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                descriptor = os.open("reviewed.deb", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                     0o600, dir_fd=directory)
+                with os.fdopen(descriptor, "wb") as result:
+                    artifact = os.fstat(result.fileno())
+                    os.fchmod(result.fileno(), 0o600)
+                    _copy_reviewed_data(stream, result, info.st_size)
+                if info.st_ctime_ns != os.fstat(fd).st_ctime_ns:
                     raise Refused(CHANGED, "file_changed")
-            yield str(target), expected
+                # Check the path APT will reopen still identifies the pinned
+                # private directory. Only root can change the mounted disk.
+                checked = _open_stage_anchor(root)
+                try:
+                    if (not os.path.samestat(os.fstat(anchor), os.fstat(checked))
+                            or not _same_mount(anchor, checked) or not _same_mount(anchor, directory)
+                            or not os.path.samestat(os.fstat(directory),
+                                                    os.stat(name, dir_fd=checked, follow_symlinks=False))):
+                        raise Refused(STAGE_ERROR, "file_changed")
+                finally:
+                    os.close(checked)
+            except OSError as exc:
+                if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                    raise _space_refusal(info.st_size, _free_bytes(anchor)) from None
+                raise
+            yield str(root / name / "reviewed.deb"), expected
+        finally:
+            if directory is None:
+                try:
+                    if created:
+                        os.rmdir(name, dir_fd=anchor)
+                finally:
+                    os.close(anchor)
+            else:
+                _finish_system_stage(anchor, directory, name, artifact)
+
+
+def _finish_system_stage(anchor, directory, name, artifact):
+    if directory is None:
+        return
+    try:
+        if artifact is not None:
+            try:
+                entry = os.stat("reviewed.deb", dir_fd=directory, follow_symlinks=False)
+                if os.path.samestat(entry, artifact):
+                    os.unlink("reviewed.deb", dir_fd=directory)
+            except FileNotFoundError:
+                pass  # WPS can already have moved this exact file.
+        if os.path.samestat(os.fstat(directory), os.stat(name, dir_fd=anchor, follow_symlinks=False)):
+            os.rmdir(name, dir_fd=anchor)
+    except OSError:
+        # A failed cleanup (e.g. a detached data disk) must not relabel
+        # a completed package transaction as failed or trigger reinstallation.
+        pass
+    finally:
+        os.close(directory)
+        os.close(anchor)
 
 
 def confirm_packet(plan):

@@ -207,3 +207,77 @@ def test_running_client_guard_has_exact_boundaries_and_does_not_signal(tmp_path)
         with pytest.raises(review.Refused) as missing:
             review.ensure_client_closed(name,tmp_path/"unknown")
         assert missing.value.code=="package_busy"
+
+
+def test_privileged_copy_reports_exact_capacity_and_uses_only_eligible_volume(tmp_path, monkeypatch):
+    # Simulate differing measured filesystem capacities without filling the host.
+    local = tmp_path / "small"
+    trusted = tmp_path / "admin-data"
+    unsupported = tmp_path / "unverified"
+    for root in (local, trusted, unsupported):
+        root.mkdir(mode=0o700)
+    monkeypatch.setattr(review, "_system_stage_roots", lambda: (local, trusted))
+    space = {local: 100, trusted: review.MARGIN + 1024, unsupported: 2**42}
+    monkeypatch.setattr(review, "_trusted_stage_free", space.__getitem__)
+    assert review._choose_system_stage(1024) == trusted
+    space[trusted] -= 1
+    with pytest.raises(review.Refused, match="需要.*可用") as exc:
+        review._choose_system_stage(1024)
+    assert exc.value.code == "insufficient_space" and str(unsupported) not in str(exc.value)
+
+
+def test_auth_copy_does_not_leave_bytes_when_copy_cannot_finish(tmp_path, monkeypatch):
+    import errno
+    import pwd
+    source = tmp_path / "source.deb"
+    source.write_bytes(b"test file data")
+    root = tmp_path / "secure"
+    root.mkdir(mode=0o700)
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_uid=uid, pw_dir=str(tmp_path)))
+
+    def private(path, uid, home):
+        fd = os.open(source, os.O_RDONLY)
+        return fd, os.fstat(fd), "a"*64
+
+    monkeypatch.setattr(review, "private_source", private)
+    monkeypatch.setattr(review, "_choose_system_stage", lambda size: root)
+    monkeypatch.setattr(review, "_trusted_stage_free", lambda path: review.MARGIN + 4096)
+    monkeypatch.setattr(review, "_open_stage_anchor", lambda path: os.open(path, os.O_RDONLY | os.O_DIRECTORY))
+    monkeypatch.setattr(review, "_same_mount", lambda left, right: True)
+
+    def fail(_stream, result, _size):
+        result.write(b"partial")
+        raise OSError(errno.ENOSPC, "expected")
+
+    monkeypatch.setattr(review, "_copy_reviewed_data", fail)
+    with pytest.raises(review.Refused, match="需要.*可用") as exc:
+        with review.authorized_copy(str(source), "1000"):
+            pytest.fail("must never expose a partial file to APT")
+    assert exc.value.code == "insufficient_space"
+    assert not list(root.iterdir())
+    assert source.read_bytes() == b"test file data"
+
+
+def test_reclaims_only_previous_boot_root_private_install_copies(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, "_boot_id", lambda: "b"*32)
+    previous = tmp_path / ("ming-install27-" + "a"*32 + "-" + "1"*16)
+    current = tmp_path / ("ming-install27-" + "b"*32 + "-" + "1"*16)
+    unknown = tmp_path / ("ming-install27-" + "a"*32 + "-" + "2"*16)
+    pointed_to = tmp_path / "keep-private"
+    for p in (previous, current, unknown, pointed_to):
+        p.mkdir(mode=0o700)
+    for p in (previous, current, pointed_to):
+        debris = p / "reviewed.deb"
+        debris.write_bytes(b"synthetic")
+        debris.chmod(0o600)
+    (unknown / "reviewed.deb").symlink_to(pointed_to / "reviewed.deb")
+    monkeypatch.setattr(review, "_STAGE_ADMIN_UID", os.getuid())
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        review._reap_system_stage(fd)
+    finally:
+        os.close(fd)
+    assert not previous.exists()
+    assert (current / "reviewed.deb").read_bytes() == b"synthetic"
+    assert (unknown / "reviewed.deb").is_symlink()
+    assert (pointed_to / "reviewed.deb").read_bytes() == b"synthetic"

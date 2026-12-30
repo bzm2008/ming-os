@@ -62,6 +62,10 @@ class Refused(Exception):
     pass
 
 
+class SpaceRefused(Refused):
+    pass
+
+
 # The only diagnostics returned by this worker are fixed phase names.
 PHASE = "namespace"
 
@@ -133,12 +137,17 @@ def _private_copy(path):
 
 
 @contextlib.contextmanager
-def staged_install(source, uid, plan):
+def staged_install(source, uid, plan, *, validate_stage=None):
     """Only a previously authorized system copy may be moved out of PrivateTmp."""
     verify_plan(plan)
     need(os.geteuid() == 0 and not plan["needs_network"] and plan["download_bytes"] == 0)
-    need(re.fullmatch(r"/var/tmp/ming-install-[0-9a-z_]{8}/reviewed[.]deb", source))
     origin = Path(source)
+    if validate_stage is None:
+        need(re.fullmatch(r"/var/tmp/ming-install-[0-9a-z_]{8}/reviewed[.]deb", source))
+    else:
+        # The caller verifies the exact currently mounted root and the
+        # root-only directory, not a path received from the user.
+        need(validate_stage(origin))
     _private_copy(origin)
     cache = Path("/var/cache")
     need(cache.resolve(strict=True) == cache and cache.lstat().st_uid == 0 and not cache.lstat().st_mode & 0o022)
@@ -151,18 +160,32 @@ def staged_install(source, uid, plan):
         except OSError as error:
             if error.errno != errno.EXDEV:
                 raise
-            need(os.statvfs(cache).f_bavail * os.statvfs(cache).f_frsize > SIZE + 64 * 1024**2)
-            with origin.open("rb") as src, dest.open("xb") as out:
-                os.fchmod(out.fileno(), 0o600)
-                remaining = SIZE
-                while remaining:
-                    buf = src.read(min(remaining, 1024**2))
-                    need(buf)
-                    out.write(buf)
-                    remaining -= len(buf)
-                need(not src.read(1))
-                out.flush()
-                os.fsync(out.fileno())
+            def available():
+                info = os.statvfs(cache)
+                return max(0, info.f_bavail) * (info.f_frsize or info.f_bsize)
+
+            required = SIZE + 64 * 1024**2
+            free = available()
+            if free < required:
+                raise SpaceRefused("WPS 的系统保护暂存需要 %.1f MiB（含 64 MiB 余量），系统缓存只剩 %.1f MiB。"
+                                   "未安装 WPS，请释放空间后重试。" % (required / 1024**2, free / 1024**2))
+            try:
+                with origin.open("rb") as src, dest.open("xb") as out:
+                    os.fchmod(out.fileno(), 0o600)
+                    remaining = SIZE
+                    while remaining:
+                        buf = src.read(min(remaining, 1024**2))
+                        need(buf)
+                        out.write(buf)
+                        remaining -= len(buf)
+                    need(not src.read(1))
+                    out.flush()
+                    os.fsync(out.fileno())
+            except OSError as exc:
+                if exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                    raise SpaceRefused("写入 WPS 的系统保护暂存时空间不足；需要 %.1f MiB，当前可用 %.1f MiB。"
+                                       "未安装 WPS。" % (required / 1024**2, available() / 1024**2)) from None
+                raise
         _private_copy(dest)
         yield _worker(COMMON + ("ReadOnlyPaths=" + directory,), "--install-reviewed",
                       token, uid, plan["digest"])

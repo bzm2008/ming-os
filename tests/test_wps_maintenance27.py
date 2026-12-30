@@ -321,6 +321,19 @@ class FreshOnly(unittest.TestCase):
                     with service.staged_install(path,"1000",self.approved()):
                         self.fail("wrong path reached service")
 
+    def test_secondary_root_copy_requires_current_privileged_mount_validation(self):
+        source = "/mnt/ming-storage/example/ming-install27-" + "a"*32 + "-" + "1"*16 + "/reviewed.deb"
+        with patch.object(service.os, "geteuid", return_value=0), \
+                patch.object(service, "_private_copy", side_effect=RuntimeError("checked input")) as check_copy:
+            with self.assertRaises(service.Refused):
+                with service.staged_install(source, "1000", self.approved(), validate_stage=lambda path: False):
+                    self.fail("invalid mount reached protected copy")
+            check_copy.assert_not_called()
+            with self.assertRaisesRegex(RuntimeError, "checked input"):
+                with service.staged_install(source, "1000", self.approved(), validate_stage=lambda path: str(path) == source):
+                    self.fail("sentinel did not run")
+            check_copy.assert_called_once_with(Path(source))
+
 
 class Binding(unittest.TestCase):
     def test_ui_never_substitutes_another_installed_version_after_review(self):
