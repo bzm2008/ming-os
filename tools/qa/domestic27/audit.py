@@ -113,8 +113,14 @@ def check_release_metadata(app, release):
     repo = app["repository"]
     tag = urllib.parse.quote(release["tag"], safe="")
     api = f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
-    value = json.loads(fetch_small(api, {"api.github.com"}))
-    require(value["tag_name"] == release["tag"] and not value["draft"] and not value["prerelease"],
+    return verify_release_metadata(app, release, json.loads(fetch_small(api, {"api.github.com"})))
+
+
+def verify_release_metadata(app, release, value):
+    repo = app["repository"]
+    tag = urllib.parse.quote(release["tag"], safe="")
+    api = f"https://api.github.com/repos/{repo}/releases/tags/{tag}"
+    require(value["tag_name"] == release["tag"] and value["draft"] is False and value["prerelease"] is False,
             "Release draft, prerelease or tag mismatch")
     assets = [item for item in value["assets"] if item["id"] == release["asset_id"]]
     require(len(assets) == 1, "Asset ID missing or ambiguous")

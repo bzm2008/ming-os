@@ -98,6 +98,33 @@ class DailyUpgrade(unittest.TestCase):
             self.assertNotEqual(plan["new"]["payload"]["program"]["sha256"], plan["old"]["payload"]["program"]["sha256"])
             self.assertEqual(plan["new"]["payload"]["desktop"]["exact_entry"], True)
 
+    def test_scoped_fresh_metadata_preserves_the_original_release_checks(self):
+        workflow = WORKFLOW.read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            folder.chmod(0o700)
+            for app in scope.REVIEWS:
+                item, releases, _ = scope.MEDIA["plan"](app)
+                self.assertIn("%s) repo=%s; old=%s; new=%s" % (
+                    app, item["repository"], releases[0]["tag"], releases[1]["tag"]), workflow)
+                for stage, release in zip(("old", "new"), releases):
+                    path = folder / (stage + ".json")
+                    meta = dict(tag_name=release["tag"], draft=False, prerelease=False, published_at="test",
+                                assets=[dict(id=release["asset_id"], name=release["name"], size=release["bytes"],
+                                             browser_download_url=release["url"], digest="sha256:"+release["sha256"])])
+                    path.write_text(json.dumps(meta))
+                    self.assertEqual(scope.verified_metadata(folder, stage, item, release)["sha256"], release["sha256"])
+                    for change in [dict(draft=True), dict(prerelease=True), dict(tag_name="wrong"),
+                                   dict(assets=meta["assets"]*2),
+                                   dict(assets=[dict(meta["assets"][0], digest="sha256:"+"0"*64)])]:
+                        path.write_text(json.dumps(dict(meta, **change)))
+                        with self.assertRaises(ValueError):
+                            scope.verified_metadata(folder, stage, item, release)
+            with self.assertRaises(ValueError):
+                scope.verified_metadata(folder, "../other", item, release)
+            with self.assertRaises(ValueError):
+                scope.verified_metadata(folder, "old", item, release)
+
     def test_no_preseeded_new_archive_or_drift(self):
         app = "motrix"
         good = dict(scope.prior(app), static_only=False, static_run=scope.STATIC_RUN,

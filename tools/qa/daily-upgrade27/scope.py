@@ -62,6 +62,17 @@ def plan(app):
     return data
 
 
+def verified_metadata(folder, stage, item, release):
+    # Read fresh public release JSON from this job only. No paths, CLI tokens
+    # or temporary metadata are embedded in the guest or the uploaded report.
+    require(stage in ("old", "new") and folder.resolve() == folder and folder.is_dir()
+            and folder.stat().st_uid == os.getuid() and not folder.stat().st_mode & 0o077, "metadata root")
+    path = folder / (stage + ".json")
+    require(path.is_file() and path.resolve() == path and path.stat().st_uid == os.getuid()
+            and path.stat().st_nlink == 1 and 0 < path.stat().st_size <= AUDIT["MAX_METADATA"], "metadata file")
+    return AUDIT["verify_release_metadata"](item, release, json.loads(path.read_bytes()))
+
+
 def prepare(app, out):
     require(sys.platform == "linux" and os.geteuid() != 0 and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("CI") == "true" and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -81,7 +92,7 @@ def prepare(app, out):
                                            source_license=release["source_license"])
                 operation = "release-metadata"
                 try:
-                    AUDIT["check_release_metadata"](item, release)
+                    verified_metadata(out.parent / "daily-metadata", stage, item, release)
                     operation = "source-license"
                     AUDIT["check_license"](release)
                     operation = "download"

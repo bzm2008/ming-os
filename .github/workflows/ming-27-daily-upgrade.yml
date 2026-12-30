@@ -54,6 +54,16 @@ jobs:
             .path==".github/workflows/ming-27-release-domestic.yml" and .conclusion=="success"'
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/52522352495/jobs" | jq -e --arg job "inspect ($TARGET)" '
             any(.jobs[]; .name==$job and .conclusion=="success")'
+          # Metadata only, fetched through the existing read-only Actions
+          # client. The anonymous artifact fetcher and VM receive no token.
+          case "$TARGET" in
+            motrix) repo=agalwood/Motrix; old=v2.7.1; new=v2.7.2 ;;
+            marktext) repo=marktext/marktext; old=v0.23.0; new=v0.24.0 ;;
+            *) exit 1 ;;
+          esac
+          install -d -m700 "$RUNNER_TEMP/daily-metadata"
+          gh api "repos/$repo/releases/tags/$old" > "$RUNNER_TEMP/daily-metadata/old.json"
+          gh api "repos/$repo/releases/tags/$new" > "$RUNNER_TEMP/daily-metadata/new.json"
           read -r run sha digest bytes <<< "$IMAGE_PIN"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
             .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
