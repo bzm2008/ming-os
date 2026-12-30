@@ -18,11 +18,11 @@ import sys
 MODE = "wps_protected_remove"
 # Integration 12 remains a recorded failure. Only a new reviewed image
 # and all four product files can be pinned here, never in a request.
-PIN = dict(image='52695203139 6c83cdac6d01db98446635918f92511bf0a2d1da f54aba395e74fe5447af1d9d0180b18cdf867aa698901e09d5c29700fc39ed84 1882394624',
-           build='2700-release-6c83cdac6d01-20261230T063030Z',
-           helper='6907a0af6bcf4d72f9a54ed5f855b587e8f864c239e8e0077f12e986ddee38b6',
+PIN = dict(image='52700667508 5621d4db7bcd28d08541cdaf51802ac963af27ee e55e952d6e59c9748ab63e5ecaced4a925662fff589883e84496e5b19567c147 1882220544',
+           build='2700-release-5621d4db7bcd-20261230T071019Z',
+           helper='c5c9bfd2e11998351da54cd5439b1702ab24bd139b20c2f7ac2294ff706d0c72',
            control='5446811f9ee986dfb6d8db5359111013abebb71ad12de14c34b4e900ee8e32e1',
-           store='36f064dffe1241bd768e5c3f4516d7f7e9c2c52eeadffccb38c294915b505081',
+           store='20f9b874030ed558285ff21b0339c0ff62bd8be00faa06a87896d3f43587d614',
            installer='bd89e2964898d483b97f4e7b950fafea5e221bb9c4ba975b9721ed9f3412f879')
 ROOT = Path("/usr/local/lib/ming-qa-domestic")
 SCRIPT = ROOT / "wps_protection.py"
