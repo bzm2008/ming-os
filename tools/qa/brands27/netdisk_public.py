@@ -45,19 +45,37 @@ def routable(value):
             and not ip.is_reserved and not ip.is_unspecified and not ip.is_loopback)
 
 
-def request(parts):
+def connect(addresses, port):
+    # Let HTTPS use a second upstream A record if the first TCP connection
+    # stalls. Never repeat TLS validation, a GET, a denial or a short body.
+    choices = list(dict.fromkeys(addresses))[:2]
+    check(choices and all(routable(x) for x in choices))
+    for i, addr in enumerate(choices):
+        try:
+            return socket.create_connection((addr, port), timeout=22)
+        except (TimeoutError, ConnectionRefusedError):
+            if i + 1 == len(choices):
+                raise
+
+
+def request(parts, report):
+    report["transfer_step"] = "resolve"
     port = parts.port or 443
     hosts = socket.getaddrinfo(parts.hostname, port, socket.AF_INET, socket.SOCK_STREAM)
     public = {entry[4][0] for entry in hosts}
     check(0 < len(public) <= 64 and all(routable(h) for h in public))
     # Use the validated numeric address for the connection and the original
     # DNS name for both TLS verification and the HTTPS Host header.
-    conn = http.client.HTTPSConnection(parts.hostname, port, timeout=35,
-                                       context=ssl.create_default_context())
-    raw = socket.create_connection((hosts[0][4][0], port), timeout=35)
+    tls = ssl.create_default_context()
+    conn = http.client.HTTPSConnection(parts.hostname, port, timeout=35, context=tls)
+    report["transfer_step"] = "connect"
+    raw = connect([row[4][0] for row in hosts], port)
     try:
         check(raw.getpeername()[0] in public)
-        conn.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=parts.hostname)
+        raw.settimeout(35)
+        report["transfer_step"] = "tls"
+        conn.sock = tls.wrap_socket(raw, server_hostname=parts.hostname)
+        report["transfer_step"] = "headers"
         conn.request("GET", parts.path + ("?" + parts.query if parts.query else ""),
                      headers={"User-Agent":"Ming-Store/1", "Accept-Encoding":"identity"})
         return conn, conn.getresponse()
@@ -80,7 +98,7 @@ def retrieve(dest, report):
     for delegated in (False, True):
         parts = destination(url, delegated)
         report["delegated"] = delegated
-        conn, response = request(parts)
+        conn, response = request(parts, report)
         try:
             if not delegated:
                 report["origin_status"] = response.status
@@ -94,6 +112,7 @@ def retrieve(dest, report):
             check(response.headers.get_all("Content-Length") == [str(SIZE)]
                   and not response.getheader("Transfer-Encoding")
                   and response.getheader("Content-Encoding", "identity") == "identity", "length")
+            report["transfer_step"] = "body"
             with tempfile.TemporaryDirectory(dir=str(dest.parent)) as tmp:
                 artifact = Path(tmp) / "object"
                 with artifact.open("xb") as out:
@@ -106,6 +125,7 @@ def retrieve(dest, report):
                         out.write(data)
                     check(out.tell() == SIZE and not response.read(1), "length")
                 os.link(artifact, dest)
+            report["transfer_step"] = "received"
             return
         finally:
             response.close()

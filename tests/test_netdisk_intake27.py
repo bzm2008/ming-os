@@ -37,6 +37,26 @@ def test_source_is_exactly_the_browser_observation():
         assert not lib["routable"](address)
 
 
+def test_only_a_stalled_connect_can_use_one_other_resolved_address(monkeypatch):
+    socket = lib["socket"]
+    dummy = object()
+    addresses = ["1.1.1.1","1.1.1.1","1.0.0.1","9.9.9.9"]
+    call = Mock(side_effect=[TimeoutError(), dummy])
+    monkeypatch.setattr(socket,"create_connection",call)
+    assert lib["connect"](addresses,443) is dummy
+    assert [c.args[0] for c in call.call_args_list] == [("1.1.1.1",443),("1.0.0.1",443)]
+    call = Mock(side_effect=TimeoutError())
+    monkeypatch.setattr(socket,"create_connection",call)
+    with pytest.raises(TimeoutError):
+        lib["connect"](addresses,443)
+    assert call.call_count == 2
+    call = Mock(side_effect=PermissionError())
+    monkeypatch.setattr(socket,"create_connection",call)
+    with pytest.raises(PermissionError):
+        lib["connect"](addresses,443)
+    assert call.call_count == 1
+
+
 def response(code, body=b"", locations=()):
     remote = io.BytesIO(body)
     headers = Message()
