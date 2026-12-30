@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "stage": "media-preflight-only-no-install",
+  "windows": {
+    "name": "Windows 10 Enterprise LTSC 2021 21H2 x64 EN-US 90-day evaluation",
+    "source": "https://software-download.microsoft.com/download/db/444969d5-f34g-4e03-ac9d-1f9786c69161/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso",
+    "size_bytes": 4898582528,
+    "sha256": "e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5",
+    "publisher_digest_document": "https://download.microsoft.com/download/c/1/1/c11d2ca5-967c-45c0-bc7d-2d9ca3f1fe07/Windows10Enterprise22H2HashValues.pdf",
+    "publisher_digest_document_sha256": "f3bd80fa94b823244d68b88d6c325ce9d83e7d81a08996efe9af307628e896b1"
+  },
+  "ming": {
+    "name": "Ming OS 27.0.0 candidate 23",
+    "run": 52780378400,
+    "commit": "aea70b2b6331f1e987dbbbea2c61446636e960e2",
+    "artifact": "ming27-release-aea70b2b6331f1e987dbbbea2c61446636e960e2",
+    "size_bytes": 1860247552,
+    "sha256": "174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4"
+  }
+}

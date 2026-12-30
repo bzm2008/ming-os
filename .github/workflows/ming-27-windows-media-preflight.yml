@@ -1,0 +1,35 @@
+name: Windows LTSC evaluation media read-only preflight
+on:
+  push:
+    branches: [dot/ming27-windows-benchmark]
+    paths: ['tools/qa/windows-benchmark/media.json']
+permissions:
+  contents: read
+concurrency:
+  group: independent-windows-benchmark
+  cancel-in-progress: false
+jobs:
+  preflight:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-windows-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check disposable runner and read-only tools
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -qq -y install --no-install-recommends p7zip-full poppler-utils
+          df -B1 "$RUNNER_TEMP"
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -gt 6000000000
+      - name: Verify original Microsoft evaluation bytes and record license hashes only
+        run: /usr/bin/python3 -B tools/qa/windows-benchmark/media_preflight.py "$RUNNER_TEMP/windows-license-preflight"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-media-preflight-receipt
+          path: ${{ runner.temp }}/windows-license-preflight/receipt.json
+          retention-days: 7
