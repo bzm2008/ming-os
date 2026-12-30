@@ -360,7 +360,7 @@ class PrivateVM(run.VM):
 
 def main(folder):
     need(__debug__ and sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true'
-         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa21-feedback'
+         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa21-feedback-diagnostics'
          and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and
          os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and folder==Path('/home/runner/work/_temp'),'hosted isolated CI only')
     number,sha,dig,size=pin((HERE/'request').read_text())
