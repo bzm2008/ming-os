@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "purpose": "independent low-memory stock Live desktop comparison (not installed performance)",
+  "purpose": "single final independently approved low-memory stock Live comparison; exact official media, same-host five distros, two lanes each; no installed performance claim",
   "configuration": {
     "vcpus": 2,
     "memory_mib": [
@@ -63,9 +63,9 @@
       "download_timeout_seconds": 1200
     }
   },
-  "harness_revision": 3,
+  "harness_revision": 4,
   "instrument_medium": "usb-removable",
-  "retry_of_run": 52745599351,
+  "retry_of_run": 52754238811,
   "case_memory_mib": {
     "ming": [
       2048,
@@ -88,9 +88,12 @@
       4096
     ]
   },
-  "historical_calibration": {
-    "mint": [
-      4096
-    ]
+  "historical_runs": [
+    52745599351,
+    52754238811
+  ],
+  "historical_run_review": {
+    "52745599351": "Intel hosted runner; one independent Mint4 GiB idle series eligible; preserve separately",
+    "52754238811": "AMD hosted runner; original five verified artifacts and desktop/diagnostic limitations retained; no comparable resource series"
   }
 }
