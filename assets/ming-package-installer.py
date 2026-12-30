@@ -99,11 +99,80 @@ class PackageInstaller:
             if self.logger is not None:
                 self.logger(line)
             else:
-                self.log_path.parent.mkdir(parents=True, exist_ok=True)
-                with self.log_path.open("a", encoding="utf-8") as handle:
-                    handle.write(line + "\n")
+                self._append_private_log(line)
         except OSError:
+            # Logging must not turn a completed package transaction into a
+            # second install. An unverifiable journal never authorizes work.
             pass
+
+    def _append_private_log(self, line):
+        """Append one diagnostic without inheriting a caller's permissive umask."""
+        path = self.log_path.absolute()
+        if os.name != "posix":
+            # Non-Linux test host only. The privileged service is Linux-only.
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+            return
+        uid = os.geteuid()
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        parent = os.open(path.anchor, directory_flags)
+        try:
+            for name in path.parent.parts[1:]:
+                if name in ("", ".", ".."):
+                    return
+                try:
+                    child = os.open(name, directory_flags, dir_fd=parent)
+                except FileNotFoundError:
+                    # /var/log normally exists. Only create private subfolders
+                    # under an existing directory of our own.
+                    base = os.fstat(parent)
+                    if base.st_uid != uid or base.st_mode & 0o022:
+                        return
+                    os.mkdir(name, 0o700, dir_fd=parent)
+                    child = os.open(name, directory_flags, dir_fd=parent)
+                os.close(parent)
+                parent = child
+            info = os.fstat(parent)
+            if info.st_uid != uid or info.st_mode & 0o022:
+                return
+            try:
+                previous = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                previous = None
+
+            def regular(st):
+                return (stat.S_ISREG(st.st_mode) and st.st_uid == uid and st.st_nlink == 1
+                        and not st.st_mode & 0o7111)
+
+            if previous is not None and (not regular(previous) or previous.st_mode & 0o600 != 0o600):
+                return
+            flags = os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+            if previous is None:
+                flags |= os.O_CREAT | os.O_EXCL
+            fd = os.open(path.name, flags, 0o600, dir_fd=parent)
+            try:
+                opened = os.fstat(fd)
+                if not regular(opened):
+                    return
+                if previous is not None and (not os.path.samestat(previous, opened)
+                                             or opened.st_mode & 0o600 != 0o600):
+                    return
+                if stat.S_IMODE(opened.st_mode) != 0o600:
+                    # Preserve existing bytes. Tighten only our own, single-link file.
+                    os.fchmod(fd, 0o600)
+                current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+                if (not os.path.samestat(current, opened) or not regular(current)
+                        or stat.S_IMODE(current.st_mode) != 0o600):
+                    return
+                with os.fdopen(fd, "a", encoding="utf-8", closefd=False) as handle:
+                    handle.write(line + "\n")
+                    handle.flush()
+                    os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent)
 
     def _call(self, command, timeout):
         try:

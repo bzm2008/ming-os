@@ -2,6 +2,8 @@ import importlib.util
 import io
 import json
 import pathlib
+import os
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -43,6 +45,81 @@ class FakeRunner:
         self.commands.append(command)
         response = self.responses.get(command, (1, "", "unexpected command"))
         return response.pop(0) if isinstance(response, list) else response
+
+
+@unittest.skipUnless(os.name == "posix", "uses POSIX descriptor permissions")
+class InstallerLogTests(unittest.TestCase):
+    def setUp(self):
+        temp = CanonicalTempDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name)
+        self.log = self.root / "installer.log"
+        self.service = load_installer().PackageInstaller(log_path=self.log)
+
+    def test_fresh_log_is_private_independent_of_session_permissions(self):
+        for mode in (0, 0o002, 0o022, 0o077, 0o777):
+            with self.subTest(mode=mode):
+                path = self.root / ("journal-%03o" % mode)
+                self.service.log_path = path
+                old = os.umask(mode)
+                try:
+                    self.service._log("synthetic event")
+                finally:
+                    os.umask(old)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+                self.assertEqual(path.stat().st_uid, os.geteuid())
+                self.assertTrue(path.read_text().endswith("] synthetic event\n"))
+
+    def test_existing_journal_is_tightened_without_losing_history(self):
+        self.log.write_bytes(b"old record\n")
+        self.log.chmod(0o664)
+        before = self.log.stat()
+        self.service._log("next record")
+        self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o600)
+        self.assertTrue(os.path.samestat(before, self.log.stat()))
+        self.assertTrue(self.log.read_bytes().startswith(b"old record\n["))
+        self.assertTrue(self.log.read_bytes().endswith(b"] next record\n"))
+
+    def test_rejects_links_even_for_the_same_owner(self):
+        target = self.root / "original"
+        target.write_bytes(b"untouched")
+        target.chmod(0o644)
+        self.log.symlink_to(target)
+        self.service._log("not allowed")
+        self.service.log_path = self.root / "alias"
+        os.link(target, self.service.log_path)
+        self.service._log("not allowed")
+        other = self.root / "through-parent-link"
+        other.symlink_to(self.root, target_is_directory=True)
+        self.service.log_path = other / "created.log"
+        self.service._log("not allowed")
+        self.assertFalse((self.root/"created.log").exists())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode),0o644)
+        self.assertEqual(target.read_bytes(),b"untouched")
+
+    def test_refuses_special_files_and_untrusted_directories(self):
+        os.mkfifo(self.log, 0o600)
+        self.service._log("skip FIFO")
+        self.assertTrue(stat.S_ISFIFO(self.log.stat().st_mode))
+        self.service.log_path = self.root / "blocked"
+        self.root.chmod(0o770)
+        self.service._log("skip directory")
+        self.assertFalse(self.service.log_path.exists())
+
+    def test_never_makes_existing_read_only_journal_writable(self):
+        self.log.write_bytes(b"read only")
+        self.log.chmod(0o400)
+        self.service._log("skip")
+        self.assertEqual(self.log.read_bytes(), b"read only")
+        self.assertEqual(stat.S_IMODE(self.log.stat().st_mode),0o400)
+
+    def test_injected_logger_keeps_the_existing_interface(self):
+        lines = []
+        self.service.logger = lines.append
+        self.service._log("receipt")
+        self.assertFalse(self.log.exists())
+        self.assertEqual(len(lines),1)
+        self.assertTrue(lines[0].endswith("] receipt"))
 
 
 class PackageInstallerInspectTests(unittest.TestCase):
