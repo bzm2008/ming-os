@@ -1,9 +1,9 @@
 """Strict fixed synthetic focus protocol; a single guest monotonic time domain."""
 import re,json,hashlib
-SOURCE='88076bee2dadcfba1982806bf683d6c0692c1ca5'
-RUN='52740452920'
-DIGEST='1ebe2a28d550d6cc372dcab3c2760f5a060fc0b1cc500bc9ec6fd3a421723896'
-BYTES=1838112768
+SOURCE='e3501aef77d875a821be303857087dfcc8965f16'
+RUN='52762630776'
+DIGEST='6bba8009167d08dccd5dbf487a099a684f288ea7af5e168b9235628b870acfc8'
+BYTES=1837950976
 DMI='MingQAMonitor22'
 LIB='/usr/local/lib/ming-qa-monitor22'
 STATE='/home/mingtester/.cache/ming-qa-monitor22.jsonl'

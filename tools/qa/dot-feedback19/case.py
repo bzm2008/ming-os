@@ -7,10 +7,10 @@ import stat
 from pathlib import Path
 import re
 from zipfile import ZipFile, BadZipFile
-SOURCE='88076bee2dadcfba1982806bf683d6c0692c1ca5'
-RUN='52740452920'
-ISO_SHA='1ebe2a28d550d6cc372dcab3c2760f5a060fc0b1cc500bc9ec6fd3a421723896'
-ISO_BYTES=1838112768
+SOURCE='e3501aef77d875a821be303857087dfcc8965f16'
+RUN='52762630776'
+ISO_SHA='6bba8009167d08dccd5dbf487a099a684f288ea7af5e168b9235628b870acfc8'
+ISO_BYTES=1837950976
 MIB=1024**2
 APP='ming-qa-remaining21'
 VERSION='1.0'

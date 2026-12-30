@@ -28,6 +28,11 @@ TEMPLATE_ROOT='/usr/share/ming-os/office-templates'
 TEMPLATE_OWNER=0
 PAYLOADS={
  'assets/ming-store.py':'/usr/local/bin/ming-store',
+ 'assets/ming-store-core.py':'/usr/local/lib/ming-os/ming-store-core.py',
+ 'assets/ming_market27.py':'/usr/local/lib/ming-os/ming_market27.py',
+ 'assets/ming-files-model.py':'/usr/local/lib/ming-os/ming-files-model.py',
+ 'assets/ming-storage27.py':'/usr/local/lib/ming-os/ming-storage27.py',
+ 'assets/ming_apt_plan.py':'/usr/local/lib/ming-os/ming_apt_plan.py',
  'assets/ming-files.py':'/usr/local/bin/ming-files',
  'assets/ming_install_review.py':'/usr/local/lib/ming-os/ming_install_review.py',
  'assets/ming-office-templates.py':'/usr/local/lib/ming-os/ming-office-templates.py',

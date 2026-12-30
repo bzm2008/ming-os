@@ -34,7 +34,7 @@ def serialize(rows):return ('\n'.join(json.dumps(x) for x in rows)+'\n').encode(
 class Diagnostic(unittest.TestCase):
  def test_exact_pin(self):
   self.assertEqual(m.pin((D/'request').read_text())[0],m.RUN)
-  for bad in ((D/'request').read_text().replace(m.SOURCE,'f'*40),(D/'request').read_text().replace(str(m.BYTES),'1838112769')):
+  for bad in ((D/'request').read_text().replace(m.SOURCE,'f'*40),(D/'request').read_text().replace(str(m.BYTES),str(m.BYTES+1))):
    with self.assertRaises(RuntimeError):m.pin(bad)
 
  def test_protocol_fixed_eight_only_and_actual_socketpair_io(self):

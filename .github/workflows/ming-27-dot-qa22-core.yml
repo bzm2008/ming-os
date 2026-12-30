@@ -57,6 +57,11 @@ jobs:
             assets/ming-files.py
             assets/ming_install_review.py
             assets/ming-store.py
+            assets/ming-store-core.py
+            assets/ming_market27.py
+            assets/ming-files-model.py
+            assets/ming-storage27.py
+            assets/ming_apt_plan.py
             assets/ming-office-templates.py
             assets/ming-package-installer.py
             assets/ming-appimage-installer.py
