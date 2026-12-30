@@ -320,9 +320,11 @@ def main(folder,app):
     import run
     from update_gui import ocr
 
+    # The runner's sysfs mount still describes its original network namespace.
+    # ci_only verifies the invoking process namespace inode, rtnetlink device
+    # set and kernel routes. Keep the no-NIC check inside each actual guest.
     require(owner_probe.ci_only() and sys.flags.isolated and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
-            and not any(os.environ.get(k) for k in ("GITHUB_TOKEN","GH_TOKEN","DAILY27_GITHUB_API_TOKEN"))
-            and set(os.listdir("/sys/class/net"))=={"lo"},"ci")
+            and not any(os.environ.get(k) for k in ("GITHUB_TOKEN","GH_TOKEN","DAILY27_GITHUB_API_TOKEN")), "ci")
     selected=case.request(HERE/"guest-request")
     require(app in selected["apps"],"scope")
     number,sha,digest,size=selected["image"].split()
@@ -392,5 +394,11 @@ if __name__=="__main__":
     try:
         main(Path(sys.argv[1]).resolve(),sys.argv[2])
     except Exception as exc:
-        print("Pair QA stopped:",type(exc).__name__,flush=True)
+        trace = exc.__traceback__
+        line = 0
+        while trace:
+            if trace.tb_frame.f_code.co_filename == __file__:
+                line = trace.tb_lineno
+            trace = trace.tb_next
+        print("Pair QA stopped:", type(exc).__name__, "host line", line, flush=True)
         raise SystemExit(1) from None

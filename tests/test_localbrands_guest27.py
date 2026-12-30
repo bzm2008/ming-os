@@ -30,6 +30,16 @@ def plan(app):
 
 
 class OfflinePairs(unittest.TestCase):
+    def test_runner_checks_current_network_namespace_not_the_host_mount(self):
+        source=(HERE/"pair_host.py").read_text()
+        self.assertNotIn('os.listdir("/sys/class/net")',source)
+        self.assertIn("owner_probe.ci_only()",source)
+        verifier=(ROOT/"tools/vm27/owner_probe.py").read_text()
+        for term in ("private_network()", "socket.if_nameindex()", '"/proc/self/net/route"',
+                     '"/proc/self/ns/net"', '"/proc/1/ns/net"'):
+            self.assertIn(term,verifier)
+        self.assertIn("unshare --net",(ROOT/".github/workflows/ming-27-localbrands-guest.yml").read_text())
+
     def test_exact_request(self):
         value=dict(apps=["115life","wolai"],image=case.IMAGE,static_run=52579111441,attempt=1)
         with tempfile.TemporaryDirectory() as folder:
