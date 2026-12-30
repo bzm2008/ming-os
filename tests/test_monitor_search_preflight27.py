@@ -1,0 +1,80 @@
+"""The strict visible query gate never equates desktop OCR with a launch."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+from PIL import Image
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'tools/vm27'))
+import app_checks as target
+
+class VM:
+    def __init__(self,folder):
+        self.out=Path(folder);self.keys=[];self.frames=[]
+        self.size=(1280,800)
+    def key(self,key):self.keys.append(key)
+    def click(self,x,y):self.keys.append(('click',x,y))
+    def wait(self,name,*_):self.keys.append(('wait',name))
+    def capture(self,name):
+        self.frames.append(name)
+        path=self.out/(name+'.png')
+        Image.new('RGB',(1280,800),'white').save(path)
+        return path
+
+class MonitorPreflight(unittest.TestCase):
+    def test_exact_current_selection(self):
+        image=Image.new('RGB',(1280,800),'white')
+        valid={target.HEADER:'智能搜索本机检索',target.QUERY:'mingmonitor',target.RESULT:'铭察·任务管理器'}
+        def check(values, count=10000):
+            return target.monitor_match_frame(image,lambda im,box,**kw:values[box],lambda im:count)
+        self.assertEqual(check(valid),'ready')
+        self.assertEqual(check({**valid,target.HEADER:'我的存储应用商店'}),'search-not-visible')
+        self.assertEqual(check({**valid,target.QUERY:'mingcare'}),'query-not-exact')
+        self.assertEqual(check({**valid,target.RESULT:'铭卫电脑管家'}),'different-result')
+        self.assertEqual(check(valid,0),'result-not-selected')
+        self.assertEqual(target.monitor_match_frame(Image.new('RGB',(800,600),'white')), 'geometry')
+
+    def test_surface_disappears(self):
+        a=Image.new('RGB',(1280,800),'white')
+        b=a.copy();b.paste('black',(320,120,950,350))
+        self.assertFalse(target.monitor_same_surface(a,b))
+        b=a.copy();b.paste('black',(500,180,501,197))
+        self.assertTrue(target.monitor_same_surface(a,b))
+
+    def test_retry_no_direct_launch_or_enter_on_absent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            vm=VM(folder)
+            with patch.object(target.time,'sleep'):
+                ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:'search-not-visible',stable=lambda a,b:True)
+            self.assertFalse(ok)
+            self.assertEqual([r['state'] for r in rows],['search-not-visible','search-not-visible'])
+            self.assertEqual(vm.keys.count('meta_l+spc'),1)
+            self.assertNotIn('ret',vm.keys)
+            self.assertEqual(vm.frames,['match-monitor','match-monitor-retry'])
+
+    def test_no_extra_retry_if_open_shortcut_already_retried(self):
+        with tempfile.TemporaryDirectory() as folder:
+            vm=VM(folder)
+            with patch.object(target.time,'sleep'):
+                ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:'different-result',
+                                                 stable=lambda a,b:True,max_attempts=1)
+            self.assertFalse(ok)
+            self.assertEqual(len(rows),1)
+            self.assertNotIn('meta_l+spc',vm.keys)
+            self.assertNotIn('ret',vm.keys)
+
+    def test_first_failure_then_verified_query(self):
+        with tempfile.TemporaryDirectory() as folder:
+            vm=VM(folder);states=iter(('query-not-exact','ready'))
+            with patch.object(target.time,'sleep'):
+                ok,rows=target.monitor_preflight(vm,'shortcut',check=lambda im:next(states),stable=lambda a,b:True)
+            self.assertTrue(ok)
+            self.assertEqual([r['state'] for r in rows],['query-not-exact','ready'])
+            self.assertIn('confirm_sha256',rows[1])
+            self.assertNotIn('ret',vm.keys)
+            self.assertIn('match-monitor',vm.frames)
+            self.assertIn('match-monitor-retry-confirmed',vm.frames)
+
+if __name__=='__main__':unittest.main()

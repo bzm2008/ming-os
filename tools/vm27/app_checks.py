@@ -1,5 +1,8 @@
 """Open installed desktop entries through the same local search users see."""
+import hashlib
 import json
+from pathlib import Path
+import re
 import time
 
 TARGETS = (
@@ -25,12 +28,105 @@ TARGETS = (
 )
 
 
+MONITOR_QUERY='mingmonitor'
+SEARCH_PATTERN=r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档'
+HEADER=(306,108,545,145)
+QUERY=(350,157,856,200)
+RESULT=(366,273,920,319)
+PANEL=(306,105,970,349)
+
+
+def monitor_match_frame(image, read_ocr=None, selected_count=None):
+    # Diagnostic *before* Enter. A returned desktop frame or a stale result
+    # isn't a launched-monitor failure. Match the exact ordinary UI identity.
+    if image.size != (1280,800):
+        return 'geometry'
+    if read_ocr is None:
+        from update_gui import ocr as read_ocr
+    if selected_count is None:
+        from update_gui import color
+        # Normal light-theme selected results use the shipped #daf2e9.
+        selected_count=lambda im:color(im,(307,270,973,336),(218,242,233),tolerance=14)[1]
+    header=read_ocr(image,HEADER,lang='chi_sim+eng',mode=7,scale=2)
+    if '智能搜索' not in header or '本机检索' not in header:
+        return 'search-not-visible'
+    query=re.sub('[^a-z0-9]','',read_ocr(image,QUERY,lang='eng',mode=7,scale=3).casefold())
+    if query!=MONITOR_QUERY:
+        return 'query-not-exact'
+    result=read_ocr(image,RESULT,lang='chi_sim+eng',mode=7,scale=3)
+    if '铭察' not in result or '任务管理器' not in result:
+        return 'different-result'
+    if selected_count(image)<6500:
+        return 'result-not-selected'
+    return 'ready'
+
+
+def monitor_same_surface(before, after):
+    from PIL import ImageChops
+    if before.size!=after.size or before.size!=(1280,800):
+        return False
+    a,b=(im.crop(PANEL).convert('RGB') for im in (before,after))
+    # Permit only small caret/paint transitions, not a lost/moved search panel.
+    delta=ImageChops.difference(a,b).convert('L')
+    changed=sum(delta.histogram()[12:])
+    return changed<=int(a.width*a.height*.005)
+
+
+def monitor_preflight(vm,trigger,check=None,stable=None,max_attempts=2):
+    from PIL import Image
+    check=check or monitor_match_frame
+    stable=stable or monitor_same_surface
+    if max_attempts not in (1,2):raise ValueError('invalid monitor preflight budget')
+    attempts=[]
+    for number in range(1,max_attempts+1):
+        if number==2:
+            # If the first attempt still has the panel, close it with normal
+            # Escape. If it disappeared, do not send unrelated keys.
+            if attempts[0].get('panel_visible',False):
+                vm.key('esc')
+                time.sleep(.7)
+            if trigger=='shortcut':vm.key('meta_l+spc')
+            else:vm.click(103,vm.size[1]-46)
+            try:
+                vm.wait('finder-monitor-retry',SEARCH_PATTERN,10,1)
+            except RuntimeError as err:
+                if str(err)!='timed out at finder-monitor-retry':raise
+                path=vm.capture('match-monitor-retry-absent')
+                attempts.append(dict(attempt=number,state='retry-search-absent',
+                                     frame_sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+                return False,attempts
+        vm.key('ctrl+a')
+        for key in MONITOR_QUERY:vm.key(key)
+        time.sleep(.95)
+        label='match-monitor' if number==1 else 'match-monitor-retry'
+        path=vm.capture(label)
+        with Image.open(path) as first:
+            state=check(first)
+            row=dict(attempt=number,state=state,frame_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                     panel_visible=state not in ('geometry','search-not-visible'))
+            if state=='ready':
+                # The OCR can take seconds. Observe again immediately; never
+                # type Return into the desktop if the panel disappeared.
+                confirm=vm.capture(label+'-confirmed')
+                row['confirm_sha256']=hashlib.sha256(confirm.read_bytes()).hexdigest()
+                with Image.open(confirm) as last:
+                    if not stable(first,last):
+                        row['state']='focus-changed'
+                        # Only a known still-visible search panel may be closed
+                        # for the controlled next attempt.
+                        row['panel_visible']=check(last) not in ('geometry','search-not-visible')
+        attempts.append(row)
+        if row['state']=='ready':return True,attempts
+    return False,attempts
+
+
 def verify_apps(vm):
     results={}
     # Use different order on UEFI to distinguish a broken preceding app from
     # a shortcut failing after a fixed number of invocations.
     ordered = TARGETS if vm.firmware=='bios' else TARGETS[7:]+TARGETS[:7]
     trigger='shortcut'
+    monitor_recovered=False
     for name,pattern in ordered:
         # Distinguish a missed shortcut from a missing application. Record
         # every retry with the unmodified display; never start the app directly.
@@ -48,11 +144,27 @@ def verify_apps(vm):
                 vm.capture('shortcut-retry-'+name)
                 print('No search after',trigger,name,flush=True)
                 trigger='dock' if trigger=='shortcut' else 'shortcut'
-        vm.key('ctrl+a')
-        for letter in 'ming'+name:
-            vm.key(letter)
-        time.sleep(.95)
-        vm.capture('match-'+name)
+        preflight=None
+        if name=='monitor':
+            verified,preflight=monitor_preflight(vm,trigger,max_attempts=3-attempt)
+            if not verified:
+                results[name]=dict(seen=False,trigger=trigger,attempts=attempt+len(preflight)-1,
+                                   prelaunch=preflight,enter_sent=False)
+                (vm.out/'app-launch.json').write_text(json.dumps(results,indent=2))
+                # No application window has been authorized by the observed
+                # query; avoid sending Return or Alt+F4 into an unknown surface.
+                if preflight[-1].get('panel_visible',False):
+                    vm.key('esc')
+                time.sleep(1)
+                continue
+            monitor_recovered=len(preflight)>1
+            attempt+=len(preflight)-1
+        else:
+            vm.key('ctrl+a')
+            for letter in 'ming'+name:
+                vm.key(letter)
+            time.sleep(.95)
+            vm.capture('match-'+name)
         vm.key('ret')
         start=time.monotonic()
         try:
@@ -66,9 +178,14 @@ def verify_apps(vm):
             # match-<app> and app-<app>. No second launch or relaxed OCR.
             (vm.out / ('finder-before-' + name + '.png')).write_bytes((vm.out / 'finder.png').read_bytes())
             results[name]=dict(seen=False,trigger=trigger,attempts=attempt)
+        if preflight is not None:results[name].update(prelaunch=preflight,enter_sent=True)
         (vm.out/'app-launch.json').write_text(json.dumps(results,indent=2))
         vm.key('alt+f4')
         time.sleep(2.5)
     missing=[k for k,r in results.items() if not r['seen']]
     if missing:
         raise RuntimeError('unverified app windows: '+','.join(missing))
+    if monitor_recovered:
+        # Preserve strict first-pass baseline: a recovery is a useful
+        # diagnosis, not permission to promote the initial failed check.
+        raise RuntimeError('intermittent monitor search preflight recovered')
