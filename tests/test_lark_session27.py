@@ -1,7 +1,10 @@
 """Pure local guards. No downloads, account access, QEMU or package commands."""
 import ast
 import copy
+import hashlib
+import io
 import json
+import tarfile
 from pathlib import Path
 import runpy
 import sys
@@ -167,6 +170,108 @@ class StoreSafety(unittest.TestCase):
             self.assertFalse(bad["passed"])
         self.assertTrue(result["release_hold"])
         self.assertFalse(result["release_approved"] or result["new_application_count"] or result["update_verified"])
+
+    def test_ding_static_census_treats_autostart_as_data(self):
+        ding = host.ding
+        data = {path: b"x" * size for path, size in ding.ENTRIES.items()}
+        content = b"NoDisplay=true\n"
+        data[ding.HIDDEN] = content + b"x" * (ding.ENTRIES[ding.HIDDEN] - len(content))
+        program = ding.ROOT + "files/test/DingTalk"
+        data[program] = b"\x7fELF\x02\x01" + bytes(12) + b"\x3e\x00" + bytes(100)
+
+        def scan(inputs):
+            raw = io.BytesIO()
+            with tarfile.open(fileobj=raw, mode="w") as tmp:
+                for name, body in inputs.items():
+                    info = tarfile.TarInfo(name.lstrip("/"))
+                    info.size = len(body)
+                    info.mode = 0o755 if name == program else 0o644
+                    tmp.addfile(info, io.BytesIO(body))
+            raw.seek(0)
+            return ding.scan(raw)
+
+        actual = scan(data)
+        self.assertEqual(set(actual["entries"]), set(ding.ENTRIES))
+        self.assertEqual(actual["elf"], {program: hashlib.sha256(data[program]).hexdigest()})
+        for extra in ({"../fake": b"x"}, {ding.APP + "another.desktop": b"x"},
+                      {ding.HIDDEN: b"x" * ding.ENTRIES[ding.HIDDEN]}):
+            with self.assertRaises(RuntimeError):
+                scan({**data, **extra})
+
+    def test_ding_duplicate_proxy_or_stale_binary_is_not_accepted(self):
+        ding = host.ding
+        pin = host.vm_scope.PINS["dingtalk"]
+        entries = {ding.NATIVE: pin["desktop_sha256"], ding.APP + ding.ID: pin["desktop_sha256"],
+                   ding.HIDDEN: ding.HIDDEN_HASH, ding.AUTOSTART: "d"*64}
+        exe = ding.ROOT + "files/app"
+        inventory = ding.validate(dict(entries=entries, elf={exe: "a"*64}), pin)
+        files = {**entries, **inventory["elf"]}
+        disk = SimpleNamespace(is_symlink=lambda p: False, is_file=lambda p: p in files,
+                               exists=lambda p: p in files, realpath=lambda p: p,
+                               filesize=lambda p: ding.ENTRIES[p], checksum=lambda _, p: files[p],
+                               statns=lambda p: dict(st_uid=0, st_gid=0, st_mode=0o644, st_nlink=1))
+        self.assertTrue(host.ding_paths(disk, inventory, True))
+        for source in (ding.AUTOSTART, ding.APP + ding.ID, ding.HIDDEN):
+            name = "/usr/local/share/applications/ming-opt-" + hashlib.sha256(source.encode()).hexdigest() + ".desktop"
+            files[name] = files[source]
+            self.assertFalse(host.ding_paths(disk, inventory, True))
+            del files[name]
+        files.clear()
+        self.assertTrue(host.ding_paths(disk, inventory, False))
+        files[exe] = "a"*64
+        self.assertFalse(host.ding_paths(disk, inventory, False))
+        with self.assertRaises(RuntimeError):
+            ding.validate(dict(entries=entries, elf={"/usr/bin/unrelated": "a"*64}), pin)
+
+    def test_raw_rows_do_not_authorize_anything(self):
+        catalog = json.loads((ROOT / "assets/ming-store-catalog/vendor-official.json").read_bytes())
+        for app in cases.TITLES:
+            item, = [v for v in catalog["applications"] if v["app_id"] == app]
+            self.assertFalse(host.base.reviewed_removal_entry(item, plan(app)))
+
+    def test_new_transaction_needs_independent_receipt(self):
+        for app in cases.TITLES:
+            p = plan(app)
+            flags = ("input_verified media_readonly app_absent exact_provider marker_retained audit_clean staging_clean "
+                     "no_capture_device fresh_without_deb authenticated request_bound package_readback store_journal "
+                     "rx_covers_object install_clicked vendor_notice localized_card disconnected no_app_while_downloading")
+            guest_result = dict.fromkeys(flags.split(), True)
+            guest_result.update(outcome="done", guest_rx_mib=500, update_clicked=False, version_changed=False)
+            row = dict.fromkeys(("marker exact_packages dpkg_verified policy_unchanged files_verified fixture_unchanged "
+                                 "readonly_input profile_consistent root_journal empty_greeter_verified submitted "
+                                 "enabled_after_claim link_down").split(), True)
+            row.update(guest=guest_result, events=list(cases.STEPS["new"]), network="restricted",
+                       transfers=counts(app), receipt=list(host.receipt.ORDER))
+            self.assertTrue(host.acceptable("new", row, p))
+            for change in (dict(receipt=["received"]), dict(link_down=False), dict(fixture_unchanged=False),
+                           dict(submitted=False), dict(root_journal=False), dict(policy_unchanged=False),
+                           dict(files_verified=False), dict(dpkg_verified=False), dict(enabled_after_claim=False),
+                           dict(guest=dict(guest_result, guest_rx_mib=0)), dict(events=cases.STEPS["new"][:-1])):
+                self.assertFalse(host.acceptable("new", dict(row, **change), p))
+
+    def test_uid_and_operation_bound_packets(self):
+        for app in cases.TITLES:
+            p = plan(app)
+            packet = dict(action="install", request_id="a"*32, app_id=app, provider="vendor-official",
+                          expected_version=p["new"]["version"], uid=1000)
+            self.assertTrue(guest.desktop.packet_matches(packet, p, 1000, "install", "a"*32))
+            for change in (dict(action="remove"), dict(uid=0), dict(request_id="b"*32),
+                           dict(expected_version="other"), dict(provider="website")):
+                self.assertFalse(guest.desktop.packet_matches(dict(packet, **change), p, 1000, "install", "a"*32))
+
+    def test_real_transport_is_restricted_and_has_no_listener(self):
+        for app, hosts in cases.HOSTS.items():
+            settings = SimpleNamespace(HOSTS=hosts)
+            transport = SimpleNamespace(HOSTS=hosts, address=relay["address"])
+            with patch.multiple(host.lab, HERE=HERE, scope=settings, https_relay=transport):
+                args, mappings = host.lab.nic(dict.fromkeys(hosts, "1.1.1.1"), Path("/tmp/ming27-12345678/vendor-access"))
+                self.assertEqual(args[1].count("guestfwd="), len(hosts))
+                self.assertNotIn("hostfwd=", args[1])
+                self.assertIn("restrict=on,ipv6=off", args[1])
+                self.assertIn(str(HERE / "https_relay.py"), args[1])
+                self.assertEqual(tuple(r.split()[1] for r in mappings.splitlines()), hosts)
+                with self.assertRaises(RuntimeError):
+                    host.lab.nic({"example.com": "1.1.1.1"}, Path("/tmp/ming27-12345678/vendor-access"))
 
     def test_static_checks_and_workflow_scope(self):
         for script in [*HERE.glob("*.py"), Path(__file__)]:

@@ -1,4 +1,5 @@
 """Fresh Store trials only, one app and one discarded BIOS/KVM disk per hosted worker."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ DESK = QA / "desktop-store27"
 ROOT = QA.parents[1]
 sys.path[:0] = [str(DESK), str(HERE)]
 import host_tx as desk
+import ding_inventory as ding
 import lark_scope as cases
 import lark_guest as guest
 import receipt
@@ -70,6 +72,10 @@ def static_plan(app, folder, sha):
         require(payload["deployment_plugin"] is None and payload["program"]["wrapper"]
                 and payload["main"]["path"] == "/opt/bytedance/feishu/feishu"
                 and set(cases.HOSTS[app][1:]) == sources.FEISHU_HOSTS, "unreviewed deployment")
+    elif app == "dingtalk":
+        require(payload["program"]["wrapper"] and payload["program"]["path"] == pin["command"].split()[0],
+                "unexpected launcher")
+        plan["inventory"] = ding.validate(desk.tx.read(folder / "ding.json"), pin)
     plan.update(commit=sha, mode="fresh", selector=selector, url=url)
     return plan
 
@@ -102,7 +108,7 @@ def profile(g, vm):
     # Match actual application settings, not arbitrary HOME files. No values,
     # paths or hashes from this synthetic account appear in the report.
     files = {}
-    names = {"feishu": ("feishu", "larkshell", "bytedance", "lark")}
+    names = {"dingtalk": ("dingtalk", "dingding"), "feishu": ("feishu", "larkshell", "bytedance", "lark")}
     for suffix in ("/.config", "/.local/share", "/.local/state", ""):
         root = lab.UID_HOME + suffix
         if not g.is_dir(root):
@@ -208,6 +214,35 @@ def policies(g, vm, row):
     vm.snapshot = snapshot
 
 
+def ding_paths(g, inventory, present):
+    for path, size in ding.ENTRIES.items():
+        if g.is_symlink(path):
+            return False
+        if not present:
+            if g.exists(path):
+                return False
+            continue
+        if (not g.is_file(path) or g.realpath(path) != path or g.filesize(path) != size
+                or g.checksum("sha256", path) != inventory["entries"][path]):
+            return False
+        meta = g.statns(path)
+        if meta["st_uid"] or meta["st_gid"] or meta["st_mode"] & 0o7022 or meta["st_nlink"] != 1:
+            return False
+    for source in (ding.APP + ding.ID, ding.HIDDEN, ding.AUTOSTART):
+        proxy = "/usr/local/share/applications/ming-opt-" + hashlib.sha256(source.encode()).hexdigest() + ".desktop"
+        if g.is_symlink(proxy) or g.exists(proxy):
+            return False
+    # Never accept an ELF installed outside the sealed archive or left
+    # behind by remove. The actual window owner is separately verified.
+    for path, digest in inventory["elf"].items():
+        if g.is_symlink(path) or g.exists(path) != present:
+            return False
+        if present and (not g.is_file(path) or g.realpath(path) != path or g.statns(path)["st_uid"]
+                        or g.statns(path)["st_mode"] & 0o7022 or g.checksum("sha256", path) != digest):
+            return False
+    return True
+
+
 def files(g, plan, row, present):
     result = row["disk"]
     for key in ("desktop", "program"):
@@ -235,6 +270,13 @@ def files(g, plan, row, present):
                     or g.checksum("sha256", main["path"]) != main["sha256"]):
                 return False
         elif any(g.exists(p) or g.is_symlink(p) for p in (exe, main["path"])):
+            return False
+    elif plan["app"] == "dingtalk":
+        row["ding_inventory_verified"] = ding_paths(g, plan["inventory"], present)
+        if not row["ding_inventory_verified"]:
+            return False
+        if present and (result["desktop_layout"].get("desktop_count") != 4
+                        or not result["desktop_layout"].get("opt_safe_chain")):
             return False
     for script, meta in vm_scope.PINS[plan["app"]]["maintainers"].items():
         path = "/var/lib/dpkg/info/" + plan["package"] + "." + script
@@ -395,7 +437,7 @@ def main(folder, app):
                   real_accounts=False, agreement_accepted=False, business_features_tested=False,
                   publisher_signature_verified=False, publisher_digest_verified=False, static_rechecked=True,
                   network="one selector and CDN after Store request claim, no NIC on all other boots",
-                  install_entry="Ming Store GTK", prior_local_run=52576181257)
+                  install_entry="Ming Store GTK", prior_local_run=52576181257 if app == "feishu" else 52571898714)
     if app == "feishu":
         report.update(control_payload_review=vm_scope.FEISHU_REVIEW, static_review_run=52551471994,
                       deployment_plugin_shipped=False)

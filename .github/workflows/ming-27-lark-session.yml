@@ -118,6 +118,13 @@ jobs:
               -v "$PWD/tools/qa/brands27:/qa:ro" -v "$RUNNER_TEMP/packet:/packet:rw" \
               ming-brand-review python3 -IB "${command[@]}"
           done
+          if [[ $BRAND == "dingtalk" ]]; then
+            timeout --kill-after=6s 220s docker run --rm --network none --read-only --security-opt=no-new-privileges --cap-drop=ALL \
+              --user "$(id -u):$(id -g)" --memory=1536m --cpus=2 --pids-limit=100 \
+              --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+              -v "$PWD/tools/qa/brands27:/qa:ro" -v "$PWD/tools/qa/lark27:/case:ro" -v "$RUNNER_TEMP/packet:/packet:rw" \
+              ming-brand-review python3 -IB /case/ding_inventory.py
+          fi
           # Only a fixed empty sentinel is attached. The independently audited DEB stays on this runner.
           printf 'Ming 27 - no vendor DEB on this medium\n' > "$RUNNER_TEMP/empty.txt"
           genisoimage -quiet -r -V MINGDOM27 -o "$RUNNER_TEMP/source.iso" -graft-points "empty.txt=$RUNNER_TEMP/empty.txt"

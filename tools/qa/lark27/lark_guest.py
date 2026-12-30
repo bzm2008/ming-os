@@ -135,7 +135,11 @@ def window_identity(plan, owned, path):
     require(local.secure(executable, owned, plan["package"]), "launch-identity")
     with executable.open("rb") as binary:
         require(binary.read(4) == b"\x7fELF", "launch-identity")
-    require(base.payload_matches(executable, plan["new"]["payload"]["main"]), "launch-identity")
+    if plan["app"] == "dingtalk":
+        expected = plan["inventory"]["elf"].get(str(executable))
+        require(expected and base.digest(executable) == expected, "launch-identity")
+    else:
+        require(base.payload_matches(executable, plan["new"]["payload"]["main"]), "launch-identity")
 
 
 class Session(desktop.Session):
@@ -164,7 +168,7 @@ class Session(desktop.Session):
         cards = [w for w in ui["mapped"](main) if isinstance(w, base.Gtk.Button)
                  and w.has_css_class("store-shortcut") and cases.TITLES[plan["app"]] in ui["labels"](w)
                  and ui["button"](w.get_parent(), "打开")]
-        if len(cards) == 1:
+        if len(cards) == 1 and base.data.get("desk_result_seen"):
             ui["activate"](cards[0])
             return None
         rows = [w for w in ui["mapped"](main) if isinstance(w, base.Adw.ActionRow)

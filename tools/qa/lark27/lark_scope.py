@@ -4,8 +4,9 @@ from pathlib import Path
 import re
 
 HERE = Path(__file__).resolve().parent
-TITLES = {"feishu": "飞书"}
+TITLES = {"feishu": "飞书", "dingtalk": "钉钉"}
 HOSTS = {
+    "dingtalk": ("www.dingtalk.com", "dtapp-pub.dingtalk.com"),
     "feishu": ("www.feishu.cn", "lf26-ug-sign.feishucdn.com",
                "lf9-ug-sign.feishucdn.com", "lf3-ug-sign.feishucdn.com"),
 }
