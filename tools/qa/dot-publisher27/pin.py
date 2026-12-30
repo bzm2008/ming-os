@@ -57,3 +57,12 @@ def require_review(plan):
             and app['old'] in (None, CURRENT, *OLD), 'reviewed ref/commit changed')
     require_policy(app['metadata'])
     require(plan['runtime'] == 'runtime/' + ITEM['runtime'], 'current runtime changed')
+
+
+def low_information(hist):
+    """Reject the observed nearly-black error frames; still require visual review."""
+    require(len(hist)==256 and all(type(n) is int and n>=0 for n in hist) and sum(hist)>0,
+            'invalid luminance histogram')
+    # Poor contrast alone isn't proof of a specific error. This only disallows
+    # a measured near-blank pattern from satisfying an automatic UI check.
+    return sum(hist[:32]) / sum(hist) >= .999 and not any(hist[48:])

@@ -26,6 +26,24 @@ def verify(out):
     if result['upgraded']:
         seed = next(r for r in map(json.loads, (out/'prepare.jsonl').read_text().splitlines()) if r['event']=='seeded')
         pin.require(seed['record']['commit'] in pin.OLD, 'prior commit evidence')
+    # Keep signed transaction evidence separate from a very low-information
+    # window. A raw process/window match and >0.05 entropy missed an actual
+    # pixel-format error in the manually reviewed 52733946621 receipt.
+    from PIL import Image
+    result['transaction_current'] = list(result['current'])
+    result['transaction_upgraded'] = list(result['upgraded'])
+    rejected = []
+    for phase in ('old','large','small'):
+        img = out / (pin.APP+'-'+phase+'.png')
+        if img.is_file():
+            with Image.open(img) as picture:
+                if pin.low_information(picture.convert('L').histogram()):
+                    rejected.append(phase)
+    result['visual_rejected_phases'] = rejected
+    if rejected:
+        result['current'] = []
+        result['upgraded'] = []
+        result['failures'].append(dict(app_id=pin.APP, phase='visual-review', reason='near-blank window'))
     result.update(candidate_source=pin.SOURCE, readback_scope='unchanged candidate Store GTK action handlers in Debian KVM; QA-only catalog entry',
                   stock_catalog_entry=False, source_permissions_reviewed=True, remote_session_tested=False,
                   release_approved=False, new_application_count=0)

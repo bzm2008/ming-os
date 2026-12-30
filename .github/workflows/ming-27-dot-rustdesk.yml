@@ -29,7 +29,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -yqq --no-install-recommends qemu-system-x86 socat e2fsprogs
+          sudo apt-get install -yqq --no-install-recommends qemu-system-x86 socat e2fsprogs python3-pil
           timeout -k 10s 2300s bash tools/qa/dot-publisher27/kvm fd25
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

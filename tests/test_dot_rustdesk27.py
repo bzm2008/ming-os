@@ -45,4 +45,15 @@ class DotPublisherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.require_policy(changed)
 
+    def test_nearly_black_pixel_format_error_never_passes_the_receipt(self):
+        # Quantized approximation to the manually rejected screenshot; not a
+        # fixture substitute for reviewing the original image.
+        hist = [0]*256
+        hist[0], hist[20], hist[43] = 999600, 100, 300
+        self.assertTrue(self.pin.low_information(hist))
+        hist[0], hist[240] = 960000, 39600
+        self.assertFalse(self.pin.low_information(hist))
+        with self.assertRaises(ValueError):
+            self.pin.low_information([0]*256)
+
 if __name__ == '__main__': unittest.main()
