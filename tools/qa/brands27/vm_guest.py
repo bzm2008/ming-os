@@ -33,10 +33,26 @@ REFUSALS = ("missing", "conflict", "dpkg_broken", "identity", "protected", "untr
             "unavailable", "timeout", "remove", "busy", "held", "upgrade", "invalid_target")
 
 
+# Diagnostics for the first rejected WPS process only. These names are part
+# of the host/guest allowlist; never derive keys from the observed arguments.
+WPS_MARKERS = (("no_sandbox", b"--no-sandbox"),
+               ("no_seccomp", b"--disable-seccomp-filter-sandbox"),
+               ("no_setuid", b"--disable-setuid-sandbox"))
+WPS_ROLES = {b"renderer": "renderer", b"zygote": "zygote", b"gpu-process": "gpu",
+             b"utility": "utility"}
+WPS_FLAGS = (tuple("wps_hit_" + kind + "_" + form for kind, _ in WPS_MARKERS
+                   for form in ("argv", "flat", "substring"))
+             + tuple("wps_hit_role_" + role for role in
+                     ("main_candidate", "renderer", "zygote", "gpu", "utility", "other", "unknown"))
+             + ("wps_hit_flat_role", "wps_hit_prior_window", "wps_hit_status_readable",
+                "wps_hit_nnp", "wps_hit_incomplete"))
+
+
 def configure():
     # Extend only the QA fixture. No modifications to the Store, desktop or policy.
     base.PHASES = ("old", "retry", "reopen", "remove")
-    base.FLAGS += picker.FLAGS
+    base.FLAGS += picker.FLAGS + WPS_FLAGS
+    base.COUNTS += ("wps_hit_seccomp_mode",)
     base.ERRORS += picker.ERRORS
     base.ERRORS += ("runtime-full", "preview", "auto-started", "wrapper", "active-window", "file-changed",
                     "package-state", "package-audit", "staging-residue", "wrong-stage")
@@ -328,6 +344,58 @@ def renderer(data, pids):
         and (not web["renderer_count"] or web["renderer_restricted"]))
 
 
+def wps_hit_arguments(raw, main_candidate):
+    """Report only fixed boolean categories. Diagnostic shape never decides safety."""
+    # Preserve NUL boundaries. A whitespace token inside one argument is
+    # weaker evidence than an actual argv element, even in a rewritten title.
+    if len(raw) > 2 * 1024**2 or raw.count(b"\0") > 16384:
+        return {"wps_hit_incomplete": True, "wps_hit_role_unknown": True}
+    argv = set(raw.split(b"\0"))
+    tokens = set(re.findall(rb"(?:^|[\0 \t])(--[^\0 \t]+)", raw))
+    out = {}
+    for kind, flag in WPS_MARKERS:
+        if flag in raw:
+            form = "argv" if flag in argv else "flat" if flag in tokens else "substring"
+            out["wps_hit_" + kind + "_" + form] = True
+    roles = {token for token in tokens if token.startswith(b"--type=")}
+    role = "unknown"
+    if len(roles) == 1:
+        token, = roles
+        if token != b"--type=":
+            role = WPS_ROLES.get(token[7:], "other")
+        out["wps_hit_flat_role"] = token not in argv
+    elif not roles and main_candidate:
+        # WPS uses a wrapper. A matching owned executable basename alone
+        # cannot prove that this is the application's main process.
+        role = "main_candidate"
+    out["wps_hit_role_" + role] = True
+    return out
+
+
+def wps_hit_status(path):
+    # No second argv read, environment or process discovery. On exit, UID
+    # mismatch or missing fields, leave the corresponding measures unknown.
+    out = {"wps_hit_status_readable": False}
+    try:
+        with path.open("rb") as stream:
+            status = stream.read(65537)
+    except OSError:
+        return out
+    if len(status) > 65536:
+        return out
+    fields = {k: v.strip() for k, _, v in (line.partition(b":") for line in status.splitlines())
+              if k in (b"Uid", b"State", b"Seccomp", b"NoNewPrivs")}
+    if (fields.get(b"Uid", b"").split() != [str(os.getuid()).encode()] * 4
+            or fields.get(b"State", b"Z").startswith((b"Z", b"X"))):
+        return out
+    out["wps_hit_status_readable"] = True
+    if fields.get(b"Seccomp") in (b"0", b"1", b"2"):
+        out["wps_hit_seccomp_mode"] = int(fields[b"Seccomp"])
+    if fields.get(b"NoNewPrivs") in (b"0", b"1"):
+        out["wps_hit_nnp"] = fields[b"NoNewPrivs"] == b"1"
+    return out
+
+
 def launch(data, plan):
     app = plan["app"]
     staging(data)
@@ -345,9 +413,23 @@ def launch(data, plan):
         require(not base.owner["focused_agent"](), "agent")
         for pid in pids:
             try:
-                require(not base.diagnostics["unsafe_flags"](Path(f"/proc/{pid}/cmdline").read_bytes()), "sandbox-disabled")
+                raw = Path(f"/proc/{pid}/cmdline").read_bytes()
             except FileNotFoundError:
                 continue
+            unsafe = base.diagnostics["unsafe_flags"](raw)
+            if unsafe and app == "wps":
+                # Do not wait for the next window or inspect another process.
+                # window_ms is set only by an earlier package-owned sample.
+                data["wps_hit_prior_window"] = "window_ms" in data
+                try:
+                    main_candidate = pids[pid] in owned and Path(pids[pid]).name == "wps"
+                    data.update(wps_hit_arguments(raw, main_candidate))
+                    data.update(wps_hit_status(Path(f"/proc/{pid}/status")))
+                except Exception:
+                    # A diagnostic error must never turn a hit into a pass.
+                    data["wps_hit_incomplete"] = True
+            del raw
+            require(not unsafe, "sandbox-disabled")
         sample = base.driver["window"](app, owned)
         if not sample or int(sample[0]) not in pids:
             stable = None
