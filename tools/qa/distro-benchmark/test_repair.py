@@ -37,6 +37,28 @@ class RepairContract(unittest.TestCase):
         self.assertFalse(guard.desktop_hint("lubuntu","Welcome to Lubuntu Select Your Language",True))
         self.assertTrue(guard.desktop_hint("lubuntu","Install Lubuntu",True))
 
+    def test_ubuntu_welcome_safe_initial_geometry_and_negative(self):
+        with tempfile.TemporaryDirectory() as t:
+            file=Path(t)/"initial.png";im=Image.new("RGB",(1280,800),(247,247,247))
+            draw=ImageDraw.Draw(im);draw.ellipse((506,709,518,721),fill=(227,81,21));draw.ellipse((525,710,535,720),fill=(128,128,128))
+            draw.line((1094,95,1101,102),fill=(68,68,68),width=2);draw.line((1094,102,1101,95),fill=(68,68,68),width=2)
+            im.save(file)
+            text="Welcome to Ubuntu\nChoose your language:\nNext"
+            self.assertEqual(guard.ubuntu_initial_close(file,text),(1098,99))
+            self.assertIsNone(guard.ubuntu_initial_close(file,text+"\nErase disk"))
+            self.assertIsNone(guard.ubuntu_initial_close(file,"Welcome to Ubuntu\nPreparing Ubuntu...\nNext"))
+            im.putpixel((512,715),(120,120,120));im.save(file)
+            self.assertIsNone(guard.ubuntu_initial_close(file,text))
+        self.assertEqual(guard.ubuntu_quit_confirmation("Are you sure you want to quit the installer?",[("Quit",800,600)]),(800,600))
+        self.assertIsNone(guard.ubuntu_quit_confirmation("Are you sure you want to quit the installer? Erase disk",[("Quit",800,600)]))
+        self.assertIsNone(guard.ubuntu_quit_confirmation("Are you sure you want to quit the installer?",[("Yes",800,600)]))
+
+    def test_ubuntu_title_ocr_never_accept_prompt_only(self):
+        self.assertEqual(guard.terminal_title([("ubuntu@ubuntu: ~",640,186)]),(640,186))
+        self.assertEqual(guard.terminal_title([("ubuntu@ubunti",690,236),("ubuntu@ubuntu:~$ fj",420,284)]),(690,236))
+        self.assertIsNone(guard.terminal_title([("ubuntu@ubuntu:~$ ls",640,186)]))
+        self.assertIsNone(guard.terminal_title([("ubuntu@ubunti",640,186)]))
+
     def test_title_without_prompt_and_actual_marker(self):
         self.assertEqual(guard.terminal_title([("Ming 终 端",640,144),("IningLiveening-os",387,180)]),(640,144))
         self.assertIsNone(guard.terminal_title([("Open Terminal",100,300),("Terminal emulator",700,200)]))
@@ -114,6 +136,14 @@ class RepairContract(unittest.TestCase):
                 self.assertTrue(run.confirm_terminal_closed(fake,result))
             self.assertFalse(fake.stopped)
             self.assertEqual(len(result["idle_gate"]["observations"]),3)
+
+    def test_guest_requires_real_nonce_readback(self):
+        source=(HERE/"guest.py").read_text()
+        i=source.index('GATE=text(ROOT / "gate.txt").strip()')
+        self.assertLess(i,source.index('result = dict(base,gate_nonce=GATE)',i))
+        self.assertIn('unique lab evidence nonce absent',source)
+        self.assertIn('event("desktop_session_verified"',source)
+        self.assertIn('gate_nonce=GATE',source)
 
     def test_real_utc_alignment_rejects_wrong_gate_or_dirty_frame(self):
         second=10**9;token="A23456789ABCDEFG"; launch=100*second

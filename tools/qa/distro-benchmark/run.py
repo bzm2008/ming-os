@@ -17,7 +17,8 @@ import time
 
 from PIL import Image, ImageOps
 from ui_guard import (blocking_setup, safe_try_button, terminal_title, terminal_surface,
-                      marker_command, marker_observed, desktop_hint, populated_scene, same_desktop)
+                      marker_command, marker_observed, desktop_hint, populated_scene, same_desktop,
+                      ubuntu_initial_close, ubuntu_shell_visible, ubuntu_quit_confirmation)
 
 
 HERE = Path(__file__).resolve().parent
@@ -40,13 +41,13 @@ def command(args, **kw):
     return subprocess.run(args, check=True, **kw)
 
 
-def curl(url, target, timeout=600):
+def curl(url, target, timeout=600, retries=2):
     require(url.startswith("https://"), "official HTTPS source required")
     # No credentials are available to downloads of foreign ISO media.
     env = {k:v for k,v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
     command(["curl", "--silent", "--fail", "--location", "--proto", "=https",
              "--proto-redir", "=https", "--connect-timeout", "20", "--max-time", str(timeout),
-             "--retry", "2", "--retry-max-time", str(timeout+40), "--output", str(target), url],
+             "--retry", str(retries), "--retry-max-time", str(timeout+40), "--output", str(target), url],
             env=env, timeout=timeout+60, stderr=subprocess.DEVNULL)
 
 
@@ -119,7 +120,10 @@ def media(record, work):
         auth = "exact candidate CI build/run/pinned SHA256; isolated release candidate, not public release"
     else:
         auth = signed_checksums(record, work)
-        curl(record["base"] + record["file"], iso)
+        download_seconds=record.get("download_timeout_seconds",600)
+        require(download_seconds in (600,1200),"unapproved media download limit")
+        curl(record.get("image_url",record["base"] + record["file"]), iso,download_seconds,
+             retries=0 if download_seconds==1200 else 2)
     return iso, {**checksum(record, iso), "authentication": auth}
 
 
@@ -445,11 +449,12 @@ def confirm_terminal_closed(g,result):
 
 def boot_live(g, distro):
     result = {"status": "desktop not instrumented within the bounded stock Live observation",
-              "boot_limit_seconds":180,"instrumentation_limit_seconds":240,"timeline":[],
+              "boot_limit_seconds":180,"instrumentation_limit_seconds":300,"timeline":[],
               "first_desktop_visual_timestamp_requires_review":True}
     tried_menu=False; try_attempts=0; last_try=-100; terminal_attempts=0
     launched=False; last_attempt=-100; launch_t=None; reference_candidate=None
-    while g.elapsed()<180 or (g.reference is not None and g.elapsed()<240):
+    ubuntu_close_attempted=False
+    while g.elapsed()<180 or ((g.reference is not None or try_attempts>0 or result.get("visible_desktop_seconds") is not None) and g.elapsed()<300):
         if g.proc.poll() is not None:
             result["status"]="guest exited before desktop instrumentation";break
         name="boot-%03d"%int(g.elapsed())
@@ -464,9 +469,26 @@ def boot_live(g, distro):
         if not tried_menu and 6<t<40 and "grub" in text.lower() and re.search(r"start linux mint|try or install|try deepin desktop|live / install",text,re.I):
             g.key("ret");tried_menu=True
             time.sleep(3);continue
+        if distro=="ubuntu" and ubuntu_shell_visible(path):
+            result.setdefault("visible_desktop_seconds",t)
+            result.setdefault("visible_desktop_frame",path.name)
+        if distro=="ubuntu" and ubuntu_close_attempted and not launched:
+            quit_button=ubuntu_quit_confirmation(text,lines)
+            if quit_button:
+                g.capture("ubuntu-quit-confirmation")
+                g.click(*quit_button)
+                row["action"]="explicit non-destructive quit of initial welcome"
+                time.sleep(3);continue
         if not launched and blocking_setup(distro,text):
             # A stock setup/installer foreground is not a clean Live desktop.
             g.reference=None; reference_candidate=None
+            if distro=="ubuntu" and not ubuntu_close_attempted:
+                close=ubuntu_initial_close(path,text)
+                if close:
+                    g.capture("ubuntu-initial-welcome-before-close")
+                    g.click(*close);ubuntu_close_attempted=True
+                    row["action"]="close verified initial Ubuntu Welcome language page (no installation)"
+                    time.sleep(3);continue
             button=safe_try_button(distro,text,lines)
             if t>20 and button and try_attempts<2 and t-last_try>=10:
                 g.capture("try-before-"+str(try_attempts))
@@ -478,12 +500,17 @@ def boot_live(g, distro):
             time.sleep(3);continue
         point=terminal_title(lines)
         if not launched and g.reference is None and point is None:
-            if t<180 and desktop_hint(distro,text,try_attempts>0) and populated_scene(path):
+            ready_choice=(distro not in ("ming","lubuntu","ubuntu") or try_attempts>0
+                          or (distro=="ubuntu" and ubuntu_close_attempted))
+            hint=desktop_hint(distro,text,try_attempts>0) or (distro=="ubuntu" and ubuntu_shell_visible(path))
+            if ready_choice and hint and populated_scene(path):
                 if reference_candidate and same_desktop(reference_candidate,path):
                     g.reference=g.out/"desktop-before-terminal.png"
                     shutil.copyfile(path,g.reference)
                     result["desktop_reference"]=g.reference.name
                     result["desktop_reference_seconds"]=t
+                    result.setdefault("visible_desktop_seconds",t)
+                    result.setdefault("visible_desktop_frame",path.name)
                 else:
                     reference_candidate=path
             else:
@@ -634,16 +661,21 @@ def main():
     out.mkdir()
     record=CFG["media"][distro]
     selected=selected_lanes(CFG,distro)
-    write(out/"request.json",{"media":record,"configuration":CFG["configuration"],"selected_memory_mib":selected})
+    write(out/"request.json",{"media":record,"configuration":CFG["configuration"],"selected_memory_mib":selected,"instrument_medium":CFG["instrument_medium"]})
     if not selected:
         write(out/"not-requested.json",{"status":"omitted: previous complete result retained; no ISO download or VM"})
         return
     with tempfile.TemporaryDirectory(prefix="ming-bench-media-") as media_dir:
+        acquire_started=time.monotonic()
         try:
             iso, proof=media(record,Path(media_dir))
-            write(out/"media-verification.json",proof)
+            write(out/"media-verification.json",{**proof,"acquisition_seconds":round(time.monotonic()-acquire_started,2)})
         except (RuntimeError,OSError,subprocess.SubprocessError,ValueError) as error:
-            write(out/"download-failure.json",{"status":"media acquisition/verification incomplete","class":type(error).__name__,"detail":str(error)[:200]})
+            partial=Path(media_dir)/record["file"]
+            write(out/"download-failure.json",{"status":"media acquisition/verification incomplete","class":type(error).__name__,"detail":str(error)[:200],
+                  "acquisition_seconds":round(time.monotonic()-acquire_started,2),
+                  "partial_unverified_bytes":partial.stat().st_size if partial.is_file() else 0,
+                  "media_source":record.get("image_url",record.get("base","")+record["file"])})
             return
         for memory in selected:
             evidence=out/f"{memory}MiB"; evidence.mkdir()

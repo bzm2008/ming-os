@@ -24,7 +24,7 @@ def blocking_setup(distro, text):
                 "select your language" in t and "internet connection" in t)
     if distro == "ubuntu":
         return ("try ubuntu" in t and "install ubuntu" in t) or (
-                "welcome to ubuntu" in t and "select your language" in t)
+                "welcome to ubuntu" in t and ("select your language" in t or "choose your language" in t or "preparing ubuntu" in t))
     if distro == "deepin":
         return ("try deepin" in t and "install deepin" in t) or (
                 "安装" in c and ("试用" in c or "选择语言" in c))
@@ -69,6 +69,12 @@ def terminal_title(lines):
         c=compact(label)
         n=label.casefold().strip()
         if c=="ming终端":
+            return x,y
+        # Actual stock GNOME title is ubuntu@ubuntu: ~; unlike the prompt,
+        # this title never ends in $/#. An independent shell marker follows.
+        if re.fullmatch(r"(?:ubuntu@ubuntu|mint@mint|lubuntu@lubuntu|deepin@deepin)\s*:\s*~?",n):
+            return x,y
+        if n=="ubuntu@ubunti" and any(re.match(r"ubuntu@ubuntu:~\$",other.casefold().replace(" ","")) for other,_,_ in lines):
             return x,y
         if re.fullmatch(r"(?:qterminal|konsole|gnome terminal|terminal)(?:\s*[-—:]+\s*[^\n]{1,80})?",n):
             return x,y
@@ -139,3 +145,50 @@ def same_desktop(reference, candidate):
         bb=b.convert("RGB").crop(rect).resize((160,100))
         delta=list(ImageChops.difference(aa,bb).getdata())
     return (mean(max(p) for p in delta)<=8 and sum(max(p)>28 for p in delta)/len(delta)<=.075)
+
+
+def ubuntu_initial_close(path, text):
+    """Only close the screenshot-confirmed pre-install Welcome language page."""
+    t=text.casefold()
+    if not ("welcome to ubuntu" in t and "choose your language" in t and "next" in t
+            and not re.search(r"partition|erase disk|installing|write changes|install now",t)):
+        return None
+    with Image.open(path) as im:
+        if im.size!=(1280,800):return None
+        rgb=im.convert("RGB")
+        # Real candidate screenshot: white welcome window, red first-progress
+        # dot, gray second dot, and actual round X in the titlebar.
+        panel=rgb.getpixel((200,130)); first=rgb.getpixel((512,715)); second=rgb.getpixel((530,715))
+        dark=sum(max(v)<160 for v in rgb.crop((1093,94,1103,104)).getdata())
+        center=list(rgb.crop((200,155,1060,700)).resize((86,54)).getdata())
+        bright=sum(min(v)>225 for v in center)/len(center)
+        if bright>.84 and min(panel)>235 and first[0]>180 and first[1]<145 and first[2]<135 and max(second)-min(second)<25 and dark>=8:
+            return (1098,99)
+    return None
+
+
+def ubuntu_shell_visible(path):
+    """Known stock Ubuntu wallpaper/panel evidence before its Welcome opens."""
+    with Image.open(path) as im:
+        if im.size!=(1280,800):return False
+        rgb=im.convert("RGB")
+        center=list(rgb.crop((160,155,1100,695)).resize((50,38)).getdata())
+        purple=sum(r>g*1.25 and b>g*1.08 and r>36 and max(r,g,b)<220 for r,g,b in center)/len(center)
+        left=list(rgb.crop((0,35,65,755)).resize((10,80)).getdata())
+        colors=len(set(left))
+        top=list(rgb.crop((0,0,1280,28)).resize((90,3)).getdata())
+        dark=sum(max(p)<70 for p in top)/len(top)
+        return purple>.6 and colors>70 and dark>.65
+
+
+def ubuntu_quit_confirmation(text,lines):
+    t=text.casefold()
+    if not ("quit" in t and ("installer" in t or "installation" in t)
+            and ("sure" in t or "cancel" in t)
+            and not re.search(r"partition|erase disk|installing|write changes|install now",t)):
+        return None
+    # Accept only a standalone explicit quit/exit, never a generic Yes or Next.
+    for label,x,y in lines:
+        if words(label) in ("quit","quit installer","quit installation","exit installer"):
+            return x,y
+    return None

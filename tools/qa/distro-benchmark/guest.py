@@ -201,6 +201,9 @@ def main():
         raise SystemExit("stock Live session not proven")
     if not base["display"] or not base["desktop"]:
         raise SystemExit("not a graphical desktop session")
+    GATE=text(ROOT / "gate.txt").strip()
+    if not re.fullmatch(r"[A-HJ-NP-Z2-9]{16}",GATE):
+        raise SystemExit("unique lab evidence nonce absent")
     result = dict(base,gate_nonce=GATE)
     result.update(proc_cmdline=cmdline, os_release=text("/etc/os-release"),
                   version=command_output(["uname", "-a"]),

@@ -59,8 +59,38 @@
       "sha256": "b502e80bee1f0ba2933445e625bb97887559f55aeece60d98171095b14e6e935",
       "base": "https://cdimage.deepin.com/releases/27.0.0/amd64/",
       "checksums": "SHA256SUMS",
-      "fingerprint": null
+      "fingerprint": null,
+      "download_timeout_seconds": 1200
     }
   },
-  "harness_revision": 2
+  "harness_revision": 3,
+  "instrument_medium": "usb-removable",
+  "retry_of_run": 52745599351,
+  "case_memory_mib": {
+    "ming": [
+      2048,
+      4096
+    ],
+    "mint": [
+      2048,
+      4096
+    ],
+    "lubuntu": [
+      2048,
+      4096
+    ],
+    "ubuntu": [
+      2048,
+      4096
+    ],
+    "deepin": [
+      2048,
+      4096
+    ]
+  },
+  "historical_calibration": {
+    "mint": [
+      4096
+    ]
+  }
 }
