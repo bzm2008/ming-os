@@ -85,9 +85,19 @@ class ProtocolTests(unittest.TestCase):
         self.assertFalse(sni.actions(1, [(1, {"label": "退出"}, 0)] +
                                     [(i + 2, {}, 0) for i in range(sni.MAX_NODES)]))
 
+    def test_notegen_menu_requires_same_exact_application(self):
+        for name in ("Note Gen", "note_gen", "note-gen-beta", "notegen.ink", "Vibe", "WorkBuddy"):
+            item = sni.Item("NoteGen", name, True, "/Menu")
+            self.assertFalse(sni.actions(8, [(2, {"label": "退出 NoteGen"}, 0)], item))
+        item = sni.Item("tauri", "NoteGen", True, "/Menu")
+        for label in ("退出 NoteGen 同步", "退出 NoteGen登录", "Quit NoteGen!", "退出 Vibe",
+                      "退出 WorkBuddy", "退出 note-gen", "Quit NoteGen\n"):
+            self.assertFalse(sni.actions(8, [(2, {"label":label}, 0)], item))
+
     def test_qualified_quit_is_bound_to_exact_item_and_revalidated(self):
         for name,label in (("WorkBuddy","退出 WorkBuddy"), ("WorkBuddy","Exit WorkBuddy"),
-                           ("飞书","退出飞书"),("钉钉","退出 钉钉")):
+                           ("飞书","退出飞书"),("钉钉","退出 钉钉"),
+                           ("NoteGen", "退出 NoteGen"), ("note-gen", "Quit NoteGen")):
             self.props["ToolTip"] = name
             self.item = self.run_task(sni.inspect(self.source))
             self.menu = (10, [(4, {"label":label}, 0)])

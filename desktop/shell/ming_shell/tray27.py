@@ -88,7 +88,11 @@ def _branded_quit(label, item):
             or len(label) > 64 or not label.isprintable()):
         return False
     brand = plain(item.name).lower()
-    if brand not in ("workbuddy", "飞书", "feishu", "钉钉", "dingtalk"):
+    # NoteGen's SNI title may use its package spelling, while both official
+    # menus say NoteGen. Do not strip punctuation from any other title.
+    if brand == "note-gen":
+        brand = "notegen"
+    if brand not in ("workbuddy", "飞书", "feishu", "钉钉", "dingtalk", "notegen"):
         return False
     return label.strip().lower() in ("退出"+brand, "退出 "+brand, "quit "+brand, "exit "+brand)
 
