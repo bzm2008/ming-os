@@ -1,4 +1,4 @@
-"""Hosted-only one exact ISO, a new disk, two disposable raw data blobs."""
+"""Hosted-only one exact ISO, a new disk, one disposable FAT blob."""
 import io,json,os,re,runpy,shutil,stat,subprocess,sys,tempfile,time
 from pathlib import Path
 from unittest.mock import patch
@@ -18,11 +18,9 @@ DMI_FLAG='type=1,manufacturer=QEMU,product='+DMI
 ROOT_PATH=Path(ROOT)
 HOME=Path('/home/mingtester')
 REPORT_IN=HOME/'.cache/ming-qa-feedback19.json'
-ROOT_REPORT=Path(OUT)/'root-observation.json'
 CLIENT_DIAG=HOME/'.cache/ming-qa-feedback19-client-phase'
 PARTIAL=HOME/'.cache'/CHECKPOINT
 SETUP='ming-qa-feedback19-setup.service'
-WATCH='ming-qa-feedback19-watch.service'
 RELAY='ming-qa-feedback19-relay.service'
 ENTRY='/etc/xdg/autostart/ming-qa-feedback19.desktop'
 SERVICE='/etc/systemd/system'
@@ -85,7 +83,7 @@ def prepare(vm):
     with appliance(vm,False) as (g,build):
         vm.original=verify_product(g)
         vm.report['product_sha256']=vm.original
-        need(not g.exists(str(ROOT_PATH)) and not g.exists(str(REPORT_IN)) and not g.exists(str(ROOT_REPORT))
+        need(not g.exists(str(ROOT_PATH)) and not g.exists(str(REPORT_IN))
              and not g.exists(PAYLOAD) and not g.exists(PROGRAM) and not g.exists(DESKTOP)
              and g.realpath('/usr/local/lib')=='/usr/local/lib','fixture')
         vm.before_status=g.checksum('sha256','/var/lib/dpkg/status')
@@ -143,7 +141,7 @@ def raw(vm,name,size,argv):
 
 def block(vm,path,name,serial):
     identity(vm)
-    need(path.parent==vm.work and re.fullmatch('qa-(data|fat)',name),'fixture')
+    need(path.parent==vm.work and name=='qa-fat','fixture')
     params=attach_args(name,serial)
     peripheral={row.get('name') for row in vm.call('qom-list',path='/machine/peripheral')}
     need(params['bus'] in peripheral and name not in peripheral,'isolated port')
@@ -180,14 +178,14 @@ def events(vm):
     need(path.is_file() and path.stat().st_size<2*MIB,'serial limit')
     raw=path.read_bytes()
     vm.report['qa_diagnostic_serial']=serial_diagnostics(raw)
-    return [s.decode('ascii') for s in re.findall(rb'MING_FEEDBACK19:([a-z-]{1,40});',raw)],b'MING_FEEDBACK19_ROOT_DONE' in raw
+    return [s.decode('ascii') for s in re.findall(rb'MING_FEEDBACK19:([a-z-]{1,40});',raw)]
 
 def observe(vm,secret,started):
     seen=[]
     for step in EVENTS:
         deadline=time.monotonic()+BUDGETS[step]
         while True:
-            vm.alive();rows,_=events(vm)
+            vm.alive();rows=events(vm)
             need(rows[:len(seen)]==seen and len(rows)<=len(EVENTS),'event order')
             if len(rows)>len(seen):
                 value=rows[len(seen)]
@@ -233,37 +231,79 @@ def readback(vm,completed):
         obj=json.loads(bounded_read(g,key,uid,131072))
         allowed=('events','screenshots','flags','failures','stages','desktop_idle','desktop','desktop_folder','files','fat','portable','store_first_window_ms','store_inventory_ms','idle_before_workload','workload','workload_progress','workload_partial','manager_stage','manager_error_class','outcome')
         need(type(obj) is dict and set(obj)<=set(allowed),'guest schema')
-        need(set(obj['stages'])<=set(REMAIN_STAGES) and set(obj['stages'].values())<=set(STAGE_STATES) and obj['events'][:len(vm.report['events'])]==vm.report['events'],'guest report')
+        need(type(obj['stages']) is dict and type(obj['events']) is list and type(obj['failures']) is dict and type(obj['flags']) is dict
+             and set(obj['stages'])<=set(REMAIN_STAGES) and set(obj['stages'].values())<=set(STAGE_STATES)
+             and obj['events']==list(EVENTS[:len(obj['events'])]) and obj['events'][:len(vm.report['events'])]==vm.report['events']
+             and set(obj['failures'])<={k for k,v in obj['stages'].items() if v=='failed'}
+             and all(v in DIAGNOSTIC_RESULTS and v!='ok' for v in obj['failures'].values()),'guest report')
         vm.report['guest']=obj;readback={};vm.report['readback']=readback
-        hashes=obj.get('screenshots',{});need(set(hashes)<=set(SHOTS),'screenshots')
-        for label,h in hashes.items():
-            need(SHA.fullmatch(h),'frame sha');raw=bounded_read(g,HOME/'.cache'/('ming-qa-feedback19-'+label+'.png'),uid,8*MIB);need(hashlib_sha(raw)==h,'frame changed')
-            with Image.open(io.BytesIO(raw)) as im:
-                need(im.format=='PNG' and im.size==(1280,800),'frame size');Image.frombytes('RGB',im.size,im.convert('RGB').tobytes()).save(vm.report_path.parent/(label+'.png'))
+        hashes=obj.get('screenshots',{});need(type(hashes) is dict and set(hashes)<=set(SHOTS),'screenshots')
+        vm.report['readback_errors']={};valid_shots=set()
+        for label,sha in hashes.items():
+            try:
+                need(type(sha) is str and SHA.fullmatch(sha),'frame sha')
+                raw=bounded_read(g,HOME/'.cache'/('ming-qa-feedback19-'+label+'.png'),uid,8*MIB)
+                need(hashlib_sha(raw)==sha,'frame changed')
+                with Image.open(io.BytesIO(raw)) as im:
+                    need(im.format=='PNG' and im.size==(1280,800),'frame size')
+                    Image.frombytes('RGB',im.size,im.convert('RGB').tobytes()).save(vm.report_path.parent/(label+'.png'))
+                valid_shots.add(label)
+            except Exception as exc:
+                vm.report['readback_errors']['screenshot-'+label]=diagnostic_result(exc)
+            save(vm,'readback-screenshot-'+label)
         required_shots={'desktop':('desktop-office',),'files':('files-office',),'fat':('fat-office',),'manager':('manager','manager-detail','portable-manager','portable-cancel'),'workload':('workload-browser','workload')}
-        for stage,shots in required_shots.items():
-            if obj['stages'].get(stage)=='passed':need(set(shots)<=set(hashes),'stage screenshot')
-        for name,location in (('desktop',HOME/obj.get('desktop_folder','invalid')),('files',HOME/'QA19-办公文件')):
-            if obj['stages'].get(name)=='passed':
-                need(name!='desktop' or obj.get('desktop_folder') in ('Desktop','桌面'),'office gate');verify_office(g,location,obj[name]);readback[name]=True
-        if obj['stages'].get('fat')=='passed':raw_fat_check(vm,obj['fat']);readback['fat']=True
-        status=g.read_file('/var/lib/dpkg/status');need(re.search(rb'(?m)^Package: '+APP.encode()+rb'\n(?:(?!\n\n).)*?^Status: install ok installed$',status,re.S|re.M) and g.is_file(PAYLOAD) and g.read_file(PAYLOAD)==CONTENT,'tiny fixture')
-        ready=Path(OUT)/'ready.json';tiny=Path(OUT)/'tiny.deb'
-        manifest=json.loads(bounded_read(g,ready,0,4096));need(manifest['fixture_preinstalled'] is True and 0<manifest['tiny_archive_bytes']<64*1024 and g.filesize(str(tiny))==manifest['tiny_archive_bytes'] and g.checksum('sha256',str(tiny))==manifest['tiny_archive_sha256'],'tiny fixture')
-        readback['tiny_deb']=True;vm.report['tiny_deb_bytes']=manifest['tiny_archive_bytes']
-        if obj['stages'].get('portable')=='passed':
-            q=obj['portable'];need(q['source_sha256']==vm.report['synthetic_appimage_sha256'] and q['launched_exit'] and SHA.fullmatch(q['launch_marker_sha256']),'launch gate')
-            need(g.checksum('sha256',str(HOME/'Downloads/QA19 Portable.AppImage'))==q['source_sha256'] and g.checksum('sha256',str(HOME/'.cache/ming-qa-remaining-launch.txt'))==q['launch_marker_sha256'],'launch disk');readback['portable']=True
-        if obj['flags'].get('local_deb_inventory_readonly') is True and 'manager-detail' in hashes:readback['local_deb_detail']=True
-        if obj['stages'].get('manager')=='passed':
-            q=obj.get('portable',{});need(obj['flags'].get('local_deb_inventory_readonly') is True and obj['flags'].get('portable_management_lifecycle') is True and q.get('cancel_preserved') and q.get('removed') and q.get('user_config_preserved'),'manager gate')
+        def checked(stage,fn):
+            try:
+                fn();readback[stage]=True
+            except Exception as exc:
+                readback[stage]=False
+                vm.report['readback_errors'][stage]=diagnostic_result(exc)
+            save(vm,'readback-'+stage)
+        def screenshots(stage):
+            need(set(required_shots.get(stage,()))<=valid_shots,'stage screenshot')
+        def tiny_check():
+            status=g.read_file('/var/lib/dpkg/status')
+            need(re.search(rb'(?m)^Package: '+APP.encode()+rb'\n(?:(?!\n\n).)*?^Status: install ok installed$',status,re.S|re.M)
+                 and g.is_file(PAYLOAD) and g.read_file(PAYLOAD)==CONTENT,'tiny fixture')
+            ready=Path(OUT)/'ready.json';tiny=Path(OUT)/'tiny.deb'
+            manifest=remaining_manifest(json.loads(bounded_read(g,ready,0,4096)))
+            need(g.filesize(str(tiny))==manifest['tiny_archive_bytes'] and g.checksum('sha256',str(tiny))==manifest['tiny_archive_sha256'],'tiny fixture')
+            vm.report['tiny_deb_bytes']=manifest['tiny_archive_bytes']
+        # Tiny package provenance is independent of each ordinary-stage result.
+        checked('tiny_deb',tiny_check)
+        def verify_desktop():
+            screenshots('desktop')
+            need(obj.get('desktop_folder') in ('Desktop','桌面'),'office gate')
+            verify_office(g,HOME/obj['desktop_folder'],obj['desktop'])
+        def verify_files():
+            screenshots('files');verify_office(g,HOME/'QA19-办公文件',obj['files'])
+        def verify_fat():
+            screenshots('fat');raw_fat_check(vm,obj['fat'])
+        def verify_portable():
+            q=obj['portable'];need(q['source_sha256']==vm.report['synthetic_appimage_sha256'] and q['launched_exit'] is True and SHA.fullmatch(q['launch_marker_sha256']),'launch gate')
+            need(g.checksum('sha256',str(HOME/'Downloads/QA19 Portable.AppImage'))==q['source_sha256'] and g.checksum('sha256',str(HOME/'.cache/ming-qa-remaining-launch.txt'))==q['launch_marker_sha256'],'launch disk')
+        def verify_manager():
+            screenshots('manager');q=obj['portable']
+            need(obj['flags'].get('local_deb_inventory_readonly') is True and obj['flags'].get('portable_management_lifecycle') is True and q.get('cancel_preserved') is True and q.get('removed') is True and q.get('user_config_preserved') is True,'manager gate')
             for name in ('installed_relative','desktop_relative'):
-                rel=Path(q[name]);need(not rel.is_absolute() and '..' not in rel.parts and rel.parts[0] in ('.local','.config','Applications'),'manager path');need(not g.exists(str(HOME/rel)),'manager path')
-            need(g.read_file(str(HOME/'.config/QA19Portable/user.txt'))==CONTENT,'manager data');readback['manager']=True
-        if obj['stages'].get('workload')=='passed':
-            w=obj['workload'];need(w['duration_s']==60 and w['offline'] and w['original_docx_unchanged'] and len(w['ram'])>=8 and w['document_content_observed'] and len(w['window_activation_ms'])==2*len(w['ram']) and w['both_windows_closed'],'workload gate')
-            need(SHA.fullmatch(w['docx_sha256']) and SHA.fullmatch(w['page_sha256']) and g.checksum('sha256',str(HOME/'QA19-本地办公/合成中文工作稿.docx'))==w['docx_sha256'] and g.checksum('sha256',str(HOME/'QA19-本地办公/合成网页.html'))==w['page_sha256'],'workload disk');readback['workload']=True
-        vm.report['passed']=bool(completed and obj.get('outcome')=='done' and obj['events']==list(EVENTS) and not obj['failures'] and set(obj['stages'])==set(REMAIN_STAGES) and all(obj['stages'][s]=='passed' and readback.get(s) is True for s in REMAIN_STAGES))
+                rel=Path(q[name]);need(not rel.is_absolute() and '..' not in rel.parts and bool(rel.parts) and rel.parts[0] in ('.local','.config','Applications'),'manager path');need(not g.exists(str(HOME/rel)),'manager path')
+            need(g.read_file(str(HOME/'.config/QA19Portable/user.txt'))==CONTENT,'manager data')
+        def verify_workload():
+            screenshots('workload');w=obj['workload']
+            need(w['duration_s']==60 and w['offline'] is True and w['original_docx_unchanged'] is True and len(w['ram'])>=8 and w['document_content_observed'] is True and len(w['window_activation_ms'])==2*len(w['ram']) and w['both_windows_closed'] is True,'workload gate')
+            need(all(type(x) is int and x>=0 for x in w['window_activation_ms']),'workload latency')
+            for sample in w['ram']:
+                need(type(sample) is dict and set(sample)=={'available','total','swap_used','psi_avg10'} and all(type(sample[k]) is int for k in ('available','total','swap_used')) and 0<sample['available']<=sample['total'] and sample['swap_used']>=0 and isinstance(sample['psi_avg10'],dict),'workload sample')
+            need(SHA.fullmatch(w['docx_sha256']) and SHA.fullmatch(w['page_sha256']) and g.checksum('sha256',str(HOME/'QA19-本地办公/合成中文工作稿.docx'))==w['docx_sha256'] and g.checksum('sha256',str(HOME/'QA19-本地办公/合成网页.html'))==w['page_sha256'],'workload disk')
+        if obj['flags'].get('local_deb_inventory_readonly') is True and 'manager-detail' in valid_shots:readback['local_deb_detail']=True
+        for stage in REMAIN_STAGES:
+            if obj['stages'].get(stage)=='passed':
+                checked(stage,{'desktop':verify_desktop,'files':verify_files,'fat':verify_fat,'portable':verify_portable,
+                               'manager':verify_manager,'workload':verify_workload}[stage])
+        vm.report['passed']=bool(completed and obj.get('outcome')=='done' and obj['events']==list(EVENTS) and not obj['failures']
+            and not vm.report['readback_errors'] and readback.get('tiny_deb') is True and set(obj['stages'])==set(REMAIN_STAGES)
+            and all(obj['stages'][s]=='passed' and readback.get(s) is True for s in REMAIN_STAGES))
+
 
 def hashlib_sha(raw):
     import hashlib
@@ -290,9 +330,9 @@ def exercise(vm,secret):
     vm.call('system_powerdown')
     need(vm.proc.wait(timeout=145)==0,'shutdown')
     vm.stream.close();vm.sock.close()
-    readback(vm,completed)
-    if not completed:vm.report.setdefault('last_stage_before_failure',vm.report['stage'])
-    save(vm,'verified' if completed else 'incomplete')
+    phase_before_readback=vm.report['stage'];readback(vm,completed)
+    if not completed:vm.report.setdefault('last_stage_before_failure',phase_before_readback)
+    save(vm,'verified' if vm.report['passed'] else 'incomplete')
     need(vm.report['passed'],'incomplete acceptance')
 
 class PrivateVM(run.VM):

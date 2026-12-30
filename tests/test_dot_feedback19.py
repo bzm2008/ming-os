@@ -7,9 +7,9 @@ P=Path(__file__).resolve().parents[1]/'tools/qa/dot-feedback19/case.py'
 spec=spec_from_file_location('dot_case',P); m=module_from_spec(spec);spec.loader.exec_module(m)
 class Feedback19(unittest.TestCase):
     def test_image_identity(self):
-        row=m.RUN+' '+m.SOURCE+' '+'e'*64+' 1882224640'
+        row=m.RUN+' '+m.SOURCE+' '+m.ISO_SHA+' '+str(m.ISO_BYTES)
         self.assertEqual(m.pin(row)[0],m.RUN)
-        for bad in (row.replace(m.SOURCE,'f'*40),row.replace(m.RUN,'123456789'),row+'\nmore',row.replace('1882224640','10')):
+        for bad in (row.replace(m.SOURCE,'f'*40),row.replace(m.RUN,'123456789'),row+'\nmore',row.replace(str(m.ISO_BYTES),'10'),row.replace(m.ISO_SHA,'e'*64)):
             with self.assertRaises(RuntimeError):m.pin(bad)
     def test_office_format(self):
         for kind,main in m.MAIN.items():
@@ -22,21 +22,39 @@ class Feedback19(unittest.TestCase):
             with self.assertRaises(RuntimeError):m.office(buf.getvalue(),other)
             with zipfile.ZipFile(buf,'a') as z:z.writestr('vbaProject.bin','unexpected')
             with self.assertRaises(RuntimeError):m.office(buf.getvalue(),kind)
-    def test_real_stage_necessary(self):
-        good=dict(path_kind='approved-data',max_bytes=m.ARCHIVE,mount_id=35,device=1040,mode=0o600,clean=True,
-                  caps={'cache':20*m.MIB,'tmp':20*m.MIB,'data':512*m.MIB},fixture_sha256='e'*64)
-        self.assertEqual(m.bounded_progress(good),good)
-        for change in ({'path_kind':'cache'},{'max_bytes':1024},{'clean':False},{'mode':0o644},{'caps':{**good['caps'],'data':1024}}):
-            with self.assertRaises(RuntimeError):m.bounded_progress({**good,**change})
+    def test_remaining_manifest_same_shape_for_actual_fat_device(self):
+        obj=dict(tiny_archive_sha256='e'*64,tiny_archive_bytes=20672,fat_dev=2051,fixture_preinstalled=True)
+        self.assertEqual(m.remaining_manifest(obj),obj)
+        self.assertEqual(m.remaining_manifest(obj,home_dev=2049,fat_dev=2051,fat_mounted=True),obj)
+        for bad in ({**obj,'data_dev':2050},{k:v for k,v in obj.items() if k!='fat_dev'},
+                    {**obj,'fat_dev':'2051'},{**obj,'tiny_archive_bytes':64*1024},
+                    {**obj,'tiny_archive_bytes':True},{**obj,'fixture_preinstalled':1},
+                    {**obj,'tiny_archive_sha256':'wrong'}):
+            with self.assertRaises(RuntimeError):m.remaining_manifest(bad)
+        for devices in ((2049,2050,True),(2051,2051,True),(2049,2051,False)):
+            with self.assertRaises(RuntimeError):m.remaining_manifest(obj,home_dev=devices[0],fat_dev=devices[1],fat_mounted=devices[2])
+    def test_atomic_checkpoint_failed_write_preserves_previous_receipt(self):
+        import tempfile,os,json
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp).resolve()/'partial.json';old={'stage':'desktop','state':'passed'}
+            m.write_checkpoint(p,old,os.getuid())
+            self.assertEqual(json.loads(p.read_text()),old)
+            with patch.object(m.os,'fsync',side_effect=OSError('synthetic full')):
+                with self.assertRaises(OSError):m.write_checkpoint(p,{'state':'manager-running'},os.getuid())
+            self.assertEqual(json.loads(p.read_text()),old)
+            self.assertFalse(p.with_suffix('.tmp').exists())
+            p.with_suffix('.tmp').symlink_to(p)
+            with self.assertRaises(OSError):m.write_checkpoint(p,{'state':'changed'},os.getuid())
+            self.assertEqual(json.loads(p.read_text()),old)
+            self.assertTrue(p.with_suffix('.tmp').is_symlink())
     def test_hotplug_is_not_implicit_pcie_root(self):
         flags=m.port_args()
-        self.assertEqual(flags.count('-device'),2)
-        self.assertEqual(len(set(flags[1::2])),2)
-        for name,serial in [('qa-data','MingQAData19'),('qa-fat','MingQAFat19')]:
-            args=m.attach_args(name,serial)
-            self.assertNotEqual(args['bus'],'pcie.0')
-            self.assertTrue(any('id='+args['bus']+',' in p for p in flags))
-        for args in [('physical','MingQAData19'),('qa-data','MingQAFat19')]:
+        self.assertEqual(flags.count('-device'),1)
+        args=m.attach_args('qa-fat','MingQAFat19')
+        self.assertNotEqual(args['bus'],'pcie.0')
+        self.assertTrue(any('id='+args['bus']+',' in p for p in flags))
+        for args in [('physical','MingQAFat19'),('qa-data','MingQAData19'),('qa-fat','wrong')]:
             with self.assertRaises(RuntimeError):m.attach_args(*args)
         err=RuntimeError({'class':'GenericError','desc':'Bus pcie.0 does not support hotplugging /private'})
         self.assertEqual(m.qmp_class(err),{'error_class':'GenericError','reason':'hotplug'})
@@ -91,6 +109,14 @@ class Feedback19(unittest.TestCase):
         root=ast.parse((base/'setup.py').read_text())
         setup=next(n for n in root.body if isinstance(n,ast.FunctionDef) and n.name=='create')
         self.assertNotIn('ARCHIVE',{n.id for n in ast.walk(setup) if isinstance(n,ast.Name)})
+        self.assertFalse(any(isinstance(n,ast.FunctionDef) and n.name in ('install','watch') for n in (*root.body,*guest.body)))
+        expected={'tiny_archive_sha256','tiny_archive_bytes','fat_dev','fixture_preinstalled'}
+        for name in ('guest.py','host.py','setup.py'):
+            t=ast.parse((base/name).read_text())
+            keys={n.slice.value for n in ast.walk(t) if isinstance(n,ast.Subscript) and isinstance(n.value,ast.Name)
+                  and n.value.id=='manifest' and isinstance(n.slice,ast.Constant)}
+            self.assertLessEqual(keys,expected,name)
+            self.assertNotIn('data_dev',(base/name).read_text())
         self.assertNotIn('tmpfs',{n.value for n in ast.walk(setup) if isinstance(n,ast.Constant)})
     def test_mem_metrics(self):
         row='MemTotal: 2048000 kB\nMemAvailable: 500000 kB\nSwapTotal: 1000 kB\nSwapFree: 900 kB'

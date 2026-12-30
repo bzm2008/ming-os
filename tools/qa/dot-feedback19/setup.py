@@ -1,5 +1,5 @@
 """Root fixture setup/observer in one guarded disposable guest; no product replacement."""
-import json, os, pwd, random, stat, subprocess, sys, time
+import json, os, pwd, stat, subprocess, sys, time
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from case import *
@@ -8,13 +8,7 @@ HOME=Path('/home/mingtester')
 LAB=Path(OUT)
 DMI_PATH=Path('/sys/class/dmi/id')
 ROOT_PATH=Path(ROOT)
-CACHE=HOME/'.cache'
-REPORT=CACHE/'ming-qa-feedback19.json'
 READY=LAB/'ready.json'
-MARKER=LAB/'root-observation.json'
-ENROLL=CACHE/'ming-qa-feedback19-enroll'
-ENROLLED=LAB/'enrolled'
-CONF=Path('/etc/ming-os/storage27.json')
 setup_stage='identity'
 
 def setup_phase(done,next_stage=None):
@@ -53,9 +47,18 @@ def safe_device(uuid,serial,length):
     return str(target)
 
 def fresh_json(path,obj,mode=0o644):
-    with path.open('x') as f:
-        json.dump(obj,f);f.flush();os.fsync(f.fileno())
-    path.chmod(mode)
+    need(not path.exists() and not path.is_symlink(),'fixture')
+    temp=path.with_suffix('.tmp')
+    fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,mode)
+    try:
+        with os.fdopen(fd,'w') as f:
+            json.dump(obj,f);f.flush();os.fsync(f.fileno())
+        temp.replace(path)
+        fd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    finally:
+        if temp.exists():temp.unlink()
 
 def create():
     user=guarded();setup_phase('identity','package')
@@ -80,60 +83,17 @@ def create():
     need(Path(FAT).stat().st_uid==user.pw_uid,'fixture')
     fatdoc=Path(FAT)/'qa-office';fatdoc.mkdir();need(fatdoc.stat().st_uid==user.pw_uid,'fixture')
     setup_phase('mounts','ready')
-    fresh_json(READY,{'tiny_archive_sha256':digest(archive),'tiny_archive_bytes':archive.stat().st_size,'fat_dev':Path(FAT).stat().st_dev,'fixture_preinstalled':True})
+    fat_path=Path(FAT)
+    manifest=remaining_manifest({'tiny_archive_sha256':digest(archive),'tiny_archive_bytes':archive.stat().st_size,
+                                 'fat_dev':fat_path.stat().st_dev,'fixture_preinstalled':True},
+                                home_dev=HOME.stat().st_dev,fat_dev=fat_path.stat().st_dev,fat_mounted=fat_path.is_mount())
+    fresh_json(READY,manifest)
     setup_phase('ready')
-
-def free(p):
-    v=os.statvfs(p);return v.f_bavail*(v.f_frsize or v.f_bsize)
-
-def roots():
-    return (Path('/var/cache'),Path('/var/tmp'),Path(DATA))
-
-def watch():
-    user=guarded()
-    obj=json.loads(READY.read_text())
-    cap=obj['caps']
-    seen=dict(path_kind='none',max_bytes=0,mount_id=0,device=0,mode=0,clean=False,caps=cap,fixture_sha256=obj['archive_sha256'])
-    deadline=time.monotonic()+770
-    finish=None
-    while time.monotonic()<deadline:
-        files=[]
-        for root,label in zip(roots(),('cache','tmp','approved-data')):
-            for p in root.glob('ming-install27-*-*/reviewed.deb'):
-                try:
-                    need(p.resolve()==p and p.parent.stat().st_uid==0 and not p.parent.stat().st_mode&0o077,'fixture')
-                    info=p.stat()
-                    need(stat.S_ISREG(info.st_mode) and info.st_uid==0 and info.st_nlink==1,'fixture')
-                    files.append(p)
-                    if info.st_size>=seen['max_bytes']:
-                        fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW)
-                        try:
-                            rows=Path(f'/proc/self/fdinfo/{fd}').read_text()
-                            mid=int(re.search(r'(?m)^mnt_id:\s*(\d+)',rows)[1])
-                        finally:os.close(fd)
-                        seen.update(path_kind=label,max_bytes=info.st_size,mount_id=mid,device=info.st_dev,mode=stat.S_IMODE(info.st_mode))
-                except FileNotFoundError:pass
-        if ENROLL.is_file() and not ENROLLED.exists():
-            info=ENROLL.lstat()
-            need(ENROLL.resolve()==ENROLL and info.st_uid==user.pw_uid and info.st_nlink==1 and
-                 stat.S_IMODE(info.st_mode)==0o600 and ENROLL.read_bytes()==b'approved QA data only\n'
-                 and not files and json.loads(CONF.read_text())=={'joined':[]},'fixture')
-            CONF.write_text(json.dumps({'joined':[DATA_UUID]}))
-            fresh_json(ENROLLED,{'fixed_uuid':DATA_UUID})
-        if REPORT.is_file() and REPORT.stat().st_uid==user.pw_uid:
-            finish = finish or time.monotonic()
-            if not files and time.monotonic()-finish>=1:
-                seen['clean']=not any(any(root.glob('ming-install27-*')) for root in roots())
-                break
-        time.sleep(.025)
-    fresh_json(MARKER,seen,0o600)
-    print('MING_FEEDBACK19_ROOT_DONE',flush=True)
 
 if __name__=='__main__':
     try:
-        need(sys.argv[1:] in (['setup'],['watch']),'identity')
-        (create if sys.argv[1]=='setup' else watch)()
+        need(sys.argv[1:]==['setup'],'identity');create()
     except Exception as e:
-        if sys.argv[1:]==['setup']:serial_diag('setup',setup_stage,diagnostic_result(e))
+        serial_diag('setup',setup_stage,diagnostic_result(e))
         print('MING_FEEDBACK19_ROOT_FAILURE:'+diagnostic_result(e),flush=True)
         raise SystemExit(1) from None

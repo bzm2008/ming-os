@@ -10,6 +10,8 @@ REPORT=CACHE/'ming-qa-feedback19.json'
 READY=Path(OUT)/'ready.json'
 WIRE='/run/ming-qa-feedback19/events'
 PROBE=Path(ROOT)/'guest.py'
+TEMPLATE_ROOT=Path('/usr/share/ming-os/office-templates')
+PROC=Path('/proc')
 UID=os.getuid()
 data=dict(events=[],screenshots={},flags={},failures={},stages={})
 portable=None
@@ -76,11 +78,7 @@ def send(event):
         channel.sendto(event.encode('ascii'),WIRE)
 
 def checkpoint():
-    need(CACHE.resolve()==CACHE and CACHE.stat().st_uid==UID,'identity')
-    tmp=PARTIAL.with_suffix('.tmp')
-    fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-    with os.fdopen(fd,'w') as f:json.dump(data,f);f.flush();os.fsync(f.fileno())
-    tmp.replace(PARTIAL)
+    write_checkpoint(PARTIAL,data,UID)
 
 def mark(event):
     need(event==EVENTS[len(data['events'])],'identity')
@@ -94,8 +92,8 @@ def finish(outcome):
         need(data['events']==list(EVENTS[:-1]),'identity')
         data['events'].append('done')
     checkpoint()
-    with REPORT.open('x') as f:
-        json.dump(data,f);f.flush();os.fsync(f.fileno())
+    need(not REPORT.exists() and not REPORT.is_symlink(),'fixture')
+    write_checkpoint(REPORT,data,UID)
     if outcome=='done':send('done')
     else:send(outcome)
     time.sleep(1)
@@ -223,7 +221,7 @@ def create_all(directory,points,shot):
         choose_context(LABELS[kind],points)
         wait(dest.is_file)
         body=dest.read_bytes();h=office(body,kind)
-        expected=Path('/usr/share/ming-os/office-templates')/('blank.'+kind)
+        expected=TEMPLATE_ROOT/('blank.'+kind)
         need(digest(expected)==h and dest.stat().st_dev==directory.stat().st_dev,'office-failed')
         entries[kind]={'sha256':h,'device':dest.stat().st_dev}
     # On a genuine repeated right-click, original bytes remain identical.
@@ -249,37 +247,14 @@ def files(directory,shot):
     try:return create_all(directory,pts,shot)
     finally:wm_close(wid);need(proc.wait(timeout=20)==0,'office-failed')
 
-def office_gui():
-    path=Path(command('xdg-user-dir','DESKTOP'))
-    need(path.is_absolute() and path.is_relative_to(HOME) and path.is_dir(),'office-failed')
-    data['desktop']=create_all(path,[(900,430),(1100,550),(1000,370),(720,680)],'desktop-office')
-    folder=HOME/'QA19-办公文件';folder.mkdir(mode=0o700)
-    data['files']=files(folder,'files-office')
-    fat=Path(FAT)/'qa-office'
-    need(fat.stat().st_dev==manifest['fat_dev']!=HOME.stat().st_dev,'office-failed')
-    data['fat']=files(fat,'fat-office')
-    data['flags']['office_template_and_duplicate']=True
 
 def mem():
     psi=Path('/proc/pressure/memory')
     return read_mem(Path('/proc/meminfo').read_text(),psi.read_text() if psi.exists() else '')
 
-def roots():
-    return (Path('/run/user')/str(UID),CACHE)
 
-def stage_paths():
-    return [p for base in roots() for sub in ('ming-os/store/local-deb','ming-local-deb-private')
-            for p in (base/sub).glob('*.deb')]
 
-def free(p):
-    v=os.statvfs(p);return v.f_bavail*(v.f_frsize or v.f_bsize)
 
-def snapshot():
-    ready()
-    need(pkgstate()=='absent' and no_audit() and not stage_paths(),'review-failed')
-    return {str(p):digest(p) if p.is_file() else None for p in (
-         Path('/var/lib/dpkg/status'),Path('/var/lib/apt/extended_states'),Path('/var/log/dpkg.log'),
-         HOME/'.local/state/ming-os/store/transactions.jsonl')}
 
 def main_window():
     return next((w for w in Gtk.Window.list_toplevels() if w.get_mapped() and isinstance(w,Adw.ApplicationWindow)),None)
@@ -290,129 +265,8 @@ def labels(w):
 def button(w,title):
     return ui['button'](w,title)
 
-def current_stage():
-    paths=stage_paths()
-    if len(paths)!=1:return None
-    path,=paths
-    if not path.is_relative_to(CACHE) or not path.is_file() or path.resolve()!=path:return None
-    size=path.stat().st_size
-    name=path.name
-    token=hashlib.sha256((preview['digest']+':0').encode()).hexdigest()
-    match=re.fullmatch(r'[a-f0-9]{32}-'+token+r'\.deb',name)
-    if not match or size!=manifest['archive_bytes'] or not helpers['owned_pkexec']([INSTALLER,'install',path]):return None
-    info=path.stat()
-    need(info.st_uid==UID and stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink==1
-         and path.parent.stat().st_uid==UID and not path.parent.stat().st_mode&0o077 and digest(path)==manifest['archive_sha256'],'authorize-failed')
-    return path
 
-class Install:
-    def __init__(self,approve,negative=False):
-        self.approve=approve;self.negative=negative;self.state='review';self.t0=time.monotonic();self.error=None
-    def tick(self):
-        try:
-            age=time.monotonic()-self.t0
-            need(age<(190 if self.state=='after-auth' else 95),'install-failed' if self.approve else 'review-failed')
-            w=main_window()
-            if self.state=='review':
-                if not w or not w.is_active():return True
-                go,stop=button(w,'授权并安装'),button(w,'取消')
-                if not go or not stop:return True
-                txt='\n'.join(labels(w))
-                need(source.name in labels(w) and '请确认软件来源' in txt and APP in txt and '依赖检查' in txt,'review-failed')
-                if not self.approve:
-                    self.state='cancelled';ui['activate'](stop);return False
-                if self.negative:mark('before-negative')
-                else:screen('before-install');mark('before-install')
-                self.state='prompt';self.t0=time.monotonic();ui['activate'](go)
-                return True
-            if self.state=='prompt':
-                if not owner['focused_agent']():
-                    ui['focus_verified_agent']()
-                    return True
-                path=current_stage()
-                if path is None:return True
-                message=helpers['prompt_message']('old')
-                if not message:return True
-                state=owner['inspect_prompt'](message)
-                if state=='no-entry':ui['entry_detail']();return True
-                if state!='ready':return True
-                need(owner['session'](bus)[1] is False and owner['focused_agent']()
-                     and owner['inspect_prompt'](message)=='ready','authorize-failed')
-                row={'cache':True,'bytes':path.stat().st_size,'device':path.stat().st_dev,
-                     'runtime_free_before':runtime_free,'cache_free_before':cache_free}
-                if self.negative:data['negative_personal_stage']=row
-                else:data['personal_stage']=row
-                self.state='after-auth';self.t0=time.monotonic();mark('negative-auth' if self.negative else 'authorization');return True
-            if self.state=='after-auth':
-                if owner['focused_agent']() or not w or not w.is_active():return True
-                if self.negative:
-                    retry=any(button(w,t) for t in ('重新检查','重试安装','重新读取'))
-                    if not retry:return True
-                    msg='\n'.join(labels(w));stop=button(w,'取消')
-                    need(stop and '安装暂存空间不足' in msg and '需要' in msg and '可用' in msg
-                         and pkgstate()=='absent' and no_audit() and not stage_paths(),'install-failed')
-                    screen('negative-refused');self.state='done';ui['activate'](stop);return False
-                if any(button(w,t) for t in ('重新检查','重试安装','重新读取')):raise RuntimeError('install-failed')
-                go=button(w,'完成')
-                if not go or '软件已安装。' not in labels(w):return True
-                need(pkgstate()=='installed 1.0 amd64' and no_audit()
-                     and digest(Path(PAYLOAD))==manifest['payload_sha256'] and not stage_paths()
-                     and digest(source)==manifest['archive_sha256'],'install-failed')
-                screen('installed');self.state='done';ui['activate'](go);return False
-        except Exception:
-            self.error='install-failed' if self.approve else 'review-failed'
-            try:
-                w=main_window()
-                if w:w.close()
-            except Exception:pass
-            return False
-    def run(self):
-        timer=GLib.timeout_add(180,self.tick)
-        sys.argv=[STORE,'--local-deb',str(source)]
-        try:runpy.run_path(STORE,run_name='__main__')
-        except SystemExit as e:need(e.code==0,'install-failed' if self.approve else 'review-failed')
-        need(self.error is None and self.state==('done' if self.approve else 'cancelled'),'install-failed' if self.approve else 'review-failed')
 
-def install():
-    global source,preview,runtime_free,cache_free
-    runtime=roots()[0]
-    runtime_free=free(runtime);cache_free=free(CACHE)
-    need(runtime_free < manifest['archive_bytes']+64*MIB <= cache_free,'review-failed')
-    folder=HOME/'Downloads';folder.mkdir(exist_ok=True)
-    source=folder/'QA19 大安装包.deb'
-    need(not source.exists(),'fixture')
-    import shutil
-    with (Path(OUT)/'large.deb').open('rb') as src,source.open('xb') as dst:shutil.copyfileobj(src,dst,MIB)
-    need(digest(source)==manifest['archive_sha256'],'fixture')
-    preview=runpy.run_path('/usr/local/lib/ming-os/ming_apt_plan.py')['preview'](source,APP,VERSION,local=True)
-    need(preview['ok'] and preview['primary']['sha256']==manifest['archive_sha256']
-         and preview['primary']['archive_bytes']==manifest['archive_bytes'] and preview['download_bytes']==0
-         and not preview['needs_network'] and preview['dependencies']==[],'review-failed')
-    before=snapshot();Install(False).run()
-    need(snapshot()==before and digest(source)==manifest['archive_sha256'],'review-failed')
-    data['flags']['cancel_no_write']=True
-    # The fixed prospective data disk is present but not approved yet. Both
-    # root staging anchors lack capacity. A normal authorization must fail
-    # safely, not write there or to an unknown filesystem.
-    Install(True,negative=True).run()
-    after_neg=snapshot()
-    need(all(after_neg[k]==v for k,v in before.items() if '/transactions.jsonl' not in k)
-         and not Path(PAYLOAD).exists() and digest(source)==manifest['archive_sha256'],'install-failed')
-    data['flags']['all_system_stage_candidates_refused']=True
-    mark('negative-refused')
-    marker=CACHE/'ming-qa-feedback19-enroll'
-    fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
-    with os.fdopen(fd,'wb') as f:f.write(b'approved QA data only\n')
-    confirmed=Path(OUT)/'enrolled';wait(lambda:confirmed.is_file(),10)
-    need(confirmed.stat().st_uid==0 and json.loads(confirmed.read_text())=={'fixed_uuid':DATA_UUID},'fixture')
-    Install(True).run()
-    need(pkgstate()=='installed 1.0 amd64' and no_audit() and not stage_paths(),'install-failed')
-    journal=HOME/'.local/state/ming-os/store/transactions.jsonl'
-    rows=[r for r in map(json.loads,journal.read_text().splitlines()) if r.get('provider')=='local-deb' and r.get('app_id')==APP]
-    installed=[r for r in rows if r.get('state')=='installed']
-    need(len(installed)==1 and installed[0].get('version')==VERSION,'install-failed')
-    data['flags']['normal_install_and_clean']=True
-    mark('installed')
 
 def portable_install():
     global portable,portable_source,portable_config
@@ -427,7 +281,10 @@ def portable_install():
     need(result['ok'] and result['app_id']==sha and result['name']=='QA19 Portable','manager-failed')
     portable=result
     need(digest(Path(portable['installed_file']))==sha and Path(portable['desktop_file']).is_file(),'manager-failed')
-    portable_config=HOME/'.config/QA19Portable/user.txt';portable_config.parent.mkdir(mode=0o700)
+    portable_config=HOME/'.config/QA19Portable/user.txt'
+    need(not portable_config.parent.exists() and not portable_config.parent.is_symlink(),'manager-failed')
+    portable_config.parent.mkdir(mode=0o700,parents=True)
+    need(portable_config.parent.resolve()==portable_config.parent and portable_config.parent.stat().st_uid==UID,'manager-failed')
     portable_config.write_bytes(CONTENT)
     install_path=Path(portable['installed_file']);desktop_path=Path(portable['desktop_file'])
     need(install_path.is_relative_to(HOME) and desktop_path.is_relative_to(HOME) and install_path.resolve()==install_path and desktop_path.resolve()==desktop_path,'manager-failed')
@@ -439,7 +296,7 @@ def portable_install():
     need(cp.returncode==0,'manager-failed')
     wait(lambda:marker.is_file() and marker.read_text().splitlines()==['version1',portable['run_mode']],20)
     def stopped():
-        for proc in Path('/proc').iterdir():
+        for proc in PROC.iterdir():
             try:
                 if proc.name.isdigit() and proc.stat().st_uid==UID and os.fsencode(install_path) in proc.joinpath('cmdline').read_bytes():return False
             except (OSError,PermissionError):pass
@@ -613,6 +470,17 @@ def workload():
     # No network or cloud AI calls; never send captured account or credentials.
     data['flags']['dual_workload']=True;data['workload_progress']='complete';checkpoint()
 
+def execute_stage(name,fn):
+    stage_receipt(data['stages'],name,'running');checkpoint()
+    try:fn();stage_receipt(data['stages'],name,'passed')
+    except Exception as exc:
+        data['failures'][name]=diagnostic_result(exc);stage_receipt(data['stages'],name,'failed')
+        try:
+            if not owner['focused_agent']():command('xdotool','key','Escape')
+        except Exception:pass
+    mark(name)
+
+
 def main():
     global owner,helpers,ui,bus,manifest,Gtk,Adw,Atspi,Gio,GLib,client_identity_valid
     identity()
@@ -632,21 +500,11 @@ def main():
     client_phase('bus','wait-ready')
     wait(lambda:READY.is_file() and wire_ready(WIRE),35)
     client_phase('wait-ready','ready')
-    manifest=json.loads(READY.read_text())
-    need(READY.stat().st_uid==0 and manifest['data_dev']!=HOME.stat().st_dev,'fixture')
+    manifest=load_remaining_ready(READY,HOME,Path(FAT),0)
     client_phase('ready','session')
     time.sleep(3);ready()
     data['desktop_idle']=mem();mark('session');client_phase('session')
     need(manifest['fixture_preinstalled'] is True and pkgstate()=='installed 1.0 amd64','fixture')
-    def step(name,fn):
-        stage_receipt(data['stages'],name,'running');checkpoint()
-        try:fn();stage_receipt(data['stages'],name,'passed')
-        except Exception as exc:
-            data['failures'][name]=diagnostic_result(exc);stage_receipt(data['stages'],name,'failed')
-            try:
-                if not owner['focused_agent']():command('xdotool','key','Escape')
-            except Exception:pass
-        mark(name)
     def desktop_case():
         path=Path(command('xdg-user-dir','DESKTOP'));need(path.is_absolute() and path.is_relative_to(HOME) and path.is_dir(),'office-failed')
         need(path.name in ('Desktop','桌面'),'office-failed');data['desktop_folder']=path.name
@@ -655,11 +513,11 @@ def main():
         folder=HOME/'QA19-办公文件';folder.mkdir(mode=0o700);data['files']=files(folder,'files-office')
     def fat_case():
         fat=Path(FAT)/'qa-office';need(fat.stat().st_dev==manifest['fat_dev']!=HOME.stat().st_dev,'office-failed');data['fat']=files(fat,'fat-office')
-    step('desktop',desktop_case);step('files',files_case);step('fat',fat_case)
+    execute_stage('desktop',desktop_case);execute_stage('files',files_case);execute_stage('fat',fat_case)
     data['flags']['office_template_and_duplicate']=all(data['stages'].get(x)=='passed' for x in ('desktop','files','fat'));checkpoint()
-    step('portable',portable_install)
-    step('manager',manage)
-    step('workload',workload)
+    execute_stage('portable',portable_install)
+    execute_stage('manager',manage)
+    execute_stage('workload',workload)
     finish('done')
 
 if __name__=='__main__':

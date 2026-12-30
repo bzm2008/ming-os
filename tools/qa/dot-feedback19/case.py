@@ -2,26 +2,27 @@
 import hashlib
 import io
 import json
+import os
+import stat
 from pathlib import Path
 import re
 from zipfile import ZipFile
 SOURCE='88076bee2dadcfba1982806bf683d6c0692c1ca5'
 RUN='52740452920'
+ISO_SHA='1ebe2a28d550d6cc372dcab3c2760f5a060fc0b1cc500bc9ec6fd3a421723896'
+ISO_BYTES=1838112768
 MIB=1024**2
-ARCHIVE=160*MIB
 APP='ming-qa-remaining21'
 VERSION='1.0'
 TITLE='00 Ming QA small local'
-DATA_UUID='1e6ae5a9-aba4-4bed-8883-346a74186c19'
 FAT_UUID='194B-0019'
-DATA='/mnt/ming-storage/'+DATA_UUID
 FAT='/mnt/ming-qa19-fat'
 ROOT='/usr/local/lib/ming-qa-feedback19'
 OUT='/var/lib/ming-qa-feedback19'
 DMI='MingQAFeedback19'
 # The Q35 pcie.0 root bus is not a hotplug bus. Match the existing
 # storage_replacement QA's pre-allocated real root-port pattern.
-PORTS={'qa-data':('qa-data-port',27,7,'MingQAData19'), 'qa-fat':('qa-fat-port',28,8,'MingQAFat19')}
+PORTS={'qa-fat':('qa-fat-port',28,8,'MingQAFat19')}
 EVENTS=('session','desktop','files','fat','portable','manager','workload','done')
 REMAIN_STAGES=EVENTS[1:-1]
 BUDGETS={'session':80,'desktop':85,'files':85,'fat':95,'portable':100,'manager':210,'workload':280,'done':25}
@@ -34,7 +35,7 @@ def stage_receipt(previous,stage,status):
     need((status=='running' and old is None) or (status!='running' and old=='running'),'fixture')
     previous[stage]=status
 ERRORS=('identity','fixture','office-failed','review-failed','authorize-failed','install-failed','manager-failed','workload-failed','unexpected')
-SHOTS=('desktop-office','files-office','fat-office','negative-refused','before-install','installed','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
+SHOTS=('desktop-office','files-office','fat-office','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
 MAIN={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}
 LABELS={'docx':'新建 Word 文档','xlsx':'新建 Excel 表格','pptx':'新建 PowerPoint 演示文稿'}
 STEMS={'docx':'新建文档','xlsx':'新建表格','pptx':'新建演示文稿'}
@@ -123,9 +124,59 @@ def serial_diag(component,stage,result='ok'):
     print('MING_FB_DIAG:'+component+':'+stage+':'+result+';',flush=True)
 
 def pin(text):
-    require=re.fullmatch(r'([1-9][0-9]{5,15}) ([a-f0-9]{40}) ([a-f0-9]{64}) ([1-9][0-9]{8,9})\n?',text)
-    need(require and require.group(1)==RUN and require.group(2)==SOURCE and 1024**3<int(require.group(4))<4*1024**3,'identity')
-    return require.groups()
+    need(text.rstrip('\n')==f'{RUN} {SOURCE} {ISO_SHA} {ISO_BYTES}' and text.count('\n')<=1,'identity')
+    return RUN,SOURCE,ISO_SHA,str(ISO_BYTES)
+
+
+def remaining_manifest(obj,*,home_dev=None,fat_dev=None,fat_mounted=None):
+    # Single shared writer/reader schema. Host offline readback validates the
+    # exact fields; guest/root additionally check real mounted FAT st_dev.
+    need(type(obj) is dict and set(obj)=={'tiny_archive_sha256','tiny_archive_bytes','fat_dev','fixture_preinstalled'},'fixture')
+    need(type(obj['tiny_archive_sha256']) is str and SHA.fullmatch(obj['tiny_archive_sha256'])
+         and type(obj['tiny_archive_bytes']) is int and 0<obj['tiny_archive_bytes']<64*1024
+         and type(obj['fat_dev']) is int and obj['fat_dev']>0 and obj['fixture_preinstalled'] is True,'fixture')
+    if any(x is not None for x in (home_dev,fat_dev,fat_mounted)):
+        need(type(home_dev) is int and home_dev>0 and type(fat_dev) is int
+             and fat_dev==obj['fat_dev']!=home_dev and fat_mounted is True,'fixture')
+    return obj
+
+
+def load_remaining_ready(path,home,fat,owner_uid):
+    path,home,fat=map(Path,(path,home,fat))
+    info=path.lstat()
+    need(path.resolve()==path and stat.S_ISREG(info.st_mode) and info.st_uid==owner_uid
+         and info.st_nlink==1 and not info.st_mode&0o022 and 0<info.st_size<=4096
+         and home.resolve()==home and fat.resolve()==fat and home.is_dir() and fat.is_dir(),'fixture')
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)
+    with os.fdopen(fd,'rb') as f:
+        now=os.fstat(f.fileno())
+        need((now.st_dev,now.st_ino)==(info.st_dev,info.st_ino),'fixture')
+        raw=f.read(4097)
+    need(len(raw)<=4096,'fixture')
+    return remaining_manifest(json.loads(raw),home_dev=home.stat().st_dev,
+                              fat_dev=fat.stat().st_dev,fat_mounted=fat.is_mount())
+
+
+def write_checkpoint(path,obj,uid):
+    # All data are synthetic. Preserve the previous receipt on serialization,
+    # size or write error, and never follow a pre-existing scratch symlink.
+    path=Path(path);parent=path.parent;tmp=path.with_suffix('.tmp')
+    need(parent.resolve()==parent and parent.stat().st_uid==uid and
+         (not path.exists() or (not path.is_symlink() and path.is_file() and path.stat().st_uid==uid)),'identity')
+    raw=(json.dumps(obj,ensure_ascii=False)+'\n').encode('utf-8')
+    need(0<len(raw)<=131072,'fixture')
+    fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    try:
+        with os.fdopen(fd,'wb') as f:
+            f.write(raw);f.flush();os.fsync(f.fileno())
+        tmp.replace(path)
+        d=os.open(parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(d)
+        finally:os.close(d)
+    finally:
+        # Only the temp created by our successful O_EXCL may be removed.
+        if tmp.exists():tmp.unlink()
+
 
 def digest(path):
     h=hashlib.sha256()
@@ -162,13 +213,3 @@ def read_mem(mem,psi=''):
     delta={k:float(v) for k,v in re.findall(r'(?m)^(some|full) avg10=([\d.]+)',psi)}
     need(not any(v<0 or v>100 for v in delta.values()),'workload-failed')
     return dict(available=fields['MemAvailable'],total=fields['MemTotal'],swap_used=fields['SwapTotal']-fields['SwapFree'],psi_avg10=delta)
-
-def bounded_progress(obj):
-    need(type(obj) is dict and set(obj)=={'path_kind','max_bytes','mount_id','device','mode','clean','caps','fixture_sha256'},'fixture')
-    need(obj['path_kind']=='approved-data' and ARCHIVE<=obj['max_bytes']<=ARCHIVE+2*MIB
-         and type(obj['mount_id']) is int and obj['mount_id']>0 and type(obj['device']) is int and obj['device']>0
-         and obj['mode']==0o600 and obj['clean'] is True and SHA.fullmatch(obj['fixture_sha256'])
-         and set(obj['caps'])=={'cache','tmp','data'} and all(type(v) is int and v>=0 for v in obj['caps'].values())
-         and obj['caps']['cache']<ARCHIVE+64*MIB and obj['caps']['tmp']<ARCHIVE+64*MIB
-         and obj['caps']['data']>=ARCHIVE+64*MIB,'fixture')
-    return obj
