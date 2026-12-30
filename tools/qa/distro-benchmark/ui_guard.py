@@ -192,3 +192,145 @@ def ubuntu_quit_confirmation(text,lines):
         if words(label) in ("quit","quit installer","quit installation","exit installer"):
             return x,y
     return None
+
+# These are low-resolution perceptual QA signatures, not reference screenshots.
+# They compare stock wallpaper/panel structures and deliberately do not use
+# absolute brightness. Screenshots remain separately in the original evidence.
+_DESKTOP_ANCHORS={
+    "ming":((0,0,125,620),(0,700,1010,800)),
+    "mint":((0,0,110,150),(0,752,800,800)),
+    "lubuntu":((0,0,125,650),(0,735,850,800)),
+    "ubuntu":((0,35,67,755),(0,0,1050,30)),
+    "deepin":((0,0,125,650),(0,710,1000,800)),
+}
+
+def desktop_signature(distro,path):
+    """Low-resolution color layout/edge panels from an actual verified desktop."""
+    anchors=_DESKTOP_ANCHORS.get(distro)
+    if not anchors:return None
+    with Image.open(path) as im:
+        if im.size!=(1280,800):return None
+        rgb=im.convert("RGB")
+        regions=[((160,140,1090,665),(40,24)),*((rect,(24,12)) for rect in anchors)]
+        return {"schema":1,"distro":distro,"regions":[
+            [list(p) for p in rgb.crop(rect).resize(size).getdata()] for rect,size in regions]}
+
+def desktop_signature_matches(distro,path,expected):
+    candidate=desktop_signature(distro,path)
+    if (not candidate or not isinstance(expected,dict) or expected.get("schema")!=1
+            or expected.get("distro")!=distro):return False
+    a,b=candidate["regions"],expected.get("regions")
+    if not isinstance(b,list) or len(a)!=len(b):return False
+    for i,(one,two) in enumerate(zip(a,b)):
+        if not isinstance(two,list) or len(one)!=len(two):return False
+        try:delta=[max(abs(x-y) for x,y in zip(p,q)) for p,q in zip(one,two)]
+        except (TypeError,ValueError):return False
+        # Different panel loading states and large foreground windows must fail.
+        if mean(delta)>(8 if i==0 else 11):return False
+        if sum(d>28 for d in delta)/len(delta)>(.075 if i==0 else .15):return False
+    return True
+
+def changed_window(before,after):
+    """Geometry of a newly opened candidate window, independent of title/text.
+
+    Only a harmless ANSI proof may be sent here; this geometry alone never
+    authorizes mounting or running the benchmark. The known reference is a
+    separately verified pure desktop.
+    """
+    with Image.open(before) as a, Image.open(after) as b:
+        if a.size!=b.size or a.size!=(1280,800):return None
+        aa=a.convert("RGB").resize((160,100))
+        bb=b.convert("RGB").resize((160,100))
+        delta=list(ImageChops.difference(aa,bb).getdata())
+    mask=set()
+    for y in range(96):
+        for x in range(160):
+            # Ignore the varying clock/corner and bottom tray. These cannot
+            # identify a terminal by themselves.
+            if x>=135 and y<=14:continue
+            if max(delta[y*160+x])>15:mask.add((x,y))
+    if len(mask)<100:return None
+    rows=[sum((x,y) in mask for x in range(160)) for y in range(96)]
+    cols=[sum((x,y) in mask for y in range(96)) for x in range(160)]
+    ys=[y for y,n in enumerate(rows) if n>=5];xs=[x for x,n in enumerate(cols) if n>=5]
+    if not xs or not ys:return None
+    x0,y0,x1,y1=min(xs),min(ys),max(xs)+1,max(ys)+1
+    width,height=x1-x0,y1-y0
+    area=width*height/(160*100)
+    if width<34 or height<22 or area<.075 or area>.72:return None
+    within=sum(x0<=x<x1 and y0<=y<y1 for x,y in mask)
+    if within/(width*height)<.06:return None
+    # Add a margin for compositor shadows and partially unchanged dark panes.
+    return max(0,(x0-3)*8),max(0,(y0-3)*8),min(1280,(x1+3)*8),min(800,(y1+3)*8)
+
+COLOR_CODES=(196,46,21,226,201,51)
+_RGB_BITS={(1,0,0):196,(0,1,0):46,(0,0,1):21,(1,1,0):226,(1,0,1):201,(0,1,1):51}
+
+def color_marker_command(order,define=False):
+    """Encode a random permutation in real terminal background colors."""
+    if len(order)!=6 or set(order)!=set(COLOR_CODES):
+        raise ValueError("each approved ANSI color must occur exactly once")
+    call="bmark "+" ".join(str(code) for code in order)
+    if not define:return call
+    return r"bmark() { for c; do printf '\033[48;5;%sm      ' \"$c\"; done; printf '\033[0m\n'; }; ".replace(r'\"','"')+call
+
+def _color_id(pixel):
+    if any(65<=v<=190 for v in pixel):return None
+    return _RGB_BITS.get(tuple(int(v>190) for v in pixel))
+
+def _marker_rows(path,order,box):
+    x0,y0,x1,y1=box
+    with Image.open(path) as im:
+        if im.size!=(1280,800) or not (0<=x0<x1<=1280 and 0<=y0<y1<=800):return []
+        img=im.convert("RGB").crop(box)
+        pix=img.load()
+        matches=[]
+        for y in range(0,img.height,2):
+            runs=[];previous=None;start=0
+            for x in range(img.width+1):
+                code=_color_id(pix[x,y]) if x<img.width else None
+                if code!=previous:
+                    if previous is not None:runs.append((previous,start,x))
+                    previous=code;start=x
+            for i in range(len(runs)-5):
+                seq=runs[i:i+6]
+                if [t[0] for t in seq]!=list(order):continue
+                lengths=[end-start for _,start,end in seq]
+                if min(lengths)<12 or max(lengths)>144 or max(lengths)>min(lengths)*1.8:continue
+                if any(b[1]-a[2]>3 for a,b in zip(seq,seq[1:])):continue
+                matches.append((x0+seq[0][1],y0+y,x0+seq[-1][2]))
+        return matches
+
+def _coherent_marker(path,order,box):
+    rows=_marker_rows(path,order,box)
+    for i,(x,y,r) in enumerate(rows):
+        aligned=[yy for xx,yy,rr in rows[i:] if abs(xx-x)<=3 and abs(rr-r)<=3 and y<=yy<=y+14]
+        if len(set(aligned))>=4:
+            return (x,y,r,max(aligned)+1)
+    return None
+
+def new_color_marker(before,after,order,box):
+    """A new solid, contiguous six-color band in the candidate window.
+
+    A typed/echoed printf command, stale colors, arbitrary window structure,
+    wrong order, or wallpaper outside the candidate all fail closed.
+    """
+    if len(order)!=6 or set(order)!=set(COLOR_CODES):return None
+    if _coherent_marker(before,order,box):return None
+    return _coherent_marker(after,order,box)
+
+def structured_desktop(path):
+    """Fallback for an untemplated desktop, not an absolute-brightness test.
+
+    Require spatial structure in many independent central tiles. Calling code
+    must also have affirmative desktop semantics and no stock setup dialog.
+    """
+    with Image.open(path) as im:
+        if im.size!=(1280,800):return False
+        center=im.convert("RGB").crop((128,105,1160,700)).resize((80,48))
+        tiles=[]
+        for y in range(0,48,8):
+            for x in range(0,80,10):
+                tile=center.crop((x,y,x+10,y+8))
+                tiles.append(len(set(tile.getdata()))>=3)
+        return sum(tiles)>=len(tiles)*.65 and len(set(center.getdata()))>=12

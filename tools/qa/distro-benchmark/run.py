@@ -15,16 +15,18 @@ import sys
 import tempfile
 import time
 
-from PIL import Image, ImageOps
-from ui_guard import (blocking_setup, safe_try_button, terminal_title, terminal_surface,
-                      marker_command, marker_observed, desktop_hint, populated_scene, same_desktop,
-                      ubuntu_initial_close, ubuntu_shell_visible, ubuntu_quit_confirmation)
+from PIL import Image
+from ui_guard import (blocking_setup, safe_try_button, desktop_hint, same_desktop,
+                      ubuntu_initial_close, ubuntu_shell_visible, ubuntu_quit_confirmation,
+                      desktop_signature_matches, structured_desktop, changed_window,
+                      COLOR_CODES, color_marker_command, new_color_marker)
 
 
 HERE = Path(__file__).resolve().parent
 REPO = "bzm2008/ming-os"
 FIRMWARE = Path("/usr/share/OVMF")
 CFG = json.loads((HERE / "request.json").read_text())
+DESKTOP_SIGNATURES = json.loads((HERE / "desktop-reference-signatures.json").read_text())
 BRANCH = "refs/heads/dot/ming27-distro-benchmark"
 
 
@@ -59,17 +61,37 @@ def checksum(record, path):
     return {"file": record["file"], "sha256": actual, "size": path.stat().st_size}
 
 
+def published_checksum_matches(record, sums):
+    if not sums.is_file() or sums.stat().st_size>1024*1024:return False
+    lines=[]
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        match=re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?([^/\\]+)",line.strip())
+        if match and match.group(2)==record["file"]:lines.append(match.group(1).lower())
+    return lines==[record["sha256"]]
+
+
+# Deepin's official release mirror list explicitly includes the US CICKU host.
+# Accept only the already audited exact edition/size/hash and exact URL, not
+# an arbitrary redirect or third-party substitute. The primary official list
+# AND the mirror's own published list must agree before full ISO validation.
+DEEPIN_US_MIRROR="https://mirrors.cicku.me/deepin-cd/27.0.0/amd64/"
+def approved_image_source(record):
+    primary=record["base"]+record["file"]
+    image=record.get("image_url",primary)
+    if image==primary:return primary
+    require(record["base"]=="https://cdimage.deepin.com/releases/27.0.0/amd64/"
+            and record["file"]=="deepin-desktop-community-27.0.0-amd64.iso"
+            and record["size"]==7265964032
+            and record["sha256"]=="b502e80bee1f0ba2933445e625bb97887559f55aeece60d98171095b14e6e935"
+            and image==DEEPIN_US_MIRROR+record["file"],"unapproved ISO mirror or edition")
+    return image
+
+
 def signed_checksums(record, work):
     base, name, fingerprint = record["base"], record["checksums"], record["fingerprint"]
     sums = work / "official-checksums"
     curl(base + name, sums, 60)
-    require(sums.stat().st_size <= 1024*1024, "unexpected checksum list size")
-    lines = []
-    for line in sums.read_text(encoding="utf-8").splitlines():
-        m = re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?([^/\\]+)", line.strip())
-        if m and m.group(2) == record["file"]:
-            lines.append(m.group(1).lower())
-    require(lines == [record["sha256"]], "official checksum changed or ambiguous")
+    require(published_checksum_matches(record,sums), "official checksum changed or ambiguous")
     if not fingerprint:
         return "official HTTPS SHA256 list (no separate publisher signature available)"
     signature = work / "official-signature"
@@ -119,11 +141,16 @@ def media(record, work):
                 and build["profile"] == "release-candidate", "candidate build receipt mismatch")
         auth = "exact candidate CI build/run/pinned SHA256; isolated release candidate, not public release"
     else:
-        auth = signed_checksums(record, work)
+        source=approved_image_source(record)
+        auth=signed_checksums(record,work)
+        if source!=record["base"]+record["file"]:
+            mirror_sums=work/"mirror-checksums"
+            curl(DEEPIN_US_MIRROR+"SHA256SUMS",mirror_sums,60,retries=0)
+            require(published_checksum_matches(record,mirror_sums),"official and listed mirror checksum mismatch")
+            auth += "; official-list CICKU mirror checksum agrees; exact full ISO SHA required"
         download_seconds=record.get("download_timeout_seconds",600)
         require(download_seconds in (600,1200),"unapproved media download limit")
-        curl(record.get("image_url",record["base"] + record["file"]), iso,download_seconds,
-             retries=0 if download_seconds==1200 else 2)
+        curl(source, iso,download_seconds,retries=0 if download_seconds==1200 else 2)
     return iso, {**checksum(record, iso), "authentication": auth}
 
 
@@ -136,12 +163,18 @@ SYMBOL = {
     "{": "shift+bracket_left", "}": "shift+bracket_right", "!": "shift+1",
     "*": "shift+8", "%": "shift+5", "\\": "backslash", "~": "shift+grave_accent",
 }
-PREPARE = ('dev=$(readlink -f /dev/disk/by-label/BENCHDATA); '
-           'if test "$(lsblk -dnbo SIZE "$dev")" = 33554432 && (test "$(lsblk -dnro SERIAL "$dev")" = BENCHDATA || udevadm info -q property -n "$dev" | grep -qx ID_SERIAL_SHORT=BENCHDATA); then '
-           'udisksctl unmount -b "$dev" >/dev/null 2>&1; '
-           'udisksctl mount -o ro -b "$dev"; d=$(findmnt -nro TARGET "$dev"); '
-           'test -n "$d" && (cd "$d" && sha256sum -c bench.sha256) && '
-           'cp "$d/prepare.sh" /tmp/ming-bench-prepare.sh && . /tmp/ming-bench-prepare.sh; fi')
+# Each command is independently confirmed by a fresh visual color challenge.
+# A malformed/missing command cannot silently advance to the next stage.
+PREPARE_STEPS = [
+    ("locate", 'dev=$(readlink -f /dev/disk/by-label/BENCHDATA) && test -b "$dev"'),
+    ("size", 'sizeok() { test "$(lsblk -dnbo SIZE "$dev")" = 33554432; }; sizeok'),
+    ("identity", 'serialok() { test "$(lsblk -dnro SERIAL "$dev")" = BENCHDATA || udevadm info -q property -n "$dev" | grep -qx ID_SERIAL_SHORT=BENCHDATA; }; serialok'),
+    ("unmount", 'sizeok && serialok && { test -z "$(findmnt -nro TARGET "$dev")" || udisksctl unmount -b "$dev"; }'),
+    ("readonly", 'sizeok && serialok && udisksctl mount -o ro -b "$dev"'),
+    ("mountpoint", 'd=$(findmnt -nro TARGET "$dev") && test -n "$d"'),
+    ("prepare", 'sizeok && serialok && test -n "$d" && (cd "$d" && sha256sum -c bench.sha256) && cp "$d/prepare.sh" /tmp/ming-bench-prepare.sh && . /tmp/ming-bench-prepare.sh'),
+]
+PREPARE = " ; ".join(command for _,command in PREPARE_STEPS)  # audit contract, never injected as one line
 LAUNCH = ". /tmp/ming-bench-ready/start.sh"
 
 
@@ -353,60 +386,63 @@ def try_button(lines):
     return None
 
 
-def marker_ocr(path, point, work):
-    x,y=point
-    with Image.open(path) as im:
-        w,h=im.size
-        crop=im.crop((max(0,x-460),min(h,y+18),min(w,x+460),min(h,y+500))).convert("L")
-        crop=crop.resize((crop.width*2,crop.height*2))
-        target=work/"marker-crop.png"
-        inverse=work/"marker-crop-inverted.png"
-        crop.save(target)
-        ImageOps.invert(crop).save(inverse)
-    readings=[]
-    for source,mode in ((target,"6"),(inverse,"11")):
-        r=subprocess.run(["tesseract",str(source),"stdout","-l","eng","--psm",mode],
-                         capture_output=True,text=True,timeout=8,check=False)
-        if r.returncode==0:readings.append(r.stdout[:2000])
-    return "\n".join(readings)
+def observed_desktop(distro,path,text,tried):
+    signature=DESKTOP_SIGNATURES.get(distro)
+    if signature is not None:
+        return desktop_signature_matches(distro,path,signature)
+    # No template can be invented for an unobserved stock release. Require
+    # affirmative real desktop semantics AND structure; never use brightness.
+    return desktop_hint(distro,text,tried) and structured_desktop(path)
 
 
-def prove_terminal(g, point, result):
-    token="BENCHREADY"+"".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
-    g.click(point[0],point[1]+70)
-    g.type_line(marker_command(token))
+def color_challenge(g,box,result,label,command=None,define=False,deadline=None):
+    if not hasattr(g,"used_colors"):g.used_colors=set()
+    for _ in range(100):
+        order=tuple(secrets.SystemRandom().sample(COLOR_CODES,len(COLOR_CODES)))
+        if order not in g.used_colors:break
+    else:raise RuntimeError("unable to generate a fresh visual marker")
+    g.used_colors.add(order)
+    prefix=(command+" && ") if command else ""
+    sent=prefix+color_marker_command(order,define=define)
+    if deadline is not None and g.elapsed()+len(sent)*.16+15>deadline:return False
+    before=g.capture("visual-"+label+"-before")
+    # Focus comes from the known terminal shortcut. Do not click an unknown
+    # candidate window; only the first harmless bmark command is attempted.
+    g.type_line(sent)
     observations=[]
-    for i in range(2):
-        time.sleep(.5)
-        path=g.capture("terminal-marker-"+str(i))
-        text=marker_ocr(path,point,g.work)
-        observations.append({"png":path.name,"ocr":text})
-        if marker_observed(text,token):
-            result["terminal_proof"]={"token":token,"actual_output_observed":True,"observations":observations}
-            return True
-    result["terminal_proof"]={"token":token,"actual_output_observed":False,"observations":observations}
-    return False
-
-
-def prepare_terminal(g,point,result):
-    g.type_line(PREPARE)
-    token="BENCHPREPARED"+g.gate_token[:6]
-    observations=[]
-    deadline=time.monotonic()+18
-    while time.monotonic()<deadline:
-        time.sleep(.5)
+    for i in range(3):
+        time.sleep(.7)
+        if deadline is not None and g.elapsed()>=deadline:break
         try:
-            path=g.capture("prepared-marker-"+str(len(observations)))
-            text=marker_ocr(path,point,g.work)
-        except (OSError,RuntimeError,subprocess.TimeoutExpired):
-            continue
-        observations.append({"png":path.name,"ocr":text})
-        if marker_observed(text,token):
-            result["media_preparation"]={"actual_output_observed":True,"token":token,"observations":observations}
+            path=g.capture("visual-"+label+"-"+str(i))
+            marker=new_color_marker(before,path,order,box)
+        except (OSError,RuntimeError,subprocess.TimeoutExpired):continue
+        row={"png":path.name,"marker_bounds":marker}
+        observations.append(row)
+        if marker:
+            result.setdefault("visual_challenges",[]).append({"step":label,"order":list(order),
+                "window_bounds":list(box),"before":before.name,"actual_new_color_band":True,"observations":observations})
+            write(g.out/"boot-observation.json",result)
             return True
-    result["media_preparation"]={"actual_output_observed":False,"token":token,"observations":observations}
+    result.setdefault("visual_challenges",[]).append({"step":label,"order":list(order),
+        "window_bounds":list(box),"before":before.name,"actual_new_color_band":False,"observations":observations})
+    write(g.out/"boot-observation.json",result)
     return False
 
+
+def prove_terminal_colors(g,box,result,deadline):
+    # A real ANSI color band cannot appear merely because the command line or
+    # terminal title was OCR'd. No destructive or privileged input precedes it.
+    return color_challenge(g,box,result,"shell",define=True,deadline=deadline)
+
+
+def prepare_terminal_colors(g,box,result,deadline):
+    for label,command in PREPARE_STEPS:
+        if not color_challenge(g,box,result,label,command=command,deadline=deadline):
+            result["media_preparation"]={"confirmed":False,"failed_step":label}
+            return False
+    result["media_preparation"]={"confirmed":True,"stages":[label for label,_ in PREPARE_STEPS]}
+    return True
 
 def host_frame(g,label):
     before=time.time_ns()
@@ -449,7 +485,7 @@ def confirm_terminal_closed(g,result):
 
 def boot_live(g, distro):
     result = {"status": "desktop not instrumented within the bounded stock Live observation",
-              "boot_limit_seconds":180,"instrumentation_limit_seconds":300,"timeline":[],
+              "boot_limit_seconds":180,"instrumentation_limit_seconds":420,"timeline":[],
               "first_desktop_visual_timestamp_requires_review":True}
     tried_menu=False; try_attempts=0; last_try=-100; terminal_attempts=0
     launched=False; last_attempt=-100; launch_t=None; reference_candidate=None
@@ -459,11 +495,22 @@ def boot_live(g, distro):
             result["status"]="guest exited before desktop instrumentation";break
         name="boot-%03d"%int(g.elapsed())
         try:
-            path=g.capture(name);text,lines=ocr(path)
+            path=g.capture(name)
         except (OSError,RuntimeError,subprocess.TimeoutExpired):
             time.sleep(2);continue
+        # OCR assists only known non-destructive stock welcome controls. A
+        # failure cannot prevent reference matching or terminal geometry/color
+        # proof, and after the shortcut it is entirely unnecessary.
+        text,lines="",[]
+        ocr_state="not requested for post-shortcut visual proof"
+        if g.reference is None or terminal_attempts==0:
+            try:
+                text,lines=ocr(path)
+                ocr_state="observed" if lines else "no readable text"
+            except (OSError,RuntimeError,subprocess.TimeoutExpired):
+                ocr_state="unavailable; verified reference may still be tested"
         t=g.elapsed()
-        row={"seconds":t,"capture":path.name,"resolution":g.size,"ocr":text}
+        row={"seconds":t,"capture":path.name,"resolution":g.size,"ocr":text,"ocr_state":ocr_state}
         result["timeline"].append(row)
         write(g.out/"boot-observation.json",result)
         if not tried_menu and 6<t<40 and "grub" in text.lower() and re.search(r"start linux mint|try or install|try deepin desktop|live / install",text,re.I):
@@ -498,59 +545,60 @@ def boot_live(g, distro):
                 time.sleep(2)
                 g.capture("try-after-"+str(try_attempts))
             time.sleep(3);continue
-        point=terminal_title(lines)
-        if not launched and g.reference is None and point is None:
+        if not launched and g.reference is None:
             ready_choice=(distro not in ("ming","lubuntu","ubuntu") or try_attempts>0
                           or (distro=="ubuntu" and ubuntu_close_attempted))
-            hint=desktop_hint(distro,text,try_attempts>0) or (distro=="ubuntu" and ubuntu_shell_visible(path))
-            if ready_choice and hint and populated_scene(path):
+            if ready_choice and observed_desktop(distro,path,text,try_attempts>0):
                 if reference_candidate and same_desktop(reference_candidate,path):
                     g.reference=g.out/"desktop-before-terminal.png"
                     shutil.copyfile(path,g.reference)
                     result["desktop_reference"]=g.reference.name
                     result["desktop_reference_seconds"]=t
+                    result["desktop_reference_method"]=("verified stock scene signature" if distro in DESKTOP_SIGNATURES
+                                                       else "desktop semantics plus spatial structure")
                     result.setdefault("visible_desktop_seconds",t)
                     result.setdefault("visible_desktop_frame",path.name)
                 else:
                     reference_candidate=path
             else:
                 reference_candidate=None
-        if not launched and g.reference is not None and point and terminal_surface(path,point):
-            g.capture("launcher-terminal")
-            if not prove_terminal(g,point,result):
-                result["status"]="terminal title visible but actual shell marker unconfirmed; no probe launched"
-                write(g.out/"boot-observation.json",result)
-                break
-            if not prepare_terminal(g,point,result):
-                result["status"]="read-only lab media preparation not confirmed; no guest probe started"
-                write(g.out/"boot-observation.json",result)
-                break
-            # Type without Return first, then record the launch boundary before
-            # the explicit final key; the actual guest starts only afterwards.
-            g.type_line(LAUNCH,submit=False)
-            g.launch_epoch_ns=time.time_ns();g.launch_t=g.elapsed()
-            g.key("ret");launched=True;launch_t=g.launch_t
-            row["action"]="read-only prepared real shell; start detached and verify terminal closed"
-            if not confirm_terminal_closed(g,result):
-                result["status"]="terminal/setup not visually closed within 15s; guest stopped before idle"
+        if not launched and g.reference is not None and terminal_attempts>0:
+            box=changed_window(g.reference,path)
+            if box:
+                g.capture("launcher-candidate-window")
+                result["terminal_window_geometry"]={"frame":path.name,"bounds":list(box)}
+                # Capture/mount preparation has its own bounded interval. All
+                # guests have identical limits and the same fixed measurement.
+                deadline=min(420,g.elapsed()+180)
+                if not prove_terminal_colors(g,box,result,deadline):
+                    result["status"]="new graphical window visible but actual ANSI shell proof unconfirmed; no probe launched"
+                    write(g.out/"boot-observation.json",result)
+                    break
+                if not prepare_terminal_colors(g,box,result,deadline):
+                    result["status"]="serial-guarded read-only media preparation not proven; no guest probe started"
+                    write(g.out/"boot-observation.json",result)
+                    break
+                if g.elapsed()+8>=deadline:
+                    result["status"]="bounded preparation deadline reached; no guest probe started"
+                    write(g.out/"boot-observation.json",result)
+                    break
+                g.type_line(LAUNCH,submit=False)
+                g.launch_epoch_ns=time.time_ns();g.launch_t=g.elapsed()
+                g.key("ret");launched=True;launch_t=g.launch_t
+                row["action"]="verified real color-marked shell prepared lab medium; start detached and verify terminal closed"
+                if not confirm_terminal_closed(g,result):
+                    result["status"]="terminal/setup not visually closed within 15s; guest stopped before idle"
+                    write(g.out/"boot-observation.json",result)
+                    return result
+                result["status"]="clean desktop verified before idle; awaiting unprivileged guest FAT evidence"
+                result["instrument_ready_seconds"]=g.elapsed()
                 write(g.out/"boot-observation.json",result)
                 return result
-            result["status"]="clean desktop verified before idle; awaiting unprivileged guest FAT evidence"
-            result["instrument_ready_seconds"]=g.elapsed()
-            write(g.out/"boot-observation.json",result)
-            return result
-        if (not launched and g.reference is not None and point is None
-                and t-last_attempt>=22 and terminal_attempts<3 and same_desktop(g.reference,path)):
-            # Only open a terminal from a previously verified clean desktop.
-            if distro=="ming" and terminal_attempts==2:
-                g.key("meta_l+spc")
-                time.sleep(2)
-                search=g.capture("ming-launcher-search")
-                observed,_=ocr(search)
-                if "搜索" in observed or "search" in observed.lower():
-                    g.type_line("terminal")
-            else:
-                g.key("ctrl+alt+t")
+        if (not launched and g.reference is not None and t-last_attempt>=22
+                and terminal_attempts<3 and same_desktop(g.reference,path)):
+            # Genuine stock keyboard shortcut from a known clean desktop.
+            # No OCR-dependent launcher search, title or shell prompt.
+            g.key("ctrl+alt+t")
             last_attempt=t;terminal_attempts+=1
         names={e["event"] for e in g.events()}
         if "desktop_session_verified" in names:
@@ -656,7 +704,8 @@ def main():
     require(Path("/dev/kvm").exists() and len(sys.argv)==3 and sys.argv[1] in CFG["media"], "bad invocation")
     distro=sys.argv[1]; root=Path(sys.argv[2]).resolve(strict=True)
     require(root.name=="distro-benchmark" and root.parent.name=="_temp", "unexpected benchmark root")
-    require(CFG.get("instrument_medium")=="usb-removable", "targeted repair requires approved removable lab medium")
+    require(CFG.get("instrument_medium")=="usb-removable" and CFG.get("harness_revision")==4,
+            "the visual-proof repair requires a separately approved revision-4 request")
     out=root/distro
     out.mkdir()
     record=CFG["media"][distro]

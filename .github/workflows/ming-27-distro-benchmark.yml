@@ -13,7 +13,7 @@ jobs:
   live:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-distro-benchmark'
     runs-on: ubuntu-24.04
-    timeout-minutes: 155
+    timeout-minutes: 205
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -30,7 +30,7 @@ jobs:
           free -m >> "$RUNNER_TEMP/distro-benchmark/host.txt"
           df -h "$RUNNER_TEMP" >> "$RUNNER_TEMP/distro-benchmark/host.txt"
       - name: Ming OS exact candidate21 (stock Live, 2 and 4 GiB)
-        timeout-minutes: 25
+        timeout-minutes: 37
         env:
           GH_TOKEN: ${{ github.token }}
         run: sudo --preserve-env=GH_TOKEN,CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py ming "$RUNNER_TEMP/distro-benchmark"
@@ -44,7 +44,7 @@ jobs:
           retention-days: 7
       - name: Linux Mint Xfce stock Live (2 and 4 GiB)
         if: always()
-        timeout-minutes: 25
+        timeout-minutes: 37
         run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py mint "$RUNNER_TEMP/distro-benchmark"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -54,7 +54,7 @@ jobs:
           retention-days: 7
       - name: Lubuntu stock Live (2 and 4 GiB)
         if: always()
-        timeout-minutes: 25
+        timeout-minutes: 37
         run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py lubuntu "$RUNNER_TEMP/distro-benchmark"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -64,7 +64,7 @@ jobs:
           retention-days: 7
       - name: Ubuntu stock Live (2 and 4 GiB)
         if: always()
-        timeout-minutes: 25
+        timeout-minutes: 37
         run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py ubuntu "$RUNNER_TEMP/distro-benchmark"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -74,7 +74,7 @@ jobs:
           retention-days: 7
       - name: deepin stock Live (2 and 4 GiB)
         if: always()
-        timeout-minutes: 45
+        timeout-minutes: 50
         run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py deepin "$RUNNER_TEMP/distro-benchmark"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
