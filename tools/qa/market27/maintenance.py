@@ -10,7 +10,7 @@ import time
 
 CODE = Path("/code")
 TARGETS = {
-    "confirm": ("版本 12.1.2.30327.AK.preread.sw", "取消", "检查后卸载"),
+    "confirm": ("版本 12.1.2.30327.AK.preread.sw", "取消", "检查后卸载", "卸载WPS Office？"),
     "succeeded": ("已卸载", "已保留原有目录", "检查软件包"),
     "readback_failed": ("WPS 卸载收尾脚本未完成", "检查软件包"),
     "downloads": ("WPS 卸载收尾脚本未完成", "检查软件包"),
@@ -106,6 +106,7 @@ def main():
         cancel_ok = True
         if name == "confirm":
             check(window.get_body().startswith(TARGETS[name][0]) and fields[TARGETS[name][0]]["word_char"])
+            check(window.get_heading() == TARGETS[name][-1] and fields[window.get_heading()]["word_char"])
             # Do not guess which type of label caused a constraint warning.
             # Report measurements and roles for the fixed synthetic review only.
             proof["long_text_metrics"] = []

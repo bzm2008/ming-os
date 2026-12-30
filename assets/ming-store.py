@@ -3137,11 +3137,11 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         area = monitor.get_geometry() if monitor else screen
         return min(area.width, window.get_width() or area.width)
 
-    def wrap_identifier(parent, text):
+    def wrap_identifier(parent, text, *, heading=False):
         # Do not insert spaces or soft hyphens into a reviewed version,
         # host or package name. Prefer word breaks but allow a long token
         # to wrap in a narrow column. Leave other labels untouched.
-        if not text or not re.search(r"[A-Za-z0-9._:/+~-]{14,}", text):
+        if not text or (not heading and not re.search(r"[A-Za-z0-9._:/+~-]{14,}", text)):
             return
         children = [parent]
         while children:
@@ -3149,13 +3149,16 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if isinstance(node, Gtk.Label) and node.get_text() == text:
                 node.set_wrap(True)
                 node.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                return
+                # Adwaita can select either its wide or compact heading.
+                if not heading:
+                    return
             child = node.get_first_child()
             while child is not None:
                 children.append(child)
                 child = child.get_next_sibling()
 
     def present_prompt(dialog):
+        wrap_identifier(dialog, dialog.get_heading(), heading=True)
         wrap_identifier(dialog, dialog.get_body())
         dialog.add_css_class("ming-store-prompt")
         _scale_prompt(dialog, current_type[0], prompt_space())
