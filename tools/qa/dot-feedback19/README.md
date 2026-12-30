@@ -55,3 +55,5 @@ masked; independently observed earlier stage results remain in the report.
 Candidate21 preserved its once-run failure at the second isolated session: the clean installed disk and both explicit ports were confirmed, but no first guest event appeared. Diagnostic-only follow-up records finite setup/relay/client phases and fixed post-shutdown fixture existence, does not permit any additional input or weaken any gate, and never uploads raw serial, password prompts, or system journals.
 Historical candidate19 source-contract failures and the installed splash
 template issue remain documented; this QA cannot authorize formal release.
+
+The diagnostic repeat isolated the client failure precisely: fixture setup, relay binding, session login, client imports and DBus all succeeded, then `wait-ready` raised `AttributeError` because the socket address was a string and the code called `.exists()`. A `wire_ready` guard now uses pathlib and requires an actual non-symlink Unix socket; bind/sendto keep the original string. Both the readiness and failure-report branches use it. No product files or functional gates change.

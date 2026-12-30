@@ -42,6 +42,19 @@ class Feedback19(unittest.TestCase):
         self.assertEqual(m.qmp_class(err),{'error_class':'GenericError','reason':'hotplug'})
         self.assertNotIn('private',str(m.qmp_class(err)))
 
+    def test_ready_str_requires_real_unix_socket(self):
+        import socket,tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            p=str(Path(tmp)/'relay')
+            self.assertFalse(m.wire_ready(p))
+            Path(p).touch();self.assertFalse(m.wire_ready(p));Path(p).unlink()
+            with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as relay:
+                relay.bind(p)
+                self.assertTrue(m.wire_ready(p))
+                alias=str(Path(tmp)/'alias');Path(alias).symlink_to(p)
+                self.assertFalse(m.wire_ready(alias))
+            Path(p).unlink();self.assertFalse(m.wire_ready(p))
+
     def test_fixed_diagnostic_channels(self):
         raw=(b'ignored boot text /private/path\nMING_FB_DIAG:setup:identity:ok;\n'
              b'MING_FB_DIAG:setup:devices:OSError;\nMING_FB_DIAG:relay:wire:ok;')

@@ -600,7 +600,7 @@ def main():
     client_phase('helpers','bus')
     Atspi.init();bus=owner['connect']()
     client_phase('bus','wait-ready')
-    wait(lambda:READY.is_file() and WIRE.exists(),35)
+    wait(lambda:READY.is_file() and wire_ready(WIRE),35)
     client_phase('wait-ready','ready')
     manifest=json.loads(READY.read_text())
     need(READY.stat().st_uid==0 and manifest['data_dev']!=HOME.stat().st_dev,'fixture')
@@ -643,5 +643,5 @@ if __name__=='__main__':
         if sys.argv[1:]==['client'] and client_identity_valid and not data['events']:
             try:client_phase(client_stage,result=diagnostic_result(e))
             except (OSError,RuntimeError):pass
-        if sys.argv[1:] == ['client'] and WIRE.exists() and not REPORT.exists():finish('unexpected')
+        if sys.argv[1:] == ['client'] and wire_ready(WIRE) and not REPORT.exists():finish('unexpected')
         raise SystemExit(1) from None

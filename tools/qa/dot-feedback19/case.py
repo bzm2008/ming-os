@@ -39,6 +39,13 @@ SHA=re.compile('[0-9a-f]{64}')
 def need(ok, stage):
     if not ok: raise RuntimeError(stage)
 
+def wire_ready(path):
+    # Keep the address as the str required by socket.bind/sendto, but
+    # inspect it using pathlib. Merely having a regular file is not readiness.
+    need(isinstance(path,str),'fixture')
+    socket_path=Path(path)
+    return not socket_path.is_symlink() and socket_path.is_socket()
+
 def port_args():
     rows=[]
     for bus,chassis,slot,_ in PORTS.values():
