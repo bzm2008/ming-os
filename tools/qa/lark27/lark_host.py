@@ -230,33 +230,80 @@ def policies(g, vm, row):
     vm.snapshot = snapshot
 
 
-def ding_paths(g, inventory, present):
-    for path, size in ding.ENTRIES.items():
-        if g.is_symlink(path):
-            return False
-        if not present:
-            if g.exists(path):
-                return False
-            continue
-        if (not g.is_file(path) or g.realpath(path) != path or g.filesize(path) != size
-                or g.checksum("sha256", path) != inventory["entries"][path]):
-            return False
+DING_ROLES = {
+    ding.NATIVE: "native",
+    ding.APP + ding.ID: "opt_menu",
+    ding.HIDDEN: "internal",
+    ding.AUTOSTART: "autostart",
+}
+
+
+def ding_entry(g, inventory, path, present):
+    # Bounded to the four reviewed desktop records. Never read a substitute
+    # through an alias or return a filename, target, user ID or file body.
+    link = bool(g.is_symlink(path))
+    exists = link or bool(g.exists(path))
+    row = dict(exists=exists, symlink=link)
+    if path != ding.NATIVE:
+        proxy = "/usr/local/share/applications/ming-opt-" + hashlib.sha256(path.encode()).hexdigest() + ".desktop"
+        row["proxy_exists"] = bool(g.is_symlink(proxy) or g.exists(proxy))
+    ok = exists == present and not link and not row.get("proxy_exists")
+    if present and exists and not link:
+        row["regular"] = bool(g.is_file(path))
+        row["canonical"] = g.realpath(path) == path
+        if not row["regular"] or not row["canonical"]:
+            return row, False
         meta = g.statns(path)
-        if meta["st_uid"] or meta["st_gid"] or meta["st_mode"] & 0o7022 or meta["st_nlink"] != 1:
-            return False
-    for source in (ding.APP + ding.ID, ding.HIDDEN, ding.AUTOSTART):
-        proxy = "/usr/local/share/applications/ming-opt-" + hashlib.sha256(source.encode()).hexdigest() + ".desktop"
-        if g.is_symlink(proxy) or g.exists(proxy):
-            return False
-    # Never accept an ELF installed outside the sealed archive or left
-    # behind by remove. The actual window owner is separately verified.
+        row.update(root_owner=meta["st_uid"] == meta["st_gid"] == 0,
+                   mode=meta["st_mode"] & 0o7777, single_link=meta["st_nlink"] == 1,
+                   size_matches=g.filesize(path) == ding.ENTRIES[path])
+        row["digest_matches"] = row["size_matches"] and g.checksum("sha256", path) == inventory["entries"][path]
+        ok = (ok and row["root_owner"] and not row["mode"] & 0o7022
+              and row["single_link"] and row["digest_matches"])
+    return row, ok
+
+
+def ding_elf_issue(g, path, digest, present):
+    # Return at most the first conflicting sealed ELF. Its sole exported
+    # digest belongs to the reviewed archive, never an untrusted replacement.
+    if g.is_symlink(path):
+        return {"symlink": True}
+    if g.exists(path) != present:
+        return {"missing" if present else "residual": True}
+    if not present:
+        return None
+    if not g.is_file(path) or g.realpath(path) != path:
+        return {"regular_or_canonical_failed": True}
+    meta = g.statns(path)
+    mode = meta["st_mode"]
+    size_ok = 0 < g.filesize(path) <= 512 * 1024**2
+    flags = dict(owner_changed=meta["st_uid"] != 0, setuid=bool(mode & 0o4000), setgid=bool(mode & 0o2000),
+                 sticky=bool(mode & 0o1000), writable_by_others=bool(mode & 0o022), size_outside_bounds=not size_ok,
+                 digest_changed=size_ok and g.checksum("sha256", path) != digest)
+    return flags if any(flags.values()) else None
+
+
+def ding_paths(g, inventory, present, diagnostic=None):
+    require(DING_ROLES.keys() == ding.ENTRIES.keys() == inventory["entries"].keys()
+            and 0 < len(inventory["elf"]) <= 128, "unreviewed inventory")
+    details = {}
+    ok = True
+    for path, role in DING_ROLES.items():
+        record, verified = ding_entry(g, inventory, path, present)
+        details[role] = record
+        ok = ok and verified
+    details["entry_count"] = sum(row["exists"] for row in details.values())
     for path, digest in inventory["elf"].items():
-        if g.is_symlink(path) or g.exists(path) != present:
-            return False
-        if present and (not g.is_file(path) or g.realpath(path) != path or g.statns(path)["st_uid"]
-                        or g.statns(path)["st_mode"] & 0o7022 or g.checksum("sha256", path) != digest):
-            return False
-    return True
+        issue = ding_elf_issue(g, path, digest, present)
+        if issue:
+            require(re.fullmatch("[0-9a-f]{64}", digest), "ELF identity")
+            kind = "chromium_sandbox" if Path(path).name.casefold() in ("chrome-sandbox", "chrome_sandbox") else "package_elf"
+            details["first_elf_conflict"] = dict(issue, category=kind, archive_sha256=digest)
+            ok = False
+            break
+    if not ok and diagnostic is not None:
+        diagnostic["ding_conflict"] = details
+    return ok
 
 
 def files(g, plan, row, present):
@@ -288,7 +335,7 @@ def files(g, plan, row, present):
         elif any(g.exists(p) or g.is_symlink(p) for p in (exe, main["path"])):
             return False
     elif plan["app"] == "dingtalk":
-        row["ding_inventory_verified"] = ding_paths(g, plan["inventory"], present)
+        row["ding_inventory_verified"] = ding_paths(g, plan["inventory"], present, row)
         if not row["ding_inventory_verified"]:
             return False
         if present and (result["desktop_layout"].get("desktop_count") != 4

@@ -228,7 +228,7 @@ class StoreSafety(unittest.TestCase):
         files = {**entries, **inventory["elf"]}
         disk = SimpleNamespace(is_symlink=lambda p: False, is_file=lambda p: p in files,
                                exists=lambda p: p in files, realpath=lambda p: p,
-                               filesize=lambda p: ding.ENTRIES[p], checksum=lambda _, p: files[p],
+                               filesize=lambda p: ding.ENTRIES.get(p, 1024), checksum=lambda _, p: files[p],
                                statns=lambda p: dict(st_uid=0, st_gid=0, st_mode=0o644, st_nlink=1))
         self.assertTrue(host.ding_paths(disk, inventory, True))
         for source in (ding.AUTOSTART, ding.APP + ding.ID, ding.HIDDEN):
@@ -242,6 +242,54 @@ class StoreSafety(unittest.TestCase):
         self.assertFalse(host.ding_paths(disk, inventory, False))
         with self.assertRaises(RuntimeError):
             ding.validate(dict(entries=entries, elf={"/usr/bin/unrelated": "a"*64}), pin)
+
+    def test_ding_conflicts_are_bounded_and_still_block_operations(self):
+        ding = host.ding
+        helper = ding.ROOT + "files/private-name/chrome-sandbox"
+        other = ding.ROOT + "files/never-export-this"
+        inventory = dict(entries={p: "a"*64 for p in ding.ENTRIES}, elf={helper: "b"*64, other: "c"*64})
+        files = {**inventory["entries"], **inventory["elf"]}
+        modes = dict.fromkeys(files, 0o644)
+        disk = SimpleNamespace(is_symlink=lambda p: False, is_file=lambda p: p in files,
+                               exists=lambda p: p in files, realpath=lambda p: p,
+                               filesize=lambda p: ding.ENTRIES.get(p, 1024), checksum=lambda _, p: files[p],
+                               statns=lambda p: dict(st_uid=0, st_gid=0, st_mode=modes[p], st_nlink=1))
+        row = {}
+        self.assertTrue(host.ding_paths(disk, inventory, True, row))
+        self.assertFalse(row)
+        modes[helper] = 0o4755
+        files[other] = "untrusted"
+        files[ding.HIDDEN] = "private"
+        modes[ding.NATIVE] = 0o666
+        proxy = "/usr/local/share/applications/ming-opt-" + hashlib.sha256(ding.AUTOSTART.encode()).hexdigest() + ".desktop"
+        files[proxy] = "not-safe"
+        self.assertFalse(host.ding_paths(disk, inventory, True, row))
+        conflict = row["ding_conflict"]
+        self.assertEqual(set(conflict), {"native", "internal", "opt_menu", "autostart", "entry_count", "first_elf_conflict"})
+        self.assertEqual(conflict["entry_count"], 4)
+        self.assertFalse(conflict["internal"]["digest_matches"])
+        self.assertTrue(conflict["autostart"]["proxy_exists"])
+        self.assertEqual(conflict["native"]["mode"], 0o666)
+        issue = conflict["first_elf_conflict"]
+        self.assertEqual(issue["category"], "chromium_sandbox")
+        self.assertTrue(issue["setuid"])
+        self.assertFalse(issue["digest_changed"])
+        self.assertEqual(issue["archive_sha256"], "b"*64)
+        for token in ("/", "untrusted", "never-export", "private", "not-safe", "c"*64):
+            self.assertNotIn(token, json.dumps(row))
+        modes[helper] = 0o755
+        self.assertFalse(host.ding_paths(disk, inventory, True, row))
+        self.assertTrue(row["ding_conflict"]["first_elf_conflict"]["digest_changed"])
+        self.assertNotIn("untrusted", json.dumps(row))
+
+    def test_ding_link_and_size_fail_closed_without_hashing_an_alias(self):
+        disk = SimpleNamespace(is_symlink=lambda _: True)
+        self.assertEqual(host.ding_elf_issue(disk, "/opaque", "0"*64, True), {"symlink": True})
+        disk = SimpleNamespace(is_symlink=lambda _: False, exists=lambda _: True, is_file=lambda _: True,
+                               realpath=lambda p: p, filesize=lambda _: 513*1024**2,
+                               statns=lambda _: dict(st_uid=0, st_mode=0o755))
+        self.assertTrue(host.ding_elf_issue(disk, "/opaque", "0"*64, True)["size_outside_bounds"])
+        self.assertTrue(host.ding_elf_issue(disk, "/opaque", "0"*64, False)["residual"])
 
     def test_raw_rows_do_not_authorize_anything(self):
         catalog = json.loads((ROOT / "assets/ming-store-catalog/vendor-official.json").read_bytes())
