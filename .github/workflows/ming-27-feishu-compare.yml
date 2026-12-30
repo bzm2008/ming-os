@@ -32,8 +32,12 @@ jobs:
           docker build -t ming-feishu-inspect - <<'DOCKER'
           FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
           RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
-            apt-get install -yqq --no-install-recommends python3
+            apt-get install -yqq --no-install-recommends python3 shfmt
           DOCKER
+          timeout -k 3s 30s docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" --memory 256m --pids-limit 32 \
+            -v "$PWD/tools/qa/feishu-compare27:/qa:ro" ming-feishu-inspect python3 -IB -c \
+            "import runpy; runpy.run_path('/qa/branches.py')['check_parser']()"
           timeout -k 10s 460s docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=128m --user "$(id -u):$(id -g)" --memory 2g --cpus 2 --pids-limit 96 \
             --ulimit core=0:0 -v "$RUNNER_TEMP/packet:/packet:ro" \
@@ -41,7 +45,8 @@ jobs:
             -v "$PWD/tools/qa/brands27:/qa/brands27:ro" \
             ming-feishu-inspect python3 -IB /qa/feishu-compare27/audit.py inspect > "$RUNNER_TEMP/feishu-comparison.tmp"
           test "$(wc -c < "$RUNNER_TEMP/feishu-comparison.tmp")" -le 8388608
-          jq -e '.static_only and .archive_inspection_only and .release_hold and .vm_admitted==false and
+          jq -e '([.records[].control.scripts[].branch_context | select(.static_only and .parser=="shfmt" and
+             .control_flow_proven==false and (.operations|length)>0)] | length)==6 and .static_only and .archive_inspection_only and .release_hold and .vm_admitted==false and
              .installed==false and .launched==false and .executed==false and .store_direct_install==false and
              .store_upgrade_verified==false and .update_verified==false and .new_application_count==0 and
              .release_approved==false and .authorized_for_redistribution==false and .license_review_performed==false and

@@ -11,7 +11,7 @@ import sys
 import tarfile
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "brands27"))
+sys.path[:0] = [str(HERE),str(HERE.parent / "brands27")]
 import kylin_snapshot
 import second_review as shared
 import sources
@@ -256,7 +256,7 @@ def entries(stream, kind):
             yield archive, item, name
 
 
-def control(stream, pins):
+def control(stream, pins, branch_parser=None):
     records, extras = {}, []
     control_record = None
     for archive, item, name in entries(stream, "control"):
@@ -270,6 +270,8 @@ def control(stream, pins):
             record, raw = hash_member(archive, item, 512 * 1024)
             check(label == "config" or record["sha256"] == pins.get(label), "maintainer-pin")
             records[label] = dict(record, evidence=line_evidence(raw))
+            if branch_parser is not None and label in pins:
+                records[label]["branch_context"] = branch_parser(raw)
         else:
             record = meta(item)
             if item.isfile():
@@ -444,11 +446,12 @@ def payload(stream):
 
 
 def inspect(label, path):
+    import branches
     pin = ARCHIVES[label]
     shared.verified_bytes(path, pin)
     result = dict(package=PACKAGE, architecture="amd64", version=pin["version"],
                   bytes=pin["bytes"], sha256=pin["sha256"], fields=control_fields(label, path))
-    for kind, parser, flag in (("control", lambda s: control(s, pin["maintainers"]), "--ctrl-tarfile"),
+    for kind, parser, flag in (("control", lambda s: control(s, pin["maintainers"], branches.parse), "--ctrl-tarfile"),
                                ("payload", payload, "--fsys-tarfile")):
         with subprocess.Popen(["timeout", "-k", "5s", "180s", "dpkg-deb", flag, str(path)],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
@@ -503,6 +506,8 @@ def offline():
     check(set(hosts) == {"old", "new"} and all(set(row) == {"host"} for row in hosts.values())
           and hosts["old"]["host"] == "archive2.kylinos.cn" and hosts["new"]["host"] in HOSTS,
           "provenance")
+    import branches
+    branches.check_parser()
     records = {label: inspect(label, packet / filename)
                for label, filename in (("old", "official.deb"), ("new", "current.deb"))}
     report = dict(schema="ming.feishu.archive-comparison.v1", static_only=True, archive_inspection_only=True,

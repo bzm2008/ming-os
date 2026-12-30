@@ -137,6 +137,23 @@ fi
         for secret in ("PRIVATE_SAMPLE_DATA", "PRIVATE_SAMPLE_TMP", "PRIVATE_SAMPLE_URL", "SHOULD_NOT_BE_EXPORTED"):
             self.assertNotIn(secret, serialized)
 
+    def test_branch_summary_retains_only_context_not_operands(self):
+        module = runpy.run_path(str(TOOL/"branches.py"))
+        raw = b'if [ "$1" = remove ]; then\nrm -rf "$HOME/PRIVATE"\nfi\n'
+        def node(kind, start, end, line, **extra):
+            return dict(Type=kind, Pos=dict(Line=line,Offset=start), End=dict(Offset=end),**extra)
+        cmd = node("CallExpr",raw.index(b"rm -"),raw.index(b"\nfi"),2,
+                   Args=[dict(Parts=[dict(Type="Lit",Value="rm")]),dict(Parts=[dict(Type="Lit",Value="PRIVATE")])])
+        tree = node("IfClause",0,len(raw),1,Cond=[node("Stmt",3,raw.index(b";"),1)],Then=[cmd])
+        result = module["branch_summary"](raw,tree)
+        op, = result["operations"]
+        self.assertEqual(op["guards"],[dict(line=1,arm="then",terms=["remove"],positional=True,existence=False)])
+        self.assertTrue(op["recursive"] and op["variable_operand"])
+        self.assertNotIn("PRIVATE",json.dumps(result))
+        cmd["End"]["Offset"] = len(raw)+1
+        with self.assertRaises(ValueError):
+            module["branch_summary"](raw,tree)
+
     def test_control_records_and_safe_field_atoms(self):
         body = b"#!/bin/sh\nrm -f /tmp/EXAMPLE_VENDOR_LINE\n"
         ctrl = b"Package: EXAMPLE_VENDOR_CONTROL\n"
