@@ -582,6 +582,11 @@ def packagekit_capability(which=None, exists=None):
     }
 
 
+# A controller, the website allowlist and history rendering use the same
+# Python definitions. Import them once per GUI process, as a normal module
+# import would. Catalogs, package state and transaction approvals are always
+# new. The independent privileged helper still re-resolves every request.
+@functools.lru_cache(maxsize=1)
 def _load_core():
     candidates = (
         pathlib.Path(__file__).with_name("ming-store-core.py"),

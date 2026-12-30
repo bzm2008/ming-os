@@ -38,6 +38,22 @@ class HomeScope(unittest.TestCase):
             for name in argv[2:])
         return 0, result, ""
 
+    def test_single_core_import_does_not_share_provider_or_package_state(self):
+        base = store._load_core()
+        with mock.patch.object(store.importlib.util, "module_from_spec",
+                               side_effect=AssertionError("duplicate UI core import")):
+            another = store.StoreController()
+            self.assertIs(base, another.core)
+            self.assertIsNot(self.controller.catalog, another.catalog)
+            self.assertIsNot(self.apt, another.catalog.registry.get("debian-apt"))
+            self.assertEqual(store._publisher_sites()["wps"], "https://linux.wps.cn/")
+        self.assertEqual(store._load_core.cache_info().currsize, 1)
+        for found in (True,False):
+            values = {"motrix":dict(installed=True,version="2.7.1",architecture="amd64")} if found else {}
+            with mock.patch.object(store, "_store_packages", return_value=values):
+                rows = store._store_inventory(self.controller,updates_only=True)["items"]
+            self.assertEqual(found, any(r["app_id"]=="motrix" for r in rows))
+
     def test_home_matches_every_original_heading_without_a_managed_cache(self):
         preview = store._store_inventory(self.controller, curated=True, home_preview=True)
         self.apt._debian_main_cache.assert_not_called()
