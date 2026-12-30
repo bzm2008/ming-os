@@ -1,0 +1,46 @@
+name: Ming 27 offline public client discovery and ISO validation
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/discovery27/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Bind exact build identity and download only the internal test artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          read -r run source digest bytes < <(python3 -IB tools/qa/discovery27/prepare.py pin)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg source "$source" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_branch=="codex/ming-os-27-release" and
+            .head_sha==$source and .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            any(.jobs[]; .name=="image" and .conclusion=="success")'
+          mkdir -m 700 "$RUNNER_TEMP/candidate"
+          gh run download "$run" -n "ming27-release-$source" --dir "$RUNNER_TEMP/candidate"
+          jq -e --arg sha "$source" --arg hash "$digest" --argjson size "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$size and
+            .profile=="release-candidate" and .version=="27.0.0" and .architecture=="amd64"' "$RUNNER_TEMP/candidate/build.json"
+      - name: Exercise client under a temporary trust anchor and offline replay only
+        run: bash tools/qa/discovery27/run.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-discovery-offline
+          path: |
+            ${{ runner.temp }}/discovery/out/c04.json
+            ${{ runner.temp }}/discovery/out/same.json
+            ${{ runner.temp }}/discovery/out/higher.json
+          if-no-files-found: warn
+          retention-days: 14
