@@ -269,6 +269,9 @@ class MarketGTK(unittest.TestCase):
 
     def capture(self, name):
         self.settle(.25)
+        if not name.startswith("failure-"):
+            self.assertFalse(any(w.get_mapped() and isinstance(w, self.Adw.MessageDialog)
+                                 for w in self.Gtk.Window.list_toplevels()), "unexpected foreground dialog")
         path = self.out / (name + ".png")
         subprocess.run(["scrot", str(path)], check=True, timeout=8)
         from PIL import Image
@@ -413,8 +416,14 @@ class MarketGTK(unittest.TestCase):
             self.assertIsNotNone(prompt)
             self.assertTrue(prompt.has_response("site") and prompt.has_response("local"))
             self.assertEqual(prompt.get_default_response(),"cancel")
-            prompt.response("cancel")
-            self.settle(.3)
+            # Adw.MessageDialog.response() alone emits a signal and leaves
+            # its window mapped. Activate the real Cancel button instead.
+            answers = []
+            prompt.connect("response", lambda dialog, answer: answers.append(answer))
+            self.choose(self.button(prompt, "取消"))
+            self.settle(.4)
+            self.assertEqual(answers, ["cancel"])
+            self.assertFalse(prompt.get_mapped(), "WPS prompt is covering the Store after cancellation")
             self.uri_launch.assert_not_called()
         else:
             self.uri_launch.assert_called_once_with(expected_url, None)
@@ -427,6 +436,8 @@ class MarketGTK(unittest.TestCase):
             "description": intro.get_subtitle(), "source_text": source.get_subtitle(),
             "actual_buttons": actions, "clicked_browser_handoff": None if wps else expected_url, "wps_consent_cancelled": wps,
             "disposition": disposition, "actually_installed": False,
+            "no_foreground_prompt": not any(w.get_mapped() and isinstance(w, self.Adw.MessageDialog)
+                                             for w in self.Gtk.Window.list_toplevels()),
             "detail_labels": detail_labels,
         }
         if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat", "feishu", "dingtalk"}:
