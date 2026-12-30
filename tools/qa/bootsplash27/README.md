@@ -32,3 +32,32 @@ A missed fast animation window is an incomplete witness, not evidence of
 a defect nor a pass. A failed mode retains other independent results and
 the QA matrix does not fail-fast; inspect PNGs, receipts and boot messages
 before deciding whether timing needs a narrower retry.
+
+## Existing same-disk preservation experiment
+
+The separate QA-only preservation patch opts in when the reviewed product
+source includes `tools/iso27/bootsplash/migrate-menu.py`; the existing image
+pin must still match. The read-only fixture in B verifies the shipped
+helper bytes. Before confirmation, all previous menu and kernel/initrd
+hashes must match, and no appearance-migration backups may exist, including
+during the intentional power cut and rejected boot. The successful
+production confirmation is followed by an observation-only wait for its
+independent migration service, before the pre-existing one-shot A return.
+
+The powered-off disk evidence reverses precisely the allowed B normal
+flag change, the identical B text-diagnostics clone, and the same-root
+top-level change if applicable. It demands exact equality with the
+original shared menu and old inactive-root template, verifies both
+content-addressed root-owned backups, and independently checks slot A/B
+root, boot, kernel and initrd paths. All other entries, especially A's
+hardware recovery entries, remain byte-exact. A's original kernel and
+initrd remain under the unmodified original digest gate. Returned A and
+persisted B must continue to have the same validated delta.
+
+QMP samples the persisted B cold startup before authentication, and saves
+only a matched two-frame branded animation. The normal continuity result
+still records if the transient visual window was missed; that is not
+animation acceptance. The existing interrupted staging, health-rejected
+candidate, user profile continuity, one-shot return, saved target,
+cryptographic identity, secondary device and original account checks
+remain mandatory. None of these checks writes the GRUB menu.

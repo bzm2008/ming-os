@@ -235,8 +235,30 @@ def cut_script(old):
     return text
 
 
-def render(body, info, slot, source, new, windows_digest):
+def render(body, info, slot, source, new, windows_digest, *, splash=False):
     text = COMMON + (USB if body in (OBSERVE, STAGE) else "") + body
+    if splash and slot == "B" and body == OBSERVE:
+        # QA waits for the real optional post-health service to finish before
+        # requesting the existing one-shot A return. It neither starts the
+        # service nor edits the shared GRUB menu; the offline host proves the
+        # full byte delta independently of this readiness check.
+        anchor = '            if [[ $phase == upgraded ]]; then\n                entry='
+        assert text.count(anchor) == 1
+        text = text.replace(anchor, r"""            if [[ $phase == upgraded ]]; then
+                splash_ready=false
+                for ((attempt=0;attempt<38;attempt++)); do
+                    if grep -Fq "menuentry 'Ming OS slot B - Show startup messages'" /boot/grub/grub.cfg &&
+                       grep -Eq 'linux /ming-slots/B/vmlinuz root=UUID=[0-9a-fA-F-]+ ro quiet splash systemd.show_status=auto' /boot/grub/grub.cfg &&
+                       [[ $(systemctl show -p ActiveState --value ming-boot-splash-migrate.service) == inactive &&
+                          $(systemctl show -p Result --value ming-boot-splash-migrate.service) == success ]]; then
+                        splash_ready=true
+                        break
+                    fi
+                    sleep 1
+                done
+                [[ $splash_ready == true ]]
+                echo PRESERVE_BOOTSPLASH_CONFIRMED >/dev/ttyS0
+                entry=""")
     for name, value in dict(COMMIT=info["source_commit"], VERSION=info["version"], KEY=KEY_SHA,
                             SLOT=slot, SOURCE=source, WINDOWS=windows_digest, NEXT=new["version"],
                             BUILD=new["build_id"], DIGEST=new["iso_sha256"]).items():
@@ -273,7 +295,8 @@ def install(g, vm, slot):
     g.mkdir_mode(ROOT, 0o700)
 
     def script(body):
-        return render(body, info, slot, vm.baseline, vm.new, vm.original_windows["windows"])
+        return render(body, info, slot, vm.baseline, vm.new, vm.original_windows["windows"],
+                      splash=getattr(vm, "splash_expected", False))
 
     g.write(ROOT + "/user.py", (HERE / "preservation_user.py").read_bytes())
     g.write(ROOT + "/continuity.py", (HERE / "continuity_guest.py").read_bytes())

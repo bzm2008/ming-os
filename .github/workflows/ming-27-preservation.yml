@@ -63,7 +63,10 @@ jobs:
         if: steps.scope.outputs.vm == 'true'
         timeout-minutes: 45
         run: |
+          splash=0
+          if [[ -s tools/iso27/bootsplash/migrate-menu.py ]]; then splash=1; fi
           sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
+            MING_BOOT_SPLASH_WITNESS="$splash" \
             GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             GITHUB_SHA="$GITHUB_SHA" BASELINE="$BASELINE" LIBGUESTFS_BACKEND=direct \
             /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"

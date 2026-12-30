@@ -19,6 +19,7 @@ import continuity_checks
 import legacy
 import owner_probe
 import preservation_checks as checks
+import preservation_bootsplash as splash
 import preservation_guest as guest
 import preservation_pin as pin
 import previous_transition as prev
@@ -45,6 +46,7 @@ def labels(raw):
 class Machine(run.VM):
     phase = "prepare"
     preservation_media = None
+    splash_expected = False
 
     @property
     def serial(self):
@@ -103,8 +105,31 @@ class Machine(run.VM):
             if not hasattr(self, "initial_layout"):
                 self.initial_layout = layout
                 self.boot_files = checks.boot_guard(g, parts)
+                if self.splash_expected:
+                    self.splash_original_menu = splash.read_shared(g, parts)
+                    assert splash.digest(self.splash_original_menu) == self.boot_files[splash.BOOT_MENU]
             else:
-                assert layout == self.initial_layout and checks.boot_guard(g, parts) == self.boot_files
+                assert layout == self.initial_layout
+                actual = checks.boot_guard(g, parts)
+                if self.splash_expected:
+                    # Keep the original strict kernel/initramfs check.
+                    # Only the known successful phase may differ at one path.
+                    assert actual.keys() == self.boot_files.keys()
+                    assert all(actual[k] == self.boot_files[k] for k in actual if k != splash.BOOT_MENU)
+                    promoted = self.phase in splash.PHASES
+                    delta = splash.read_shared(g, parts, self.splash_original_menu,
+                                               promoted=promoted, layout=layout)
+                    if promoted:
+                        assert actual[splash.BOOT_MENU] == delta["new_sha256"]
+                        assert delta["old_sha256"] == self.boot_files[splash.BOOT_MENU]
+                        if hasattr(self, "splash_shared_proof"):
+                            assert self.splash_shared_proof == delta
+                        else:
+                            self.splash_shared_proof = delta
+                    else:
+                        assert actual == self.boot_files
+                else:
+                    assert actual == self.boot_files
             yield g, parts
 
     def read_home(self, g, edited):
@@ -133,11 +158,32 @@ class Machine(run.VM):
                     assert not g.exists(MIGRATION)
                 if not (slot == "B" and phase in ("rejected", "recovered")):
                     pin.verify_installed(g, self.old if slot == "A" else self.new, slot)
+                if self.splash_expected and slot == "B":
+                    if phase == "pending":
+                        helper = "/usr/libexec/ming-boot-splash-migrate"
+                        assert g.is_file(helper) and not g.is_symlink(helper)
+                        reviewed = Path(__file__).resolve().parents[1]/"iso27/bootsplash/migrate-menu.py"
+                        assert g.read_file(helper) == reviewed.read_bytes()
+                        self.splash_pending_template = splash.read_template(g)
+                    else:
+                        template = splash.read_template(g, self.splash_pending_template,
+                                                        promoted=phase in splash.PHASES,
+                                                        layout=self.initial_layout)
+                        if phase in splash.PHASES:
+                            if hasattr(self, "splash_template_proof"):
+                                assert self.splash_template_proof == template
+                            else:
+                                self.splash_template_proof = template
                 assert json.loads(g.read_file(prev.SLOTS)) == self.initial_layout
                 assert g.is_file("/usr/bin/ming-preservation-local") == (slot == "A")
                 g.umount_all()
+            promoted = self.splash_expected and phase in splash.PHASES
             result.update(slot_local_deb={"A": True, "B": False}, shared_volume_unchanged=True,
-                          original_boot_files_unchanged=True)
+                          original_boot_files_unchanged=not promoted,
+                          original_A_kernel_and_initrd_unchanged=True)
+            if promoted:
+                result["boot_menu_verified_delta"] = self.splash_shared_proof
+                result["slot_B_template_verified_delta"] = self.splash_template_proof
             self.record(key or phase, result)
 
 
@@ -334,6 +380,10 @@ def upgraded_login(vm):
 
 def desktop(vm, phase, slot):
     vm.boot(phase)
+    if vm.splash_expected and phase == "persisted" and slot == "B":
+        # Do not export an auth form or alter boot choice. A missed fast
+        # animation window is evidence-incomplete, not a synthetic pass.
+        vm.record("boot-animation-ota-B", splash.observe_qmp(vm))
     xfce = vm.baseline == "preview1" and slot == "A"
     vm.await_label(b"PRESERVE_XFCE_READY" if xfce else b"PREVIOUS_WATCH_READY")
     if xfce:
@@ -357,6 +407,8 @@ def desktop(vm, phase, slot):
     shutil.copyfile(picture, vm.evidence / picture.name)
     raw = vm.finish(reason="guest-reset" if phase == "upgraded" else "guest-shutdown")
     assert raw.count(b"PRESERVE_WINDOWS_VERIFIED") == 1
+    if vm.splash_expected:
+        assert raw.count(b"PRESERVE_BOOTSPLASH_CONFIRMED") == int(phase == "upgraded")
     if xfce:
         assert b"PREVIOUS_OOBE_OPEN" not in raw and raw.count(b"PRESERVE_XFCE_READY") == 1
     else:
@@ -546,7 +598,10 @@ def rehearse(vm):
     vm.record("continuity", dict(sequence="A-cut-A-B(rejected)-A-B-A-B", same_disk=True,
               automatic_health_rollback=True, requested_return="grub-reboot A", reentry="saved B",
               user_app_and_settings_preserved=True, system_deb_in_new_slot=False,
-              automatic_copy_of_system_packages=False, original_boot_files_unchanged=True,
+              automatic_copy_of_system_packages=False,
+              original_boot_files_unchanged=not vm.splash_expected,
+              original_A_kernel_and_initrd_unchanged=True,
+              only_verified_boot_menu_delta=vm.splash_expected,
               native_ostree_admin_test=False, real_hardware=False, production_ota_test=False))
 
 
@@ -588,6 +643,10 @@ def main(folder):
         os.environ["HOME"] = root
         vm = Machine(work, work, "uefi", disk_gib=64)
         vm.old, vm.new, vm.baseline, vm.record, vm.evidence = old, new, baseline, record, out
+        witness = os.getenv("MING_BOOT_SPLASH_WITNESS", "0")
+        assert witness in ("0", "1")
+        vm.splash_expected = witness == "1"
+        record("boot-splash-witness-required", vm.splash_expected)
         try:
             install(vm, old_image, target, Path(data))
             rehearse(vm)

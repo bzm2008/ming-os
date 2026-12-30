@@ -352,3 +352,21 @@ def test_upgrade_never_submits_to_wrong_or_changing_identity(qa, monkeypatch, tm
         submit.assert_called_once_with(vm, vm.test_secret)
         assert vm.record.call_args.args[1]["switched"] is switch
     assert [c.args[0] for c in vm.key.call_args_list] == (["f2", "ctrl+a", *"mingtester", "ret"] if switch else [])
+
+
+def test_bootsplash_wait_is_read_only_and_only_in_new_slot_observer(qa):
+    obs = qa.guest.OBSERVE
+    normal = dict(source_commit="a"*40, version="27.0.0")
+    args = (obs, normal, "B", "c04", RECEIPT, "b"*64)
+    before = qa.guest.render(*args)
+    after = qa.guest.render(*args, splash=True)
+    assert b"PRESERVE_BOOTSPLASH_CONFIRMED" not in before
+    assert b"PRESERVE_BOOTSPLASH_CONFIRMED" in after
+    assert after.count(b"PRESERVE_WINDOWS_VERIFIED") == 1
+    assert after.count(b'grub-reboot "${entry}A"') == 1
+    assert b"systemctl show -p Result --value" in after
+    assert b"systemctl start ming-boot-splash-migrate" not in after
+    assert b"update-grub" not in after and b'opportunistic migration' not in before
+    subprocess.run(["bash", "-n"], input=after, check=True)
+    args_a = (obs, normal, "A", "c04", RECEIPT, "b"*64)
+    assert qa.guest.render(*args_a)==qa.guest.render(*args_a, splash=True)
