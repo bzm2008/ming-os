@@ -19,6 +19,17 @@
 
 源码许可记录仅表明该提交的指定文件内容。发布摘要不能证明供应商独立签名、二进制与源码可复现对应、第三方组件完整许可、商标使用或再分发许可。Saber 两版体积差异较大，应对比入口和依赖，不能据此推断功能或触控能力。海文同步需要自有或获授权的服务器，离线查看登录界面不能证明同步成功。
 
+## Ghost Downloader 独立候选（幽灵下载管理器）
+
+选择名 `ghost-downloader`。固定值见 [ghost-downloader.json](ghost-downloader.json)，使用独立清单摘要绑定报告。2026-12-30 UTC 通过 `git ls-remote` 重新确认两个轻量标签的提交，经匿名 HTTPS 从对应固定提交读取 LICENSE 全文，均为 35,149 字节、SHA256 `3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986`（GPL-3.0 源码根许可）。两版的官方网页展开资产摘要与上一轮 `domestic-source11` 记录一致；本次匿名 REST 复核返回 HTTP 403，release ID、asset ID 和精确字节长度取自此前固定元数据，仍须由正式静态审查再次核验。
+
+| 官方 amd64 资产发布 | release ID / asset ID | bytes |
+| --- | --- | ---: |
+| [4.7.1](https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/expanded_assets/v4.7.1) | 497077851 / 939445476 | 79,948,280 |
+| [4.7.3](https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/expanded_assets/v4.7.3) | 499677224 / 952904567 | 81,558,008 |
+
+[4.7.3 发布说明](https://github.com/XiaoYouChR/Ghost-Downloader-3/releases/tag/v4.7.3) 记录桌面 Feature Pack 市场及第三方插件的管理能力，还涉及自定义 Registry、可选镜像加速等网络功能。报告将默认状态、外发行为、插件来源与授权保留为独立待审项。源码文档无法确认这些能力的实际默认运行状态和完整第三方许可。在此项获得审查结论之前，保持候选待审和新增应用计数 0；本次仅核实公开元数据、许可证和发布说明，未获取或运行任何 AppImage。后续隔离 VM 仅使用回环服务自制文本和图片，核查普通下载、任务保存、启停、升级、卸载及关闭时的外发行为。真实媒体、外部下载源、代理及平台解析功能不进入此验收范围。
+
 ## 触发和证据
 
 先运行 `python3 -IB -m unittest discover -s tests -p test_portable_pair27.py`。经集成负责人安排，在 `bzm2008/ming-os` 的 `codex/ming-os-27-release` 分支单独提交 `tools/qa/portable27/request.json` 才会触发。请求示例如下，可选其中一至三款，不得重复。再次请求时更换 run 值。

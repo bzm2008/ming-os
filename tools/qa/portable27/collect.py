@@ -20,6 +20,7 @@ sys.path.pop(0)
 PINS = "a6065bb1a7f598efa11a5637a4a50bb43e180c17004eb6957f3ec0a9504beb14"
 # Historical Saber reports bind PINS; a new independent review must not rekey them.
 LOCALSEND_PINS = "81fc798c8aa39a7b5ba8e4534e278a10693f9527751464a88964532cf2ed08b0"
+GHOST_DOWNLOADER_PINS = "802d2e53ebd5364913369f4cdb7f98539a4f97b877b03af311eedb8874a7c545"
 LABELS = ("previous", "current")
 SCHEMA = "ming.portable-pair.v1"
 
@@ -41,7 +42,12 @@ def catalog():
     require(hashlib.sha256(extra).hexdigest() == LOCALSEND_PINS, "candidate-pins-changed")
     candidate = json.loads(extra)
     require(set(candidate) == {"localsend"} and "localsend" not in original, "candidate-overlap")
-    return {**original, **candidate}
+    ghost_raw = (HERE / "ghost-downloader.json").read_bytes()
+    require(hashlib.sha256(ghost_raw).hexdigest() == GHOST_DOWNLOADER_PINS, "ghost-pins-changed")
+    ghost = json.loads(ghost_raw)
+    require(set(ghost) == {"ghost-downloader"} and "ghost-downloader" not in original,
+            "ghost-candidate-overlap")
+    return {**original, **candidate, **ghost}
 
 
 def select(data):
@@ -177,7 +183,7 @@ def fetch(repo, pin, path, result):
 
 def run(stage, brand, folder, commit, token=None):
     group = catalog()[brand]
-    manifest = LOCALSEND_PINS if brand == "localsend" else PINS
+    manifest = {"localsend": LOCALSEND_PINS, "ghost-downloader": GHOST_DOWNLOADER_PINS}.get(brand, PINS)
     repo = group["repository"]
     file = folder / "report.json"
     if stage == "source":
@@ -191,6 +197,8 @@ def run(stage, brand, folder, commit, token=None):
         report = json.loads(file.read_bytes())
         require(report["brand"] == brand and report["commit"] == commit and report["manifest_sha256"] == manifest,
                 "wrong-report")
+    if brand == "ghost-downloader":
+        report["source_review"] = group["source_review"]
     for label in LABELS:
         pin = group[label]
         result = report["versions"][label]

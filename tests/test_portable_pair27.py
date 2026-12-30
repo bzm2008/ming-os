@@ -52,8 +52,8 @@ class Pairs(unittest.TestCase):
 
     def test_pins_bind_both_versions_and_source_objects(self):
         groups = qa.catalog()
-        self.assertEqual(set(groups), {"saber", "seafile", "vnote", "localsend"})
-        self.assertEqual(len({p[k]["sha256"] for p in groups.values() for k in qa.LABELS}), 8)
+        self.assertEqual(set(groups), {"saber", "seafile", "vnote", "localsend", "ghost-downloader"})
+        self.assertEqual(len({p[k]["sha256"] for p in groups.values() for k in qa.LABELS}), 10)
         for name, group in groups.items():
             for k in qa.LABELS:
                 pin = group[k]
@@ -105,6 +105,72 @@ class Pairs(unittest.TestCase):
             self.assertRegex(pin["commit"], "^[a-f0-9]{40}$")
         for field in ("release_id", "asset_id", "commit", "sha256"):
             self.assertNotEqual(group["previous"][field], group["current"][field])
+
+    def test_ghost_candidate_is_an_independent_official_pair(self):
+        group = qa.catalog()["ghost-downloader"]
+        self.assertEqual(group["repository"], "XiaoYouChR/Ghost-Downloader-3")
+        self.assertEqual(group["license"], "GPL-3.0")
+        self.assertEqual(qa.select(dict(schema=qa.SCHEMA, brands=["ghost-downloader"], run="ghost-1")),
+                         ["ghost-downloader"])
+        identities = (
+            ("previous", "4.7.1", 497077851, 939445476, 79948280,
+             "029a2b8ad00cf3974f436db051a0708f66b513f3",
+             "57f061df3252c125446d98cd5d139312221dd47ebea163b8f082b34b043f3d59"),
+            ("current", "4.7.3", 499677224, 952904567, 81558008,
+             "ac5047e553b9839f15816072f0ba463286b96642",
+             "09c0c610d8b5bd81d59b81710a9224cd628e9cc3237eadf89bd4a6e9c5d3ba2d"),
+        )
+        for label, version, release, asset, size, commit, digest in identities:
+            pin = group[label]
+            self.assertEqual(pin, dict(tag="v" + version, release_id=release, asset_id=asset, size=size,
+                                       commit=commit, tag_object=commit, sha256=digest,
+                                       filename=f"Ghost-Downloader-v{version}-Linux-x86_64.AppImage",
+                                       license_file="LICENSE", license_size=35149,
+                                       license_sha256="3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"))
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for filename in ("pins.json", "localsend.json"):
+                (folder / filename).write_bytes((qa.HERE / filename).read_bytes())
+            (folder / "ghost-downloader.json").write_bytes(b"{}")
+            with patch.object(qa, "HERE", folder), self.assertRaisesRegex(qa.Refused, "ghost-pins-changed"):
+                qa.catalog()
+
+    def test_ghost_static_report_retains_pending_feature_pack_review(self):
+        brand = "ghost-downloader"
+        group = qa.catalog()[brand]
+        review = group["source_review"]
+        self.assertTrue(review["feature_pack_market_in_current_release"])
+        for key in ("feature_pack_default_behavior_verified", "feature_pack_network_behavior_verified",
+                    "feature_pack_plugin_authorization_verified", "complete_binary_license_clearance",
+                    "application_runtime_verified", "installation_verified", "upgrade_verified", "release_approved"):
+            self.assertFalse(review[key])
+        self.assertEqual(review["new_application_count"], 0)
+        with TemporaryDirectory() as tmp, patch.object(qa, "verify_source") as verify, patch.object(qa, "fetch") as fetch:
+            folder = Path(tmp)
+            path = folder / "report.json"
+            qa.run("source", brand, folder, "f" * 40)
+            self.assertEqual(verify.call_count, 2)
+            report = json.loads(path.read_bytes())
+            self.assertEqual(report["manifest_sha256"], qa.GHOST_DOWNLOADER_PINS)
+            self.assertEqual(report["source_review"], review)
+            self.assertTrue(report["static_only"])
+            self.assertFalse(report["release_approved"] or report["binary_license_cleared"]
+                             or report["installed"] or report["new_application_count"])
+            report["manifest_sha256"] = qa.LOCALSEND_PINS
+            path.write_text(json.dumps(report))
+            with self.assertRaisesRegex(qa.Refused, "wrong-report"):
+                qa.run("fetch", brand, folder, "f" * 40)
+            fetch.assert_not_called()
+            report["manifest_sha256"] = qa.GHOST_DOWNLOADER_PINS
+            report["source_review"]["feature_pack_network_behavior_verified"] = True
+            path.write_text(json.dumps(report))
+            fetch.side_effect = lambda repo, pin, file, result: result.update(
+                download_verified=True, anonymous_store_verified=True)
+            qa.run("fetch", brand, folder, "f" * 40)
+            report = json.loads(path.read_bytes())
+            self.assertEqual(report["source_review"], review)
+            self.assertTrue(report["pair_anonymous_store_verified"])
+            self.assertFalse(report["release_approved"] or report["installed"] or report["new_application_count"])
 
     def test_metadata_has_no_redirect_or_arbitrary_request(self):
         pin = self.pin
