@@ -144,11 +144,24 @@ jobs:
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -IB tools/qa/lark27/lark_host.py "$RUNNER_TEMP" "$BRAND"
-          jq -e --arg app "$BRAND" --arg sha "$GITHUB_SHA" '
-            .app==$app and .qa_source==$sha and .passed and .installed_launch_policy and .stage=="verified" and .release_hold
+          jq -e --arg app "$BRAND" --arg sha "$GITHUB_SHA" --slurpfile selection tools/qa/lark27/request.json '
+            .app==$app and .qa_source==$sha and .installed_launch_policy and .release_hold
             and .release_approved==false and .update_verified==false and .new_application_count==0
-            and .store_transaction_verified and .cancellation_verified and .cold_reopen_verified
-            and .normal_exit and .renderer_verified and .profile_preserved and .uninstall_verified
+            and (if $selection[0].observe_ding_helper==true then
+              .observe_ding_helper==true and .app=="dingtalk" and .stage=="observation-complete"
+              and .passed==false and .experiment_passed==true and .security_approved==false
+              and .store_transaction_verified==false and .privilege_baseline==true
+              and .new.ding_inventory_verified==false and .new.files_verified==false
+              and .new.observation_files_verified and .new.privilege_delta_exact
+              and .first.renderer_verified and .first.normal_exit and .first.guest.owner_clean_exit
+              and .reopen.renderer_verified and .reopen.normal_exit and .reopen.guest.owner_clean_exit
+              and .remove.profile_verified and .remove.privilege_delta_exact
+              and ([.iso_run,.source_commit,.iso_sha256,(.iso_size|tostring)]|join(" ")) == $selection[0].image
+            else
+              (has("observe_ding_helper")|not) and .stage=="verified" and .passed
+              and .store_transaction_verified and .cancellation_verified and .cold_reopen_verified
+              and .normal_exit and .renderer_verified and .profile_preserved and .uninstall_verified
+            end)
             and .new.link_down and .new.enabled_after_claim and .new.verified_archive_sha256==.archive_sha256
             and .agreement_accepted==false and .real_accounts==false' "$RUNNER_TEMP/store-report.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

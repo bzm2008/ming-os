@@ -22,7 +22,7 @@ ENTRIES = {APP + ID: 296, HIDDEN: 319, AUTOSTART: 243, NATIVE: 296}
 HIDDEN_HASH = "efb3443cead562448295c202be3b2ccfc97119e36c0be67b7396ce1f987e5ae6"
 
 
-def scan(stream):
+def scan(stream, modes=None):
     elf, entries = {}, {}
     with tarfile.open(fileobj=stream, mode="r|") as archive:
         for member in archive:
@@ -50,6 +50,8 @@ def scan(stream):
                 for block in iter(lambda: f.read(1024**2), b""):
                     digest.update(block)
                 elf[path] = digest.hexdigest()
+                if modes is not None:
+                    modes[path] = member.mode
     return {"entries": entries, "elf": elf}
 
 
@@ -76,11 +78,14 @@ def main():
     with subprocess.Popen(["timeout", "180s", "dpkg-deb", "--fsys-tarfile", str(package)],
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         try:
-            data = validate(scan(proc.stdout), pin)
+            modes = {}
+            data = validate(scan(proc.stdout, modes), pin)
             require(proc.wait(timeout=10) == 0)
         finally:
             if proc.poll() is None:
                 proc.kill()
+    with (packet / "ding-modes.json").open("x") as file:
+        json.dump(modes, file)
     with (packet / "ding.json").open("x") as file:
         json.dump(data, file)
 

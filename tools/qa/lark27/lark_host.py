@@ -20,6 +20,7 @@ ROOT = QA.parents[1]
 sys.path[:0] = [str(DESK), str(HERE)]
 import host_tx as desk
 import ding_inventory as ding
+import ding_observe as observer
 import lark_scope as cases
 import lark_guest as guest
 import receipt
@@ -170,7 +171,7 @@ def prepare(vm):
                   "/etc/alternatives/bytedance-feishu-stable", "/opt/bytedance/feishu",
                   "/var/log/bytedance-feishu-installer"):
             require(not g.exists(p) and not g.is_symlink(p), "prior file")
-        for source in (HERE / "lark_guest.py", HERE / "lark_scope.py", HERE / "receipt.py",
+        for source in (HERE / "lark_guest.py", HERE / "lark_scope.py", HERE / "receipt.py", HERE / "ding_observe.py",
                        DESK / "guest_tx.py", DESK / "tx.py", DESK / "pins.json",
                        desk.DAILY / "daily_guest.py", desk.BRANDS / "vm_guest.py", QA / "wps27/picker.py"):
             dest = str(base.ROOT / source.name)
@@ -199,6 +200,11 @@ def prepare(vm):
         vm.sensitive = common.sensitive_inventory(g)
         vm.snapshot = common.changes(g)
         vm.report["baseline_sha256"] = DEPS["fingerprint"](vm.initial)
+    if cases.OBSERVE in vm.plan:
+        with appliance(vm, True) as (g, _):
+            vm.privileged = observer.snapshot(g, vm.work)
+            require(observer.helper(vm.plan) not in vm.privileged, "prior privileged file")
+            vm.report["privilege_baseline"] = True
 
 
 def guarded_records(vm, name):
@@ -306,7 +312,9 @@ def ding_paths(g, inventory, present, diagnostic=None):
     return ok
 
 
-def files(g, plan, row, present):
+def files(g, plan, row, present, *, observation=False):
+    if observation:
+        require(present and observer.helper(plan), "observation only")
     result = row["disk"]
     for key in ("desktop", "program"):
         item = result[key]
@@ -336,7 +344,18 @@ def files(g, plan, row, present):
             return False
     elif plan["app"] == "dingtalk":
         row["ding_inventory_verified"] = ding_paths(g, plan["inventory"], present, row)
-        if not row["ding_inventory_verified"]:
+        if observation:
+            # Retain the ordinary failure verbatim. The second check treats
+            # only one exact helper as an expected observation. It walks the
+            # entire inventory, including every ELF after the first conflict.
+            if row["ding_inventory_verified"] or not all(
+                    ding_entry(g, plan["inventory"], path, True)[1] for path in DING_ROLES):
+                return False
+            issue = row["ding_conflict"].get("first_elf_conflict", {})
+            if issue.get("archive_sha256") != cases.HELPER or not issue.get("setuid"):
+                return False
+            observer.host_identity(g, plan)
+        elif not row["ding_inventory_verified"]:
             return False
         if present and (result["desktop_layout"].get("desktop_count") != 4
                         or not result["desktop_layout"].get("opt_safe_chain")):
@@ -352,10 +371,14 @@ def files(g, plan, row, present):
 
 
 def acceptable(phase, row, plan):
+    return not (cases.OBSERVE in plan) and row.get("files_verified") is True and common_checks(phase, row, plan)
+
+
+def common_checks(phase, row, plan):
     data = row.get("guest", {})
     if not (row["events"] == list(cases.STEPS[phase]) and data.get("outcome") == "done"
             and desk.require_flags(row, "marker", "exact_packages", "dpkg_verified", "policy_unchanged",
-                                   "files_verified", "fixture_unchanged", "readonly_input", "profile_consistent",
+                                   "fixture_unchanged", "readonly_input", "profile_consistent",
                                    "root_journal", "empty_greeter_verified")
             and desk.require_flags(data, "input_verified", "media_readonly", "offline" if phase != "new" else "app_absent",
                                    "exact_provider", "marker_retained", "audit_clean", "staging_clean",
@@ -383,6 +406,25 @@ def acceptable(phase, row, plan):
                 and data.get("update_clicked") is False and data.get("version_changed") is False)
 
 
+def observation_checks(phase, row, plan):
+    observer.helper(plan)
+    if not (common_checks(phase, row, plan)
+            and desk.require_flags(row, "privilege_delta_exact", "observation_files_verified")):
+        return False
+    data = row["guest"]
+    if phase in cases.OPEN:
+        return (row.get("files_verified") is False and row.get("ding_inventory_verified") is False
+                and data.get("helper_modes") == 1 and data.get("renderer_count", 0) > 0
+                and desk.require_flags(data, "ordinary_window_owner", "observation_identity", "owner_clean_exit")
+                and desk.require_flags(row, "renderer_verified", "normal_exit"))
+    if phase == "new":
+        return row.get("files_verified") is False and row.get("ding_inventory_verified") is False
+    if phase == "remove":
+        return (row.get("profile_verified") is True and data.get("helper_modes") == 1
+                and data.get("observation_identity") is True and row.get("files_verified") is True)
+    return phase == "cancel" and row.get("files_verified") is True
+
+
 def inspect(vm, phase, done):
     row, plan = vm.report[phase], vm.plan
     with appliance(vm, True) as (g, _):
@@ -400,6 +442,14 @@ def inspect(vm, phase, done):
         row["dpkg_verified"] = desk.actions_exact(evidence.appended(g, vm.logs, "dpkg"), actions)
         vm.logs = evidence.snapshot(g)
         row["files_verified"] = files(g, plan, row, plan["package"] in expected)
+        if cases.OBSERVE in plan:
+            present = plan["package"] in expected
+            save(vm, phase + "-privilege-comparison")
+            row["privilege_delta_exact"] = observer.exact_delta(
+                vm.privileged, observer.snapshot(g, vm.work), plan, present)
+            save(vm, phase + "-observation-identity")
+            row["observation_files_verified"] = (files(g, plan, row, True, observation=True)
+                                                  if present else row["files_verified"])
         policies(g, vm, row)
         current = profile(g, vm)
         row["profile_files"] = len(current)
@@ -421,11 +471,29 @@ def inspect(vm, phase, done):
         if phase == "new" and row.get("receipt") == list(receipt.ORDER):
             row["verified_archive_sha256"] = plan["new"]["sha256"]
         row["operation_verified"] = bool(done and acceptable(phase, row, plan))
-        save(vm, phase + "-readback")
-        require(row["operation_verified"], "operation incomplete")
+        if cases.OBSERVE in plan:
+            row["observation_verified"] = bool(done and observation_checks(phase, row, plan))
+            save(vm, phase + "-observation-readback")
+            require(row["observation_verified"], "observation incomplete")
+        else:
+            save(vm, phase + "-readback")
+            require(row["operation_verified"], "operation incomplete")
 
 
 def conclude(report):
+    if cases.OBSERVE in report:
+        require(report[cases.OBSERVE] is True and report["app"] == "dingtalk"
+                and report["archive_sha256"] == cases.DING_DEB and report["build_id"] == observer.BUILD
+                and report["passed"] is False and report["release_hold"] is True
+                and report["release_approved"] is False and report["new_application_count"] == 0
+                and report["security_approved"] is False and report["update_verified"] is False,
+                "observation scope")
+        report["experiment_passed"] = bool(report.get("privilege_baseline") and
+            all(report[p].get("observation_verified") is True and report[p].get("operation_verified") is False
+                and report[p].get("privilege_delta_exact") is True for p in cases.STEPS)
+            and all(desk.require_flags(report[p], "renderer_verified", "normal_exit") for p in cases.OPEN)
+            and report["remove"].get("profile_verified") is True)
+        return "observation-complete" if report["experiment_passed"] else "observation-incomplete"
     report.update(store_transaction_verified=report["new"]["operation_verified"],
                   cancellation_verified=report["cancel"]["operation_verified"],
                   cold_reopen_verified=report["reopen"]["operation_verified"],
@@ -505,6 +573,18 @@ def main(folder, app):
         report.update(control_payload_review=vm_scope.FEISHU_REVIEW, static_review_run=52551471994,
                       deployment_plugin_shipped=False)
 
+    product = cases.PRODUCT
+    if cases.OBSERVE in selected:
+        require(build["build_id"] == observer.BUILD and selected[cases.OBSERVE] is True
+                and selected["image"] == cases.IMAGE09 and app == "dingtalk", "observation image")
+        plan[cases.OBSERVE] = True
+        plan.update(observation_image=cases.IMAGE09, archive_modes=desk.tx.read(folder / "packet/ding-modes.json"))
+        observer.helper(plan)
+        report[cases.OBSERVE] = True
+        report.update(experiment_passed=False, security_approved=False, observed_helper_sha256=cases.HELPER,
+                      strict_prior_run=52663144716, store_transaction_verified=False)
+        product = cases.OBSERVATION_DMI
+
     class PrivateVM(run.VM):
         def wait(self, name, pattern, timeout=100, interval=3):
             if name not in ("greeter", "welcome"):
@@ -542,11 +622,11 @@ def main(folder, app):
             save(vm, "clean-install")
             # Adapt only the shared QA harness, never code running as the product.
             with patch.multiple(lab, HERE=HERE, guest=guest, PHASES=tuple(cases.STEPS),
-                                DMI="type=1,manufacturer=QEMU,product=" + cases.PRODUCT + ",version=",
+                                DMI="type=1,manufacturer=QEMU,product=" + product + ",version=",
                                 scope=scope, https_relay=transport), patch.object(lab.lab, "records", guarded_records), \
                     patch.object(lab.vendor, "exercise_vendor", exercise):
                 run.exercise(vm, iso, 1)
-            require(report["passed"], "incomplete")
+            require(report["experiment_passed" if cases.OBSERVE in selected else "passed"], "incomplete")
         finally:
             vm.permit.unlink(missing_ok=True)
             vm.pending.unlink(missing_ok=True)

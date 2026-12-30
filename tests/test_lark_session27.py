@@ -7,6 +7,7 @@ import json
 import tarfile
 from pathlib import Path
 import runpy
+import stat
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -38,6 +39,118 @@ def counts(app):
         result[name] = dict(started=1, hello=1, origin=1, connected=1, sent=1, received=1)
     result[cases.HOSTS[app][1]].update(mib=1, bulk=1)
     return result
+
+
+def observation():
+    ob = host.observer
+    helper = ob.FILES + "sealed/chrome-sandbox"
+    app = ob.FILES + "sealed/client"
+    p = plan("dingtalk")
+    p.update(observe_ding_helper=True, observation_image=cases.IMAGE09, commit=cases.IMAGE09.split()[1],
+             command=ob.WRAPPER + " %u", executable=ob.WRAPPER,
+             inventory={"elf": {helper: cases.HELPER, app: "1"*64}}, archive_modes={helper: 0o755, app: 0o755})
+    p["new"]["payload"]["program"] = dict(path=ob.WRAPPER, wrapper=True, unsafe=False, sha256="a"*64)
+    p["new"]["payload"]["desktop"]["path"] = ob.NATIVE
+    return p
+
+
+class StrictObservation(unittest.TestCase):
+    def test_explicit_single_image_single_brand(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder).resolve() / "synthetic.json"
+            valid = dict(apps=["dingtalk"], image=cases.IMAGE09, attempt=13, observe_ding_helper=True)
+            path.write_text(json.dumps(valid))
+            self.assertEqual(cases.request(path), valid)
+            for change in (dict(apps=["feishu"]), dict(apps=["feishu", "dingtalk"]), dict(image=IMAGE),
+                           dict(observe_ding_helper=1), dict(observe_ding_helper=False), dict(path="bad")):
+                path.write_text(json.dumps(dict(valid, **change)))
+                with self.assertRaises(RuntimeError):
+                    cases.request(path)
+
+    def test_unique_archived_helper_and_exact_identity(self):
+        ob, p = host.observer, observation()
+        key = ob.helper(p)
+        self.assertTrue(key.endswith("/chrome-sandbox"))
+        self.assertEqual(ob.identities(p)[key], (cases.HELPER, 0o4755))
+        for field, value in (("app", "feishu"), ("command", key), ("executable", key),
+                             ("commit", "a"*40), ("observation_image", IMAGE), ("observe_ding_helper", False)):
+            with self.assertRaises(RuntimeError):
+                ob.helper(dict(p, **{field: value}))
+        for digest in ("e"*64, cases.HELPER):
+            altered = copy.deepcopy(p)
+            if digest == cases.HELPER:
+                other = ob.FILES + "duplicate"
+                altered["archive_modes"][other] = 0o755
+                altered["inventory"]["elf"][other] = digest
+            else:
+                altered["inventory"]["elf"][key] = digest
+            with self.assertRaises(RuntimeError):
+                ob.helper(altered)
+        for field, value in (("version", "unknown"), ("size", 1), ("sha256", "a"*64)):
+            altered = copy.deepcopy(p)
+            altered["new"][field] = value
+            with self.assertRaises(RuntimeError):
+                ob.helper(altered)
+
+    def test_ancestry_owner_group_perms_and_link_checks(self):
+        check = host.observer.secure_meta
+        self.assertTrue(check(stat.S_IFDIR | 0o755, 0, 0, 2, set(), None))
+        self.assertTrue(check(stat.S_IFREG | 0o4755, 0, 0, 1, set(), 0o4755))
+        for uid, gid, nlink in ((1,0,1), (0,1,1), (0,0,2)):
+            self.assertFalse(check(stat.S_IFREG | 0o4755, uid, gid, nlink, set(), 0o4755))
+        for mode in (stat.S_IFLNK | 0o4755, stat.S_IFREG | 0o6755, stat.S_IFREG | 0o4757, stat.S_IFREG | 0o755):
+            self.assertFalse(check(mode, 0, 0, 1, set(), 0o4755))
+        for mode in (stat.S_IFLNK | 0o755, stat.S_IFDIR | 0o775, stat.S_IFDIR | 0o1755):
+            self.assertFalse(check(mode, 0, 0, 1, set(), None))
+        for attr in host.observer.FORBIDDEN:
+            self.assertFalse(check(stat.S_IFDIR | 0o755, 0, 0, 1, {attr}, None))
+
+    def test_privilege_delta_rejects_all_other_changes_and_residues(self):
+        ob, p = host.observer, observation()
+        path = ob.helper(p)
+        before = {"/prior": (0o104755, 0, 0, 1, None, "a"*64)}
+        after = dict(before)
+        after[path] = (stat.S_IFREG | 0o4755, 0, 0, 1, None, cases.HELPER)
+        self.assertTrue(ob.exact_delta(before, after, p, True))
+        self.assertTrue(ob.exact_delta(before, before, p, False))
+        self.assertFalse(ob.exact_delta(before, after, p, False))
+        self.assertFalse(ob.exact_delta(after, after, p, True))
+        self.assertFalse(ob.exact_delta(before, {path: after[path]}, p, True))
+        self.assertFalse(ob.exact_delta(before, dict(after, extra=after[path]), p, True))
+        for index, value in enumerate((0o106755, 1, 1, 2, b"unsafe", "a"*64)):
+            changed = list(after[path])
+            changed[index] = value
+            self.assertFalse(ob.exact_delta(before, {**after, path:tuple(changed)}, p, True))
+
+    def test_unreadable_extended_attributes_fail_closed(self):
+        decode = host.observer.attributes
+        empty = {"attrname": "", "attrval": b"0\x00"}
+        one = {"attrname": "", "attrval": b"1\x00"}
+        item = {"attrname":"security.capability", "attrval":b"synthetic"}
+        self.assertEqual(decode([empty,one,item], 2), [{}, {"security.capability":b"synthetic"}])
+        for bad in ([], [one], [empty,empty], [item], [dict(empty, attrval=b"")]):
+            with self.assertRaises(RuntimeError):
+                decode(bad, 1)
+
+    def test_observation_cannot_become_product_pass(self):
+        report = {stage: dict(operation_verified=False, observation_verified=True, privilege_delta_exact=True,
+                              renderer_verified=True, normal_exit=True, profile_verified=True) for stage in cases.STEPS}
+        report.update(app="dingtalk", archive_sha256=cases.DING_DEB, build_id=host.observer.BUILD,
+                      privilege_baseline=True, observe_ding_helper=True, passed=False, security_approved=False,
+                      release_hold=True, release_approved=False, new_application_count=0, update_verified=False)
+        self.assertEqual(host.conclude(report), "observation-complete")
+        self.assertTrue(report["experiment_passed"])
+        self.assertFalse(report["passed"])
+        for key, value in (("passed",True), ("security_approved",True), ("release_hold",False),
+                           ("app","feishu"), ("new_application_count",1)):
+            with self.assertRaises(RuntimeError):
+                host.conclude(dict(report, **{key:value}))
+        for key in ("normal_exit", "renderer_verified", "privilege_delta_exact", "observation_verified"):
+            bad = copy.deepcopy(report)
+            bad["first"][key] = False
+            self.assertEqual(host.conclude(bad), "observation-incomplete")
+            self.assertFalse(bad["experiment_passed"] or bad["passed"])
+        self.assertFalse(host.acceptable("new", {"files_verified":True}, observation()))
 
 
 class StoreSafety(unittest.TestCase):

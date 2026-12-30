@@ -44,12 +44,20 @@ def observe():
     require(__debug__ and sys.flags.isolated and sys.platform == "linux" and os.getuid() == os.geteuid() == 0
             and Path(__file__).resolve() == ROOT / "receipt.py"
             and (dmi / "sys_vendor").read_text().strip() == "QEMU"
-            and (dmi / "product_name").read_text().strip() == "MingLarkQA"
             and Path("/etc/ming-ota-slot").read_text().strip() == "A" and not Path("/run/live").exists())
     if (dmi / "product_version").read_text().strip() != "new":
         return
     regular(ROOT / "plan.json", 65536)
     plan = json.loads((ROOT / "plan.json").read_bytes())
+    from sys import path as search
+    search.insert(0, str(ROOT))
+    import lark_scope as cases
+    import ding_observe as observer
+    machine = (dmi / "product_name").read_text().strip()
+    if cases.OBSERVE in plan:
+        require(machine == cases.OBSERVATION_DMI and observer.helper(plan))
+    else:
+        require(machine == cases.PRODUCT)
     require(json.loads(Path("/etc/ming-os-build.json").read_bytes())["source_commit"] == plan["commit"])
     filename = plan["url"].rsplit("/", 1)[-1]
     require(re.fullmatch(r"[a-zA-Z0-9_.-]+\.deb", filename))

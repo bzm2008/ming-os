@@ -11,6 +11,7 @@ import time
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import lark_scope as cases
+import ding_observe as observer
 import guest_tx as desktop
 from guest_tx import base, daily, local, quiet, require
 
@@ -35,7 +36,9 @@ def configure():
     base.PHASES = tuple(STEPS)
     base.EVENTS = tuple(dict.fromkeys(s for seq in STEPS.values() for s in seq))
     base.FLAGS += ("open_clicked", "window_elf", "single_visible_entry", "launch_without_agent")
-    base.ERRORS += ("launch-identity", "no-launch", "shadow-entry", "receipt-changed")
+    base.ERRORS += ("launch-identity", "no-launch", "shadow-entry", "receipt-changed", "helper-scope",
+                    "helper-count", "helper-mode", "helper-owner", "helper-file", "helper-process", "helper-exit")
+    base.FLAGS += ("observation_identity", "ordinary_window_owner", "owner_clean_exit")
 
 
 def guarded(build, app):
@@ -47,13 +50,17 @@ def guarded(build, app):
             and Path(pwd.getpwuid(uid).pw_dir) == base.HOME and app in cases.TITLES
             and Path(__file__) == ENTRY == ENTRY.resolve()
             and (dmi / "sys_vendor").read_text().strip() == "QEMU"
-            and (dmi / "product_name").read_text().strip() == cases.PRODUCT
             and Path("/etc/ming-ota-slot").read_text().strip() == "A" and not Path("/run/live").exists(), "identity")
     for path in (daily.CORE, Path(base.STORE), Path(base.CONTROL), base.ROOT, *base.ROOT.iterdir()):
         require(path.resolve() == path and path.stat().st_uid == 0 and not path.stat().st_mode & 0o022
                 and (path == base.ROOT or path.is_file()), "identity")
     phase = (dmi / "product_version").read_text().strip()
     plan = json.loads((base.ROOT / "plan.json").read_bytes())
+    machine = (dmi / "product_name").read_text().strip()
+    if cases.OBSERVE in plan:
+        require(machine == cases.OBSERVATION_DMI and build == observer.BUILD and observer.helper(plan), "helper-scope")
+    else:
+        require(machine == cases.PRODUCT, "identity")
     rec = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     require(phase in STEPS and app == plan["app"] and plan["mode"] == "fresh" and not plan["legacy"]
             and plan["new"] == plan["old"] and not plan.get("dependencies")
@@ -95,7 +102,12 @@ def catalog(plan, core):
 def checked_entry(data, plan):
     owned = set(base.check["run"]("dpkg-query", "-L", plan["package"]).splitlines())
     local.entry(plan, owned, data)
-    require(not data["helper_modes"], "binary-mode")
+    if cases.OBSERVE in plan:
+        require(data["helper_modes"] == 1 and base.phase in (*cases.OPEN, "remove"), "helper-count")
+        observer.guest_identity(plan, owned, base.single_owner)
+        data["observation_identity"] = True
+    else:
+        require(not data["helper_modes"], "binary-mode")
     visible = [v.get_id() for v in base.Gio.AppInfo.get_all() if v.should_show()
                and (v.get_executable() == plan["executable"] or v.get_id() == plan["desktop"])]
     require(visible == [plan["desktop"]], "shadow-entry")
@@ -230,15 +242,24 @@ class Session(desktop.Session):
         data.update(window_stable=True, window_elf=True, owner_executable=True, launch_without_agent=True,
                     width=size[0], height=size[1], sandbox_disabled=False)
         local.renderer(data, pids)
+        if cases.OBSERVE in plan:
+            stamp = observer.process_identity(int(pid), pids[int(pid)], plan)
+            data["ordinary_window_owner"] = True
+            require(data["renderer_restricted"] and data["renderer_count"] > 0, "renderer")
         require(check["run"]("xdotool", "getwindowpid", wid) == pid and not base.owner["focused_agent"]()
                 and not daily.network(base.phase) and check["vendor_processes"](app).get(int(pid)) == pids[int(pid)],
                 "launch-identity")
         # Only WM_DELETE_WINDOW on the exact observed XID. No agreement,
         # menu, key, login or kill, including if the window stays open.
         check["run"]("wmctrl", "-i", "-c", wid)
+        if cases.OBSERVE in plan:
+            data["owner_clean_exit"] = observer.clean_exit(int(pid), stamp)
         data["exited_after_close"] = bool(base.driver["wait_for"](lambda: not check["vendor_processes"](app), 20))
         data["window_closed"] = base.driver["window"](app, self.owned) is None
         data["close_remaining"] = len(check["vendor_processes"](app))
+        if cases.OBSERVE in plan:
+            require(data["owner_clean_exit"] and data["exited_after_close"] and data["window_closed"]
+                    and data["close_remaining"] == 0, "helper-exit")
         require(not daily.network(base.phase) and base.marker() and not check["run"]("dpkg", "--audit"), "state")
         data.update(marker_retained=True, audit_clean=True, cold_reopen=base.phase == "reopen")
         base.mark("launched")

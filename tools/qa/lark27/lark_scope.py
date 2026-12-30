@@ -20,6 +20,12 @@ STEPS = {
 }
 OPEN = ("first", "reopen")
 PRODUCT = "MingLarkQA"
+OBSERVE = "observe_ding_helper"
+OBSERVATION_DMI = "MingDingObserver"
+IMAGE09 = ("52659077655 f640d854197cc4c1ab5cd8e9d121a71ad9cdc8b0 "
+           "e9b1399f12e319a573e76816d07607e9bc9f755df5f20dee40b481cc7ff62115 1873260544")
+DING_DEB = "b63b8b47d1336d83d30095e2ddd9fde5108bd9c603513a84745601ca832aaf9d"
+HELPER = "f41c6b7441cd695a7d0674e215c2d7b021cb21a59d5dbbff16fee6e2e82c0e33"
 TOKEN = b"Ming 27 - no vendor DEB on this medium\n"
 
 
@@ -36,13 +42,15 @@ def unique(pairs):
 def request(path=HERE / "request.json"):
     require(path.is_file() and path.resolve() == path and 0 < path.stat().st_size <= 512)
     obj = json.loads(path.read_bytes(), object_pairs_hook=unique)
-    require(type(obj) is dict and set(obj) == {"apps", "image", "attempt"})
+    require(type(obj) is dict and set(obj) - {OBSERVE} == {"apps", "image", "attempt"})
     apps, image = obj["apps"], obj["image"]
     require(type(apps) is list and 1 <= len(apps) <= len(TITLES)
             and all(type(a) is str and a in TITLES for a in apps) and len(set(apps)) == len(apps)
             and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99 and type(image) is str
             and re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}", image)
             and int(image.split()[0]) > 52569625288)
+    if OBSERVE in obj:
+        require(obj[OBSERVE] is True and apps == ["dingtalk"] and image == IMAGE09)
     return obj
 
 
