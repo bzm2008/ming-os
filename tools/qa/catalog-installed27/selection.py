@@ -4,11 +4,16 @@ from pathlib import Path
 import re
 import sys
 
-APPS = {
+CURATED_APPS = {
     'ukui-notebook': ('麒麟便签', 'ukui-notebook.desktop'),
     'dde-calendar': ('深度日历', 'dde-calendar.desktop'),
     'treesheets': ('TreeSheets', 'treesheets.desktop'),
 }
+# Blender is an existing Debian AppStream app, not a release promotion.
+# It gets the same signed-cache VM lifecycle but must be resolved through the
+# installed provider at runtime, not an invented static row.
+DYNAMIC_APPS = {'blender': ('Blender', 'blender.desktop')}
+APPS = dict(CURATED_APPS, **DYNAMIC_APPS)
 PIN_LIMIT = re.compile(r'[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}')
 
 
@@ -33,6 +38,11 @@ def selection(path):
 def catalog_entry(catalog, package):
     name, desktop = APPS[package]
     entries = [row for row in catalog['applications'] if row['app_id'] == package]
+    if package in DYNAMIC_APPS:
+        require(not entries and not any(row.get('package_name') == package
+                                        for row in catalog['applications']), 'dynamic-catalog-identity')
+        return {'app': package, 'name': name, 'desktop': desktop,
+                'remove_expected_version': None, 'dynamic_appstream': True}
     require(len(entries) == 1, 'catalog-identity')
     item = entries[0]
     require(item['name'] == name and item['package_name'] == package
@@ -43,6 +53,90 @@ def catalog_entry(catalog, package):
             and 'amd64' in item['architectures'] and item.get('enabled') is True
             and not item.get('protected') and item.get('launch_mode') is None, 'catalog-fields')
     return {'app': package, 'name': name, 'desktop': desktop, 'remove_expected_version': None}
+
+
+def admission_allowed(scope, package):
+    if (type(scope) is not dict or type(scope.get('channels')) is not dict
+            or type(scope.get('held')) is not list or package not in APPS):
+        return False
+    if package in DYNAMIC_APPS:
+        return package not in scope['channels'] and package not in scope['held']
+    return package in scope['channels'] and package not in scope['held']
+
+
+def dynamic_candidate_matches(plan, item, resolved):
+    # No test can make a dynamic row trusted merely by giving it a name. The
+    # caller must obtain both rows from the installed product's actual provider
+    # which independently checks Debian main apt-cache trusted origins.
+    if (plan.get('app') != 'blender' or plan.get('dynamic_appstream') is not True
+            or plan.get('architecture') != 'amd64' or not isinstance(plan.get('version'), str)
+            or not re.fullmatch(r'[A-Za-z0-9.+:~-]{1,140}', plan['version'])
+            or type(item) is not dict or type(resolved) is not dict):
+        return False
+    identity = dict(app_id='blender', package_name='blender', source_package='blender',
+                    origin='debian-main', source_id='debian-apt', desktop_ids=['blender.desktop'],
+                    architectures=['amd64'], identity={'type': 'apt-repository-signature', 'required': True},
+                    version='candidate', install_method='apt')
+    return (all(all(row.get(k) == v for k, v in identity.items())
+                and row.get('enabled') is True and not row.get('protected')
+                and row.get('catalog_round') is None and row.get('launch_mode') is None
+                and 'download_url' not in row and 'vendor_homepage' not in row
+                for row in (item, resolved))
+            and resolved.get('resolved_version') == plan['version']
+            and resolved.get('resolved_architecture') == 'amd64'
+            and resolved.get('apt_target') == 'blender=' + plan['version'])
+
+
+def steam_preflight(provider, foreign_architectures, unavailable_error):
+    """Only the installed provider's signed-candidate and APT simulation paths."""
+    before = tuple(foreign_architectures())
+    require(len(before) == len(set(before))
+            and all(re.fullmatch(r'[a-z0-9-]{1,32}', arch) for arch in before), 'architecture')
+    identity = dict(app_id='steam-installer', package_name='steam-installer', source_package='steam-installer',
+                    origin='debian-contrib', source_id='debian-apt', desktop_ids=['steam.desktop'],
+                    architectures=['amd64'], version='candidate', install_method='apt',
+                    identity={'type': 'apt-repository-signature', 'required': True})
+    item = provider.get('steam-installer')
+    require(all(item.get(key) == value for key, value in identity.items()), 'apt-origin')
+    result = dict(candidate_version=None, reason='candidate-unavailable', plan_ok=False,
+                  i386_enabled='i386' in before, architecture_unchanged=False,
+                  installed=False, launched=False, game_tested=False, terms_accepted=False)
+    try:
+        resolved = provider.resolve('steam-installer')
+    except unavailable_error:
+        pass
+    else:
+        version = resolved.get('resolved_version')
+        require(all(resolved.get(key) == value for key, value in identity.items())
+                and resolved.get('resolved_architecture') == 'amd64'
+                and type(version) is str and re.fullmatch(r'[A-Za-z0-9.+:~-]{1,140}', version)
+                and resolved.get('apt_target') == 'steam-installer=' + version, 'apt-origin')
+        ok, explanation = provider.install_plan('steam-installer')
+        require(type(ok) is bool and type(explanation) is str, 'apt-plan')
+        reason = ('plan-only' if ok else
+                  'i386-required' if '32 位' in explanation and '不会自动添加' in explanation else
+                  'plan-unavailable')
+        result.update(candidate_version=version, reason=reason, plan_ok=ok)
+    require(tuple(foreign_architectures()) == before, 'architecture')
+    result['architecture_unchanged'] = True
+    require(steam_preflight_valid(result), 'apt-plan')
+    return result
+
+
+def steam_preflight_valid(result):
+    if (type(result) is not dict or set(result) != {'candidate_version', 'reason', 'plan_ok',
+            'i386_enabled', 'architecture_unchanged', 'installed', 'launched', 'game_tested', 'terms_accepted'}
+            or any(type(result[key]) is not bool for key in ('plan_ok', 'i386_enabled', 'architecture_unchanged',
+                   'installed', 'launched', 'game_tested', 'terms_accepted'))
+            or not result['architecture_unchanged'] or any(result[key] for key in
+               ('installed', 'launched', 'game_tested', 'terms_accepted'))):
+        return False
+    reason, version = result['reason'], result['candidate_version']
+    if reason == 'candidate-unavailable':
+        return version is None and not result['plan_ok']
+    return (isinstance(version, str) and bool(re.fullmatch(r'[A-Za-z0-9.+:~-]{1,140}', version))
+            and reason in ('plan-only', 'i386-required', 'plan-unavailable')
+            and result['plan_ok'] == (reason == 'plan-only'))
 
 
 def exact_cached_preview(plan, preview):

@@ -30,7 +30,8 @@ ERRORS = ('identity', 'fixture', 'catalog', 'candidate', 'cache', 'apt-plan', 'd
           'readback', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate', 'unexpected')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from selection import APPS, catalog_entry, exact_cached_preview, matching_transaction, require
+from selection import (APPS, catalog_entry, dynamic_candidate_matches, exact_cached_preview,
+                       matching_transaction, require, steam_preflight)
 
 
 def result(phase):
@@ -106,6 +107,26 @@ def preflight():
     require(CATALOG.resolve() == CATALOG and CATALOG.stat().st_uid == 0 and not CATALOG.stat().st_mode & 0o022, 'catalog')
     observed = catalog_entry(json.loads(CATALOG.read_bytes()), plan['app'])
     require(all(plan[key] == value for key, value in observed.items()), 'catalog')
+    if plan.get('dynamic_appstream'):
+        core_path = Path('/usr/local/lib/ming-os/ming-store-core.py')
+        require(core_path.is_file() and core_path.resolve() == core_path and core_path.stat().st_uid == 0
+                and not core_path.stat().st_mode & 0o022, 'catalog')
+        # This is the installed product's real provider. Its actual .resolve
+        # checks trusted Debian-main source and the candidate version; never
+        # inject a synthetic AppStream row or modify sources.
+        core = runpy.run_path(str(core_path))
+        provider = core['DebianAptProvider'](CATALOG.parent)
+        item = provider.get(plan['app'])
+        resolved = provider.resolve(plan['app'])
+        require(dynamic_candidate_matches(plan, item, resolved), 'apt-origin')
+        data['dynamic_appstream_verified'] = True
+        if phase == 'install':
+            def foreign():
+                value = subprocess.run(['/usr/bin/dpkg', '--print-foreign-architectures'],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       timeout=10, check=True, universal_newlines=True)
+                return tuple(value.stdout.splitlines())
+            data['steam_preflight'] = steam_preflight(provider, foreign, core['ProviderUnavailable'])
     require(state() == desired(phase == 'remove') and not check['vendor_processes'](plan['app']), 'candidate')
     require(not check['run']('dpkg', '--audit'), 'readback')
     if phase == 'install':

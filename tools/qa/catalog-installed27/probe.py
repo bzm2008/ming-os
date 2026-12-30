@@ -23,7 +23,7 @@ import run
 from update_fixture import appliance, identity
 from workspace_probe import verify_oobe
 from domestic_probe import verify_indexes
-from selection import APPS, selection, catalog_entry, require
+from selection import APPS, selection, catalog_entry, admission_allowed, require, steam_preflight_valid
 import guest
 
 DMI = 'type=1,manufacturer=QEMU,product=MingQACatalogInstalled,version='
@@ -66,7 +66,11 @@ def verified_payload(vm, g):
                 '/usr/share/doc/ming-os/software-validation.json')==review.read_bytes(), 'mismatched admission set')
             scope=json.loads(review.read_bytes())
             all_rows=json.loads(expected)
-            require(vm.package in scope["channels"] and vm.package not in scope["held"], 'untested entry')
+            require(admission_allowed(scope, vm.package), 'untested or held entry')
+            # Existing dynamic AppStream identity must not appear as a manually
+            # promoted static item; catalog_entry below enforces that on both
+            # the exact original and the installed catalog.
+            catalog_entry(all_rows, vm.package)
             all_rows["applications"]=[entry for entry in all_rows["applications"]
                 if entry.get("catalog_round")!="27-release" or entry["package_name"] in scope["channels"]]
             expected=(json.dumps(all_rows,ensure_ascii=False,indent=2)+"\n").encode()
@@ -253,9 +257,14 @@ def host_readback(vm, phase, completed):
             require(data['phase'] == phase and data['app'] == vm.package and data['offline'] is True
                     and data['outcome'] in guest.ERRORS + ('done',), 'guest report')
             flags = ('cache_verified', 'plan_exact', 'detail_verified', 'authenticated', 'store_journal',
-                     'package_readback', 'marker_retained', 'ordinary_path_has_usr_games')
+                     'package_readback', 'marker_retained', 'ordinary_path_has_usr_games',
+                     'dynamic_appstream_verified')
             row['guest'] = {key: data[key] for key in flags if type(data.get(key)) is bool}
             row['guest']['outcome'] = data['outcome']
+            if 'steam_preflight' in data:
+                require(phase == 'install' and vm.plan.get('dynamic_appstream')
+                        and steam_preflight_valid(data['steam_preflight']), 'steam-read-only-proof')
+                row['guest']['steam_preflight'] = data['steam_preflight']
             if type(data.get('cache_count')) is int and 0 <= data['cache_count'] <= 64:
                 row['guest']['cache_count'] = data['cache_count']
             for count in ('search_named_cards', 'search_available_cards'):
@@ -311,6 +320,9 @@ def host_readback(vm, phase, completed):
                     and row['root_journal_confirmed'] and row['target_installed'] == (phase == 'install')
                     and row['desktop_entry_present'] == (phase == 'install') and row['guest']['outcome'] == 'done'
                     and all(row['guest'].get(flag) is True for flag in flags)
+                    and (not vm.plan.get('dynamic_appstream')
+                         or (row['guest'].get('dynamic_appstream_verified') is True
+                             and (phase != 'install' or steam_preflight_valid(row['guest'].get('steam_preflight')))))
                     and all(row['guest'].get(label, {}).get('normal_exit') is True for label in labels)
                     and (phase != 'install' or (row['guest'].get('cache_verified') is True
                          and row['guest'].get('cache_count') == len(vm.plan['archives'])
