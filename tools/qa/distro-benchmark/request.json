@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "purpose": "single final independently approved low-memory stock Live comparison; exact official media, same-host five distros, two lanes each; no installed performance claim",
+  "purpose": "independently requested stock Live benchmark gap retest, all four comparable reachable desktops with both memory lanes, exact media, separate host cohort; no installed performance claim",
   "configuration": {
     "vcpus": 2,
     "memory_mib": [
@@ -63,9 +63,9 @@
       "download_timeout_seconds": 1200
     }
   },
-  "harness_revision": 4,
+  "harness_revision": 5,
   "instrument_medium": "usb-removable",
-  "retry_of_run": 52754238811,
+  "retry_of_run": 52767954657,
   "case_memory_mib": {
     "ming": [
       2048,
@@ -82,18 +82,17 @@
     "ubuntu": [
       2048,
       4096
-    ],
-    "deepin": [
-      2048,
-      4096
     ]
   },
   "historical_runs": [
     52745599351,
-    52754238811
+    52754238811,
+    52767954657
   ],
   "historical_run_review": {
     "52745599351": "Intel hosted runner; one independent Mint4 GiB idle series eligible; preserve separately",
-    "52754238811": "AMD hosted runner; original five verified artifacts and desktop/diagnostic limitations retained; no comparable resource series"
-  }
+    "52754238811": "AMD hosted runner; original five verified artifacts and desktop/diagnostic limitations retained; no comparable resource series",
+    "52767954657": "Intel Xeon 8370C hosted runner; four valid resource lanes and eight desktop observations, deepin EULA/privacy unresolved; retain separately."
+  },
+  "deepin_terms_accepted": false
 }
