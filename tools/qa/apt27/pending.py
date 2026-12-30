@@ -88,7 +88,7 @@ def main():
         config.write_bytes(b"preserve-this-adjustment\n")
         run("dpkg", "--remove", name)
         check(state() == "config-files" and not control._verify_removed(name)["installed"]
-              and not control._installed(name)["pending"]
+              and "pending" not in control._installed(name)
               and config.read_bytes() == b"preserve-this-adjustment\n" and not run("dpkg", "--audit"),
               "configuration preservation")
         print(json.dumps(dict(passed=True, synthetic=True, production=False, network="none",

@@ -780,12 +780,15 @@ class StoreControl:
         ), timeout=15)
         fields = (output or "").strip().split("\t")
         status = fields[0].strip() if rc == 0 and len(fields) == 3 else ""
-        return {
+        result = {
             "installed": status in ("ii", "hi"),
-            "pending": bool(re.fullmatch(r"[uihrp]([HUFtW]|[ncHUFtWi]R)", status)),
             "version": fields[1].strip() if len(fields) == 3 else None,
             "architecture": fields[2].strip() if len(fields) == 3 else None,
         }
+        # Existing success and absence receipts have exactly three fields.
+        if re.fullmatch(r"[uihrp]([HUFtW]|[ncHUFtWi]R)", status):
+            result["pending"] = True
+        return result
 
     def _verify_removed(self, package):
         # A failed query for a single name cannot distinguish absence from a
