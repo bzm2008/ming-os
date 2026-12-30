@@ -1,5 +1,6 @@
 """Only input validation. Exercise binaries exclusively inside the disposable CI lab."""
 import hashlib
+import json
 from pathlib import Path
 import runpy
 import unittest
@@ -42,11 +43,42 @@ class DiscoveryFixture(unittest.TestCase):
             prep["offer"](info,"beta")
 
     def test_original_client_and_mirror_are_pinned(self):
+        # This lab is immutable historical evidence for C04 and the original
+        # exact target. CI shallow checkout cannot read the prior Git object;
+        # checked-in inert payloads are the byte-for-byte original sources,
+        # not the newer client relabeled as an old successful run.
+        fixture=ROOT/"tests/fixtures/discovery27-original"
+        record=json.loads((fixture/"provenance.json").read_text())
+        self.assertEqual(record["historical_client_source"],prep["SOURCE"])
+        self.assertEqual(record["historical_target_source"],prep["TARGET"].split()[1])
+        self.assertEqual(str(record["historical_artifact_run"]),prep["TARGET"].split()[0])
+        pins={"client.payload":prep["CLI"],"mirrors.payload":prep["MIRRORS"],"release.pub":prep["PUBLIC"]}
+        for file,sha in pins.items():
+            with self.subTest(file=file):
+                body=(fixture/file).read_bytes()
+                self.assertEqual(hashlib.sha256(body).hexdigest(),sha)
+                self.assertEqual(record["historical"][file]["sha256"],sha)
+                self.assertEqual(record["historical"][file]["bytes"],len(body))
+
+    def test_current_candidate22_client_and_mirrors_are_separately_pinned(self):
+        fixture=ROOT/"tests/fixtures/discovery27-original"
+        record=json.loads((fixture/"provenance.json").read_text())
+        # Pin the actual source payloads separately. The checked-in hashes
+        # remain valid in the QA-only recheck descendant, without claiming
+        # current candidate network or installed runtime acceptance.
+        self.assertEqual(record["current_product_source"],"e3501aef77d875a821be303857087dfcc8965f16")
         code=(ROOT/"modules/06_ota_update.sh").read_bytes()
         payload=code.split(b"<< 'OTACLI'\n",1)[1].split(b"\nOTACLI\n",1)[0]+b"\n"
-        self.assertEqual(hashlib.sha256(payload).hexdigest(),prep["CLI"])
-        self.assertEqual(prep["file_digest"](ROOT/"assets/ming_ota_mirrors.py"),prep["MIRRORS"])
-        self.assertEqual(prep["file_digest"](ROOT/"assets/trusted-keys/ota-release.minisign.pub"),prep["PUBLIC"])
+        pins={"client.payload":(payload,"17063a2a819af1716d37bf442107e64eefb8b7e9857be98df8bdda949a8d8a60"),
+              "mirrors.payload":((ROOT/"assets/ming_ota_mirrors.py").read_bytes(),"caf86aa24d8630cfe9da671ad9a6a67079889fcf18a45d5a103b98b0f87b6890"),
+              "release.pub":((ROOT/"assets/trusted-keys/ota-release.minisign.pub").read_bytes(),prep["PUBLIC"])}
+        for file,(body,sha) in pins.items():
+            with self.subTest(file=file):
+                self.assertEqual(hashlib.sha256(body).hexdigest(),sha)
+                self.assertEqual(record["current"][file]["sha256"],sha)
+                self.assertEqual(record["current"][file]["bytes"],len(body))
+        self.assertNotEqual(pins["client.payload"][1],prep["CLI"])
+        self.assertNotEqual(pins["mirrors.payload"][1],prep["MIRRORS"])
 
     def test_no_write_actions_in_replay(self):
         probe=runpy.run_path(str(LAB/"probe.py"))

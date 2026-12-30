@@ -29,7 +29,7 @@ def fixture(tmp_path, monkeypatch):
                       'subjectAltName=DNS:downloads.sca-hub.cn\nbasicConstraints=critical,CA:TRUE\n')
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
                     '-keyout', str(key), '-out', str(cert), '-config', str(config)],
-                   check=True, capture_output=True, timeout=15)
+                   check=True, stdout=subprocess.PIPE,stderr=subprocess.PIPE, timeout=15)
     server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server_context.load_cert_chain(cert, key)
     sni, entries, servers, workers = [], [], [], []
@@ -39,7 +39,8 @@ def fixture(tmp_path, monkeypatch):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 line = self.headers.get('Range')
-                start, end = map(int, line.removeprefix('bytes=').split('-'))
+                assert isinstance(line,str) and line.startswith('bytes=')
+                start, end = map(int, line[len('bytes='):].split('-'))
                 node = self.server.node
                 entries.append((node, start, end, self.headers.get('Host'), self.headers.get('If-Match')))
                 assert self.path == f'/ota/{HASH}.iso'
@@ -207,14 +208,14 @@ def test_actual_shell_signed_dispatch_with_local_https(fixture, tmp_path):
         return name + '() {\n' + src.split(begin,1)[1].split('\n}\n',1)[0] + '\n}\n'
     script = tmp_path/'shell.sh'
     key,pub = tmp_path/'sign.sec',tmp_path/'sign.pub'
-    subprocess.run(['minisign','-G','-W','-p',str(pub),'-s',str(key)],check=True,capture_output=True)
+    subprocess.run(['minisign','-G','-W','-p',str(pub),'-s',str(key)],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     body = {'schema':'ming.update.discovery.v1','available':True,'has_update':True,'ready':True,
             'delivery':'iso','capability':'transactional-slot-v1','version':'27.0.0',
             'update_type':'major','filename':'ming-os-27.0.0.iso','download_url':URL,
             'size':len(PAYLOAD),'checksum':HASH,'trusted_comment':'Ming OS OTA test'}
     canonical,sig,doc = [tmp_path/name for name in ('body','body.minisig','manifest.json')]
     canonical.write_bytes(subprocess.check_output(['jq','.'],input=json.dumps(body).encode()))
-    subprocess.run(['minisign','-S','-s',str(key),'-m',str(canonical),'-x',str(sig),'-t',body['trusted_comment']],check=True,capture_output=True)
+    subprocess.run(['minisign','-S','-s',str(key),'-m',str(canonical),'-x',str(sig),'-t',body['trusted_comment']],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     body['signature']=sig.read_text(); doc.write_text(json.dumps(body)); key.unlink()
     wrapper=tmp_path/'helper.py'
     wrapper.write_text(f"""import sys, socket, ssl, importlib.util
@@ -255,7 +256,7 @@ download_manifest_iso "$2" "$3" {len(PAYLOAD)} {HASH} 1
 printf '%s\\n' "$downloaded_source"
 """)
     def call(document=doc,keyfile=pub):
-        return subprocess.run(['bash',str(script),str(keyfile),str(document),str(target)],capture_output=True,text=True,timeout=30)
+        return subprocess.run(['bash',str(script),str(keyfile),str(document),str(target)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True,timeout=30)
     ok=call()
     assert ok.returncode==0,ok.stderr
     assert target.read_bytes()==PAYLOAD and ok.stdout.strip()=='r2'
@@ -267,7 +268,7 @@ printf '%s\\n' "$downloaded_source"
         assert call(invalid).returncode==31
         assert not entries and not target.exists()
     wrong_pub,wrong_key=tmp_path/'wrong.pub',tmp_path/'wrong.sec'
-    subprocess.run(['minisign','-G','-W','-p',str(wrong_pub),'-s',str(wrong_key)],check=True,capture_output=True)
+    subprocess.run(['minisign','-G','-W','-p',str(wrong_pub),'-s',str(wrong_key)],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     wrong_key.unlink()
     assert call(keyfile=wrong_pub).returncode==31
     assert not entries and not target.exists()
