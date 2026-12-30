@@ -48,7 +48,9 @@ jobs:
           jq -e '.passed and .health_identified and .read_only_check and .retry_rejected and
             .attempted_before_explicit_repair==1 and .config_preserved and .dpkg_audit_clean and
             .initial_status=="half-configured" and .final_status=="config-files" and
-            .store_observations==["pending","installed","config-preserved"] and
+            .store_observations==["pending","installed","removal-pending","config-preserved"] and
+            .removal_retry_blocked and .removal_health_identified and .interrupted_removal_status=="half-installed" and
+            .explicit_removal_count==2 and .automatic_retries==0 and
             .explicit_fixture_recovery and .gui_repair_tested==false' "$RUNNER_TEMP/apt-pending.json"
       - name: Check only new empty directory permissions and application package staging
         run: |
