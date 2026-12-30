@@ -25,6 +25,24 @@ guest = load("vm_guest")
 
 
 class AptVMTests(unittest.TestCase):
+    def test_control_only_uses_synthetic_mount_and_reports_finite_fields(self):
+        m=load("mount_view")
+        original="/opt/kingsoft/.auth"
+        spec={"COMMON":("PrivatePIDs=yes",), "STATE":original,
+              "PROPERTIES":("PrivatePIDs=yes","TemporaryFileSystem="+original+":ro,nosuid,nodev,noexec,mode=0700",
+                            "ReadOnlyPaths="+original)}
+        variants=m.properties(spec)
+        self.assertEqual(len(variants),4)
+        self.assertTrue(all(original not in v and (v.startswith("Private") or str(m.DEMO) in v)
+                            for seq in variants.values() for v in seq))
+        shapes={k:dict(dict.fromkeys(m.KEYS,True),mode=0o700) for k in variants}
+        self.assertEqual(m.schema(shapes),shapes)
+        for bad in (dict(mode="private"),dict(mode=True),dict(state="private"),dict(accepted=1)):
+            with self.assertRaises(ValueError):
+                m.schema(dict(shapes,current=dict(shapes["current"],**bad)))
+        with self.assertRaises(ValueError):
+            m.properties(dict(spec,PROPERTIES=spec["PROPERTIES"][:-1]))
+
     def test_installer_log_is_private_on_the_stopped_disk(self):
         good = dict(st_mode=0o100600, st_nlink=1, st_uid=0)
         self.assertTrue(case.private_installer_journal(good))

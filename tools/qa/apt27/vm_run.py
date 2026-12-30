@@ -24,6 +24,7 @@ from update_fixture import appliance
 from update_gui import ocr
 import vm_case as case
 import vm_guest as guest
+import mount_view
 from vm_case import APP, VERSION, require
 
 
@@ -64,6 +65,8 @@ def prepare(vm):
     require(source.is_file() and source.resolve() == source and source.stat().st_size < 65536, "dependency cache")
     vm.proof = proof = json.loads(source.read_bytes())
     with appliance(vm, False) as (g, build):
+        vm.mount_fixture = ((HERE / "vm-recheck").read_text().strip() == "04 synthetic service view on 15"
+                            and build["source_commit"] == mount_view.SRC)
         vm.original = verify_product(vm, g)
         vm.report["installed_payloads"] = vm.original
         vm.snapshot = package_snapshot(g)
@@ -128,6 +131,38 @@ StandardError=null
         for path in (ENTRY, UNIT):
             g.chmod(0o644, path)
         g.ln_s("../" + Path(UNIT).name, LINK)
+        if vm.mount_fixture:
+            require(vm.report["iso_sha256"] == mount_view.IMAGE and build["build_id"] == mount_view.ID
+                    and g.checksum("sha256",str(mount_view.SERVICE)) == mount_view.EXPECTED
+                    and not g.exists("/opt/kingsoft"), "wrong image for synthetic check")
+            unit = "/etc/systemd/system/ming-qa-view15.service"
+            link = "/etc/systemd/system/multi-user.target.wants/ming-qa-view15.service"
+            for key in (unit, link, str(mount_view.DEMO), str(mount_view.FILE), str(mount_view.OUT)):
+                require(not g.exists(key) and not g.is_symlink(key) and
+                        g.realpath(str(Path(key).parent)) == str(Path(key).parent), "fixture exists")
+            g.mkdir(str(mount_view.DEMO))
+            g.chmod(0o750,str(mount_view.DEMO))
+            g.write(str(mount_view.FLAG),b"inert\n")
+            g.write(str(mount_view.FILE),(HERE/"mount_view.py").read_bytes())
+            g.chmod(0o644,str(mount_view.FILE))
+            g.write(unit, f"""[Unit]
+Description=Disposable synthetic service visibility check
+After=local-fs.target dbus.socket
+Before=display-manager.service
+ConditionVirtualization=vm
+ConditionPathExists=!{mount_view.OUT}
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+StandardInput=null
+StandardOutput=null
+StandardError=null
+ExecStart=/usr/bin/python3 -IB {mount_view.FILE}
+TimeoutStartSec=60
+""".encode())
+            g.chmod(0o644,unit)
+            g.ln_s("../ming-qa-view15.service",link)
 
 
 def read_evidence(vm, g, phase):
@@ -163,6 +198,13 @@ def readback(vm, phase, completed):
     record = vm.report[phase]
     with appliance(vm, True) as (g, _):
         require(verify_product(vm, g) == vm.original, "source, policy or mirrors changed")
+        if vm.mount_fixture and phase=="reject":
+            proof=str(mount_view.OUT)
+            require(g.is_file(proof) and g.realpath(proof)==proof and 0<g.filesize(proof)<=2048
+                    and g.statns(proof)["st_uid"]==0 and g.statns(proof)["st_nlink"]==1
+                    and g.read_file(str(mount_view.FLAG))==b"inert\n", "no mount control")
+            vm.report["synthetic_mounts"]=mount_view.schema(json.loads(g.read_file(proof)))
+            save(vm,"mount-control")
         inventory = DEPS["inventory"](g.read_file(DPKG))
         record["installed_set"] = DEPS["fingerprint"](inventory)
         record["baseline_preserved"] = inventory == vm.baseline
