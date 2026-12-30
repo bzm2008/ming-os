@@ -113,6 +113,8 @@ def check(vm):
             sl=read_home('/mingtester/.local/state/ming/session.log')
             counts={tag:xlog.count(tag.encode()) for tag in (
                 'keybind <Super>space', 'launcher.search', 'shell-keys: launcher-search',
+                'keybind <Alt>F4', 'window.close', 'keybind <Super>a', 'window.toggle_above',
+                'keybind <Super>d', 'shell.show_desktop', 'focus fallback', 'event=close-unsupported',
                 'Traceback (most recent call last)', 'Unable to acquire', 'cannot open display',
                 'Too many open files', 'Connection refused', 'cannot open', 'ming-search',
                 'Resource temporarily unavailable','XIO:','GDBus.Error','X Error',
