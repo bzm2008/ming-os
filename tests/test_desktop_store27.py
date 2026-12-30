@@ -550,6 +550,23 @@ class DesktopGtkQuit(unittest.TestCase):
         self.assertIsNone(window(case["app"],{case["executable"]}))
         self.assertFalse(window.same)
 
+    def test_notegen_exit_requires_the_tested_app_and_exact_sni(self):
+        title=SimpleNamespace(name="NoteGen",identity="fixture",menu="/Menu")
+        stats=dict(state="eligible",recognized=1,eligible=1,malformed=0)
+        def allowed(label, app="note-gen", item=title, **changes):
+            button=SimpleNamespace(kind="quit",node=12,revision=3,label=label)
+            return quit_probe.permitted(item,button,dict(stats,**changes),app)
+        self.assertTrue(allowed("退出 NoteGen"))
+        self.assertTrue(allowed("Quit NoteGen"))
+        for app in ("vibe", "notegen", None):
+            self.assertFalse(allowed("Quit NoteGen",app))
+        for name in ("Vibe", "Note Gen", "note-gen-beta", "tauri"):
+            self.assertFalse(allowed("退出 NoteGen",item=SimpleNamespace(name=name,identity="NoteGen",menu="/Menu")))
+        for label in ("退出登录", "退出 NoteGen 登录", "Quit NoteGen (Q)", "退出 Vibe", "Exit NoteGen\n"):
+            self.assertFalse(allowed(label))
+        for patch in (dict(malformed=1),dict(recognized=2),dict(eligible=0),dict(state="ineligible")):
+            self.assertFalse(allowed("Quit NoteGen",**patch))
+
     def test_only_exact_quit_and_stable_unique_registration(self):
         item=SimpleNamespace(name="SYNTHETIC",identity="fixture",menu="/Menu")
         choice=SimpleNamespace(kind="quit",node=1,revision=1,label="Quit")

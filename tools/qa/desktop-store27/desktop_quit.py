@@ -21,7 +21,7 @@ SHELL = {
     "/usr/bin/ming-shell": "6a2acef3c94cbbef63834a12d86524c703cb735baa8115d29e87e6ad88ccea2f",
     **{str(LIB / "ming_shell" / name): digest for name, digest in {
         "__init__.py": "b328c779d9d1ac148c066b1c56b6f8bef7974333618123f6d20f9c34dc2b9142",
-        "tray27.py": "cd9f16efdb373e1ef146f2b0419ed61cefd368ec1242192a74522512f09691d8",
+        "tray27.py": "084673ae691f20f63c2a74b38905e661c524b41494587503403bacf0a70a8c1f",
         "tray27_bus.py": "f42863d7cc40af81994ee6fea445313a195d0791363c92cc42d3c27609370719",
         "tray27_gtk.py": "ef061dc9111518d25b67500f8320463bbba1ba8e140ea07dff0b9b1134e98ebd",
         "web_launch27.py": "aef0bdda7869fb0032d758d57ee8579b3ae0e4188efd6a3af48c09fa2b660aee",
@@ -94,17 +94,21 @@ class Window:
         return value
 
 
-def permitted(item, choice, stats):
-    # Intersect Shell recognition with exact generic quit labels. No logout,
-    # close, branded substring, submenu, disabled or duplicate fallback.
-    return (item.name and item.identity and item.menu and choice.kind == "quit"
+def permitted(item, choice, stats, app=None):
+    # The optional branded label must agree with the exact package under
+    # test as well as its SNI title. A heuristic observation cannot qualify.
+    if not (item.name and item.identity and item.menu and choice.kind == "quit"
             and type(choice.node) is int and choice.node > 0
             and type(choice.revision) is int and choice.revision >= 0
             and type(choice.label) is str and choice.label.isprintable() and len(choice.label) <= 96
-            and re.sub(r"^_(?=[a-zA-Z])| *\([&_]?[qQxXoO]\)$", "", choice.label).strip().lower()
-            in ("退出", "退出应用", "退出程序", "quit", "exit")
             and stats.get("state") == "eligible" and stats.get("eligible") == stats.get("recognized") == 1
-            and stats.get("malformed") == 0)
+            and stats.get("malformed") == 0):
+        return False
+    normalized = re.sub(r"^_(?=[a-zA-Z])| *\([&_]?[qQxXoO]\)$", "", choice.label).strip().lower()
+    if normalized in ("退出", "退出应用", "退出程序", "quit", "exit"):
+        return True
+    return (app == "note-gen" and type(item.name) is str and item.name.lower() in ("notegen", "note-gen")
+            and choice.label.lower().strip() in ("退出 notegen", "退出notegen", "quit notegen", "exit notegen"))
 
 
 def hints(app, item, reply):
@@ -145,23 +149,23 @@ def observe_menu(task, item, app, readings):
                 pass
 
 
-def snapshot(registry, owners, pid, members, data):
+def snapshot(registry, owners, pid, members, data, app=None):
     shell, ids = registry.watcher()
     require(owners(ids, lambda key: registry.resolve(key)[1], members) == ({pid}, 1), "registry")
     data["tray_unique_owner"] = True
     row = registry.snapshot(pid)
     require(row[:2] == (shell, ids), "changed")
-    require(permitted(row[3], row[4], registry.menu_stats), "no-quit")
+    require(permitted(row[3], row[4], registry.menu_stats, app), "no-quit")
     data["tray_exact_quit"] = True
     return row
 
 
-def submit(action, registry, owners, pid, live, sample, deadline, result, data):
-    first = snapshot(registry, owners, pid, live(), data)
+def submit(action, registry, owners, pid, live, sample, deadline, result, data, app=None):
+    first = snapshot(registry, owners, pid, live(), data, app)
     time.sleep(.3)
 
     def validate():
-        require(snapshot(registry, owners, pid, live(), data) == first, "changed")
+        require(snapshot(registry, owners, pid, live(), data, app) == first, "changed")
         live()
 
     validate()
@@ -268,7 +272,7 @@ def run(base, window, no_capture, parents, daily):
                 task = observe_menu(task, item, plan["app"], data)
             return consume(task, source, item)
         registry._consume = measured
-        reason = submit(action, registry, session_probe._tray_owners, pid, live, sample, deadline, result, data)
+        reason = submit(action, registry, session_probe._tray_owners, pid, live, sample, deadline, result, data, plan["app"])
     except Exception as error:
         reason = error.args[0] if error.args and error.args[0] in FAILURES else "unavailable"
     finally:
