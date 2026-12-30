@@ -1,0 +1,34 @@
+#!/bin/sh
+# Before disk unlock/login, and only on the applicable pre-T2 Apple hardware.
+case "${1:-}" in
+    prereqs) printf '%s\n' 'udev blacklist'; exit 0 ;;
+esac
+
+load_apple_spi() {
+    sysroot=$1
+    [ -r "$sysroot/class/dmi/id/sys_vendor" ] && [ -r "$sysroot/class/dmi/id/product_name" ] || return 0
+    IFS= read -r vendor < "$sysroot/class/dmi/id/sys_vendor" || return 0
+    IFS= read -r model < "$sysroot/class/dmi/id/product_name" || return 0
+    [ "$vendor" = 'Apple Inc.' ] || return 0
+    case "$model" in
+        MacBookPro13,1|MacBookPro13,2|MacBookPro13,3|MacBookPro14,1|MacBookPro14,2|MacBookPro14,3) ;;
+        *) return 0 ;;
+    esac
+    present=false
+    for device in "$sysroot/bus/acpi/devices"/APP000D:*; do
+        if [ -d "$device" ]; then present=true; break; fi
+    done
+    [ "$present" = true ] || return 0
+    # No sleep, polling, unsigned DKMS, or global modprobe policy changes.
+    # Respect explicit blacklist; a failed optional input driver must never
+    # prevent boot (portable USB input remains available).
+    for module in intel_lpss_pci spi_pxa2xx_platform applespi; do
+        if ! modprobe -q -b "$module"; then
+            printf 'Ming OS: Apple SPI early module unavailable: %s\n' "$module" >&2
+            return 0
+        fi
+    done
+    return 0
+}
+
+load_apple_spi /sys

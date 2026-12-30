@@ -254,6 +254,10 @@ bash iso27/calamares-config
 python3 -IB iso27/bootsplash/stage.py /
 install -d /etc/grub.d
 printf 'COMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/ming
+# Include signed in-tree Apple SPI input modules in every initramfs rebuild.
+# The boot script probes only selected pre-T2 Apple DMI + ACPI hardware.
+install -Dm755 iso27/mac-spi-hook /etc/initramfs-tools/hooks/ming-apple-spi
+install -Dm755 iso27/mac-spi-init-top /etc/initramfs-tools/scripts/init-top/ming-apple-spi
 update-initramfs -u -k all
 apt-get clean
 test -z "$(dpkg --audit)"

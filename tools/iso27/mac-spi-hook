@@ -1,0 +1,11 @@
+#!/bin/sh
+# A generic ISO cannot know the eventual hardware at build time. Copy these
+# small in-tree modules (including dependencies), without forcing their load.
+set -e
+case "${1:-}" in
+    prereqs) printf '\n'; exit 0 ;;
+esac
+. /usr/share/initramfs-tools/hook-functions
+for module in intel_lpss_pci spi_pxa2xx_platform applespi; do
+    manual_add_modules "$module"
+done

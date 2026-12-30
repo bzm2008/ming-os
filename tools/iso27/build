@@ -105,6 +105,8 @@ cp -L /target/initrd.img /disc/live/initrd.img
 test -s /disc/live/vmlinuz
 test -s /disc/live/initrd.img
 python3 -IB tools/iso27/initrd-check.py /target /disc/live/initrd.img
+# Confirm the actual signed-package DMC payload and Apple SPI boot contents.
+python3 -IB tools/iso27/mac-compat-check.py /target > /out/mac-compat-proof.json
 # Provide a conservative unpacked size for the authenticated A/B preflight.
 du -s --apparent-size --block-size=1 --count-links /target | cut -f1 >/disc/live/filesystem.size
 # Spend additional build CPU on a smaller image without increasing the
