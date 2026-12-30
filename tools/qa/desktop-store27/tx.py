@@ -66,9 +66,9 @@ def context_dependency(data):
 
 # Single-image GTK quit observation, separate from normal window-close evidence.
 GTK_QUIT="desktop_gtk_quit"
-QUIT_IMAGE=("52700667508 5621d4db7bcd28d08541cdaf51802ac963af27ee "
-         "e55e952d6e59c9748ab63e5ecaced4a925662fff589883e84496e5b19567c147 1882220544")
-QUIT_BUILD="2700-release-5621d4db7bcd-20261230T071019Z"
+QUIT_IMAGE=("52710716424 84ad76c9fafe1da13b44617e6963f26f17b89466 "
+         "d0d65b5b961a19419282bca0a771155283082fa421ca928f4311609d4bc13d44 1882224640")
+QUIT_BUILD="2700-release-84ad76c9fafe-20261230T082013Z"
 QUIT_PINS={
     "note-gen":"dac33c560c301c5b08bbed72cef188cc2997a9d26909b41f317b51c9b5f0aab1",
     "vibe":"8858c795294675ebb545582fe1249c845ac9975b1e9a7693fc04f27536a685b4",
