@@ -21,8 +21,8 @@ STEPS = {
 OPEN = ("first", "reopen")
 PRODUCT = "MingLarkQA"
 GUI_EXIT = "feishu_gtk_quit"
-GUI_IMAGE = ("52688092968 abf1eb78427f5461e2e12cf234909e1d758bdfd6 "
-           "77a66219a1ba3f0fa7eb2e9ec8608d8c9c1e9fb5f03f92aa1bc1734b9b5deefd 1882216448")
+GUI_IMAGE = ("52695203139 6c83cdac6d01db98446635918f92511bf0a2d1da "
+           "f54aba395e74fe5447af1d9d0180b18cdf867aa698901e09d5c29700fc39ed84 1882394624")
 OBSERVE = "observe_ding_helper"
 OBSERVATION_DMI = "MingDingObserver"
 IMAGE09 = ("52659077655 f640d854197cc4c1ab5cd8e9d121a71ad9cdc8b0 "
