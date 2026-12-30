@@ -1081,19 +1081,16 @@ class StoreControl:
                     raise StoreControlError(state, message)
             self._journal(request, "readback")
             state = self._verify_removed(package)
-        else:
+        elif action == "refresh":
+            # This is the Store's retry for a failed desktop refresh. Never
+            # refetch system-wide indexes or schedule a package transaction.
             self._journal(request, "awaiting_authorization")
-            self._journal(request, "installing")
-            rc, _output, error = self._call((
-                "apt-get", "update", "--error-on=any", "-o", "Acquire::Retries=3",
-                "-o", "Acquire::AllowInsecureRepositories=false",
-                "-o", "Acquire::AllowDowngradeToInsecureRepositories=false",
-            ), timeout=300)
-            if rc != 0:
-                state, message = self._apt_error(error)
-                raise StoreControlError(state, message)
             self._journal(request, "readback")
             state = self._installed(package)
+            if state.get("pending"):
+                raise StoreControlError("configuration_pending", "请先在铭卫检查未完成的软件包。")
+        else:
+            raise StoreControlError("invalid_request", "不支持此操作。", 9)
 
         self._journal(request, "refreshing")
         refresh = self._refresh_desktop(uid, account.pw_name)

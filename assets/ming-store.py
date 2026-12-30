@@ -644,8 +644,18 @@ def after_vendor_review(dialog, window, schedule, submit, blocked, clock=time.mo
     schedule(100, check_window)
 
 
+def _requires_package_review(result):
+    return (result.get("state") in ("configuration_pending", "maintenance_hold", "dpkg_broken")
+            or (result.get("state") == "readback_failed" and result.get("provider") not in
+                ("wine-official", "toolbox")))
+
+
 def operation_presentation(result):
     state = str(result.get("state") or "failed")
+    if _requires_package_review(result):
+        return {"tone": "warning", "retry_label": "检查软件包", "retry_action": "check",
+                "message": str(result.get("message") or result.get("error") or
+                               "尚未确认软件包状态。请先在铭卫检查，暂勿重复操作。")}
     if state == "authorization_cancelled":
         return {"tone": "warning", "retry_label": "重新授权",
                 "retry_action": str(result.get("action") or "install"),
@@ -1012,7 +1022,10 @@ class StoreController:
                 provider = self.catalog.registry.get(source_id)
                 item = provider.get(app_id)
                 state = provider.installed_state(app_id)
-                if source_id == "debian-apt" and not state.get("installed"):
+                if state.get("state") == "configuration_pending":
+                    state = _pending_state(state.get("pending_status"))
+                elif (source_id == "debian-apt" and not state.get("installed")
+                      and state.get("state") != "status_unavailable"):
                     resolved = provider.resolve(app_id)
                     item["resolved_version"] = resolved["resolved_version"]
                 variant["item"] = {**item, "_installed_state": state}
@@ -1285,7 +1298,7 @@ class StoreController:
             if isinstance(item, dict) and item.get("state") in {
                 "failed", "timeout", "runtime_missing", "authorization_failed",
                 "network_failed", "dependency_failed", "dpkg_lock", "authorization_agent_missing",
-                "application_running", "package_busy", "configuration_pending", "maintenance_hold",
+                "application_running", "package_busy", "configuration_pending", "maintenance_hold", "dpkg_broken",
                 "readback_failed", "refresh_warning", "live_blocked", "integrity_failed",
                 "insufficient_space", "install_failed", "provider_unavailable", "paused",
             }:
@@ -1322,6 +1335,8 @@ class StoreController:
     def retry_failure(self, record):
         if not isinstance(record, dict):
             raise ValueError("失败记录格式无效。")
+        if _requires_package_review(record):
+            raise ValueError("请先用铭卫检查软件包状态，暂勿重复操作。")
         source = str(record.get("provider") or "")
         app_id = str(record.get("app_id") or "")
         action = "refresh" if record.get("state") == "refresh_warning" else str(record.get("action") or "")
@@ -1866,7 +1881,7 @@ def _local_deb_outcome(result):
     state = result.get("state")
     if state == "installed" and result.get("ok") is True:
         return "complete", "软件已安装。"
-    if state in ("configuration_pending", "maintenance_hold"):
+    if _requires_package_review(result):
         return "warning", result.get("error") or result.get("message") or "应用安装未完成，请先检查软件包状态。"
     if result.get("installed") is True and state in (
             "installed_without_launcher", "installed_with_refresh_warning"):
@@ -2221,7 +2236,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         close.set_sensitive(True)
         cancel.set_sensitive(True)
         outcome, message = _local_deb_outcome(result)
-        check_packages.set_visible(result.get("state") in ("configuration_pending", "maintenance_hold"))
+        check_packages.set_visible(_requires_package_review(result))
         if outcome == "retry":
             risk_ack.set_sensitive(True)
             changed = result.get("state") in ("file_changed","candidate_changed","network_failed",
@@ -2372,6 +2387,15 @@ def _pending_label(flags):
             "W":"等待关联任务", "t":"待处理触发器"}.get(flags[1], "")
 
 
+def _pending_state(flags):
+    label = _pending_label(flags or "") or "软件包状态未确认"
+    return {"installed": False, "state": "configuration_pending",
+            "notice": label + "。请先保存工作并在铭卫检查软件包状态，暂勿重复安装或卸载。"}
+
+
+WPS_UNREADABLE = "暂时无法核对 WPS 的目录状态，已暂停获取和安装。请先检查软件包。"
+
+
 def _wps_existing_notice():
     # Match the installer's fresh-only rule. Never open a file or enumerate
     # entries in the vendor directory, even to identify a previous account.
@@ -2380,14 +2404,14 @@ def _wps_existing_notice():
     except FileNotFoundError:
         return ""
     except OSError:
-        return "暂时无法核对 WPS 的目录状态，已暂停获取和安装。请先检查软件包。"
+        return WPS_UNREADABLE
     return ("检测到已有 WPS 目录。为保护原有资料，暂不支持覆盖安装或重新安装。"
             "无需再次下载，请勿手动清理目录。")
 
 
 def _maintenance_notice(item, state):
     if state.get("state") == "configuration_pending":
-        return state["notice"]
+        return state.get("notice") or _pending_state(state.get("pending_status"))["notice"]
     if (not state.get("installed") and state.get("state") != "status_unavailable"
             and _wps_handoff_available(item)):
         return _wps_existing_notice()
@@ -2416,10 +2440,8 @@ def _store_packages(runner=subprocess.run):
         if flags in ("ii", "hi"):
             installed[name] = {"installed": True, "version": version, "architecture": arch}
         else:
-            label = _pending_label(flags)
-            if label:
-                installed.pending[name] = {"installed":False, "state":"configuration_pending",
-                    "notice":label+"。请先保存工作并在铭卫检查软件包状态，暂勿重复安装或卸载。"}
+            if _pending_label(flags):
+                installed.pending[name] = _pending_state(flags)
     # If architectures disagree, never treat the incomplete package as ready.
     for name in installed.pending:
         installed.pop(name, None)
@@ -2716,7 +2738,7 @@ def _low_memory():
 def completed_installation(item, result):
     """Only update the visible product from its own confirmed dpkg state."""
     state = result.get("installed_state")
-    if (result.get("ok") is not True or result.get("state") != "succeeded"
+    if (result.get("ok") is not True or result.get("state") not in ("succeeded", "refresh_warning")
             or result.get("provider") != item.get("source_id")
             or result.get("app_id") != item.get("app_id")
             or result.get("action") not in ("install", "update", "remove")
@@ -3225,8 +3247,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button.store_action = presentation["retry_action"]
         if presentation["tone"] == "success":
             previous = str(result.get("action") or "")
-            button.store_action = "install" if previous == "remove" else "remove"
-            button.set_label("安装" if previous == "remove" else "卸载")
+            if previous == "refresh":
+                button.store_action = None
+                button.set_label("已刷新")
+            else:
+                button.store_action = "install" if previous == "remove" else "remove"
+                button.set_label("安装" if previous == "remove" else "卸载")
         button.set_sensitive(button.store_action is not None)
         return False
 
@@ -3314,6 +3340,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     jobs.review_handler = approve_dependencies
 
     def confirm_or_enqueue(item, action, notify=None):
+        if action == "check":
+            launch_helper("ming-care", "--page", "check")
+            return
         local_remove = (action == "remove" and item.get("source_id") == "vendor-official"
                         and item.get("installation_mode") == "user-provided")
         if local_remove:
@@ -3374,6 +3403,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
     def run_item_action(_clicked, row, button, item):
         action = str(getattr(button, "store_action", "install") or "")
+        if action == "check":
+            launch_helper("ming-care", "--page", "check")
+            return
         if action not in ("install", "update", "remove", "refresh"):
             return
         if jobs.pending(item):
@@ -3397,7 +3429,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                         # Do not steal navigation from a user who has already left
                         # the detail page, or open the application automatically.
                         if (getattr(row, "_detail_item", None) is item and row.get_root() is window):
-                            build_detail(item, completion=job["result"]["action"])
+                            build_detail(item, completion=job["result"]["action"],
+                                         refresh_warning=job["result"]["state"] == "refresh_warning")
                             return
                     set_row_result(row, button, job["result"])
             else:
@@ -3650,7 +3683,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         button.store_action = action
         homepage = official_link(item)
         branded_wps = _wps_handoff_available(item)
-        if homepage and item.get("source_id") == "vendor-official" and not (
+        if not forced_action and homepage and item.get("source_id") == "vendor-official" and not (
                 branded_wps and not installed.get("installed") and not controller.live_mode()):
             website_button = Gtk.Button(label=website_label(item), valign=Gtk.Align.CENTER)
             website_button.set_tooltip_text("在浏览器打开官方页面，软件不会自动安装")
@@ -3677,6 +3710,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         elif controller.live_mode():
             button.set_sensitive(False)
             button.set_tooltip_text("Live 模式只能浏览，请先安装系统并完成账户设置。")
+        elif forced_action == "refresh":
+            button.connect("clicked", run_item_action, row, button, item)
         elif _maintenance_notice(item, installed):
             button.store_action = "check"
             button.set_label("检查软件包")
@@ -3752,7 +3787,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
         dialog.open(window, None, finish)
 
-    def build_detail(item, completion=None):
+    def build_detail(item, completion=None, refresh_warning=False):
         if item.get("source_id") == "publisher-appimage":
             remember_detail(lambda: build_detail(item))
             page_generation["value"] += 1
@@ -3811,8 +3846,12 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             primary_action = action_button(row, item)
         notice = _maintenance_notice(item, state)
         if notice:
-            add_message("请先检查软件包" if state.get("state")=="configuration_pending" else "已保留原有目录",
-                        notice, "warning").add_css_class("store-detail-row")
+            headline = ("请先检查软件包" if state.get("state") == "configuration_pending"
+                        else "暂时无法确认原有目录" if notice == WPS_UNREADABLE else "已保留原有目录")
+            add_message(headline, notice, "warning").add_css_class("store-detail-row")
+        if refresh_warning:
+            refresh_row = add_message("桌面入口尚未刷新", "软件包操作已完成，无需重复安装或卸载。", "warning")
+            action_button(refresh_row, item, forced_action="refresh")
         if item.get("origin") == "ming-local" and state.get("installed"):
             managed = add_message("独立更新", "此应用的更新和版本检查由统一更新中心管理。")
             row_button(managed, "打开更新中心", lambda: launch_helper("ming-updates"))
@@ -4241,6 +4280,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 state = item["_installed_state"]
                 version = state.get("version") if state.get("installed") else item.get("resolved_version")
                 details = [source_name, channel_caption(item)]
+                notice = _maintenance_notice(item, state)
+                if notice:
+                    details.append(notice)
                 if version:
                     details.append(("已安装 " if state.get("installed") else "可用版本 ") + version)
                 if variant["source_id"] == "wine-official":
@@ -4575,9 +4617,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 str(record.get("app_id") or "未知软件"),
                 str(record.get("message") or record.get("state") or "操作未完成。"),
             )
-            if (record.get("state") in ("configuration_pending","maintenance_hold") or
-                    (record.get("app_id")=="wps" and record.get("provider")=="vendor-official"
-                     and record.get("action")=="remove" and record.get("state")=="readback_failed")):
+            if _requires_package_review(record):
                 row_button(row, "检查软件包", lambda: launch_helper("ming-care", "--page", "check"))
             elif record.get("provider") == "local-deb":
                 row_button(row, "重新选包", lambda: navigate("local"))

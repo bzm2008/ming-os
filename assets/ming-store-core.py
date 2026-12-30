@@ -803,6 +803,32 @@ class CatalogProvider(Provider):
         return {"installed": False, "version": None, "architecture": None}
 
 
+def _installed_deb_state(rc, output):
+    """One package query may contain multiple architectures. A pending row wins."""
+    result = {"installed": False, "version": None, "architecture": None}
+    if rc:
+        if rc != 1:
+            result["state"] = "status_unavailable"
+        return result
+    active = []
+    for line in (output or "").strip().splitlines():
+        fields = line.split("\t")
+        if len(fields) != 3:
+            result["state"] = "status_unavailable"
+            continue
+        status = fields[0].strip()
+        if re.fullmatch(r"[uihrp]([HUFtW]|[ncHUFtWi]R)", status):
+            return dict(result, state="configuration_pending", pending_status=status)
+        if status in ("ii", "hi"):
+            active.append(fields)
+    if len(active) > 1:
+        result["state"] = "status_unavailable"
+    if len(active) == 1 and "state" not in result:
+        _, version, arch = active[0]
+        result.update(installed=True, version=version.strip(), architecture=arch.strip())
+    return result
+
+
 class MingOfficialProvider(CatalogProvider):
     PUBLIC_KEY_PATH = pathlib.Path("/etc/ming-os/store/ming-official-catalog.minisign.pub")
 
@@ -948,15 +974,7 @@ class MingOfficialProvider(CatalogProvider):
             ["dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", item["package_name"]],
             timeout=15,
         )
-        if rc != 0:
-            return {"installed": False, "version": None, "architecture": None}
-        fields = (output or "").strip().split("\t")
-        installed = len(fields) == 3 and fields[0].strip() in ("ii", "hi")
-        return {
-            "installed": installed,
-            "version": fields[1].strip() if installed else None,
-            "architecture": fields[2].strip() if installed else None,
-        }
+        return _installed_deb_state(rc, output)
 
 
 # Only these exact public pages can be opened from the relevant catalog row.
@@ -2723,13 +2741,7 @@ class SparkPublicProvider(Provider):
             "dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}",
             item["package_name"],
         ), timeout=15)
-        fields = (output or "").strip().split("\t")
-        installed = rc == 0 and len(fields) == 3 and fields[0].strip() in ("ii", "hi")
-        return {
-            "installed": installed,
-            "version": fields[1].strip() if installed else None,
-            "architecture": fields[2].strip() if installed else None,
-        }
+        return _installed_deb_state(rc, output)
 
 
 class DebianAptProvider(CatalogProvider):
@@ -2976,15 +2988,7 @@ class DebianAptProvider(CatalogProvider):
             ["dpkg-query", "-W", "-f=${db:Status-Abbrev}\t${Version}\t${Architecture}", item["package_name"]],
             timeout=15,
         )
-        if rc != 0:
-            return {"installed": False, "version": None, "architecture": None}
-        fields = (output or "").strip().split("\t")
-        installed = len(fields) == 3 and fields[0].strip() in ("ii", "hi")
-        return {
-            "installed": installed,
-            "version": fields[1].strip() if installed else None,
-            "architecture": fields[2].strip() if installed else None,
-        }
+        return _installed_deb_state(rc, output)
 
 
 class MemoryProvider(Provider):

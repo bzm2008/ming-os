@@ -202,12 +202,13 @@ class LocalDebGtkReview(unittest.TestCase):
         self.cancel.emit("clicked")
         self.assertFalse(self.calls)
 
-    def test_wps_removal_shows_installed_version_and_cancel_never_queues(self):
+    def wps_removal_dialog(self):
         from gi.repository import Adw
         version = "12.1.2.30327.AK.preread.sw"
         controller = STORE.StoreController()
         controller.live_mode = lambda: False
         controller.run_transaction = mock.Mock(side_effect=AssertionError("unexpected authorization"))
+        controller.process_spawner = mock.Mock()
         apt = controller.catalog.registry.get("debian-apt")
         apt.appstream_paths = ()
         packages = {"wps-office": dict(installed=True, version=version, architecture="amd64")}
@@ -245,11 +246,67 @@ class LocalDebGtkReview(unittest.TestCase):
             self.assertIn(version, dialog.get_body())
             self.assertIn("隔离用户目录", dialog.get_body())
             self.assertEqual(dialog.get_response_label("accept"), "检查后卸载")
-            cancel, = [w for w in descendants(dialog) if isinstance(w, self.Gtk.Button)
-                       and w.get_mapped() and w.get_label() == "取消"]
-            cancel.emit("clicked")
-            self.wait(lambda: not dialogs())
-            controller.run_transaction.assert_not_called()
+            return controller, dialog, dialogs, select
+
+    def test_wps_removal_shows_installed_version_and_cancel_never_queues(self):
+        controller, dialog, dialogs, _ = self.wps_removal_dialog()
+        cancel, = [w for w in descendants(dialog) if isinstance(w, self.Gtk.Button)
+                   and w.get_mapped() and w.get_label() == "取消"]
+        cancel.emit("clicked")
+        self.wait(lambda: not dialogs())
+        controller.run_transaction.assert_not_called()
+
+    def finish_removal_fixture(self, state, *, unavailable=False):
+        controller, dialog, dialogs, select = self.wps_removal_dialog()
+        ok = state in ("succeeded", "refresh_warning")
+        controller.run_transaction.side_effect = None
+        controller.run_transaction.return_value = dict(
+            ok=ok, state=state, provider="vendor-official", app_id="wps",
+            installed_state={"installed": False} if ok else {}, message="离线操作回执")
+        accept, = [w for w in descendants(dialog) if isinstance(w, self.Gtk.Button)
+                   and w.get_mapped() and w.get_label() == "检查后卸载"]
+        def buttons(title):
+            return select(self.Gtk.Button, lambda w: w.get_label() == title)
+        with mock.patch.object(STORE, "_wps_existing_notice",
+                               return_value=STORE.WPS_UNREADABLE if unavailable else "保留样本"), \
+                mock.patch.object(STORE, "after_vendor_review",
+                                  side_effect=lambda _d, _w, _schedule, submit, _blocked: submit()):
+            accept.emit("clicked")
+            self.wait(lambda: not dialogs() and buttons("检查软件包"))
+            self.assertFalse(buttons("获取 WPS") or buttons("卸载") or buttons("重试"))
+            if ok:
+                self.assertIn("已卸载", self.labels())
+                self.assertEqual("已保留原有目录" in self.labels(), not unavailable)
+                self.assertEqual("暂时无法确认原有目录" in self.labels(), unavailable)
+            else:
+                self.assertNotIn("已卸载", self.labels())
+            self.assertEqual(bool(buttons("重试刷新")), state=="refresh_warning")
+            check, = buttons("检查软件包")
+            check.emit("clicked")
+            controller.process_spawner.assert_called_once_with(("/usr/local/bin/ming-care", "--page", "check"),
+                                                               shell=False)
+            if not ok:
+                downloads, = select(self.Gtk.Button, lambda w: w.get_tooltip_text()=="下载管理")
+                downloads.emit("clicked")
+                self.wait(lambda: buttons("安装与更新历史") and buttons("检查软件包"))
+                self.assertFalse(buttons("重试") or buttons("卸载"))
+                check, = buttons("检查软件包")
+                check.emit("clicked")
+                self.assertEqual(controller.process_spawner.call_count, 2)
+                controller.process_spawner.assert_called_with(("/usr/local/bin/ming-care", "--page", "check"),
+                                                             shell=False)
+            controller.run_transaction.assert_called_once_with(
+                "remove", "vendor-official", "wps", progress_callback=mock.ANY,
+                reviewed_removal="12.1.2.30327.AK.preread.sw")
+
+    def test_confirmed_removal_blocks_new_copy_and_offers_check(self):
+        self.finish_removal_fixture("succeeded")
+
+    def test_refresh_warning_keeps_confirmed_removal_and_does_not_invent_directory(self):
+        self.finish_removal_fixture("refresh_warning", unavailable=True)
+
+    def test_incomplete_removal_goes_to_care_in_detail_and_downloads(self):
+        self.finish_removal_fixture("readback_failed")
 
     def test_wps_install_from_file_also_discloses_observed_runtime_risk(self):
         folder = self.root / "build"

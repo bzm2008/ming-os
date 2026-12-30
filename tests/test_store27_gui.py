@@ -75,6 +75,40 @@ class Store27Tests(unittest.TestCase):
         office=next(item for item in rows if item["app_id"]=="wps")
         self.assertIn("卸载中断",store._maintenance_notice(office,office["_installed_state"]))
 
+    def test_interrupted_vendor_and_apt_are_consistent_in_featured_and_search(self):
+        controller = store.StoreController()
+        for source, app in (("vendor-official", "wps"), ("debian-apt", "vlc")):
+            provider = controller.catalog.registry.get(source)
+            def query(command, timeout):
+                self.assertEqual(command[0], "dpkg-query")
+                return 0, "ii \t1\tamd64\nrH \t1\ti386\n", ""
+            with mock.patch.object(provider, "runner", side_effect=query) as probe:
+                row, = controller.featured_variants({"sources": [(source, app)]})
+                state = row["item"]["_installed_state"]
+                self.assertFalse(state["installed"])
+                self.assertEqual(state["state"], "configuration_pending")
+                self.assertIn("卸载中断", state["notice"])
+                self.assertEqual(probe.call_count, 1)
+        for flags in ("rc ", "pc "):
+            state = controller.core._installed_deb_state(0, flags + "\t1\tamd64")
+            self.assertFalse(state["installed"])
+            self.assertNotIn("state", state)
+        self.assertEqual("status_unavailable", controller.core._installed_deb_state(2, "")["state"])
+
+    def test_no_blind_retry_after_pending_or_readback_failure(self):
+        controller = store.StoreController()
+        for state in ("configuration_pending", "readback_failed", "maintenance_hold", "dpkg_broken"):
+            record = dict(provider="vendor-official", app_id="wps", action="remove", state=state, ok=False)
+            shown = store.operation_presentation(record)
+            self.assertEqual((shown["retry_label"], shown["retry_action"]), ("检查软件包", "check"))
+            self.assertEqual(store._local_deb_outcome(record)[0], "warning")
+            with mock.patch.object(controller, "run_transaction") as transact:
+                with self.assertRaisesRegex(ValueError, "铭卫"):
+                    controller.retry_failure(record)
+                transact.assert_not_called()
+        self.assertFalse(store._requires_package_review(dict(state="readback_failed", provider="wine-official")))
+        self.assertFalse(store._requires_package_review(dict(state="network_failed")))
+
     def test_retained_office_data_is_detected_without_following_links_or_opening_files(self):
         with mock.patch.object(Path,"lstat",return_value=object()) as inspect, \
                 mock.patch.object(Path,"open",side_effect=AssertionError("read not allowed")), \
@@ -126,6 +160,10 @@ class Store27Tests(unittest.TestCase):
             self.assertIsNone(store.completed_installation(item, dict(result, **changed)))
         removed = dict(result, action="remove", installed_state={"installed": False})
         self.assertEqual(store.completed_installation(item, removed), {"installed": False})
+        self.assertEqual(store.completed_installation(item, dict(removed, state="refresh_warning")),
+                         {"installed": False})
+        self.assertIsNone(store.completed_installation(item, dict(removed, state="refresh_warning", ok=False)))
+        self.assertIsNone(store.completed_installation(item, dict(removed, state="refresh_warning", app_id="x")))
 
     def test_queue_serializes_deduplicates_and_cancels_only_waiting_jobs(self):
         release = threading.Event()

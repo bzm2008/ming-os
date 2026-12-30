@@ -416,6 +416,26 @@ class MingStoreControlTests(unittest.TestCase):
         self.assertEqual("protected_package", caught.exception.state)
         self.assertFalse(any(command and command[0] == "apt-get" for command in calls))
 
+    def test_desktop_retry_never_runs_apt_or_changes_packages(self):
+        for pending in (False, True):
+            request = self.request("refresh")
+            control = self.make_control()
+            self.prepare(control, request, None)
+            control._provider = lambda _: types.SimpleNamespace(get=lambda _: {"package_name": "vlc"})
+            control._call = mock.Mock(side_effect=AssertionError("unexpected external package command"))
+            control._installed = mock.Mock(return_value={"installed": False, "pending": pending})
+            control._refresh_desktop = mock.Mock(return_value={"desktop_state": True})
+            if pending:
+                with self.assertRaises(self.control_module.StoreControlError) as error:
+                    control.execute("refresh", request.request_id)
+                self.assertEqual(error.exception.state, "configuration_pending")
+                control._refresh_desktop.assert_not_called()
+            else:
+                self.assertEqual(control.execute("refresh", request.request_id)["state"], "succeeded")
+                control._refresh_desktop.assert_called_once_with(1000, "alice")
+            control._installed.assert_called_once_with("vlc")
+            control._call.assert_not_called()
+
     def test_refresh_failure_is_a_warning_after_verified_install(self):
         control = self.make_control()
         request = self.request()
