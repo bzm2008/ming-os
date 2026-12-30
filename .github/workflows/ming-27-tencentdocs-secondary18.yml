@@ -1,0 +1,60 @@
+name: Ming 27 Tencent Docs 3.15.0 secondary static supplement
+on:
+  push:
+    branches: [codex/ming-os-27-release]
+    paths: ['tools/qa/brands27/tencentdocs-secondary-request']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the pinned initial receipt and parser regression tests
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' '{"stage":"prior","static_only":true,"release_hold":true,"manual_review_required":true,"vm_admitted":false,"installed":false,"executed":false,"release_approved":false}' > "$RUNNER_TEMP/tencentdocs-static.json"
+          python3 -IB -m unittest discover -s tests -p test_tencentdocs_secondary27.py
+          python3 -IB -m unittest discover -s tests -p test_second_review27.py
+          python3 -IB tools/qa/brands27/tencentdocs_secondary.py select
+      - name: Reacquire only the exact pinned public object without credentials
+        run: |
+          set -euo pipefail
+          printf '%s\n' '{"stage":"publisher","static_only":true,"release_hold":true,"manual_review_required":true,"vm_admitted":false,"installed":false,"executed":false,"release_approved":false}' > "$RUNNER_TEMP/tencentdocs-static.json"
+          mkdir -m700 "$RUNNER_TEMP/packet"
+          timeout --kill-after=5s 450s env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            /usr/bin/python3 -IB tools/qa/brands27/tencentdocs_secondary.py retrieve "$RUNNER_TEMP/packet"
+      - name: Inspect archive metadata in a read-only networkless unprivileged container
+        run: |
+          set -euo pipefail
+          printf '%s\n' '{"stage":"archive","static_only":true,"release_hold":true,"manual_review_required":true,"vm_admitted":false,"installed":false,"executed":false,"release_approved":false}' > "$RUNNER_TEMP/tencentdocs-static.json"
+          timeout 220s docker build -t ming-tencentdocs-static - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends python3
+          DOCKER
+          timeout --kill-after=5s 390s docker run --rm --init --network none --read-only \
+            --security-opt=no-new-privileges --cap-drop=ALL --user "$(id -u):$(id -g)" \
+            --memory=1536m --cpus=2 --pids-limit=96 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+            -v "$PWD/tools/qa/brands27:/qa:ro" -v "$RUNNER_TEMP/packet:/packet:ro" \
+            ming-tencentdocs-static python3 -IB /qa/tencentdocs_secondary.py inspect > "$RUNNER_TEMP/tencentdocs-output"
+          test "$(wc -c < "$RUNNER_TEMP/tencentdocs-output")" -lt 131072
+          jq -e '.app=="tencent-docs" and .stage=="inspected" and .project_pin_checked==true and
+                 .static_only==true and .manual_review_required==true and .release_hold==true and
+                 .conflict_replacement_hold==true and .automatic_removal_allowed==false and
+                 .vm_admitted==false and .installed==false and .executed==false and .release_approved==false and
+                 .store_direct_install==false and .new_application_count==0 and .update_verified==false' "$RUNNER_TEMP/tencentdocs-output"
+          mv "$RUNNER_TEMP/tencentdocs-output" "$RUNNER_TEMP/tencentdocs-static.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-tencentdocs-secondary-static
+          path: ${{ runner.temp }}/tencentdocs-static.json
+          if-no-files-found: warn
+          retention-days: 14

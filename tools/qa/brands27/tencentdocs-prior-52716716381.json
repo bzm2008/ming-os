@@ -1,0 +1,72 @@
+{
+  "app": "tencent-docs",
+  "sha256": "558c9dfebb6e09324c0360f6c27f73601e4176b8a8c00aa9b244d9d51912e584",
+  "metadata_read": true,
+  "installed": false,
+  "launched": false,
+  "release_approved": false,
+  "source": "3dd516f1bde78426a0d0e5bf2c753d45e277fce6",
+  "download_verified": true,
+  "stage": "inspected",
+  "static_only": true,
+  "release_hold": true,
+  "new_application_count": 0,
+  "store_direct_install": false,
+  "independent_signature_verified": false,
+  "authorized_for_redistribution": false,
+  "update_verified": false,
+  "host": "desktop-gz.docs.qq.com",
+  "publisher_sha256": null,
+  "primary_signature_verified": false,
+  "download_attempts": 1,
+  "response_status": 200,
+  "declared_bytes": 387385044,
+  "project_pin_checked": true,
+  "bytes": 387385044,
+  "seconds": 44.71,
+  "publisher_digest_checked": false,
+  "launchers": [
+    {
+      "name": "tdappdesktop.desktop",
+      "regular": true,
+      "root": true,
+      "writable": false,
+      "fields": {
+        "Name": "腾讯文档",
+        "Exec": "\"/opt/腾讯文档/tdappdesktop\" %U",
+        "Type": "Application"
+      },
+      "sha256": "ba3ecd1595f373c666859e2ea2ca31862811c01119d264c0586be3fad06fa1a9"
+    }
+  ],
+  "units": [],
+  "main_files": [],
+  "maintainers": {
+    "postinst": {
+      "sha256": "736d6e1f826dafcf3e212ca08ac88772f88a95bc8c59faff9fa56d832d325132",
+      "features": [
+        "acquisition",
+        "authorizations",
+        "desktop"
+      ]
+    },
+    "postrm": {
+      "sha256": "fb4508b3b75aa8d76ac18a3a2b9bbd44c73ddc1901da81dc77ef4299b4b2f6fa",
+      "features": []
+    }
+  },
+  "special_modes": 0,
+  "nonroot_files": 0,
+  "fields": {
+    "Package": "tdappdesktop",
+    "Version": "3.15.0",
+    "Architecture": "amd64",
+    "Depends": "libgtk-3-0, libnotify4, libnss3, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, libsecret-1-0",
+    "Pre-Depends": "",
+    "Conflicts": "com.qq.docs.tdappdesktop",
+    "Breaks": "",
+    "Replaces": "com.qq.docs.tdappdesktop",
+    "Installed-Size": "1296345"
+  },
+  "expanded_estimate": 1327628816
+}
