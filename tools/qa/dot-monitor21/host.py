@@ -12,7 +12,7 @@ PRODUCT={'apps/ming-search/main.py':'/usr/local/lib/ming-os/ming-search/main.py'
  'apps/ming-search/ming_search.py':'/usr/local/lib/ming-os/ming-search/ming_search.py',
  'apps/ming-care/main.py':'/usr/local/lib/ming-os/ming-care/main.py',
  'apps/ming-care/ui.py':'/usr/local/lib/ming-os/ming-care/ui.py'}
-ENTRY='/etc/xdg/autostart/ming-qa-monitor21.desktop'; SCRIPT=LIB+'/guest.py'; CASE=LIB+'/case.py'
+ENTRY='/etc/xdg/autostart/ming-qa-monitor21.desktop'; SCRIPT=LIB+'/guest.py'; CASE=LIB+'/case.py'; SEMANTIC=LIB+'/semantic.py'
 
 def save(vm,stage):
     vm.report['stage']=stage
@@ -35,9 +35,9 @@ def verify_product(g):
 def prepare(vm):
     with appliance(vm,False) as (g,_):
         vm.original=verify_product(g);vm.report['product_sha256']=vm.original
-        require(not any(g.exists(p) or g.is_symlink(p) for p in (LIB,SCRIPT,CASE,ENTRY,STATE)) and g.realpath('/usr/local/lib')=='/usr/local/lib')
+        require(not any(g.exists(p) or g.is_symlink(p) for p in (LIB,SCRIPT,CASE,SEMANTIC,ENTRY,STATE)) and g.realpath('/usr/local/lib')=='/usr/local/lib')
         g.mkdir_mode(LIB,0o755)
-        for name,file in ((SCRIPT,'guest.py'),(CASE,'case.py')):
+        for name,file in ((SCRIPT,'guest.py'),(CASE,'case.py'),(SEMANTIC,'semantic.py')):
             g.write(name,(HERE/file).read_bytes());g.chmod(0o644,name);require(g.statns(name)['st_uid']==0)
         g.write(ENTRY,f'[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\nName=Offline monitor observer\nExec=/usr/bin/python3 -IB {SCRIPT}\n'.encode());g.chmod(0o644,ENTRY)
 
@@ -55,6 +55,9 @@ def after_stop(vm):
         vm.report['observer_search_seen']=any(r['active']=='search' and r['focus']=='search' and r['active_owned'] and r['focus_owned'] and r['same_active_focus'] and r['visible_search'] and r['search_owner_generation']>0 for r in rows)
         vm.report['observer_monitor_seen']=any(r['active']=='monitor' and r['focus']=='monitor' and r['active_owned'] and r['focus_owned'] and r['same_active_focus'] for r in rows)
         vm.report['observer_care_seen']=any(r['active']=='care' and r['focus']=='care' and r['active_owned'] and r['focus_owned'] and r['same_active_focus'] for r in rows)
+        for a in vm.report['attempts']:
+            if a.get('first_pass') is True:
+                a['lifecycle']=lifecycle(a,rows,taps)
 
 def safe_frame(vm,label):
     # No screenshots from sign-in or authorization. Only fixed app search
@@ -86,35 +89,35 @@ def exercise(vm,secret):
             vm.key('ctrl+a')
             for letter in 'mingcare':vm.key(letter)
             time.sleep(.95);vm.capture(f'care-query-{n}');safe_frame(vm,f'care-query-{n}')
-            vm.key('ret');vm.wait(f'care-visible-{n}',dict(app_checks.TARGETS)['care'],13,1.3);safe_frame(vm,f'care-visible-{n}')
-            row['care_visible']=True;vm.key('alt+f4');time.sleep(2.5);vm.capture(f'care-dismissed-{n}');safe_frame(vm,f'care-dismissed-{n}')
+            vm.key('ret');row['care_enter_at_ms']=vm.report['fixed_input'][-1]['at_ms'];vm.wait(f'care-visible-{n}',dict(app_checks.TARGETS)['care'],13,1.3);row['care_at_ms']=time.time_ns()//10**6;safe_frame(vm,f'care-visible-{n}');time.sleep(.85)
+            row['care_visible']=True;vm.key('alt+f4');row['care_close_at_ms']=vm.report['fixed_input'][-1]['at_ms'];time.sleep(2.5);vm.capture(f'care-dismissed-{n}');safe_frame(vm,f'care-dismissed-{n}')
             vm.key('meta_l+spc');vm.wait(f'monitor-before-{n}',app_checks.SEARCH_PATTERN,10,1);safe_frame(vm,f'monitor-before-{n}')
             trace=app_checks.monitor_input_trace(vm,n)
             row['input_trace']=trace
             for path in sorted(vm.out.glob(f'monitor-input-{n}-*.png')):safe_frame(vm,path.stem)
-            time.sleep(.95);label=f'monitor-query-{n}';vm.capture(label);safe_frame(vm,label)
+            time.sleep(.95);label=f'monitor-query-{n}';vm.capture(label);row['query_at_ms']=time.time_ns()//10**6;safe_frame(vm,label)
             with Image.open(vm.out/(label+'.png')) as im:state=app_checks.monitor_match_frame(im)
             row['preflight']=state
             if not trace[-1]['same_header'] or state!='ready':
                 row['enter_sent']=False;row['first_pass']=False;save(vm,'search-prelaunch-failed');break
-            confirm=f'monitor-confirm-{n}';vm.capture(confirm);safe_frame(vm,confirm)
+            time.sleep(.85);confirm=f'monitor-confirm-{n}';vm.capture(confirm);row['confirmed_at_ms']=time.time_ns()//10**6;safe_frame(vm,confirm)
             with Image.open(vm.out/(label+'.png')) as a,Image.open(vm.out/(confirm+'.png')) as b:stable=app_checks.monitor_same_surface(a,b)
             if not stable:row['enter_sent']=False;row['first_pass']=False;save(vm,'search-surface-shifted');break
-            row['enter_sent']=True;vm.key('ret')
+            row['enter_sent']=True;vm.key('ret');row['enter_at_ms']=vm.report['fixed_input'][-1]['at_ms']
             try:
-                vm.wait(f'monitor-visible-{n}',dict(app_checks.TARGETS)['monitor'],13,1.3);row['first_pass']=True
+                visible=vm.wait(f'monitor-visible-{n}',dict(app_checks.TARGETS)['monitor'],13,1.3);row['monitor_at_ms']=time.time_ns()//10**6;row['first_pass']=app_checks.monitor_window_text_ok(visible)
             except RuntimeError:row['first_pass']=False
             if (vm.out/f'monitor-visible-{n}.png').is_file():safe_frame(vm,f'monitor-visible-{n}')
             save(vm,'monitor-result')
             if not row['first_pass']:break
-            vm.key('alt+f4');time.sleep(2.5)
+            time.sleep(.85);vm.key('alt+f4');time.sleep(2.5)
     except Exception as err:
         vm.report['fixed_failure_class']=type(err).__name__
     finally:
         vm.trace=False
         vm.call('system_powerdown');require(vm.proc.wait(timeout=145)==0);vm.stream.close();vm.sock.close()
         vm.report['clean_shutdown']=True;after_stop(vm)
-        vm.report['passed']=len(vm.report['attempts'])==2 and all(a.get('first_pass') is True for a in vm.report['attempts']) and vm.report['observer_search_seen'] and vm.report['observer_monitor_seen'] and vm.report['observer_care_seen']
+        vm.report['passed']=len(vm.report['attempts'])==2 and all(a.get('first_pass') is True and a.get('lifecycle',{}).get('passed') is True for a in vm.report['attempts']) and vm.report['observer_search_seen'] and vm.report['observer_monitor_seen'] and vm.report['observer_care_seen']
         save(vm,'verified' if vm.report['passed'] else 'observed-failure')
     require(vm.report['passed'])
 

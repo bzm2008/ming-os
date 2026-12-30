@@ -32,7 +32,7 @@ MONITOR_QUERY='mingmonitor'
 SEARCH_PATTERN=r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档'
 HEADER=(306,108,545,145)
 QUERY=(353,157,820,200)
-RESULT=(366,273,920,319)
+RESULT=(369,282,918,308)
 PANEL=(306,105,970,349)
 
 
@@ -66,6 +66,28 @@ def monitor_query_without_caret(image):
         for y in range(y0,y1+1):px[x,y]=px[hi+1,y]
     result=image.convert('RGB');result.paste(crop,(QUERY[0],QUERY[1]));return result
 
+def monitor_exact_query(value):
+    # Only OCR whitespace is not data. Keep letters, punctuation and spelling
+    # exact so 'mingmonitorx' or 'ming-monitor' cannot become this identifier.
+    return re.sub(r'\s+','',value).casefold()==MONITOR_QUERY
+
+
+def monitor_exact_result(value):
+    # A title is one string, not two keyword sightings. The actual Gtk heading
+    # contains a middle dot. Chinese OCR can render that one separator as a
+    # full stop or omit it. Never remove punctuation inside either title word.
+    title=re.sub(r'\s+','',value)
+    return bool(re.fullmatch(r'铭察[·•・。.]?任务管理器',title))
+
+
+def monitor_window_text_ok(value):
+    # OCR is visual corroboration only. The narrow QA witness also requires a
+    # separately owned, focused monitor window observed after the real Enter.
+    return bool(re.search(dict(TARGETS)['monitor'],value,re.I)) and not (
+        '智能搜索' in value and '本机检索' in value
+    )
+
+
 def monitor_match_frame(image, read_ocr=None, selected_count=None):
     # Diagnostic *before* Enter. A returned desktop frame or a stale result
     # isn't a launched-monitor failure. Match the exact ordinary UI identity.
@@ -80,11 +102,11 @@ def monitor_match_frame(image, read_ocr=None, selected_count=None):
     header=read_ocr(image,HEADER,lang='chi_sim+eng',mode=7,scale=2)
     if '智能搜索' not in header or '本机检索' not in header:
         return 'search-not-visible'
-    query=re.sub('[^a-z0-9]','',read_ocr(monitor_query_without_caret(image),QUERY,lang='eng',mode=7,scale=3).casefold())
-    if query!=MONITOR_QUERY:
+    query=read_ocr(monitor_query_without_caret(image),QUERY,lang='eng',mode=7,scale=3)
+    if not monitor_exact_query(query):
         return 'query-not-exact'
     result=read_ocr(image,RESULT,lang='chi_sim+eng',mode=7,scale=3)
-    if '铭察' not in result or '任务管理器' not in result:
+    if not monitor_exact_result(result):
         return 'different-result'
     if selected_count(image)<6500:
         return 'result-not-selected'

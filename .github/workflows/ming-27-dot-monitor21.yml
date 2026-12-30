@@ -77,7 +77,7 @@ jobs:
             /usr/bin/python3 -IB tools/qa/dot-monitor21/host.py "$RUNNER_TEMP"
           jq -e '.passed and .memory_mib==2048 and .firmware=="uefi" and .network=="none" and
             .clean_shutdown and .only_private_disk_and_firmware and .observer_search_seen and
-            .observer_monitor_seen and .observer_care_seen and (.attempts|length==2 and all(.[];.first_pass)) and
+            .observer_monitor_seen and .observer_care_seen and (.attempts|length==2 and all(.[];.first_pass and .lifecycle.passed and .lifecycle.care_owned and .lifecycle.search_owned and .lifecycle.monitor_owned)) and
             (.product_replaced==false)' "$RUNNER_TEMP/monitor21/report.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

@@ -34,7 +34,19 @@ class MonitorPreflight(unittest.TestCase):
         self.assertEqual(check({**valid,target.QUERY:'mingcare'}),'query-not-exact')
         self.assertEqual(check({**valid,target.RESULT:'铭卫电脑管家'}),'different-result')
         self.assertEqual(check(valid,0),'result-not-selected')
+        for val in ('铭察。任务管理器','铭察 · 任务管理器','铭察任务管理器'):
+            self.assertEqual(check({**valid,target.RESULT:val}),'ready')
+        for val in ('铭察其他任务管理器','任务管理器·铭察','铭察·任务管理器应用','铭。察任务管理器','铭卫。电脑管家','铭察…任务管理器'):
+            self.assertEqual(check({**valid,target.RESULT:val}),'different-result')
+        for val in ('mingmonito','mingmonitorx','ming-monitor','mingmonitor!'):
+            self.assertEqual(check({**valid,target.QUERY:val}),'query-not-exact')
         self.assertEqual(target.monitor_match_frame(Image.new('RGB',(800,600),'white')), 'geometry')
+
+    def test_actual_monitor_window_text_not_search(self):
+        self.assertTrue(target.monitor_window_text_ok('铭察全部进程进程名称资源趋势'))
+        self.assertFalse(target.monitor_window_text_ok('智能搜索本机检索资源趋势'))
+        self.assertFalse(target.monitor_window_text_ok('我的存储应用商店'))
+        self.assertFalse(target.monitor_window_text_ok('快速体检电脑体检铭卫'))
 
     def test_only_independent_long_caret_is_removed(self):
         from PIL import ImageDraw,ImageChops
