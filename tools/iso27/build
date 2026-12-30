@@ -104,6 +104,7 @@ cp -L /target/vmlinuz /disc/live/vmlinuz
 cp -L /target/initrd.img /disc/live/initrd.img
 test -s /disc/live/vmlinuz
 test -s /disc/live/initrd.img
+python3 -IB tools/iso27/initrd-check.py /target /disc/live/initrd.img
 # Provide a conservative unpacked size for the authenticated A/B preflight.
 du -s --apparent-size --block-size=1 --count-links /target | cut -f1 >/disc/live/filesystem.size
 mksquashfs /target /disc/live/filesystem.squashfs -noappend -no-progress -comp zstd -Xcompression-level 8 -processors 3 -e var/cache/apt/archives var/log/installer

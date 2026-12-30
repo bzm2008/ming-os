@@ -1,4 +1,4 @@
-linux-image-amd64 initramfs-tools live-boot live-boot-initramfs-tools live-tools
+linux-image-amd64 initramfs-tools zstd live-boot live-boot-initramfs-tools live-tools
 systemd-sysv systemd-timesyncd libpam-systemd dbus dbus-user-session dbus-x11
 locales tzdata keyboard-configuration console-setup kmod udev sudo ca-certificates
 calamares calamares-settings-debian grub2-common grub-pc-bin grub-efi-amd64-bin efibootmgr
