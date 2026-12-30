@@ -145,3 +145,30 @@ jobs:
               exit "$result"
             fi
           fi
+      # A single requested comparison, never an ordinary suite dependency.
+      - name: Check out only the exact integration 14 browser entry and storage modules
+        if: contains(github.event.head_commit.message, '[entry-cost14]')
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: abf1eb78427f5461e2e12cf234909e1d758bdfd6
+          persist-credentials: false
+          path: .ming-entry-prior
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /apps/ming-browser/storage-launch.py
+            /assets/ming-storage27.py
+            /assets/ming_storage_routes.py
+      - name: Measure the isolated Debian browser wrapper on synthetic profiles
+        if: contains(github.event.head_commit.message, '[entry-cost14]')
+        timeout-minutes: 4
+        run: |
+          runuser -u ming-ci -- env -i HOME=/home/ming-ci TMPDIR=/home/ming-ci/tmp PATH=/usr/bin:/bin LC_ALL=C.UTF-8 \
+            /usr/bin/python3 -IB tools/qa/browser27/entry_cost.py
+      - name: Retain the paired observations without profiles or browser data
+        if: contains(github.event.head_commit.message, '[entry-cost14]')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming27-browser-entry-experiment
+          path: /home/ming-ci/tmp/browser-entry.json
+          retention-days: 7
+          if-no-files-found: error
