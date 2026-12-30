@@ -52,8 +52,8 @@ class Pairs(unittest.TestCase):
 
     def test_pins_bind_both_versions_and_source_objects(self):
         groups = qa.catalog()
-        self.assertEqual(set(groups), {"saber", "seafile", "vnote"})
-        self.assertEqual(len({p[k]["sha256"] for p in groups.values() for k in qa.LABELS}), 6)
+        self.assertEqual(set(groups), {"saber", "seafile", "vnote", "localsend"})
+        self.assertEqual(len({p[k]["sha256"] for p in groups.values() for k in qa.LABELS}), 8)
         for name, group in groups.items():
             for k in qa.LABELS:
                 pin = group[k]
@@ -62,6 +62,49 @@ class Pairs(unittest.TestCase):
                 self.assertTrue(pin["filename"].endswith(".AppImage"))
                 self.assertLess(pin["size"], 300 * 1024**2)
                 self.assertTrue(qa.public_asset(group["repository"], pin).endswith(pin["filename"]))
+
+    def test_localsend_candidate_is_isolated_from_historical_evidence(self):
+        original = (qa.HERE / "pins.json").read_bytes()
+        self.assertEqual(qa.PINS, "a6065bb1a7f598efa11a5637a4a50bb43e180c17004eb6957f3ec0a9504beb14")
+        self.assertEqual(hashlib.sha256(original).hexdigest(), qa.PINS)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "pins.json").write_bytes(original)
+            (folder / "localsend.json").write_bytes(b"{}")
+            with patch.object(qa, "HERE", folder), self.assertRaisesRegex(qa.Refused, "candidate-pins"):
+                qa.catalog()
+        self.assertEqual(qa.select(dict(schema=qa.SCHEMA, brands=["localsend"], run="manual-1")), ["localsend"])
+        for name, digest in (("localsend", qa.LOCALSEND_PINS), ("saber", qa.PINS)):
+            with TemporaryDirectory() as tmp, patch.object(qa, "verify_source"):
+                folder = Path(tmp)
+                qa.run("source", name, folder, "f" * 40)
+                path = folder / "report.json"
+                report = json.loads(path.read_bytes())
+                self.assertEqual(report["manifest_sha256"], digest)
+                self.assertTrue(report["static_only"])
+                self.assertFalse(report["release_approved"] or report["new_application_count"])
+                report["manifest_sha256"] = qa.PINS if name == "localsend" else qa.LOCALSEND_PINS
+                path.write_text(json.dumps(report))
+                with self.assertRaisesRegex(qa.Refused, "wrong-report"):
+                    qa.run("fetch", name, folder, "f" * 40)
+
+    def test_localsend_review_is_only_the_desktop_amd64_appimage_pair(self):
+        group = qa.catalog()["localsend"]
+        self.assertEqual(group["repository"], "localsend/localsend")
+        self.assertEqual(group["license"], "Apache-2.0")
+        review = group["source_review"]
+        self.assertEqual(review["new_application_count"], 0)
+        self.assertFalse(review["release_approved"] or review["installation_verified"]
+                         or review["application_runtime_verified"] or review["debian_13_abi_verified"])
+        for key, version in (("previous", "1.19.0"), ("current", "1.19.1")):
+            pin = group[key]
+            self.assertEqual(pin["filename"], "LocalSend-" + version + "-linux-x86-64.AppImage")
+            self.assertEqual(pin["tag"], "v" + version)
+            self.assertEqual(pin["license_file"], "LICENSE")
+            self.assertEqual(pin["tag_object"], pin["commit"])
+            self.assertRegex(pin["commit"], "^[a-f0-9]{40}$")
+        for field in ("release_id", "asset_id", "commit", "sha256"):
+            self.assertNotEqual(group["previous"][field], group["current"][field])
 
     def test_metadata_has_no_redirect_or_arbitrary_request(self):
         pin = self.pin

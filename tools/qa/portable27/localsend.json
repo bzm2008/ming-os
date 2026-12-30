@@ -1,0 +1,73 @@
+{
+  "localsend": {
+    "current": {
+      "asset_id": 866013371,
+      "commit": "e81861cbb444a423a86262b2731c917ba7ed2eaf",
+      "filename": "LocalSend-1.19.1-linux-x86-64.AppImage",
+      "license_file": "LICENSE",
+      "license_sha256": "38514afa30358fc21ef37551f3119b27d820427ece3c6f0ae014c7e47338c087",
+      "license_size": 11346,
+      "release_id": 478374958,
+      "sha256": "4759ffbe0e6bfe126ff27025b151a803333ed05afe97a9407b5457812a6800ff",
+      "size": 61809856,
+      "tag": "v1.19.1",
+      "tag_object": "e81861cbb444a423a86262b2731c917ba7ed2eaf"
+    },
+    "license": "Apache-2.0",
+    "previous": {
+      "asset_id": 783957278,
+      "commit": "44f48f18a5503c43873570ff489d27ff1983e198",
+      "filename": "LocalSend-1.19.0-linux-x86-64.AppImage",
+      "license_file": "LICENSE",
+      "license_sha256": "38514afa30358fc21ef37551f3119b27d820427ece3c6f0ae014c7e47338c087",
+      "license_size": 11346,
+      "release_id": 455784052,
+      "sha256": "e72ce88383a32beec9701583c22e298037f7683f9590cea7b3a281f58c2ec2b3",
+      "size": 61752512,
+      "tag": "v1.19.0",
+      "tag_object": "44f48f18a5503c43873570ff489d27ff1983e198"
+    },
+    "publisher_docs": [
+      "https://localsend.org/zh-CN/download",
+      "https://github.com/localsend/localsend/blob/e81861cbb444a423a86262b2731c917ba7ed2eaf/support/readme/README_ZH.md",
+      "https://github.com/localsend/localsend/releases/expanded_assets/v1.19.0",
+      "https://github.com/localsend/localsend/releases/expanded_assets/v1.19.1"
+    ],
+    "repository": "localsend/localsend",
+    "scope": "局域网文件互传 · LocalSend 已有同品牌星火渠道，本项仅审查官方 amd64 AppImage 双版本，不重复计数。源码许可不证明二进制和所有第三方组件具备再分发许可。启动、局域网监听与发现、文件传输、退出、升级和卸载均待隔离验收。",
+    "source_review": {
+      "application_runtime_verified": false,
+      "channel": "GitHub Releases",
+      "complete_binary_license_clearance": false,
+      "date_utc": "2026-12-30",
+      "debian_13_abi_verified": false,
+      "full_content_digest_source": "GitHub release asset metadata only. Full binary verification is pending.",
+      "header_checks_per_asset": {
+        "anonymous_asset_api_head_statuses": [
+          302,
+          200
+        ],
+        "appimage_type": 2,
+        "architecture": "amd64",
+        "byte_order": "little",
+        "bytes": 64,
+        "elf_class": 64,
+        "machine": 62,
+        "method": "HEAD GitHub download URL and CDN, then GET Range: bytes=0-63 only",
+        "sha256": "afd023b7acf52bb0e9726dab59dcabea7539cab3f4d65c9375a598afdafff920",
+        "statuses": [
+          302,
+          200,
+          206
+        ]
+      },
+      "installation_verified": false,
+      "license_scope": "tagged source LICENSE",
+      "network_transfer_verified": false,
+      "new_application_count": 0,
+      "release_approved": false,
+      "same_brand": "Spark / network / localsend",
+      "verified_api": "https://api.github.com/repos/localsend/localsend/releases/{release_id}"
+    }
+  }
+}

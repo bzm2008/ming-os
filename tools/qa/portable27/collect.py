@@ -18,6 +18,8 @@ import portable_store27 as channel
 sys.path.pop(0)
 
 PINS = "a6065bb1a7f598efa11a5637a4a50bb43e180c17004eb6957f3ec0a9504beb14"
+# Historical Saber reports bind PINS; a new independent review must not rekey them.
+LOCALSEND_PINS = "81fc798c8aa39a7b5ba8e4534e278a10693f9527751464a88964532cf2ed08b0"
 LABELS = ("previous", "current")
 SCHEMA = "ming.portable-pair.v1"
 
@@ -34,7 +36,12 @@ def require(ok, code):
 def catalog():
     raw = (HERE / "pins.json").read_bytes()
     require(hashlib.sha256(raw).hexdigest() == PINS, "pins-changed")
-    return json.loads(raw)
+    original = json.loads(raw)
+    extra = (HERE / "localsend.json").read_bytes()
+    require(hashlib.sha256(extra).hexdigest() == LOCALSEND_PINS, "candidate-pins-changed")
+    candidate = json.loads(extra)
+    require(set(candidate) == {"localsend"} and "localsend" not in original, "candidate-overlap")
+    return {**original, **candidate}
 
 
 def select(data):
@@ -170,10 +177,11 @@ def fetch(repo, pin, path, result):
 
 def run(stage, brand, folder, commit, token=None):
     group = catalog()[brand]
+    manifest = LOCALSEND_PINS if brand == "localsend" else PINS
     repo = group["repository"]
     file = folder / "report.json"
     if stage == "source":
-        report = dict(schema=SCHEMA, brand=brand, commit=commit, manifest_sha256=PINS, repository=repo,
+        report = dict(schema=SCHEMA, brand=brand, commit=commit, manifest_sha256=manifest, repository=repo,
                       source_license=group["license"], scope=group["scope"], publisher_docs=group["publisher_docs"],
                       static_only=True, installed=False, launched=False, upgrade_tested=False, new_application_count=0,
                       binary_license_cleared=False, publisher_signature_verified=False, release_approved=False,
@@ -181,7 +189,7 @@ def run(stage, brand, folder, commit, token=None):
                                     "anonymous_store_verified": False, "inspected": False} for k in LABELS})
     else:
         report = json.loads(file.read_bytes())
-        require(report["brand"] == brand and report["commit"] == commit and report["manifest_sha256"] == PINS,
+        require(report["brand"] == brand and report["commit"] == commit and report["manifest_sha256"] == manifest,
                 "wrong-report")
     for label in LABELS:
         pin = group[label]
