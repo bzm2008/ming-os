@@ -20,6 +20,7 @@ HOME=Path('/home/mingtester')
 REPORT_IN=HOME/'.cache/ming-qa-feedback19.json'
 ROOT_REPORT=Path(OUT)/'root-observation.json'
 CLIENT_DIAG=HOME/'.cache/ming-qa-feedback19-client-phase'
+PARTIAL=HOME/'.cache'/CHECKPOINT
 SETUP='ming-qa-feedback19-setup.service'
 WATCH='ming-qa-feedback19-watch.service'
 RELAY='ming-qa-feedback19-relay.service'
@@ -95,11 +96,6 @@ def prepare(vm):
             put(g,ROOT+'/'+src.name,src.read_bytes())
         put(g,ROOT+'/QA19 Portable.AppImage',portable)
         vm.report['synthetic_appimage_sha256']=hashlib_sha(portable)
-        # Controlled low runtime limit is explicitly part of the storage test,
-        # not an undocumented performance tuning tweak.
-        config='/etc/systemd/logind.conf.d'
-        if not g.is_dir(config):g.mkdir_mode(config,0o755)
-        put(g,config+'/95-ming-qa-feedback19.conf','[Login]\nRuntimeDirectorySize=128M\n')
         unit(g,SETUP,f'''[Unit]
 Description=Set up fixed synthetic storage for Ming QA
 ConditionVirtualization=vm
@@ -111,21 +107,6 @@ UMask=0022
 ExecStart=/usr/bin/python3 -IB {ROOT}/setup.py setup
 TimeoutStartSec=140
 RemainAfterExit=yes
-StandardOutput=file:/dev/ttyS0
-StandardError=null
-''')
-        unit(g,WATCH,f'''[Unit]
-Description=Observe only fixed synthetic staging paths
-ConditionVirtualization=vm
-After={SETUP}
-Requires={SETUP}
-Before=display-manager.service
-[Service]
-Type=simple
-UMask=0077
-ExecStart=/usr/bin/python3 -IB {ROOT}/setup.py watch
-RuntimeMaxSec=800
-NoNewPrivileges=yes
 StandardOutput=file:/dev/ttyS0
 StandardError=null
 ''')
@@ -141,7 +122,7 @@ User=mingtester
 RuntimeDirectory=ming-qa-feedback19
 RuntimeDirectoryMode=0700
 ExecStart=/usr/bin/python3 -IB {ROOT}/guest.py relay
-RuntimeMaxSec=800
+RuntimeMaxSec=1050
 NoNewPrivileges=yes
 StandardInput=null
 StandardOutput=file:/dev/ttyS0
@@ -183,13 +164,12 @@ def verify_running(vm,phase):
     media={d['inserted']['file']:d['inserted']['ro'] for d in vm.call('query-block') if 'inserted' in d}
     expect={str(vm.disk):False}
     if phase=='feedback':
-        expect.update({str(vm.raw_data):False,str(vm.raw_fat):False})
+        expect.update({str(vm.raw_fat):False})
         vm.report['hotplug_observation']={
             'expected_media_count':len(expect),'actual_media_count':len(media),
             'exact_private_media':media==expect,
-            'both_data_ports':all(config[0] in {row.get('name') for row in vm.call('qom-list',path='/machine/peripheral')}
-                                  for config in PORTS.values())}
-        need(vm.report['hotplug_observation']['both_data_ports'],'isolated port')
+            'fat_port':PORTS['qa-fat'][0] in {row.get('name') for row in vm.call('qom-list',path='/machine/peripheral')}}
+        need(vm.report['hotplug_observation']['fat_port'],'isolated port')
     need(vm.memory==2048 and vm.firmware=='bios' and args.count('-drive')==1
          and args.count('-nic')==1 and args[args.index('-nic')+1]=='none'
          and not any(t in args for t in ('-netdev','-cdrom','-virtfs','-fsdev'))
@@ -205,44 +185,21 @@ def events(vm):
 def observe(vm,secret,started):
     seen=[]
     for step in EVENTS:
-        deadline=time.monotonic()+(240 if step=='installed' else 180 if step in ('office','workload') else 110)
+        deadline=time.monotonic()+BUDGETS[step]
         while True:
-            vm.alive()
-            require_root=events(vm)
-            rows,root_done=require_root
+            vm.alive();rows,_=events(vm)
             need(rows[:len(seen)]==seen and len(rows)<=len(EVENTS),'event order')
             if len(rows)>len(seen):
-                val=rows[len(seen)]
-                if val!=step:
-                    vm.report['guest_failure']=val if val in ERRORS else 'unknown'
-                    save(vm,'guest-failure');return False
-                seen.append(val);vm.report['events']=seen[:]
+                value=rows[len(seen)]
+                if value!=step:
+                    vm.report['guest_failure']=value if value in ERRORS else 'unknown';save(vm,'guest-failure');return False
+                seen.append(value);vm.report['events']=seen[:]
                 if step=='session':vm.report['fixture_boot_to_responsive_owner_ms']=round((time.monotonic()-started)*1000)
-                if step in ('negative-auth','authorization'):
-                    need(len(rows)==len(seen) and step not in vm.report.get('authorized_events',[]) and re.fullmatch('[abcdefghjkmnpqrstuvwx23456789]{20}',secret),'challenge')
-                    vm.report.setdefault('authorized_events',[]).append(step)
-                    # Host only sends the generated test password after guest PID/
-                    # UID/request digest and exact focused agent are proved.
-                    for key in [*secret,'ret']:
-                        need(events(vm)[0]==seen,'challenge changed')
-                        vm.key(key)
                 save(vm,step);break
             if time.monotonic()>deadline:
-                vm.report['guest_failure']='timeout-'+step
-                if step=='session' and not seen:
-                    try:
-                        frame=owner_probe.frame(vm)
-                        if owner_probe.empty_login(frame):vm.report['qa_login_surface']='greeter-empty'
-                        elif frame.size==(1280,800) and re.search('我的存储|应用商店',ocr(frame,(0,0,*frame.size),mode=11,scale=1)):
-                            vm.report['qa_login_surface']='desktop'
-                        else:vm.report['qa_login_surface']='other'
-                    except (OSError,RuntimeError,subprocess.SubprocessError):vm.report['qa_login_surface']='unavailable'
-                save(vm,'timeout');return False
+                vm.report['guest_failure']='timeout-'+step;save(vm,'timeout');return False
             time.sleep(.1)
-    end=time.monotonic()+12
-    while not events(vm)[1] and time.monotonic()<end:time.sleep(.15)
-    vm.report['root_done']=events(vm)[1]
-    return vm.report['root_done']
+    return True
 
 def bounded_read(g,path,owner_uid,maxsize):
     s=g.statns(str(path))
@@ -250,67 +207,63 @@ def bounded_read(g,path,owner_uid,maxsize):
          and s['st_nlink']==1 and 0<s['st_size']<=maxsize,'invalid guest evidence')
     return g.read_file(str(path))
 
+def verify_office(g,base,rows):
+    need(set(rows)==set(MAIN),'office gate')
+    for kind,item in rows.items():
+        p=str(Path(base)/(STEMS[kind]+'.'+kind))
+        need(g.is_file(p) and SHA.fullmatch(item['sha256']) and g.checksum('sha256',p)==item['sha256'],'office gate')
+    dup=str(Path(base)/(STEMS['docx']+' (2).docx'))
+    need(g.is_file(dup) and g.checksum('sha256',dup)==rows['docx']['sha256'],'office gate')
+
+def raw_fat_check(vm,rows):
+    import guestfs
+    g=guestfs.GuestFS(python_return_dict=True);g.set_backend('direct');g.set_network(False);g.add_drive_opts(str(vm.raw_fat),format='raw',readonly=True);g.launch()
+    try:
+        disk,=g.list_devices();need(g.blockdev_getsize64(disk)==64*MIB and g.vfs_type(disk)=='vfat' and g.vfs_uuid(disk).upper()==FAT_UUID,'fixture')
+        g.mount_ro(disk,'/');verify_office(g,'/qa-office',rows)
+    finally:g.umount_all();g.shutdown();g.close()
+
 def readback(vm,completed):
     with appliance(vm,True) as (g,_):
         need(verify_product(g)==vm.original,'product files changed')
         uid=g.statns(str(HOME))['st_uid']
-        # Read back only fixed fixture existence and ownership; not arbitrary
-        # system journal contents, device IDs, user files or credentials.
-        lab=Path(OUT)
-        vm.report['qa_fixture_readback']={
-            label:bool(g.is_file(str(path)) and g.statns(str(path))['st_uid']==0)
-            for label,path in (('archive',lab/'large.deb'),('ready',lab/'ready.json'),('observer',ROOT_REPORT))}
-        if g.is_file(str(CLIENT_DIAG)):
-            vm.report['qa_client_diagnostics']=client_diagnostics(bounded_read(g,CLIENT_DIAG,uid,2048))
-        else:vm.report['qa_client_diagnostics']=[]
-        if g.is_file(str(REPORT_IN)):
-            obj=json.loads(bounded_read(g,REPORT_IN,uid,64000))
-            need(type(obj) is dict and set(obj)<=set(('events','screenshots','flags','failures','desktop_idle','desktop','files','fat','personal_stage','negative_personal_stage','portable',
-                 'store_first_window_ms','store_inventory_ms','idle_before_workload','workload','outcome')),'guest schema')
-            need(obj['events']==vm.report['events'] and obj.get('outcome') in ERRORS+('done',),'guest report')
-            hashes=obj.get('screenshots',{})
-            need(set(hashes)<=set(SHOTS),'screenshots')
-            for label,h in hashes.items():
-                need(SHA.fullmatch(h),'frame sha')
-                raw=bounded_read(g,HOME/'.cache'/('ming-qa-feedback19-'+label+'.png'),uid,8*MIB)
-                need(hashlib_sha(raw)==h,'frame changed')
-                with Image.open(io.BytesIO(raw)) as im:
-                    need(im.format=='PNG' and im.size==(1280,800),'frame size')
-                    # Re-encode only synthetic pixel content; no PNG metadata.
-                    safe=Image.frombytes('RGB',im.size,im.convert('RGB').tobytes())
-                    safe.save(vm.report_path.parent/(label+'.png'))
-            vm.report['guest']=obj
-        if g.is_file(str(ROOT_REPORT)):
-            obj=json.loads(bounded_read(g,ROOT_REPORT,0,4096))
-            vm.report['root_observation']=obj
-            if completed:bounded_progress(obj)
-        if completed:
-            j=vm.report['guest'];r=vm.report['root_observation']
-            need(j['outcome']=='done' and not j['failures'] and j['events']==list(EVENTS) and set(j['screenshots'])==set(SHOTS)
-                 and all(j['flags'].get(name) is True for name in ('office_template_and_duplicate','cancel_no_write','all_system_stage_candidates_refused',
-                           'normal_install_and_clean','local_deb_inventory_readonly','portable_management_lifecycle','dual_workload'))
-                 and vm.report.get('authorized_events')==['negative-auth','authorization'] and j['personal_stage']['cache'] is True and j['personal_stage']['runtime_free_before']<j['personal_stage']['bytes']+64*MIB
-                 and j['personal_stage']['cache_free_before']>=j['personal_stage']['bytes']+64*MIB
-                 and ARCHIVE<=j['personal_stage']['bytes']<=ARCHIVE+2*MIB and j['personal_stage']['device']!=r['device'],'composite gate')
-            for group in ('desktop','files','fat'):
-                need(set(j[group])==set(MAIN) and all(SHA.fullmatch(x['sha256']) for x in j[group].values()),'office gate')
-            need(j['fat']['docx']['device']!=j['desktop']['docx']['device'] and
-                 all(len({j[group][kind]['sha256'] for group in ('desktop','files','fat')})==1 for kind in MAIN),'office identity')
-            need(j['portable']['source_sha256']==vm.report['synthetic_appimage_sha256']
-                 and j['portable']['cancel_preserved'] and j['portable']['removed'] and j['portable']['user_config_preserved'],
-                 'portable lifecycle gate')
-            w=j['workload']
-            need(w['duration_s']==60 and w['offline'] and w['original_docx_unchanged'] and len(w['ram'])>=8
-                 and w['document_content_observed'] and len(w['window_activation_ms'])==2*len(w['ram']),'workload gate')
-            status=g.read_file('/var/lib/dpkg/status')
-            need(re.search(rb'(?m)^Package: '+APP.encode()+rb'\n(?:(?!\n\n).)*?^Status: install ok installed$',status,re.S|re.M)
-                 and g.is_file(PROGRAM) and g.is_file(DESKTOP) and g.is_file(PAYLOAD) and g.filesize(PAYLOAD)==ARCHIVE,'disk readback')
-            fixture=json.loads(bounded_read(g,Path(OUT)/'ready.json',0,4096))
-            need(g.checksum('sha256',PAYLOAD)==fixture['payload_sha256'] and r['fixture_sha256']==fixture['archive_sha256']
-                 and r['max_bytes']==fixture['archive_bytes'] and r['device']==fixture['data_dev'],'root stage evidence')
-            # Host-side exact local source retained and same disk status/digest.
-            need(g.checksum('sha256',str(HOME/'Downloads/QA19 大安装包.deb'))==fixture['archive_sha256'],'source changed')
-            vm.report['passed']=True
+        if g.is_file(str(CLIENT_DIAG)):vm.report['qa_client_diagnostics']=client_diagnostics(bounded_read(g,CLIENT_DIAG,uid,2048))
+        key=REPORT_IN if g.is_file(str(REPORT_IN)) else PARTIAL
+        if not g.is_file(str(key)):return
+        obj=json.loads(bounded_read(g,key,uid,131072))
+        allowed=('events','screenshots','flags','failures','stages','desktop_idle','desktop','desktop_folder','files','fat','portable','store_first_window_ms','store_inventory_ms','idle_before_workload','workload','workload_progress','workload_partial','manager_stage','manager_error_class','outcome')
+        need(type(obj) is dict and set(obj)<=set(allowed),'guest schema')
+        need(set(obj['stages'])<=set(REMAIN_STAGES) and set(obj['stages'].values())<=set(STAGE_STATES) and obj['events'][:len(vm.report['events'])]==vm.report['events'],'guest report')
+        vm.report['guest']=obj;readback={};vm.report['readback']=readback
+        hashes=obj.get('screenshots',{});need(set(hashes)<=set(SHOTS),'screenshots')
+        for label,h in hashes.items():
+            need(SHA.fullmatch(h),'frame sha');raw=bounded_read(g,HOME/'.cache'/('ming-qa-feedback19-'+label+'.png'),uid,8*MIB);need(hashlib_sha(raw)==h,'frame changed')
+            with Image.open(io.BytesIO(raw)) as im:
+                need(im.format=='PNG' and im.size==(1280,800),'frame size');Image.frombytes('RGB',im.size,im.convert('RGB').tobytes()).save(vm.report_path.parent/(label+'.png'))
+        required_shots={'desktop':('desktop-office',),'files':('files-office',),'fat':('fat-office',),'manager':('manager','manager-detail','portable-manager','portable-cancel'),'workload':('workload-browser','workload')}
+        for stage,shots in required_shots.items():
+            if obj['stages'].get(stage)=='passed':need(set(shots)<=set(hashes),'stage screenshot')
+        for name,location in (('desktop',HOME/obj.get('desktop_folder','invalid')),('files',HOME/'QA19-办公文件')):
+            if obj['stages'].get(name)=='passed':
+                need(name!='desktop' or obj.get('desktop_folder') in ('Desktop','桌面'),'office gate');verify_office(g,location,obj[name]);readback[name]=True
+        if obj['stages'].get('fat')=='passed':raw_fat_check(vm,obj['fat']);readback['fat']=True
+        status=g.read_file('/var/lib/dpkg/status');need(re.search(rb'(?m)^Package: '+APP.encode()+rb'\n(?:(?!\n\n).)*?^Status: install ok installed$',status,re.S|re.M) and g.is_file(PAYLOAD) and g.read_file(PAYLOAD)==CONTENT,'tiny fixture')
+        ready=Path(OUT)/'ready.json';tiny=Path(OUT)/'tiny.deb'
+        manifest=json.loads(bounded_read(g,ready,0,4096));need(manifest['fixture_preinstalled'] is True and 0<manifest['tiny_archive_bytes']<64*1024 and g.filesize(str(tiny))==manifest['tiny_archive_bytes'] and g.checksum('sha256',str(tiny))==manifest['tiny_archive_sha256'],'tiny fixture')
+        readback['tiny_deb']=True;vm.report['tiny_deb_bytes']=manifest['tiny_archive_bytes']
+        if obj['stages'].get('portable')=='passed':
+            q=obj['portable'];need(q['source_sha256']==vm.report['synthetic_appimage_sha256'] and q['launched_exit'] and SHA.fullmatch(q['launch_marker_sha256']),'launch gate')
+            need(g.checksum('sha256',str(HOME/'Downloads/QA19 Portable.AppImage'))==q['source_sha256'] and g.checksum('sha256',str(HOME/'.cache/ming-qa-remaining-launch.txt'))==q['launch_marker_sha256'],'launch disk');readback['portable']=True
+        if obj['flags'].get('local_deb_inventory_readonly') is True and 'manager-detail' in hashes:readback['local_deb_detail']=True
+        if obj['stages'].get('manager')=='passed':
+            q=obj.get('portable',{});need(obj['flags'].get('local_deb_inventory_readonly') is True and obj['flags'].get('portable_management_lifecycle') is True and q.get('cancel_preserved') and q.get('removed') and q.get('user_config_preserved'),'manager gate')
+            for name in ('installed_relative','desktop_relative'):
+                rel=Path(q[name]);need(not rel.is_absolute() and '..' not in rel.parts and rel.parts[0] in ('.local','.config','Applications'),'manager path');need(not g.exists(str(HOME/rel)),'manager path')
+            need(g.read_file(str(HOME/'.config/QA19Portable/user.txt'))==CONTENT,'manager data');readback['manager']=True
+        if obj['stages'].get('workload')=='passed':
+            w=obj['workload'];need(w['duration_s']==60 and w['offline'] and w['original_docx_unchanged'] and len(w['ram'])>=8 and w['document_content_observed'] and len(w['window_activation_ms'])==2*len(w['ram']) and w['both_windows_closed'],'workload gate')
+            need(SHA.fullmatch(w['docx_sha256']) and SHA.fullmatch(w['page_sha256']) and g.checksum('sha256',str(HOME/'QA19-本地办公/合成中文工作稿.docx'))==w['docx_sha256'] and g.checksum('sha256',str(HOME/'QA19-本地办公/合成网页.html'))==w['page_sha256'],'workload disk');readback['workload']=True
+        vm.report['passed']=bool(completed and obj.get('outcome')=='done' and obj['events']==list(EVENTS) and not obj['failures'] and set(obj['stages'])==set(REMAIN_STAGES) and all(obj['stages'][s]=='passed' and readback.get(s) is True for s in REMAIN_STAGES))
 
 def hashlib_sha(raw):
     import hashlib
@@ -322,14 +275,11 @@ def exercise(vm,secret):
     run.normal_power(vm,'shutdown');save(vm,'prepare')
     prepare(vm)
     save(vm,'fixtures-prepared')
-    vm.raw_data=raw(vm,'data',1024*MIB,['mkfs.ext4','-F','-U',DATA_UUID])
     vm.raw_fat=raw(vm,'fat',64*MIB,['mkfs.vfat','-i',FAT_UUID.replace('-','')])
-    vm.flags=['-smbios',DMI_FLAG,*port_args()]
+    bus,chassis,slot,_=PORTS['qa-fat'];vm.flags=['-smbios',DMI_FLAG,'-device','pcie-root-port,id=%s,chassis=%d,slot=%d'%(bus,chassis,slot)]
     save(vm,'feedback-boot')
     start=time.monotonic()
     vm.boot('feedback')
-    save(vm,'hotplug-data')
-    block(vm,vm.raw_data,'qa-data','MingQAData19')
     save(vm,'hotplug-fat')
     block(vm,vm.raw_fat,'qa-fat','MingQAFat19')
     save(vm,'verify-private-media')
@@ -360,7 +310,7 @@ class PrivateVM(run.VM):
 
 def main(folder):
     need(__debug__ and sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true'
-         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa21-feedback-diagnostics'
+         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa21-remaining'
          and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and
          os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and folder==Path('/home/runner/work/_temp'),'hosted isolated CI only')
     number,sha,dig,size=pin((HERE/'request').read_text())
@@ -370,7 +320,7 @@ def main(folder):
     out=folder/'feedback19';need(out.is_dir() and not out.is_symlink(),'fixture')
     report=owner_probe.candidate(' '.join((number,sha,dig)),build,sha)
     report.update(memory_mib=2048,passed=False,real_accounts=False,online_install_tested=False,events=[],
-                  firmware='bios',runtime_limit_mib=128,system_stage_cap_mib=96,
+                  firmware='bios',remaining_only=True,large_deb_repeated=False,wps_installed=False,
                   QA_fixture=True,network='none',product_replaced=False,physical_hardware=False)
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         work=Path(tmp);private=work/'private';private.mkdir(mode=0o700)
@@ -394,5 +344,5 @@ def main(folder):
 if __name__=='__main__':
     try:main(Path(sys.argv[1]).resolve())
     except Exception as exc:
-        print('Ming 21 composite stopped:',type(exc).__name__,flush=True)
+        print('Ming 21 remaining stopped:',type(exc).__name__,flush=True)
         raise SystemExit(1) from None

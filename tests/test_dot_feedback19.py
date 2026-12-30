@@ -70,6 +70,28 @@ class Feedback19(unittest.TestCase):
         for forged in (b'private:path\n',b'identity:ok\nidentity:ok\n',b'session:secret\n',b'x'*2049):
             with self.assertRaises(RuntimeError):m.client_diagnostics(forged)
 
+    def test_remaining_phase_receipts_are_monotonic_and_never_fake_success(self):
+        phases={}
+        with self.assertRaises(RuntimeError):m.stage_receipt(phases,'desktop','passed')
+        m.stage_receipt(phases,'desktop','running');m.stage_receipt(phases,'desktop','failed')
+        with self.assertRaises(RuntimeError):m.stage_receipt(phases,'desktop','passed')
+        m.stage_receipt(phases,'files','running');m.stage_receipt(phases,'files','passed')
+        self.assertEqual(phases,{'desktop':'failed','files':'passed'})
+        self.assertNotIn('installed',m.EVENTS)
+        self.assertGreaterEqual(m.BUDGETS['portable'],100)
+        self.assertGreaterEqual(m.BUDGETS['manager'],210)
+        self.assertGreaterEqual(m.BUDGETS['workload'],280)
+    def test_remaining_fixture_has_no_large_installer_or_auth_path(self):
+        import ast
+        base=P.parent
+        guest=ast.parse((base/'guest.py').read_text())
+        main=next(n for n in guest.body if isinstance(n,ast.FunctionDef) and n.name=='main')
+        callnames={n.func.id for n in ast.walk(main) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)}
+        self.assertNotIn('install',callnames)
+        root=ast.parse((base/'setup.py').read_text())
+        setup=next(n for n in root.body if isinstance(n,ast.FunctionDef) and n.name=='create')
+        self.assertNotIn('ARCHIVE',{n.id for n in ast.walk(setup) if isinstance(n,ast.Name)})
+        self.assertNotIn('tmpfs',{n.value for n in ast.walk(setup) if isinstance(n,ast.Constant)})
     def test_mem_metrics(self):
         row='MemTotal: 2048000 kB\nMemAvailable: 500000 kB\nSwapTotal: 1000 kB\nSwapFree: 900 kB'
         self.assertEqual(m.read_mem(row,'some avg10=0.01 avg60=0.00')['swap_used'],102400)

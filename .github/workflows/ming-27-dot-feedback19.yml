@@ -1,14 +1,14 @@
-name: Ming 27 exact candidate 21 private composite feedback socket repair
+name: Ming 27 exact candidate 21 private remaining Office management and workload
 on:
   push:
-    branches: [dot/qa21-feedback-diagnostics]
-    paths: ['tools/qa/dot-feedback19/wire-repair-request']
+    branches: [dot/qa21-remaining]
+    paths: ['tools/qa/dot-feedback19/remaining-request']
 permissions:
   actions: read
   contents: read
 jobs:
   feedback19:
-    if: github.repository=='bzm2008/ming-os' && github.ref=='refs/heads/dot/qa21-feedback-diagnostics'
+    if: github.repository=='bzm2008/ming-os' && github.ref=='refs/heads/dot/qa21-remaining'
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     steps:
@@ -22,6 +22,7 @@ jobs:
           echo '{"passed":false,"stage":"pin"}' > "$RUNNER_TEMP/feedback19/report.json"
           cmp tools/qa/dot-feedback19/request tools/qa/dot-feedback19/diagnostic-request
           cmp tools/qa/dot-feedback19/request tools/qa/dot-feedback19/wire-repair-request
+          cmp tools/qa/dot-feedback19/request tools/qa/dot-feedback19/remaining-request
           python3 -B -m unittest discover -s tests -p test_dot_feedback19.py
           python3 -B -c 'import sys; sys.path.insert(0,"tools/qa/dot-feedback19"); from case import pin; from pathlib import Path; print(pin(Path("tools/qa/dot-feedback19/request").read_text()))'
       - id: image
@@ -67,7 +68,7 @@ jobs:
           if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
             sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
           fi
-      - name: One fresh installed 2 GiB VM, then bounded composite feedback
+      - name: One fresh 2 GiB VM, Office then bounded management and local workload
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
         run: |
@@ -77,14 +78,16 @@ jobs:
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -IB tools/qa/dot-feedback19/host.py "$RUNNER_TEMP"
           jq -e '.passed and .stage=="verified" and .memory_mib==2048 and .network=="none" and
-            .guest.flags.office_template_and_duplicate and .guest.flags.cancel_no_write and
-            .guest.flags.all_system_stage_candidates_refused and .guest.flags.normal_install_and_clean and .guest.flags.local_deb_inventory_readonly and .guest.flags.portable_management_lifecycle and
-            .guest.flags.dual_workload and .root_observation.clean and .root_observation.path_kind=="approved-data" and
-            (.online_install_tested==false) and (.product_replaced==false)' "$RUNNER_TEMP/feedback19/report.json"
+            .remaining_only and (.large_deb_repeated==false) and (.wps_installed==false) and
+            .guest.flags.office_template_and_duplicate and .guest.flags.local_deb_inventory_readonly and
+            .guest.flags.portable_management_lifecycle and .guest.flags.dual_workload and
+            .readback.desktop and .readback.files and .readback.fat and .readback.portable and
+            .readback.manager and .readback.workload and .guest.portable.launched_exit and
+            .guest.workload.both_windows_closed and (.product_replaced==false)' "$RUNNER_TEMP/feedback19/report.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming27-dot-feedback21-wire-repair
+          name: ming27-dot-feedback21-remaining
           path: ${{ runner.temp }}/feedback19/
           if-no-files-found: error
           retention-days: 14

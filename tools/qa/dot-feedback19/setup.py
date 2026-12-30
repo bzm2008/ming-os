@@ -58,55 +58,29 @@ def fresh_json(path,obj,mode=0o644):
     path.chmod(mode)
 
 def create():
-    user=guarded()
-    setup_phase('identity','package')
-    need(not LAB.exists() and not Path(DATA).exists() and not Path(FAT).exists(),'fixture')
+    user=guarded();setup_phase('identity','package')
+    need(not LAB.exists() and not Path(FAT).exists() and pkgstate()=='absent','fixture')
     LAB.mkdir(mode=0o755)
-    staging=LAB/'package'; (staging/'DEBIAN').mkdir(parents=True)
-    (staging/'DEBIAN/control').write_text(f'Package: {APP}\nVersion: {VERSION}\nArchitecture: amd64\nInstalled-Size: {ARCHIVE//1024+16}\nMaintainer: Ming QA <qa@example.invalid>\nDescription: Synthetic offline space QA\n')
-    for target,data,mode in ((PROGRAM,b'#!/bin/sh\nexit 0\n',0o755),
-                             (DESKTOP,f'[Desktop Entry]\nType=Application\nName={TITLE}\nName[zh_CN]={TITLE}\nExec={PROGRAM}\nIcon=utilities-terminal\nCategories=Utility;\nTerminal=false\n'.encode(),0o644)):
-        p=staging/target.lstrip('/');p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data);p.chmod(mode)
-    payload=staging/PAYLOAD.lstrip('/');payload.parent.mkdir(parents=True)
-    generator=random.Random(19)
-    with payload.open('xb') as f:
-        for _ in range(ARCHIVE//MIB):f.write(generator.randbytes(MIB))
-    payload_digest=digest(payload)
-    archive=LAB/'large.deb'
-    cmd('dpkg-deb','--root-owner-group','-Znone','--build',str(staging),str(archive),timeout=75)
-    need(ARCHIVE<archive.stat().st_size<ARCHIVE+2*MIB and cmd('dpkg-deb','-f',str(archive),'Package')==APP,'fixture')
-    archive.chmod(0o644)
+    staging=LAB/'package';(staging/'DEBIAN').mkdir(parents=True)
+    (staging/'DEBIAN/control').write_text(f'Package: {APP}\nVersion: {VERSION}\nArchitecture: amd64\nInstalled-Size: 16\nMaintainer: Ming QA <qa@example.invalid>\nDescription: Synthetic read-only store inventory fixture\n')
+    for target,body,mode in ((PROGRAM,b'#!/bin/sh\nexit 0\n',0o755),
+            (DESKTOP,f'[Desktop Entry]\nType=Application\nName={TITLE}\nName[zh_CN]={TITLE}\nExec={PROGRAM}\nIcon=utilities-terminal\nCategories=Utility;\nTerminal=false\n'.encode(),0o644),
+            (PAYLOAD,CONTENT,0o644)):
+        p=staging/target.lstrip('/');p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(body);p.chmod(mode)
+    archive=LAB/'tiny.deb'
+    cmd('dpkg-deb','--root-owner-group','-Znone','--build',str(staging),str(archive),timeout=25)
+    need(0<archive.stat().st_size<64*1024 and cmd('dpkg-deb','-f',str(archive),'Package')==APP,'fixture')
+    # Test inventory only, not another user installation or any vendor package.
+    cmd('dpkg','-i',str(archive),timeout=30)
+    need(pkgstate()=='installed 1.0 amd64' and no_audit() and Path(PAYLOAD).read_bytes()==CONTENT,'fixture')
     setup_phase('package','devices')
-    # QMP hotplugs only two fixed, synthetic files AFTER normal installation.
-    data=safe_device(DATA_UUID,'MingQAData19',1024*MIB)
     fat=safe_device(FAT_UUID,'MingQAFat19',64*MIB)
-    setup_phase('devices','mounts')
-    Path(DATA).mkdir(parents=True,mode=0o755,exist_ok=False)
-    Path(FAT).mkdir(mode=0o755)
-    cmd('mount','-t','ext4','-o','rw,nosuid,nodev,noexec',data,DATA)
+    setup_phase('devices','mounts');Path(FAT).mkdir(mode=0o755)
     cmd('mount','-t','vfat','-o',f'rw,nosuid,nodev,noexec,uid={user.pw_uid},gid={user.pw_gid},fmask=0077,dmask=0077',fat,FAT)
-    need(Path(DATA).stat().st_uid==0 and Path(FAT).stat().st_uid==user.pw_uid,'fixture')
-    directory=Path(DATA)/user.pw_name;directory.mkdir(mode=0o700);os.chown(directory,user.pw_uid,user.pw_gid)
-    if CONF.exists():
-        need(CONF.is_file() and CONF.resolve()==CONF and CONF.stat().st_uid==0 and not CONF.stat().st_mode&0o022 and
-             json.loads(CONF.read_text()).get('joined')==[],'fixture')
-        CONF.write_text(json.dumps({'joined':[]}))
-    else:fresh_json(CONF,{'joined':[]})
-    # Only dedicated test VM. Deliberately limit both root staging anchors,
-    # leave real /, /var, /home and the sole approved external ext4 ample.
-    setup_phase('mounts','space')
-    cmd('mount','-t','tmpfs','-o','size=96m,mode=0755,nosuid,nodev','ming-qa19-cache','/var/cache')
-    cmd('mount','-t','tmpfs','-o','size=96m,mode=1777,nosuid,nodev','ming-qa19-tmp','/var/tmp')
-    apt=Path('/var/cache/apt/archives/partial');apt.mkdir(parents=True,mode=0o700)
-    au=pwd.getpwnam('_apt');os.chown(apt,au.pw_uid,0)
-    caps={k:free(p) for k,p in (('cache','/var/cache'),('tmp','/var/tmp'),('data',DATA))}
-    need(caps['cache']<ARCHIVE+64*MIB and caps['tmp']<ARCHIVE+64*MIB and caps['data']>ARCHIVE+64*MIB,'fixture')
-    fatdoc=Path(FAT)/'qa-office';fatdoc.mkdir()
-    need(fatdoc.stat().st_uid==user.pw_uid,'fixture')
-    manifest={'archive_bytes':archive.stat().st_size,'archive_sha256':digest(archive),'payload_sha256':payload_digest,
-              'data_dev':Path(DATA).stat().st_dev,'fat_dev':Path(FAT).stat().st_dev,'caps':caps}
-    setup_phase('space','ready')
-    fresh_json(READY,manifest)
+    need(Path(FAT).stat().st_uid==user.pw_uid,'fixture')
+    fatdoc=Path(FAT)/'qa-office';fatdoc.mkdir();need(fatdoc.stat().st_uid==user.pw_uid,'fixture')
+    setup_phase('mounts','ready')
+    fresh_json(READY,{'tiny_archive_sha256':digest(archive),'tiny_archive_bytes':archive.stat().st_size,'fat_dev':Path(FAT).stat().st_dev,'fixture_preinstalled':True})
     setup_phase('ready')
 
 def free(p):

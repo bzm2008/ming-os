@@ -11,9 +11,10 @@ READY=Path(OUT)/'ready.json'
 WIRE='/run/ming-qa-feedback19/events'
 PROBE=Path(ROOT)/'guest.py'
 UID=os.getuid()
-data=dict(events=[],screenshots={},flags={},failures={})
+data=dict(events=[],screenshots={},flags={},failures={},stages={})
 portable=None
 DIAG=CACHE/'ming-qa-feedback19-client-phase'
+PARTIAL=CACHE/CHECKPOINT
 client_stage='identity'
 relay_stage='identity'
 client_identity_valid=False
@@ -74,9 +75,17 @@ def send(event):
     with socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM) as channel:
         channel.sendto(event.encode('ascii'),WIRE)
 
+def checkpoint():
+    need(CACHE.resolve()==CACHE and CACHE.stat().st_uid==UID,'identity')
+    tmp=PARTIAL.with_suffix('.tmp')
+    fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'w') as f:json.dump(data,f);f.flush();os.fsync(f.fileno())
+    tmp.replace(PARTIAL)
+
 def mark(event):
     need(event==EVENTS[len(data['events'])],'identity')
-    data['events'].append(event);send(event)
+    data['events'].append(event);checkpoint();send(event)
+
 
 def finish(outcome):
     if outcome not in ERRORS+('done',):outcome='unexpected'
@@ -84,6 +93,7 @@ def finish(outcome):
     if outcome=='done':
         need(data['events']==list(EVENTS[:-1]),'identity')
         data['events'].append('done')
+    checkpoint()
     with REPORT.open('x') as f:
         json.dump(data,f);f.flush();os.fsync(f.fileno())
     if outcome=='done':send('done')
@@ -113,7 +123,7 @@ def screen(label):
     path=CACHE/('ming-qa-feedback19-'+label+'.png')
     need(not path.exists(),'fixture')
     command('scrot',str(path))
-    data['screenshots'][label]=digest(path)
+    data['screenshots'][label]=digest(path);checkpoint()
 
 def rects(label):
     hits=[];desktop=Atspi.get_desktop(0)
@@ -237,7 +247,7 @@ def files(directory,shot):
     need(len(d)==4,'office-failed');x,y,w,h=[int(d[k]) for k in ('X','Y','WIDTH','HEIGHT')]
     pts=[(min(1240,x+int(w*.82)),min(750,y+int(h*f))) for f in (.75,.62,.87)]
     try:return create_all(directory,pts,shot)
-    finally:wm_close(wid);proc.wait(timeout=20)
+    finally:wm_close(wid);need(proc.wait(timeout=20)==0,'office-failed')
 
 def office_gui():
     path=Path(command('xdg-user-dir','DESKTOP'))
@@ -419,7 +429,22 @@ def portable_install():
     need(digest(Path(portable['installed_file']))==sha and Path(portable['desktop_file']).is_file(),'manager-failed')
     portable_config=HOME/'.config/QA19Portable/user.txt';portable_config.parent.mkdir(mode=0o700)
     portable_config.write_bytes(CONTENT)
-    data['portable']={'source_sha256':sha,'cancel_preserved':False,'removed':False,'user_config_preserved':False}
+    install_path=Path(portable['installed_file']);desktop_path=Path(portable['desktop_file'])
+    need(install_path.is_relative_to(HOME) and desktop_path.is_relative_to(HOME) and install_path.resolve()==install_path and desktop_path.resolve()==desktop_path,'manager-failed')
+    data['portable']={'source_sha256':sha,'cancel_preserved':False,'removed':False,'user_config_preserved':False,
+                      'installed_relative':str(install_path.relative_to(HOME)),'desktop_relative':str(desktop_path.relative_to(HOME))}
+    marker=CACHE/'ming-qa-remaining-launch.txt';need(not marker.exists(),'manager-failed')
+    env=dict(os.environ,MING_QA_RESULT=str(marker))
+    cp=subprocess.run(['gio','launch',str(desktop_path)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
+    need(cp.returncode==0,'manager-failed')
+    wait(lambda:marker.is_file() and marker.read_text().splitlines()==['version1',portable['run_mode']],20)
+    def stopped():
+        for proc in Path('/proc').iterdir():
+            try:
+                if proc.name.isdigit() and proc.stat().st_uid==UID and os.fsencode(install_path) in proc.joinpath('cmdline').read_bytes():return False
+            except (OSError,PermissionError):pass
+        return True
+    wait(stopped,12);data['portable']['launch_marker_sha256']=digest(marker);data['portable']['launched_exit']=True;checkpoint()
 
 
 def manage():
@@ -427,7 +452,9 @@ def manage():
     errors=[]
     def tick():
         try:
-            need(time.monotonic()-state['start']<140,'manager-failed')
+            if data.get('manager_stage')!=state['step']:
+                data['manager_stage']=state['step'];checkpoint()
+            need(time.monotonic()-state['start']<175,'manager-failed')
             if state['step'] in ('portable-open','portable-cancel','portable-open-again','portable-confirm','portable-removed'):
                 wid=owned_window('^软件安装$',b'center.py')
                 # UI launchers can execute the compatibility center through
@@ -490,6 +517,7 @@ def manage():
                 back=button(w,'返回')
                 if APP not in text or not back:return True
                 need('未能从受信任的商店目录核实来源' in text and not button(w,'卸载'),'manager-failed')
+                data['flags']['local_deb_inventory_readonly']=True
                 screen('manager-detail');state['step']='back';ui['activate'](back);return True
             if state['step']=='back':
                 if not any('Debian 软件包' in v for v in values):return True
@@ -507,8 +535,8 @@ def manage():
                      and button(rows[0],'管理'),'manager-failed')
                 state['step']='portable-open';ui['activate'](button(rows[0],'管理'));return True
             return True
-        except Exception:
-            errors.append(True)
+        except Exception as exc:
+            errors.append(True);data['manager_error_class']=diagnostic_result(exc);checkpoint()
             w=main_window()
             if w:w.close()
             return False
@@ -517,7 +545,6 @@ def manage():
     try:runpy.run_path(STORE,run_name='__main__')
     except SystemExit as exc:need(exc.code==0,'manager-failed')
     need(state['visited'] and not errors and no_audit() and pkgstate()=='installed 1.0 amd64','manager-failed')
-    mark('manager')
 
 def owned_window(pattern,needle):
     matches=command('xdotool','search','--onlyvisible','--name',pattern,allowed=(0,1)).splitlines()
@@ -535,7 +562,7 @@ def activate(wid):
     return round((time.monotonic()-start)*1000)
 
 def workload():
-    ready();data['idle_before_workload']=mem()
+    ready();data['idle_before_workload']=mem();data['workload_progress']='launch-browser';checkpoint()
     folder=HOME/'QA19-本地办公';folder.mkdir(mode=0o700)
     doc=folder/'合成中文工作稿.docx'
     import docx
@@ -544,14 +571,14 @@ def workload():
     for i in range(80):D.add_paragraph(f'第{i+1}段：本地合成文字，仅用于检验浏览器与文档同时运行。')
     D.save(doc);dh=digest(doc)
     page=folder/'合成网页.html'
-    page.write_text('<!doctype html><meta charset=utf-8><title>Ming QA Local 19</title><h1>本地中文页面</h1>'+('<p>离线阅读与办公测试。</p>'*100),encoding='utf-8')
+    page.write_text('<!doctype html><meta charset=utf-8><title>Ming QA Local 19</title><h1>本地中文页面</h1>'+('<p>离线阅读与办公测试。</p>'*100),encoding='utf-8');ph=digest(page)
     br=Gio.DesktopAppInfo.new('ming-browser.desktop')
     pap=Gio.DesktopAppInfo.new('papyrus-workbench.desktop')
     need(br is not None and pap is not None,'workload-failed')
     start=time.monotonic()
     need(br.launch_uris([page.as_uri()],None),'workload-failed')
     bw=wait(lambda:owned_window('Ming QA Local 19',b'firefox'),55)
-    browser_ms=round((time.monotonic()-start)*1000)
+    browser_ms=round((time.monotonic()-start)*1000);data['workload_progress']='launch-papyrus';checkpoint()
     start=time.monotonic()
     need(pap.launch([Gio.File.new_for_path(str(doc))],None),'workload-failed')
     pw=wait(lambda:owned_window('^Papyrus',b'workbench'),55)
@@ -562,26 +589,29 @@ def workload():
         if len(match)==1:click(*match[0])
     except TimeoutError:pass
     papyrus_ms=round((time.monotonic()-start)*1000)
-    need(digest(doc)==dh,'workload-failed')
+    need(digest(doc)==dh,'workload-failed');data['workload_progress']='observe-document';checkpoint()
     # A live app title alone is not proof of opening the supplied local DOCX.
     # Observe the exact synthetic heading via the owned Papyrus accessibility
     # tree, or fail without claiming content rendering.
     need(wait(lambda:content_visible(pw,'中文日常办公验收') or content_visible(pw,'合成中文工作稿'),35),'workload-failed')
+    data['workload_progress']='sample-60s';checkpoint()
     samples=[];latencies=[];deadline=time.monotonic()+60
     while time.monotonic()<deadline:
         need(owned_window('Ming QA Local 19',b'firefox')==bw and owned_window('^Papyrus',b'workbench')==pw,'workload-failed')
         latencies.extend([activate(bw),activate(pw)])
-        samples.append(mem())
+        samples.append(mem());data['workload_partial']={'ram':samples,'window_activation_ms':latencies};checkpoint()
         time.sleep(min(4.6,max(0,deadline-time.monotonic())))
-    need(len(samples)>=8 and no_audit() and digest(doc)==dh,'workload-failed')
+    need(len(samples)>=8 and no_audit() and digest(doc)==dh and digest(page)==ph,'workload-failed')
     activate(bw);screen('workload-browser')
     activate(pw);screen('workload')
+    # Close only the exact user-owned windows we opened, never arbitrary apps.
+    wm_close(pw);wm_close(bw)
+    need(digest(doc)==dh and digest(page)==ph,'workload-failed')
     data['workload']={'duration_s':60,'browser_open_ms':browser_ms,'papyrus_open_or_preview_ms':papyrus_ms,
                       'ram':samples,'window_activation_ms':latencies,'offline':True,'original_docx_unchanged':True,
-                      'input_to_frame_measured':False,'document_content_observed':True}
+                      'input_to_frame_measured':False,'document_content_observed':True,'docx_sha256':dh,'page_sha256':ph,'both_windows_closed':True}
     # No network or cloud AI calls; never send captured account or credentials.
-    data['flags']['dual_workload']=True
-    mark('workload')
+    data['flags']['dual_workload']=True;data['workload_progress']='complete';checkpoint()
 
 def main():
     global owner,helpers,ui,bus,manifest,Gtk,Adw,Atspi,Gio,GLib,client_identity_valid
@@ -607,27 +637,29 @@ def main():
     client_phase('ready','session')
     time.sleep(3);ready()
     data['desktop_idle']=mem();mark('session');client_phase('session')
-    try:office_gui()
-    except Exception as exc:
-        data['failures']['office']=type(exc).__name__
-        command('xdotool','key','Escape')
-    mark('office')
-    # Installation's two authorization steps are a safety boundary. If
-    # either fails, stop rather than fabricate an event or password prompt.
-    try:install()
-    except Exception as exc:
-        finish(str(exc) if type(exc) is RuntimeError and str(exc) in ERRORS else 'install-failed')
-    try:portable_install()
-    except Exception as exc:
-        data['failures']['portable_install']=type(exc).__name__
-    try:manage()
-    except Exception as exc:
-        data['failures']['manager']=type(exc).__name__
-        if 'manager' not in data['events']:mark('manager')
-    try:workload()
-    except Exception as exc:
-        data['failures']['workload']=type(exc).__name__
-        if 'workload' not in data['events']:mark('workload')
+    need(manifest['fixture_preinstalled'] is True and pkgstate()=='installed 1.0 amd64','fixture')
+    def step(name,fn):
+        stage_receipt(data['stages'],name,'running');checkpoint()
+        try:fn();stage_receipt(data['stages'],name,'passed')
+        except Exception as exc:
+            data['failures'][name]=diagnostic_result(exc);stage_receipt(data['stages'],name,'failed')
+            try:
+                if not owner['focused_agent']():command('xdotool','key','Escape')
+            except Exception:pass
+        mark(name)
+    def desktop_case():
+        path=Path(command('xdg-user-dir','DESKTOP'));need(path.is_absolute() and path.is_relative_to(HOME) and path.is_dir(),'office-failed')
+        need(path.name in ('Desktop','桌面'),'office-failed');data['desktop_folder']=path.name
+        data['desktop']=create_all(path,[(900,430),(1100,550),(1000,370),(720,680)],'desktop-office')
+    def files_case():
+        folder=HOME/'QA19-办公文件';folder.mkdir(mode=0o700);data['files']=files(folder,'files-office')
+    def fat_case():
+        fat=Path(FAT)/'qa-office';need(fat.stat().st_dev==manifest['fat_dev']!=HOME.stat().st_dev,'office-failed');data['fat']=files(fat,'fat-office')
+    step('desktop',desktop_case);step('files',files_case);step('fat',fat_case)
+    data['flags']['office_template_and_duplicate']=all(data['stages'].get(x)=='passed' for x in ('desktop','files','fat'));checkpoint()
+    step('portable',portable_install)
+    step('manager',manage)
+    step('workload',workload)
     finish('done')
 
 if __name__=='__main__':

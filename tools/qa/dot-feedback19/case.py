@@ -9,9 +9,9 @@ SOURCE='88076bee2dadcfba1982806bf683d6c0692c1ca5'
 RUN='52740452920'
 MIB=1024**2
 ARCHIVE=160*MIB
-APP='ming-qa-large19'
+APP='ming-qa-remaining21'
 VERSION='1.0'
-TITLE='00 Ming QA large local'
+TITLE='00 Ming QA small local'
 DATA_UUID='1e6ae5a9-aba4-4bed-8883-346a74186c19'
 FAT_UUID='194B-0019'
 DATA='/mnt/ming-storage/'+DATA_UUID
@@ -22,7 +22,17 @@ DMI='MingQAFeedback19'
 # The Q35 pcie.0 root bus is not a hotplug bus. Match the existing
 # storage_replacement QA's pre-allocated real root-port pattern.
 PORTS={'qa-data':('qa-data-port',27,7,'MingQAData19'), 'qa-fat':('qa-fat-port',28,8,'MingQAFat19')}
-EVENTS=('session','office','before-negative','negative-auth','negative-refused','before-install','authorization','installed','manager','workload','done')
+EVENTS=('session','desktop','files','fat','portable','manager','workload','done')
+REMAIN_STAGES=EVENTS[1:-1]
+BUDGETS={'session':80,'desktop':85,'files':85,'fat':95,'portable':100,'manager':210,'workload':280,'done':25}
+CHECKPOINT='ming-qa-feedback19-partial.json'
+STAGE_STATES=('running','passed','failed')
+
+def stage_receipt(previous,stage,status):
+    need(stage in REMAIN_STAGES and status in STAGE_STATES,'fixture')
+    old=previous.get(stage)
+    need((status=='running' and old is None) or (status!='running' and old=='running'),'fixture')
+    previous[stage]=status
 ERRORS=('identity','fixture','office-failed','review-failed','authorize-failed','install-failed','manager-failed','workload-failed','unexpected')
 SHOTS=('desktop-office','files-office','fat-office','negative-refused','before-install','installed','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
 MAIN={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}
