@@ -2,7 +2,7 @@ name: Ming 27 exact candidate 21 short search focus evidence
 on:
   push:
     branches: [dot/qa21-monitor-evidence]
-    paths: ['tools/qa/dot-monitor21/request']
+    paths: ['tools/qa/dot-monitor21/recheck-request']
 permissions:
   actions: read
   contents: read
@@ -20,6 +20,7 @@ jobs:
           set -Eeuo pipefail
           install -d -m 700 "$RUNNER_TEMP/monitor21"
           echo '{"passed":false,"stage":"pin"}' > "$RUNNER_TEMP/monitor21/report.json"
+          cmp tools/qa/dot-monitor21/request tools/qa/dot-monitor21/recheck-request
           python3 -B -m unittest discover -s tests -p test_dot_monitor21_evidence.py
       - id: image
         name: Retrieve only the original candidate21 artifact
@@ -80,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming27-dot-monitor21-evidence
+          name: ming27-dot-monitor21-recheck-evidence
           path: ${{ runner.temp }}/monitor21/
           if-no-files-found: error
           retention-days: 14
