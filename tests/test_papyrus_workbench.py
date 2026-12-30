@@ -2,6 +2,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -20,6 +21,62 @@ def mock_model(output):
 
 
 class LauncherTests(unittest.TestCase):
+    def test_shell_load_does_not_preload_document_features(self):
+        # Test Python entry-point loading without opening a desktop session.
+        script = """
+import sys
+from types import ModuleType, SimpleNamespace
+
+sys.path.insert(0, sys.argv[1])
+gi = ModuleType("gi")
+gi.require_version = lambda *_: None
+gi.repository = ModuleType("gi.repository")
+for name in ("Gio", "GLib", "Pango", "Gdk", "GdkPixbuf"):
+    setattr(gi.repository, name, SimpleNamespace())
+gi.repository.Gtk = SimpleNamespace(ApplicationWindow=type("ApplicationWindow", (), {}))
+sys.modules.update({"gi": gi, "gi.repository": gi.repository})
+from workbench import __main__, ui
+from workbench.core import Library
+from pathlib import Path
+assert __main__.dispatch("list", {}, Library(Path(sys.argv[2]))) == []
+assert callable(ui.main) and callable(ui.Workbench.file_desk)
+unused = {"workbench.documents", "workbench.office", "workbench.readback",
+          "workbench.export", "difflib"}
+loaded = unused & sys.modules.keys()
+assert not loaded, loaded
+
+# The first actual import still loads the reader and reports an error from it,
+# rather than failing during startup or silently publishing an invalid draft.
+from threading import Event
+from unittest.mock import Mock
+chosen = Path(sys.argv[2]) / "损坏.docx"
+chosen.write_bytes(b"invalid Office contents")
+chooser = Mock()
+chooser.run.return_value = 1
+chooser.get_filename.return_value = str(chosen)
+ui.Gtk.FileChooserNative = SimpleNamespace(new=lambda *_: chooser)
+ui.Gtk.FileChooserAction = SimpleNamespace(OPEN=0)
+ui.Gtk.ResponseType = SimpleNamespace(ACCEPT=1)
+ui.Gtk.FileFilter = Mock
+ui.GLib.idle_add = lambda function, *args: function(*args)
+window = SimpleNamespace(closed=False, import_btn=Mock(), review_document=Mock())
+callback, messages = Event(), []
+def record_error(parent, title, message):
+    messages.append((title, message))
+    callback.set()
+ui.popup = record_error
+ui.Workbench.import_document(window)
+assert callback.wait(2), "first import did not return its error"
+assert "workbench.readback" in sys.modules
+assert messages[0][0] == "无法导入文档" and "无法读取此文件" in messages[0][1]
+window.review_document.assert_not_called()
+assert chosen.read_bytes() == b"invalid Office contents"
+"""
+        with tempfile.TemporaryDirectory() as root:
+            child = subprocess.run([sys.executable, "-I", "-S", "-c", script, APP, root],
+                                   capture_output=True, text=True, timeout=5)
+        self.assertEqual(child.returncode, 0, child.stderr)
+
     def test_only_workbench_claims_the_document_window_class(self):
         for args in ([], ["ui"], ["account"]):
             with self.subTest(args=args):

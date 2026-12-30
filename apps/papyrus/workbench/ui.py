@@ -1,7 +1,6 @@
 """GTK workbench: local drafts, Office export, Scallion conversation."""
 import csv
 from datetime import datetime
-import difflib
 import json
 from pathlib import Path
 import shutil
@@ -16,10 +15,6 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gio, GLib, Gtk, Pango
 from .browser import import_citation, open_source, read_citation
 from .core import KINDS, Library, WorkbenchError, as_text, blank, from_text, normalize
-from .export import save_new
-from .readback import read_document
-from .office import export_manual, latest_copy, work_copy
-from .documents import FORMATS, launch
 from .theme import illustration, install, style
 from .sca import (account_state, chat_payload, decide, desktop_ai_target, login_proof,
                   open_settings, request, shared_settings)
@@ -803,10 +798,15 @@ class Workbench(Gtk.ApplicationWindow):
         if path:
             if not Path(path).suffix:
                 path += "." + doc["kind"]
+            def write_draft():
+                from .export import save_new
+
+                return save_new(doc, path)
+
             def done(new_path, error):
                 if not self.closed:
                     popup(self, "导出失败" if error else "导出完成", error or str(new_path))
-            run_async(lambda: save_new(doc, path), done)
+            run_async(write_draft, done)
 
     def file_desk(self, *_, source=None, prompt=False):
         from .documents_ui import FileDesk
@@ -843,7 +843,12 @@ class Workbench(Gtk.ApplicationWindow):
                 popup(self, "无法导入文档", error)
                 return
             self.review_document(record)
-        run_async(lambda: read_document(path), ready)
+        def read_preview():
+            from .readback import read_document
+
+            return read_document(path)
+
+        run_async(read_preview, ready)
 
     def review_document(self, record):
         kind, data = record["kind"], record["data"]
@@ -956,6 +961,9 @@ class Workbench(Gtk.ApplicationWindow):
     def update_office(self):
         if not self.record:
             return
+        from .documents import FORMATS
+        from .office import latest_copy
+
         engine = FORMATS[self.record["kind"]][0]
         try:
             path = latest_copy(self.library, self.record)
@@ -992,6 +1000,9 @@ class Workbench(Gtk.ApplicationWindow):
         self.new_copy_btn.set_sensitive(False)
         self.export_copy_btn.set_sensitive(False)
         def prepare():
+            from .documents import launch
+            from .office import work_copy
+
             path = work_copy(self.library, record, new=new)
             launch(self.library, path)
             return path
@@ -1022,7 +1033,12 @@ class Workbench(Gtk.ApplicationWindow):
         def done(value, error):
             if not self.closed:
                 popup(self, "另存失败" if error else "已另存手动编辑副本", error or str(value))
-        run_async(lambda: export_manual(self.library, doc, path), done)
+        def write_copy():
+            from .office import export_manual
+
+            return export_manual(self.library, doc, path)
+
+        run_async(write_copy, done)
 
     def review(self, *_):
         if not self.record or not self.may_leave():
@@ -1032,6 +1048,8 @@ class Workbench(Gtk.ApplicationWindow):
         if not matches:
             popup(self, "没有可应用的修改建议", "建议必须对应当前文档版本。")
             return
+        from difflib import SequenceMatcher
+
         draft = matches[0]
         dialog = Gtk.Dialog(title="审阅修改建议 · " + draft["title"], transient_for=self, modal=True)
         dialog.add_button("保留原稿", Gtk.ResponseType.CLOSE)
@@ -1041,7 +1059,7 @@ class Workbench(Gtk.ApplicationWindow):
         values = [as_text(doc["kind"], data) for data in (doc["data"], draft["data"])]
         original, proposed = (text.splitlines() for text in values)
         highlight = (set(), set())
-        for operation, a, b, c, d in difflib.SequenceMatcher(a=original, b=proposed, autojunk=False).get_opcodes():
+        for operation, a, b, c, d in SequenceMatcher(a=original, b=proposed, autojunk=False).get_opcodes():
             if operation != "equal":
                 highlight[0].update(range(a, b))
                 highlight[1].update(range(c, d))

@@ -1,15 +1,11 @@
 """Papyrus workbench and local, versioned interface for Ming Tea."""
 import argparse
 import json
-import os
 from pathlib import Path
-import stat
-import tempfile
 import sqlite3
 import sys
 
 from .core import Library, WorkbenchError
-from .export import save_new
 
 
 DESIGN_COMMANDS = ("design-list", "design-get", "design-create", "design-revise",
@@ -37,6 +33,10 @@ def dispatch_design(command, data, library):
         return studio.revise(identifier, data.get("rev"), data.get("document"))
     if command in ("design-asset", "design-reuse"):
         return studio.copy(identifier, "asset" if command == "design-asset" else "project")
+    import os
+    import stat
+    import tempfile
+
     item = studio.get(identifier)
     fmt = data.get("format")
     if fmt not in ("html", "svg", "pdf", "png", "pptx", "mp4"):
@@ -100,6 +100,8 @@ def dispatch(command, data, library):
         if data.get("revision", doc["revision"]) != doc["revision"]:
             raise WorkbenchError("草稿版本已变化，请重新预览。")
         if not _existing_file(export_path):
+            from .export import save_new
+
             save_new(doc, export_path)
         return {"id": doc["id"], "kind": doc["kind"], "revision": doc["revision"], "path": str(export_path)}
     raise WorkbenchError("不支持的文档操作。")
