@@ -84,6 +84,16 @@ class Meeting(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             case.plan(reviewed)
 
+    def test_source_checkout_includes_privacy_assertions_before_boot(self):
+        workflow = (ROOT / ".github/workflows/ming-27-meeting-transition.yml").read_text()
+        checkout = workflow.split("sparse-checkout: |", 1)[1].split("sparse-checkout-cone-mode:", 1)[0].split()
+        for name in ("ming-permissions.py", "ming_permissions27.py", "ming_portal27.py", "ming_wps_handoff.py",
+                     "ming-store-core.py", "ming-store-control.py", "ming-store.py", "ming-package-installer.py"):
+            self.assertIn("assets/" + name, checkout)
+            self.assertTrue((ROOT / "assets" / name).is_file())
+        for name in ("catalog27.py", "web_launch27.py"):
+            self.assertIn("desktop/shell/ming_shell/" + name, checkout)
+
     def test_no_dynamic_admission(self):
         with patch.object(case, "REVIEWED_PAIR_SHA256", None), patch.object(host.lab, "ci") as ci:
             with self.assertRaisesRegex(RuntimeError, "review pending"):

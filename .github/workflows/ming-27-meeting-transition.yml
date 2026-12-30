@@ -67,6 +67,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             assets/ming-store.py
+            assets/ming-permissions.py
+            assets/ming_permissions27.py
+            assets/ming_portal27.py
             assets/ming-package-installer.py
             assets/ming_apt_plan.py
             assets/ming_install_review.py
@@ -146,6 +149,9 @@ jobs:
           set -euo pipefail
           test "$(git -C pinned-store-source rev-parse HEAD)" = "$CANDIDATE_SHA"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for module in ming-permissions.py ming_permissions27.py ming_portal27.py; do
+            test -f "pinned-store-source/assets/$module" && test ! -L "pinned-store-source/assets/$module" || exit 1
+          done
           sudo timeout --kill-after=15s 2300s env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
