@@ -1,0 +1,88 @@
+name: Ming 27 exact candidate 19 private composite feedback
+on:
+  push:
+    branches: [dot/qa19-feedback]
+    paths: ['tools/qa/dot-feedback19/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  feedback19:
+    if: github.repository=='bzm2008/ming-os' && github.ref=='refs/heads/dot/qa19-feedback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify closed candidate pin and small local evidence contracts
+        run: |
+          set -Eeuo pipefail
+          install -d -m 700 "$RUNNER_TEMP/feedback19"
+          echo '{"passed":false,"stage":"pin"}' > "$RUNNER_TEMP/feedback19/report.json"
+          python3 -B -m unittest discover -s tests -p test_dot_feedback19.py
+          python3 -B -c 'import sys; sys.path.insert(0,"tools/qa/dot-feedback19"); from case import pin; from pathlib import Path; print(pin(Path("tools/qa/dot-feedback19/request").read_text()))'
+      - id: image
+        name: Retrieve only the exact successful image from its original candidate job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          read -r run sha digest bytes extra < tools/qa/dot-feedback19/request
+          [[ -z "$extra" && $(wc -l < tools/qa/dot-feedback19/request) = 1 ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+            [.jobs[] | select(.name=="image" and .conclusion=="success")] | length==1'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$bytes" '
+              .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+              .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+              .release_eligible and (.xiahai_included==false)' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok and .rootfs.errors==[]' "$RUNNER_TEMP/media/audit.json"
+          jq -e '(.production_signed==false) and (.ship_authorized==false) and .compressed_readback' "$RUNNER_TEMP/media/profile.json"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          path: pinned-feedback-source
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-files.py
+            assets/ming_install_review.py
+            assets/ming-store.py
+            assets/ming-office-templates.py
+            assets/ming-package-installer.py
+            desktop/shell/ming_shell/desktop_grid_gtk.py
+          sparse-checkout-cone-mode: false
+      - name: Prepare hosted isolated KVM tools
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils fdisk e2fsprogs dosfstools squashfs-tools python3-guestfs python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+      - name: One fresh installed 2 GiB VM, then bounded composite feedback
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -Eeuo pipefail
+          sudo timeout --kill-after=15s 1750s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -IB tools/qa/dot-feedback19/host.py "$RUNNER_TEMP"
+          jq -e '.passed and .stage=="verified" and .memory_mib==2048 and .network=="none" and
+            .guest.flags.office_template_and_duplicate and .guest.flags.cancel_no_write and
+            .guest.flags.all_system_stage_candidates_refused and .guest.flags.normal_install_and_clean and .guest.flags.local_deb_inventory_readonly and .guest.flags.portable_management_lifecycle and
+            .guest.flags.dual_workload and .root_observation.clean and .root_observation.path_kind=="approved-data" and
+            (.online_install_tested==false) and (.product_replaced==false)' "$RUNNER_TEMP/feedback19/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-dot-feedback19
+          path: ${{ runner.temp }}/feedback19/
+          if-no-files-found: error
+          retention-days: 14

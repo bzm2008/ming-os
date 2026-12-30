@@ -1,0 +1,88 @@
+"""Only immutable candidate19, bounded synthetic test objects and evidence."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+from zipfile import ZipFile
+SOURCE='3e91a8f23a5af83c437054158516160905e3d253'
+RUN='52734828523'
+MIB=1024**2
+ARCHIVE=160*MIB
+APP='ming-qa-large19'
+VERSION='1.0'
+TITLE='00 Ming QA large local'
+DATA_UUID='1e6ae5a9-aba4-4bed-8883-346a74186c19'
+FAT_UUID='194B-0019'
+DATA='/mnt/ming-storage/'+DATA_UUID
+FAT='/mnt/ming-qa19-fat'
+ROOT='/usr/local/lib/ming-qa-feedback19'
+OUT='/var/lib/ming-qa-feedback19'
+DMI='MingQAFeedback19'
+EVENTS=('session','office','before-negative','negative-auth','negative-refused','before-install','authorization','installed','manager','workload','done')
+ERRORS=('identity','fixture','office-failed','review-failed','authorize-failed','install-failed','manager-failed','workload-failed','unexpected')
+SHOTS=('desktop-office','files-office','fat-office','negative-refused','before-install','installed','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
+MAIN={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}
+LABELS={'docx':'新建 Word 文档','xlsx':'新建 Excel 表格','pptx':'新建 PowerPoint 演示文稿'}
+STEMS={'docx':'新建文档','xlsx':'新建表格','pptx':'新建演示文稿'}
+PROGRAM='/usr/bin/'+APP
+DESKTOP='/usr/share/applications/'+APP+'.desktop'
+CONTENT=b'Ming QA large document synthetic file\n'
+PAYLOAD='/usr/share/'+APP+'/sample.bin'
+STORE='/usr/local/bin/ming-store'
+INSTALLER='/usr/local/sbin/ming-package-installer'
+SHA=re.compile('[0-9a-f]{64}')
+
+def need(ok, stage):
+    if not ok: raise RuntimeError(stage)
+
+def pin(text):
+    require=re.fullmatch(r'([1-9][0-9]{5,15}) ([a-f0-9]{40}) ([a-f0-9]{64}) ([1-9][0-9]{8,9})\n?',text)
+    need(require and require.group(1)==RUN and require.group(2)==SOURCE and 1024**3<int(require.group(4))<4*1024**3,'identity')
+    return require.groups()
+
+def digest(path):
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for b in iter(lambda:f.read(1024**2),b''): h.update(b)
+    return h.hexdigest()
+
+def office(data,kind):
+    need(kind in MAIN and 0<len(data)<=128*1024,'office-failed')
+    with ZipFile(io.BytesIO(data)) as z:
+        members=z.infolist(); names={i.filename for i in members}
+        need(len(members)<=256 and len(names)==len(members) and sum(i.file_size for i in members)<=2*MIB
+             and {'[Content_Types].xml',MAIN[kind]}<=names and not any('vbaproject' in i.lower() for i in names)
+             and z.testzip() is None,'office-failed')
+    return hashlib.sha256(data).hexdigest()
+
+def pkgstate():
+    import subprocess
+    cp=subprocess.run(['/usr/bin/dpkg-query','-W','-f=${db:Status-Status} ${Version} ${Architecture}',APP],
+                      stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,universal_newlines=True,timeout=5)
+    return cp.stdout.strip() if cp.returncode==0 else 'absent'
+
+def no_audit():
+    import subprocess
+    cp=subprocess.run(['/usr/bin/dpkg','--audit'],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
+    return cp.returncode==0 and not cp.stdout
+
+def read_mem(mem,psi=''):
+    fields={}
+    for line in mem.splitlines():
+        m=re.fullmatch(r'(MemAvailable|MemTotal|SwapTotal|SwapFree):\s+(\d+) kB',line)
+        if m: fields[m.group(1)]=int(m.group(2))*1024
+    need(set(fields)=={'MemAvailable','MemTotal','SwapTotal','SwapFree'} and 0<fields['MemAvailable']<=fields['MemTotal'] and 0<=fields['SwapFree']<=fields['SwapTotal'],'workload-failed')
+    delta={k:float(v) for k,v in re.findall(r'(?m)^(some|full) avg10=([\d.]+)',psi)}
+    need(not any(v<0 or v>100 for v in delta.values()),'workload-failed')
+    return dict(available=fields['MemAvailable'],total=fields['MemTotal'],swap_used=fields['SwapTotal']-fields['SwapFree'],psi_avg10=delta)
+
+def bounded_progress(obj):
+    need(type(obj) is dict and set(obj)=={'path_kind','max_bytes','mount_id','device','mode','clean','caps','fixture_sha256'},'fixture')
+    need(obj['path_kind']=='approved-data' and ARCHIVE<=obj['max_bytes']<=ARCHIVE+2*MIB
+         and type(obj['mount_id']) is int and obj['mount_id']>0 and type(obj['device']) is int and obj['device']>0
+         and obj['mode']==0o600 and obj['clean'] is True and SHA.fullmatch(obj['fixture_sha256'])
+         and set(obj['caps'])=={'cache','tmp','data'} and all(type(v) is int and v>=0 for v in obj['caps'].values())
+         and obj['caps']['cache']<ARCHIVE+64*MIB and obj['caps']['tmp']<ARCHIVE+64*MIB
+         and obj['caps']['data']>=ARCHIVE+64*MIB,'fixture')
+    return obj
