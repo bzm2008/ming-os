@@ -79,6 +79,37 @@ class AmdChecks(unittest.TestCase):
                 self.assertEqual(probe.empty_test_card(im),expected)
         self.assertFalse(probe.empty_test_card(SimpleNamespace(size=(720,420))))
 
+    def test_xga_uses_only_the_measured_center_offset_and_the_identical_thresholds(self):
+        im = SimpleNamespace(size=(1024,768))
+        with patch.object(update_gui,"color",side_effect=[(None,n) for n in (1034,136,2160,64)]) as color, \
+                patch.object(update_gui,"ocr",return_value="mingtester") as ocr:
+            self.assertTrue(probe.empty_test_card(im))
+            self.assertEqual([c.args[1] for c in color.call_args_list], [
+                (619,439,676,488),(397,452,500,479),(512,452,592,479),(596,440,626,487)])
+            ocr.assert_called_once_with(im,(326,334,697,384),"eng",7,3)
+        for i, threshold in enumerate((900,120,2080,35)):
+            counts=[1034,136,2160,64]
+            counts[i]=threshold
+            with patch.object(update_gui,"color",side_effect=[(None,n) for n in counts]), \
+                    patch.object(update_gui,"ocr") as ocr:
+                self.assertFalse(probe.empty_test_card(im))
+                ocr.assert_not_called()
+        for name in ("other", "mingtester2", ""):
+            with patch.object(update_gui,"color",return_value=(None,2222)), \
+                    patch.object(update_gui,"ocr",return_value=name):
+                self.assertFalse(probe.empty_test_card(im))
+        with patch.object(update_gui,"color") as color:
+            self.assertFalse(probe.empty_test_card(SimpleNamespace(size=(1024,770))))
+            color.assert_not_called()
+
+    def test_mode_change_invalidates_the_preceding_empty_frame(self):
+        frames=iter([(1280,800),(1024,768),False,(1024,768),(1024,768)])
+        clock=[0]
+        def pause(n):
+            clock[0]+=n
+        self.assertEqual(vm_run.await_empty_card(lambda: next(frames),lambda:clock[0],pause),(1024,768))
+        self.assertEqual(clock[0],4)
+
     def test_relogin_timeout_uses_only_fixed_categories(self):
         for text, category in [("输入登录密码", "greeter"), ("mingtester密码错误", "login-rejected"),
                                ("欢迎使用MingOS", "first-run"), ("", "unreadable"), ("other sample", "other")]:

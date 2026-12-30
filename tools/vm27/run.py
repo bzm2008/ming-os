@@ -359,8 +359,8 @@ def await_empty_card(read_empty, clock=time.monotonic, pause=time.sleep):
     prior = False
     while clock() - start < 28:
         found = read_empty()
-        if prior and found and clock() - start < 28:
-            return
+        if found and prior == found and clock() - start < 28:
+            return found
         prior = found
         pause(1)
     raise RuntimeError('no stable empty card before the disposable account login')
@@ -368,7 +368,10 @@ def await_empty_card(read_empty, clock=time.monotonic, pause=time.sleep):
 
 def signin(vm, secret, first):
     page=vm.wait("greeter" if first else "greeter-again",r"mingtester|切换用户|欢迎回来|输入登录密码|登录密码|输入您的密码|请输入您的密码|选择登录账户|输入用户名|ming-pc|mingpc|取消.*登录",90)
-    if not re.search('欢迎回来|mingtester|切换用户',page,re.I):
+    # The AMD lab always creates its exact single owner. An early OCR
+    # result must not cause even a username to be typed into its password box.
+    guarded = getattr(vm, 'compat_check', None) in AMD_PROFILES
+    if not guarded and not re.search('欢迎回来|mingtester|切换用户',page,re.I):
         for c in "mingtester":
             vm.key(c)
         if re.search('输入您的密码|取消.*登录|ming-pc|mingpc',page,re.I):
@@ -383,11 +386,20 @@ def signin(vm, secret, first):
         # Require the settled, empty password field before both submissions.
         from interaction_gui import ready_login
         ready_login(vm)
-    if getattr(vm, 'compat_check', None) in AMD_PROFILES:
+    if guarded:
         from owner_probe import frame
         from compat_probe import empty_test_card
-        await_empty_card(lambda: empty_test_card(frame(vm)))
-        print('Verified empty test account card on consecutive samples', flush=True)
+
+        def observation():
+            image = frame(vm)
+            return image.size if empty_test_card(image) else False
+
+        size = await_empty_card(observation)
+        role = "first" if first else "again"
+        with (vm.out / ("compat-empty-card-" + role + ".json")).open("x") as out:
+            json.dump(dict(geometry=list(size), same_size_consecutive_samples=2,
+                           empty=True, exact_test_owner=True, pre_input=True), out)
+        print('Verified empty test account card on consecutive samples', size, flush=True)
     for c in secret:
         vm.key(c)
     vm.key('ret')

@@ -425,14 +425,22 @@ def empty_test_card(im):
     # the field itself, including its hint, eye icon and right-hand button.
     # When LightDM is still preparing, the button is on the left instead.
     from update_gui import color, ocr
-    if im.size != (1280, 800):
+    # The second QXL boot may negotiate XGA instead of WXGA. This card
+    # stays centred in logical pixels. Do not resize or hunt for a similar
+    # field anywhere else on the screen.
+    if im.size not in ((1280, 800), (1024, 768)):
         return False
-    if (color(im, (747, 455, 804, 504), (8, 115, 88), 7)[1] <= 900
-            or color(im, (525, 468, 628, 495), (132, 148, 146), 20)[1] <= 120
-            or color(im, (640, 468, 720, 495), (255, 255, 255), 3)[1] <= 2080
-            or color(im, (724, 456, 754, 503), (77, 95, 90), 25)[1] <= 35):
+    dx, dy = (im.size[0]-1280)//2, (im.size[1]-800)//2
+
+    def box(x, y, right, bottom):
+        return x+dx, y+dy, right+dx, bottom+dy
+
+    if (color(im, box(747, 455, 804, 504), (8, 115, 88), 7)[1] <= 900
+            or color(im, box(525, 468, 628, 495), (132, 148, 146), 20)[1] <= 120
+            or color(im, box(640, 468, 720, 495), (255, 255, 255), 3)[1] <= 2080
+            or color(im, box(724, 456, 754, 503), (77, 95, 90), 25)[1] <= 35):
         return False
-    return ocr(im, (454, 350, 825, 400), "eng", 7, 3).lower() == "mingtester"
+    return ocr(im, box(454, 350, 825, 400), "eng", 7, 3).lower() == "mingtester"
 
 
 def shutdown_after_input(vm):
