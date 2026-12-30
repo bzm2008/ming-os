@@ -47,6 +47,12 @@ class Contract(unittest.TestCase):
         self.assertIn("paths: ['tools/qa/distro-benchmark/request.json']",source)
         self.assertNotIn("matrix:",source)
         self.assertEqual(source.count("runs-on: ubuntu-24.04"),1)
+        actions=re.findall(r"uses: actions/[^@]+@([a-f0-9]+)", source)
+        self.assertEqual(len(actions), 6)
+        self.assertTrue(all(len(pin)==40 for pin in actions))
+        product=(root/".github/workflows/ming-27-iso.yml").read_text()
+        expected=re.search(r"actions/upload-artifact@([a-f0-9]{40})",product).group(1)
+        self.assertEqual(source.count("actions/upload-artifact@"+expected),5)
         self.assertNotIn("self-hosted",source)
         self.assertNotIn("release-request",source)
         for name in run.CFG["media"]:
