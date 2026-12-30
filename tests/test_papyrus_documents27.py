@@ -380,3 +380,136 @@ def test_pdf_expected_page_count_does_not_mask_version_guard(tmp_path, monkeypat
         files.pdf_task(source, tmp_path / "stale-output.pdf", pages="1", expected=expected)
     assert not (tmp_path / "stale-output.pdf").exists()
     assert len(calls) == 2
+
+
+def test_new_record_is_private_even_with_group_writable_umask(tmp_path, library):
+    import os
+    source = sample(tmp_path / "私有记录.odt")
+    old_umask = os.umask(0o002)
+    try:
+        doc = files.acquire(library, source)
+    finally:
+        os.umask(old_umask)
+    record = doc.file.parent / "record.json"
+    assert record.stat().st_mode & 0o777 == 0o600
+    assert record.parent.stat().st_mode & 0o777 == 0o700
+    assert doc.original.stat().st_mode & 0o777 == 0o400
+    assert doc.file.stat().st_mode & 0o777 == 0o600
+    assert json.loads(record.read_text()) == [doc.file.name, doc.checksum]
+    assert len({p.stat().st_ino for p in (source, doc.original, doc.file)}) == 3
+    assert doc.file.read_bytes() == doc.original.read_bytes() == source.read_bytes()
+
+
+def test_record_exclusive_no_overwrite_or_symlink(tmp_path):
+    record = tmp_path / "record.json"
+    record.write_text("untouched existing metadata")
+    with pytest.raises(FileExistsError):
+        files._write_new_record(record, "new.docx", "a" * 64)
+    assert record.read_text() == "untouched existing metadata"
+    target = tmp_path / "unrelated-original"
+    target.write_bytes(b"keep private bytes")
+    alias = tmp_path / "other-record.json"
+    alias.symlink_to(target)
+    with pytest.raises(OSError):
+        files._write_new_record(alias, "new.docx", "a" * 64)
+    assert alias.is_symlink() and target.read_bytes() == b"keep private bytes"
+
+
+@pytest.mark.parametrize("fail_call", [3, 4, 5])
+def test_record_and_directory_fsync_failure_never_touches_source(tmp_path, library, monkeypatch, fail_call):
+    import os
+    source = sample(tmp_path / "durability.odt")
+    baseline = source.read_bytes()
+    actual_sync = os.fsync
+    count = 0
+    def failing_sync(fd):
+        nonlocal count
+        count += 1
+        if count == fail_call:
+            raise OSError("synthetic disk fsync failure")
+        return actual_sync(fd)
+    monkeypatch.setattr(files.os, "fsync", failing_sync)
+    with pytest.raises((OSError, WorkbenchError)):
+        files.acquire(library, source)
+    assert count == fail_call
+    assert source.read_bytes() == baseline
+    root = library.root / "documents"
+    assert not list(root.glob(".opening-*"))
+    recent = files.recent(library)
+    if fail_call < 5:
+        assert recent == []
+    else:
+        # After the atomic rename, preserve the complete published copy even
+        # if the parent directory's durability acknowledgment fails.
+        assert len(recent) == 1
+        doc = recent[0]
+        assert doc.file.read_bytes() == doc.original.read_bytes() == baseline
+        assert (doc.file.parent / "record.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_concurrent_acquisition_and_existing_identity_never_clobber(tmp_path, library, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    source = sample(tmp_path / "concurrent.odt")
+    payload = source.read_bytes()
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        docs = list(executor.map(lambda _: files.acquire(library, source), range(4)))
+    assert len({d.file.parent for d in docs}) == 4
+    assert len(files.recent(library)) == 4
+    for d in docs:
+        assert d.file.read_bytes() == d.original.read_bytes() == payload
+        assert (d.file.parent / "record.json").stat().st_mode & 0o777 == 0o600
+    old = docs[0]
+    existing = (old.file.parent / "record.json").read_bytes()
+    monkeypatch.setattr(files.uuid, "uuid4", lambda: SimpleNamespace(hex=old.file.parent.name))
+    with pytest.raises(WorkbenchError, match="已存在"):
+        files.acquire(library, source)
+    assert (old.file.parent / "record.json").read_bytes() == existing
+    assert old.file.read_bytes() == old.original.read_bytes() == source.read_bytes() == payload
+    assert len(files.recent(library)) == 4
+
+
+def test_legacy_group_writable_record_remains_readable_without_rewriting(tmp_path, library):
+    source = sample(tmp_path / "legacy.odt")
+    doc = files.acquire(library, source)
+    record = doc.file.parent / "record.json"
+    record.chmod(0o664)  # historical record inside private 0700 directory
+    old = record.read_bytes()
+    assert files.recent(library) == [doc]
+    restored = doc.restore(library)
+    assert doc.original.read_bytes() == restored.file.read_bytes() == source.read_bytes()
+    assert (restored.file.parent / "record.json").stat().st_mode & 0o777 == 0o600
+    assert record.read_bytes() == old and record.stat().st_mode & 0o777 == 0o664
+
+
+def test_concurrent_same_identity_never_overwrites_published_document(tmp_path, library, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from types import SimpleNamespace
+    sources = [sample(tmp_path / name) for name in ("first.odt", "second.odt")]
+    with zipfile.ZipFile(sources[1], "a") as archive:
+        archive.comment = b"independent second document"
+    old_data = [p.read_bytes() for p in sources]
+    identity = "a" * 32
+    monkeypatch.setattr(files.uuid, "uuid4", lambda: SimpleNamespace(hex=identity))
+    both_ready = Barrier(2)
+    original_rename = Path.rename
+    def synchronized_rename(path, target):
+        if path.name.startswith(".opening-") and target.name == identity:
+            both_ready.wait(timeout=5)
+        return original_rename(path, target)
+    monkeypatch.setattr(Path, "rename", synchronized_rename)
+    def acquire_or_reject(src):
+        try:
+            return files.acquire(library, src)
+        except (OSError, WorkbenchError):
+            return None
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(acquire_or_reject, sources))
+    assert sum(doc is not None for doc in results) == 1
+    winner = next(doc for doc in results if doc is not None)
+    assert files.recent(library) == [winner]
+    assert winner.original.read_bytes() == winner.file.read_bytes() == old_data[results.index(winner)]
+    assert (winner.file.parent / "record.json").stat().st_mode & 0o777 == 0o600
+    assert [p.read_bytes() for p in sources] == old_data
+    assert not list((library.root / "documents").glob(".opening-*"))

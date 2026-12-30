@@ -303,6 +303,29 @@ class Document:
                        expected_sha256=self.checksum)
 
 
+def _write_new_record(path, filename, checksum):
+    """A new private record, never an overwrite or a followed link.
+
+    The metadata contains a user document name/fingerprint. Do not rely on
+    the desktop's umask (often 0002) even inside the private staging directory.
+    The caller publishes the whole directory only after this durable write.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as record:
+        os.fchmod(record.fileno(), 0o600)
+        json.dump([filename, checksum], record)
+        record.flush()
+        os.fsync(record.fileno())
+
+
+def _sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def acquire(library, source, title=None, *, expected_sha256=None):
     """Original snapshot and editable sibling are distinct inodes, published together."""
     source = Path(source)
@@ -323,8 +346,20 @@ def acquire(library, source, title=None, *, expected_sha256=None):
         filename = name + " · 副本." + kind
         work = stage / filename
         _copy(original, work)
-        (stage / "record.json").write_text(json.dumps([filename, digest]), encoding="utf-8")
+        _write_new_record(stage / "record.json", filename, digest)
+        _sync_directory(stage)
+        # Never overwrite a previous document identity, even if UUID creation
+        # is unexpectedly repeated. Concurrent same-identity publication may
+        # additionally fail the atomic rename against a nonempty final folder.
+        if folder.exists() or folder.is_symlink():
+            raise WorkbenchError("工作副本目录已存在，原文件未修改，请重试。")
         stage.rename(folder)
+        try:
+            _sync_directory(root)
+        except OSError as error:
+            # The directory is already atomically published. Do not delete it
+            # on a failed durability acknowledgment or suggest an overwrite.
+            raise WorkbenchError("工作副本已建立，但无法确认目录持久化；请在最近副本核对。原文件未修改。") from error
     return Document(folder / filename, folder / original.name, digest)
 
 
