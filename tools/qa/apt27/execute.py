@@ -83,12 +83,24 @@ def main():
         finally:
             os.umask(old_mask)
         info = journal.lstat()
-        check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
-              and info.st_nlink == 1 and info.st_uid == 0 and journal.resolve() == journal
-              and journal.read_bytes().count(("] installed " + name + "\n").encode()) == 1,
-              "privileged log not private or append missing")
         print("Local transaction",reply["state"],reply["error_code"],flush=True,file=sys.stderr)
-        check(reply["installed"] and reply["package"]==name and reply["version"]=="2.1","not installed")
+        check(reply["installed"] and reply["launch_ready"] and reply["package"]==name
+              and reply["version"]=="2.1", "not installed")
+        check(stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o600
+              and info.st_nlink == 1 and info.st_uid == 0 and journal.resolve() == journal,
+              "privileged log not private")
+        # This Debian-only container has no Ming shell or legacy refresh helper.
+        # Require its actual warning verbatim, not an unconditional success line.
+        # The installed KVM separately requires a fully refreshed desktop.
+        refresh = reply["refresh"]
+        check(set(refresh) == {"desktop_database","icon_cache","desktop_state"}
+              and refresh["desktop_state"] is False and not Path("/usr/bin/ming-shell").exists()
+              and reply["state"] == "installed_with_refresh_warning"
+              and reply["error_code"] == "E_DESKTOP_REFRESH_FAILED", "unexpected shell result")
+        missing = [key for key,value in refresh.items() if value is False]
+        expected = "desktop refresh failed for " + name + ": " + ", ".join(missing)
+        check(re.fullmatch(rb"\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] " + re.escape(expected.encode()) + rb"\n",
+                           journal.read_bytes()), "wrong or duplicate installer entry")
         for pkg in (name,"hello"):
             check(output("dpkg-query","-W","-f=${db:Status-Status}",pkg)=="installed","package readback")
         check(output("/usr/bin/hello","--version").startswith("hello (GNU Hello)") and
@@ -97,7 +109,7 @@ def main():
         print(json.dumps(dict(passed=True,dependency="hello",version=first["dependencies"][0]["version"],
                               cold_cache=False,stale_refused=True,apt_mark_auto=True,network="none",owner_staging=stages,
                               release_target=False,gui_tested=False,pkexec_tested=False,
-                              dpkg_audit_clean=True,private_install_journal=True,initial_umask="0002",install_result=reply["state"])))
+                              dpkg_audit_clean=True,private_install_journal=True,initial_umask="0002",unavailable_refresh=missing,install_result=reply["state"])))
 
 
 if __name__=="__main__":
