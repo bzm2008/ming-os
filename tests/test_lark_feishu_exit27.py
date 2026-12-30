@@ -207,6 +207,23 @@ class FeishuGui(unittest.TestCase):
             self.assertEqual(host.conclude(failed),"gui-exit-incomplete")
             self.assertFalse(failed["tray_exit_passed"] or failed["passed"])
 
+    def test_nonzero_exit_classification_stays_private_and_never_passes(self):
+        tracked={311:14892,419:19357}
+        rows={311:(14892,b"Z",256),419:(19357,b"Z",15)}
+        summary=fx.classify_abnormal(rows.get,tracked,311)
+        self.assertEqual(summary,{"tray_gui_owner_nonzero":True,"tray_gui_child_signal":True})
+        self.assertFalse(fx.evidence(dict(sample(),**summary)))
+        rows={311:(14892,b"Z",9),419:(19357,b"Z",2<<8)}
+        self.assertEqual(fx.classify_abnormal(rows.get,tracked,311),
+                         {"tray_gui_owner_signal":True,"tray_gui_child_nonzero":True})
+        unknown={"tray_gui_exit_not_attributed":True}
+        for stat in ((14893,b"Z",11),(14892,b"Z",0),(14892,b"R",15)):
+            self.assertEqual(fx.classify_abnormal(lambda _:stat,tracked,311),unknown)
+        def missing(pid):
+            raise ProcessLookupError()
+        self.assertEqual(fx.classify_abnormal(missing,tracked,311),unknown)
+        self.assertFalse(fx.evidence(dict(sample(),**unknown)))
+
     def test_no_invocation_outside_pinned_gtk_path(self):
         body = (HERE / "feishu_exit.py").read_text()
         for term in ("Event","subprocess","xdotool","wmctrl","os.kill","call_sync","dispatch(",".do_action("):

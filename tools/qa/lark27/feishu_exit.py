@@ -20,7 +20,9 @@ TOOLS = {"tray_action.py": "0ceba3a9b9417db433b6c324ae66fa2b5a28dd3bef13d65057d5
 STEPS = ("verified", "center", "expanded", "menu", "quit")
 FLAGS = tuple("tray_gui_" + key for key in STEPS) + (
     "tray_gui_requested", "tray_gui_registry_clear", "tray_gui_processes_gone", "tray_gui_success",
-    "tray_gui_changed", "tray_gui_ambiguous", "tray_gui_abnormal", "tray_gui_unavailable")
+    "tray_gui_changed", "tray_gui_ambiguous", "tray_gui_abnormal", "tray_gui_unavailable",
+    "tray_gui_owner_nonzero", "tray_gui_owner_signal", "tray_gui_child_nonzero", "tray_gui_child_signal",
+    "tray_gui_exit_not_attributed")
 COUNTS = ("tray_gui_remaining", "tray_gui_quiet_ms", "tray_gui_clean_samples")
 
 
@@ -79,6 +81,26 @@ def evidence(data):
             and all(data.get(k) is False for k in FLAGS[9:]) and data.get("tray_gui_remaining") == 0
             and 3 <= data.get("tray_gui_clean_samples", -1) <= 32
             and 2000 <= data.get("tray_gui_quiet_ms", -1) <= 12000)
+
+
+def classify_abnormal(read, tracked, owner):
+    """A second read may miss a reaped child. Never infer a successful exit."""
+    observed = {}
+    for process, original in tuple(tracked.items())[:511]:
+        if type(process) is not int or process <= 1 or type(original) is not int:
+            continue
+        try:
+            start, state, code = read(process)
+        except (OSError, ValueError, IndexError):
+            continue
+        if start != original or state != b"Z" or type(code) is not int or not 0 < code <= 65535:
+            continue
+        role = "owner" if process == owner else "child"
+        if os.WIFEXITED(code) and os.WEXITSTATUS(code):
+            observed["tray_gui_" + role + "_nonzero"] = True
+        elif os.WIFSIGNALED(code):
+            observed["tray_gui_" + role + "_signal"] = True
+    return observed or {"tray_gui_exit_not_attributed": True}
 
 
 def submit(action, snapshot, validate, sample, deadline, result):
@@ -153,6 +175,8 @@ def run(base, pid, stamp, session, owned, witness):
         submit(action, snapshot, validate, sample, deadline, result)
     except (RuntimeError, action.Stop) as error:
         reason = error.args[0] if error.args else "unavailable"
+        if reason == "abnormal":
+            flags.update(classify_abnormal(action._proc, tracked, pid))
         result["result"] = reason if reason in ("changed", "abnormal", "ambiguous", "tray-changed") else "unavailable"
     except Exception:
         result["result"] = "unavailable"
