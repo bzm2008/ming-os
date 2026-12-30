@@ -321,6 +321,23 @@ class PackageInstallerInstallTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual([("publish", "sample-app"), ("refresh",)], events)
 
+    def test_pending_configuration_is_exact_and_does_not_log_program_output(self):
+        pkg = dict(package="demo", version="3.0", architecture="amd64")
+        messages = []
+        service = load_installer().PackageInstaller(logger=messages.append)
+        failure = "post-installation script failed: file: command not found\nhttps://test.invalid/?token=secret"
+        for state in ("half-configured", "unpacked", "triggers-pending"):
+            service.runner = lambda *a, **kw: (0,state+"\t3.0\tamd64\n","")
+            self.assertEqual(service._pending_configuration(pkg, "private", failure),state)
+            self.assertIn("signals=postinst,missing-tool,helper-file",messages[-1])
+            self.assertNotIn("secret",messages[-1])
+            self.assertNotIn("private",messages[-1])
+        for raw in ("installed\t3.0\tamd64","half-installed\t3.1\tamd64",
+                    "unpacked\t3.0\tarm64","half-configured","untrusted"):
+            service.runner = lambda *a, **kw: (0,raw,"")
+            self.assertIsNone(service._pending_configuration(pkg, "", failure))
+        self.assertEqual(len(messages),3)
+
     def test_apt_commands_have_a_bounded_dpkg_lock_wait(self):
         installer = load_installer()
         expected = "Dpkg::Lock::Timeout=30"

@@ -410,6 +410,11 @@ vlc:
         self.assertTrue(provider.resolve("wps")["requires_user_artifact"])
         self.assertFalse(store.official_link({"vendor_homepage": "https://www.feishu.cn:8000/download"}))
 
+    def test_unfinished_configuration_has_no_retry_install_action(self):
+        outcome, message = store._local_deb_outcome(dict(
+            state="configuration_pending", ok=False, installed=False, error="配置中断"))
+        self.assertEqual((outcome, message), ("warning","配置中断"))
+
     def test_download_pause_releases_queue_and_retries_only_after_resume(self):
         pause = threading.Event()
         paused = threading.Event()

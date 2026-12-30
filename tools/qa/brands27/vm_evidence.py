@@ -12,7 +12,7 @@ import tarfile
 
 LOGS = {"installer": "/var/log/ming-package-installer.log", "apt": "/var/log/apt/term.log",
         "dpkg": "/var/log/dpkg.log", "journal": "/home/mingtester/.local/state/ming-os/store/transactions.jsonl"}
-STATES = ("installed", "installed_without_launcher", "installed_with_refresh_warning", "package_busy",
+STATES = ("configuration_pending", "application_running", "installed", "installed_without_launcher", "installed_with_refresh_warning", "package_busy",
           "verification_failed", "install_failed", "authorization_failed", "administrator_not_ready",
           "candidate_changed", "dependency_failed", "network_failed", "insufficient_space", "file_changed",
           "validation_failed", "permission_denied")
@@ -146,6 +146,14 @@ def summarize(logs, plan):
     out["apt_target_mentioned"] = pkg.encode() in text
     out["apt_signals"] = [key for key, pattern in TERMS.items() if re.search(pattern, text, re.I)]
     raw = logs["installer"] or b""
+    out["configuration_signals"] = []
+    for line in raw.splitlines():
+        if not re.search(rb"dpkg pending " + name + rb" [a-z-]+ signals=", line):
+            continue
+        picked = line.split(b"signals=")[-1].split(b",")
+        out["configuration_signals"] = [word for word in ("postinst", "preinst", "permission", "disk",
+                   "missing-tool", "linker", "dependency", "helper-file", "desktop", "signal", "unknown")
+                   if word.encode() in picked]
     out["installer_signals"] = [key for key, prefix in {
         "apt-failed":b"APT install failed for ", "verification":b"package verification failed for ",
         "launcher":b"launcher verification failed for ", "refresh":b"desktop refresh failed for ",

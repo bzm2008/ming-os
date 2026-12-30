@@ -1139,6 +1139,7 @@ class StoreController:
             if isinstance(item, dict) and item.get("state") in {
                 "failed", "timeout", "runtime_missing", "authorization_failed",
                 "network_failed", "dependency_failed", "dpkg_lock", "authorization_agent_missing",
+                "application_running", "package_busy", "configuration_pending",
                 "readback_failed", "refresh_warning", "live_blocked", "integrity_failed",
                 "insufficient_space", "install_failed", "provider_unavailable", "paused",
             }:
@@ -1709,6 +1710,8 @@ def _local_deb_outcome(result):
     state = result.get("state")
     if state == "installed" and result.get("ok") is True:
         return "complete", "软件已安装。"
+    if state == "configuration_pending":
+        return "warning", result.get("error") or "应用安装未完成，请先检查软件包状态。"
     if result.get("installed") is True and state in (
             "installed_without_launcher", "installed_with_refresh_warning"):
         return "warning", result.get("error") or "软件已安装，请检查桌面启动入口。"
@@ -4253,7 +4256,9 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                 str(record.get("app_id") or "未知软件"),
                 str(record.get("message") or record.get("state") or "操作未完成。"),
             )
-            if record.get("provider") == "local-deb":
+            if record.get("state") == "configuration_pending":
+                row_button(row, "检查软件包", lambda: launch_helper("ming-care"))
+            elif record.get("provider") == "local-deb":
                 row_button(row, "重新选包", lambda: navigate("local"))
             elif record.get("provider") in controller.core.ALLOWED_PROVIDERS and record.get("app_id"):
                 item = {

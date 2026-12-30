@@ -20,6 +20,6 @@ firefox-esr firefox-esr-l10n-zh-cn ffmpeg python3-mlt libmlt-data gir1.2-gstream
 gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
 cups cups-client cups-filters printer-driver-gutenprint system-config-printer
 zram-tools earlyoom procps psmisc rsync wget curl jq minisign zenity yad nano zip unzip msitools
-gnome-text-editor eog mpv file-roller xterm xdotool wmctrl scrot appstream
+gnome-text-editor eog mpv file file-roller xterm xdotool wmctrl scrot appstream
 firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics
 firmware-misc-nonfree intel-microcode amd64-microcode

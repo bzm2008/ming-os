@@ -113,7 +113,7 @@ def staging(data):
 def approved_catalog(plan):
     # Consult the exact installed provider. Some release builds bind a raw
     # website-only entry to a digest only after the publisher review passes.
-    if plan["legacy"] or plan["app"] not in ("workbuddy", "dingtalk"):
+    if plan["legacy"] or plan["app"] not in ("workbuddy", "dingtalk", "feishu"):
         return None
     core = runpy.run_path("/usr/local/lib/ming-os/ming-store-core.py")
     if not core.get("_approved_brand", lambda _: False)(plan["app"]):

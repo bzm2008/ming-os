@@ -248,6 +248,31 @@ class PackageInstaller:
             return "package_busy", "E_PACKAGE_BUSY", "软件安装器正在被其他任务使用，请稍后重试。"
         return "install_failed", "E_RESOLVER_FAILED", "无法满足软件包依赖或完成安装，请检查软件包和网络后重试。"
 
+    def _pending_configuration(self, inspected, output, error):
+        """Only report a matching dpkg record, never copy tool output to logs."""
+        name = inspected["package"]
+        rc, raw, _ = self._call(("dpkg-query", "-W",
+            "-f=${db:Status-Status}\t${Version}\t${Architecture}", name), timeout=15)
+        parts = raw.rstrip("\n").split("\t")
+        pending = ("half-configured", "half-installed", "unpacked", "triggers-awaited", "triggers-pending")
+        if (rc or len(parts) != 3 or parts[0] not in pending
+                or parts[1:] != [inspected["version"], inspected["architecture"]]):
+            return None
+        diagnostic = ((output or "")[-65536:] + "\n" + (error or "")[-65536:]).lower()
+        tags = {"postinst": r"post-installation script|postinst:",
+                "preinst": r"pre-installation script|preinst:",
+                "permission": r"permission denied|operation not permitted",
+                "disk": r"no space left on device|disk quota exceeded|read-only file system",
+                "missing-tool": r"command not found|: not found(?:\s|$)",
+                "linker": r"cannot open shared object file|error while loading shared libraries",
+                "dependency": r"unmet dependencies|dependency problems",
+                "helper-file": r"(?:^|[: /])file: (?:command )?not found",
+                "desktop": r"xdg-desktop-menu:|xdg-mime:|desktop-file-install:",
+                "signal": r"killed by signal|segmentation fault|illegal instruction"}
+        facts = [k for k,pattern in tags.items() if re.search(pattern, diagnostic)]
+        self._log("dpkg pending %s %s signals=%s" % (name, parts[0], ",".join(facts) or "unknown"))
+        return parts[0]
+
     def _installed(self, package, expected=None):
         query = "-f=${db:Status-Abbrev}"
         if expected is not None:
@@ -723,6 +748,12 @@ class PackageInstaller:
         if returncode != 0:
             self._log("APT install failed for %s (status %s)" % (inspected["package"], returncode))
             state, error_code, message = self._install_failure(error)
+            if policy is not None and state != "package_busy":
+                pending = self._pending_configuration(inspected, _output, error)
+                if pending:
+                    state, error_code = "configuration_pending", "E_PACKAGE_PENDING"
+                    message = ("%s 已写入磁盘，安装尚未完成。请打开“铭卫 · 电脑管家”查看软件包检查结果，"
+                               "暂时不要重复安装。" % inspected["package"])
             return self._result(
                 False,
                 action="install",
@@ -782,7 +813,7 @@ class PackageInstaller:
                       ", ".join(refresh_failures),
                 **{key: inspected[key] for key in ("file", "package", "version", "architecture")},
             )
-        self._log("installed %s from %s" % (inspected["package"], inspected["file"]))
+        self._log("installed %s" % inspected["package"])
         return self._result(
             True,
             action="install",
@@ -833,7 +864,7 @@ class PackageInstaller:
             else:
                 error = fix_error or error
         if returncode != 0:
-            self._log("repair failed for %s: %s" % (package, error.strip()))
+            self._log("repair failed for %s (status %s)" % (package, returncode))
             return self._result(
                 False,
                 action="repair",
