@@ -97,6 +97,7 @@ jobs:
             sudo apt-get -yqq --no-install-recommends install linux-image-virtual
           fi
       - name: Stage the two reviewed public objects on this disposable runner only
+        id: provision
         run: |
           set -euo pipefail
           umask 077
@@ -106,6 +107,7 @@ jobs:
             GITHUB_REF="$GITHUB_REF" RUNNER_TEMP="$RUNNER_TEMP" \
             /usr/bin/python3 -IB tools/qa/meeting-transition27/audit_media.py retrieve
       - name: Compare only data, permissions and launch identities without executing either installer
+        id: compare
         run: |
           set -euo pipefail
           docker build -t ming-meeting-inspect - <<'DOCKER'
@@ -143,6 +145,7 @@ jobs:
             -graft-points "old.deb=$RUNNER_TEMP/packet/official.deb"
           sha256sum "$RUNNER_TEMP/meeting/source.iso" | cut -d' ' -f1 > "$RUNNER_TEMP/meeting/media.sha256"
       - name: Exercise the installed Store and both real desktop entries in a discarded guest
+        id: guest
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
         run: |
@@ -167,6 +170,29 @@ jobs:
             and ([.old,.cancel,.new,.reopen,.remove] | all(.operation_verified and .dpkg_verified and .files_verified))
             and ([.iso_run,.source_commit,.iso_sha256,(.iso_size|tostring)]|join(" ")) == $pin
           ' "$RUNNER_TEMP/meeting/meeting-report.json"
+      - name: Preserve failure stage when execution stopped before the first guest receipt
+        if: failure()
+        env:
+          PROVISION: ${{ steps.provision.outcome }}
+          COMPARE: ${{ steps.compare.outcome }}
+          GUEST: ${{ steps.guest.outcome }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -IB - <<'PY'
+          import os,json
+          from pathlib import Path
+          folder=Path(os.environ["RUNNER_TEMP"])/"meeting"
+          folder.mkdir(mode=0o700,exist_ok=True)
+          path=folder/"meeting-report.json"
+          if not path.exists():
+              receipt={k.lower():os.environ[k] for k in ("PROVISION","COMPARE","GUEST")}
+              assert set(receipt.values())<={"success","failure","skipped","cancelled",""}
+              receipt.update(stage="no-guest-receipt", passed=False, update_verified=False,
+                             release_hold=True, new_application_count=0, qa_run=os.environ["GITHUB_RUN_ID"])
+              with path.open("x") as out:
+                  json.dump(receipt,out)
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
