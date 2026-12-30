@@ -334,7 +334,7 @@ class Guest:
         if self.proc and self.proc.poll() is None:
             try:
                 self.call("quit")
-            except (OSError, RuntimeError):
+            except (OSError,RuntimeError,ValueError):
                 self.proc.terminate()
             try:
                 self.proc.wait(timeout=10)
@@ -427,7 +427,8 @@ def color_challenge(g,box,result,label,command=None,define=False,deadline=None):
         try:
             path=g.capture("visual-"+label+"-"+str(i))
             marker=new_color_marker(before,path,order,box)
-        except (OSError,RuntimeError,subprocess.TimeoutExpired):continue
+        except (OSError,RuntimeError,subprocess.TimeoutExpired) as error:
+            observations.append({"capture_failure":type(error).__name__});break
         row={"png":path.name,"marker_bounds":marker}
         observations.append(row)
         if marker:
@@ -468,7 +469,7 @@ def confirm_terminal_closed(g,result):
     # desktop before its fixed 20s guest settle can finish. No sudo/control
     # device permission is needed in the guest.
     deadline=g.launch_t+15
-    observations=[];consecutive=0
+    observations=[];consecutive=0;capture_failure=None
     while g.elapsed()<deadline and g.proc.poll() is None:
         original_timeout=g.sock.gettimeout()
         try:
@@ -476,10 +477,14 @@ def confirm_terminal_closed(g,result):
             row=host_frame(g,"idle-gate-"+str(len(observations)))
             observations.append(row)
             consecutive=consecutive+1 if row["same_desktop_reference"] else 0
-        except (RuntimeError,OSError,subprocess.TimeoutExpired):
-            consecutive=0
+        except (RuntimeError,OSError,subprocess.TimeoutExpired) as error:
+            # A timed-out buffered QMP makefile may never be usable again.
+            # Stop rather than treating a later stale/unmatched reply as clean.
+            capture_failure=type(error).__name__
+            break
         finally:
-            g.sock.settimeout(original_timeout)
+            try:g.sock.settimeout(original_timeout)
+            except OSError:pass
         if consecutive>=2 and g.elapsed()<deadline:
             result["idle_gate"]={"authorized":True,"observations":observations,"launch_t":g.launch_t,
                                  "launch_epoch_ns":g.launch_epoch_ns,"deadline_seconds":15}
@@ -487,7 +492,7 @@ def confirm_terminal_closed(g,result):
             return True
         time.sleep(.7)
     result["idle_gate"]={"authorized":False,"observations":observations,"launch_t":g.launch_t,
-                         "launch_epoch_ns":g.launch_epoch_ns,"deadline_seconds":15}
+                         "launch_epoch_ns":g.launch_epoch_ns,"deadline_seconds":15,"capture_failure":capture_failure}
     write(g.out/"boot-observation.json",result)
     # This is the isolated disposable test process, not an installed user VM.
     if g.proc.poll() is None:g.proc.terminate()
@@ -496,7 +501,7 @@ def confirm_terminal_closed(g,result):
 
 def boot_live(g, distro):
     result = {"status": "desktop not instrumented within the bounded stock Live observation",
-              "boot_limit_seconds":180,"instrumentation_limit_seconds":420,"timeline":[],
+              "boot_limit_seconds":180,"instrumentation_limit_seconds":480,"timeline":[],
               "first_desktop_visual_timestamp_requires_review":True}
     tried_menu=False; try_attempts=0; last_try=-100; terminal_attempts=0
     launched=False; last_attempt=-100; launch_t=None; reference_candidate=None
@@ -507,8 +512,10 @@ def boot_live(g, distro):
         name="boot-%03d"%int(g.elapsed())
         try:
             path=g.capture(name)
-        except (OSError,RuntimeError,subprocess.TimeoutExpired):
-            time.sleep(2);continue
+        except (OSError,RuntimeError,subprocess.TimeoutExpired) as error:
+            result["status"]="QMP/frame acquisition failed; no additional GUI commands"
+            result["capture_failure"]=type(error).__name__
+            break
         # OCR assists only known non-destructive stock welcome controls. A
         # failure cannot prevent reference matching or terminal geometry/color
         # proof, and after the shortcut it is entirely unnecessary.
@@ -580,7 +587,7 @@ def boot_live(g, distro):
                 result["terminal_window_geometry"]={"frame":path.name,"bounds":list(box)}
                 # Capture/mount preparation has its own bounded interval. All
                 # guests have identical limits and the same fixed measurement.
-                deadline=min(420,g.elapsed()+180)
+                deadline=min(480,g.elapsed()+180)
                 if not prove_terminal_colors(g,box,result,deadline):
                     result["status"]="new graphical window visible but actual ANSI shell proof unconfirmed; no probe launched"
                     write(g.out/"boot-observation.json",result)
@@ -635,8 +642,8 @@ def collect(g,result,distro):
     require(result.get("idle_gate",{}).get("authorized") is True,"unclean desktop cannot proceed")
     deadline=g.launch_t+190
     seen=set()
-    last_capture=-100
-    phases={"idle_start":"idle-start","idle_end":"idle-end","browser_start":"browser-before",
+    last_capture=-100;capture_usable=True
+    phases={"probe_started":"guest-probe-started","idle_start":"idle-start","idle_end":"idle-end","browser_start":"browser-before",
             "browser_observed":"browser-observed","file_manager_start":"file-manager-before",
             "file_manager_observed":"file-manager-observed","complete":"complete"}
     while g.elapsed()<deadline and g.proc.poll() is None:
@@ -644,16 +651,19 @@ def collect(g,result,distro):
             name=event["event"]
             if name not in phases or name in seen:continue
             seen.add(name)
-            try:
-                row=host_frame(g,phases[name]);row["phase"]=name
-                result.setdefault("phase_screens",[]).append(row)
-            except (RuntimeError,OSError):pass
+            if capture_usable:
+                try:
+                    row=host_frame(g,phases[name]);row["phase"]=name
+                    result.setdefault("phase_screens",[]).append(row)
+                except (RuntimeError,OSError,subprocess.TimeoutExpired) as error:
+                    capture_usable=False;result["capture_failure"]=type(error).__name__
         if "complete" in seen:break
-        if g.elapsed()-last_capture>=4:
+        if capture_usable and g.elapsed()-last_capture>=4:
             try:
                 row=host_frame(g,"timed-%03d"%int(g.elapsed()))
                 result.setdefault("timed_screens",[]).append(row)
-            except (RuntimeError,OSError):pass
+            except (RuntimeError,OSError,subprocess.TimeoutExpired) as error:
+                capture_usable=False;result["capture_failure"]=type(error).__name__
             last_capture=g.elapsed()
         write(g.out/"boot-observation.json",result)
         time.sleep(.5)
@@ -682,13 +692,15 @@ def align_guest_events(result,guest,events,token):
         if type(total) is not int or type(available) is not int or not 0<=available<=total:
             return {"eligible":False,"reason":"invalid actual guest memory sample"}
     event={e.get("event"):e for e in events if e.get("gate_nonce")==token}
+    probe=event.get("probe_started",{}).get("guest_epoch_ns")
     begin=event.get("desktop_session_verified",{}).get("guest_epoch_ns")
     start=event.get("idle_start",{}).get("guest_epoch_ns")
     end=event.get("idle_end",{}).get("guest_epoch_ns")
     launch=gate.get("launch_epoch_ns")
-    if not all(type(v) is int for v in (begin,start,end,launch)):
+    if not all(type(v) is int for v in (probe,begin,start,end,launch)):
         return {"eligible":False,"reason":"missing guest UTC phase markers"}
-    if not (-2_000_000_000<=begin-launch<=15_000_000_000
+    if not (-2_000_000_000<=probe-launch<=15_000_000_000
+            and 0<=begin-probe<=30_000_000_000
             and 19_000_000_000<=start-begin<=23_000_000_000
             and 59_900_000_000<=end-start<=62_000_000_000):
         return {"eligible":False,"reason":"clock/settle/idle boundaries not comparable"}

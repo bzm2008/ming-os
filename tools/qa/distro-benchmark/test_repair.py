@@ -145,16 +145,35 @@ class RepairContract(unittest.TestCase):
         self.assertIn('event("desktop_session_verified"',source)
         self.assertIn('gate_nonce=GATE',source)
 
+    def test_qmp_capture_timeout_fails_closed_without_reusing_stream(self):
+        class Fake:
+            def __init__(self,t):
+                self.t=0;self.launch_t=0;self.launch_epoch_ns=1234;self.out=t;self.stopped=False
+                self.proc=self;self.sock=self
+            def elapsed(self):return self.t
+            def poll(self):return None
+            def terminate(self):self.stopped=True
+            def gettimeout(self):return 12
+            def settimeout(self,_):pass
+        with tempfile.TemporaryDirectory() as t:
+            fake=Fake(Path(t));result={}
+            with patch.object(run,"host_frame",side_effect=[TimeoutError("QMP read"),{"same_desktop_reference":True},{"same_desktop_reference":True}]) as frames,patch.object(run.time,"sleep",side_effect=lambda t:setattr(fake,"t",fake.t+t)):
+                self.assertFalse(run.confirm_terminal_closed(fake,result))
+                self.assertEqual(frames.call_count,1)
+            self.assertTrue(fake.stopped)
+            self.assertIn("capture_failure",result["idle_gate"])
+
     def test_real_utc_alignment_rejects_wrong_gate_or_dirty_frame(self):
         second=10**9;token="A23456789ABCDEFG"; launch=100*second
         result={"idle_gate":{"authorized":True,"launch_epoch_ns":launch},"timed_screens":[]}
         guest={"complete":True,"gate_nonce":token,"idle":{"samples":[{"elapsed_ms":j*2000,"memory_kib":{"MemTotal":2048000,"MemAvailable":1200000}} for j in range(31)]}}
         events=[{"event":name,"gate_nonce":token,"guest_epoch_ns":(t+100)*second}
-                for name,t in (("desktop_session_verified",1),("idle_start",21),("idle_end",81))]
+                for name,t in (("probe_started",0),("desktop_session_verified",1),("idle_start",21),("idle_end",81))]
         for t in range(21,82,4):
             result["timed_screens"].append({"wall_ns_before":launch+t*second,"wall_ns_after":launch+t*second+1000,
                                            "png":f"{t}.png","resolution":[1280,800],"same_desktop_reference":True})
         self.assertTrue(run.align_guest_events(result,guest,events,token)["eligible"])
+        self.assertFalse(run.align_guest_events(result,guest,events[1:],token)["eligible"])
         result["timed_screens"][3]["same_desktop_reference"]=False
         self.assertFalse(run.align_guest_events(result,guest,events,token)["eligible"])
         self.assertFalse(run.align_guest_events(result,guest,events,"wrong")["eligible"])

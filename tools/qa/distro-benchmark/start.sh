@@ -32,6 +32,7 @@ bench_start() {
     nohup setsid -f python3 -B "$tmp/bench.py" >"$d/launcher-output.txt" 2>&1 </dev/null &
     pid=$!
     printf 'launcher_state=launch_requested\nwrapper_pid=%s\n' "$pid" >>"$d/launcher-status.txt" || return 1
+    sync -f "$d/launcher-status.txt" 2>/dev/null || true
     disown "$pid" 2>/dev/null || true
     # Do not send a separate "exit" from the host; this is the actual shell.
     exit

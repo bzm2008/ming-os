@@ -55,6 +55,13 @@ def write_result(result):
         f.flush()
         os.fsync(f.fileno())
     tmp.replace(ROOT / "result.json")
+    # Durable result name, not just data, before the host tears down the
+    # disposable VM. Some FAT implementations may not support directory fsync.
+    try:
+        fd=os.open(ROOT,os.O_RDONLY|getattr(os,"O_DIRECTORY",0))
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    except OSError:pass
 
 
 def text(path):
@@ -103,6 +110,7 @@ def preflight_failure(reason,fields):
     result=dict(base,gate_nonce=GATE,complete=False,instrumentation_error=reason,**fields)
     event("instrumentation_error",reason=reason)
     write_result(result)
+    os.sync()
     raise SystemExit(reason)
 
 
@@ -122,6 +130,7 @@ def record_probe_exception(error):
     result.update(complete=False,instrumentation_error=type(error).__name__)
     event("instrumentation_error",exception=type(error).__name__)
     write_result(result)
+    os.sync()
 
 
 def mem():
@@ -273,6 +282,9 @@ def main():
         preflight_failure("stock Live session not proven",{"proc_cmdline":cmdline,"live_proof":proof})
     if not base["display"] or not base["desktop"]:
         preflight_failure("not a graphical desktop session",{"proc_cmdline":cmdline,"live_proof":proof})
+    # Correlate actual guest process start before possibly slow metadata
+    # commands. This is not yet the beginning of the fixed quiet settle.
+    event("probe_started",desktop=base["desktop"],session_type=base["session_type"])
     result = dict(base,gate_nonce=GATE)
     result.update(proc_cmdline=cmdline,live_proof=proof, os_release=text("/etc/os-release"),
                   version=command_output(["uname", "-a"]),
@@ -280,8 +292,8 @@ def main():
                   xrandr=command_output(["xrandr", "--current"]),
                   swaps=text("/proc/swaps"),
                   meminfo_start=mem())
-    event("desktop_session_verified", desktop=base["desktop"], session_type=base["session_type"])
     write_result(result)
+    event("desktop_session_verified", desktop=base["desktop"], session_type=base["session_type"])
     # Host verifies that the terminal actually closed and the clean desktop
     # returned before this fixed original 20s settle finishes. On failure the
     # host stops its disposable guest and never treats partial data as valid.

@@ -38,7 +38,7 @@ class GuestDiagnostics(unittest.TestCase):
         token="A23456789ABCDEFG"
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)
-            with patch.object(guest,"ROOT",p),patch.object(guest,"GATE",token),patch.object(guest,"PORT",p/"absent"):
+            with patch.object(guest,"ROOT",p),patch.object(guest,"GATE",token),patch.object(guest,"PORT",p/"absent"),patch.object(guest.os,"sync",create=True):
                 with self.assertRaises(SystemExit):f("stock Live session not proven",{"live_proof":{"verified":False}})
             data=json.loads((p/"result.json").read_text())
             event=json.loads((p/"events.jsonl").read_text().splitlines()[0])
@@ -54,7 +54,7 @@ class GuestDiagnostics(unittest.TestCase):
             p=Path(tmp); existing={"phase":"stock live","gate_nonce":token,"idle":{"samples":[{"real":True}]},"browser":{"status":"observed"}}
             (p/"result.json").write_text(json.dumps(existing))
             f=getattr(guest,"record_probe_exception",None);self.assertIsNotNone(f)
-            with patch.object(guest,"ROOT",p),patch.object(guest,"GATE",token),patch.object(guest,"PORT",p/"absent"):
+            with patch.object(guest,"ROOT",p),patch.object(guest,"GATE",token),patch.object(guest,"PORT",p/"absent"),patch.object(guest.os,"sync",create=True):
                 f(RuntimeError("synthetic failure"))
             data=json.loads((p/"result.json").read_text())
             self.assertEqual(data["idle"],existing["idle"])
@@ -66,10 +66,17 @@ class GuestDiagnostics(unittest.TestCase):
         result={"idle_gate":{"authorized":True,"launch_epoch_ns":launch},"timed_screens":[]}
         samples=[{"elapsed_ms":j*2000,"memory_kib":{"MemTotal":2048000,"MemAvailable":1200000}} for j in range(31)]
         later_failure={"complete":False,"gate_nonce":token,"idle":{"samples":samples}}
-        events=[{"event":n,"gate_nonce":token,"guest_epoch_ns":(t+100)*second} for n,t in (("desktop_session_verified",1),("idle_start",21),("idle_end",81))]
+        events=[{"event":n,"gate_nonce":token,"guest_epoch_ns":(t+100)*second} for n,t in (("probe_started",0),("desktop_session_verified",1),("idle_start",21),("idle_end",81))]
         for t in range(21,82,4):
             result["timed_screens"].append({"wall_ns_before":launch+t*second,"wall_ns_after":launch+t*second+1000,"png":f"{t}.png","resolution":[1280,800],"same_desktop_reference":True})
         self.assertTrue(run.align_guest_events(result,later_failure,events,token)["eligible"])
+        # Metadata may take 20s; the independent actual process-start marker
+        # remains promptly correlated, while the fixed settle remains 20s.
+        shifted=[]
+        for e in events:
+            shifted.append(dict(e,guest_epoch_ns=e["guest_epoch_ns"]+(20*second if e["event"]!="probe_started" else 0)))
+        shifted_result=dict(result,timed_screens=[dict(f,wall_ns_before=f["wall_ns_before"]+20*second,wall_ns_after=f["wall_ns_after"]+20*second) for f in result["timed_screens"]])
+        self.assertTrue(run.align_guest_events(shifted_result,later_failure,shifted,token)["eligible"])
         later_failure["idle"]["samples"].pop()
         later_failure["complete"]=True
         self.assertFalse(run.align_guest_events(result,later_failure,events,token)["eligible"])
