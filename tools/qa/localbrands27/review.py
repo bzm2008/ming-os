@@ -133,10 +133,100 @@ def launcher(raw, pin):
                 signals=shared.signals(raw))
 
 
+LIFE_AUX = "/usr/bin/115life"
+LIFE_LIMIT = 64 * 1024
+LIFE_SHELL = {b"#!/bin/sh":"sh", b"#!/usr/bin/sh":"sh", b"#!/bin/bash":"bash", b"#!/usr/bin/bash":"bash"}
+LIFE_SIGNALS = {
+    "env_assignment": rb"(?:^|[ \t])(?:[a-z_][a-z0-9_]*=|export\b|unset\b|env\b)",
+    "loader_env": rb"\b(?:LD_[A-Z0-9_]+|PATH|IFS|ENV|BASH_ENV|PYTHONPATH|PERL5LIB)\b",
+    "runtime_env": rb"\b(?:DOTNET_|COREHOST_|GTK_|GDK_|QT_|WEBKIT_|ELECTRON_|XDG_|MONO_|NODE_|GIO_)",
+    "sandbox_env": rb"DISABLE.*SANDBOX|SANDBOX.*DISABLE|--no-sandbox|--disable-[a-z-]*sandbox",
+    "home_or_temp": rb"/home/|/root/|/tmp/|/var/tmp/|\bHOME\b|~/",
+    "directory_change": rb"\b(?:cd|pushd|popd)\b",
+    "fixed_directory": rb"^[ \t]*cd[ \t]+['\"]?/opt/115life/?['\"]?[ \t]*$",
+    "fixed_program": rb"/opt/115life/Life115(?:$|[ \t'\"])",
+    "relative_program": rb"(?:^|[ \t'\"])[.]/Life115(?:$|[ \t'\"])",
+    "exec": rb"(?:^|[ \t])exec\b",
+    "quoted_argv": rb'"\$@"',
+    "other_arguments": rb"\$(?:\*|[0-9]|\{)|(?<!\")\$@",
+    "command_expansion": rb"\$\(|[\x60]|[<>]\(",
+    "control_or_redirect": rb"[;&|<>]|\\$",
+    "conditional": rb"\b(?:if|then|test|case|while|for|until)\b",
+    "shell_options": rb"(?:^|[ \t])(?:set|shopt|umask)\b",
+    "source_or_eval": rb"(?:^|[ \t])(?:source|[.]|eval)[ \t]",
+}
+
+
+def life_script(raw):
+    """Describe references only. Strict means one literal POSIX-style exec line, no other code."""
+    lines = raw.split(b"\n")
+    interpreter = LIFE_SHELL.get(lines[0], "env" if lines[0].startswith(b"#!/usr/bin/env ") else "other")
+    active = [(n,line.strip(b" \t")) for n,line in enumerate(lines,1)
+              if line.strip(b" \t") and not line.lstrip(b" \t").startswith(b"#")]
+    ordinary = not re.search(rb"[\x00-\x08\x0b-\x1f\x7f]",raw)
+    literal = rb'''(?:/opt/115life/Life115|"/opt/115life/Life115"|'/opt/115life/Life115')'''
+    forward = literal + rb'[ \t]+"\$@"'
+    def matches(expr):
+        return [n for n,line in active if re.fullmatch(expr,line)]
+    exact = matches(rb"exec[ \t]+"+forward)
+    direct = matches(forward)
+    flags = {}
+    for label,pattern in LIFE_SIGNALS.items():
+        found=[n for n,line in active if re.search(pattern,line[:8192],re.I)]
+        if found:
+            flags[label]=dict(count=len(found), lines=found[:12])
+    return dict(interpreter=interpreter, ordinary_lines=ordinary, active_lines=len(active),
+                long_lines=any(len(line)>8192 for line in lines), exact_exec_lines=exact[:12],
+                exact_call_lines=direct[:12], strict_exec_only=bool(ordinary and lines[0] in LIFE_SHELL
+                    and len(active)==len(exact)==1 and not any(line.endswith(b"\\") for line in lines)),
+                references=flags, shared_signals=shared.signals(raw))
+
+
+def life_auxiliary(archive,item):
+    # Never follow a link. Hash link text separately from regular-file bytes.
+    row=dict(shared.details(item),bytes=item.size,capability=any(
+             k.endswith(".security.capability") for k in item.pax_headers),strict_exec_only=False)
+    if item.issym() or item.islnk():
+        target=item.linkname.encode("utf-8","surrogateescape")
+        row.update(kind="symlink" if item.issym() else "hardlink",
+                   link_text_sha256=hashlib.sha256(target).hexdigest(),
+                   link_target={b"/opt/115life/Life115":"absolute",b"../../opt/115life/Life115":"relative",
+                                b"opt/115life/Life115":"archive-relative",
+                                b"./opt/115life/Life115":"archive-relative"}.get(target,"other"))
+    elif item.isfile():
+        require(item.size<=512*1024**2,"extra-bounds")
+        with archive.extractfile(item) as stream:
+            head=stream.read(256*1024)
+            h=hashlib.sha256(head)
+            for block in iter(lambda:stream.read(1024**2),b""):
+                h.update(block)
+        row.update(sha256=h.hexdigest(),executable_by_user=item.mode&0o111==0o111)
+        if head.startswith(b"\x7fELF"):
+            row.update(kind="elf",elf=shared.elf(head,item.size))
+        elif not head:
+            row["kind"]="empty"
+        elif item.size>LIFE_LIMIT:
+            row["kind"]="large-script" if head.startswith(b"#!") else "large-other"
+        elif head.startswith(b"#!") or b"\0" not in head:
+            script=life_script(head)
+            row.update(kind="script" if head.startswith(b"#!") else "text",script=script,
+                       strict_exec_only=script["strict_exec_only"])
+        else:
+            row["kind"]="other-binary"
+    else:
+        row["kind"]="other"
+    return row
+
+
 def supplemental(stream, pin):
     """Second bounded read for namespaces not covered by the shared ELF scanner."""
     extra, licenses, entries, paths = [], [], {}, {}
     aliases = {ALIAS: "alias", WRAPPER: "wrapper"} if pin["trust"] == "publisher-digest" else {}
+    auxiliary_parents={}
+    if pin["program"]==BRANDS["115life"][2]:
+        aliases[LIFE_AUX]="life_auxiliary"
+        auxiliary_parents={"/":"root","/usr":"usr","/usr/bin":"bin"}
+    parent_evidence={}
     wanted = {**aliases, **{k: ("primary" if v == pin["desktop_sha256"] else "hidden")
                             for k,v in pin["desktops"].items()}}
     for path in list(wanted):
@@ -154,9 +244,16 @@ def supplemental(stream, pin):
             if name in paths:
                 require(paths[name] is None, "duplicate-parent")
                 paths[name] = item.isdir() and item.uid == item.gid == 0 and not item.mode & 0o6022
+                if name in auxiliary_parents:
+                    parent_evidence[auxiliary_parents[name]]=dict(shared.details(item),directory=item.isdir(),
+                        searchable_by_user=item.mode&0o111==0o111,capability=any(
+                            k.endswith(".security.capability") for k in item.pax_headers))
             if name in wanted:
                 role = wanted[name]
                 require(role not in entries, "duplicate-entry")
+                if role=="life_auxiliary":
+                    entries[role]=life_auxiliary(archive,item)
+                    continue
                 row = entries[role] = dict(shared.details(item), regular=item.isfile(), symlink=item.issym())
                 if item.issym() and role == "alias":
                     row["exact_wrapper_target"] = os.path.normpath(os.path.join("/usr/bin",item.linkname)) == WRAPPER
@@ -187,6 +284,13 @@ def supplemental(stream, pin):
         if role in entries:
             parents = [paths[str(p)] for p in PurePosixPath(name).parents]
             entries[role].update(unsafe_parents=parents.count(False), parents_unlisted=parents.count(None))
+    if auxiliary_parents:
+        auxiliary=entries.setdefault("life_auxiliary",dict(kind="absent",strict_exec_only=False))
+        auxiliary["parents"]=parent_evidence
+        auxiliary["parent_chain_safe"]=(len(parent_evidence)==3 and all(
+            d["directory"] and d["uid_root"] and d["gid_root"] and d["searchable_by_user"]
+            and not any(d[k] for k in ("group_writable","world_writable","special","capability"))
+            for d in parent_evidence.values()))
     return dict(entries=entries, extra_startup=extra, license_samples=licenses,
                 other_license_names=other, alias_chain_review=bool(aliases))
 
@@ -214,6 +318,10 @@ def inspect(app):
             if proc.poll() is None:
                 proc.kill()
     findings = shared.findings(control, tree)
+    if "life_auxiliary" in extra["entries"]:
+        auxiliary=extra["entries"]["life_auxiliary"]
+        auxiliary["identical_to_program"]=auxiliary.get("sha256")==tree["selected"]["program"]["sha256"]
+        findings.append("auxiliary-entry-review")
     for role,row in tree["selected"].items():
         row.pop("path")
         if row["parents_unlisted"]:
