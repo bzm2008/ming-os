@@ -179,6 +179,29 @@ class LocalDebGtkReview(unittest.TestCase):
         self.cancel.emit("clicked")
         self.assertFalse(self.calls)
 
+    def test_ding_held_release_requires_separate_choice_and_cancels_without_install(self):
+        # Synthetic metadata only. No third-party code or maintainer scripts.
+        folder = self.root / "build"
+        control = folder / "DEBIAN/control"
+        control.write_text(control.read_text().replace("ming+demo", "com.alibabainc.dingtalk")
+                           .replace("2:1.0~rc1-1", "9.0.0.261201001"))
+        subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(folder), str(self.source)],
+                       check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20)
+        self.open_review(risk=True)
+        self.assertIn("此版本未通过隔离检查", self.labels())
+        self.assertIn("我了解此版本的权限和应用隔离风险", self.labels())
+        check = self.widget("deb-risk-ack")
+        self.assertFalse(check.get_active())
+        self.assertFalse(self.confirm.get_sensitive())
+        self.confirm.emit("clicked")
+        self.assertFalse(self.calls)
+        check.set_active(True)
+        self.assertTrue(self.confirm.get_sensitive())
+        check.set_active(False)
+        self.assertFalse(self.confirm.get_sensitive())
+        self.cancel.emit("clicked")
+        self.assertFalse(self.calls)
+
     def test_deb_preview_real_fields_details_and_cancel_without_staging(self):
         self.open_review()
         self.assertIn("安装 ming+demo", self.labels())

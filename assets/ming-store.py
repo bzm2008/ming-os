@@ -1851,7 +1851,8 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
     notice_text.append(source_title)
     notice_text.append(source_hint)
     risk_ack = Gtk.CheckButton(visible=False)
-    risk_ack.set_child(label("我了解远控服务会自启，卸载可能清理其他用户的配置", wrap=True))
+    risk_text = label("", wrap=True)
+    risk_ack.set_child(risk_text)
     risk_ack.add_css_class("deb-risk-ack")
     notice_text.append(risk_ack)
     notice.append(notice_text)
@@ -1961,6 +1962,13 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
             source_title.set_text("远程服务与数据清理风险")
             source_hint.set_text("已核查的 UU 远程 4.53.0.8311-1 安装后会启动系统级远控服务。"
                                  "厂商卸载脚本还会清理多个本地账户的配置及远程协助资料。请核对版本并先备份。")
+            risk_text.set_text("我了解远控服务会自启，卸载可能清理其他用户的配置")
+            risk_ack.set_visible(not issue and not controller.live_mode())
+        elif detail["package"] == "com.alibabainc.dingtalk" and detail["version"] == "9.0.0.261201001":
+            source_title.set_text("此版本未通过隔离检查")
+            source_hint.set_text("同版本钉钉在测试中安装了高权限辅助程序，启动时检测到影响沙盒的参数。"
+                                 "尚未验证本地文件的发布者。建议取消安装，等待新版。")
+            risk_text.set_text("我了解此版本的权限和应用隔离风险")
             risk_ack.set_visible(not issue and not controller.live_mode())
         if plan is not None:
             policy = controller.core.install_review()

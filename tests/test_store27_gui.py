@@ -371,7 +371,7 @@ vlc:
         offered = {item["app_id"] for item in vendor.search("")
                    if item["enabled"] and item["installation_mode"] == "catalog"}
         pilots = json.loads((ROOT / "tools/qa/desktop-pairs27/candidate-intake.json").read_bytes())
-        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext","workbuddy","feishu","dingtalk"}
+        self.assertEqual(offered, {"qq","wechat","tencent-meeting","dbeaver","motrix","marktext","workbuddy","feishu"}
                          | set(pilots))
         self.assertEqual(len(offered), rows["vendor-official"]["candidates"])
         self.assertEqual("不可用", rows["ming-official"]["capability"])

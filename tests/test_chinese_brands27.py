@@ -171,6 +171,21 @@ class ReleasePins(unittest.TestCase):
                         with self.assertRaises(self.core.ProviderUnavailable):
                             provider.resolve(key)
 
+    def test_observed_ding_release_cannot_trigger_a_store_download(self):
+        pin = self.pins["dingtalk"]
+        self.assertEqual(pin["version"], "9.0.0.261201001")
+        self.assertNotIn(pin["sha256"], self.core.APPROVED_BRAND_DEBS)
+        vendor = self.core.VendorOfficialProvider(CATALOG)
+        result = vendor.resolve("dingtalk")
+        self.assertEqual(result["vendor_homepage"], "https://www.dingtalk.com/download")
+        self.assertEqual(result["installation_mode"], "user-provided")
+        self.assertTrue(result["requires_user_artifact"])
+        self.assertIn("暂停商店直装", result["installation_note"])
+        self.assertNotIn("download_url", result)
+        self.assertFalse(self.core.matches_brand_deb("dingtalk", result))
+        with self.assertRaises(self.core.DownloadRejected):
+            self.core.vendor_opener("dingtalk")
+
     def test_only_exact_identity_resolves_and_no_neighbor_is_promoted(self):
         for key, pin in self.pins.items():
             with self.subTest(key=key), self.approve_for_test(key):

@@ -425,7 +425,7 @@
       "identity": {"type": "sha256", "sha256": null},
       "enabled": true,
       "installation_mode": "user-provided",
-      "installation_note": "可从官网自行取得 Linux DEB，经本地安装器确认。商店直装尚在验证。",
+      "installation_note": "钉钉 9.0.0.261201001 的隔离测试发现高权限辅助程序和影响沙盒的启动参数，已暂停商店直装。建议等待新版。已有文件可单独检查，请先核实来源和版本。",
       "protected": false
     },
     {
