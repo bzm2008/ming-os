@@ -98,7 +98,16 @@ def main():
         with Image.open(path) as image:
             check(image.format=="PNG" and image.size==(width,height))
         x,y,bw,bh=bounds
-        proof["cases"][name]=dict(action=action,button=bounds,window=[w,h],fields=fields,
+        # Include the default Cancel target, even when a destructive action
+        # is shown above it. Both must fit the screen in the mapped window.
+        cancel_ok = True
+        if name == "confirm":
+            cancel, = [c for c in descendants(window) if isinstance(c,Gtk.Button)
+                       and c.get_mapped() and c.get_label()=="取消" and c.is_sensitive()]
+            cx,cy,cw,ch=rect(cancel,window)
+            cancel_ok=(cx>=0 and cy>=0 and cx+cw<=w+1 and cy+ch<=h+1
+                       and window.get_default_response()==window.get_close_response()=="cancel")
+        proof["cases"][name]=dict(action=action,button=bounds,window=[w,h],fields=fields,cancel_visible=cancel_ok,
             target_in_window=0<=x and 0<=y and x+bw<=w+1 and y+bh<=h+1 and w<=width and h<=height,
             window_active=active, active_owner=belongs, current_focus=window.get_focus() is button,
             has_focus=button.has_focus(),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
@@ -112,7 +121,7 @@ def main():
             finally:
                 sample.doCleanups()
         check(set(proof["cases"])==set(TARGETS))
-        proof["passed"]=all(row["target_in_window"] and row["window_active"] and row["active_owner"]
+        proof["passed"]=all(row["target_in_window"] and row["cancel_visible"] and row["window_active"] and row["active_owner"]
             and (name=="confirm" or (row["has_focus"] and row["current_focus"]))
             and all(not x["ellipsized"] and x["fits"] and x["font_px"]
                     and min(x["font_px"]) >= 13*scale/100-.1 for x in row["fields"].values())

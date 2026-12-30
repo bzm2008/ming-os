@@ -375,11 +375,20 @@ MING_MINT_CSS += "\n".join(
     for step in TYPE_STEPS) + "\n"
 
 
-def _scale_prompt(dialog, percent):
+def _prompt_width(percent, available):
+    # MessageDialog otherwise becomes only 300 px wide when response buttons
+    # stack. In Chinese this can push Cancel past a 768 px desktop.
+    return min(round(388 * percent / 100), max(1, available - 64))
+
+
+def _scale_prompt(dialog, percent, available=None):
     for step in TYPE_STEPS:
         flag = "ming-type-%d" % step
         (dialog.add_css_class if step == percent else dialog.remove_css_class)(flag)
-
+    if available is not None:
+        width = _prompt_width(percent, available)
+        dialog.set_size_request(width, -1)
+        dialog.set_default_size(width, -1)
 
 
 def _store_palette_css(dark, contrast):
@@ -3122,9 +3131,15 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     grid_breakpoint.add_setter(search_frame, "width-request", 120)
     window.add_breakpoint(grid_breakpoint)
 
+    def prompt_space():
+        surface = window.get_surface()
+        monitor = window.get_display().get_monitor_at_surface(surface) if surface else None
+        area = monitor.get_geometry() if monitor else screen
+        return min(area.width, window.get_width() or area.width)
+
     def present_prompt(dialog):
         dialog.add_css_class("ming-store-prompt")
-        _scale_prompt(dialog, current_type[0])
+        _scale_prompt(dialog, current_type[0], prompt_space())
         dialog.present()
 
     def sync_type(*_):
@@ -3133,7 +3148,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         for transient in Gtk.Window.list_toplevels():
             if (transient.get_transient_for() is window and
                     transient.has_css_class("ming-store-prompt")):
-                _scale_prompt(transient, percent)
+                _scale_prompt(transient, percent, prompt_space())
         for step in TYPE_STEPS[1:]:
             flag="ming-type-%d" % step
             (window.add_css_class if step == percent else window.remove_css_class)(flag)
@@ -3471,6 +3486,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             item = job["item"]
             action = {"install": "安装", "update": "更新", "remove": "卸载", "refresh": "刷新"}[job["action"]]
             row = add_message("%s · %s" % (item.get("name") or job["key"], action), job["label"])
+            row.add_css_class("store-detail-row")
             if job["state"] in ("paused", "queued", "downloading"):
                 paused = job["state"] == "paused"
                 toggle = Gtk.Button(label="继续" if paused else "暂停", valign=Gtk.Align.CENTER)

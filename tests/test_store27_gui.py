@@ -29,6 +29,13 @@ class Store27Tests(unittest.TestCase):
             self.assertIn("window.ming-store-prompt.ming-type-%d { font-size: %gpx; }" %
                           (scale, 14*scale/100), store.MING_MINT_CSS)
 
+    def test_message_width_respects_parent_space_and_shrinks_back_after_scale(self):
+        dialog = mock.Mock()
+        for percent, area, width in ((200, 1292, 776), (200, 640, 576), (125, 1000, 485), (100, 1000, 388)):
+            store._scale_prompt(dialog, percent, area)
+            dialog.set_size_request.assert_called_with(width, -1)
+            dialog.set_default_size.assert_called_with(width, -1)
+
     def test_offline_curated_index_is_small_and_uses_one_local_read(self):
         controller = store.StoreController()
         provider = controller.catalog.registry.get("debian-apt")
