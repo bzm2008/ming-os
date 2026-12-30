@@ -34,7 +34,7 @@ def signature(items):
 
 
 def main(mode):
-    require(mode in ("current", "safe-c") and __debug__ and sys.flags.isolated
+    require(mode in ("current", "safe-c", "proposed") and __debug__ and sys.flags.isolated
             and os.getuid() == os.geteuid() != 0 and Path("/.dockerenv").is_file()
             and socket.if_nameindex() == [(1, "lo")] and os.statvfs("/").f_flag & os.ST_RDONLY
             and not any(k in os.environ for k in ("GH_TOKEN", "GITHUB_TOKEN")))
@@ -45,6 +45,11 @@ def main(mode):
     controller = ui["StoreController"]()
     core = controller.core
     require(core.yaml is not None)
+    actual = hashlib.sha256(Path(core.__file__).read_bytes()).hexdigest()
+    if mode == "proposed":
+        require(actual == os.environ["PROPOSED_CORE"])
+        OUT["profile"] = "diagnostic read-only overlay, not installed product verification"
+    OUT["core_sha256"] = actual
     apt = controller.catalog.registry.get("debian-apt")
     paths = tuple(path for path in apt.appstream_paths if path.is_file())
     OUT["sources"] = [{"bytes":p.stat().st_size,"suffix":"yaml" if ".yml" in p.name or ".yaml" in p.name else "xml",

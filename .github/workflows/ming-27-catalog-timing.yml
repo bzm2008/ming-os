@@ -53,14 +53,19 @@ jobs:
           set -euo pipefail
           d="$RUNNER_TEMP/market-timing"
           install -d -m700 "$d"
-          for label in current safe-c; do
+          for label in current proposed; do
+            overlay=()
+            if [[ "$label" == proposed ]]; then
+              overlay=(-e "PROPOSED_CORE=$(sha256sum assets/ming-store-core.py | cut -d ' ' -f1)"
+                       -v "$PWD/assets/ming-store-core.py:/usr/local/lib/ming-os/ming-store-core.py:ro")
+            fi
             timeout -k 8s 190s docker run --rm --network none --read-only --security-opt=no-new-privileges \
               --cap-drop ALL --user 65534:65534 --memory 2g --cpus 2 --pids-limit 100 \
               --tmpfs /tmp:rw,nosuid,noexec,nodev,size=96m -w /tmp -e HOME=/tmp -e LC_ALL=C.UTF-8 \
-              -v "$PWD/tools/qa/market27/benchmark.py:/qa.py:ro" ming-09-catalog:test \
+              "${overlay[@]}" -v "$PWD/tools/qa/market27/benchmark.py:/qa.py:ro" ming-09-catalog:test \
               /usr/bin/python3 -IB /qa.py "$label" > "$d/$label.json"
           done
-          jq -e -s 'length==2 and .[0].items_digest==.[1].items_digest and .[0].apt_digest==.[1].apt_digest
+          jq -e -s 'length==2 and .[0].core_sha256!=.[1].core_sha256 and .[0].items_digest==.[1].items_digest and .[0].apt_digest==.[1].apt_digest
             and .[0].sources==.[1].sources and .[0].counts==.[1].counts and .[0].counts.validated_apt_rows>100' "$d"/*.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
