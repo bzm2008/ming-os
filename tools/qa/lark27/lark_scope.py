@@ -20,6 +20,9 @@ STEPS = {
 }
 OPEN = ("first", "reopen")
 PRODUCT = "MingLarkQA"
+GUI_EXIT = "feishu_gtk_quit"
+IMAGE10 = ("52665760872 e8484bc82341a52249062da46c1ff35ac8b5aa3a "
+           "9521b024d7225022bafd0b665ed52527992b62c1b8160fdbc8f1fd61499af136 1882214400")
 OBSERVE = "observe_ding_helper"
 OBSERVATION_DMI = "MingDingObserver"
 IMAGE09 = ("52659077655 f640d854197cc4c1ab5cd8e9d121a71ad9cdc8b0 "
@@ -42,13 +45,15 @@ def unique(pairs):
 def request(path=HERE / "request.json"):
     require(path.is_file() and path.resolve() == path and 0 < path.stat().st_size <= 512)
     obj = json.loads(path.read_bytes(), object_pairs_hook=unique)
-    require(type(obj) is dict and set(obj) - {OBSERVE} == {"apps", "image", "attempt"})
+    require(type(obj) is dict and set(obj) - {OBSERVE, GUI_EXIT} == {"apps", "image", "attempt"})
     apps, image = obj["apps"], obj["image"]
     require(type(apps) is list and 1 <= len(apps) <= len(TITLES)
             and all(type(a) is str and a in TITLES for a in apps) and len(set(apps)) == len(apps)
             and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99 and type(image) is str
             and re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}", image)
             and int(image.split()[0]) > 52569625288)
+    if GUI_EXIT in obj:
+        require(obj[GUI_EXIT] is True and OBSERVE not in obj and apps == ["feishu"] and image == IMAGE10)
     if OBSERVE in obj:
         require(obj[OBSERVE] is True and apps == ["dingtalk"] and image == IMAGE09)
     return obj

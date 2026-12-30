@@ -13,6 +13,7 @@ sys.path.insert(0, str(HERE))
 import lark_scope as cases
 import ding_observe as observer
 import feishu_tray
+import feishu_exit
 import guest_tx as desktop
 from guest_tx import base, daily, local, quiet, require
 
@@ -39,7 +40,9 @@ def configure():
     base.FLAGS += ("open_clicked", "window_elf", "single_visible_entry", "launch_without_agent")
     base.ERRORS += ("launch-identity", "no-launch", "shadow-entry", "receipt-changed", "helper-scope",
                     "helper-count", "helper-mode", "helper-owner", "helper-file", "helper-process", "helper-exit")
-    base.FLAGS += feishu_tray.FLAGS
+    base.FLAGS += feishu_tray.FLAGS + feishu_exit.FLAGS
+    base.COUNTS += feishu_exit.COUNTS
+    base.ERRORS += ("tray-scope", "tray-changed", "tray-exit")
     base.FLAGS += ("observation_identity", "ordinary_window_owner", "owner_clean_exit")
 
 
@@ -59,6 +62,8 @@ def guarded(build, app):
     phase = (dmi / "product_version").read_text().strip()
     plan = json.loads((base.ROOT / "plan.json").read_bytes())
     machine = (dmi / "product_name").read_text().strip()
+    if cases.GUI_EXIT in plan:
+        feishu_exit.scope(plan, build)
     if cases.OBSERVE in plan:
         require(machine == cases.OBSERVATION_DMI and build == observer.BUILD and observer.helper(plan), "helper-scope")
     else:
@@ -261,8 +266,12 @@ class Session(desktop.Session):
         data["exited_after_close"] = bool(base.driver["wait_for"](lambda: not check["vendor_processes"](app), 20))
         data["window_closed"] = base.driver["window"](app, self.owned) is None
         data["close_remaining"] = len(check["vendor_processes"](app))
+        witness = []
         if app == "feishu" and data["close_remaining"] and data["window_closed"] and data["renderer_restricted"]:
-            data.update(feishu_tray.observe(base, int(pid), stamp, self.bus))
+            data.update(feishu_tray.observe(base, int(pid), stamp, self.bus, witness))
+        if cases.GUI_EXIT in plan:
+            require(feishu_exit.ready(data), "tray-scope")
+            feishu_exit.run(base, int(pid), stamp, self.bus, self.owned, witness)
         if cases.OBSERVE in plan:
             require(data["owner_clean_exit"] and data["exited_after_close"] and data["window_closed"]
                     and data["close_remaining"] == 0, "helper-exit")

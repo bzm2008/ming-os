@@ -47,12 +47,12 @@ def observed(registry, owners, pid, live, flags):
             live()
             flags["sni_stable_quit"] = snapshot == first
             flags["sni_changed"] = snapshot != first
-            return
+            return first if snapshot == first else None
         first = snapshot
         time.sleep(.3)
 
 
-def observe(base, pid, stamp, session):
+def observe(base, pid, stamp, session, witness=None):
     uid = os.getuid()
     plan = base.plan
     dmi = Path("/sys/class/dmi/id")
@@ -94,7 +94,11 @@ def observe(base, pid, stamp, session):
             sys.path.pop(0)
         registry = Registry(tray27, tray27_bus, time.monotonic() + 4)
         flags["sni_readonly"] = True
-        observed(registry, _tray_owners, pid, live, flags)
+        sample = observed(registry, _tray_owners, pid, live, flags)
+        # The optional pointer is session-local only. No bus, menu, process
+        # or item identifiers enter the structured result or the serial wire.
+        if witness is not None and sample is not None:
+            witness.append(sample)
     except Stop as exc:
         flags["sni_no_exact_quit"] = exc.args == ("no-quit",)
         flags["sni_unavailable"] = not flags["sni_no_exact_quit"]

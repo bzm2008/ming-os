@@ -21,7 +21,7 @@ jobs:
       - id: selection
         run: |
           set -euo pipefail
-          python3 -IB -m unittest discover -s tests -p test_lark_session27.py
+          python3 -IB -m unittest discover -s tests -p 'test_lark*27.py'
           python3 -IB tools/qa/lark27/lark_scope.py >> "$GITHUB_OUTPUT"
   session:
     needs: scope
@@ -162,8 +162,21 @@ jobs:
               and .reopen.renderer_verified and .reopen.normal_exit and .reopen.guest.owner_clean_exit
               and .remove.profile_verified and .remove.privilege_delta_exact
               and ([.iso_run,.source_commit,.iso_sha256,(.iso_size|tostring)]|join(" ")) == $selection[0].image
+            elif $selection[0].feishu_gtk_quit==true then
+              .feishu_gtk_quit==true and .app=="feishu" and .stage=="gui-exit-complete"
+              and .passed==false and .normal_exit==false and .tray_exit_passed==true
+              and .gui_prior=="52667752692" and (has("observe_ding_helper")|not)
+              and .store_transaction_verified and .cancellation_verified and .cold_reopen_verified
+              and .renderer_verified and .profile_preserved and .uninstall_verified
+              and ([.iso_run,.source_commit,.iso_sha256,(.iso_size|tostring)]|join(" ")) == $selection[0].image
+              and ([.first,.reopen] | all(.normal_exit==false and .operation_verified
+                  and .tray_action_taken and .tray_exit_verified and .readonly_quit_item_confirmed
+                  and .guest.close_remaining>0 and .guest.exited_after_close==false
+                  and .guest.tray_gui_quit and .guest.tray_gui_registry_clear
+                  and .guest.tray_gui_remaining==0 and .guest.tray_gui_clean_samples>=3
+                  and .guest.tray_gui_quiet_ms>=2000))
             else
-              (has("observe_ding_helper")|not) and .stage=="verified" and .passed
+              (has("observe_ding_helper")|not) and (has("feishu_gtk_quit")|not) and .stage=="verified" and .passed
               and .store_transaction_verified and .cancellation_verified and .cold_reopen_verified
               and .normal_exit and .renderer_verified and .profile_preserved and .uninstall_verified
             end)

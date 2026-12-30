@@ -22,6 +22,7 @@ import host_tx as desk
 import ding_inventory as ding
 import ding_observe as observer
 import feishu_tray
+import feishu_exit
 import lark_scope as cases
 import lark_guest as guest
 import receipt
@@ -177,7 +178,7 @@ def prepare(vm):
                   "/var/log/bytedance-feishu-installer"):
             require(not g.exists(p) and not g.is_symlink(p), "prior file")
         tray = (desk.BRANDS / "tray_action.py", desk.BRANDS / "session_probe.py") if vm.vendor_check == "feishu" else ()
-        for source in (*tray, HERE / "feishu_tray.py", HERE / "lark_guest.py", HERE / "lark_scope.py", HERE / "receipt.py", HERE / "ding_observe.py",
+        for source in (*tray, HERE / "feishu_tray.py", HERE / "feishu_exit.py", HERE / "lark_guest.py", HERE / "lark_scope.py", HERE / "receipt.py", HERE / "ding_observe.py",
                        DESK / "guest_tx.py", DESK / "tx.py", DESK / "pins.json",
                        desk.DAILY / "daily_guest.py", desk.BRANDS / "vm_guest.py", QA / "wps27/picker.py"):
             dest = str(base.ROOT / source.name)
@@ -467,7 +468,12 @@ def inspect(vm, phase, done):
             row["renderer_verified"] = common.renderer_evidence(data)
             if plan["app"] == "feishu":
                 row["readonly_quit_item_confirmed"] = bool(row["renderer_verified"] and feishu_tray.confirmed(data))
-                row["tray_action_taken"] = False
+                row["tray_action_taken"] = data.get("tray_gui_quit") is True
+                if cases.GUI_EXIT in plan:
+                    row["tray_exit_verified"] = bool(row["readonly_quit_item_confirmed"]
+                                                     and row["tray_action_taken"] and feishu_exit.evidence(data))
+                else:
+                    require(not any(k in data for k in feishu_exit.FLAGS + feishu_exit.COUNTS), "unrequested action")
             row["normal_exit"] = bool(data.get("exited_after_close") and data.get("window_closed")
                                       and data.get("close_remaining") == 0)
         elif phase == "remove":
@@ -480,7 +486,11 @@ def inspect(vm, phase, done):
         if phase == "new" and row.get("receipt") == list(receipt.ORDER):
             row["verified_archive_sha256"] = plan["new"]["sha256"]
         row["operation_verified"] = bool(done and acceptable(phase, row, plan))
-        if cases.OBSERVE in plan:
+        if cases.GUI_EXIT in plan and phase in cases.OPEN:
+            save(vm, phase + "-gui-exit-readback")
+            require(row["operation_verified"] and row["tray_exit_verified"] and not row["normal_exit"],
+                    "incomplete GUI exit")
+        elif cases.OBSERVE in plan:
             row["observation_verified"] = bool(done and observation_checks(phase, row, plan))
             save(vm, phase + "-observation-readback")
             require(row["observation_verified"], "observation incomplete")
@@ -510,6 +520,19 @@ def conclude(report):
                   normal_exit=all(report[p]["normal_exit"] for p in cases.OPEN),
                   renderer_verified=all(report[p]["renderer_verified"] for p in cases.OPEN),
                   profile_preserved=report["remove"]["profile_verified"])
+    if cases.GUI_EXIT in report:
+        require(report[cases.GUI_EXIT] is True and report["app"] == "feishu"
+                and report["archive_sha256"] == feishu_tray.ARCHIVE and report["build_id"] == feishu_exit.BUILD
+                and report["passed"] is False and report["release_hold"] is True
+                and report["release_approved"] is False and report["new_application_count"] == 0
+                and report["update_verified"] is False and report["gui_prior"] == feishu_exit.PRIOR,
+                "GUI exit scope")
+        report["tray_exit_passed"] = bool(report["renderer_verified"] and report["profile_preserved"]
+            and all(report[p]["operation_verified"] is True for p in cases.STEPS)
+            and all(report[p]["normal_exit"] is False and report[p].get("tray_exit_verified") is True
+                    and report[p].get("tray_action_taken") is True
+                    and feishu_exit.evidence(report[p]["guest"]) for p in cases.OPEN))
+        return "gui-exit-complete" if report["tray_exit_passed"] else "gui-exit-incomplete"
     report["passed"] = bool(report["normal_exit"] and report["renderer_verified"] and report["profile_preserved"]
                             and all(report[p]["operation_verified"] for p in cases.STEPS))
     return "verified" if report["passed"] else "partial"
@@ -583,6 +606,14 @@ def main(folder, app):
                       deployment_plugin_shipped=False)
 
     product = cases.PRODUCT
+    if cases.GUI_EXIT in selected:
+        require(selected[cases.GUI_EXIT] is True and selected["image"] == cases.IMAGE10, "GUI request")
+        plan.update(feishu_gtk_quit=True, gui_image=cases.IMAGE10, gui_prior=feishu_exit.PRIOR)
+        feishu_exit.scope(plan, build["build_id"])
+        for name, checksum in feishu_exit.TOOLS.items():
+            source = desk.BRANDS / name
+            require(source.resolve() == source and desk.tx.digest(source) == checksum, "changed tray observer")
+        report.update(feishu_gtk_quit=True, tray_exit_passed=False, gui_prior=feishu_exit.PRIOR)
     if cases.OBSERVE in selected:
         require(build["build_id"] == observer.BUILD and selected[cases.OBSERVE] is True
                 and selected["image"] == cases.IMAGE09 and app == "dingtalk", "observation image")
@@ -635,7 +666,8 @@ def main(folder, app):
                                 scope=scope, https_relay=transport), patch.object(lab.lab, "records", guarded_records), \
                     patch.object(lab.vendor, "exercise_vendor", exercise):
                 run.exercise(vm, iso, 1)
-            require(report["experiment_passed" if cases.OBSERVE in selected else "passed"], "incomplete")
+            key = "experiment_passed" if cases.OBSERVE in selected else "tray_exit_passed" if cases.GUI_EXIT in selected else "passed"
+            require(report[key], "incomplete")
         finally:
             vm.permit.unlink(missing_ok=True)
             vm.pending.unlink(missing_ok=True)
