@@ -1,12 +1,12 @@
-"""Only immutable candidate19, bounded synthetic test objects and evidence."""
+"""Only immutable candidate21, bounded synthetic test objects and evidence."""
 import hashlib
 import io
 import json
 from pathlib import Path
 import re
 from zipfile import ZipFile
-SOURCE='3e91a8f23a5af83c437054158516160905e3d253'
-RUN='52734828523'
+SOURCE='88076bee2dadcfba1982806bf683d6c0692c1ca5'
+RUN='52740452920'
 MIB=1024**2
 ARCHIVE=160*MIB
 APP='ming-qa-large19'

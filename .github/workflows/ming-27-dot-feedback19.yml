@@ -1,14 +1,14 @@
-name: Ming 27 exact candidate 19 private composite feedback
+name: Ming 27 exact candidate 21 private composite feedback
 on:
   push:
-    branches: [dot/qa19-feedback]
+    branches: [dot/qa21-feedback]
     paths: ['tools/qa/dot-feedback19/request']
 permissions:
   actions: read
   contents: read
 jobs:
   feedback19:
-    if: github.repository=='bzm2008/ming-os' && github.ref=='refs/heads/dot/qa19-feedback'
+    if: github.repository=='bzm2008/ming-os' && github.ref=='refs/heads/dot/qa21-feedback'
     runs-on: ubuntu-24.04
     timeout-minutes: 38
     steps:
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming27-dot-feedback19
+          name: ming27-dot-feedback21
           path: ${{ runner.temp }}/feedback19/
           if-no-files-found: error
           retention-days: 14

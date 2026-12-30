@@ -1,9 +1,9 @@
-# Candidate19 isolated composite acceptance
+# Candidate21 isolated composite acceptance
 
-This is an **engineering QA-only branch** (`dot/qa19-feedback`), not a
+This is an **engineering QA-only branch** (`dot/qa21-feedback`), not a
 release workflow. It can execute only on a hosted GitHub KVM runner for the
 project repository, one exact previously built candidate and a detached
-network namespace. The unmodified candidate19 bytes must independently
+network namespace. The unmodified candidate21 bytes must independently
 match their pinned image job, source, profile, ISO size and SHA-256;
 source payloads are compared to a detached checkout of that source.
 No product files are replaced and no supplied physical device is ever
