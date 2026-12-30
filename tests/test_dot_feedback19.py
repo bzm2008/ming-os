@@ -99,6 +99,37 @@ class Feedback19(unittest.TestCase):
         self.assertGreaterEqual(m.BUDGETS['portable'],100)
         self.assertGreaterEqual(m.BUDGETS['manager'],210)
         self.assertGreaterEqual(m.BUDGETS['workload'],280)
+    def test_qa22_real_template_and_directory_negative(self):
+        import tempfile,os
+        with tempfile.TemporaryDirectory() as tmp:
+            d=Path(tmp).resolve();t=d/'templates';t.mkdir(mode=0o755);target=d/'ordinary';target.mkdir(mode=0o700)
+            uid=os.getuid()
+            for kind,main in m.MAIN.items():
+                with zipfile.ZipFile(t/('blank.'+kind),'w') as z:
+                    z.writestr('[Content_Types].xml','test');z.writestr(main,'test')
+            row=m.template_receipt(t,uid)
+            self.assertTrue(row['root_safe'])
+            self.assertTrue(all(x['safe'] for x in row['templates'].values()))
+            (t/'blank.docx').chmod(0o666)
+            self.assertFalse(m.template_receipt(t,uid)['templates']['docx']['safe'])
+            self.assertTrue(m.probe_directory_write(target,uid));self.assertFalse((target/'.ming-qa22-write-probe').exists())
+            (target/'unrelated.txt').write_text('not in report')
+            (target/'新建文档.docx').write_bytes(b'synthetic damaged')
+            row=m.office_snapshot(target);self.assertEqual(set(row['files']),{'新建文档.docx'})
+            self.assertFalse(row['files']['新建文档.docx']['format_ok'])
+            alias=d/'alias';alias.symlink_to(target)
+            with self.assertRaises(RuntimeError):m.probe_directory_write(alias,uid)
+
+    def test_qa22_xdg_real_localized_and_absent_without_hardcoded_download(self):
+        import tempfile,os
+        with tempfile.TemporaryDirectory() as tmp:
+            home=Path(tmp).resolve();uid=os.getuid();local=home/'下载';local.mkdir()
+            self.assertEqual(m.safe_download_directory(str(local),home,uid),(local,'xdg'))
+            path,method=m.safe_download_directory(str(home/'absent'),home,uid)
+            self.assertEqual(method,'synthetic-fallback');self.assertTrue(path.is_dir())
+            self.assertEqual(m.checked_relative('下载/QA19 Portable.AppImage',home),local/'QA19 Portable.AppImage')
+            for bad in ('/tmp/QA19 Portable.AppImage','../QA19 Portable.AppImage','下载/错误.AppImage','QA19 Portable.AppImage'):
+                with self.assertRaises(RuntimeError):m.checked_relative(bad,home)
     def test_remaining_fixture_has_no_large_installer_or_auth_path(self):
         import ast
         base=P.parent

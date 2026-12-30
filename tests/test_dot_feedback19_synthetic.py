@@ -21,6 +21,8 @@ class FakeGS:
         s=self.path(p).stat()
         return dict(st_uid=0 if self.path(p).name=='ready.json' else s.st_uid,st_nlink=s.st_nlink,st_size=s.st_size,st_mode=s.st_mode)
     def is_file(self,p):return self.path(p).is_file()
+    def is_dir(self,p):return self.path(p).is_dir()
+    def is_symlink(self,p):return self.path(p).is_symlink()
     def realpath(self,p):return str(self.path(p).resolve())
     def read_file(self,p):return self.path(p).read_bytes()
     def filesize(self,p):return self.path(p).stat().st_size
@@ -34,7 +36,7 @@ class LocalRemaining(unittest.TestCase):
   # No actual dpkg, mount, desktop UI, AppImage or browser is started here.
   with tempfile.TemporaryDirectory() as tmp, ExitStack() as e:
    base=Path(tmp).resolve();uid=os.getuid();home=base/'home';home.mkdir()
-   for n in ('Desktop','Downloads','.cache'): (home/n).mkdir()
+   for n in ('Desktop','下载','.cache'): (home/n).mkdir()
    fat=base/'fat';lab=base/'lab';helper=base/'helper';helper.mkdir();templates=base/'templates';templates.mkdir(mode=0o755)
    proc=base/'proc';proc.mkdir();ready=lab/'ready.json';archive=lab/'tiny.deb';payload=base/'sample.bin'
    cache=home/'.cache';report=cache/'ming-qa-feedback19.json';partial=cache/c.CHECKPOINT;diag=cache/'ming-qa-feedback19-client-phase'
@@ -82,7 +84,8 @@ class LocalRemaining(unittest.TestCase):
     with zipfile.ZipFile(templates/('blank.'+kind),'w') as z:
      z.writestr('[Content_Types].xml','<Types/>');z.writestr(main,'<document/>')
    current=[None]
-   def choose(label,points):
+   def choose(label,points,witness=None):
+    if witness:witness('atspi',(100,100))
     kind=next(k for k,v in c.LABELS.items() if v==label);office.create_blank(current[0],kind)
    create=q.create_all
    def create_in(folder,points,shot):
@@ -94,15 +97,17 @@ class LocalRemaining(unittest.TestCase):
    # Real local execution of portable harness checks. Only installer
    # executable, display and proc-shims are simulated, using isolated files.
    original=helper/'QA19 Portable.AppImage';original.write_bytes(b'only local synthetic appimage fixture')
+   binary=helper/'ming-appimage-installer';binary.write_text('#!/bin/sh\nexit 0\n');binary.chmod(0o755)
    installed_path=home/'.local/share/ming-appimage/portable.AppImage';desktop_path=home/'.local/share/applications/qa.desktop'
    for p in (installed_path.parent,desktop_path.parent):p.mkdir(parents=True)
    portable_result={'ok':True,'app_id':c.digest(original),'name':'QA19 Portable','installed_file':str(installed_path),
                    'desktop_file':str(desktop_path),'run_mode':'direct'}
    def command(*a,**kw):
     if a==('xdg-user-dir','DESKTOP'):return str(home/'Desktop')
-    if a[:2]==('/usr/local/bin/ming-appimage-installer','inspect'):
+    if a==('xdg-user-dir','DOWNLOAD'):return str(home/'下载')
+    if a[:2]==(str(binary),'inspect'):
      self.assertTrue(Path(a[-1]).is_file());return json.dumps({'ok':True,'sha256':c.digest(Path(a[-1])),'publisher_verified':False})
-    if a[:2]==('/usr/local/bin/ming-appimage-installer','install'):
+    if a[:2]==(str(binary),'install'):
      self.assertEqual(a[3],c.digest(original));installed_path.write_bytes(Path(a[-1]).read_bytes());desktop_path.write_text('[Desktop Entry]\n')
      return json.dumps(portable_result)
     if a==('xdotool','key','Escape'):return ''
@@ -167,16 +172,20 @@ class LocalRemaining(unittest.TestCase):
    closed=[]
    def owned(pattern,needle):return '101' if 'Ming QA' in pattern else '102' if 'Papyrus' in pattern else '103'
    initial=dict(events=[],screenshots={},flags={},failures={},stages={})
+   def real_probe(d,u):
+    # Local synthetic FAT's manifest device number is injected, but this
+    # write/fstat/read/remove probe is real on the actual local filesystem.
+    with patch.object(Path,'stat',real_stat):return c.probe_directory_write(d,u)
    # The same validated manifest produced by root.create is consumed in main.
    # On macOS this test host isn't uid0; only this owner argument is adapted.
    opts=dict(HOME=home,CACHE=cache,REPORT=report,READY=ready,PARTIAL=partial,DIAG=diag,ROOT=str(helper),
-       FAT=str(fat),TEMPLATE_ROOT=templates,PROC=proc,WIRE=str(wire),UID=uid,data=initial,
+       FAT=str(fat),TEMPLATE_ROOT=templates,TEMPLATE_OWNER=uid,APPIMAGE_INSTALLER=binary,PROC=proc,WIRE=str(wire),UID=uid,data=initial,
        identity=lambda:None,client_identity_valid=False,client_stage='identity',load_remaining_ready=lambda p,hh,f,u:c.load_remaining_ready(p,hh,f,uid),
        pkgstate=lambda:'installed 1.0 amd64',no_audit=lambda:True,ready=lambda:None,mem=lambda:memory,
-       choose_context=choose,create_all=create_in,files=files,screen=screenshot,command=command,
-       main_window=lambda:window,control=control,click=click,owned_window=owned,wm_close=lambda wid:closed.append(wid),
+       choose_context=choose,create_all=create_in,files=files,screen=screenshot,command=command,probe_directory_write=lambda d,u:real_probe(d,u),
+       main_window=lambda:window,control=control,click=click,owned_window=owned,window_identity=lambda wid,needle:('a' if wid=='101' else 'b')*64,wm_close=lambda wid:closed.append(wid),
        wait=lambda fn,limit=18:fn() or (_ for _ in ()).throw(TimeoutError()),
-       rects=lambda label:[],content_visible=lambda wid,phrase:wid=='102',activate=lambda wid:5,
+       rects=lambda label:[],content_visible=lambda wid,phrase:wid in ('101','102'),activate=lambda wid:5,
        time=FakeClock)
    for name,value in opts.items():e.enter_context(patch.object(q,name,value))
    e.enter_context(patch.object(q.runpy,'run_path',runpath));e.enter_context(patch.object(q.subprocess,'run',spawn))
@@ -186,8 +195,10 @@ class LocalRemaining(unittest.TestCase):
    sent=[sock.recv(64).decode() for _ in c.EVENTS];self.assertEqual(sent,list(c.EVENTS))
    actual=json.loads(report.read_text());self.assertEqual(actual['stages'],dict.fromkeys(c.REMAIN_STAGES,'passed'),str({k:v for k,v in actual.items() if k in ('failures','manager_stage','manager_error_class','portable')}))
    self.assertEqual(json.loads(partial.read_text()),actual);self.assertEqual(actual['failures'],{})
-   self.assertEqual(actual['portable']['user_config_preserved'],True);self.assertFalse(installed_path.exists());self.assertFalse(desktop_path.exists())
-   self.assertEqual(actual['workload']['duration_s'],60);self.assertGreaterEqual(len(actual['workload']['ram']),8)
+   self.assertEqual(actual['portable']['download_method'],'xdg');self.assertEqual(actual['portable']['download_relative'],'下载/QA19 Portable.AppImage');self.assertTrue(actual['portable']['user_config_preserved']);self.assertFalse(installed_path.exists());self.assertFalse(desktop_path.exists())
+   self.assertEqual(actual['workload']['duration_s'],60);self.assertGreaterEqual(actual['workload']['elapsed_ms'],60000);self.assertGreaterEqual(len(actual['workload']['ram']),8)
+   self.assertTrue(all(actual['office_progress'][loc]['write_probe'] for loc in c.OFFICE_LOCATIONS))
+   self.assertTrue(all(actual['office_progress'][loc]['observed_files']['files'] for loc in c.OFFICE_LOCATIONS))
    self.assertEqual(len(browse),2);self.assertEqual(set(closed),{'101','102','103'})
    self.assertTrue(all(c.client_diagnostics(diag.read_bytes())[i]['result']=='ok' for i in range(7)))
 
@@ -199,12 +210,13 @@ class LocalRemaining(unittest.TestCase):
    def appliance(*a,**kw):yield g,{}
    artifact=base/'artifact';artifact.mkdir();vm=N(original={'verified':'fixture'},report={'events':sent,'synthetic_appimage_sha256':c.digest(original)},report_path=artifact/'report.json')
    for name,value in dict(HOME=home,REPORT_IN=report,PARTIAL=partial,CLIENT_DIAG=diag,OUT=str(lab),PAYLOAD=str(payload),
-          verify_product=lambda gg:vm.original,appliance=appliance,
-          raw_fat_check=lambda vv,rows:h.verify_office(g,fat/'qa-office',rows)).items():
+          verify_product=lambda gg:vm.original,appliance=appliance,TEMPLATE_ROOT=str(templates),TEMPLATE_OWNER=uid,
+          raw_fat_inventory=lambda vv,rows=None:(h.verify_office(g,fat/'qa-office',rows) if rows is not None else h.read_office_inventory(g,fat/'qa-office'))).items():
     e.enter_context(patch.object(h,name,value))
    h.readback(vm,True)
    self.assertTrue(vm.report['passed'],vm.report)
-   self.assertTrue(all(vm.report['readback'][x] for x in c.REMAIN_STAGES));self.assertTrue(vm.report['readback']['tiny_deb'])
+   self.assertTrue(all(vm.report['readback'][x] for x in c.REMAIN_STAGES));self.assertTrue(vm.report['readback']['tiny_deb']);self.assertTrue(vm.report['readback']['office_templates'])
+   self.assertTrue(vm.report['portable_source_partial']);self.assertEqual(vm.report['workload_originals_partial'],{'docx':True,'page':True})
    # Corrupt one duplicate after the guest: host must independently reject it
    # and still preserve unrelated passed-stage readbacks instead of returning.
    (home/'Desktop'/('新建文档 (2).docx')).write_bytes(b'corrupt')
@@ -213,6 +225,59 @@ class LocalRemaining(unittest.TestCase):
    (cache/'ming-qa-feedback19-manager-detail.png').write_bytes(b'corrupt screenshot')
    h.readback(vm,True);self.assertFalse(vm.report['passed']);self.assertFalse(vm.report['readback']['manager'])
    self.assertIn('screenshot-manager-detail',vm.report['readback_errors']);self.assertTrue(vm.report['readback']['workload'])
+
+ def test_actual_qa22_right_click_timeout_retains_selected_menu_and_disk_snapshot(self):
+  with tempfile.TemporaryDirectory() as tmp, ExitStack() as e:
+   base=Path(tmp).resolve();uid=os.getuid();target=base/'desktop';target.mkdir();t=base/'templates';t.mkdir()
+   for kind,main in c.MAIN.items():
+    with zipfile.ZipFile(t/('blank.'+kind),'w') as z:
+     z.writestr('[Content_Types].xml','ok');z.writestr(main,'macro-free')
+   initial=dict(events=['session'],screenshots={},flags={},failures={},stages={})
+   def screen(label):
+    p=base/(label+'.png');Image.new('RGB',(1280,800),'white').save(p)
+    q.data['screenshots'][label]=c.digest(p);q.checkpoint()
+   def choose(label,points,witness=None):
+    self.assertEqual(label,c.LABELS['docx']);witness('atspi',(100,100))
+    # Deliberately do not create a file after mock click.
+   def timeout(*a):raise TimeoutError()
+   for name,value in dict(data=initial,PARTIAL=base/'partial.json',UID=uid,TEMPLATE_ROOT=t,TEMPLATE_OWNER=uid,
+        choose_context=choose,screen=screen,wait=timeout).items():e.enter_context(patch.object(q,name,value))
+   with self.assertRaises(TimeoutError):q.create_all(target,[(100,100)],'desktop-office')
+   saved=json.loads((base/'partial.json').read_text());row=saved['office_progress']['desktop']
+   self.assertEqual(row['failure_class'],'TimeoutError');self.assertEqual(row['failure_phase'],'clicked')
+   self.assertTrue(row['write_probe']);self.assertEqual(row['observed_files']['files'],{})
+   self.assertTrue({'desktop-docx-menu','desktop-docx-postclick','desktop-docx-failure'}<=set(saved['screenshots']))
+
+ def test_qa22_workload_first_sample_failure_identifies_phase(self):
+  with tempfile.TemporaryDirectory() as tmp, ExitStack() as e:
+   base=Path(tmp).resolve();home=base/'home';home.mkdir();uid=os.getuid()
+   initial=dict(events=list(c.EVENTS[:6]),screenshots={},flags={},failures={},stages={})
+   class Clock:
+    t=100.0
+    @classmethod
+    def monotonic(cls):return cls.t
+    @classmethod
+    def sleep(cls,n):cls.t+=n
+   def act(wid):
+    if wid=='102':raise RuntimeError('synthetic activation rejected')
+    return 5
+   gio=N(DesktopAppInfo=N(new=lambda n:N(launch_uris=lambda *a:True,launch=lambda *a:True)),File=N(new_for_path=lambda p:p))
+   opts=dict(data=initial,PARTIAL=base/'partial.json',HOME=home,UID=uid,ready=lambda:None,time=Clock,mem=lambda:{'available':500,'total':2000,'swap_used':0,'psi_avg10':{}},
+             owned_window=lambda pattern,needle:'101' if 'Ming QA' in pattern else '102',
+             window_identity=lambda wid,n:('a' if wid=='101' else 'b')*64,
+             wait=lambda f,limit=18:f() or (_ for _ in ()).throw(TimeoutError()),observe_content=lambda *a:'atspi',rects=lambda label:[],
+             activate=act,screen=lambda label:None,send=lambda event:None,command=lambda *a:'')
+   for name,value in opts.items():e.enter_context(patch.object(q,name,value))
+   e.enter_context(patch.object(q,'Gio',gio,create=True))
+   e.enter_context(patch.object(q,'owner',{'focused_agent':lambda:False},create=True))
+   q.execute_stage('workload',q.workload)
+   r=json.loads((base/'partial.json').read_text())
+   self.assertEqual(r['stages']['workload'],'failed')
+   self.assertEqual(r['workload_progress'],'sample-activate-papyrus')
+   self.assertEqual(r['workload_steps']['failure_class'],'RuntimeError')
+   self.assertNotIn('workload_partial',r)
+   self.assertTrue((home/'QA19-本地办公/合成中文工作稿.docx').is_file())
+   self.assertTrue((home/'QA19-本地办公/合成网页.html').is_file())
 
  def test_actual_guest_stage_error_receipt_and_next_stage(self):
   with tempfile.TemporaryDirectory() as tmp, ExitStack() as e:

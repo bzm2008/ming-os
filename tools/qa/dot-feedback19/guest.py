@@ -11,6 +11,8 @@ READY=Path(OUT)/'ready.json'
 WIRE='/run/ming-qa-feedback19/events'
 PROBE=Path(ROOT)/'guest.py'
 TEMPLATE_ROOT=Path('/usr/share/ming-os/office-templates')
+TEMPLATE_OWNER=0
+APPIMAGE_INSTALLER=Path('/usr/local/bin/ming-appimage-installer')
 PROC=Path('/proc')
 UID=os.getuid()
 data=dict(events=[],screenshots={},flags={},failures={},stages={})
@@ -193,16 +195,57 @@ def click(x,y,button=1):
     command('xdotool','mousemove',str(x),str(y),'click',str(button))
     time.sleep(.12)
 
-def choose_context(label,points):
+def choose_context(label,points,witness=None):
     for x,y in points:
         click(x,y,3)
         try:
-            hits=rects(label) or control(label) or wait(lambda:rects(label),2.8)
+            hits=rects(label);method='atspi'
+            if not hits:
+                hits=control(label);method='exact-control'
+            if not hits:
+                hits=wait(lambda:rects(label),2.8);method='atspi-delayed'
             need(len(hits)==1,'office-failed')
+            if witness:witness(method,hits[0])
             click(*hits[0]);return
         except TimeoutError:
             command('xdotool','key','Escape')
     raise RuntimeError('office-failed')
+
+
+def safe_diagnostic_screen(label):
+    # Evidence capture failure must not hide the product/fixture error.
+    try:screen(label)
+    except Exception as exc:
+        data.setdefault('diagnostic_errors',{})[label]=diagnostic_result(exc);checkpoint()
+
+
+def office_status(location,phase,**details):
+    need(location in OFFICE_LOCATIONS,'fixture')
+    row=data.setdefault('office_progress',{}).setdefault(location,{})
+    row['phase']=phase;row.update(details);checkpoint()
+    return row
+
+
+def directory_identity(location,directory):
+    row=office_status(location,'verify-directory',directory=fixture_directory_receipt(directory,UID))
+    need(row['directory']['safe'],'office-failed')
+    row['write_probe']=probe_directory_write(directory,UID);checkpoint()
+    receipt=template_receipt(TEMPLATE_ROOT,TEMPLATE_OWNER)
+    data.setdefault('office_templates',receipt);checkpoint()
+    need(receipt['root_safe'] and all(x.get('safe') is True for x in receipt['templates'].values()),'office-failed')
+    return row
+
+
+def office_witness(location,directory,action):
+    row=office_status(location,'wait-document',action=action)
+    try:row['observed_files']=office_snapshot(directory);checkpoint()
+    except Exception as exc:row['inventory_error']=diagnostic_result(exc);checkpoint()
+
+
+def capture_office_failure(location,directory):
+    office_witness(location,directory,data.get('office_progress',{}).get(location,{}).get('action','none'))
+    safe_diagnostic_screen(location+'-failure')
+
 
 def active_window():
     return command('xdotool','getactivewindow',limit=3)
@@ -212,40 +255,72 @@ def wm_close(wid):
     wait(lambda:wid not in command('xdotool','search','--onlyvisible','--name','.',allowed=(0,1)).splitlines(),10)
 
 def create_all(directory,points,shot):
-    directory=Path(directory)
-    need(directory.is_dir() and directory.stat().st_uid==UID,'office-failed')
+    directory=Path(directory);location=shot.split('-',1)[0]
+    row=directory_identity(location,directory)
     entries={}
+    def create(kind,action,dest):
+        row=office_status(location,'open-menu',action=action,expected=dest.name)
+        try:
+            need(not dest.exists() and not dest.is_symlink(),'office-failed')
+            def witness(method,point):
+                office_status(location,'exact-menu-selected',action=action,selection={'method':method,'point':list(point)})
+                screen(location+'-'+action+'-menu')
+            choose_context(LABELS[kind],points,witness=witness)
+            office_status(location,'clicked',action=action)
+            time.sleep(.3);safe_diagnostic_screen(location+'-'+action+'-postclick')
+            wait(dest.is_file)
+            office_status(location,'file-present',action=action)
+            body=dest.read_bytes();h=office(body,kind)
+            expected=TEMPLATE_ROOT/('blank.'+kind)
+            need(digest(expected)==h and dest.stat().st_dev==directory.stat().st_dev,'office-failed')
+            row['observed_files']=office_snapshot(directory);checkpoint()
+            screen(location+'-'+action+'-result')
+            office_status(location,'file-verified',action=action)
+            return h
+        except Exception as exc:
+            row['failure_phase']=row['phase'];row['failure_class']=diagnostic_result(exc);checkpoint()
+            try:row['observed_files']=office_snapshot(directory);checkpoint()
+            except Exception as e:row['inventory_error']=diagnostic_result(e);checkpoint()
+            safe_diagnostic_screen(location+'-'+action+'-failure')
+            raise
     for kind in MAIN:
         dest=directory/(STEMS[kind]+'.'+kind)
-        need(not dest.exists(),'office-failed')
-        choose_context(LABELS[kind],points)
-        wait(dest.is_file)
-        body=dest.read_bytes();h=office(body,kind)
-        expected=TEMPLATE_ROOT/('blank.'+kind)
-        need(digest(expected)==h and dest.stat().st_dev==directory.stat().st_dev,'office-failed')
-        entries[kind]={'sha256':h,'device':dest.stat().st_dev}
-    # On a genuine repeated right-click, original bytes remain identical.
-    choose_context(LABELS['docx'],points)
+        h=create(kind,kind,dest);entries[kind]={'sha256':h,'device':dest.stat().st_dev}
     other=directory/(STEMS['docx']+' (2).docx')
-    wait(other.is_file)
-    need(office(other.read_bytes(),'docx')==entries['docx']['sha256'] and
-         digest(directory/(STEMS['docx']+'.docx'))==entries['docx']['sha256']
+    h=create('docx','docx-repeat',other)
+    need(h==entries['docx']['sha256'] and digest(directory/(STEMS['docx']+'.docx'))==h
          and not any(directory.glob('.ming-office-*')),'office-failed')
-    screen(shot)
+    screen(shot);office_status(location,'complete')
     return entries
 
+
 def files(directory,shot):
+    location=shot.split('-',1)[0];office_status(location,'launch-files')
     proc=subprocess.Popen(['/usr/local/bin/ming-files','--new-window',str(directory)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-    wid=wait(lambda:next(iter(command('xdotool','search','--onlyvisible','--pid',str(proc.pid),allowed=(0,1)).splitlines()),None),24)
-    command('wmctrl','-ia',hex(int(wid)))
-    wait(lambda:active_window()==wid)
-    # Empty lower region of the directory view, not a row or sidebar.
-    geo=command('xdotool','getwindowgeometry','--shell',wid)
-    d=dict(re.findall(r'(?m)^(X|Y|WIDTH|HEIGHT)=(\d+)',geo))
-    need(len(d)==4,'office-failed');x,y,w,h=[int(d[k]) for k in ('X','Y','WIDTH','HEIGHT')]
-    pts=[(min(1240,x+int(w*.82)),min(750,y+int(h*f))) for f in (.75,.62,.87)]
-    try:return create_all(directory,pts,shot)
-    finally:wm_close(wid);need(proc.wait(timeout=20)==0,'office-failed')
+    wid=None;problem=None
+    try:
+        wid=wait(lambda:next(iter(command('xdotool','search','--onlyvisible','--pid',str(proc.pid),allowed=(0,1)).splitlines()),None),24)
+        office_status(location,'files-window-seen')
+        command('wmctrl','-ia',hex(int(wid)));office_status(location,'activate-files')
+        wait(lambda:active_window()==wid)
+        office_status(location,'files-window-active')
+        geo=command('xdotool','getwindowgeometry','--shell',wid)
+        d=dict(re.findall(r'(?m)^(X|Y|WIDTH|HEIGHT)=(\d+)',geo))
+        need(len(d)==4,'office-failed');x,y,w,h=[int(d[k]) for k in ('X','Y','WIDTH','HEIGHT')]
+        pts=[(min(1240,x+int(w*.82)),min(750,y+int(h*f))) for f in (.75,.62,.87)]
+        return create_all(directory,pts,shot)
+    except Exception as exc:
+        problem=exc;row=data.setdefault('office_progress',{}).setdefault(location,{})
+        row.setdefault('failure_phase',row.get('phase','unknown'));row.setdefault('failure_class',diagnostic_result(exc));checkpoint()
+        try:row['observed_files']=office_snapshot(directory);checkpoint()
+        except Exception as e:row['inventory_error']=diagnostic_result(e);checkpoint()
+        safe_diagnostic_screen(location+'-failure');raise
+    finally:
+        if wid is not None:
+            try:wm_close(wid);need(proc.wait(timeout=20)==0,'office-failed')
+            except Exception as exc:
+                data.setdefault('office_progress',{}).setdefault(location,{})['cleanup_error']=diagnostic_result(exc);checkpoint()
+                if problem is None:raise
 
 
 def mem():
@@ -268,40 +343,66 @@ def button(w,title):
 
 
 
+def portable_phase(name,**details):
+    row=data.setdefault('portable_progress',{'milestones':[]})
+    row['phase']=name;row['milestones'].append(name);row.update(details);checkpoint()
+
+
 def portable_install():
     global portable,portable_source,portable_config
-    portable_source=HOME/'Downloads/QA19 Portable.AppImage'
-    import shutil
-    shutil.copyfile(Path(ROOT)/'QA19 Portable.AppImage',portable_source)
-    portable_source.chmod(0o600)
-    sha=digest(portable_source)
-    plan=json.loads(command('/usr/local/bin/ming-appimage-installer','inspect','--',str(portable_source),limit=30))
-    need(plan['ok'] and plan['sha256']==sha and not plan['publisher_verified'],'manager-failed')
-    result=json.loads(command('/usr/local/bin/ming-appimage-installer','install','--sha256',sha,'--',str(portable_source),limit=40))
-    need(result['ok'] and result['app_id']==sha and result['name']=='QA19 Portable','manager-failed')
-    portable=result
-    need(digest(Path(portable['installed_file']))==sha and Path(portable['desktop_file']).is_file(),'manager-failed')
+    portable_phase('source-identity')
+    fixture=Path(ROOT)/'QA19 Portable.AppImage';info=fixture.lstat()
+    need(fixture.resolve()==fixture and stat.S_ISREG(info.st_mode) and info.st_uid==TEMPLATE_OWNER
+         and not info.st_mode&0o022 and 0<info.st_size<2*MIB,'fixture')
+    source_sha=digest(fixture)
+    portable_phase('installer-identity',source_sha256=source_sha,source_bytes=info.st_size)
+    binary=APPIMAGE_INSTALLER;info=binary.lstat()
+    need(binary.resolve()==binary and stat.S_ISREG(info.st_mode) and info.st_uid==TEMPLATE_OWNER
+         and not info.st_mode&0o022 and os.access(binary,os.X_OK),'fixture')
+    portable_phase('lookup-download-directory',installer_sha256=digest(binary),installer_mode=stat.S_IMODE(info.st_mode))
+    raw=command('xdg-user-dir','DOWNLOAD')
+    download,method=safe_download_directory(raw,HOME,UID)
+    portable_source=download/'QA19 Portable.AppImage'
+    rel=str(portable_source.relative_to(HOME));need(checked_relative(rel,HOME)==portable_source,'fixture')
+    portable_phase('copy-source',download_method=method,download_relative=rel,download_directory=fixture_directory_receipt(download,UID))
+    fd=os.open(portable_source,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,'wb') as out:
+        out.write(fixture.read_bytes());out.flush();os.fsync(out.fileno())
+    sha=digest(portable_source);need(sha==source_sha and portable_source.stat().st_uid==UID,'fixture')
+    portable_phase('inspect')
+    plan=json.loads(command(str(binary),'inspect','--',str(portable_source),limit=30))
+    need(plan['ok'] is True and plan['sha256']==sha and plan['publisher_verified'] is False,'manager-failed')
+    portable_phase('install',inspect_ok=True)
+    result=json.loads(command(str(binary),'install','--sha256',sha,'--',str(portable_source),limit=40))
+    need(result['ok'] is True and result['app_id']==sha and result['name']=='QA19 Portable','manager-failed')
+    portable=result;portable_phase('verify-installed',install_ok=True)
+    install_path=Path(portable['installed_file']);desktop_path=Path(portable['desktop_file'])
+    need(install_path.is_relative_to(HOME) and desktop_path.is_relative_to(HOME) and install_path.resolve()==install_path
+         and desktop_path.resolve()==desktop_path and digest(install_path)==sha and desktop_path.is_file()
+         and install_path.stat().st_uid==UID and desktop_path.stat().st_uid==UID,'manager-failed')
     portable_config=HOME/'.config/QA19Portable/user.txt'
     need(not portable_config.parent.exists() and not portable_config.parent.is_symlink(),'manager-failed')
     portable_config.parent.mkdir(mode=0o700,parents=True)
     need(portable_config.parent.resolve()==portable_config.parent and portable_config.parent.stat().st_uid==UID,'manager-failed')
     portable_config.write_bytes(CONTENT)
-    install_path=Path(portable['installed_file']);desktop_path=Path(portable['desktop_file'])
-    need(install_path.is_relative_to(HOME) and desktop_path.is_relative_to(HOME) and install_path.resolve()==install_path and desktop_path.resolve()==desktop_path,'manager-failed')
-    data['portable']={'source_sha256':sha,'cancel_preserved':False,'removed':False,'user_config_preserved':False,
+    data['portable']={'source_sha256':sha,'download_relative':rel,'download_method':method,'cancel_preserved':False,'removed':False,'user_config_preserved':False,
                       'installed_relative':str(install_path.relative_to(HOME)),'desktop_relative':str(desktop_path.relative_to(HOME))}
     marker=CACHE/'ming-qa-remaining-launch.txt';need(not marker.exists(),'manager-failed')
     env=dict(os.environ,MING_QA_RESULT=str(marker))
+    portable_phase('launch')
     cp=subprocess.run(['gio','launch',str(desktop_path)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
     need(cp.returncode==0,'manager-failed')
+    portable_phase('wait-launch-marker')
     wait(lambda:marker.is_file() and marker.read_text().splitlines()==['version1',portable['run_mode']],20)
+    portable_phase('wait-process-exit')
     def stopped():
         for proc in PROC.iterdir():
             try:
                 if proc.name.isdigit() and proc.stat().st_uid==UID and os.fsencode(install_path) in proc.joinpath('cmdline').read_bytes():return False
             except (OSError,PermissionError):pass
         return True
-    wait(stopped,12);data['portable']['launch_marker_sha256']=digest(marker);data['portable']['launched_exit']=True;checkpoint()
+    wait(stopped,12);data['portable']['launch_marker_sha256']=digest(marker);data['portable']['launched_exit']=True
+    portable_phase('complete')
 
 
 def manage():
@@ -402,6 +503,7 @@ def manage():
     try:runpy.run_path(STORE,run_name='__main__')
     except SystemExit as exc:need(exc.code==0,'manager-failed')
     need(state['visited'] and not errors and no_audit() and pkgstate()=='installed 1.0 amd64','manager-failed')
+    need(portable is not None and data.get('flags',{}).get('portable_management_lifecycle') is True,'manager-failed')
 
 def owned_window(pattern,needle):
     matches=command('xdotool','search','--onlyvisible','--name',pattern,allowed=(0,1)).splitlines()
@@ -418,8 +520,46 @@ def activate(wid):
     wait(lambda:active_window()==wid,5)
     return round((time.monotonic()-start)*1000)
 
+def window_identity(wid,needle):
+    # Bind real window to the same ordinary user's process and its kernel
+    # starttime, not the mutable title after switching/editing a document.
+    if not str(wid).isdigit():return None
+    try:
+        pid=command('xdotool','getwindowpid',str(wid),limit=3)
+        if not pid.isdigit():return None
+        p=PROC/pid;raw=p.joinpath('stat').read_text()
+        start=raw.rsplit(')',1)[1].split()[19]
+        if not start.isdigit() or p.stat().st_uid!=UID or needle not in p.joinpath('cmdline').read_bytes():return None
+        visible=command('xdotool','search','--onlyvisible','--pid',pid,allowed=(0,1),limit=3).splitlines()
+        if str(wid) not in visible:return None
+        # No raw cmdlines, actual user content or arbitrary title logged.
+        return hashlib.sha256(f'{UID}:{pid}:{start}:{wid}'.encode()).hexdigest()
+    except (OSError,RuntimeError,ValueError,IndexError,subprocess.SubprocessError):return None
+
+
+def workload_phase(name,**details):
+    data['workload_progress']=name
+    row=data.setdefault('workload_steps',{})
+    row.update(details);row['phase']=name;checkpoint()
+
+
+def observe_content(wid,phrases,shot):
+    # First the real owned accessibility tree, then actual window screenshot
+    # with strict known synthetic heading/paragraph. Filename alone is not
+    # document content. Do not use arbitrary UI text or save OCR raw text.
+    try:
+        if any(content_visible(wid,p) for p in phrases):
+            screen(shot);return 'atspi'
+    except Exception:pass
+    activate(wid);screen(shot)
+    img=CACHE/('ming-qa-feedback19-'+shot+'.png')
+    text=command('tesseract',str(img),'stdout','-l','chi_sim+eng','--psm','11',limit=10)
+    clean=lambda value:re.sub(r'\s+','',value)
+    return 'ocr' if any(clean(p) in clean(text) for p in phrases) else None
+
+
 def workload():
-    ready();data['idle_before_workload']=mem();data['workload_progress']='launch-browser';checkpoint()
+    ready();data['idle_before_workload']=mem();workload_phase('prepare-files')
     folder=HOME/'QA19-本地办公';folder.mkdir(mode=0o700)
     doc=folder/'合成中文工作稿.docx'
     import docx
@@ -429,52 +569,74 @@ def workload():
     D.save(doc);dh=digest(doc)
     page=folder/'合成网页.html'
     page.write_text('<!doctype html><meta charset=utf-8><title>Ming QA Local 19</title><h1>本地中文页面</h1>'+('<p>离线阅读与办公测试。</p>'*100),encoding='utf-8');ph=digest(page)
-    br=Gio.DesktopAppInfo.new('ming-browser.desktop')
-    pap=Gio.DesktopAppInfo.new('papyrus-workbench.desktop')
+    workload_phase('launchers',docx_sha256=dh,page_sha256=ph)
+    br=Gio.DesktopAppInfo.new('ming-browser.desktop');pap=Gio.DesktopAppInfo.new('papyrus-workbench.desktop')
     need(br is not None and pap is not None,'workload-failed')
-    start=time.monotonic()
+    start=time.monotonic();workload_phase('launch-browser')
     need(br.launch_uris([page.as_uri()],None),'workload-failed')
+    workload_phase('wait-browser-window')
     bw=wait(lambda:owned_window('Ming QA Local 19',b'firefox'),55)
-    browser_ms=round((time.monotonic()-start)*1000);data['workload_progress']='launch-papyrus';checkpoint()
-    start=time.monotonic()
-    need(pap.launch([Gio.File.new_for_path(str(doc))],None),'workload-failed')
+    browser_ms=round((time.monotonic()-start)*1000);bid=window_identity(bw,b'firefox');need(bid,'workload-failed')
+    workload_phase('observe-browser-content',browser_identity=bid,browser_open_ms=browser_ms)
+    browser_content=observe_content(bw,('本地中文页面','离线阅读与办公测试'),'workload-browser-preflight')
+    need(browser_content,'workload-failed')
+    workload_phase('launch-papyrus',browser_content=browser_content)
+    start=time.monotonic();need(pap.launch([Gio.File.new_for_path(str(doc))],None),'workload-failed')
+    workload_phase('wait-papyrus-window')
     pw=wait(lambda:owned_window('^Papyrus',b'workbench'),55)
-    # Papyrus may present an explicit preview. Accept only the fixed local
-    # draft action and do not modify the original DOCX.
+    workload_phase('papyrus-local-preview')
     try:
         match=wait(lambda:rects('新建本地草稿'),15)
         if len(match)==1:click(*match[0])
     except TimeoutError:pass
     papyrus_ms=round((time.monotonic()-start)*1000)
-    need(digest(doc)==dh,'workload-failed');data['workload_progress']='observe-document';checkpoint()
-    # A live app title alone is not proof of opening the supplied local DOCX.
-    # Observe the exact synthetic heading via the owned Papyrus accessibility
-    # tree, or fail without claiming content rendering.
-    need(wait(lambda:content_visible(pw,'中文日常办公验收') or content_visible(pw,'合成中文工作稿'),35),'workload-failed')
-    data['workload_progress']='sample-60s';checkpoint()
-    samples=[];latencies=[];deadline=time.monotonic()+60
+    # Rebind the actual opened document if its preview promoted a new
+    # workbench window. This is a real title/owner check before timing.
+    pw=wait(lambda:owned_window('^Papyrus',b'workbench'),12)
+    pid=window_identity(pw,b'workbench');need(pid and pid!=bid,'workload-failed')
+    need(digest(doc)==dh,'workload-failed')
+    workload_phase('observe-document',papyrus_identity=pid,papyrus_open_or_preview_ms=papyrus_ms)
+    doc_content=observe_content(pw,('中文日常办公验收','本地合成文字'),'workload-doc-preflight')
+    need(doc_content,'workload-failed')
+    workload_phase('sample-60s',document_content=doc_content)
+    samples=[];latencies=[];sample_elapsed=[];began=time.monotonic();deadline=began+60
     while time.monotonic()<deadline:
-        need(owned_window('Ming QA Local 19',b'firefox')==bw and owned_window('^Papyrus',b'workbench')==pw,'workload-failed')
-        latencies.extend([activate(bw),activate(pw)])
-        samples.append(mem());data['workload_partial']={'ram':samples,'window_activation_ms':latencies};checkpoint()
+        i=len(samples);workload_phase('sample-check-browser',sample_index=i)
+        need(window_identity(bw,b'firefox')==bid,'workload-failed')
+        workload_phase('sample-check-papyrus',sample_index=i)
+        need(window_identity(pw,b'workbench')==pid,'workload-failed')
+        workload_phase('sample-activate-browser',sample_index=i)
+        a=activate(bw);workload_phase('sample-activate-papyrus',sample_index=i,browser_activation_ms=a)
+        b=activate(pw);workload_phase('sample-memory',sample_index=i,papyrus_activation_ms=b)
+        sample=mem();latencies.extend([a,b]);samples.append(sample);sample_elapsed.append(round((time.monotonic()-began)*1000))
+        data['workload_partial']={'ram':samples,'window_activation_ms':latencies,'elapsed_ms':sample_elapsed};checkpoint()
         time.sleep(min(4.6,max(0,deadline-time.monotonic())))
-    need(len(samples)>=8 and no_audit() and digest(doc)==dh and digest(page)==ph,'workload-failed')
-    activate(bw);screen('workload-browser')
-    activate(pw);screen('workload')
+    elapsed=round((time.monotonic()-began)*1000)
+    workload_phase('verify-originals',elapsed_ms=elapsed)
+    need(elapsed>=60000 and len(samples)>=8 and no_audit() and digest(doc)==dh and digest(page)==ph,'workload-failed')
+    workload_phase('final-browser');activate(bw);screen('workload-browser')
+    workload_phase('final-papyrus');activate(pw);screen('workload')
     # Close only the exact user-owned windows we opened, never arbitrary apps.
+    workload_phase('close-owned-windows')
+    need(window_identity(pw,b'workbench')==pid and window_identity(bw,b'firefox')==bid,'workload-failed')
     wm_close(pw);wm_close(bw)
     need(digest(doc)==dh and digest(page)==ph,'workload-failed')
-    data['workload']={'duration_s':60,'browser_open_ms':browser_ms,'papyrus_open_or_preview_ms':papyrus_ms,
-                      'ram':samples,'window_activation_ms':latencies,'offline':True,'original_docx_unchanged':True,
-                      'input_to_frame_measured':False,'document_content_observed':True,'docx_sha256':dh,'page_sha256':ph,'both_windows_closed':True}
-    # No network or cloud AI calls; never send captured account or credentials.
-    data['flags']['dual_workload']=True;data['workload_progress']='complete';checkpoint()
+    data['workload']={'duration_s':60,'elapsed_ms':elapsed,'browser_open_ms':browser_ms,'papyrus_open_or_preview_ms':papyrus_ms,
+                      'ram':samples,'window_activation_ms':latencies,'sample_elapsed_ms':sample_elapsed,'offline':True,'original_docx_unchanged':True,
+                      'input_to_frame_measured':False,'document_content_observed':True,'browser_content_observed':True,
+                      'browser_identity':bid,'papyrus_identity':pid,'docx_sha256':dh,'page_sha256':ph,'both_windows_closed':True}
+    data['flags']['dual_workload']=True;workload_phase('complete')
+
 
 def execute_stage(name,fn):
     stage_receipt(data['stages'],name,'running');checkpoint()
     try:fn();stage_receipt(data['stages'],name,'passed')
     except Exception as exc:
         data['failures'][name]=diagnostic_result(exc);stage_receipt(data['stages'],name,'failed')
+        if name=='workload':safe_diagnostic_screen('workload-failure')
+        if name=='portable':data.setdefault('portable_progress',{})['failure_class']=diagnostic_result(exc)
+        if name=='workload':data.setdefault('workload_steps',{})['failure_class']=diagnostic_result(exc)
+        checkpoint()
         try:
             if not owner['focused_agent']():command('xdotool','key','Escape')
         except Exception:pass
@@ -508,7 +670,13 @@ def main():
     def desktop_case():
         path=Path(command('xdg-user-dir','DESKTOP'));need(path.is_absolute() and path.is_relative_to(HOME) and path.is_dir(),'office-failed')
         need(path.name in ('Desktop','桌面'),'office-failed');data['desktop_folder']=path.name
-        data['desktop']=create_all(path,[(900,430),(1100,550),(1000,370),(720,680)],'desktop-office')
+        try:data['desktop']=create_all(path,[(900,430),(1100,550),(1000,370),(720,680)],'desktop-office')
+        except Exception as exc:
+            row=data.setdefault('office_progress',{}).setdefault('desktop',{})
+            row.setdefault('failure_phase',row.get('phase','unknown'));row.setdefault('failure_class',diagnostic_result(exc));checkpoint()
+            try:row['observed_files']=office_snapshot(path);checkpoint()
+            except Exception as e:row['inventory_error']=diagnostic_result(e);checkpoint()
+            safe_diagnostic_screen('desktop-failure');raise
     def files_case():
         folder=HOME/'QA19-办公文件';folder.mkdir(mode=0o700);data['files']=files(folder,'files-office')
     def fat_case():

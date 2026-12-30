@@ -24,12 +24,16 @@ SETUP='ming-qa-feedback19-setup.service'
 RELAY='ming-qa-feedback19-relay.service'
 ENTRY='/etc/xdg/autostart/ming-qa-feedback19.desktop'
 SERVICE='/etc/systemd/system'
+TEMPLATE_ROOT='/usr/share/ming-os/office-templates'
+TEMPLATE_OWNER=0
 PAYLOADS={
  'assets/ming-store.py':'/usr/local/bin/ming-store',
  'assets/ming-files.py':'/usr/local/bin/ming-files',
  'assets/ming_install_review.py':'/usr/local/lib/ming-os/ming_install_review.py',
  'assets/ming-office-templates.py':'/usr/local/lib/ming-os/ming-office-templates.py',
  'assets/ming-package-installer.py':'/usr/local/sbin/ming-package-installer',
+ 'assets/ming-appimage-installer.py':'/usr/local/bin/ming-appimage-installer',
+ 'assets/ming_appimage_storage.py':'/usr/local/lib/ming-os/ming_appimage_storage.py',
  'desktop/shell/ming_shell/desktop_grid_gtk.py':'/usr/lib/ming-os/ming_shell/desktop_grid_gtk.py'
 }
 
@@ -213,13 +217,53 @@ def verify_office(g,base,rows):
     dup=str(Path(base)/(STEMS['docx']+' (2).docx'))
     need(g.is_file(dup) and g.checksum('sha256',dup)==rows['docx']['sha256'],'office gate')
 
-def raw_fat_check(vm,rows):
+def read_office_inventory(g,base):
+    # Fresh synthetic paths only and finite filenames; inspect even after
+    # the guest failed instead of erasing any actual partial file creation.
+    rows={}
+    if not g.is_dir(str(base)):return {'directory_present':False,'files':rows}
+    for kind in MAIN:
+        for suffix in ('',' (2)'):
+            name=STEMS[kind]+suffix+'.'+kind;p=str(Path(base)/name)
+            if not g.exists(p) and not g.is_symlink(p):continue
+            st=g.statns(p);safe=g.is_file(p) and not g.is_symlink(p) and g.realpath(p)==p and st['st_nlink']==1 and 0<st['st_size']<=128*1024
+            row={'safe':bool(safe),'bytes':st['st_size'],'uid':st['st_uid'],'mode':stat.S_IMODE(st['st_mode'])}
+            if safe:
+                row['sha256']=g.checksum('sha256',p)
+                try:row['format_ok']=office(g.read_file(p),kind)==row['sha256']
+                except (ValueError,RuntimeError,OSError,BadZipFile):row['format_ok']=False
+            rows[name]=row
+    return {'directory_present':True,'files':rows}
+
+
+def raw_fat_inventory(vm,rows=None):
     import guestfs
     g=guestfs.GuestFS(python_return_dict=True);g.set_backend('direct');g.set_network(False);g.add_drive_opts(str(vm.raw_fat),format='raw',readonly=True);g.launch()
     try:
         disk,=g.list_devices();need(g.blockdev_getsize64(disk)==64*MIB and g.vfs_type(disk)=='vfat' and g.vfs_uuid(disk).upper()==FAT_UUID,'fixture')
-        g.mount_ro(disk,'/');verify_office(g,'/qa-office',rows)
+        g.mount_ro(disk,'/')
+        if rows is not None:verify_office(g,'/qa-office',rows)
+        return read_office_inventory(g,'/qa-office')
     finally:g.umount_all();g.shutdown();g.close()
+
+
+def installed_office_templates(g):
+    p=TEMPLATE_ROOT;info=g.statns(p)
+    result={'root_mode':stat.S_IMODE(info['st_mode']),'root_uid':info['st_uid'],
+            'root_safe':g.is_dir(p) and g.realpath(p)==p and info['st_uid']==TEMPLATE_OWNER and not info['st_mode']&0o022,'templates':{}}
+    for kind in MAIN:
+        path=str(Path(p)/('blank.'+kind))
+        if not g.is_file(path):
+            result['templates'][kind]={'safe':False,'missing':True};continue
+        info=g.statns(path)
+        row={'uid':info['st_uid'],'mode':stat.S_IMODE(info['st_mode']),'bytes':info['st_size']}
+        row['safe']=g.realpath(path)==path and not g.is_symlink(path) and info['st_uid']==TEMPLATE_OWNER and not info['st_mode']&0o022 and info['st_nlink']==1 and 0<info['st_size']<=128*1024
+        if row['safe']:
+            try:row['sha256']=office(g.read_file(path),kind)
+            except (ValueError,RuntimeError,OSError,BadZipFile):row['safe']=False
+        result['templates'][kind]=row
+    return result
+
 
 def readback(vm,completed):
     with appliance(vm,True) as (g,_):
@@ -229,7 +273,7 @@ def readback(vm,completed):
         key=REPORT_IN if g.is_file(str(REPORT_IN)) else PARTIAL
         if not g.is_file(str(key)):return
         obj=json.loads(bounded_read(g,key,uid,131072))
-        allowed=('events','screenshots','flags','failures','stages','desktop_idle','desktop','desktop_folder','files','fat','portable','store_first_window_ms','store_inventory_ms','idle_before_workload','workload','workload_progress','workload_partial','manager_stage','manager_error_class','outcome')
+        allowed=('events','screenshots','flags','failures','stages','desktop_idle','desktop','desktop_folder','files','fat','portable','store_first_window_ms','store_inventory_ms','idle_before_workload','workload','workload_progress','workload_partial','manager_stage','manager_error_class','outcome','office_progress','office_templates','portable_progress','workload_steps','diagnostic_errors')
         need(type(obj) is dict and set(obj)<=set(allowed),'guest schema')
         need(type(obj['stages']) is dict and type(obj['events']) is list and type(obj['failures']) is dict and type(obj['flags']) is dict
              and set(obj['stages'])<=set(REMAIN_STAGES) and set(obj['stages'].values())<=set(STAGE_STATES)
@@ -251,7 +295,9 @@ def readback(vm,completed):
             except Exception as exc:
                 vm.report['readback_errors']['screenshot-'+label]=diagnostic_result(exc)
             save(vm,'readback-screenshot-'+label)
-        required_shots={'desktop':('desktop-office',),'files':('files-office',),'fat':('fat-office',),'manager':('manager','manager-detail','portable-manager','portable-cancel'),'workload':('workload-browser','workload')}
+        required_shots={loc:tuple([loc+'-office']+[f'{loc}-{action}-{phase}' for action in OFFICE_ACTIONS for phase in ('menu','result')]) for loc in OFFICE_LOCATIONS}
+        required_shots.update(manager=('manager','manager-detail','portable-manager','portable-cancel'),
+                              workload=('workload-browser','workload','workload-doc-preflight','workload-browser-preflight'))
         def checked(stage,fn):
             try:
                 fn();readback[stage]=True
@@ -271,6 +317,43 @@ def readback(vm,completed):
             vm.report['tiny_deb_bytes']=manifest['tiny_archive_bytes']
         # Tiny package provenance is independent of each ordinary-stage result.
         checked('tiny_deb',tiny_check)
+        def template_check():
+            actual=installed_office_templates(g);vm.report['installed_office_templates']=actual
+            guest=obj.get('office_templates')
+            need(actual['root_safe'] and all(v.get('safe') for v in actual['templates'].values()),'office templates')
+            if guest:
+                need(guest['root_safe'] and all(guest['templates'][k].get('sha256')==actual['templates'][k].get('sha256') for k in MAIN),'office templates')
+        checked('office_templates',template_check)
+        vm.report['office_partial_readback']={}
+        for loc in OFFICE_LOCATIONS:
+            try:
+                if loc=='fat':actual=raw_fat_inventory(vm)
+                else:
+                    if loc=='desktop':
+                        name=obj.get('desktop_folder')
+                        need(name in ('Desktop','桌面'),'desktop folder')
+                        path=HOME/name
+                    else:path=HOME/'QA19-办公文件'
+                    actual=read_office_inventory(g,path)
+                vm.report['office_partial_readback'][loc]=actual
+            except Exception as exc:vm.report['office_partial_readback'][loc]={'error':diagnostic_result(exc)}
+            save(vm,'readback-partial-'+loc)
+        # If the workload stopped before sample-60s, still independently
+        # verify the actual original local doc/page files when they exist.
+        ws=obj.get('workload_steps',{})
+        if all(SHA.fullmatch(ws.get(k,'')) for k in ('docx_sha256','page_sha256')):
+            vm.report['workload_originals_partial']={
+                name:bool(g.is_file(str(path)) and g.checksum('sha256',str(path))==ws[key])
+                for name,path,key in (
+                  ('docx',HOME/'QA19-本地办公/合成中文工作稿.docx','docx_sha256'),
+                  ('page',HOME/'QA19-本地办公/合成网页.html','page_sha256'))}
+            save(vm,'readback-workload-originals')
+        pp=obj.get('portable_progress',{})
+        if SHA.fullmatch(pp.get('source_sha256','')) and pp.get('download_relative'):
+            source=checked_relative(pp['download_relative'],HOME)
+            vm.report['portable_source_partial']=bool(g.is_file(str(source)) and g.checksum('sha256',str(source))==pp['source_sha256']==vm.report['synthetic_appimage_sha256'])
+            save(vm,'readback-portable-source')
+
         def verify_desktop():
             screenshots('desktop')
             need(obj.get('desktop_folder') in ('Desktop','桌面'),'office gate')
@@ -278,10 +361,11 @@ def readback(vm,completed):
         def verify_files():
             screenshots('files');verify_office(g,HOME/'QA19-办公文件',obj['files'])
         def verify_fat():
-            screenshots('fat');raw_fat_check(vm,obj['fat'])
+            screenshots('fat');raw_fat_inventory(vm,obj['fat'])
         def verify_portable():
             q=obj['portable'];need(q['source_sha256']==vm.report['synthetic_appimage_sha256'] and q['launched_exit'] is True and SHA.fullmatch(q['launch_marker_sha256']),'launch gate')
-            need(g.checksum('sha256',str(HOME/'Downloads/QA19 Portable.AppImage'))==q['source_sha256'] and g.checksum('sha256',str(HOME/'.cache/ming-qa-remaining-launch.txt'))==q['launch_marker_sha256'],'launch disk')
+            source=checked_relative(q['download_relative'],HOME)
+            need(g.checksum('sha256',str(source))==q['source_sha256'] and g.checksum('sha256',str(HOME/'.cache/ming-qa-remaining-launch.txt'))==q['launch_marker_sha256'],'launch disk')
         def verify_manager():
             screenshots('manager');q=obj['portable']
             need(obj['flags'].get('local_deb_inventory_readonly') is True and obj['flags'].get('portable_management_lifecycle') is True and q.get('cancel_preserved') is True and q.get('removed') is True and q.get('user_config_preserved') is True,'manager gate')
@@ -290,8 +374,10 @@ def readback(vm,completed):
             need(g.read_file(str(HOME/'.config/QA19Portable/user.txt'))==CONTENT,'manager data')
         def verify_workload():
             screenshots('workload');w=obj['workload']
-            need(w['duration_s']==60 and w['offline'] is True and w['original_docx_unchanged'] is True and len(w['ram'])>=8 and w['document_content_observed'] is True and len(w['window_activation_ms'])==2*len(w['ram']) and w['both_windows_closed'] is True,'workload gate')
-            need(all(type(x) is int and x>=0 for x in w['window_activation_ms']),'workload latency')
+            need(w['duration_s']==60 and w['elapsed_ms']>=60000 and w['offline'] is True and w['original_docx_unchanged'] is True and len(w['ram'])>=8 and w['document_content_observed'] is True and w['browser_content_observed'] is True and SHA.fullmatch(w['browser_identity']) and SHA.fullmatch(w['papyrus_identity']) and w['browser_identity']!=w['papyrus_identity'] and len(w['window_activation_ms'])==2*len(w['ram']) and w['both_windows_closed'] is True,'workload gate')
+            need(all(type(x) is int and x>=0 for x in w['window_activation_ms']) and len(w['sample_elapsed_ms'])==len(w['ram'])
+                 and all(type(x) is int and 0<=x<=w['elapsed_ms'] for x in w['sample_elapsed_ms'])
+                 and w['sample_elapsed_ms']==sorted(w['sample_elapsed_ms']),'workload latency')
             for sample in w['ram']:
                 need(type(sample) is dict and set(sample)=={'available','total','swap_used','psi_avg10'} and all(type(sample[k]) is int for k in ('available','total','swap_used')) and 0<sample['available']<=sample['total'] and sample['swap_used']>=0 and isinstance(sample['psi_avg10'],dict),'workload sample')
             need(SHA.fullmatch(w['docx_sha256']) and SHA.fullmatch(w['page_sha256']) and g.checksum('sha256',str(HOME/'QA19-本地办公/合成中文工作稿.docx'))==w['docx_sha256'] and g.checksum('sha256',str(HOME/'QA19-本地办公/合成网页.html'))==w['page_sha256'],'workload disk')
@@ -301,7 +387,7 @@ def readback(vm,completed):
                 checked(stage,{'desktop':verify_desktop,'files':verify_files,'fat':verify_fat,'portable':verify_portable,
                                'manager':verify_manager,'workload':verify_workload}[stage])
         vm.report['passed']=bool(completed and obj.get('outcome')=='done' and obj['events']==list(EVENTS) and not obj['failures']
-            and not vm.report['readback_errors'] and readback.get('tiny_deb') is True and set(obj['stages'])==set(REMAIN_STAGES)
+            and not vm.report['readback_errors'] and readback.get('tiny_deb') is True and readback.get('office_templates') is True and set(obj['stages'])==set(REMAIN_STAGES)
             and all(obj['stages'][s]=='passed' and readback.get(s) is True for s in REMAIN_STAGES))
 
 

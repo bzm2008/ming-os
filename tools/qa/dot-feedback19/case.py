@@ -6,7 +6,7 @@ import os
 import stat
 from pathlib import Path
 import re
-from zipfile import ZipFile
+from zipfile import ZipFile, BadZipFile
 SOURCE='88076bee2dadcfba1982806bf683d6c0692c1ca5'
 RUN='52740452920'
 ISO_SHA='1ebe2a28d550d6cc372dcab3c2760f5a060fc0b1cc500bc9ec6fd3a421723896'
@@ -25,7 +25,7 @@ DMI='MingQAFeedback19'
 PORTS={'qa-fat':('qa-fat-port',28,8,'MingQAFat19')}
 EVENTS=('session','desktop','files','fat','portable','manager','workload','done')
 REMAIN_STAGES=EVENTS[1:-1]
-BUDGETS={'session':80,'desktop':85,'files':85,'fat':95,'portable':100,'manager':210,'workload':280,'done':25}
+BUDGETS={'session':90,'desktop':130,'files':155,'fat':155,'portable':110,'manager':210,'workload':300,'done':25}
 CHECKPOINT='ming-qa-feedback19-partial.json'
 STAGE_STATES=('running','passed','failed')
 
@@ -35,7 +35,12 @@ def stage_receipt(previous,stage,status):
     need((status=='running' and old is None) or (status!='running' and old=='running'),'fixture')
     previous[stage]=status
 ERRORS=('identity','fixture','office-failed','review-failed','authorize-failed','install-failed','manager-failed','workload-failed','unexpected')
-SHOTS=('desktop-office','files-office','fat-office','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
+OFFICE_LOCATIONS=('desktop','files','fat')
+OFFICE_ACTIONS=('docx','xlsx','pptx','docx-repeat')
+MAIN_SHOTS=('desktop-office','files-office','fat-office','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
+SHOTS=MAIN_SHOTS+tuple(f'{loc}-{action}-{phase}' for loc in OFFICE_LOCATIONS for action in OFFICE_ACTIONS
+    for phase in ('menu','postclick','result','failure'))+tuple(f'{loc}-failure' for loc in OFFICE_LOCATIONS)+('workload-failure','workload-doc-preflight','workload-browser-preflight')
+
 MAIN={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}
 LABELS={'docx':'新建 Word 文档','xlsx':'新建 Excel 表格','pptx':'新建 PowerPoint 演示文稿'}
 STEMS={'docx':'新建文档','xlsx':'新建表格','pptx':'新建演示文稿'}
@@ -192,6 +197,95 @@ def office(data,kind):
              and {'[Content_Types].xml',MAIN[kind]}<=names and not any('vbaproject' in i.lower() for i in names)
              and z.testzip() is None,'office-failed')
     return hashlib.sha256(data).hexdigest()
+
+def template_receipt(directory,owner=0):
+    """Inspect actual installed templates as the ordinary user, not a mocked label."""
+    d=Path(directory);info=d.lstat()
+    result={'root_mode':stat.S_IMODE(info.st_mode),'root_uid':info.st_uid,'root_dev':info.st_dev,
+            'root_safe':d.resolve()==d and stat.S_ISDIR(info.st_mode) and info.st_uid==owner and not info.st_mode&0o022,
+            'templates':{}}
+    for kind in MAIN:
+        p=d/('blank.'+kind)
+        try:
+            f=p.lstat();row={'mode':stat.S_IMODE(f.st_mode),'uid':f.st_uid,'device':f.st_dev,'bytes':f.st_size}
+            safe=stat.S_ISREG(f.st_mode) and f.st_uid==owner and not f.st_mode&0o022 and f.st_nlink==1 and 0<f.st_size<=128*1024
+            if safe and p.resolve()==p:
+                row['sha256']=office(p.read_bytes(),kind)
+            row['safe']=bool(safe and 'sha256' in row)
+        except (OSError,RuntimeError,ValueError,BadZipFile) as exc:
+            row={'safe':False,'error':diagnostic_result(exc)}
+        result['templates'][kind]=row
+    return result
+
+
+def fixture_directory_receipt(path,uid):
+    d=Path(path);info=d.lstat();v=os.statvfs(d)
+    return {'uid':info.st_uid,'mode':stat.S_IMODE(info.st_mode),'device':info.st_dev,
+            'free_bytes':v.f_bavail*(v.f_frsize or v.f_bsize),
+            'safe':d.resolve()==d and stat.S_ISDIR(info.st_mode) and info.st_uid==uid and os.access(d,os.W_OK|os.X_OK)}
+
+
+def probe_directory_write(path,uid):
+    # A tiny independent safety probe only, NOT a successful right-click.
+    d=Path(path);need(fixture_directory_receipt(d,uid)['safe'],'office-failed')
+    parent=os.open(d,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    name='.ming-qa22-write-probe';fd=None
+    try:
+        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=parent)
+        try:
+            body=b'ming synthetic directory probe\n';n=os.write(fd,body);os.fsync(fd)
+            f=os.fstat(fd);need(n==len(body) and f.st_uid==uid and f.st_dev==d.stat().st_dev and f.st_nlink==1,'office-failed')
+        finally:os.close(fd)
+        os.unlink(name,dir_fd=parent);fd=None
+        return True
+    finally:
+        if fd is not None:
+            # This name was created by our successful O_EXCL in the isolated directory.
+            try:os.unlink(name,dir_fd=parent)
+            except FileNotFoundError:pass
+        os.close(parent)
+
+
+def office_snapshot(path):
+    # Never enumerate/copy arbitrary user data: only fixed test document names,
+    # duplicates and bounded temp-file count, on synthetic disposable folders.
+    d=Path(path);need(d.is_dir() and d.resolve()==d,'office-failed')
+    names={STEMS[k]+suffix+'.'+k for k in MAIN for suffix in ('',' (2)')}
+    rows={}
+    for name in sorted(names):
+        p=d/name
+        if not p.exists() and not p.is_symlink():continue
+        st=p.lstat();safe=stat.S_ISREG(st.st_mode) and st.st_nlink==1 and 0<st.st_size<=128*1024 and p.resolve()==p
+        row={'safe':bool(safe),'bytes':st.st_size,'device':st.st_dev,'uid':st.st_uid,'mode':stat.S_IMODE(st.st_mode)}
+        if safe:
+            row['sha256']=digest(p)
+            try:row['format_ok']=office(p.read_bytes(),p.suffix[1:])==row['sha256']
+            except (OSError,ValueError,RuntimeError,BadZipFile):row['format_ok']=False
+        rows[name]=row
+    return {'files':rows,'temp_count':sum(1 for _ in d.glob('.ming-office-*'))}
+
+
+def safe_download_directory(raw,home,uid):
+    # Use actual owned XDG_DOWNLOAD_DIR when available; otherwise a named
+    # synthetic folder created by this test, not a claim about user Downloads.
+    home=Path(home);path=Path(raw) if raw else None
+    if path is not None and path.is_absolute() and path!=home and path.is_relative_to(home):
+        if path.is_dir() and path.resolve()==path and path.stat().st_uid==uid and os.access(path,os.W_OK|os.X_OK):
+            return path,'xdg'
+    fallback=home/'QA22-本地下载'
+    need(not fallback.exists() and not fallback.is_symlink(),'fixture')
+    fallback.mkdir(mode=0o700)
+    need(fallback.resolve()==fallback and fallback.stat().st_uid==uid,'fixture')
+    return fallback,'synthetic-fallback'
+
+
+def checked_relative(raw,home):
+    # Both host post-shutdown and guest must authorize exact original test
+    # payload, whether XDG localized or in the explicit fallback.
+    rel=Path(raw)
+    need(not rel.is_absolute() and len(rel.parts)>=2 and not any(x in ('','..','.') for x in rel.parts)
+         and rel.name=='QA19 Portable.AppImage','manager-failed')
+    return Path(home)/rel
 
 def pkgstate():
     import subprocess
