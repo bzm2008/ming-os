@@ -599,6 +599,21 @@ def exercise(vm, secret):
     save(vm, "verified" if vm.report["passed"] else "partial")
 
 
+def reviewed_failure(error):
+    # Only locations in our own, committed host harness. Never export a
+    # filename, traceback string, guest-provided value or exception message.
+    locations = {str(HERE / name): role for name, role in (
+        ("vm_run.py", "host"), ("wps_cycle.py", "disk"), ("wps_protection.py", "guard"))}
+    result = []
+    frame = error.__traceback__
+    while frame is not None:
+        role = locations.get(frame.tb_frame.f_code.co_filename)
+        if role and type(frame.tb_lineno) is int and 0 < frame.tb_lineno <= 4096:
+            result.append([role, frame.tb_lineno])
+        frame = frame.tb_next
+    return result[-6:]
+
+
 def main(folder, app):
     import run
     import owner_probe
@@ -685,6 +700,10 @@ def main(folder, app):
                         "incomplete deployment")
             else:
                 require(vm.report["passed"], "incomplete")
+        except Exception as exc:
+            if plan.get(cycle.guard.MODE):
+                vm.report["protected_failure_locations"] = reviewed_failure(exc)
+            raise
         finally:
             vm.stop()
             save(vm, vm.report["stage"])

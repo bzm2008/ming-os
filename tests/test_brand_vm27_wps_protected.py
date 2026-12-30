@@ -38,6 +38,16 @@ def plan():
 
 
 class Guard(unittest.TestCase):
+    def test_closed_diagnostics_have_no_guest_strings_or_dynamic_keys(self):
+        try:
+            guard.need(False)
+        except RuntimeError as error:
+            error.args = ("/private/guest/never-emit",)
+            entries = runner["reviewed_failure"](error)
+            self.assertTrue(entries)
+            self.assertTrue(all(len(row) == 2 and row[0] == "guard" and type(row[1]) is int for row in entries))
+        self.assertEqual(runner["reviewed_failure"](RuntimeError("unknown private value")), [])
+
     def test_closed_without_full_binding(self):
         with patch.object(guard, "PIN", None), self.assertRaises(RuntimeError):
             guard.request(REQUEST, scope.PINS["wps"])
