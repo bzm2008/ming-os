@@ -17,6 +17,9 @@ class DotPublisherTests(unittest.TestCase):
         p = self.pin
         self.assertEqual(p.APP, 'com.rustdesk.RustDesk')
         self.assertEqual(p.SOURCE, '84ad76c9fafe1da13b44617e6963f26f17b89466')
+        self.assertEqual(p.CURRENT, '0107ce3c438aa0986aeda307558c2e449643359ed361a6cbfb5f627a63ca3fae')
+        for sha in (p.CURRENT, *p.OLD, p.POLICY):
+            self.assertRegex(sha, r'^([0-9a-f]{64})$')
         self.assertEqual(p.parent(p.CURRENT), p.OLD[0])
         self.assertEqual(p.parent(p.OLD[0]), p.OLD[1])
         for invalid in ('a'*64, p.OLD[1]):
