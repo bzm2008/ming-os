@@ -209,7 +209,9 @@ class Meeting(unittest.TestCase):
                       if stage == "old" else dict(provider="vendor-official",app_id=case.APP,action="update",
                         state="succeeded",ok=True,request_id="a"*32,installed_state=dict(installed=True,
                         version=version,architecture="amd64")))
-            with tempfile.TemporaryDirectory() as tmp:
+            # Journal refuses any group/world-writable ancestor, including
+            # a shared /tmp. Exercise the real guard under our private home.
+            with tempfile.TemporaryDirectory(prefix=".ming-journal-check-",dir=Path.home().resolve()) as tmp:
                 path=Path(tmp).resolve()/"entry.jsonl"
                 core["TransactionJournal"](path).write(stored)
                 record=json.loads(path.read_bytes())
