@@ -201,7 +201,8 @@ def readback(vm, phase, completed):
                 version, arch = expected[package]
                 suffix = f" install {package}:{arch} <none> {version}".encode()
                 require(sum(line.endswith(suffix) for line in lines) == 1, "missing or duplicate install")
-            require(g.read_file(INSTALL_LOG).count(("installed " + APP + " from ").encode()) == 1, "helper log")
+            require(case.installed_marker(g.read_file(INSTALL_LOG),
+                        (vm.source / "assets/ming-package-installer.py").read_bytes()), "helper log")
             record["root_journal"] = True
             if phase == "install":
                 vm.installed = package_snapshot(g)

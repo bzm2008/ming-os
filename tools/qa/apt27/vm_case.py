@@ -189,6 +189,20 @@ def path_evidence(item):
     return {k: [oct(v[0]),v[1]] if k in fixed else v for k,v in item.items()}
 
 
+def installed_marker(log, helper):
+    # Use the actual pinned source format. A local filename is no longer
+    # emitted in the new helper and must not be required or reintroduced.
+    modern = b'self._log("installed %s" % inspected["package"])' in helper
+    legacy = b'self._log("installed %s from %s" % (inspected["package"], inspected["file"]))' in helper
+    if modern == legacy or not isinstance(log, bytes) or len(log) >= 16 * 1024**2:
+        return False
+    stamp = rb"\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] "
+    suffix = rb" from /[^\r\n]+" if legacy else b""
+    name = b"installed " + APP.encode("ascii")
+    entries = [line for line in log.splitlines() if name in line]
+    return len(entries) == 1 and re.fullmatch(stamp + re.escape(name) + suffix, entries[0]) is not None
+
+
 def journal_reason(log):
     """Return one fixed family for the matching synthetic transaction, never the log."""
     if not log or len(log)>2*1024**2:

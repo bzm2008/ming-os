@@ -25,6 +25,20 @@ guest = load("vm_guest")
 
 
 class AptVMTests(unittest.TestCase):
+    def test_local_install_log_requires_one_matching_source_format(self):
+        helper=(ROOT/"assets/ming-package-installer.py").read_bytes()
+        good=b"[2026-12-30 01:10:59] installed "+case.APP.encode()
+        old=b'self._log("installed %s from %s" % (inspected["package"], inspected["file"]))'
+        dated=good+b" from /example/fixture.deb"
+        self.assertTrue(case.installed_marker(good+b"\n",helper))
+        self.assertTrue(case.installed_marker(dated,old))
+        self.assertFalse(case.installed_marker(good,old))
+        self.assertFalse(case.installed_marker(good,old+helper))
+        for value in (b"",good+b"-different",dated,b"success "+good,good+b"\n"+good,
+                      good.replace(b"installed",b"not installed"),good+b" extra",good+b"\n"+dated):
+            self.assertFalse(case.installed_marker(value,helper))
+
+
     def test_failure_evidence_excludes_guest_messages_and_unrelated_apps(self):
         import json
         event = dict(provider="local-deb",action="install",app_id=case.APP,message="暂存位置无效。private")
