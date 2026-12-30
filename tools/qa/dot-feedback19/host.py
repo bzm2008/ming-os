@@ -47,7 +47,7 @@ def save(vm,stage):
 def verify_product(g):
     hashes={}
     for source,target in PAYLOADS.items():
-        pinned=REPO/'pinned-feedback-source'
+        pinned=REPO/'pinned-core-source'
         need(subprocess.check_output(['git','-c','safe.directory='+str(pinned),'rev-parse','HEAD'],cwd=pinned,timeout=8).decode().strip()==SOURCE,'source identity')
         reviewed=pinned/source
         need(g.is_file(target) and g.realpath(target)==target and g.statns(target)['st_uid']==0
@@ -436,14 +436,14 @@ class PrivateVM(run.VM):
 
 def main(folder):
     need(__debug__ and sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true'
-         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa21-remaining'
+         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa22-core'
          and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and
          os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and folder==Path('/home/runner/work/_temp'),'hosted isolated CI only')
     number,sha,dig,size=pin((HERE/'request').read_text())
     build=json.loads((folder/'media/build.json').read_bytes())
     need(build['iso_size']==int(size) and build['source_commit']==sha==os.environ['CANDIDATE_SHA'] and build['iso_sha256']==dig,'identity')
     iso=run.verified_iso(folder/'media')
-    out=folder/'feedback19';need(out.is_dir() and not out.is_symlink(),'fixture')
+    out=folder/'feedback22';need(out.is_dir() and not out.is_symlink(),'fixture')
     report=owner_probe.candidate(' '.join((number,sha,dig)),build,sha)
     report.update(memory_mib=2048,passed=False,real_accounts=False,online_install_tested=False,events=[],
                   firmware='bios',remaining_only=True,large_deb_repeated=False,wps_installed=False,
