@@ -1,9 +1,10 @@
 """GTK4 shortcuts and phone-style folders on the existing X11 desktop surface."""
 from functools import partial
+import importlib.util
 from pathlib import Path
 from uuid import uuid4
 
-from gi.repository import Gdk, GLib, GObject, Gtk
+from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
 from . import catalog27, desktop_grid as model, dock, launcher_model, tokens
 from .desktop import button, icon, lower_surface
@@ -78,6 +79,25 @@ def popup(anchor, actions, point=None):
     pop.set_child(body)
     pop.connect("closed", lambda p: GLib.idle_add(p.unparent))
     pop.popup()
+
+
+def _office_templates():
+    path = Path("/usr/local/lib/ming-os/ming-office-templates.py")
+    try:
+        spec = importlib.util.spec_from_file_location("ming_office_templates", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except (OSError, ImportError):
+        return None
+
+
+def _desktop_directory():
+    value = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DESKTOP)
+    directory = Path(value) if value else Path.home() / "Desktop"
+    if not directory.is_absolute() or directory == Path("/") or ".." in directory.parts:
+        return Path.home() / "Desktop"
+    return directory
 
 
 class DesktopGrid:
@@ -458,6 +478,23 @@ class DesktopGrid:
     def _extract(self, key):
         self.change("已移到桌面", self.layout.place, key, reveal=key)
 
+    def _new_office_file(self, office, kind):
+        try:
+            destination = _desktop_directory()
+            destination.mkdir(mode=0o700, parents=True, exist_ok=True)
+            document = office.create_blank(destination, kind)
+        except (OSError, ValueError):
+            self.notice("未能新建办公文件，请检查模板和桌面文件夹")
+            return
+        self.notice("已在桌面文件夹新建“%s”" % document.name)
+
+    def _show_desktop_folder(self):
+        try:
+            Gio.Subprocess.new(["/usr/local/bin/ming-files", str(_desktop_directory())],
+                               Gio.SubprocessFlags.NONE)
+        except GLib.Error:
+            self.notice("无法打开桌面文件夹，请从文件管理器打开")
+
     def context(self, key, point=None):
         actions = []
         tile = self.layout.containing(key)
@@ -479,6 +516,12 @@ class DesktopGrid:
             elif key:
                 actions.extend([("打开", partial(self.launch, key)),
                                 ("移除快捷方式", partial(self._remove, key))])
+            if key is None:
+                office = _office_templates()
+                if office is not None:
+                    actions.extend((label, partial(self._new_office_file, office, kind))
+                                   for kind, label in office.available())
+                actions.append(("打开桌面文件夹", self._show_desktop_folder))
             actions.extend([("按名称排列", partial(self.change, "已按名称排列", self.layout.sort, self.title)),
                             ("全选本页　Ctrl+A", self.select_all)])
         if self.layout.history:

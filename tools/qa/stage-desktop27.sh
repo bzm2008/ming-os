@@ -32,7 +32,7 @@ install -m644 assets/ming_storage_disks.py assets/ming_storage_routes.py "$lib/"
 for tool in files store settings; do
     install -m755 "assets/ming-$tool.py" "$bin/ming-$tool"
 done
-for module in ming-ui-tokens ming-storage27 ming-files-model ming-store-core ming-device-control ming_sca_settings ming_argparse; do
+for module in ming-ui-tokens ming-storage27 ming-files-model ming-office-templates ming-store-core ming-device-control ming_sca_settings ming_argparse; do
     install -m644 "assets/$module.py" "$lib/"
 done
 bash assets/clock27/install "$root"

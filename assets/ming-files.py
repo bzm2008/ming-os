@@ -48,6 +48,10 @@ def _load_module(filename):
 
 MODEL = _load_module("ming-files-model.py")
 STORAGE = _load_module("ming-storage27.py")
+try:
+    OFFICE = _load_module("ming-office-templates.py")
+except (RuntimeError, OSError, ImportError):
+    OFFICE = None  # A partially updated image must still browse and create ordinary files.
 CancellationToken = MODEL.CancellationToken
 
 try:
@@ -1715,6 +1719,9 @@ if GTK_AVAILABLE:
                 ("新建空白文件", self._new_file_dialog),
                 ("新建文件夹", self._new_folder_dialog),
             ]
+            if STORAGE.local_path(self._write_uri()) is not None and OFFICE is not None:
+                actions.extend((label, lambda kind=kind: self._new_office_file(kind))
+                               for kind, label in OFFICE.available())
             if self.clipboard_uri:
                 actions.append(("粘贴", self._paste_clipboard))
             actions.append(("刷新", self.reload))
@@ -1793,6 +1800,20 @@ if GTK_AVAILABLE:
 
             dialog.connect("response", response)
             dialog.present()
+
+        def _new_office_file(self, kind):
+            directory = STORAGE.local_path(self._write_uri())
+            if directory is None or OFFICE is None:
+                self.toast("请选择本地文件夹，并确认系统办公模板已安装。")
+                return
+
+            def done(path):
+                self.toast("已新建“%s”" % path.name)
+                self.reload()
+
+            self._storage_task("正在新建办公文件",
+                               lambda token, _progress: OFFICE.create_blank(
+                                   directory, kind, check=token.raise_if_cancelled), done)
 
         def _new_file_dialog(self):
             dialog = Gtk.Dialog(title="新建空白文件", transient_for=self, modal=True)

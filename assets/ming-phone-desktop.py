@@ -196,6 +196,17 @@ def create_desktop_folder():
     return path
 
 
+def _office_templates():
+    for path in (Path(__file__).with_name("ming-office-templates.py"),
+                 Path("/usr/local/lib/ming-os/ming-office-templates.py")):
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location("ming_office_templates", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    return None
+
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -3039,6 +3050,12 @@ class PhoneDesktop(Gtk.Window):
             ("Ming 设置", lambda: subprocess.Popen(["ming-control-center"])),
             ("终端", lambda: subprocess.Popen(["ming-terminal"])),
         )
+        office = _office_templates()
+        if office is not None:
+            actions = actions[:3] + tuple(
+                (label, lambda kind=kind, label=label: self._create_desktop_office_file(office, kind, label))
+                for kind, label in office.available()
+            ) + actions[3:]
         for label, callback in actions:
             entry = Gtk.MenuItem(label=label)
             entry.connect("activate", lambda _item, action=callback: action())
@@ -3048,6 +3065,18 @@ class PhoneDesktop(Gtk.Window):
 
     def _create_blank_desktop_file(self):
         result = self._desktop_action_result("新建空白文件", create_blank_desktop_file)
+        if result["ok"]:
+            self.refresh_desktop()
+        else:
+            self._show_context_error(result)
+        return result
+
+    def _create_desktop_office_file(self, office, kind, label):
+        def create():
+            DESKTOP_DIR.mkdir(parents=True, exist_ok=True)
+            return office.create_blank(DESKTOP_DIR, kind)
+
+        result = self._desktop_action_result(label, create)
         if result["ok"]:
             self.refresh_desktop()
         else:
