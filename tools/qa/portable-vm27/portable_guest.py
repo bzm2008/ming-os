@@ -31,7 +31,19 @@ PHASES = {
     "remove": ("session", "card", "removal", "removed", "done"),
 }
 MANUAL_EVENTS = ("session", "manual-preview", "manual-installed", "manual-source", "manual-removed", "done")
-ERRORS = ("system-loader", "source-mismatch", "manual-control", "identity", "network", "runtime-mode", "no-window", "not-private", "launch-path", "not-readonly",
+# Surface only a fixed reason from the delivered GTK error UI. Never keep
+# an upstream response, arbitrary label, user filename or a temporary URL.
+TRANSFER_FAILURES = {
+    "无法核对官方发布记录，请稍后重试。": "metadata-unavailable",
+    "官方发布版本或资产已变更，请等待重新核验。": "metadata-rejected",
+    "下载重定向不符合官方发行路径。": "redirect-rejected",
+    "官方安装包不可用或大小不符。": "payload-rejected",
+    "下载超时。": "transfer-timeout",
+    "下载中断，安装包不完整。": "transfer-incomplete",
+    "安装包 SHA256 核验失败。": "transfer-digest",
+    "无法确认结果，请检查网络、安装盘和兼容中心。": "transfer-unconfirmed",
+}
+ERRORS = tuple(TRANSFER_FAILURES.values()) + ("system-loader", "source-mismatch", "manual-control", "identity", "network", "runtime-mode", "no-window", "not-private", "launch-path", "not-readonly",
           "preflight", "readback", "changed", "card-missing", "detail-panel", "version-panel", "update-notice", "panel", "no-carrier", "not-updated", "not-removed",
           "unknown", "no-exit", "cleanup", "no-click", "no-process-observed", "process-lost",
           "no-window-pid", "not-viewable", "undersized", "unstable-window", "not-painted", "pid-changed", "unexpected-launch", "cancel-failed", "unsafe-process", "state")
@@ -707,6 +719,14 @@ def preflight():
     base.mark("session")
 
 
+def transfer_failure(text):
+    # A refusal still requires intact original bytes, metadata, entry point
+    # and a clean staging area. A partial transaction is a different failure.
+    installed("old")
+    matches = [code for notice, code in TRANSFER_FAILURES.items() if notice in text]
+    return matches[0] if len(matches) == 1 else "not-updated"
+
+
 def preview_matches(text, plan):
     expected = (f"更新 {plan['name']} · amd64 · 个人 AppImage",
                 f"https://github.com/{plan['repository']}/releases/tag/{plan['new']['tag']}",
@@ -841,7 +861,7 @@ class Driver:
             ui.click(consent)
         elif self.state == "transfer":
             if control("重试检查"):
-                raise RuntimeError("not-updated")
+                raise RuntimeError(transfer_failure(text))
             if control("打开") and "已更新。" in text and "已是商店当前版本" in text:
                 require(str(paths(pair)["new"]) in text and not control("预览更新"), "readback")
                 installed("new")

@@ -21,6 +21,20 @@ class Acceptance(unittest.TestCase):
         self.sha = "b" * 40
         self.plan = scope.plan("fuse", self.sha)
 
+    def test_transfer_error_labels_are_bounded_and_old_instance_is_read_back(self):
+        with patch.object(guest,"installed") as verified:
+            for text, reason in guest.TRANSFER_FAILURES.items():
+                checked = guest.transfer_failure("not for export " + text)
+                self.assertEqual(checked,reason)
+                self.assertIn(checked,guest.ERRORS)
+                self.assertRegex(checked,r"^[a-z-]{1,40}$")
+            self.assertEqual(guest.transfer_failure("not for export"),"not-updated")
+            self.assertEqual(guest.transfer_failure("".join(guest.TRANSFER_FAILURES)),"not-updated")
+            self.assertEqual(verified.call_count,len(guest.TRANSFER_FAILURES)+2)
+            self.assertTrue(all(x.args == ("old",) for x in verified.call_args_list))
+        with patch.object(guest,"installed",side_effect=RuntimeError("changed")), self.assertRaisesRegex(RuntimeError,"changed"):
+            guest.transfer_failure(next(iter(guest.TRANSFER_FAILURES)))
+
     def test_immutable_inputs_no_new_asset_on_disk(self):
         self.assertEqual(self.plan["old"]["tag"], "v1.37.2")
         self.assertEqual(self.plan["new"]["tag"], "v1.38.0")
