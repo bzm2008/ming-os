@@ -49,6 +49,15 @@ class MarketTests(unittest.TestCase):
         self.assertEqual(market.title(self.vendor.get("wps")), "WPS Office（金山办公）")
         self.assertEqual(market.title(self.apt.get("dupeguru")), "dupeGuru（重复文件清理）")
 
+    def test_portable_source_name_is_identifiable_in_chinese(self):
+        with mock.patch.object(store.os, "uname", return_value=type("Arch",(),{"machine":"x86_64"})()):
+            for query in ("LocalSend", "局域网互传", "同网互传", "jywhc", "手机传文件"):
+                found=[r for r in store._portable_search(query) if r["app_id"]=="localsend"]
+                self.assertEqual(len(found),1)
+                self.assertEqual(market.title(found[0]),"LocalSend（局域网互传）")
+                self.assertEqual(market.summary(found[0]),"AppImage · 同一网络下发送文件与文字")
+                self.assertIn(market.CLOUD,market.groups(found[0]))
+
     def test_daily_brand_and_task_queries_rank_real_records_first(self):
         for query, expected in (("wx", "wechat"), ("weixin", "wechat"), ("微信", "wechat"),
                                 ("WECHAT", "wechat"), ("腾讯会议", "tencent-meeting"),
@@ -161,7 +170,12 @@ class MarketTests(unittest.TestCase):
 
     def test_portable_search_uses_local_catalog_only_and_never_enters_apt_or_spark(self):
         with mock.patch.object(store.os,"uname",return_value=mock.Mock(machine="x86_64")):
-            for query in ("Saber","手写","shouxie","AppImage","课堂","便携应用"):
+            for generic in ("AppImage", "便携应用"):
+                entries=store._portable_search(generic)
+                self.assertEqual({v["app_id"] for v in entries},{"saber","localsend"})
+                self.assertTrue(all(v["source_id"]=="publisher-appimage"
+                                    and "download_url" not in v and "package_name" not in v for v in entries))
+            for query in ("Saber","手写","shouxie","课堂"):
                 item,=store._portable_search(query)
                 self.assertEqual("Saber（手写笔记）",market.title(item))
                 self.assertEqual("publisher-appimage",item["source_id"])

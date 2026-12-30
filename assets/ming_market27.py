@@ -122,6 +122,9 @@ _add((REMOTE,), (
     ("rustdesk", "远程桌面", "rust desk"),
     ("crossdesk", "远程桌面", "cross desk"),
 ))
+_add((CLOUD, CHAT), (
+    ("localsend", "局域网互传", "局域网 互传 本地传输 文件传输 隔空投送 手机传文件 同网互传 local send juyuwang huchuan ju yu wang hu chuan jywhc"),
+))
 _add((CLOUD,), (
     ("baidunetdisk", "网盘存储与分享", "百度网盘 百度云 百度云盘 baiduwangpan bdwp baiduyun baidu netdisk"),
     ("alipan", "网盘存储与分享", "阿里云盘 阿里网盘 aliyundrive aliyunpan alyp 阿里巴巴"),

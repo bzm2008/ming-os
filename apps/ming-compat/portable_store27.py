@@ -58,7 +58,16 @@ _HELD_SABER = Product(
             "37f60e219e6d2218743f173fd264892dd830a9eebee8541b56320f93cae6ae13"),
     Release("1.38.0", "v1.38.0", 453960996, 776787005, "Saber-1.38.0-x86_64.AppImage", 34413048,
             "e5a0848b34050984c7403326e96483e3bfe8024e2d39bb1bc4fce8fcfe09a08d"))
-APPLICATIONS = (_HELD_SABER,)
+# First-party GitHub release assets only, no mirrors or publisher account.
+# Static pair 52659584760 and ELF inventory 52660096191. Neither asserts
+# launch or transfer success. Each download and installed payload is re-read.
+_LOCALSEND = Product(
+    "localsend", "LocalSend", "localsend/localsend",
+    Release("1.19.0", "v1.19.0", 455784052, 783957278, "LocalSend-1.19.0-linux-x86-64.AppImage", 61752512,
+            "e72ce88383a32beec9701583c22e298037f7683f9590cea7b3a281f58c2ec2b3"),
+    Release("1.19.1", "v1.19.1", 478374958, 866013371, "LocalSend-1.19.1-linux-x86-64.AppImage", 61809856,
+            "4759ffbe0e6bfe126ff27025b151a803333ed05afe97a9407b5457812a6800ff"))
+APPLICATIONS = (_HELD_SABER, _LOCALSEND)
 HEX = re.compile(r"[0-9a-f]{64}")
 API = "api.github.com"
 CDN = "release-assets.githubusercontent.com"
@@ -99,6 +108,9 @@ def _entry(app_id):
         if (item.app_id == _HELD_SABER.app_id or item.repo.casefold() == _HELD_SABER.repo
                 or item.name.casefold() == "saber" or set(_ids(item)).intersection(_ids(_HELD_SABER))):
             _require(item == _HELD_SABER, "Saber 发行包身份不在本次审核范围内。")
+        if (item.app_id == _LOCALSEND.app_id or item.repo.casefold() == _LOCALSEND.repo
+                or item.name.casefold() == "localsend" or set(_ids(item)).intersection(_ids(_LOCALSEND))):
+            _require(item == _LOCALSEND, "LocalSend 发行包身份不在本次审核范围内。")
         for group, values in (("id", (item.app_id,)), ("name", (item.name.casefold(),)),
                               ("digest", _ids(item)), ("asset", (item.previous.asset_id, item.current.asset_id)),
                               ("release", (item.previous.release_id, item.current.release_id))):

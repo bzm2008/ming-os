@@ -456,7 +456,8 @@ def test_cache_cleanup_never_unlinks_foreign_replacement(lab):
 
 def test_isolated_release_list_matches_reviewed_saber_releases():
     pins=json.loads((ROOT / "tools/qa/portable27/pins.json").read_bytes())["saber"]
-    item,=store.APPLICATIONS
+    assert {row.app_id for row in store.APPLICATIONS}=={"saber","localsend"}
+    item=store._entry("saber")
     assert item==store._entry("saber") and item.repo==pins["repository"] and item.name=="Saber"
     for version,pin in (("current",item.current),("previous",item.previous)):
         raw=pins[version]
@@ -465,6 +466,26 @@ def test_isolated_release_list_matches_reviewed_saber_releases():
     for other in ("vnote","seafile","Saber"):
         with pytest.raises(store.Problem):
             store._entry(other)
+
+
+def test_localsend_requires_both_exact_publisher_assets_and_approved_elf_checks(monkeypatch):
+    review=json.loads((ROOT/"tools/qa/portable-abi27/localsend-audit.json").read_bytes())
+    item=store._entry("localsend")
+    assert review["pair_inspected"] and review["pair_anonymous_store_verified"]
+    assert not review["launched"] and not review["release_approved"]
+    assert item.repo == review["repository"] == "localsend/localsend"
+    for label in ("previous","current"):
+        row=getattr(item,label)
+        expected=review["versions"][label]["pin"]
+        assert row.tag=="v"+row.version
+        assert all(getattr(row,field)==expected[field] for field in
+                   ("release_id","asset_id","filename","size","sha256","tag"))
+        for change in (dict(repo="wrong/target"),dict(name="other"),dict(app_id="unknown"),
+                       {label: replace(row,sha256="a"*64)}):
+            forged=replace(item, **change)
+            monkeypatch.setattr(store,"APPLICATIONS",(forged,))
+            with pytest.raises(store.Problem):
+                store._entry(forged.app_id)
 
 
 def test_manually_installed_exact_publisher_filename_survives_update(lab):

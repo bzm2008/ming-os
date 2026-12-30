@@ -2226,6 +2226,7 @@ def _publisher_search(query):
 # centre separately binds every operation to the two exact reviewed releases.
 PORTABLE_APPS = {
     "saber": ("Saber", "课堂手写笔记与草图", ("办公文档", "学习教育")),
+    "localsend": ("LocalSend", "同一网络下发送文件与文字", ("网盘与下载", "聊天社交")),
 }
 _COMPAT_IMPORT = threading.RLock()
 
