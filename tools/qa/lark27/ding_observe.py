@@ -126,6 +126,20 @@ def attributes(rows, count):
     return result
 
 
+def directory_groups(paths):
+    # Both guestfs_lstatnslist and guestfs_lxattrlist take a single parent
+    # directory followed by basenames, not a bag of recursive paths.
+    groups = {}
+    for path in paths:
+        require(isinstance(path,str) and path and not {"", ".", ".."}.intersection(path.split("/")),
+                "tree scope")
+        folder, _, name = path.rpartition("/")
+        groups.setdefault("/" + folder, []).append(name)
+    for directory, files in groups.items():
+        for offset in range(0, len(files), 512):
+            yield directory, files[offset:offset + 512]
+
+
 def privilege_inventory(g, work):
     """Read only an offline disk via the trusted appliance; never execute an installed binary."""
     inventory = {}
@@ -139,26 +153,28 @@ def privilege_inventory(g, work):
         require(1000 < len(paths) <= 900000 and len(paths) == len(set(paths))
                 and "etc/passwd" in paths and "home/mingtester" in paths
                 and all(n and not {"", ".", ".."}.intersection(n.split("/")) for n in paths), "tree scope")
-    for offset in range(0, len(paths), 512):
-        names = paths[offset:offset+512]
-        metadata = g.lstatnslist("/", names)
+    scanned = 0
+    for parent, names in directory_groups(paths):
+        require(g.realpath(parent)==parent, "noncanonical parent")
+        metadata = g.lstatnslist(parent, names)
         require(len(metadata) == len(names), "metadata incomplete")
-        extended = attributes(g.lxattrlist("/", names), len(names))
+        extended = attributes(g.lxattrlist(parent, names), len(names))
         for name, meta, attrs in zip(names, metadata, extended):
+            scanned += 1
             mode = meta["st_mode"]
             require(meta["st_ino"] > 0, "metadata missing")
             capability = attrs.get("security.capability")
             if not ((stat.S_ISREG(mode) and mode & 0o7000) or capability is not None
                     or stat.S_ISCHR(mode) or stat.S_ISBLK(mode)):
                 continue
-            path = "/" + name
+            path = parent.rstrip("/") + "/" + name
             digest = None
             if stat.S_ISREG(mode):
                 require(0 <= meta["st_size"] <= 512*1024**2 and g.realpath(path) == path, "unsafe special file")
                 digest = g.checksum("sha256", path)
             inventory[path] = (mode, meta["st_uid"], meta["st_gid"], meta["st_nlink"], capability, digest)
             require(len(inventory) < 4096, "privilege inventory size")
-    require(inventory, "empty privilege inventory")
+    require(inventory and scanned==len(paths), "empty privilege inventory")
     return inventory
 
 

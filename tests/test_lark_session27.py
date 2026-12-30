@@ -122,6 +122,19 @@ class StrictObservation(unittest.TestCase):
             changed[index] = value
             self.assertFalse(ob.exact_delta(before, {**after, path:tuple(changed)}, p, True))
 
+    def test_inventory_uses_shared_parent_and_leaf_only_batches(self):
+        paths=["etc","etc/passwd","home","home/mingtester","usr/bin/a","usr/local/bin/a"]
+        paths += ["home/mingtester/item%d"%i for i in range(1025)]
+        actual=[]
+        for parent, entries in host.observer.directory_groups(paths):
+            self.assertTrue(parent.startswith("/") and 1<=len(entries)<=512)
+            self.assertTrue(all("/" not in e for e in entries))
+            actual.extend(parent.lstrip("/") + ("" if parent=="/" else "/") + e for e in entries)
+        self.assertCountEqual(actual,paths)
+        for bad in ("","/tmp/elsewhere","bin//item","a/../b","skip/."):
+            with self.assertRaises(RuntimeError):
+                list(host.observer.directory_groups([bad]))
+
     def test_unreadable_extended_attributes_fail_closed(self):
         decode = host.observer.attributes
         empty = {"attrname": "", "attrval": b"0\x00"}

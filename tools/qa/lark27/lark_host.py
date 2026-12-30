@@ -647,5 +647,12 @@ if __name__ == "__main__":
     try:
         main(Path(sys.argv[1]).resolve(), sys.argv[2])
     except Exception as exc:
-        print("Store observation stopped:", type(exc).__name__, flush=True)
+        positions=[]
+        frame=exc.__traceback__
+        while frame:
+            source=Path(frame.tb_frame.f_code.co_filename)
+            if source.parent == HERE and source.stem in ("ding_observe","lark_host","lark_scope","receipt"):
+                positions.append((source.stem,frame.tb_lineno))
+            frame=frame.tb_next
+        print("Store observation stopped:", type(exc).__name__, positions[-5:], flush=True)
         raise SystemExit(1) from None
