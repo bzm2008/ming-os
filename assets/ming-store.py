@@ -2683,7 +2683,8 @@ def _management_rows(catalog, debs, compatible, packages=None, portable=()):
             version=_management_text(state.get("version")), size=current.get("size") or package.get("size"),
             desktop_id=current.get("desktop_id"),
             protected=protected, route="inspect" if protected else "wine" if wine else "catalog", item=item,
-            origin="商店兼容目录" if wine else "商店可管理")
+            origin=("管理渠道：" + SOURCES.get(item.get("source_id"), "应用商店")) if not protected
+            else "系统软件包")
     for item in compatible.get("flatpaks", ()):
         if not isinstance(item, dict):
             continue
@@ -4710,7 +4711,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             return payload
 
         def inspect_managed(item):
-            remember_detail(show_installed)
+            remember_detail(lambda: inspect_managed(item))
             page_generation["value"] += 1
             clear_results()
             heading(item["name"])
@@ -4722,7 +4723,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             else:
                 add_message("已识别的软件包", "包名：" + item["id"] +
                             "。未能从受信任的商店目录核实来源，不直接更新或卸载。请从原安装渠道管理。")
-            row_button(add_message("应用管理"), "返回", show_installed)
+            row_button(add_message("应用管理"), "返回", lambda: navigate("installed"))
 
         def manage_app(item):
             route = item["route"]
@@ -4810,6 +4811,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
                         chunks.append(item["origin"])
                         if item.get("signed"):
                             chunks.append("来源已启用签名校验")
+                    elif item["kind"] == "flatpak":
+                        chunks.append("来源未知")
                     if item.get("protected"):
                         chunks.append("系统保护")
                     elif item["route"] == "inspect":
