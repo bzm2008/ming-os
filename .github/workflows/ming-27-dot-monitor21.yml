@@ -1,8 +1,8 @@
-name: Ming 27 exact candidate 21 short search focus evidence OCR replay
+name: Ming 27 exact candidate 21 search focus complete ordinary lifecycle
 on:
   push:
     branches: [dot/qa21-monitor-ocr-proof]
-    paths: ['tools/qa/dot-monitor21/ocr-proof-request']
+    paths: ['tools/qa/dot-monitor21/lifecycle-request']
 permissions:
   actions: read
   contents: read
@@ -22,6 +22,7 @@ jobs:
           echo '{"passed":false,"stage":"pin"}' > "$RUNNER_TEMP/monitor21/report.json"
           cmp tools/qa/dot-monitor21/request tools/qa/dot-monitor21/recheck-request
           cmp tools/qa/dot-monitor21/request tools/qa/dot-monitor21/ocr-proof-request
+          cmp tools/qa/dot-monitor21/request tools/qa/dot-monitor21/lifecycle-request
           python3 -B -m unittest discover -s tests -p test_dot_monitor21_evidence.py
       - id: image
         name: Retrieve only the original candidate21 artifact
@@ -82,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming27-dot-monitor21-ocr-proof-evidence
+          name: ming27-dot-monitor21-lifecycle-evidence
           path: ${{ runner.temp }}/monitor21/
           if-no-files-found: error
           retention-days: 14
