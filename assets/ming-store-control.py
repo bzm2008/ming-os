@@ -813,7 +813,7 @@ class StoreControl:
         spec = importlib.util.spec_from_file_location("ming_wps_maintenance", path)
         helper = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(helper)
-        rc, output, _ = self._call(helper.service_command(), timeout=None)
+        rc, output, _ = self._call(helper.service_command(check_only=False), timeout=None)
         if rc or output.strip() != "wps-removal-verified":
             reason = {
                 "wps-removal-unverified-namespace": "个人目录或进程隔离不可用，未卸载 WPS。",

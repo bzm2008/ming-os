@@ -50,10 +50,12 @@ def need(ok):
         raise Refused()
 
 
-def service_command():
+def service_command(*, check_only):
+    need(type(check_only) is bool)
     return ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect", "--no-ask-password",
             "--service-type=exec", "--expand-environment=no",
-            *("--property=" + p for p in PROPERTIES), "--", "/usr/bin/python3", "-IB", SCRIPT)
+            *("--property=" + p for p in PROPERTIES), "--", "/usr/bin/python3", "-IB", SCRIPT,
+            "--check-only" if check_only else "--remove-reviewed")
 
 
 def check_namespace(mountinfo, status):
@@ -76,7 +78,7 @@ def check_namespace(mountinfo, status):
 
 def protected():
     need(sys.platform == "linux" and sys.flags.isolated and sys.dont_write_bytecode
-         and os.getuid() == os.geteuid() == 0 and os.getpid() == 1 and len(sys.argv) == 1)
+         and os.getuid() == os.geteuid() == 0 and os.getpid() == 1 and sys.argv[1:] in (["--check-only"], ["--remove-reviewed"]))
     need(Path(__file__) == Path(SCRIPT).resolve(strict=True) == Path(SCRIPT))
     check_namespace(Path("/proc/self/mountinfo").read_text(), Path("/proc/self/status").read_text())
     need(set(os.listdir("/sys/class/net")) == {"lo"})
@@ -123,8 +125,9 @@ def verify_installed():
         checked_file(Path("/var/lib/dpkg/info") / (PACKAGE + "." + name), digest)
 
 
-def remove():
+def run_reviewed_action():
     global PHASE
+    PHASE = "namespace"
     protected()
     PHASE = "database"
     import apt_pkg
@@ -138,6 +141,9 @@ def remove():
         PHASE = "simulation"
         need(not query("/usr/bin/dpkg", "--audit"))
         check_plan(query("/usr/bin/apt-get", "-s", "--no-auto-remove", "--no-download", "remove", PACKAGE))
+        if sys.argv[1:] == ["--check-only"]:
+            return
+        need(sys.argv[1:] == ["--remove-reviewed"])
         # Keep the frontend lock across identity checks and the whole removal.
         # dpkg takes its own inner lock. There is no fix-all, retry or purge.
         PHASE = "removal"
@@ -157,9 +163,9 @@ def remove():
 
 if __name__ == "__main__":
     try:
-        remove()
+        run_reviewed_action()
     except Exception:
         # No maintainer output, paths or account state crosses the service.
         print("wps-removal-unverified-" + PHASE)
         raise SystemExit(1) from None
-    print("wps-removal-verified")
+    print("wps-check-verified" if sys.argv[1:] == ["--check-only"] else "wps-removal-verified")

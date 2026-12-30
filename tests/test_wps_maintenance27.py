@@ -37,9 +37,12 @@ class Isolation(unittest.TestCase):
         self.assertEqual(set(service.CONTROLS), {"prerm", "postrm", "postinst"})
         for key, digest in service.CONTROLS.items():
             self.assertEqual(digest, pins["maintainers"][key]["sha256"])
-        cmd = service.service_command()
+        cmd = service.service_command(check_only=False)
         self.assertEqual(cmd[0], "/usr/bin/systemd-run")
-        self.assertEqual(cmd[-4:], ("--", "/usr/bin/python3", "-IB", service.SCRIPT))
+        self.assertEqual(cmd[-5:], ("--", "/usr/bin/python3", "-IB", service.SCRIPT, "--remove-reviewed"))
+        self.assertEqual(service.service_command(check_only=True), cmd[:-1]+("--check-only",))
+        with self.assertRaises(service.Refused):
+            service.service_command(check_only=0)
         self.assertIn("--wait", cmd)
         for prop in ("PrivatePIDs=yes", "ProtectHome=tmpfs", "PrivateNetwork=yes",
                      "PrivateTmp=yes", "PrivateDevices=yes", "NoNewPrivileges=yes", "RestrictNamespaces=yes"):
@@ -72,7 +75,7 @@ class Isolation(unittest.TestCase):
                 service.check_plan(row)
 
     def test_lock_held_across_script_identity_and_real_object_selection(self):
-        for refusal in ("identity", "simulation", "failed", None):
+        for refusal in ("identity", "simulation", "failed", "check-only", "missing", None):
             events = []
             def log(name):
                 def call():
@@ -105,14 +108,17 @@ class Isolation(unittest.TestCase):
                 self.assertNotIn("timeout", kw)
                 return SimpleNamespace(returncode=int(refusal == "failed"))
 
-            with patch.dict(sys.modules, {"apt_pkg": lib}), patch.object(service, "protected", log("isolated")), \
+            argv = [service.SCRIPT] + ([] if refusal == "missing" else
+                    ["--check-only" if refusal == "check-only" else "--remove-reviewed"])
+            with patch.object(sys, "argv", argv), patch.dict(sys.modules, {"apt_pkg": lib}), \
+                    patch.object(service, "protected", log("isolated")), \
                     patch.object(service, "verify_installed", identity), patch.object(service, "query", query), \
                     patch.object(service.subprocess, "run", command):
-                if refusal:
+                if refusal and refusal != "check-only":
                     with self.assertRaises(service.Refused):
-                        service.remove()
+                        service.run_reviewed_action()
                 else:
-                    service.remove()
+                    service.run_reviewed_action()
             expected = ["isolated", "lock", "held", "identity"]
             if refusal in ("failed", None):
                 expected += ["release-inner", "remove", "acquire-inner"]
@@ -159,7 +165,7 @@ class Binding(unittest.TestCase):
                 if cmd[0] == "apt-get":
                     self.assertIn("-s", cmd)
                     return 0, GOOD, ""
-                self.assertEqual(cmd, service.service_command())
+                self.assertEqual(cmd, service.service_command(check_only=False))
                 if failure:
                     return 1, "wps-removal-unverified-"+failure, "private data"
                 return 0, "wps-removal-verified\n", ""
