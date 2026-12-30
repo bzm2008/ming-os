@@ -84,6 +84,10 @@ STATIC = {
 # not the selector's 32-digit metadata and not a publisher signature.
 FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.com","lf3-ug-sign.feishucdn.com", "lf6-ug-sign.feishucdn.com"))
 REVIEWED = {
+    # Re-read the same public bytes as the first download-only receipts
+    # from 52714434143. Never use these pins for automatic installation.
+    "meitu-kylin":"ba509dc102bed9a9a82dc31c06b3d5f4944148a10efb32d8b558b42ef0cd3d78",
+    "meitu-uos":"573b232af036631a1714a40fe80948afc7fa42079af92f6af47c56115a7d9dd0",
     # Corroboration from the public wolai-bin source recipes, not the
     # publisher, and never authority to execute or add a repository.
     "wolai":"f8e4de9937e20c07b0ab7314c77d8c0024fb68c985e3b34d91924dc374ccfce8",
