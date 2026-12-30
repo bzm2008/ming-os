@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import threading
 import time
@@ -15,6 +16,7 @@ import time
 ROOT = Path.cwd()
 PORT = Path("/dev/virtio-ports/org.ming.bench")
 START = time.monotonic()
+GATE = None
 base = {
     "schema": 1,
     "phase": "stock live",
@@ -25,18 +27,19 @@ base = {
 
 
 def event(name, **fields):
-    value = {"event": name, "guest_elapsed_ms": round((time.monotonic() - START) * 1000), **fields}
+    value = {"event": name, "gate_nonce": GATE, "guest_elapsed_ms": round((time.monotonic() - START) * 1000),
+             "guest_epoch_ns":time.time_ns(), **fields}
     line = json.dumps(value, ensure_ascii=True) + "\n"
     with (ROOT / "events.jsonl").open("a", encoding="ascii") as f:
         f.write(line)
         f.flush()
         os.fsync(f.fileno())
     try:
+        # Optional observation stream only. It is not required, nor are any
+        # sudo/permission changes made in the stock Live user.
         fd = os.open(PORT, os.O_WRONLY | os.O_NONBLOCK)
-        try:
-            os.write(fd, line.encode("ascii"))
-        finally:
-            os.close(fd)
+        try:os.write(fd,line.encode("ascii"))
+        finally:os.close(fd)
     except OSError:
         pass
 
@@ -189,6 +192,7 @@ def file_probe():
 
 
 def main():
+    global GATE
     # This test never runs in a user's actual installed desktop.
     if text("/sys/class/dmi/id/product_name").strip() != "MingCrossDistroLive":
         raise SystemExit("not the isolated comparison VM")
@@ -197,7 +201,7 @@ def main():
         raise SystemExit("stock Live session not proven")
     if not base["display"] or not base["desktop"]:
         raise SystemExit("not a graphical desktop session")
-    result = dict(base)
+    result = dict(base,gate_nonce=GATE)
     result.update(proc_cmdline=cmdline, os_release=text("/etc/os-release"),
                   version=command_output(["uname", "-a"]),
                   browser_default=command_output(["xdg-mime", "query", "default", "x-scheme-handler/http"]),
@@ -206,7 +210,10 @@ def main():
                   meminfo_start=mem())
     event("desktop_session_verified", desktop=base["desktop"], session_type=base["session_type"])
     write_result(result)
-    time.sleep(20)  # same settle time; launcher terminal has been closed
+    # Host verifies that the terminal actually closed and the clean desktop
+    # returned before this fixed original 20s settle finishes. On failure the
+    # host stops its disposable guest and never treats partial data as valid.
+    time.sleep(20)
     event("idle_start")
     start_cpu = cpu()
     start = time.monotonic()

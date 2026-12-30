@@ -37,8 +37,10 @@ class Contract(unittest.TestCase):
         self.assertEqual(run.try_button([("Try Ubuntu",20,20)]),(20,20))
         self.assertTrue(run.terminal_visible("ubuntu@ubuntu:~$"))
         self.assertFalse(run.terminal_visible("Install Ubuntu\nTry Ubuntu"))
-        self.assertTrue(all(c.isascii() and (c.isalnum() or c in run.SYMBOL) for c in run.LAUNCH))
-        self.assertIn("test -f bench.py",run.LAUNCH)
+        self.assertTrue(all(c.isascii() and (c.isalnum() or c in run.SYMBOL) for c in run.PREPARE+run.LAUNCH))
+        self.assertIn("BENCHDATA",run.PREPARE)
+        self.assertIn("mount -o ro",run.PREPARE)
+        self.assertIn("sha256sum -c bench.sha256",run.PREPARE)
 
     def test_workflow_branch_and_hosted_isolation(self):
         root=HERE.parents[2]

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -14,7 +15,9 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageOps
+from ui_guard import (blocking_setup, safe_try_button, terminal_title, terminal_surface,
+                      marker_command, marker_observed, desktop_hint, populated_scene, same_desktop)
 
 
 HERE = Path(__file__).resolve().parent
@@ -127,12 +130,16 @@ SYMBOL = {
     "&": "shift+7", ">": "shift+dot", "<": "shift+comma", "|": "shift+backslash",
     "(": "shift+9", ")": "shift+0", "[": "bracket_left", "]": "bracket_right",
     "{": "shift+bracket_left", "}": "shift+bracket_right", "!": "shift+1",
-    "*": "shift+8", "\\": "backslash", "~": "shift+grave_accent",
+    "*": "shift+8", "%": "shift+5", "\\": "backslash", "~": "shift+grave_accent",
 }
-LAUNCH = ('udisksctl mount -b /dev/vdb >/dev/null 2>&1; '
-          'd=$(findmnt -nro TARGET /dev/vdb); '
-          'sudo -n chmod a+w /dev/virtio-ports/org.ming.bench; '
-          'cd "$d" && test -f bench.py && nohup python3 -B bench.py >/tmp/bench.log 2>&1 &')
+PREPARE = ('dev=$(readlink -f /dev/disk/by-label/BENCHDATA); '
+           'if test "$(lsblk -dnbo SIZE "$dev")" = 33554432 && (test "$(lsblk -dnro SERIAL "$dev")" = BENCHDATA || udevadm info -q property -n "$dev" | grep -qx ID_SERIAL_SHORT=BENCHDATA); then '
+           'udisksctl unmount -b "$dev" >/dev/null 2>&1; '
+           'udisksctl mount -o ro -b "$dev"; d=$(findmnt -nro TARGET "$dev"); '
+           'test -n "$d" && (cd "$d" && sha256sum -c bench.sha256) && '
+           'cp "$d/prepare.sh" /tmp/ming-bench-prepare.sh && . /tmp/ming-bench-prepare.sh; fi')
+LAUNCH = ". /tmp/ming-bench-ready/start.sh"
+
 
 
 class Guest:
@@ -142,6 +149,10 @@ class Guest:
         self.evidence = work / "evidence.fat"
         self.serial = out / "serial.txt"
         self.channel = out / "phase-events.jsonl"
+        self.gate_token = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(16))
+        self.reference = None
+        self.launch_epoch_ns = None
+        self.launch_t = None
         self.proc = None
         self.stream = None
         self.sock = None
@@ -154,6 +165,16 @@ class Guest:
             f.truncate(32 * 1024**2)
         command(["mkfs.vfat", "-n", "BENCHDATA", str(self.evidence)], stdout=subprocess.DEVNULL)
         command(["mcopy", "-i", str(self.evidence), str(HERE / "guest.py"), "::bench.py"])
+        command(["mcopy", "-i", str(self.evidence), str(HERE / "start.sh"), "::start.sh"])
+        command(["mcopy", "-i", str(self.evidence), str(HERE / "prepare.sh"), "::prepare.sh"])
+        pin=(work/"bench.sha256")
+        pin.write_text(hashlib.sha256((HERE/"guest.py").read_bytes()).hexdigest()+"  bench.py\n"+
+                       hashlib.sha256((HERE/"start.sh").read_bytes()).hexdigest()+"  start.sh\n"+
+                       hashlib.sha256((HERE/"prepare.sh").read_bytes()).hexdigest()+"  prepare.sh\n")
+        token=(work/"gate.txt")
+        token.write_text(self.gate_token+"\n")
+        command(["mcopy", "-i", str(self.evidence), str(pin), "::bench.sha256"])
+        command(["mcopy", "-i", str(self.evidence), str(token), "::gate.txt"])
         self.args = [
             "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host",
             "-smp", "2,sockets=1,cores=2,threads=1", "-m", str(memory),
@@ -166,7 +187,7 @@ class Guest:
             "-drive", f"file={disk},if=none,id=system,format=qcow2,cache=none",
             "-device", "virtio-blk-pci,drive=system,serial=BENCHSYSTEM,bootindex=2",
             "-drive", f"file={self.evidence},if=none,id=evidence,format=raw",
-            "-device", "virtio-blk-pci,drive=evidence,serial=BENCHDATA",
+            "-device", ("usb-storage,drive=evidence,serial=BENCHDATA,removable=on" if CFG.get("instrument_medium")=="usb-removable" else "virtio-blk-pci,drive=evidence,serial=BENCHDATA"),
             "-drive", f"file={iso},media=cdrom,if=none,id=media,readonly=on,format=raw,cache=none",
             "-device", "ide-cd,drive=media,bus=ide.1,bootindex=1",
             "-device", "virtio-serial-pci",
@@ -178,7 +199,7 @@ class Guest:
         write(out / "machine.json", {"vcpus": 2, "memory_mib": memory, "firmware": "UEFI OVMF",
              "graphics": "virtio-vga xres=1280 yres=800", "nic": "none",
              "system_disk_gib": 48, "system_disk_new": True, "live_iso_readonly": True,
-             "evidence_disk_mib": 32, "args": self.args})
+             "evidence_disk_mib": 32, "evidence_medium": CFG.get("instrument_medium","virtio"), "args": self.args})
 
     def elapsed(self):
         return round(time.monotonic() - self.start, 3)
@@ -224,17 +245,21 @@ class Guest:
 
     def key(self, chord):
         keys = [{"type": "qcode", "data": k} for k in chord.split("+")]
-        self.call("send-key", keys=keys, **{"hold-time": 55})
-        time.sleep(.075)
+        self.call("input-send-event", events=[
+            {"type":"key","data":{"down":True,"key":key}} for key in keys])
+        time.sleep(.055)
+        self.call("input-send-event", events=[
+            {"type":"key","data":{"down":False,"key":key}} for key in reversed(keys)])
+        time.sleep(.09)
 
-    def type_line(self, line):
+    def type_line(self, line, submit=True):
         for c in line:
             if c.isascii() and c.isalnum():
                 code = "shift+"+c.lower() if c.isupper() else c
             else:
                 code = SYMBOL[c]
             self.key(code)
-        self.key("ret")
+        if submit:self.key("ret")
 
     def click(self, x, y):
         w, h = self.size
@@ -256,18 +281,17 @@ class Guest:
         return path
 
     def events(self):
-        if not self.channel.exists():
-            return []
-        lines = []
+        if not self.channel.exists():return []
+        records=[]
         with self.channel.open("rb") as f:
             for row in f.read(1024*1024).splitlines():
                 try:
-                    value = json.loads(row)
-                    if isinstance(value, dict) and isinstance(value.get("event"), str):
-                        lines.append(value)
-                except (ValueError, UnicodeError):
-                    continue
-        return lines
+                    value=json.loads(row)
+                    if (isinstance(value,dict) and isinstance(value.get("event"),str)
+                            and value.get("gate_nonce")==self.gate_token):
+                        records.append(value)
+                except (ValueError,UnicodeError):continue
+        return records
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
@@ -325,70 +349,192 @@ def try_button(lines):
     return None
 
 
+def marker_ocr(path, point, work):
+    x,y=point
+    with Image.open(path) as im:
+        w,h=im.size
+        crop=im.crop((max(0,x-460),min(h,y+18),min(w,x+460),min(h,y+500))).convert("L")
+        crop=crop.resize((crop.width*2,crop.height*2))
+        target=work/"marker-crop.png"
+        inverse=work/"marker-crop-inverted.png"
+        crop.save(target)
+        ImageOps.invert(crop).save(inverse)
+    readings=[]
+    for source,mode in ((target,"6"),(inverse,"11")):
+        r=subprocess.run(["tesseract",str(source),"stdout","-l","eng","--psm",mode],
+                         capture_output=True,text=True,timeout=8,check=False)
+        if r.returncode==0:readings.append(r.stdout[:2000])
+    return "\n".join(readings)
+
+
+def prove_terminal(g, point, result):
+    token="BENCHREADY"+"".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+    g.click(point[0],point[1]+70)
+    g.type_line(marker_command(token))
+    observations=[]
+    for i in range(2):
+        time.sleep(.5)
+        path=g.capture("terminal-marker-"+str(i))
+        text=marker_ocr(path,point,g.work)
+        observations.append({"png":path.name,"ocr":text})
+        if marker_observed(text,token):
+            result["terminal_proof"]={"token":token,"actual_output_observed":True,"observations":observations}
+            return True
+    result["terminal_proof"]={"token":token,"actual_output_observed":False,"observations":observations}
+    return False
+
+
+def prepare_terminal(g,point,result):
+    g.type_line(PREPARE)
+    token="BENCHPREPARED"+g.gate_token[:6]
+    observations=[]
+    deadline=time.monotonic()+18
+    while time.monotonic()<deadline:
+        time.sleep(.5)
+        try:
+            path=g.capture("prepared-marker-"+str(len(observations)))
+            text=marker_ocr(path,point,g.work)
+        except (OSError,RuntimeError,subprocess.TimeoutExpired):
+            continue
+        observations.append({"png":path.name,"ocr":text})
+        if marker_observed(text,token):
+            result["media_preparation"]={"actual_output_observed":True,"token":token,"observations":observations}
+            return True
+    result["media_preparation"]={"actual_output_observed":False,"token":token,"observations":observations}
+    return False
+
+
+def host_frame(g,label):
+    before=time.time_ns()
+    p=g.capture(label)
+    after=time.time_ns()
+    return {"png":p.name,"host_seconds":g.elapsed(),"wall_ns_before":before,"wall_ns_after":after,
+            "resolution":g.size,"same_desktop_reference":g.reference is not None and same_desktop(g.reference,p)}
+
+
+def confirm_terminal_closed(g,result):
+    # The actual shell has only just received Return. Stop a dirty or unknown
+    # desktop before its fixed 20s guest settle can finish. No sudo/control
+    # device permission is needed in the guest.
+    deadline=g.launch_t+15
+    observations=[];consecutive=0
+    while g.elapsed()<deadline and g.proc.poll() is None:
+        original_timeout=g.sock.gettimeout()
+        try:
+            g.sock.settimeout(max(.2,min(2,deadline-g.elapsed())))
+            row=host_frame(g,"idle-gate-"+str(len(observations)))
+            observations.append(row)
+            consecutive=consecutive+1 if row["same_desktop_reference"] else 0
+        except (RuntimeError,OSError,subprocess.TimeoutExpired):
+            consecutive=0
+        finally:
+            g.sock.settimeout(original_timeout)
+        if consecutive>=2 and g.elapsed()<deadline:
+            result["idle_gate"]={"authorized":True,"observations":observations,"launch_t":g.launch_t,
+                                 "launch_epoch_ns":g.launch_epoch_ns,"deadline_seconds":15}
+            write(g.out/"boot-observation.json",result)
+            return True
+        time.sleep(.7)
+    result["idle_gate"]={"authorized":False,"observations":observations,"launch_t":g.launch_t,
+                         "launch_epoch_ns":g.launch_epoch_ns,"deadline_seconds":15}
+    write(g.out/"boot-observation.json",result)
+    # This is the isolated disposable test process, not an installed user VM.
+    if g.proc.poll() is None:g.proc.terminate()
+    return False
+
+
 def boot_live(g, distro):
-    result = {"status": "desktop not instrumented within 180s",
-              "boot_limit_seconds": 180, "timeline": [],
-              "first_desktop_visual_timestamp_requires_review": True}
-    tried_menu, clicked_try, terminal_attempts, launched = False, False, 0, False
-    last_attempt = -100
-    launch_t = None
-    while g.elapsed() < 180:
+    result = {"status": "desktop not instrumented within the bounded stock Live observation",
+              "boot_limit_seconds":180,"instrumentation_limit_seconds":240,"timeline":[],
+              "first_desktop_visual_timestamp_requires_review":True}
+    tried_menu=False; try_attempts=0; last_try=-100; terminal_attempts=0
+    launched=False; last_attempt=-100; launch_t=None; reference_candidate=None
+    while g.elapsed()<180 or (g.reference is not None and g.elapsed()<240):
         if g.proc.poll() is not None:
-            result["status"] = "guest exited before desktop instrumentation"
-            break
+            result["status"]="guest exited before desktop instrumentation";break
         name="boot-%03d"%int(g.elapsed())
         try:
-            path=g.capture(name)
-            text,lines=ocr(path)
-        except (OSError, RuntimeError, subprocess.TimeoutExpired):
-            time.sleep(2); continue
+            path=g.capture(name);text,lines=ocr(path)
+        except (OSError,RuntimeError,subprocess.TimeoutExpired):
+            time.sleep(2);continue
         t=g.elapsed()
-        row={"seconds":t, "capture":path.name, "resolution":g.size, "ocr":text}
+        row={"seconds":t,"capture":path.name,"resolution":g.size,"ocr":text}
         result["timeline"].append(row)
         write(g.out/"boot-observation.json",result)
         if not tried_menu and 6<t<40 and "grub" in text.lower() and re.search(r"start linux mint|try or install|try deepin desktop|live / install",text,re.I):
             g.key("ret");tried_menu=True
-        if t>20 and not clicked_try and "grub" not in text.lower():
-            button=try_button(lines)
-            if button:
-                g.click(*button); clicked_try=True
-                row["action"]="non-destructive Try desktop selection"
-                time.sleep(3);continue
-        if not launched and terminal_visible(text):
+            time.sleep(3);continue
+        if not launched and blocking_setup(distro,text):
+            # A stock setup/installer foreground is not a clean Live desktop.
+            g.reference=None; reference_candidate=None
+            button=safe_try_button(distro,text,lines)
+            if t>20 and button and try_attempts<2 and t-last_try>=10:
+                g.capture("try-before-"+str(try_attempts))
+                g.click(*button);try_attempts+=1;last_try=t
+                row["action"]="non-destructive stock Try desktop choice"
+                result["try_action_verified"]=True
+                time.sleep(2)
+                g.capture("try-after-"+str(try_attempts))
+            time.sleep(3);continue
+        point=terminal_title(lines)
+        if not launched and g.reference is None and point is None:
+            if t<180 and desktop_hint(distro,text,try_attempts>0) and populated_scene(path):
+                if reference_candidate and same_desktop(reference_candidate,path):
+                    g.reference=g.out/"desktop-before-terminal.png"
+                    shutil.copyfile(path,g.reference)
+                    result["desktop_reference"]=g.reference.name
+                    result["desktop_reference_seconds"]=t
+                else:
+                    reference_candidate=path
+            else:
+                reference_candidate=None
+        if not launched and g.reference is not None and point and terminal_surface(path,point):
             g.capture("launcher-terminal")
-            g.type_line(LAUNCH)
-            time.sleep(2)
-            g.type_line("exit")
-            launched=True
-            launch_t=g.elapsed()
-            row["action"]="launch local guest instrumentation in verified desktop terminal"
-        if not launched and t>=32 and t-last_attempt>=22 and terminal_attempts<6:
-            if distro == "ming" and terminal_attempts == 2:
-                # Ming stock launcher exposes a documented Super+Space search.
-                # Confirm the launcher before supplying its non-destructive query.
+            if not prove_terminal(g,point,result):
+                result["status"]="terminal title visible but actual shell marker unconfirmed; no probe launched"
+                write(g.out/"boot-observation.json",result)
+                break
+            if not prepare_terminal(g,point,result):
+                result["status"]="read-only lab media preparation not confirmed; no guest probe started"
+                write(g.out/"boot-observation.json",result)
+                break
+            # Type without Return first, then record the launch boundary before
+            # the explicit final key; the actual guest starts only afterwards.
+            g.type_line(LAUNCH,submit=False)
+            g.launch_epoch_ns=time.time_ns();g.launch_t=g.elapsed()
+            g.key("ret");launched=True;launch_t=g.launch_t
+            row["action"]="read-only prepared real shell; start detached and verify terminal closed"
+            if not confirm_terminal_closed(g,result):
+                result["status"]="terminal/setup not visually closed within 15s; guest stopped before idle"
+                write(g.out/"boot-observation.json",result)
+                return result
+            result["status"]="clean desktop verified before idle; awaiting unprivileged guest FAT evidence"
+            result["instrument_ready_seconds"]=g.elapsed()
+            write(g.out/"boot-observation.json",result)
+            return result
+        if (not launched and g.reference is not None and point is None
+                and t-last_attempt>=22 and terminal_attempts<3 and same_desktop(g.reference,path)):
+            # Only open a terminal from a previously verified clean desktop.
+            if distro=="ming" and terminal_attempts==2:
                 g.key("meta_l+spc")
                 time.sleep(2)
-                search = g.capture("ming-launcher-search")
-                observed,_ = ocr(search)
+                search=g.capture("ming-launcher-search")
+                observed,_=ocr(search)
                 if "搜索" in observed or "search" in observed.lower():
                     g.type_line("terminal")
             else:
                 g.key("ctrl+alt+t")
-            last_attempt=t; terminal_attempts+=1
-        # Never type unknown commands into an installer/welcome screen.
+            last_attempt=t;terminal_attempts+=1
         names={e["event"] for e in g.events()}
         if "desktop_session_verified" in names:
-            result.update(status="stock Live desktop instrumented", instrument_ready_seconds=g.elapsed())
+            result.update(status="stock Live desktop instrumented",instrument_ready_seconds=g.elapsed())
             write(g.out/"boot-observation.json",result)
             g.capture("desktop-instrument-ready")
             return result
         if launched and "instrumentation_error" in names:
-            result["status"]="instrumentation error (not a product boot failure)"
-            break
-        if launched and launch_t is not None and g.elapsed()-launch_t>=15:
-            result["status"]="launcher submitted; awaiting guest disk proof (serial unavailable)"
-            write(g.out/"boot-observation.json",result)
-            return result
+            result["status"]="instrumentation error (not a product boot failure)";break
+        if launched and launch_t is not None and g.elapsed()-launch_t>=17:
+            result["status"]="launcher submitted without live gate channel; no idle authorization";break
         time.sleep(3)
     write(g.out/"boot-observation.json",result)
     try:g.capture("final-boot-observation")
@@ -396,37 +542,84 @@ def boot_live(g, distro):
     return result
 
 
-def collect(g, result):
+def collect(g,result,distro):
+    # Optional virtio events may be unavailable to an unprivileged Live user.
+    # Full screenshots timed against host UTC are still captured; guest FAT
+    # records are aligned only *after* the guest has stopped.
+    require(result.get("idle_gate",{}).get("authorized") is True,"unclean desktop cannot proceed")
+    deadline=g.launch_t+190
     seen=set()
-    last_fallback=-100
-    deadline=time.monotonic()+190
-    phases={"idle_start":"idle-start","idle_end":"idle-end",
-            "browser_start":"browser-before","browser_observed":"browser-observed",
-            "file_manager_start":"file-manager-before","file_manager_observed":"file-manager-observed",
-            "complete":"complete"}
-    while time.monotonic()<deadline and g.proc.poll() is None:
-        for e in g.events():
-            name=e["event"]
+    last_capture=-100
+    phases={"idle_start":"idle-start","idle_end":"idle-end","browser_start":"browser-before",
+            "browser_observed":"browser-observed","file_manager_start":"file-manager-before",
+            "file_manager_observed":"file-manager-observed","complete":"complete"}
+    while g.elapsed()<deadline and g.proc.poll() is None:
+        for event in g.events():
+            name=event["event"]
             if name not in phases or name in seen:continue
             seen.add(name)
             try:
-                p=g.capture(phases[name])
-                t,_=ocr(p)
-                result.setdefault("phase_screens",[]).append({"phase":name,"host_seconds":g.elapsed(),"png":p.name,"resolution":g.size,"ocr":t})
-            except (OSError,RuntimeError,subprocess.TimeoutExpired):pass
-        if not seen and g.elapsed()-last_fallback>=12:
+                row=host_frame(g,phases[name]);row["phase"]=name
+                result.setdefault("phase_screens",[]).append(row)
+            except (RuntimeError,OSError):pass
+        if "complete" in seen:break
+        if g.elapsed()-last_capture>=4:
             try:
-                p=g.capture("fallback-%03d"%int(g.elapsed()))
-                result.setdefault("fallback_screens",[]).append({"host_seconds":g.elapsed(),"png":p.name,"resolution":g.size})
-            except (OSError,RuntimeError):pass
-            last_fallback=g.elapsed()
-        if "complete" in seen:
-            result["status"]="guest completed; compare screenshots and guest measurements"
-            break
+                row=host_frame(g,"timed-%03d"%int(g.elapsed()))
+                result.setdefault("timed_screens",[]).append(row)
+            except (RuntimeError,OSError):pass
+            last_capture=g.elapsed()
+        write(g.out/"boot-observation.json",result)
         time.sleep(.5)
-    if "complete" not in seen:
-        result["status"]="instrumented desktop; guest phases incomplete within 190s"
+    result["status"]="host observation complete; await guest FAT readback"
     write(g.out/"boot-observation.json",result)
+
+
+def align_guest_events(result,guest,events,token):
+    """Map host/guest UTC only when the guest start matches real launch time."""
+    gate=result.get("idle_gate",{})
+    if not gate.get("authorized") or not guest.get("complete") or guest.get("gate_nonce")!=token:
+        return {"eligible":False,"reason":"guest proof or clean desktop gate unavailable"}
+    event={e.get("event"):e for e in events if e.get("gate_nonce")==token}
+    begin=event.get("desktop_session_verified",{}).get("guest_epoch_ns")
+    start=event.get("idle_start",{}).get("guest_epoch_ns")
+    end=event.get("idle_end",{}).get("guest_epoch_ns")
+    launch=gate.get("launch_epoch_ns")
+    if not all(type(v) is int for v in (begin,start,end,launch)):
+        return {"eligible":False,"reason":"missing guest UTC phase markers"}
+    if not (-2_000_000_000<=begin-launch<=15_000_000_000
+            and 19_000_000_000<=start-begin<=23_000_000_000
+            and 59_900_000_000<=end-start<=62_000_000_000):
+        return {"eligible":False,"reason":"clock/settle/idle boundaries not comparable"}
+    frames=sorted([*result.get("timed_screens",[]),*result.get("phase_screens",[])],
+                  key=lambda s:s.get("wall_ns_before",0))
+    match=lambda f:f.get("resolution")==[1280,800] or tuple(f.get("resolution",()))==(1280,800)
+    consistent=lambda f:f.get("same_desktop_reference") is True and match(f)
+    inside=[r for r in frames if r["wall_ns_before"]>=start and r["wall_ns_after"]<=end]
+    initial=[r for r in frames if abs(r["wall_ns_before"]-start)<=5_000_000_000]
+    final=[r for r in frames if abs(r["wall_ns_before"]-end)<=5_000_000_000]
+    ok=(len(inside)>=10 and all(map(consistent,inside)) and any(map(consistent,initial)) and any(map(consistent,final)))
+    phase_candidates={}
+    for name in ("browser_start","browser_observed","file_manager_start","file_manager_observed"):
+        epoch=event.get(name,{}).get("guest_epoch_ns")
+        if type(epoch) is int:
+            phase_candidates[name]=[r["png"] for r in frames if abs(r["wall_ns_before"]-epoch)<=6_000_000_000]
+    return {"eligible":bool(ok),"requires_manual_visual_review":True,
+            "start":start,"end":end,"inside_frames":[r["png"] for r in inside],
+            "initial_candidates":[r["png"] for r in initial],"final_candidates":[r["png"] for r in final],
+            "phase_candidates":phase_candidates,
+            "reason":"clean reference/timing evidence" if ok else "insufficient or contaminated matched screenshots"}
+
+def selected_lanes(config, distro):
+    allowed=config["configuration"]["memory_mib"]
+    require(allowed==[2048,4096],"unchanged low-memory configuration required")
+    subset=config.get("case_memory_mib")
+    if subset is None:return allowed
+    require(isinstance(subset,dict) and set(subset)<=set(config["media"]),"unrecognized target lanes")
+    for values in subset.values():
+        require(isinstance(values,list) and values and len(values)==len(set(values))
+                and all(type(v) is int and v in allowed for v in values),"invalid target memory lane")
+    return subset.get(distro,[])
 
 
 def main():
@@ -436,10 +629,15 @@ def main():
     require(Path("/dev/kvm").exists() and len(sys.argv)==3 and sys.argv[1] in CFG["media"], "bad invocation")
     distro=sys.argv[1]; root=Path(sys.argv[2]).resolve(strict=True)
     require(root.name=="distro-benchmark" and root.parent.name=="_temp", "unexpected benchmark root")
+    require(CFG.get("instrument_medium")=="usb-removable", "targeted repair requires approved removable lab medium")
     out=root/distro
     out.mkdir()
     record=CFG["media"][distro]
-    write(out/"request.json",{"media":record,"configuration":CFG["configuration"]})
+    selected=selected_lanes(CFG,distro)
+    write(out/"request.json",{"media":record,"configuration":CFG["configuration"],"selected_memory_mib":selected})
+    if not selected:
+        write(out/"not-requested.json",{"status":"omitted: previous complete result retained; no ISO download or VM"})
+        return
     with tempfile.TemporaryDirectory(prefix="ming-bench-media-") as media_dir:
         try:
             iso, proof=media(record,Path(media_dir))
@@ -447,7 +645,7 @@ def main():
         except (RuntimeError,OSError,subprocess.SubprocessError,ValueError) as error:
             write(out/"download-failure.json",{"status":"media acquisition/verification incomplete","class":type(error).__name__,"detail":str(error)[:200]})
             return
-        for memory in CFG["configuration"]["memory_mib"]:
+        for memory in selected:
             evidence=out/f"{memory}MiB"; evidence.mkdir()
             with tempfile.TemporaryDirectory(prefix="ming-bench-vm-") as temporary:
                 g=None
@@ -455,8 +653,8 @@ def main():
                     g=Guest(Path(temporary),evidence,iso,memory)
                     g.boot()
                     result=boot_live(g,distro)
-                    if result["status"] in ("stock Live desktop instrumented", "launcher submitted; awaiting guest disk proof (serial unavailable)"):
-                        collect(g,result)
+                    if result["status"]=="clean desktop verified before idle; awaiting unprivileged guest FAT evidence":
+                        collect(g,result,distro)
                 except (RuntimeError,OSError,subprocess.SubprocessError,ValueError) as error:
                     write(evidence/"observation-error.json",{"status":"VM or harness observation incomplete",
                                                               "class":type(error).__name__,"detail":str(error)[:200]})
@@ -469,10 +667,12 @@ def main():
                             try:
                                 parsed=json.loads(guest_result.read_text())
                                 current=json.loads(observation.read_text())
-                                if parsed.get("phase")=="stock live" and parsed.get("complete") is True:
+                                if parsed.get("phase")=="stock live" and parsed.get("complete") is True and parsed.get("gate_nonce")==g.gate_token:
                                     current["guest_fat_complete"]=True
-                                    if current["status"]!="guest completed; compare screenshots and guest measurements":
-                                        current["status"]="guest completed (FAT readback); phase screenshots/timing require independent review"
+                                    events_path=evidence/"guest-events.jsonl"
+                                    events=[json.loads(row) for row in events_path.read_text().splitlines()] if events_path.is_file() else []
+                                    current["guest_host_alignment"]=align_guest_events(current,parsed,events,g.gate_token)
+                                    current["status"]="guest completed (FAT readback); matched screenshots require independent review"
                                     write(observation,current)
                             except (ValueError,OSError):
                                 pass
