@@ -3149,6 +3149,13 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             if isinstance(node, Gtk.Label) and node.get_text() == text:
                 node.set_wrap(True)
                 node.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                # Automatic hyphens are misleading in product names and
+                # versions. Preserve all other accessibility/style attributes.
+                if hasattr(Pango, "attr_insert_hyphens_new"):
+                    attributes = node.get_attributes()
+                    attributes = attributes.copy() if attributes is not None else Pango.AttrList()
+                    attributes.change(Pango.attr_insert_hyphens_new(False))
+                    node.set_attributes(attributes)
                 # Adwaita can select either its wide or compact heading.
                 if not heading:
                     return
