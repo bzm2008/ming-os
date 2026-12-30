@@ -214,9 +214,41 @@ export function agentSections(items = [], currentAgentId = null) {
   return focus ? sections.filter(section => (section.agentId ?? 'main') === focus) : sections;
 }
 
+export function accountQuotaPresentation(account) {
+  const managed = account?.systemManaged === true;
+  const mode = account?.mode;
+  const usage = account?.usage;
+  const money = usage?.currency === 'CNY';
+  const supported = !managed || mode === 'paid' && money || mode === 'free' && !money;
+  const metrics = usage && supported ? {
+    usage, money,
+    period: managed && money ? '本期套餐预算' : money ? '本期用量' : '本月用量',
+    entries: managed && money
+      ? [['本期套餐已用', usage.used], ['套餐预算剩余', usage.balance], ['套餐预算上限', usage.limit]]
+      : [['本月已用', usage.used], [managed ? 'Free 剩余次数' : '可用额度', money ? usage.balance : usage.remaining],
+        ['月度额度', usage.limit]],
+  } : null;
+  const included = account?.autoFree?.remaining;
+  const autoText = (!managed || mode === 'paid') && Number.isSafeInteger(included) && included >= 0
+    ? (managed ? '套餐内 Auto 剩余 ' : 'Auto 免费调用剩余 ') + included + ' 次' : '';
+  return {metrics, autoText};
+}
+
 export function modelBalanceNotice(account) {
   const usage = account?.usage;
   if (!account?.loggedIn) return '';
+  if (account.systemManaged === true) {
+    if (account.mode === 'payg') return '当前账户只有按量余额。系统聊天不会使用这笔余额。';
+    if (account.mode === 'free') {
+      return usage?.currency !== 'CNY' && usage?.remaining === 0
+        ? '本月 Free 次数已用完，请在 Scallion 查看用量和重置时间。' : '';
+    }
+    if (account.mode === 'paid') {
+      return usage?.currency === 'CNY' && usage.balance === 0 && account.autoFree?.remaining === 0
+        ? '套餐内 Auto 次数和套餐预算已用完。系统聊天不会使用按量余额。' : '';
+    }
+    return '暂无法确认账户的免费或套餐资格。系统聊天不会使用按量余额。';
+  }
   const balance = usage?.availableBalance ?? usage?.balance;
   if (Number.isFinite(balance) && balance <= 0) return '按量余额不足，请前往 SCA 主站充值后再试。';
   if (Number.isFinite(usage?.remaining) && usage.remaining <= 0) return '当前额度已用完，请在 SCA 主站查看用量和重置时间，或切换可用模型。';

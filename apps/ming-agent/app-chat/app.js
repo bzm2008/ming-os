@@ -2,7 +2,7 @@ import { mountWorkflow } from './workflow-view.mjs';
 import { Conversation, shortToolName } from './conversation.mjs';
 import { destinations, workspaceStatuses, splitActivities, searchHistory, messageId, currentTimeText, localDateInput,
   activityReason, ideaFlow, ideaSteps, resourceOrigin, filterLibraryEntries, feedReplyTarget, usageProgress, MemoryMarks,
-  desktopRouting, modelBalanceNotice, agentSections } from './workspace-view.mjs';
+  desktopRouting, modelBalanceNotice, accountQuotaPresentation, agentSections } from './workspace-view.mjs';
 import { mountPet, mountPetDock } from './pet.mjs';
 import { mountReactions } from './reactions.mjs';
 import { element, putText, button, messageOf, setNotice } from './dom.mjs';
@@ -1076,7 +1076,7 @@ function receiveEvent(event) {
   if (event.kind === 'end') void loadAccount();
 }
 
-const accountErrors = { broker_unavailable: 'SCA 本地服务不可用。', keyring: '无法访问系统密钥环。', expired: '登录已过期，请重新登录。', offline: '暂时无法连接 SCA。', timeout: 'SCA 响应超时。', denied: '当前账户无权执行此操作，请检查套餐权限或联系管理员。', quota: '按量付费额度或请求频率已达上限，请检查主站账户用量后重试。', credit_balance_empty: '按量余额为 0，请前往 SCA 主站充值，或切换到 Free 模型。', conflict: '请求状态已变化，请刷新后重试。', software_tools_unavailable: '当前套餐暂时没有可用的工具调用模型，请更换模型或稍后重试。', auth: '请重新登录。', server: 'SCA 服务暂时无法完成请求，请稍后重试。' };
+const accountErrors = { broker_unavailable: 'SCA 本地服务不可用。', keyring: '无法访问系统密钥环。', expired: '登录已过期，请重新登录。', offline: '暂时无法连接 SCA。', timeout: 'SCA 响应超时。', denied: '当前账户无权执行此操作，请检查套餐权限或联系管理员。', quota: '额度或请求频率已达上限，请检查主站账户用量后重试。', chat_unavailable: '站点暂未提供桌面聊天，未切换到其他收费接口。', billing_blocked: '暂不能仅使用套餐或免费次数，未使用按量余额。', credit_balance_empty: '按量余额为 0，请前往 SCA 主站充值，或切换到 Free 模型。', conflict: '请求状态已变化，请刷新后重试。', software_tools_unavailable: '当前套餐暂时没有可用的工具调用模型，请更换模型或稍后重试。', auth: '请重新登录。', server: 'SCA 服务暂时无法完成请求，请稍后重试。' };
 const usageLabels = { balance: '余额', availableBalance: '可用余额', currency: '货币', remaining: '剩余', used: '已用', limit: '上限', total: '总额', resetAt: '重置时间' };
 
 function updateAccountButton() {
@@ -1120,12 +1120,12 @@ function paintAccount() {
       fragment.append(element('strong', 'account-plan', account.plan.name || account.plan.key || '当前套餐'));
       if (account.plan.expires_at) fragment.append(element('p', 'settings-hint', '有效期至 ' + currentTimeText(account.plan.expires_at)));
     }
-    if (account.usage) {
-      const usage = account.usage;
-      const paid = usage.currency === 'CNY';
-      const format = value => Number.isFinite(value) ? (paid ? '¥' + Number(value).toFixed(2) : String(value) + ' 次') : '—';
+    const {metrics, autoText} = accountQuotaPresentation(account);
+    if (metrics) {
+      const {usage, money, entries, period} = metrics;
+      const format = value => Number.isFinite(value) ? (money ? '¥' + Number(value).toFixed(2) : String(value) + ' 次') : '—';
       const values = element('div', 'account-metrics');
-      for (const [label, value] of [['本月已用', usage.used], ['可用额度', paid ? usage.balance : usage.remaining], ['月度额度', usage.limit]]) {
+      for (const [label, value] of entries) {
         const metric = element('div');
         metric.append(element('small', '', label), element('strong', '', format(value)));
         values.append(metric);
@@ -1134,10 +1134,10 @@ function paintAccount() {
       const progress = usageProgress(usage);
       const meter = element('div', 'account-meter');
       const meterLabel = element('div', 'account-meter-label');
-      meterLabel.append(element('span', '', paid ? '本期用量' : '本月用量'), element('strong', '', progress.label));
+      meterLabel.append(element('span', '', period), element('strong', '', progress.label));
       const track = element('div', 'account-meter-track');
       track.setAttribute('role', 'progressbar');
-      track.setAttribute('aria-label', paid ? '本期套餐用量' : '本月套餐用量');
+      track.setAttribute('aria-label', period);
       track.setAttribute('aria-valuemin', '0');
       track.setAttribute('aria-valuemax', '100');
       if (progress.percent === null) {
@@ -1154,9 +1154,7 @@ function paintAccount() {
       fragment.append(meter);
       if (usage.resetAt) fragment.append(element('p', 'settings-hint', '重置时间 ' + currentTimeText(usage.resetAt)));
     }
-    if (account.autoFree && Number.isFinite(account.autoFree.remaining)) {
-      fragment.append(element('p', 'settings-hint', 'Auto 免费调用剩余 ' + account.autoFree.remaining + ' 次'));
-    }
+    if (autoText) fragment.append(element('p', 'settings-hint', autoText));
     const modelField = element('section', 'account-model');
     modelField.append(button('dialog-action', '模型与思考', () => {
       ui.account.close();
@@ -1186,7 +1184,10 @@ function paintAccount() {
     fragment.append(element('p', '', '正在读取账户…'));
   }
   ui.accountContent.replaceChildren(fragment);
-  if (account?.error && !login && ui.accountStatus.hidden) setNotice(ui.accountStatus, accountErrors[account.error] || account.error, true);
+  if (account?.error && !login && ui.accountStatus.hidden) {
+    const error = account.systemManaged && account.error === 'credit_balance_empty' ? 'billing_blocked' : account.error;
+    setNotice(ui.accountStatus, accountErrors[error] || error, true);
+  }
 }
 
 async function openLogin() {

@@ -40,7 +40,7 @@ Linux 用户资料位于 `$XDG_CONFIG_HOME/os.ming.Music/music.db`，XDG 变量�
 5. 令牌和完整的远端索引仅在主进程会话中管理。渲染器只接收展示字段和不透明引用。已保存的队列、歌单、历史可能含曲名，保存在本机的 CoCo 表中，收藏只存引用。引用绑定服务地址、服务器标识、账户及曲目，断开或换号时显示不可用占位，重新授权原账户并重新载入该条目后可恢复。应用退出和主动断开时尝试在服务端注销。断网、崩溃、配对后未返回确认或服务端注销失败时，请到 Jellyfin 核对并移除设备会话。服务端撤权只能在后续请求遭拒后感知，无法收回先前已传送的音频。
 6. QQ 音乐、酷狗音乐、网易云音乐均没有在听岚中授权播放、检索或登录。只提供经用户确认的固定官网链接和网易云音乐官方个人工具说明。平台服务与内容权利需独立取得，不随播放器源码许可授予。
 
-适配器参考 Jellyfin 10.11.5 的公开接口，覆盖[配对](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/QuickConnectController.cs)、[账户授权](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/UserController.cs)、[音频列表](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/ItemsController.cs)、[原始音频](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/AudioController.cs)与[注销](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/SessionController.cs)。验证使用自有 HTTPS 合成服务，尚未对真实部署进行互操作验收。
+适配器参考 Jellyfin 10.11.5 的公开接口，覆盖[配对](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/QuickConnectController.cs)、[账户授权](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/UserController.cs)、[音频列表](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/ItemsController.cs)、[原始音频](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/AudioController.cs)与[注销](https://github.com/jellyfin/jellyfin/blob/v10.11.5/Jellyfin.Api/Controllers/SessionController.cs)。已在自有 HTTPS 合成服务及隔离的真实 Jellyfin 10.11.5 服务中验证；实际曲库仅含测试用无旋律信号，未验证用户的线上部署或商业平台。见[隔离互操作回执](https://github.com/bzm2008/ming-os/actions/runs/52549012018)。
 
 ## 铭荼调用与操作边界
 

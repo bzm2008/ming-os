@@ -164,25 +164,32 @@ def display_state(data):
 
 
 def usage_text(data):
-    """Only describe fields explicitly returned by the service, including zero."""
+    """Present only the funding source allowed by the system chat contract."""
     def amount(value, money=False):
         if type(value) not in (int, float) or not 0 <= value < 1e15:
             return None
-        return ("¥" if money else "") + str(value)
+        return ("¥" + str(value)) if money else (str(value) + " 次")
 
+    mode = data.get("mode")
     usage = data.get("usage")
-    free = data.get("autoFree")
+    auto = data.get("autoFree")
     parts = []
-    if isinstance(usage, dict):
+    if mode == "payg":
+        message = "当前账户只有按量余额；系统聊天不会使用这笔余额。"
+        return ("上次获取的账户资格 · " + message) if data.get("error") else message
+    if mode in ("free", "paid") and isinstance(usage, dict):
         money = usage.get("currency") == "CNY"
-        for key, caption in (("balance", "余额"), ("remaining", "剩余"), ("used", "已用"), ("limit", "上限")):
-            value = amount(usage.get(key), money)
-            if value is not None:
-                parts.append(f"{caption} {value}")
-    if isinstance(free, dict):
-        count = amount(free.get("remaining"))
-        if count is not None:
-            parts.append(f"Auto 免费剩余 {count} 次")
+        if money == (mode == "paid"):
+            labels = (("balance", "套餐预算剩余"), ("used", "套餐已用"), ("limit", "套餐预算上限")) if money else (
+                ("remaining", "Free 剩余"), ("used", "本月已用"), ("limit", "月度上限"))
+            for key, caption in labels:
+                value = amount(usage.get(key), money)
+                if value is not None:
+                    parts.append(f"{caption} {value}")
+    if mode == "paid" and isinstance(auto, dict):
+        remaining = auto.get("remaining")
+        if type(remaining) is int and 0 <= remaining < 1e15:
+            parts.append(f"套餐内 Auto 剩余 {remaining} 次")
     text = " · ".join(parts)
     if data.get("error") and text:
         return "上次获取的额度 · " + text

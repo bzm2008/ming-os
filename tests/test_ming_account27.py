@@ -32,11 +32,24 @@ def test_display_projection_does_not_display_provider_internals(monkeypatch):
     monkeypatch.setattr(client, "_request", lambda *args, **kwargs: response)
     profile = client.profile()
     assert profile["subscription"] == "Pro · 付费 · 可选模型 1 个"
-    assert profile["usage"] == "上次获取的额度 · 余额 ¥0 · 已用 ¥2.5 · 上限 ¥2.5 · Auto 免费剩余 0 次"
+    assert profile["usage"] == "上次获取的额度 · 套餐预算剩余 ¥0 · 套餐已用 ¥2.5 · 套餐预算上限 ¥2.5 · 套餐内 Auto 剩余 0 次"
     assert "private" not in str(profile)
     response.update(loggedIn=False, error="expired")
     assert client.profile() == {"loggedIn": False, "username": None, "error": "expired"}
     assert client.usage_text({"usage": {"remaining": True, "used": float("inf")}}) == "服务暂未提供额度信息"
+
+
+def test_system_account_uses_only_authoritative_entitlement_for_display():
+    free = client.usage_text({"mode": "free", "usage": {"remaining": 0, "used": 2, "limit": 2},
+                              "autoFree": {"remaining": 0}})
+    assert free == "Free 剩余 0 次 · 本月已用 2 次 · 月度上限 2 次"
+    paid = client.usage_text({"mode": "paid", "usage": {"currency": "CNY", "balance": 0},
+                              "autoFree": {"remaining": 1}})
+    assert paid == "套餐预算剩余 ¥0 · 套餐内 Auto 剩余 1 次"
+    payg = client.usage_text({"mode": "payg", "usage": {"currency": "CNY", "balance": 20}})
+    assert payg == "当前账户只有按量余额；系统聊天不会使用这笔余额。"
+    assert client.usage_text({"mode": "free", "usage": {"currency": "CNY", "balance": 123}}) == "服务暂未提供额度信息"
+    assert client.usage_text({"usage": {"currency": "CNY", "balance": 123}}) == "服务暂未提供额度信息"
 
 
 def test_legacy_launcher_and_papyrus_preview(monkeypatch, tmp_path):

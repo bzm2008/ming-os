@@ -921,7 +921,7 @@ def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
             for program in programs:
                 assert await local(helper, program, "account") == {"revision": revision, "username": "同名"}
             assert not activity
-            assert (await local(settings.profile))["usage"] == "余额 ¥12"
+            assert (await local(settings.profile))["usage"] == "套餐预算剩余 ¥12"
             state["offline"] = True
             cached = await local(settings.profile, True)
             assert cached["loggedIn"] and cached["error"] == "offline" and "上次获取" in cached["usage"]
@@ -947,7 +947,7 @@ def test_shared_ming_account_clients_and_revision_bound_requests(monkeypatch):
             for program, packet in zip(programs, packets):
                 assert await local(helper, program, "send", packet) == {"answer": "示例"}
             assert len(activity) == count + len(programs)
-            assert (await local(settings.profile))["usage"] == "余额 ¥7"
+            assert (await local(settings.profile))["usage"] == "套餐预算剩余 ¥7"
             await local(papyrus.request, "POST", "/v1/chat/completions", papyrus.chat_payload("新问题"), revision=new)
             search = {"type": "search", "query": "合成搜索"}
             assert (await local(browser["handle_search"], search))["answer"] == "结果"
