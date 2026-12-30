@@ -40,7 +40,7 @@ OFFICE_ACTIONS=('docx','xlsx','pptx','docx-repeat')
 MAIN_SHOTS=('desktop-office','files-office','fat-office','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
 CONTROL_SHOTS=('portable-manager','portable-cancel','portable-cancel-return','portable-confirm')
 SHOTS=tuple(x+'-recheck' for x in CONTROL_SHOTS)+MAIN_SHOTS+tuple(f'{loc}-{action}-{phase}' for loc in OFFICE_LOCATIONS for action in OFFICE_ACTIONS
-    for phase in ('before','menu','confirm','postclick','result','failure'))+tuple(f'{loc}-failure' for loc in OFFICE_LOCATIONS)+('workload-failure','workload-doc-preflight','workload-browser-preflight','portable-store-row','portable-manager-open','portable-cancel-return','portable-confirm','portable-removed','manager-failure','workload-papyrus-desk','workload-papyrus-main','workload-doc-preflight-recheck')
+    for phase in ('before','menu','confirm','postclick','result','failure'))+tuple(f'{loc}-failure' for loc in OFFICE_LOCATIONS)+('workload-failure','workload-doc-preflight','workload-browser-preflight','portable-store-row','portable-manager-open','portable-cancel-return','portable-confirm','portable-removed','manager-failure','workload-papyrus-desk','workload-papyrus-main','workload-doc-preflight-recheck','workload-doc-before-warning','workload-doc-preflight-final')
 
 MAIN={'docx':'word/document.xml','xlsx':'xl/workbook.xml','pptx':'ppt/presentation.xml'}
 LABELS={'docx':'新建 Word 文档','xlsx':'新建 Excel 表格','pptx':'新建 PowerPoint 演示文稿'}

@@ -740,31 +740,45 @@ def observe_content(wid,phrases,shot):
 
 
 def observe_native_writer(writer,recheck,work,sha):
-    # The real, exact known working copy and its own foreground Writer
-    # window. Never ask OCR to search arbitrary text or the title bar.
+    # Never dismiss/enable the delayed macro warning. Wait for the real
+    # owned window to show it, then prove stable same-position document pixels.
     wid=writer['wid']
     def frame():
         if recheck()!=writer or active_window()!=wid or digest(work)!=sha:return None
         return visual.writer_frame_from_xwininfo(command('xwininfo','-id',wid,'-stats',limit=4))
     def ocr(png,language,psm):
-        need(language in ('chi_sim+eng','chi_sim') and psm==6,'workload-failed')
+        need((language,psm) in (('chi_sim+eng',6),('chi_sim',7)),'workload-failed')
         cp=subprocess.run(['tesseract','stdin','stdout','-l',language,'--psm',str(psm)],input=png,
                           stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20)
         need(cp.returncode==0,'workload-failed');return cp.stdout.decode('utf-8')
     with tempfile.TemporaryDirectory(prefix='ming-qa-writer-',dir=CACHE) as tmp:
-        before=Path(tmp)/'before.png';after=Path(tmp)/'after.png'
-        f=frame();need(f is not None,'workload-failed')
-        ready();command('scrot',str(before));saved_screen('workload-doc-preflight',before)
-        q=visual.writer_page_regions(before,f)
-        workload_phase('observe-native-document',writer_visual_region=q)
-        need(q is not None,'workload-failed')
-        proof=visual.writer_content_proof(before,f,ocr);need(proof is not None,'workload-failed')
-        need(frame()==f,'workload-failed')
-        ready();command('scrot',str(after));saved_screen('workload-doc-preflight-recheck',after)
-        need(visual.stable_writer_content(before,after,proof) and frame()==f,'workload-failed')
-        proof.update(owner=writer['identity'],working_sha256=sha,before_sha=digest(before),after_sha=digest(after),stable=True)
+        f=frame();need(f is not None,'workload-failed');started=time.monotonic();deadline=started+15
+        prev=None;pair=None;before_warning=False
+        for n in range(18):
+            need(frame()==f and time.monotonic()<deadline,'workload-failed')
+            shot=Path(tmp)/('probe-'+str(n)+'.png');ready();command('scrot',str(shot))
+            q=visual.writer_warning_region(shot,f);need(q is not None,'workload-failed')
+            workload_phase('observe-native-document',writer_warning_probe={'frame':f,'region':q,'attempt':n+1})
+            if q['warning_band'] is None:
+                need(prev is None,'workload-failed') # warning must not disappear
+                if not before_warning:saved_screen('workload-doc-before-warning',shot);before_warning=True
+                time.sleep(.45);continue
+            if prev is None:prev=shot;time.sleep(.6);continue
+            # After the warning is visible in both frames, any instability
+            # other than the strictly bounded caret edge is a genuine reject.
+            need(visual.writer_warned_stable(prev,shot,f),'workload-failed');pair=(prev,shot);break
+        need(pair is not None and time.monotonic()<deadline,'workload-failed')
+        before,after=pair;waited=round((time.monotonic()-started)*1000)
+        saved_screen('workload-doc-preflight',before);saved_screen('workload-doc-preflight-recheck',after)
+        pa=visual.writer_warned_content_proof(before,f,ocr);pb=visual.writer_warned_content_proof(after,f,ocr)
+        need(pa and pb and frame()==f,'workload-failed')
+        final=Path(tmp)/'final.png';ready();command('scrot',str(final));saved_screen('workload-doc-preflight-final',final)
+        need(visual.writer_warned_stable(after,final,f) and frame()==f,'workload-failed')
+        proof=dict(first=pa,second=pb,frame=f,owner=writer['identity'],working_sha256=sha,
+                   before_sha=digest(before),after_sha=digest(after),final_sha=digest(final),stable=True,
+                   wait_elapsed_ms=waited,before_warning_observed=before_warning)
         workload_phase('observe-native-document',writer_visual_proof=proof)
-        return 'owned-writer-body-dual-exact'
+        return 'owned-writer-warning-body-dual-exact'
 
 
 def workload():

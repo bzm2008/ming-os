@@ -423,3 +423,56 @@ def stable_writer_content(before,after,evidence):
         # Allow only a blinking caret/small layout artifacts, not changed body.
         if ImageStat.Stat(diff).mean[0]>.8 or sum(diff.histogram()[12:])>aa.width*aa.height*.008:return False
     return True
+
+
+def writer_warning_region(image,frame):
+    """The actual wide yellow safety bar above the real white document page."""
+    im=Image.open(image).convert('RGB') if not isinstance(image,Image.Image) else image.convert('RGB')
+    q=writer_page_regions(im,frame)
+    if not q:return None
+    fx,fy,fr,_=frame;p=im.load()
+    def yellow(a):
+        r,g,b=a;return r>=230 and g>=200 and b<=200 and r-b>=40 and g-b>=25
+    rows=[y for y in range(fy+20,q['page'][1]-2) if sum(yellow(p[x,y]) for x in range(fx,fr))>=(fr-fx)*.78]
+    if not rows or len(rows)!=rows[-1]-rows[0]+1 or not 20<=len(rows)<=55:return dict(q,warning_band=None)
+    y=(rows[0]+rows[-1])//2;xx=[x for x in range(fx,fr) if yellow(p[x,y])]
+    if not xx or min(xx)>fx+15 or max(xx)-min(xx)<(fr-fx)*.78:return dict(q,warning_band=None)
+    return dict(q,warning_band=[min(xx),rows[0],max(xx)+1,rows[-1]+1])
+
+
+def writer_warning_text_exact(text):
+    return isinstance(text,str) and '已禁用宏' in re.sub(r'\s+','',text) and '宏安全性' in re.sub(r'\s+','',text)
+
+
+def writer_warned_content_proof(image,frame,run):
+    import io
+    im=Image.open(image).convert('RGB') if not isinstance(image,Image.Image) else image.convert('RGB')
+    q=writer_warning_region(im,frame)
+    if not q or not q['warning_band']:return None
+    x,y,r,b=q['warning_band'];warning=[x+32,y,min(r,x+340),b]
+    def read(rect,lang,psm,document=True):
+        crop=im.crop(rect);crop=writer_without_red_marks(crop) if document else crop
+        blob=io.BytesIO();crop.save(blob,'PNG');return run(blob.getvalue(),lang,psm)
+    # Exact warning text, different OCR language/segmentation for the same
+    # actual heading and two full separately numbered body paragraphs.
+    if not writer_warning_text_exact(read(warning,'chi_sim',7,False)):return None
+    if not writer_text_exact(read(q['heading'],'chi_sim+eng',6),read(q['heading'],'chi_sim',7),read(q['body'],'chi_sim+eng',6)):return None
+    return dict(q,warning_exact=True,heading_exact_twice=True,body_exact_numbered=[1,2])
+
+
+def writer_warned_stable(before,after,frame):
+    """Reject any page/body displacement. Only a two-pixel heading *left
+    edge* detector variation is allowed, with unchanged absolute pixel gate."""
+    a=Image.open(before).convert('RGB') if not isinstance(before,Image.Image) else before.convert('RGB')
+    b=Image.open(after).convert('RGB') if not isinstance(after,Image.Image) else after.convert('RGB')
+    qa,qb=writer_warning_region(a,frame),writer_warning_region(b,frame)
+    if not qa or not qb or not qa['warning_band'] or not qb['warning_band']:return False
+    if any(qa[k]!=qb[k] for k in ('frame','page','body','body_rows','warning_band')):return False
+    if qa['heading'][1:]!=qb['heading'][1:] or abs(qa['heading'][0]-qb['heading'][0])>2:return False
+    from PIL import ImageStat
+    for key in ('heading','body','warning_band'):
+        rect=qa[key];aa=a.crop(rect);bb=b.crop(rect)
+        if key!='warning_band':aa=writer_without_red_marks(aa);bb=writer_without_red_marks(bb)
+        aa=aa.convert('L');bb=bb.convert('L');diff=ImageChops.difference(aa,bb)
+        if ImageStat.Stat(diff).mean[0]>.8 or sum(diff.histogram()[12:])>aa.width*aa.height*.008:return False
+    return True

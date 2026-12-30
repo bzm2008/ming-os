@@ -399,7 +399,7 @@ def readback(vm,completed):
             save(vm,'readback-screenshot-'+label)
         required_shots={loc:tuple([loc+'-office']+[f'{loc}-{action}-{phase}' for action in OFFICE_ACTIONS for phase in ('before','menu','confirm','result')]) for loc in OFFICE_LOCATIONS}
         required_shots.update(manager=('portable-store-row','portable-manager-open','portable-manager','portable-cancel','portable-cancel-return','portable-confirm','portable-removed')+tuple(k+'-recheck' for k in CONTROL_SHOTS),
-                              workload=('workload-browser','workload','workload-doc-preflight','workload-doc-preflight-recheck','workload-browser-preflight','workload-papyrus-desk','workload-papyrus-main'))
+                              workload=('workload-browser','workload','workload-doc-preflight','workload-doc-preflight-recheck','workload-doc-preflight-final','workload-browser-preflight','workload-papyrus-desk','workload-papyrus-main'))
         def checked(stage,fn):
             try:
                 fn();readback[stage]=True
@@ -516,17 +516,19 @@ def readback(vm,completed):
             # Independently replay the exact original two raw-screen crops;
             # fixed body paragraphs, not fuzzy OCR or a visible title alone.
             proof=obj['workload_steps'].get('writer_visual_proof',{})
-            a_path=vm.report_path.parent/'workload-doc-preflight.png';b_path=vm.report_path.parent/'workload-doc-preflight-recheck.png'
+            a_path=vm.report_path.parent/'workload-doc-preflight.png';b_path=vm.report_path.parent/'workload-doc-preflight-recheck.png';c_path=vm.report_path.parent/'workload-doc-preflight-final.png'
             need(proof.get('owner')==w['editor_identity'] and proof.get('working_sha256')==w['docx_sha256']
                  and proof.get('before_sha')==hashes['workload-doc-preflight'] and proof.get('after_sha')==hashes['workload-doc-preflight-recheck']
-                 and proof.get('stable') is True and obj['workload_steps'].get('document_content')=='owned-writer-body-dual-exact','writer proof identity')
+                 and proof.get('final_sha')==hashes['workload-doc-preflight-final']
+                 and proof.get('stable') is True and type(proof.get('wait_elapsed_ms')) is int and 0<=proof['wait_elapsed_ms']<=15000
+                 and obj['workload_steps'].get('document_content')=='owned-writer-warning-body-dual-exact','writer proof identity')
             def writer_ocr(png,language,psm):
-                need(language in ('chi_sim+eng','chi_sim') and psm==6,'writer proof')
+                need((language,psm) in (('chi_sim+eng',6),('chi_sim',7)),'writer proof')
                 cp=subprocess.run(['tesseract','stdin','stdout','-l',language,'--psm',str(psm)],input=png,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=20)
                 need(cp.returncode==0,'writer proof');return cp.stdout.decode('utf-8')
-            actual=visual.writer_content_proof(a_path,proof['frame'],writer_ocr)
-            expected={k:v for k,v in proof.items() if k not in ('owner','working_sha256','before_sha','after_sha','stable')}
-            need(actual==expected and visual.stable_writer_content(a_path,b_path,actual),'writer proof readback')
+            actual_a=visual.writer_warned_content_proof(a_path,proof['frame'],writer_ocr);actual_b=visual.writer_warned_content_proof(b_path,proof['frame'],writer_ocr)
+            need(actual_a and actual_b and actual_a==proof['first'] and actual_b==proof['second']
+                 and visual.writer_warned_stable(a_path,b_path,proof['frame']) and visual.writer_warned_stable(b_path,c_path,proof['frame']),'writer proof readback')
             q=obj['workload_copy'];paths={k:visual.papyrus_safe_path(q[k],HOME,k) for k in ('folder_relative','working_relative','backup_relative','record_relative')};need(all(paths.values()) and all(g.realpath(str(p))==str(p) for p in paths.values()),'native editor copy')
             folder=paths['folder_relative'];work=paths['working_relative'];backup=paths['backup_relative'];record=paths['record_relative']
             need(re.fullmatch('[0-9a-f]{32}',folder.name) and folder.parent.name=='documents' and folder.parent.parent.name=='ming-papyrus' and all(p.parent==folder for p in (work,backup,record))
@@ -597,14 +599,14 @@ class PrivateVM(run.VM):
 
 def main(folder):
     need(__debug__ and sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true'
-         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa23-native-workload-only'
+         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa23-native-stable-warning'
          and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and
          os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and folder==Path('/home/runner/work/_temp'),'hosted isolated CI only')
     number,sha,dig,size=pin((HERE/'request').read_text())
     build=json.loads((folder/'media/build.json').read_bytes())
     need(build['iso_size']==int(size) and build['source_commit']==sha==os.environ['CANDIDATE_SHA'] and build['iso_sha256']==dig,'identity')
     iso=run.verified_iso(folder/'media')
-    out=folder/'workload23';need(out.is_dir() and not out.is_symlink(),'fixture')
+    out=folder/'workload23-stable';need(out.is_dir() and not out.is_symlink(),'fixture')
     report=owner_probe.candidate(' '.join((number,sha,dig)),build,sha)
     report.update(memory_mib=2048,passed=False,real_accounts=False,online_install_tested=False,events=[],
                   firmware='bios',remaining_only=True,large_deb_repeated=False,wps_installed=False,
