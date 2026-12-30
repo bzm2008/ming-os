@@ -10,7 +10,7 @@ python3 python3-gi python3-gi-cairo python3-aiohttp python3-yaml python3-dbus py
 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-vte-3.91 gir1.2-gtk-3.0 librsvg2-common
 libxcb-randr0 libxcb-composite0 libxcb-damage0 libxcb-render0 libxcb1 libx11-6 libx11-xcb1
 adwaita-icon-theme gsettings-desktop-schemas desktop-file-utils xdg-user-dirs xdg-utils
-xdg-desktop-portal xdg-desktop-portal-gtk gvfs gvfs-backends udisks2 shared-mime-info ntfs-3g
+xdg-desktop-portal xdg-desktop-portal-gtk gvfs gvfs-backends udisks2 shared-mime-info ntfs-3g fuse3 libfuse2t64
 lxpolkit pkexec polkitd libsecret-tools gnome-keyring libnotify-bin at-spi2-core
 network-manager wireless-regdb wpasupplicant iw rfkill iproute2 iputils-ping pciutils usbutils
 bluez bluetooth upower power-profiles-daemon brightnessctl

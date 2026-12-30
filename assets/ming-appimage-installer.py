@@ -616,6 +616,32 @@ class AppImageInstaller:
         except (AppImageError, OSError, ValueError) as exception:
             return self._failure("rollback", exception, app_id=app_id)
 
+    def _exec_image(self, executable, path, arguments):
+        # The legacy runtime derives a repeatable extraction name under
+        # TMPDIR and may call mkdir(..., 0755). Keep that name out of the
+        # public temp tree and restrict the mode *before* any files appear.
+        # Never relaunch an executable just because its first run failed.
+        env = dict(os.environ)
+        for key in ("TARGET_APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN", "NO_CLEANUP",
+                    "APPIMAGE", "APPDIR", "APPIMAGE_MOUNT_DIR"):
+            env.pop(key, None)
+        extract = not self.fuse_ready()
+        argv = [str(path)]
+        if extract:
+            private = self._directory(self.target_dir / ".runtime", create=True)
+            if stat.S_IMODE(private.lstat().st_mode) != 0o700 or len(os.fsencode(private)) > 2048:
+                raise AppImageError("应用临时目录不是安全的个人目录，已停止启动。", "unsafe_path")
+            env["TMPDIR"] = str(private)
+            argv.append("--appimage-extract-and-run")
+        argv.extend(arguments)
+        # Single-process CLI. Successful exec replaces this process.
+        previous = os.umask(0o077) if extract else None
+        try:
+            os.execve(executable, argv, env)
+        finally:
+            if previous is not None:
+                os.umask(previous)
+
     def run(self, app_id, arguments=()):
         try:
             self._require_user()
@@ -629,11 +655,7 @@ class AppImageInstaller:
                     return self._storage().run(record, arguments)
                 active, target, _ = self._existing(app_id)
                 check_runtime(active["sha256"])
-                args = [str(target)]
-                if not self.fuse_ready():
-                    args.append("--appimage-extract-and-run")
-                args.extend(arguments)
-                os.execv(target, args)
+                self._exec_image(target, target, arguments)
         except (AppImageError, OSError, ValueError) as exception:
             return self._failure("run", exception, app_id=str(app_id))
 

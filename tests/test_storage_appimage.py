@@ -139,6 +139,31 @@ def test_reconnect_and_descriptor_execution(lab, monkeypatch):
         assert len(calls) == 1 and not manager.remove(app)["ok"]
 
 
+def test_extraction_still_executes_verified_secondary_fd_and_uses_private_user_cache(lab, monkeypatch):
+    manager, devices, sources = lab
+    initial = install(manager, sources[0])
+    path = Path(initial["installed_file"])
+    calls = []
+
+    def stop(fd, argv, env):
+        assert isinstance(fd, int) and os.path.samestat(os.fstat(fd), path.stat())
+        assert argv == [str(path), "--appimage-extract-and-run", "one argument"]
+        private = Path(env["TMPDIR"])
+        assert private == manager.target_dir / ".runtime" and private.stat().st_mode & 0o777 == 0o700
+        assert not {"TARGET_APPIMAGE", "NO_CLEANUP"}.intersection(env)
+        calls.append(True)
+        raise OSError("synthetic stop")
+
+    monkeypatch.setattr(os, "execve", stop)
+    monkeypatch.setattr(os, "supports_fd", set(os.supports_fd) | {stop})
+    monkeypatch.setattr(manager, "fuse_ready", lambda: False)
+    monkeypatch.setenv("TARGET_APPIMAGE", "/unverified")
+    monkeypatch.setenv("NO_CLEANUP", "1")
+    with patch("platform.system", return_value="Linux"):
+        assert not manager.run(initial["app_id"], ["one argument"])["ok"]
+    assert calls == [True]
+
+
 def test_interrupted_update_and_resume_removal(lab):
     manager, devices, sources = lab
     initial = install(manager, sources[0])

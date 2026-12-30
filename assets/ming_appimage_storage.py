@@ -199,13 +199,12 @@ class Managed:
         target = self._existing(record)
         with self._folder(target, record["app_id"], record) as (directory, _):
             path = self._path(target, record)
-            argv = [str(path)] + ([] if self.app.fuse_ready() else ["--appimage-extract-and-run"])
             with self._file(directory, record) as (fd, info):
                 self._check_mount(target, directory, record)
                 self._unchanged(directory, record, info)
                 if os.execve not in os.supports_fd or not executable(fd):
                     raise self.error("当前系统无法通过已验证的文件描述符启动。", "unsupported_platform")
-                os.execve(fd, argv + list(arguments), dict(os.environ))
+                self.app._exec_image(fd, path, arguments)
 
     def _write(self, record):
         directory = self.app._app_dir(record["app_id"], create=True)

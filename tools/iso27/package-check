@@ -4,6 +4,10 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
+# Legacy type-2 runtimes load FUSE 2 dynamically. Retain the FUSE 3
+# helper and verify that both ABIs really load in the compressed root.
+test -x "$root/usr/bin/fusermount3"
+chroot "$root" /usr/bin/python3 -IB -c 'import ctypes; ctypes.CDLL("libfuse.so.2"); ctypes.CDLL("libfuse3.so.4")'
 # Required by the reviewed Linux office post-installation checks even
 # though the vendor does not list all the command providers in Depends.
 for utility in file hexdump readelf; do

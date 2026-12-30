@@ -1,5 +1,7 @@
 import hashlib
 import io
+import os
+import stat
 import json
 import pathlib
 import tempfile
@@ -80,7 +82,7 @@ class AppImageLifecycle(unittest.TestCase):
         with mock.patch.dict(self.module.SABER_RUNTIME, {installed["sha256"]:"test"}), \
                 mock.patch.object(self.module.os, "confstr", return_value="glibc 2.41", create=True), \
                 mock.patch.object(self.module.platform,"system",return_value="Linux"), \
-                mock.patch.object(self.module.os, "execv") as start:
+                mock.patch.object(self.module.os, "execve") as start:
             self.assertEqual(self.manager.run(identity)["state"],"runtime_incompatible")
             start.assert_not_called()
             self.assertEqual(self.manager.list_installed()["apps"][0]["app_id"],identity)
@@ -193,7 +195,7 @@ class AppImageLifecycle(unittest.TestCase):
         content = bytearray(target.read_bytes())
         content[-1] = 99
         target.write_bytes(content)
-        with mock.patch.object(self.module.platform, "system", return_value="Linux"), mock.patch.object(self.module.os, "execv") as execute:
+        with mock.patch.object(self.module.platform, "system", return_value="Linux"), mock.patch.object(self.module.os, "execve") as execute:
             failure = self.manager.run(result["app_id"])
             self.assertEqual("integrity_failed", failure["state"])
             self.assertFalse(self.manager.run("../../outside")["ok"])
@@ -208,9 +210,52 @@ class AppImageLifecycle(unittest.TestCase):
         for fuse, expected in ((True, []), (False, ["--appimage-extract-and-run"])):
             with mock.patch.object(self.module.platform, "system", return_value="Linux"), \
                     mock.patch.object(self.manager, "fuse_ready", return_value=fuse), \
-                    mock.patch.object(self.module.os, "execv", side_effect=OSError("simulated stop")) as execute:
-                self.manager.run(result["app_id"], ["one argument", "$(no shell)"])
-                execute.assert_called_once_with(path, [str(path)] + expected + ["one argument", "$(no shell)"])
+                    mock.patch.object(self.module.os, "execve", side_effect=OSError("simulated stop")) as execute:
+                with mock.patch.dict(os.environ, {"NO_CLEANUP": "1", "TARGET_APPIMAGE": "/other",
+                                                  "APPIMAGE_EXTRACT_AND_RUN": "1"}):
+                    self.manager.run(result["app_id"], ["one argument", "$(no shell)"])
+                execute.assert_called_once()
+                program, arguments, env = execute.call_args[0]
+                self.assertEqual((program, arguments), (path, [str(path)] + expected + ["one argument", "$(no shell)"]))
+                self.assertFalse({"NO_CLEANUP", "TARGET_APPIMAGE", "APPIMAGE_EXTRACT_AND_RUN"}.intersection(env))
+                if not fuse:
+                    parent = pathlib.Path(env["TMPDIR"])
+                    self.assertEqual(parent, self.manager.target_dir / ".runtime")
+                    self.assertEqual(stat.S_IMODE(parent.stat().st_mode), 0o700)
+
+    def test_private_extraction_permissions_and_umask_restoration_on_failure(self):
+        result = self.install()
+        masks = []
+        def probe(_file, _argv, env):
+            folder = pathlib.Path(env["TMPDIR"]) / "runtime-generated"
+            folder.mkdir(mode=0o755)
+            masks.append(stat.S_IMODE(folder.stat().st_mode))
+            raise OSError("synthetic failure")
+        before = os.umask(0o022)
+        try:
+            with mock.patch.object(self.module.platform, "system", return_value="Linux"), \
+                    mock.patch.object(self.manager, "fuse_ready", return_value=False), \
+                    mock.patch.object(os, "execve", side_effect=probe):
+                self.assertFalse(self.manager.run(result["app_id"])["ok"])
+                self.assertEqual(os.umask(0o022), 0o022)
+                self.assertEqual(masks, [0o700])
+        finally:
+            os.umask(before)
+
+    def test_external_or_public_extraction_base_never_executes_or_repairs_in_place(self):
+        result = self.install()
+        private = self.manager.target_dir / ".runtime"
+        private.mkdir(mode=0o755)
+        private.chmod(0o755)
+        with mock.patch.object(self.module.platform, "system", return_value="Linux"), \
+                mock.patch.object(self.manager, "fuse_ready", return_value=False), \
+                mock.patch.object(os, "execve") as execute:
+            self.assertEqual(self.manager.run(result["app_id"])["state"], "unsafe_path")
+            self.assertEqual(stat.S_IMODE(private.stat().st_mode), 0o755)
+            private.rename(self.root / "unrelated")
+            private.symlink_to(self.root / "unrelated")
+            self.assertEqual(self.manager.run(result["app_id"])["state"], "unsafe_path")
+            execute.assert_not_called()
 
     def test_legacy_id_upgrade_preserves_launcher_filename(self):
         digest = self.preview()
