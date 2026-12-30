@@ -158,7 +158,13 @@ def guarded_records(vm, name):
 def journal(g, vm, phase):
     path = shared.JOURNAL
     if phase in ("old", "cancel"):
-        return absent(g, path)
+        raw = evidence.private_read(g, "journal")
+        if not raw:
+            return False
+        users = [json.loads(line, object_pairs_hook=case.unique) for line in raw.splitlines() if line]
+        local = [r for r in users if r.get("provider") == "local-deb" and r.get("app_id") == case.PKG]
+        return (absent(g, path) and case.journal_record(local, "old")
+                and not any(r.get("app_id") == case.APP for r in users))
     if not (g.is_file(path) and g.realpath(path) == path and g.statns(path)["st_uid"] == 0
             and g.statns(path)["st_nlink"] == 1 and not g.statns(path)["st_mode"] & 0o022
             and 0 < g.filesize(path) < 1024**2):
@@ -170,6 +176,9 @@ def journal(g, vm, phase):
     if not user:
         return False
     records = [json.loads(line, object_pairs_hook=case.unique) for line in user.splitlines()]
+    update = [v for v in records if v.get("app_id") == case.APP and v.get("action") == "update"]
+    if not case.journal_record(update, "new"):
+        return False
     for r in (item for item in rows if item["state"] == "succeeded"):
         matched = [v for v in records if all(v.get(k) == r[k] for k in ("provider", "app_id", "action", "request_id"))]
         if len(matched) != 1 or matched[0].get("state") != "succeeded" or matched[0].get("ok") is not True:
@@ -215,12 +224,17 @@ def acceptable(phase, row):
             return FLAGS(data, "open_clicked", "desk_title_seen", "desk_result_seen")
         return (data.get("apt_actions") == 2 and FLAGS(data, "desktop_activated", "apt_only_target", "preview_matches",
                 "approval_exact", "ui_plan_matches", "request_digest", "uid_verified", "state_matches", "cached_stage")
-                and row["disk"]["store_results"] == [dict(state="installed", pkg_match=True, version_match=True)])
+                and row["disk"]["store_results"] == [dict(state="installed", pkg_match=True, version_match=False)]
+                and row.get("installed") == [case.ARCHIVES["old"][0], "amd64"]
+                and row["disk"].get("dpkg_target") == dict(amd64=True, healthy=True, version_matches=True, state="installed")
+                and row.get("version_masked_in_store") is True)
     if not data.get("request_bound"):
         return False
     if phase == "remove":
         return data.get("apt_actions") == 1 and FLAGS(data, "removed", "catalog_hit", "apt_only_target")
-    return (phase == "new" and FLAGS(row, "enabled_after_claim", "link_down")
+    return (phase == "new" and FLAGS(row, "enabled_after_claim", "link_down", "version_masked_in_store")
+            and row.get("installed") == [case.ARCHIVES["new"][0], "amd64"]
+            and row["disk"].get("dpkg_target") == dict(amd64=True, healthy=True, version_matches=True, state="installed")
             and row.get("receipt") == list(case.RECEIPT) and case.transfers(row.get("transfers"))
             and FLAGS(data, "disconnected", "version_changed", "no_app_while_downloading", "rx_covers_object")
             and data.get("guest_rx_mib", -1) >= case.ARCHIVES["new"][1] // 1024**2)
@@ -249,6 +263,8 @@ def inspect(vm, phase, done):
         row["files_verified"] = all(row["checks"].values()) and not row["disk"]["root_staging_left"]
         shared.policies(g, vm, row)
         row["root_journal"] = journal(g, vm, phase)
+        if phase in ("old", "new"):
+            row["version_masked_in_store"] = row["root_journal"]
         current = profile(g, vm)
         row["profile_files"] = len(current)
         row["profile_consistent"] = current == vm.before

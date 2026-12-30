@@ -16,6 +16,7 @@ from guest_tx import base, daily, local, quiet, require
 
 ENTRY = base.ROOT / "meeting_guest.py"
 STEPS = case.STEPS
+ORIGINAL_JOURNAL = base.journal
 TITLES = ("腾讯会议", "WemeetApp", "Tencent Meeting")
 FLAGS = ("single_visible_entry", "open_clicked", "desktop_activated", "window_elf", "window_title_exact",
          "scripts_verified", "launch_chain", "stable_exit", "ordinary_owner", "no_renderer_observed")
@@ -27,6 +28,8 @@ def configure():
     daily.notice_matches = case.notice
     # The shared update readback rechecks parents after dpkg completes.
     desktop.parents = checked_paths
+    desktop.success = successful_update
+    base.journal = operation_log
     base.WEBKIT = {"wps"}  # brands27.renderer dispatch for observed WebKit descendants
     base.PROBE = ENTRY
     base.PHASES = tuple(STEPS)
@@ -34,6 +37,33 @@ def configure():
     base.FLAGS += FLAGS
     base.COUNTS += ("title_id",)
     base.ERRORS += ("title-changed", "launch-identity", "no-launch", "bad-script", "resident", "unknown-renderer")
+
+
+def confirmed(rows, plan, stage):
+    # A redacted event alone cannot distinguish these two versions.
+    return (case.journal_record(rows, stage) and plan["app"] == case.APP and plan["package"] == case.PKG
+            and plan[stage]["version"] == case.ARCHIVES[stage][0] and daily.same_version(plan, stage))
+
+
+def operation_log(plan, phase):
+    if phase == "remove":
+        return ORIGINAL_JOURNAL(plan, phase)
+    path = base.JOURNAL
+    if phase != "old" or not path.is_file():
+        return False
+    statinfo = path.lstat()
+    require(path.resolve() == path and stat.S_ISREG(statinfo.st_mode) and statinfo.st_uid == os.getuid()
+            and statinfo.st_nlink == 1 and 0 < statinfo.st_size < 1024**2, "readback")
+    rows = [json.loads(line, object_pairs_hook=case.unique) for line in path.read_bytes().splitlines() if line]
+    hits = [r for r in rows if r.get("provider") == "local-deb" and r.get("app_id") == case.PKG]
+    if not hits:
+        return False
+    require(confirmed(hits, plan, "old"), "readback")
+    return True
+
+
+def successful_update(rows, plan):
+    return confirmed(rows, plan, "new")
 
 
 def guarded(build, app):
@@ -67,6 +97,7 @@ def guarded(build, app):
 
 
 def catalog(plan, core):
+    require(all(core["redact"](v[0]) == "[REDACTED]" for v in case.ARCHIVES.values()), "bad-catalog")
     provider = core["VendorOfficialProvider"]()
     item, resolved = provider.get(case.APP), provider.resolve(case.APP)
     require(core["VENDOR_AMD64_DEBS"][case.APP] == (case.PKG, plan["new"]["version"], case.URL)

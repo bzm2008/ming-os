@@ -123,3 +123,22 @@ def installed(phase):
 def script_path(key):
     require(key in SCRIPTS)
     return "/var/lib/dpkg/info/wemeet." + key
+
+
+def journal_record(rows, stage):
+    # The Store's recursive privacy filter masks *both* four-component
+    # versions as IPv4-like strings. This validates the redaction, NOT the
+    # software version. The guest and offline disk checks retain exact pins.
+    if type(rows) is not list or len(rows) != 1 or type(rows[0]) is not dict:
+        return False
+    item = rows[0]
+    if stage == "old":
+        return (item.get("provider") == "local-deb" and item.get("action") == "install"
+                and item.get("app_id") == PKG and item.get("state") == "installed"
+                and item.get("version") == "[REDACTED]")
+    state = item.get("installed_state")
+    return (stage == "new" and item.get("action") == "update" and item.get("provider") == "vendor-official"
+            and item.get("app_id") == APP and item.get("state") == "succeeded" and item.get("ok") is True
+            and type(state) is dict and state.get("installed") is True and state.get("architecture") == "amd64"
+            and state.get("version") == "[REDACTED]" and isinstance(item.get("request_id"), str)
+            and bool(re.fullmatch("[0-9a-f]{32}", item["request_id"])))

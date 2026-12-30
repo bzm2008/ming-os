@@ -55,7 +55,10 @@ def success(phase):
     if phase == "old":
         data.update(apt_actions=2, desktop_activated=True, apt_only_target=True, preview_matches=True, approval_exact=True,
                     ui_plan_matches=True, request_digest=True, uid_verified=True, state_matches=True, cached_stage=True)
-        row["disk"] = dict(store_results=[dict(state="installed", pkg_match=True, version_match=True)])
+        row["disk"] = dict(store_results=[dict(state="installed", pkg_match=True, version_match=False)])
+    if phase in ("old", "new"):
+        row.update(installed=[case.ARCHIVES[phase][0],"amd64"],version_masked_in_store=True)
+        row.setdefault("disk",{})["dpkg_target"]=dict(amd64=True,healthy=True,version_matches=True,state="installed")
     if phase == "reopen":
         data.update(open_clicked=True, desk_title_seen=True, desk_result_seen=True)
     if phase == "new":
@@ -196,6 +199,34 @@ class Meeting(unittest.TestCase):
         for wrong in (None, b"", line.replace(b"upgrade", b"install"), line.replace(b"400", b"401"),
                       line + line, line.replace(b"amd64", b"arm64"), line + b"date time remove extra:amd64 1 <none>\n"):
             self.assertFalse(host.desk.actions_exact(wrong, actions))
+
+    def test_real_store_masks_both_versions_but_cannot_authorize_either(self):
+        core=runpy.run_path(str(ROOT / "assets/ming-store-core.py"))
+        plan=case.plan(case.read(HERE/"approved-pair.json"))
+        for stage, other in (("old","new"),("new","old")):
+            version = case.ARCHIVES[stage][0]
+            stored = (dict(provider="local-deb",app_id=case.PKG,action="install",state="installed",version=version)
+                      if stage == "old" else dict(provider="vendor-official",app_id=case.APP,action="update",
+                        state="succeeded",ok=True,request_id="a"*32,installed_state=dict(installed=True,
+                        version=version,architecture="amd64")))
+            with tempfile.TemporaryDirectory() as tmp:
+                path=Path(tmp).resolve()/"entry.jsonl"
+                core["TransactionJournal"](path).write(stored)
+                record=json.loads(path.read_bytes())
+            self.assertTrue(case.journal_record([record],stage))
+            for wrong in ([stored],[record,record],[],[dict(record,app_id="other")]):
+                self.assertFalse(case.journal_record(wrong,stage))
+            with patch.object(host.guest.base,"check",dict(package_state=lambda _:
+                    dict(installed=True,architecture="amd64",version=case.ARCHIVES[other][0])),create=True):
+                self.assertFalse(host.guest.confirmed([record],plan,stage))
+            with patch.object(host.guest.base,"check",dict(package_state=lambda _:
+                    dict(installed=True,architecture="amd64",version=version)),create=True):
+                self.assertTrue(host.guest.confirmed([record],plan,stage))
+            row=success(stage)
+            self.assertFalse(host.acceptable(stage,dict(row,installed=[case.ARCHIVES[other][0],"amd64"])))
+            self.assertFalse(host.acceptable(stage,dict(row,version_masked_in_store=False)))
+            row["disk"]["dpkg_target"]["version_matches"]=False
+            self.assertFalse(host.acceptable(stage,row))
 
     def test_each_stage_requires_independent_evidence(self):
         for phase in case.STEPS:
