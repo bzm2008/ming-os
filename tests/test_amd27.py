@@ -13,6 +13,8 @@ from unittest.mock import Mock, patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools/vm27'))
 try:
+    import run as vm_run
+    import update_gui
     import compat_guest as guest
     import compat_probe as probe
     import playback_proof
@@ -51,6 +53,37 @@ def observed(profile, memory=2048, firmware='bios'):
 
 
 class AmdChecks(unittest.TestCase):
+    def test_relogin_requires_two_consecutive_empty_card_observations(self):
+        steps = iter([False, True, False, True, True])
+        seconds = [0]
+        def advance(value):
+            seconds[0] += value
+        vm_run.await_empty_card(lambda: next(steps), lambda: seconds[0], advance)
+        self.assertEqual(seconds[0], 4)
+        with self.assertRaisesRegex(RuntimeError,"stable empty card"):
+            vm_run.await_empty_card(lambda: bool(seconds[0] % 2), lambda: seconds[0], advance)
+        self.assertEqual(seconds[0], 32)
+
+    def test_test_account_must_have_an_empty_ready_field(self):
+        im=SimpleNamespace(size=(1280,800))
+        for row in range(4):
+            counts=[1000,200,2160,65]
+            counts[row]=0
+            with patch.object(update_gui,'color',side_effect=[(None,c) for c in counts]), \
+                    patch.object(update_gui,'ocr') as ocr:
+                self.assertFalse(probe.empty_test_card(im))
+                ocr.assert_not_called()
+        for name,expected in [('mingtester',True),('mingtesterX',False),('',False)]:
+            with patch.object(update_gui,'color',return_value=(None,2222)), \
+                    patch.object(update_gui,'ocr',return_value=name):
+                self.assertEqual(probe.empty_test_card(im),expected)
+        self.assertFalse(probe.empty_test_card(SimpleNamespace(size=(720,420))))
+
+    def test_relogin_timeout_uses_only_fixed_categories(self):
+        for text, category in [("输入登录密码", "greeter"), ("mingtester密码错误", "login-rejected"),
+                               ("欢迎使用MingOS", "first-run"), ("", "unreadable"), ("other sample", "other")]:
+            self.assertEqual(vm_run.relogin_state(text), category)
+
     def test_pinyin_settings_must_settle_before_single_shutdown_path(self):
         events=[]
         with tempfile.TemporaryDirectory() as tmp:

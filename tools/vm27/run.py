@@ -304,6 +304,8 @@ class VM:
                 name in ('live','partition','account','finished','greeter','greeter-again','installed')):
             (self.out/'compat-wait.json').write_text(json.dumps({'last_wait':name,'timeout_seconds':timeout}))
         deadline=time.monotonic()+timeout
+        second_tcg = name == 'restarted' and getattr(self, 'compat_check', None) in AMD_PROFILES
+        last_state = 'unreadable'
         while time.monotonic()<deadline:
             time.sleep(interval)
             p=self.capture(name)
@@ -314,6 +316,8 @@ class VM:
                 print('OCR timeout, observing the next frame', name, flush=True)
                 continue
             text=re.sub(r'\s+','',text)
+            if second_tcg:
+                last_state = relogin_state(text)
             if re.search(pattern,text,re.I):
                 print('Observed',name,self.size,flush=True)
                 return text
@@ -321,6 +325,11 @@ class VM:
                 raise RuntimeError('Calamares reported failure')
             if name=='finished' and re.search('输入密码.*解锁|密码不正确.*重试',text):
                 raise RuntimeError('unexpected idle lock on the unattended live installer')
+        if second_tcg:
+            # This frame may still be a login prompt. Do not export pixels,
+            # OCR output, serial content or any authentication data.
+            with (self.out/'compat-relogin-timeout.json').open('x') as stream:
+                json.dump(dict(last_observation=last_state, timeout_seconds=timeout), stream)
         if name=='greeter' and os.environ.get('MING_PRELOGIN_EVIDENCE')=='1':
             from compat_login_failure import before_first_input
             before_first_input(self)
@@ -330,6 +339,31 @@ class VM:
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             self.proc.wait(timeout=20)
+
+
+def relogin_state(text):
+    """A finite diagnosis only. The normal desktop and OOBE gates remain mandatory."""
+    if re.search('密码不正确|登录失败|密码错误|认证失败',text):
+        return 'login-rejected'
+    if re.search('欢迎使用MingOS|稍后设置|选择桌面外观',text):
+        return 'first-run'
+    if re.search('欢迎回来|输入登录密码|mingtester',text,re.I):
+        return 'greeter'
+    return 'other' if text else 'unreadable'
+
+
+def await_empty_card(read_empty, clock=time.monotonic, pause=time.sleep):
+    # TCG can stop painting between the login card and its active entry.
+    # Observe the known empty account card twice, with no clicks or input.
+    start = clock()
+    prior = False
+    while clock() - start < 28:
+        found = read_empty()
+        if prior and found and clock() - start < 28:
+            return
+        prior = found
+        pause(1)
+    raise RuntimeError('no stable empty card before the disposable account login')
 
 
 def signin(vm, secret, first):
@@ -349,6 +383,11 @@ def signin(vm, secret, first):
         # Require the settled, empty password field before both submissions.
         from interaction_gui import ready_login
         ready_login(vm)
+    if getattr(vm, 'compat_check', None) in AMD_PROFILES:
+        from owner_probe import frame
+        from compat_probe import empty_test_card
+        await_empty_card(lambda: empty_test_card(frame(vm)))
+        print('Verified empty test account card on consecutive samples', flush=True)
     for c in secret:
         vm.key(c)
     vm.key('ret')

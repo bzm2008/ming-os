@@ -420,6 +420,21 @@ def gui_shutdown_evidence(vm,phase):
                     target.write(path.read_bytes())
 
 
+def empty_test_card(im):
+    # Accounts can have different avatars. Check the synthetic account and
+    # the field itself, including its hint, eye icon and right-hand button.
+    # When LightDM is still preparing, the button is on the left instead.
+    from update_gui import color, ocr
+    if im.size != (1280, 800):
+        return False
+    if (color(im, (747, 455, 804, 504), (8, 115, 88), 7)[1] <= 900
+            or color(im, (525, 468, 628, 495), (132, 148, 146), 20)[1] <= 120
+            or color(im, (640, 468, 720, 495), (255, 255, 255), 3)[1] <= 2080
+            or color(im, (724, 456, 754, 503), (77, 95, 90), 25)[1] <= 35):
+        return False
+    return ocr(im, (454, 350, 825, 400), "eng", 7, 3).lower() == "mingtester"
+
+
 def shutdown_after_input(vm):
     # Input opens Settings again after desktop_checks has already verified
     # and closed it once. Under TCG Alt+F4 can still be draining when the
