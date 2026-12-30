@@ -234,7 +234,10 @@ def test_oem_reference_is_other_distribution_static_only(tmp_path,monkeypatch):
     import re
     from urllib.request import Request
     monkeypatch.delenv("RUNNER_ENVIRONMENT", raising=False)
-    assert len(src["OEM_REFERENCES"])==4
+    assert set(src["OEM_REFERENCES"]) == {"kylin-prior-"+k for k in
+                ("qq","wechat","workbuddy","meeting","feishu","baidunetdisk")}
+    assert src["OEM_REFERENCES"]["kylin-prior-feishu"][1:3] == ("7.72.23-0",354008304)
+    assert src["OEM_REFERENCES"]["kylin-prior-baidunetdisk"][1:3] == ("8.9.6",271680556)
     for name, (package,version,length,path,digest) in src["OEM_REFERENCES"].items():
         url,target,size,signature=src["release"](name)
         assert name.startswith("kylin-prior-") and package and version and size==length
@@ -249,3 +252,28 @@ def test_oem_reference_is_other_distribution_static_only(tmp_path,monkeypatch):
         with pytest.raises(ValueError,match="identity"):
             src["acquire"](name,tmp_path/"official.deb",{})
     assert not (tmp_path/"official.deb").exists()
+
+
+def test_oem_mode_buckets_do_not_conflate_group_with_global_writes():
+    from pathlib import PurePosixPath
+    import tarfile,sys
+    from unittest.mock import patch
+    with patch.object(sys,"path",sys.path.copy()),patch.dict(sys.modules):
+        sys.modules.pop("sources",None)
+        count=runpy.run_path(str(FOLDER/"probe.py"))["archive_modes"]
+    record={"app":"kylin-prior-feishu"}
+    for name,mode,user,group,kind in [
+            ("opt/dir",0o775,0,0,tarfile.DIRTYPE),("opt/link",0o777,0,0,tarfile.SYMTYPE),
+            ("opt/p.so.1",0o775,0,0,tarfile.REGTYPE),("opt/other",0o770,0,5,tarfile.REGTYPE),
+            ("opt/chrome-sandbox",0o777,1000,5,tarfile.REGTYPE),("usr/q.desktop",0o666,0,0,tarfile.REGTYPE)]:
+        info=tarfile.TarInfo(name)
+        info.uid,info.gid,info.type,info.mode=user,group,kind,mode
+        count(info,PurePosixPath(name),record)
+    m=record["mode_classes"]
+    assert [m[k] for k in ("executable_group_root","executable_other_group","executable_global_write",
+          "nonroot_executable","writable_sandbox","writable_libraries","writable_desktop","symlink",
+          "group_write_directories")] == [1]*9
+    assert m["global_write_directories"]==0 and m["writable_launch_tree"]==4
+    other=dict(app="wechat")
+    count(info,PurePosixPath(name),other)
+    assert "mode_classes" not in other

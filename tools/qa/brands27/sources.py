@@ -37,6 +37,12 @@ OEM_INDEX = "aaae55420f8ffd30058e9891ff58a87d847dadc68bab3cd66cc33ee15000571a"
 OEM_BASE = "https://archive2.kylinos.cn/deb/kylin/production/PART-V10-SP1/custom/partner/V10-SP1/"
 OEM_OBJECTS = "https://archive2.kylinos.cn/DEB/KYLIN_DEB/"
 OEM_REFERENCES = {
+    "kylin-prior-feishu": ("bytedance-feishu-stable", "7.72.23-0", 354008304,
+        "pool/main/deb/bytedance-feishu-stable/bytedance-feishu-stable_7.72.23-0_amd64.deb",
+        "bb1a115e4fbcd2a6480febfa1662aed938099dc058267630e80ea6178cb92d2a"),
+    "kylin-prior-baidunetdisk": ("baidunetdisk", "8.9.6", 271680556,
+        "pool/main/deb/baidunetdisk/baidunetdisk_8.9.6_amd64.deb",
+        "7e83a8a4b7e625ef8bfbed1f70e07e9da5feae65bebf01fe6d0e01f6b9e28cf6"),
     "kylin-prior-qq": ("linuxqq", "3.2.35-54395", 188289372,
         "pool/main/deb/linuxqq/linuxqq_3.2.35-54395_amd64.deb",
         "5ebec97782248b8bfe7def841c11a18db5f31e68da0ed604c0cb3a8a15e65bf9"),

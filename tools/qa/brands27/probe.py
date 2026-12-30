@@ -36,6 +36,37 @@ def fields(data):
     return values
 
 
+def archive_modes(member, p, result):
+    """Count raw ownership independently of actual postinst permissions."""
+    if result.get("app") not in sources.OEM_REFERENCES:
+        return
+    seen = result.setdefault("mode_classes", {k:0 for k in (
+        "nonroot_regular", "nonroot_directories", "capability_headers", "global_write_directories",
+        "group_write_directories", "executable_global_write", "executable_group_root",
+        "executable_other_group", "nonroot_executable", "writable_desktop", "writable_sandbox",
+        "writable_libraries", "writable_launch_tree", "symlink", "hardlink")})
+    seen["capability_headers"] += int(any(k.endswith(".security.capability") for k in member.pax_headers))
+    seen["symlink"] += int(member.issym())
+    seen["hardlink"] += int(member.islnk())
+    if member.isdir():
+        seen["nonroot_directories"] += int(member.uid != 0)
+        seen["global_write_directories"] += int(bool(member.mode & 0o002))
+        seen["group_write_directories"] += int(bool(member.mode & 0o020))
+    elif member.isfile():
+        seen["nonroot_regular"] += int(member.uid != 0)
+        if member.mode & 0o111:
+            seen["nonroot_executable"] += int(member.uid != 0)
+            if member.mode & 0o002:
+                seen["executable_global_write"] += 1
+            elif member.mode & 0o020:
+                seen["executable_group_root" if member.gid == 0 else "executable_other_group"] += 1
+        if member.mode & 0o022:
+            seen["writable_desktop"] += int(p.suffix == ".desktop")
+            seen["writable_sandbox"] += int(p.name in ("chrome-sandbox","chrome_sandbox"))
+            seen["writable_libraries"] += int(bool(re.search(r"\.so(?:\.\d+)*$", p.name)))
+            seen["writable_launch_tree"] += int(p.parts[:1] in (("opt",), ("usr",)))
+
+
 def check_tree(path, kind, result):
     args=["dpkg-deb","--ctrl-tarfile" if kind=="control" else "--fsys-tarfile",str(path)]
     count=total=0
@@ -65,6 +96,7 @@ def check_tree(path, kind, result):
                                       if re.search(regex,content,re.I)])
                     if kind!="data":
                         continue
+                    archive_modes(member,p,result)
                     if member.isfile() and member.mode & 0o6000:
                         result["special_modes"]+=1
                     if member.isfile() and member.uid!=0:
@@ -147,6 +179,11 @@ def inspect(path, report):
     check_tree(path,"control",report)
     report["stage"]="payload"
     report["expanded_estimate"]=check_tree(path,"data",report)
+    if report["app"] in sources.OEM_REFERENCES:
+        modes=report["mode_classes"]
+        require(modes["nonroot_regular"] == report["nonroot_files"]
+                and sum(modes[k] for k in ("executable_global_write", "executable_group_root",
+                                          "executable_other_group")) == report.get("writable_executables",0))
     report.update(stage="inspected",metadata_read=True)
 
 
