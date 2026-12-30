@@ -30,12 +30,12 @@
 
 独立判断要求真实可见窗口、进程归属、WebKitWebProcess 数量大于零、每个已观测渲染器 Seccomp=2 和 NoNewPrivs=1、正常退出、文件与配置保留及完整卸载。只有全部门槛通过才记录 `experiment_passed=true` 和 `stage=context-verified`。普通 `passed`、`product_verified` 和 `release_approved` 始终为 false。CI 按已验证请求选择独立验收，绿色试验不代表原生默认启动已获准入。历史对照 52574487329 和 52574574338 的原结论保留。
 
-## 集成 14 控制中心主动退出专项
+## 集成 15 控制中心主动退出专项
 
-默认关闭。仅接受集成 14 固定镜像与指定的 NoteGen 0.42.0 → 0.43.0、Vibe 3.3.8 → 3.4.0 两组包。可单选一款或一个模式，不能叠加 08 的启动上下文实验。下列示例同时选择新装及升级。
+默认关闭。仅接受集成 15 固定镜像与指定的 NoteGen 0.42.0 → 0.43.0、Vibe 3.3.8 → 3.4.0 两组包。可单选一款或一个模式，不能叠加 08 的启动上下文实验。下列示例同时选择新装及升级。
 
 ```json
-{"apps":["note-gen","vibe"],"mode":"both","image":"52688092968 abf1eb78427f5461e2e12cf234909e1d758bdfd6 77a66219a1ba3f0fa7eb2e9ec8608d8c9c1e9fb5f03f92aa1bc1734b9b5deefd 1882216448","attempt":22,"desktop_gtk_quit":true}
+{"apps":["note-gen","vibe"],"mode":"both","image":"52695203139 6c83cdac6d01db98446635918f92511bf0a2d1da f54aba395e74fe5447af1d9d0180b18cdf867aa698901e09d5c29700fc39ed84 1882394624","attempt":22,"desktop_gtk_quit":true}
 ```
 
 - 保留 52690082905 的四份对照结果。沿用原商店、原 WebKit 启动策略和关窗后的 8 秒及 11 秒观察。新装只在新版 `reopen` 检查，升级还要在旧版 `old` 检查。两阶段均无网卡、麦克风或摄像头。只有安装或更新阶段沿用原有受限下载。

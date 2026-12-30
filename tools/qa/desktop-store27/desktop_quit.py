@@ -35,6 +35,9 @@ FAILURES = ("fixture", "session-invalid", "not-resident", "identity", "watcher",
             "no-quit", "changed", "accessibility", "center", "expanded", "menu", "quit", "ambiguous",
             "refused", "timeout", "residual", "not-cleared", "abnormal", "unavailable")
 FLAGS = tuple("tray_" + k for k in REQUIRED) + tuple("tray_error_" + k.replace("-", "_") for k in FAILURES)
+MENU_SIGNALS = ("tray_menu_measured", "tray_brand_in_title", "tray_brand_in_id",
+                "tray_exact_brand_label", "tray_qualified_label", "tray_disabled_item", "tray_nested")
+FLAGS += MENU_SIGNALS
 COUNTS = ("tray_remaining", "tray_quiet_ms", "tray_clean_samples")
 
 
@@ -104,6 +107,44 @@ def permitted(item, choice, stats):
             and stats.get("malformed") == 0)
 
 
+def hints(app, item, reply):
+    """Report only candidate label classes. Never use these to approve a click."""
+    brand = {"note-gen":"notegen", "vibe":"vibe"}[app]
+    _, items = reply
+    require(type(items) in (tuple, list) and len(items) <= 48, "fixture")
+    def matches(value):
+        return type(value) is str and value.strip().lower() in (brand, app)
+    result = dict.fromkeys(MENU_SIGNALS, False)
+    result.update(tray_menu_measured=True, tray_brand_in_title=matches(item.name),
+                  tray_brand_in_id=matches(item.identity))
+    for _, props, children in items:
+        label=props.get("label")
+        if not isinstance(label, str) or len(label)>96 or not label.isprintable():
+            continue
+        text=label.lower().strip()
+        result["tray_nested"] |= bool(children or props.get("children-display"))
+        result["tray_disabled_item"] |= props.get("enabled", True) is not True
+        result["tray_exact_brand_label"] |= text in ("退出 "+brand,"退出"+brand,"quit "+brand,"exit "+brand)
+        result["tray_qualified_label"] |= bool(re.search(r"退出|(?:^|[^a-z])(?:quit|exit)(?:$|[^a-z])",text))
+    return result
+
+
+def observe_menu(task, item, app, readings):
+    """Pass through the original generator without issuing any new D-Bus request."""
+    reply=None
+    while True:
+        try:
+            query=task.send(reply)
+        except StopIteration as end:
+            return end.value
+        reply=yield query
+        if query[3]=="GetLayout" and reply is not None:
+            try:
+                readings.update(hints(app, item, reply))
+            except (TypeError, ValueError, AttributeError, RuntimeError, KeyError):
+                pass
+
+
 def snapshot(registry, owners, pid, members, data):
     shell, ids = registry.watcher()
     require(owners(ids, lambda key: registry.resolve(key)[1], members) == ({pid}, 1), "registry")
@@ -152,7 +193,7 @@ def scope(base, plan, phase):
             and base.ROOT == ROOT and base.PROBE == ROOT / "guest_tx.py", "fixture")
     rec = tx.read(Path("/etc/ming-os-build.json"))
     lock = tx.validate(tx.read(ROOT / "plan.json"))
-    require(lock.get(tx.GTK_QUIT) is True and rec["build_id"] == tx.BUILD14
+    require(lock.get(tx.GTK_QUIT) is True and rec["build_id"] == tx.QUIT_BUILD
             and rec["source_commit"] == lock["commit"] and all(plan.get(k) == v for k, v in lock.items())
             and plan[phase] == lock["old" if phase == "old" else "new"], "fixture")
     for path, digest in SHELL.items():
@@ -221,6 +262,12 @@ def run(base, window, no_capture, parents, daily):
         deadline = time.monotonic() + 22
         isolated()
         registry = action.Registry(tray27, tray27_bus, deadline)
+        consume = registry._consume
+        def measured(task, source, item=None):
+            if item is not None:
+                task = observe_menu(task, item, plan["app"], data)
+            return consume(task, source, item)
+        registry._consume = measured
         reason = submit(action, registry, session_probe._tray_owners, pid, live, sample, deadline, result, data)
     except Exception as error:
         reason = error.args[0] if error.args and error.args[0] in FAILURES else "unavailable"

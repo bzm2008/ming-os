@@ -161,7 +161,7 @@ jobs:
           if jq -e '.explicit_context_experiment==true' "$request" >/dev/null; then
             echo '仅验证 08 单次 GIO 启动上下文对照，不计产品准入。' >> "$GITHUB_STEP_SUMMARY"
           elif jq -e '.desktop_gtk_quit==true' "$request" >/dev/null; then
-            echo '仅检查集成 14 控制中心主动退出。保留原始关窗驻留和未通过状态，不计产品准入。' >> "$GITHUB_STEP_SUMMARY"
+            echo '仅检查集成 15 控制中心主动退出。保留原始关窗驻留和未通过状态，不计产品准入。' >> "$GITHUB_STEP_SUMMARY"
           fi
           sudo timeout --kill-after=15s 1880s env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \

@@ -66,9 +66,9 @@ def context_dependency(data):
 
 # Single-image GTK quit observation, separate from normal window-close evidence.
 GTK_QUIT="desktop_gtk_quit"
-IMAGE14=("52688092968 abf1eb78427f5461e2e12cf234909e1d758bdfd6 "
-         "77a66219a1ba3f0fa7eb2e9ec8608d8c9c1e9fb5f03f92aa1bc1734b9b5deefd 1882216448")
-BUILD14="2700-release-abf1eb78427f-20261230T053650Z"
+QUIT_IMAGE=("52695203139 6c83cdac6d01db98446635918f92511bf0a2d1da "
+         "f54aba395e74fe5447af1d9d0180b18cdf867aa698901e09d5c29700fc39ed84 1882394624")
+QUIT_BUILD="2700-release-6c83cdac6d01-20261230T063030Z"
 QUIT_PINS={
     "note-gen":"dac33c560c301c5b08bbed72cef188cc2997a9d26909b41f317b51c9b5f0aab1",
     "vibe":"8858c795294675ebb545582fe1249c845ac9975b1e9a7693fc04f27536a685b4",
@@ -76,7 +76,7 @@ QUIT_PINS={
 
 
 def quit_scope(app,mode,commit):
-    require(app in QUIT_PINS and mode in MODES and commit==IMAGE14.split()[1],"quit-scope")
+    require(app in QUIT_PINS and mode in MODES and commit==QUIT_IMAGE.split()[1],"quit-scope")
     identity=hashlib.sha256(json.dumps(PINS[app],sort_keys=True,separators=(",",":")).encode()).hexdigest()
     require(identity==QUIT_PINS[app],"quit-scope")
 
@@ -90,7 +90,7 @@ def request(path=HERE/"request.json"):
             and re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}", data["image"])
             and int(data["image"].split()[0])>52554587805,"selection")
     if GTK_QUIT in data:
-        require(data[GTK_QUIT] is True and EXPERIMENT not in data and data["image"]==IMAGE14,"quit-scope")
+        require(data[GTK_QUIT] is True and EXPERIMENT not in data and data["image"]==QUIT_IMAGE,"quit-scope")
         for app in data["apps"]:
             for mode in MODES if data["mode"]=="both" else (data["mode"],):
                 quit_scope(app,mode,data["image"].split()[1])
@@ -153,7 +153,7 @@ def plan(app,mode,commit,*,experiment=False,gtk_quit=False):
     if gtk_quit is not False:
         require(gtk_quit is True and experiment is False,"quit-scope")
         quit_scope(app,mode,commit)
-        obj.update(desktop_gtk_quit=True,quit_image=IMAGE14)
+        obj.update(desktop_gtk_quit=True,quit_image=QUIT_IMAGE)
     if experiment is not False:
         require(experiment is True,"context-scope")
         context_scope(app,mode,commit)

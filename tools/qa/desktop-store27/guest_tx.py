@@ -71,7 +71,7 @@ def guarded(build,app):
     plan=tx.validate(tx.read(base.ROOT/"plan.json"))
     if plan.get(tx.GTK_QUIT):
         module=base.ROOT/"desktop_quit.py"
-        require(build==tx.BUILD14 and module.resolve()==module and module.is_file()
+        require(build==tx.QUIT_BUILD and module.resolve()==module and module.is_file()
                 and module.stat().st_uid==0 and not module.stat().st_mode&0o022,"identity")
     configure(plan["mode"],plan.get(tx.GTK_QUIT,False))
     if plan.get(tx.EXPERIMENT):

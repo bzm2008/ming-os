@@ -462,13 +462,13 @@ quit_probe=host["desktop_quit"]
 
 
 def gtk_plan(app="note-gen",mode="upgrade"):
-    return tx.plan(app,mode,tx.IMAGE14.split()[1],gtk_quit=True)
+    return tx.plan(app,mode,tx.QUIT_IMAGE.split()[1],gtk_quit=True)
 
 
 def gtk_report(case):
     app,mode=case["app"],case["mode"]
-    run,commit,digest,size=tx.IMAGE14.split()
-    result=dict(app=app,mode=mode,build_id=tx.BUILD14,iso_run=run,source_commit=commit,iso_sha256=digest,
+    run,commit,digest,size=tx.QUIT_IMAGE.split()
+    result=dict(app=app,mode=mode,build_id=tx.QUIT_BUILD,iso_run=run,source_commit=commit,iso_sha256=digest,
                 iso_size=int(size),release_hold=True,release_approved=False,new_application_count=0,
                 desktop_gtk_quit=True,agreement_accepted=False,real_accounts=False,business_features_tested=False,
                 model_download_requested=False,capture_device_attached=False,shell_verified=True,installed_launch_policy=True)
@@ -486,13 +486,37 @@ def gtk_report(case):
 
 
 class DesktopGtkQuit(unittest.TestCase):
+    def test_refusal_observation_never_rewrites_the_quit_menu(self):
+        item=SimpleNamespace(name="NoteGen",identity="PRIVATE")
+        query=("peer","/menu","interface","GetLayout")
+        reply=(3,[(12,dict(label="退出 NoteGen"),0),(17,dict(label="Private file"),0)])
+        outcome=object()
+        def source():
+            answer=yield query
+            self.assertIs(answer, reply)
+            return outcome
+        data={}
+        watch=quit_probe.observe_menu(source(),item,"note-gen",data)
+        self.assertIs(next(watch),query)
+        with self.assertRaises(StopIteration) as stop:
+            watch.send(reply)
+        self.assertIs(stop.exception.value,outcome)
+        self.assertEqual(set(data),set(quit_probe.MENU_SIGNALS))
+        self.assertTrue(data["tray_exact_brand_label"] and data["tray_brand_in_title"])
+        self.assertFalse(data["tray_brand_in_id"])
+        self.assertTrue(all(type(v) is bool for v in data.values()))
+        self.assertNotIn("private",json.dumps(data).lower())
+        self.assertFalse(quit_probe.hints("vibe",item,reply)["tray_exact_brand_label"])
+        self.assertFalse(quit_probe.hints("note-gen",item,(4,[(12,dict(label="退出 NoteGen 账户"),0)]))["tray_exact_brand_label"])
+
+
     def test_opt_in_only_exact_14_and_fixed_deb_pairs(self):
-        req=dict(apps=["note-gen","vibe"],image=tx.IMAGE14,attempt=22,mode="both",desktop_gtk_quit=True)
+        req=dict(apps=["note-gen","vibe"],image=tx.QUIT_IMAGE,attempt=22,mode="both",desktop_gtk_quit=True)
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp).resolve()/"selection"
             path.write_text(json.dumps(req))
             self.assertEqual(len(tx.cases(tx.request(path))),4)
-            for change in (dict(image=PIN),dict(image=tx.IMAGE14[:-1]+"9"),dict(apps=["handy"]),
+            for change in (dict(image=PIN),dict(image=tx.QUIT_IMAGE[:-1]+"9"),dict(apps=["handy"]),
                            dict(desktop_gtk_quit=1),dict(desktop_gtk_quit=False),dict(explicit_context_experiment=True)):
                 path.write_text(json.dumps(dict(req,**change)))
                 with self.assertRaises(RuntimeError):
@@ -608,7 +632,7 @@ class DesktopGtkQuit(unittest.TestCase):
         program=WORKFLOW.read_text().split("""jq -e --slurpfile request "$request" '""",1)[1].split("'",1)[0]
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/"request"
-            req=dict(apps=["note-gen","vibe"],image=tx.IMAGE14,attempt=22,mode="both",desktop_gtk_quit=True)
+            req=dict(apps=["note-gen","vibe"],image=tx.QUIT_IMAGE,attempt=22,mode="both",desktop_gtk_quit=True)
             def accepted(report):
                 proc=subprocess.run(["jq","-e","--slurpfile","request",str(path),program],
                          input=json.dumps(report),text=True,capture_output=True,timeout=5)

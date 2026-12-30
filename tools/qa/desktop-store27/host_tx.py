@@ -396,7 +396,7 @@ def conclude(result,plan):
         return "context-verified" if verified else "context-partial"
     if plan.get(tx.GTK_QUIT):
         tx.validate(plan)
-        require(result.get(tx.GTK_QUIT) is True and result["build_id"]==tx.BUILD14
+        require(result.get(tx.GTK_QUIT) is True and result["build_id"]==tx.QUIT_BUILD
                 and result["app"]==plan["app"] and result["mode"]==plan["mode"]
                 and result["release_hold"] is True and result["release_approved"] is False
                 and result["new_application_count"]==0 and result["agreement_accepted"] is False
@@ -433,7 +433,7 @@ def main(folder,app,mode):
     gtk_quit=req.get(tx.GTK_QUIT,False)
     plan=tx.plan(app,mode,commit,experiment=experiment,gtk_quit=gtk_quit)
     if gtk_quit:
-        require(build["build_id"]==tx.BUILD14 and req["image"]==tx.IMAGE14,"quit-scope")
+        require(build["build_id"]==tx.QUIT_BUILD and req["image"]==tx.QUIT_IMAGE,"quit-scope")
         report.update(desktop_gtk_quit=True,tray_exit_passed=False)
     if experiment:
         require(build["build_id"]==tx.BUILD08,"context-scope")
