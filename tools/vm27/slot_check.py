@@ -32,6 +32,25 @@ def rehearsal(controller, layout, build, uuid):
                 fallback=returned['status'], mismatched_build_rejected=True)
 
 
+def offline_read(fs, path, retried, out):
+    """Bound host-side reads independently of guest boot/interaction deadlines."""
+    cmd = ["debugfs", "-R", "cat " + path, fs]
+    try:
+        return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=20)
+    except subprocess.TimeoutExpired:
+        # A runner can stall on sparse file I/O just after qemu-img convert.
+        # Discard all partial output. One identical, read-only retry per
+        # powered-off disk audit. Never retry an exit code or content error.
+        if retried:
+            raise
+        retried.append(True)
+        event = out / "slot-read-timeout.json"
+        with event.open("x") as stream:
+            json.dump({"phase":"host-offline-read","first_timeout_s":20,
+                       "read_only_retry":True,"retry_timeout_s":40}, stream)
+        return subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=40)
+
+
 def check(vm):
     if (vm.proc.poll() != 0 or vm.disk != vm.work/'disposable.qcow2'
             or not vm.disk.is_file() or vm.disk.is_symlink()):
@@ -48,6 +67,7 @@ def check(vm):
         uuid = None
         volumes = set()
         readers = {}
+        retried = []
         table = json.loads(subprocess.check_output(['sfdisk','--json',raw]))['partitiontable']
         if table['unit'] != 'sectors':
             raise RuntimeError('unexpected guest disk units')
@@ -65,8 +85,7 @@ def check(vm):
             value = info.stdout.strip().decode().lower()
             volumes.add(value)
             def read(path, fs=fs):
-                return subprocess.check_output(['debugfs','-R','cat '+path,fs],
-                                               stderr=subprocess.DEVNULL,timeout=20)
+                return offline_read(fs, path, retried, vm.out)
             readers[value]=read
             if part['size']*sector < 5*1024**3:
                 continue
