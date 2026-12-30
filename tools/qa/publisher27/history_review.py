@@ -62,10 +62,26 @@ def ini(text):
     return parser
 
 
+class FlatpakError(Exception):
+    pass
+
+
+def stopped(exc):
+    return str(exc) if isinstance(exc,FlatpakError) else type(exc).__name__
+
+
 def run(*args):
     check(args[0] in ("remote-add","remote-info","list"))
     p=subprocess.run(["/usr/bin/flatpak",args[0],"--user",*args[1:]], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,timeout=70,check=True)
+                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,timeout=70,check=False)
+    if p.returncode:
+        # No flatpak output, URLs or exception strings in CI.
+        code = next((label for label, marker in (
+            ("option", b"unknown option"), ("timeout", b"timed out"), ("signature", b"signature"),
+            ("certificate", b"certificate"), ("key", b"keyring"), ("missing", b"not found"),
+            ("denied", b"permission denied"), ("history", b"no such ref"),
+            ("transport", b"download")) if marker in p.stderr.lower()), "other")
+        raise FlatpakError(args[0]+"-"+code)
     check(len(p.stdout) <= 1048576)
     return p.stdout.decode().strip()
 
@@ -78,7 +94,7 @@ def source():
     path=HOME/"repo.gpg"
     with path.open("xb") as out:
         out.write(key)
-    run("remote-add","--no-deps","--gpg-import="+str(path),REMOTE,URL)
+    run("remote-add","--no-use-for-deps","--gpg-import="+str(path),REMOTE,URL)
     repo=HOME/".local/share/flatpak/repo"
     remote=ini((repo/"config").read_text())['remote "'+REMOTE+'"']
     check(remote["url"]==URL and remote["gpg-verify"]==remote["gpg-verify-summary"]=="true")
@@ -140,11 +156,11 @@ def main():
             try:
                 inspect(app,row)
             except Exception as exc:
-                row["stop"]=type(exc).__name__
+                row["stop"]=stopped(exc)
         check(not run("list","--columns=ref"))
         out.update(stage="complete",empty_deployment=True)
     except Exception as exc:
-        out["stop"]=type(exc).__name__
+        out["stop"]=stopped(exc)
     print(json.dumps(out,sort_keys=True))
     return int(out["stage"]!="complete" or any(r["stage"]!="metadata-read" for r in out["applications"].values()))
 

@@ -34,6 +34,16 @@ class History(unittest.TestCase):
         with self.assertRaises(ValueError):
             lab["permissions"](text,"other")
 
+    def test_cli_options_and_redacted_failure(self):
+        with patch.object(lab["subprocess"],"run") as proc:
+            proc.return_value.returncode=1
+            proc.return_value.stderr=b"Unknown option --PRIVATE_VALUE"
+            with self.assertRaises(lab["FlatpakError"]) as exc:
+                lab["run"]("remote-info","--show-parent","example")
+            self.assertEqual(lab["stopped"](exc.exception),"remote-info-option")
+            self.assertEqual(proc.call_args.args[0][:3],["/usr/bin/flatpak","remote-info","--user"])
+        self.assertIn('run("remote-add","--no-use-for-deps"',(root/"tools/qa/publisher27/history_review.py").read_text())
+
     def test_never_install_or_run(self):
         with patch.object(lab["subprocess"],"run") as proc:
             for action in ("install","run","update","override","uninstall","remote-modify"):
