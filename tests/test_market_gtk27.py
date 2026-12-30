@@ -100,14 +100,6 @@ class MarketGTK(unittest.TestCase):
         case = os.environ["MING_MARKET_SCREEN"], os.environ["MING_MARKET_TEXT"]
         self.assertIn(case, SCREEN_CASES)
         self.screen = tuple(map(int, case[0].split("x")))
-        # Xvfb starts the pointer over a card. Park it in the free margin
-        # before GTK maps the first window, so normal hover hints don't
-        # cover the subject while recording an unrelated keyboard action.
-        x, y = self.screen[0] - 3, self.screen[1] - 3
-        subprocess.run(["xdotool","mousemove","--sync",str(x),str(y)],check=True,timeout=5)
-        position = subprocess.check_output(["xdotool","getmouselocation","--shell"],timeout=5).splitlines()
-        self.assertIn(("X=%d"%x).encode(),position)
-        self.assertIn(("Y=%d"%y).encode(),position)
         self.out = Path(os.environ["MING_MARKET_OUTPUT"])
         self.assertTrue(self.out.is_dir())
 
@@ -124,6 +116,15 @@ class MarketGTK(unittest.TestCase):
         self.app = Adw.Application(application_id="os.ming.Tests.MarketGTK",
                                    flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.assertTrue(self.app.register(None))
+        # Keep the GTK display connected. Xvfb resets a session when its last client closes.
+        # Xvfb starts the pointer over a card. Park it in the free margin
+        # before GTK maps the first window, so normal hover hints don't
+        # cover the subject while recording an unrelated keyboard action.
+        x, y = self.screen[0] - 3, self.screen[1] - 3
+        subprocess.run(["xdotool","mousemove","--sync",str(x),str(y)],check=True,timeout=5)
+        position = subprocess.check_output(["xdotool","getmouselocation","--shell"],timeout=5).splitlines()
+        self.assertIn(("X=%d"%x).encode(),position)
+        self.assertIn(("Y=%d"%y).encode(),position)
         css = Gtk.CssProvider()
         css.load_from_data(self.store.MING_MINT_CSS.encode("utf-8"))
         Gtk.StyleContext.add_provider_for_display(
