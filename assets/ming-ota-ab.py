@@ -280,27 +280,26 @@ def prepare_slot_root(root, layout, target_slot):
             raise ContractError("inactive root GRUB directory is unsafe")
         directory.mkdir(mode=0o755, parents=True, exist_ok=True)
 
-    slot_lines = []
-    for name in ("A", "B"):
+    def entry(label, name, arguments):
         slot = checked["slots"][name]
-        slot_lines.extend([
-            f"menuentry '{_grub_entry_label(slot['grub_entry'])}' --class ming --class gnu-linux --class os {{",
+        return [
+            f"menuentry '{label}' --class ming --class gnu-linux --class os {{",
             f"    search --no-floppy --fs-uuid --set=root {checked['boot']['uuid']}",
-            f"    linux /ming-slots/{name}/vmlinuz root=UUID={slot['uuid']} ro quiet loglevel=3 systemd.show_status=false",
+            f"    linux /ming-slots/{name}/vmlinuz root=UUID={slot['uuid']} ro {arguments}",
             f"    initrd /ming-slots/{name}/initrd.img",
             "}",
-        ])
-    normal_name = target_slot
-    normal = checked["slots"][normal_name]
-    grub_lines = [
-        "menuentry 'Ming OS' --class ming --class gnu-linux --class os {",
-        f"    search --no-floppy --fs-uuid --set=root {checked['boot']['uuid']}",
-        f"    linux /ming-slots/{normal_name}/vmlinuz root=UUID={normal['uuid']} ro quiet loglevel=3 systemd.show_status=false",
-        f"    initrd /ming-slots/{normal_name}/initrd.img",
-        "}",
-        "submenu 'Ming OS 高级启动' --class ming --class gnu-linux --class os {",
-    ]
-    grub_lines.extend("    " + line if line else line for line in slot_lines)
+        ]
+
+    graphical = "quiet splash systemd.show_status=auto"
+    text = "nosplash systemd.show_status=true"
+    grub_lines = entry("Ming OS", target_slot, graphical)
+    grub_lines.append("submenu 'Ming OS 高级启动' --class ming --class gnu-linux --class os {")
+    # Preserve the original slot labels/order used by grub-reboot and rollback.
+    # Text diagnostics are extra entries, never automatic rollback targets.
+    for arguments, suffix in ((graphical, ""), (text, " - Show startup messages")):
+        for name in ("A", "B"):
+            label = _grub_entry_label(checked["slots"][name]["grub_entry"])
+            grub_lines.extend("    " + line for line in entry(label + suffix, name, arguments))
     grub_lines.append("}")
     grub_script = "#!/bin/sh\nset -e\ncat <<'EOF'\n" + "\n".join(grub_lines) + "\nEOF\n"
     _write_text_atomic(grub_dir / "09_ming_os", grub_script, 0o755)

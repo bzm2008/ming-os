@@ -107,32 +107,14 @@ test -s /disc/live/initrd.img
 # Provide a conservative unpacked size for the authenticated A/B preflight.
 du -s --apparent-size --block-size=1 --count-links /target | cut -f1 >/disc/live/filesystem.size
 mksquashfs /target /disc/live/filesystem.squashfs -noappend -no-progress -comp zstd -Xcompression-level 8 -processors 3 -e var/cache/apt/archives var/log/installer
-cat >/disc/boot/grub/grub.cfg <<'GRUB'
-set timeout=3
-set default=0
-menuentry "__MING_TITLE__ - Live / Install" {
-    linux /live/vmlinuz boot=live noprompt console=ttyS0,115200 console=tty0 quiet locales=zh_CN.UTF-8
-    initrd /live/initrd.img
-}
-menuentry "Ming OS 27.0.0 - Compatibility graphics" {
-    # EFI can retain its firmware framebuffer. On BIOS the VGA adapter
-    # may have no usable X11 output without its native modesetting driver.
-    set ming_fb=""
-    if [ "$grub_platform" = "efi" ]; then
-        insmod all_video
-        set gfxpayload=1024x768,800x600,auto
-        set ming_fb=nomodeset
-    fi
-    linux /live/vmlinuz boot=live noprompt $ming_fb ming.graphics=compat console=ttyS0,115200 console=tty0 quiet locales=zh_CN.UTF-8
-    initrd /live/initrd.img
-}
-GRUB
+install -m644 tools/iso27/bootsplash/live-grub.cfg /disc/boot/grub/grub.cfg
+sed -i "s|__MING_TITLE__|$title|g" /disc/boot/grub/grub.cfg
+grub-script-check /disc/boot/grub/grub.cfg
 if [[ $MING_ISO_PROFILE == release-candidate ]]; then
     python3 -IB tools/iso27/signed_live.py prepare
 fi
 bash tools/iso27/package-check
 bash tools/iso27/desktop-check /package-check
-sed -i "s|__MING_TITLE__|$title|g" /disc/boot/grub/grub.cfg
 iso=ming-os-${version}-amd64.iso
 if [[ $MING_ISO_PROFILE == release-candidate ]]; then
     # Preserve the existing BIOS generator. Never use its unsigned EFI image here.

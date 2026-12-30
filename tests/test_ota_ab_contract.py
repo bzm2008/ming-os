@@ -238,6 +238,17 @@ class OtaAbContractTests(unittest.TestCase):
             self.assertIn("root=UUID=11111111-1111-1111-1111-111111111111", grub)
             self.assertIn("root=UUID=22222222-2222-2222-2222-222222222222", grub)
             self.assertNotIn("__MING_", grub)
+            self.assertLess(grub.index("menuentry 'Ming OS slot A'"),
+                            grub.index("menuentry 'Ming OS slot B'"))
+            self.assertLess(grub.index("menuentry 'Ming OS slot B'"),
+                            grub.index("menuentry 'Ming OS slot A - Show startup messages'"))
+            expected_uuids = {"A": "11111111-1111-1111-1111-111111111111",
+                              "B": "22222222-2222-2222-2222-222222222222"}
+            for name, uuid in expected_uuids.items():
+                launch = f"linux /ming-slots/{name}/vmlinuz root=UUID={uuid} ro"
+                self.assertIn(launch + " quiet splash systemd.show_status=auto", grub)
+                self.assertIn(launch + " nosplash systemd.show_status=true", grub)
+                self.assertGreaterEqual(grub.count(f"initrd /ming-slots/{name}/initrd.img"), 2)
             self.assertIn("GRUB_DEFAULT=saved", defaults)
 
     def test_stage_engine_has_destructive_guards_and_one_shot_grub_contract(self):

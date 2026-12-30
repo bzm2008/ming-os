@@ -1,0 +1,56 @@
+[Plymouth Theme]
+Name=Ming OS
+Description=Qinglan Liuguang startup animation
+ModuleName=two-step
+
+[two-step]
+ImageDir=/usr/share/plymouth/themes/ming-os
+Font=DejaVu Sans 12
+TitleFont=DejaVu Sans 24
+HorizontalAlignment=.5
+VerticalAlignment=.60
+WatermarkHorizontalAlignment=.5
+WatermarkVerticalAlignment=.373
+DialogHorizontalAlignment=.5
+DialogVerticalAlignment=.60
+TitleHorizontalAlignment=.5
+TitleVerticalAlignment=.50
+Transition=none
+TransitionDuration=0.0
+BackgroundStartColor=0x081419
+BackgroundEndColor=0x0a1e22
+ProgressBarBackgroundColor=0x213d42
+ProgressBarForegroundColor=0x82d6d4
+MessageBelowAnimation=true
+
+[boot-up]
+UseAnimation=true
+UseEndAnimation=false
+SuppressMessages=false
+
+[shutdown]
+UseEndAnimation=false
+
+[reboot]
+UseEndAnimation=false
+
+[updates]
+UseProgressBar=true
+UseEndAnimation=false
+ProgressBarShowPercentComplete=true
+Title=Installing updates
+SubTitle=Do not turn off your computer
+
+[system-upgrade]
+UseProgressBar=true
+UseEndAnimation=false
+ProgressBarShowPercentComplete=true
+Title=Upgrading the system
+SubTitle=Do not turn off your computer
+
+[firmware-upgrade]
+UseProgressBar=true
+UseEndAnimation=false
+ProgressBarShowPercentComplete=true
+Title=Updating firmware
+SubTitle=Do not turn off your computer

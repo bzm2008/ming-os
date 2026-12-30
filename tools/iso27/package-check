@@ -4,6 +4,9 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
+# A stale/default initramfs would silently give users the wrong boot screen.
+python3 -IB tools/iso27/bootsplash/stage.py "$root" --check
+bash tools/iso27/bootsplash/check-initrd
 # Legacy type-2 runtimes load FUSE 2 dynamically. Retain the FUSE 3
 # helper and verify that both ABIs really load in the compressed root.
 test -x "$root/usr/bin/fusermount3"

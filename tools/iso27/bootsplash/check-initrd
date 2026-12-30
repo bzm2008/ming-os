@@ -1,0 +1,23 @@
+#!/bin/bash
+# Check both initramfs copies from the actual compressed image.
+set -Eeuo pipefail
+root=/package-check
+[[ -f /.dockerenv && -d $root && -s /disc/live/initrd.img ]]
+initrd=$(readlink -f "$root/initrd.img")
+[[ $initrd == "$root"/boot/initrd.img-* ]]
+cmp "$initrd" /disc/live/initrd.img
+scratch=$(mktemp -d "$root/tmp/ming-plymouth-check.XXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+chroot "$root" /usr/bin/unmkinitramfs /initrd.img "/tmp/${scratch##*/}"
+# Debian uses main/ when a separate early archive (e.g. microcode) is present.
+payload=$scratch
+if [[ -d $scratch/main ]]; then payload=$scratch/main; fi
+theme=usr/share/plymouth/themes/ming-os
+cmp "$root/etc/plymouth/plymouthd.conf" "$payload/etc/plymouth/plymouthd.conf"
+for file in "$root/$theme/"*; do
+    cmp "$file" "$payload/$theme/${file##*/}"
+done
+for plugin in two-step.so label-pango.so text.so details.so renderers/frame-buffer.so renderers/drm.so; do
+    test -s "$payload/usr/lib/x86_64-linux-gnu/plymouth/$plugin"
+done
+test -s "$payload/scripts/init-premount/plymouth"
