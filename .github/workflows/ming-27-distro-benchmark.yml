@@ -1,0 +1,84 @@
+name: Ming OS independent stock Live desktop benchmark
+on:
+  push:
+    branches: [dot/ming27-distro-benchmark]
+    paths: ['tools/qa/distro-benchmark/request.json']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: independent-stock-live-benchmark
+  cancel-in-progress: false
+jobs:
+  live:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-distro-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 140
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Prepare single identical hosted KVM runner
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 install -yqq --no-install-recommends qemu-system-x86 qemu-utils ovmf python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim mtools dosfstools gnupg
+          mkdir -p "$RUNNER_TEMP/distro-benchmark"
+          lscpu > "$RUNNER_TEMP/distro-benchmark/host.txt"
+          qemu-system-x86_64 --version >> "$RUNNER_TEMP/distro-benchmark/host.txt"
+          free -m >> "$RUNNER_TEMP/distro-benchmark/host.txt"
+          df -h "$RUNNER_TEMP" >> "$RUNNER_TEMP/distro-benchmark/host.txt"
+      - name: Ming OS exact candidate21 (stock Live, 2 and 4 GiB)
+        timeout-minutes: 25
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sudo --preserve-env=GH_TOKEN,CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py ming "$RUNNER_TEMP/distro-benchmark"
+      - uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: distro-live-ming
+          path: |
+            ${{ runner.temp }}/distro-benchmark/host.txt
+            ${{ runner.temp }}/distro-benchmark/ming/
+          retention-days: 7
+      - name: Linux Mint Xfce stock Live (2 and 4 GiB)
+        if: always()
+        timeout-minutes: 25
+        run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py mint "$RUNNER_TEMP/distro-benchmark"
+      - uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: distro-live-mint
+          path: ${{ runner.temp }}/distro-benchmark/mint/
+          retention-days: 7
+      - name: Lubuntu stock Live (2 and 4 GiB)
+        if: always()
+        timeout-minutes: 25
+        run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py lubuntu "$RUNNER_TEMP/distro-benchmark"
+      - uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: distro-live-lubuntu
+          path: ${{ runner.temp }}/distro-benchmark/lubuntu/
+          retention-days: 7
+      - name: Ubuntu stock Live (2 and 4 GiB)
+        if: always()
+        timeout-minutes: 25
+        run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py ubuntu "$RUNNER_TEMP/distro-benchmark"
+      - uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: distro-live-ubuntu
+          path: ${{ runner.temp }}/distro-benchmark/ubuntu/
+          retention-days: 7
+      - name: deepin stock Live (2 and 4 GiB)
+        if: always()
+        timeout-minutes: 25
+        run: sudo --preserve-env=CI,GITHUB_ACTIONS,GITHUB_REPOSITORY,GITHUB_REF /usr/bin/python3 -B tools/qa/distro-benchmark/run.py deepin "$RUNNER_TEMP/distro-benchmark"
+      - uses: actions/upload-artifact@ea165f8d65e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: distro-live-deepin
+          path: ${{ runner.temp }}/distro-benchmark/deepin/
+          retention-days: 7

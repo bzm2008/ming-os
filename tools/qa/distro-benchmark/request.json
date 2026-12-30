@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "purpose": "independent low-memory stock Live desktop comparison (not installed performance)",
+  "configuration": {"vcpus": 2, "memory_mib": [2048, 4096], "system_disk_gib": 48, "firmware": "uefi", "display": [1280, 800], "nic": "none"},
+  "media": {
+    "ming": {"name": "Ming OS 27.0.0 candidate 21", "file": "ming-os-27.0.0-amd64.iso", "size": 1838112768, "sha256": "1ebe2a28d550d6cc372dcab3c2760f5a060fc0b1cc500bc9ec6fd3a421723896", "run": 52740452920, "commit": "88076bee2dadcfba1982806bf683d6c0692c1ca5", "artifact": "ming27-release-88076bee2dadcfba1982806bf683d6c0692c1ca5"},
+    "mint": {"name": "Linux Mint 27 Adrien Xfce", "file": "linuxmint-27-xfce-64bit.iso", "size": 3271557120, "sha256": "fe25a1fd43be35ca11634d9c4f351900d5dabc31599d89924eada674b9b8ff25", "base": "https://pub.linuxmint.io/stable/27/", "checksums": "sha256sum.txt", "fingerprint": "27DEB15644C6B3CF3BD7D291300F846BA25BAE09"},
+    "lubuntu": {"name": "Lubuntu 26.10", "file": "lubuntu-26.10-desktop-amd64.iso", "size": 3996559360, "sha256": "fd71fb468451ff2a14914aeb344b530e7eb1d4f7c810f35d855ecbe68330b7eb", "base": "https://cdimage.ubuntu.com/lubuntu/releases/26.10/release/", "checksums": "SHA256SUMS", "fingerprint": "843938DF228D22F7B3742BC0D94AA3F0EFE21092"},
+    "ubuntu": {"name": "Ubuntu 26.10 standard amd64", "file": "ubuntu-26.10-desktop-amd64.iso", "size": 6615449600, "sha256": "19efc38dde60055b192526bfbba075ac1da23992f1b006ddd41cbd30db0d9b0c", "base": "https://releases.ubuntu.com/26.10/", "checksums": "SHA256SUMS", "fingerprint": "843938DF228D22F7B3742BC0D94AA3F0EFE21092"},
+    "deepin": {"name": "deepin Desktop 27.0.0 Community", "file": "deepin-desktop-community-27.0.0-amd64.iso", "size": 7265964032, "sha256": "b502e80bee1f0ba2933445e625bb97887559f55aeece60d98171095b14e6e935", "base": "https://cdimage.deepin.com/releases/27.0.0/amd64/", "checksums": "SHA256SUMS", "fingerprint": null}
+  }
+}
