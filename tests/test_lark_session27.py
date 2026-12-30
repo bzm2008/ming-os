@@ -237,9 +237,17 @@ class StoreSafety(unittest.TestCase):
         core["VendorOfficialProvider"] = lambda: impl(ROOT / "assets/ming-store-catalog")
         for app in cases.TITLES:
             p = plan(app)
-            item = guest.catalog(p, core)
-            self.assertEqual(item["name"], cases.TITLES[app])
-            self.assertTrue(item["enabled"])
+            if app == "dingtalk":
+                # The observed 9.0.0.261201001 helper and launch flags
+                # disqualify it even when every static pin matches.
+                self.assertNotIn(p["new"]["sha256"], core["APPROVED_BRAND_DEBS"])
+                self.assertTrue(core["VendorOfficialProvider"]().resolve(app)["requires_user_artifact"])
+                with self.assertRaisesRegex(RuntimeError, "untrusted-provider"):
+                    guest.catalog(p, core)
+            else:
+                item = guest.catalog(p, core)
+                self.assertEqual(item["name"], cases.TITLES[app])
+                self.assertTrue(item["enabled"])
             for field in ("selector", "url"):
                 with self.assertRaises(RuntimeError):
                     guest.catalog(dict(p, **{field: "https://invalid.example/"}), core)
