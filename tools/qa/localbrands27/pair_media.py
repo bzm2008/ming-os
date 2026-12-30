@@ -72,7 +72,10 @@ def alias_tree(stream,name):
             if path in parents:
                 case.require(item.isdir() and not item.mode&0o022 and item.mode&0o111==0o111,"ancestor")
             elif path==case.ALIAS:
-                case.require(item.issym() and item.size==0 and item.mode&0o777==0o777,"not-direct-symlink")
+                # Both immutable archives in 52661739440 carry mode 0755
+                # on this symlink. The installed Linux link is still checked
+                # as 0777, separately from the package-owned 0755 ELF.
+                case.require(item.issym() and item.size==0 and item.mode&0o777==0o755,"not-direct-symlink")
                 shape=next((key for key,target in case.LIFE_TARGETS.items() if item.linkname==target),None)
                 case.require(shape is not None,"different-target")
             else:

@@ -121,9 +121,9 @@ def plan(app):
     return data
 
 
-# These are the only two direct spellings from /usr/bin/115life. Do not
-# normalize arbitrary link text, traverse other aliases or accept wrappers.
-LIFE_TARGETS={"absolute":"/opt/115life/Life115","relative":"../../opt/115life/Life115"}
+# Both reviewed archives contain this exact absolute spelling (52661739440).
+# Do not normalize other paths or traverse another alias.
+LIFE_TARGETS={"absolute":"/opt/115life/Life115"}
 
 
 def life_aliases(records):

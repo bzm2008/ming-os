@@ -28,7 +28,7 @@ def plan(app):
     guest.bind(app)
     p=case.plan(app)
     if app=="115life":
-        p["archive_aliases"]={"old":"absolute","new":"relative"}
+        p["archive_aliases"]={"old":"absolute","new":"absolute"}
         p["dependencies"]=[dict(package="libwebkit2gtk-4.1-0",architecture="amd64",version="1.0",
                                 file="libwebkit2gtk-4.1-0_1.0_amd64.deb",sha256="a"*64,size=42)]
     return p
@@ -80,7 +80,7 @@ class OfflinePairs(unittest.TestCase):
         name="115life"
         target=case.APPS[name][1]
         program=b"synthetic"
-        def stream(link=target,uid=0,mode=0o755,extra="",body=program):
+        def stream(link=target,uid=0,mode=0o755,extra="",body=program,linkmode=0o755):
             raw=io.BytesIO()
             with tarfile.open(fileobj=raw,mode="w") as archive:
                 for parent in (".","usr","usr/bin","opt","opt/115life"):
@@ -97,7 +97,7 @@ class OfflinePairs(unittest.TestCase):
                     entry.type=tarfile.SYMTYPE
                     entry.linkname=link
                     entry.uid=uid
-                    entry.mode=0o777
+                    entry.mode=linkmode
                     archive.addfile(entry)
                 if extra:
                     archive.addfile(tarfile.TarInfo(extra))
@@ -109,8 +109,8 @@ class OfflinePairs(unittest.TestCase):
             for stage,suffix in case.SUFFIX.items():
                 records[stage]=media["alias_tree"](stream(),name+suffix)
             self.assertEqual(case.life_aliases(records),dict(old="absolute",new="absolute"))
-            self.assertEqual(media["alias_tree"](stream("../../opt/115life/Life115"),name)["shape"],"relative")
-            for kwargs in (dict(link="/tmp/other"),dict(link="/opt/115life/../115life/Life115"),
+            for kwargs in (dict(link="../../opt/115life/Life115"),dict(linkmode=0o777),
+                           dict(linkmode=0o4755),dict(link="/tmp/other"),dict(link="/opt/115life/../115life/Life115"),
                            dict(link=""),dict(uid=1000),dict(mode=0o775),dict(body=b"synthetix"),
                            dict(extra="opt/115life/chrome-sandbox"),dict(extra="usr/bin/115life"),
                            dict(extra="usr/local/share/applications/life115.desktop")):
