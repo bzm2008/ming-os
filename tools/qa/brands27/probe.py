@@ -126,12 +126,12 @@ def inspect(path, report):
     if report["app"] in ("tencent-docs","mailmaster"):
         require(report["static_only"] is True and report["release_hold"] is True
                 and report["store_direct_install"] is False and report["new_application_count"]==0
-                and report["bytes"]==sources.STATIC[report["app"]][2],"identity")
+                and report["bytes"]==sources.STATIC[report["app"]][2])
     if report["app"] in sources.MEITU_OBJECTS:
         require(report["static_only"] is True and report["release_hold"] is True
                 and report["new_application_count"] == 0 and report["brand"]=="meitu"
                 and report["store_direct_install"] is False
-                and report["bytes"] == sources.MEITU_OBJECTS[report["app"]][1], "identity")
+                and report["bytes"] == sources.MEITU_OBJECTS[report["app"]][1])
         report["version_matches_selector"] = info["Version"] == "2.0.4"
     if report["app"] == "baidunetdisk":
         require(report["static_only"] is True and report["release_hold"] is True

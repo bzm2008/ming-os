@@ -194,3 +194,37 @@ def test_office_and_mail_follow_only_the_single_official_object():
             handler.redirect_request(target,None,302,"",{},dest)
         with pytest.raises(ValueError):
             handler.redirect_request(request,None,302,"",{},dest.replace(".deb","-other.deb"))
+
+
+def test_held_desktop_variants_pass_actual_inspection_guard_with_fixed_lengths(tmp_path,monkeypatch):
+    import hashlib
+    import sys
+    import types
+    import importlib.util
+    spec=importlib.util.spec_from_file_location("held_probe",FOLDER/"probe.py")
+    probe=importlib.util.module_from_spec(spec)
+    with monkeypatch.context() as imports:
+        imports.setattr(sys,"path",list(sys.path))
+        imports.setitem(sys.modules,"sources",types.SimpleNamespace(
+            STATIC=src["STATIC"],MEITU_OBJECTS=src["MEITU_OBJECTS"]))
+        spec.loader.exec_module(probe)
+    obj=tmp_path/"sample.deb"
+    obj.write_bytes(b"synthetic non-package")
+    # No shell, unpack or execution. The guard around the real inspection
+    # path runs against simulated dpkg-deb metadata for every fixed role.
+    def control(args, **options):
+        assert args[0]=="dpkg-deb" and args[-1]==str(obj)
+        return b"test-app\t2.0.4\tamd64\tlibc6\t\t\t\t\t12"
+    monkeypatch.setattr(probe.subprocess,"check_output",control)
+    monkeypatch.setattr(probe,"check_tree",lambda *_: 512)
+    for name in ("mailmaster","tencent-docs",*src["MEITU_OBJECTS"]):
+        base=dict(app=name,brand="meitu" if name.startswith("meitu-") else name, metadata_read=False,
+                  download_verified=True,sha256=hashlib.sha256(obj.read_bytes()).hexdigest(),installed=False,
+                  static_only=True,release_hold=True,new_application_count=0,store_direct_install=False,
+                  bytes=src["STATIC"][name][2])
+        for changed in (dict(bytes=123),dict(release_hold=False),dict(store_direct_install=True),
+                        dict(new_application_count=1),dict(static_only=False)):
+            with pytest.raises(ValueError,match="identity"):
+                probe.inspect(obj,dict(base,**changed))
+        probe.inspect(obj,base)
+        assert base["metadata_read"] and base["stage"]=="inspected" and not base["installed"]
