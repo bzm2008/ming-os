@@ -1,4 +1,4 @@
-"""Disposable KVM trial. Never launches the DEBs on the host. Static approval is absent by default."""
+"""Disposable KVM trial. Never launches the DEBs on the host. Only the pinned static pair is admitted for this trial."""
 import json
 import os
 from pathlib import Path
@@ -358,5 +358,15 @@ if __name__ == "__main__":
         case.require(len(sys.argv) == 2)
         main(Path(sys.argv[1]))
     except Exception as exc:
-        print("Meeting trial held:", type(exc).__name__, flush=True)
+        # Only test file locations for this run. Never print exceptions,
+        # subprocess arguments, account input, HOME contents or remote URLs.
+        frames = []
+        item = exc.__traceback__
+        while item is not None:
+            path = Path(item.tb_frame.f_code.co_filename)
+            if path.parent in (HERE, QA / "lark27", QA / "daily-upgrade27", QA / "desktop-store27",
+                               QA.parent / "vm27") and re.fullmatch("[a-z0-9_]+[.]py", path.name):
+                frames.append(path.name + "-" + str(item.tb_lineno))
+            item = item.tb_next
+        print("Meeting trial held:", type(exc).__name__, *frames, flush=True)
         raise SystemExit(1) from None

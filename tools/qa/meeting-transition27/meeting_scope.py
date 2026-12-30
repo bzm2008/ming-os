@@ -6,7 +6,7 @@ import re
 
 # A separate reviewed commit must pin the exact static re-audit of BOTH packages.
 # No workflow input, runtime flag, earlier receipt or downloaded file can set it.
-REVIEWED_PAIR_SHA256 = None
+REVIEWED_PAIR_SHA256 = "c2a7b2ac1dbbd08682b7e2d3a60d286b0d2b20c1a0639043374054d6bb8f3b54"
 IMAGE = ("52710716424 84ad76c9fafe1da13b44617e6963f26f17b89466 "
          "d0d65b5b961a19419282bca0a771155283082fa421ca928f4311609d4bc13d44 1882224640")
 BUILD = "2700-release-84ad76c9fafe-20261230T082013Z"

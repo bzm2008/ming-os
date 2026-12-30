@@ -70,6 +70,20 @@ def success(phase):
 
 
 class Meeting(unittest.TestCase):
+    def test_pair_matches_the_frozen_store_and_reviewed_scripts(self):
+        reviewed = case.read(HERE / "approved-pair.json")
+        self.assertEqual(case.fingerprint(reviewed), "c2a7b2ac1dbbd08682b7e2d3a60d286b0d2b20c1a0639043374054d6bb8f3b54")
+        plan = case.plan(reviewed)
+        for key in ("desktop", "main", "launcher", "scripts"):
+            self.assertEqual(reviewed["old"][key], reviewed["new"][key])
+        core = runpy.run_path(str(ROOT / "assets/ming-store-core.py"))
+        provider = core["VendorOfficialProvider"](ROOT / "assets/ming-store-catalog")
+        core["VendorOfficialProvider"] = lambda: provider
+        self.assertEqual(host.guest.catalog(plan, core)["download_size"], 197268516)
+        reviewed["new"]["scripts"]["postrm"]["mode"] = 420
+        with self.assertRaises(RuntimeError):
+            case.plan(reviewed)
+
     def test_no_dynamic_admission(self):
         with patch.object(case, "REVIEWED_PAIR_SHA256", None), patch.object(host.lab, "ci") as ci:
             with self.assertRaisesRegex(RuntimeError, "review pending"):
