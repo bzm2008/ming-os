@@ -36,6 +36,22 @@ class MonitorPreflight(unittest.TestCase):
         self.assertEqual(check(valid,0),'result-not-selected')
         self.assertEqual(target.monitor_match_frame(Image.new('RGB',(800,600),'white')), 'geometry')
 
+    def test_only_independent_long_caret_is_removed(self):
+        from PIL import ImageDraw,ImageChops
+        image=Image.new('RGB',(1280,800),'white'); draw=ImageDraw.Draw(image)
+        draw.rectangle((359,172,365,184),fill='black')  # ordinary glyph
+        draw.rectangle((461,175,462,184),fill='black')
+        draw.rectangle((464,165,465,189),fill='black')  # 2x25 caret
+        before=image.tobytes(); cleaned=target.monitor_query_without_caret(image)
+        self.assertEqual(image.tobytes(),before)
+        diff=ImageChops.difference(image,cleaned).getbbox()
+        self.assertEqual(diff,(464,165,466,190))
+        self.assertEqual(cleaned.getpixel((461,180)),(0,0,0))
+        self.assertEqual(target.QUERY,(353,157,820,200))
+        # An ordinary glyph adjacent to a tall mark is not rewritten.
+        draw.rectangle((463,175,463,184),fill='black')
+        self.assertEqual(target.monitor_query_without_caret(image).tobytes(),image.tobytes())
+
     def test_surface_disappears(self):
         a=Image.new('RGB',(1280,800),'white')
         b=a.copy();b.paste('black',(320,120,950,350))

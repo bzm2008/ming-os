@@ -31,10 +31,40 @@ TARGETS = (
 MONITOR_QUERY='mingmonitor'
 SEARCH_PATTERN=r'智能搜索|本机检索|搜索应用、文件|整理桌面图片|试试.*Wi-Fi|总结文档'
 HEADER=(306,108,545,145)
-QUERY=(350,157,856,200)
+QUERY=(353,157,820,200)
 RESULT=(366,273,920,319)
 PANEL=(306,105,970,349)
 
+
+
+def monitor_query_without_caret(image):
+    # Only the synthetic QA snapshot's fixed text strip. Exclude the right
+    # clear button from OCR, preserve the entire real text area. Actual
+    # candidate21 screenshot: 2-column, 25px caret at x464–465; the
+    # letters are ~13px. A unique narrow, isolated long vertical line may
+    # be the caret; anything else is left unchanged and must pass exact OCR.
+    if image.size!=(1280,800):return image
+    crop=image.crop(QUERY).convert('RGB');px=crop.load();groups=[];columns=[]
+    for x in range(crop.width):
+        run=best=end=0
+        for y in range(4,39):
+            if max(px[x,y])<160:
+                run+=1
+                if run>best:best=run;end=y
+            else:run=0
+        if 22<=best<=27 and end-best+1<=10 and end>=29:
+            columns.append((x,end-best+1,end))
+    for col in columns:
+        if not groups or col[0]!=groups[-1][-1][0]+1:groups.append([])
+        groups[-1].append(col)
+    if len(groups)!=1 or not 1<=len(groups[0])<=2:return image
+    group=groups[0];lo,hi=group[0][0],group[-1][0];y0=min(t[1] for t in group);y1=max(t[2] for t in group)
+    # The adjacent columns must be blank across the span—do not delete
+    # a connected glyph stem or long punctuation from the literal text.
+    if not (1<=lo<=hi<crop.width-1 and all(sum(max(px[x,y])<160 for y in range(y0,y1+1))<=2 for x in (lo-1,hi+1))):return image
+    for x in range(lo,hi+1):
+        for y in range(y0,y1+1):px[x,y]=px[hi+1,y]
+    result=image.convert('RGB');result.paste(crop,(QUERY[0],QUERY[1]));return result
 
 def monitor_match_frame(image, read_ocr=None, selected_count=None):
     # Diagnostic *before* Enter. A returned desktop frame or a stale result
@@ -50,7 +80,7 @@ def monitor_match_frame(image, read_ocr=None, selected_count=None):
     header=read_ocr(image,HEADER,lang='chi_sim+eng',mode=7,scale=2)
     if '智能搜索' not in header or '本机检索' not in header:
         return 'search-not-visible'
-    query=re.sub('[^a-z0-9]','',read_ocr(image,QUERY,lang='eng',mode=7,scale=3).casefold())
+    query=re.sub('[^a-z0-9]','',read_ocr(monitor_query_without_caret(image),QUERY,lang='eng',mode=7,scale=3).casefold())
     if query!=MONITOR_QUERY:
         return 'query-not-exact'
     result=read_ocr(image,RESULT,lang='chi_sim+eng',mode=7,scale=3)
