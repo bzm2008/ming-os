@@ -23,9 +23,9 @@ DMI='MingQAFeedback19'
 # The Q35 pcie.0 root bus is not a hotplug bus. Match the existing
 # storage_replacement QA's pre-allocated real root-port pattern.
 PORTS={'qa-fat':('qa-fat-port',28,8,'MingQAFat19')}
-EVENTS=('session','desktop','files','fat','portable','manager','workload','done')
+EVENTS=('session','fat','portable','manager','workload','done')
 REMAIN_STAGES=EVENTS[1:-1]
-BUDGETS={'session':90,'desktop':130,'files':155,'fat':155,'portable':110,'manager':210,'workload':300,'done':25}
+BUDGETS={'session':90,'fat':155,'portable':110,'manager':210,'workload':300,'done':25}
 CHECKPOINT='ming-qa-feedback19-partial.json'
 STAGE_STATES=('running','passed','failed')
 

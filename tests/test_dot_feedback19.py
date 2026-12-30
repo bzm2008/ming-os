@@ -90,12 +90,13 @@ class Feedback19(unittest.TestCase):
 
     def test_remaining_phase_receipts_are_monotonic_and_never_fake_success(self):
         phases={}
-        with self.assertRaises(RuntimeError):m.stage_receipt(phases,'desktop','passed')
-        m.stage_receipt(phases,'desktop','running');m.stage_receipt(phases,'desktop','failed')
-        with self.assertRaises(RuntimeError):m.stage_receipt(phases,'desktop','passed')
-        m.stage_receipt(phases,'files','running');m.stage_receipt(phases,'files','passed')
-        self.assertEqual(phases,{'desktop':'failed','files':'passed'})
-        self.assertNotIn('installed',m.EVENTS)
+        with self.assertRaises(RuntimeError):m.stage_receipt(phases,'fat','passed')
+        m.stage_receipt(phases,'fat','running');m.stage_receipt(phases,'fat','failed')
+        with self.assertRaises(RuntimeError):m.stage_receipt(phases,'fat','passed')
+        m.stage_receipt(phases,'portable','running');m.stage_receipt(phases,'portable','passed')
+        self.assertEqual(phases,{'fat':'failed','portable':'passed'})
+        self.assertEqual(m.EVENTS,('session','fat','portable','manager','workload','done'))
+        self.assertNotIn('desktop',m.EVENTS);self.assertNotIn('files',m.EVENTS)
         self.assertGreaterEqual(m.BUDGETS['portable'],100)
         self.assertGreaterEqual(m.BUDGETS['manager'],210)
         self.assertGreaterEqual(m.BUDGETS['workload'],280)

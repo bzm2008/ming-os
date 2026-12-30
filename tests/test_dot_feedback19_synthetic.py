@@ -20,7 +20,7 @@ class FakeGS:
     def path(self,p):return self.status if str(p)=='/var/lib/dpkg/status' else Path(p)
     def statns(self,p):
         s=self.path(p).stat()
-        return dict(st_uid=0 if self.path(p).name=='ready.json' else s.st_uid,st_nlink=s.st_nlink,st_size=s.st_size,st_mode=s.st_mode,st_dev=s.st_dev,st_ino=s.st_ino)
+        return dict(st_uid=0 if self.path(p).name in ('ready.json','fat-teardown.json') else s.st_uid,st_nlink=s.st_nlink,st_size=s.st_size,st_mode=s.st_mode,st_dev=s.st_dev,st_ino=s.st_ino)
     def is_file(self,p):return self.path(p).is_file()
     def is_dir(self,p):return self.path(p).is_dir()
     def ls(self,p):return sorted(x.name for x in self.path(p).iterdir())
@@ -145,7 +145,7 @@ class LocalRemaining(unittest.TestCase):
    manager_ui=['nav'];callback=[None];window=N(is_active=lambda:True,close=lambda:None)
    class Nav:
     page_name='installed'
-    def activate(self):manager_ui[0]='rows';return True
+    def activate(self):manager_ui[0]='refreshed';return True
    class Row:
     def __init__(self,title,subtitle):self.title=title;self.subtitle=subtitle
     def get_title(self):return self.title
@@ -222,8 +222,8 @@ class LocalRemaining(unittest.TestCase):
    self.assertEqual(json.loads(partial.read_text()),actual);self.assertEqual(actual['failures'],{})
    self.assertEqual(actual['portable']['download_method'],'xdg');self.assertEqual(actual['portable']['download_relative'],'下载/QA19 Portable.AppImage');self.assertTrue(actual['portable']['user_config_preserved']);self.assertFalse(installed_path.exists());self.assertFalse(desktop_path.exists())
    self.assertEqual(actual['workload']['duration_s'],60);self.assertGreaterEqual(actual['workload']['elapsed_ms'],60000);self.assertGreaterEqual(len(actual['workload']['ram']),8)
-   self.assertTrue(all(actual['office_progress'][loc]['write_probe'] for loc in c.OFFICE_LOCATIONS))
-   self.assertTrue(all(actual['office_progress'][loc]['observed_files']['files'] for loc in c.OFFICE_LOCATIONS))
+   self.assertEqual(set(actual['office_progress']),{'fat'});self.assertTrue(actual['office_progress']['fat']['write_probe']);self.assertTrue(actual['office_progress']['fat']['observed_files']['files'])
+   self.assertTrue(actual['portable']['setup_only']);self.assertFalse(actual['portable']['launch_repeated']);self.assertFalse((cache/'ming-qa-remaining-launch.txt').exists());self.assertNotIn('local_deb_inventory_readonly',actual['flags'])
    self.assertEqual(len(browse),2);self.assertEqual(set(closed),{'101','102','103','104','105'})
    self.assertTrue(all(c.client_diagnostics(diag.read_bytes())[i]['result']=='ok' for i in range(7)))
 
@@ -234,6 +234,11 @@ class LocalRemaining(unittest.TestCase):
    @contextmanager
    def appliance(*a,**kw):yield g,{}
    artifact=base/'artifact';artifact.mkdir();vm=N(original={'verified':'fixture'},report={'events':sent,'synthetic_appimage_sha256':c.digest(original)},report_path=artifact/'report.json')
+   # Real synthetic files from the actual helper; simulate only the machine's
+   # two post-shutdown FAT decoder receipts in this local harness.
+   fat_entries={p.name:{'bytes':p.stat().st_size,'sha256':c.digest(p),'regular':True} for p in (fat/'qa-office').iterdir()}
+   (lab/'fat-teardown.json').write_text(json.dumps({'uuid':c.FAT_UUID,'serial':'MingQAFat19','bytes':64*c.MIB,'stage':'complete','synced':True,'unmounted':True,'device_number':fat_dev,'files':{n:{**r,'device':fat_dev} for n,r in fat_entries.items()}}))
+   vm.report['fat_raw_diagnostics']={'raw_bytes':64*c.MIB,'retained':'fat-disposable.raw','raw_sha256':'e'*64,'immutable_after':True,'default':{'entries':{}},'utf8':{'directory_present':True,'entries':json.loads(json.dumps(fat_entries))},'mtools':{'status':'read-only','actual_names':list(fat_entries),'entries':json.loads(json.dumps(fat_entries))}}
    for name,value in dict(HOME=home,REPORT_IN=report,PARTIAL=partial,CLIENT_DIAG=diag,OUT=str(lab),PAYLOAD=str(payload),
           verify_product=lambda gg:vm.original,appliance=appliance,TEMPLATE_ROOT=str(templates),TEMPLATE_OWNER=uid,
           raw_fat_inventory=lambda vv,rows=None:(h.verify_office(g,fat/'qa-office',rows) if rows is not None else h.read_office_inventory(g,fat/'qa-office'))).items():
@@ -245,12 +250,13 @@ class LocalRemaining(unittest.TestCase):
    self.assertTrue(vm.report['portable_source_partial']);self.assertEqual(vm.report['workload_originals_partial'],{'docx':True,'page':True})
    # Corrupt one duplicate after the guest: host must independently reject it
    # and still preserve unrelated passed-stage readbacks instead of returning.
-   (home/'Desktop'/('新建文档 (2).docx')).write_bytes(b'corrupt')
-   h.readback(vm,True);self.assertFalse(vm.report['passed']);self.assertFalse(vm.report['readback']['desktop'])
-   self.assertTrue(vm.report['readback']['workload']);self.assertIn('desktop',vm.report['readback_errors'])
-   (cache/'ming-qa-feedback19-manager-detail.png').write_bytes(b'corrupt screenshot')
+   self.assertTrue(vm.report['fat_two_decoder_verified']);self.assertTrue(vm.report['fat_default_translation_differed'])
+   bad='新建文档 (2).docx';(fat/'qa-office'/bad).write_bytes(b'corrupt');vm.report['fat_raw_diagnostics']['mtools']['entries'][bad]['sha256']=c.digest(fat/'qa-office'/bad)
+   h.readback(vm,True);self.assertFalse(vm.report['passed']);self.assertFalse(vm.report['readback']['fat'])
+   self.assertTrue(vm.report['readback']['workload']);self.assertIn('fat',vm.report['readback_errors'])
+   (cache/'ming-qa-feedback19-portable-manager.png').write_bytes(b'corrupt screenshot')
    h.readback(vm,True);self.assertFalse(vm.report['passed']);self.assertFalse(vm.report['readback']['manager'])
-   self.assertIn('screenshot-manager-detail',vm.report['readback_errors']);self.assertTrue(vm.report['readback']['workload'])
+   self.assertIn('screenshot-portable-manager',vm.report['readback_errors']);self.assertTrue(vm.report['readback']['workload'])
 
  def test_actual_qa22_right_click_timeout_retains_selected_menu_and_disk_snapshot(self):
   with tempfile.TemporaryDirectory() as tmp, ExitStack() as e:
@@ -277,7 +283,7 @@ class LocalRemaining(unittest.TestCase):
  def test_qa22_workload_first_sample_failure_identifies_phase(self):
   with tempfile.TemporaryDirectory() as tmp, ExitStack() as e:
    base=Path(tmp).resolve();home=base/'home';home.mkdir();uid=os.getuid()
-   initial=dict(events=list(c.EVENTS[:6]),screenshots={},flags={},failures={},stages={})
+   initial=dict(events=list(c.EVENTS[:c.EVENTS.index('workload')]),screenshots={},flags={},failures={},stages={})
    class Clock:
     t=100.0
     @classmethod
@@ -318,14 +324,14 @@ class LocalRemaining(unittest.TestCase):
     e.enter_context(patch.object(q,name,value))
    e.enter_context(patch.object(q,'owner',{'focused_agent':lambda:False},create=True))
    def fail():
-    self.assertEqual(json.loads(partial.read_text())['stages']['desktop'],'running')
+    self.assertEqual(json.loads(partial.read_text())['stages']['fat'],'running')
     raise FileNotFoundError('synthetic')
-   q.execute_stage('desktop',fail)
-   self.assertEqual(sock.recv(64),b'desktop')
-   self.assertEqual(json.loads(partial.read_text())['stages']['desktop'],'failed')
-   self.assertEqual(json.loads(partial.read_text())['failures']['desktop'],'FileNotFoundError')
-   def good():self.assertEqual(json.loads(partial.read_text())['stages']['files'],'running')
-   q.execute_stage('files',good);self.assertEqual(sock.recv(64),b'files')
-   self.assertEqual(json.loads(partial.read_text())['stages'],{'desktop':'failed','files':'passed'})
+   q.execute_stage('fat',fail)
+   self.assertEqual(sock.recv(64),b'fat')
+   self.assertEqual(json.loads(partial.read_text())['stages']['fat'],'failed')
+   self.assertEqual(json.loads(partial.read_text())['failures']['fat'],'FileNotFoundError')
+   def good():self.assertEqual(json.loads(partial.read_text())['stages']['portable'],'running')
+   q.execute_stage('portable',good);self.assertEqual(sock.recv(64),b'portable')
+   self.assertEqual(json.loads(partial.read_text())['stages'],{'fat':'failed','portable':'passed'})
 
 if __name__=='__main__':unittest.main()

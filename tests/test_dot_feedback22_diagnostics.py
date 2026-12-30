@@ -65,6 +65,25 @@ class DiagnosticContract(unittest.TestCase):
             self.assertNotIn('新建表格.xlsx',result)
             for i in range(12):(root/str(i)).touch()
             with self.assertRaises(RuntimeError):host.diagnostic_fat_names(G(root))
+    def test_fat_strict_two_decoders_exact_names_hashes_and_raw_immutability(self):
+        import copy
+        guest={k:{'device':2051,'sha256':str(i+1)*64} for i,k in enumerate(c.MAIN)};names={c.STEMS[k]+'.'+k:guest[k]['sha256'] for k in c.MAIN};names[c.STEMS['docx']+' (2).docx']=guest['docx']['sha256']
+        parts={n:{'bytes':128,'sha256':sha,'regular':True} for n,sha in names.items()}
+        report={'fat_teardown':{'uuid':c.FAT_UUID,'serial':'MingQAFat19','bytes':64*c.MIB,'synced':True,'unmounted':True,'device_number':2051,'stage':'complete','files':{n:{**r,'device':2051} for n,r in parts.items()}},'fat_raw_diagnostics':{'raw_bytes':64*c.MIB,'retained':'fat-disposable.raw','raw_sha256':'e'*64,'immutable_after':True,'default':{'entries':{}},'utf8':{'directory_present':True,'entries':copy.deepcopy(parts)},'mtools':{'status':'read-only','actual_names':list(parts),'entries':copy.deepcopy(parts)}}}
+        host.strict_fat_dual_readback(report,guest);self.assertTrue(report['fat_two_decoder_verified']);self.assertTrue(report['fat_default_translation_differed'])
+        n=next(iter(parts))
+        def wrong_hash(r):r['fat_raw_diagnostics']['mtools']['entries'][n]['sha256']='f'*64
+        def missing_name(r):del r['fat_raw_diagnostics']['utf8']['entries'][n]
+        def extra_name(r):r['fat_raw_diagnostics']['mtools']['actual_names'].append('unexpected.docx')
+        def changed_raw(r):r['fat_raw_diagnostics']['immutable_after']=False
+        def no_unmount(r):r['fat_teardown']['unmounted']=False
+        def wrong_dev(r):r['fat_teardown']['device_number']=9
+        def no_decoder(r):r['fat_raw_diagnostics']['mtools']['status']='NOT_RUN-tools-unavailable'
+        for fail in (wrong_hash,missing_name,extra_name,changed_raw,no_unmount,wrong_dev,no_decoder):
+            r=copy.deepcopy(report);fail(r)
+            with self.assertRaises(RuntimeError):host.strict_fat_dual_readback(r,guest)
+            self.assertFalse(r['fat_two_decoder_verified'])
+
     def test_mtools_listing_scope_and_chinese_names(self):
         names=['新建文档.docx','新建文档 (2).docx','新建表格.xlsx','新建演示文稿.pptx'];listing='\n'.join('::/qa-office/'+n for n in names)
         self.assertEqual(host.mtools_names(listing),names)

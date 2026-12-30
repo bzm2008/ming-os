@@ -335,6 +335,29 @@ def diagnostic_fat_readback(vm):
     save(vm,'readback-private-fat-diagnostic')
 
 
+def strict_fat_dual_readback(report,guest):
+    """Actual data gate: exact four LFNs + bytes + hashes from two decoders
+    on immutable retained post-shutdown media. Default mount discrepancies
+    are recorded separately, not used to pretend lost or present files.
+    """
+    report['fat_two_decoder_verified']=False
+    need(set(guest)==set(MAIN),'FAT guest formats')
+    expect={STEMS[k]+'.'+k:guest[k]['sha256'] for k in MAIN};expect[STEMS['docx']+' (2).docx']=guest['docx']['sha256']
+    devices={guest[k]['device'] for k in MAIN};need(len(devices)==1 and all(SHA.fullmatch(x) for x in expect.values()),'FAT guest identity')
+    teardown=report.get('fat_teardown',{});d=report.get('fat_raw_diagnostics',{})
+    need(teardown.get('uuid')==FAT_UUID and teardown.get('serial')=='MingQAFat19' and teardown.get('bytes')==64*MIB and teardown.get('synced') is True and teardown.get('unmounted') is True
+         and teardown.get('device_number') in devices and teardown.get('stage')=='complete','FAT sync unmount')
+    need(d.get('raw_bytes')==64*MIB and d.get('retained')=='fat-disposable.raw' and SHA.fullmatch(d.get('raw_sha256','')) and d.get('immutable_after') is True,'FAT preserved raw')
+    utf8=d.get('utf8') or {};mtools=d.get('mtools') or {};guest_files=teardown.get('files',{});u=utf8.get('entries',{});m=mtools.get('entries',{})
+    need(utf8.get('directory_present') is True and mtools.get('status')=='read-only' and set(mtools.get('actual_names',[]))==set(expect)
+         and set(guest_files)==set(u)==set(m)==set(expect),'FAT exact Unicode entries')
+    for name,sha in expect.items():
+        g,a,b=guest_files[name],u[name],m[name]
+        need(g['device'] in devices and a.get('regular') is True and g['sha256']==a['sha256']==b['sha256']==sha and 0<g['bytes']==a['bytes']==b['bytes']<=128*1024,'FAT payload identity')
+    report['fat_default_translation_differed']=set((d.get('default') or {}).get('entries',{}))!=set(expect)
+    report['fat_two_decoder_verified']=True
+
+
 def installed_office_templates(g):
     p=TEMPLATE_ROOT;info=g.statns(p)
     result={'root_mode':stat.S_IMODE(info['st_mode']),'root_uid':info['st_uid'],
@@ -384,7 +407,7 @@ def readback(vm,completed):
                 vm.report['readback_errors']['screenshot-'+label]=diagnostic_result(exc)
             save(vm,'readback-screenshot-'+label)
         required_shots={loc:tuple([loc+'-office']+[f'{loc}-{action}-{phase}' for action in OFFICE_ACTIONS for phase in ('before','menu','confirm','result')]) for loc in OFFICE_LOCATIONS}
-        required_shots.update(manager=('manager','manager-detail','portable-store-row','portable-manager-open','portable-manager','portable-cancel','portable-cancel-return','portable-confirm','portable-removed'),
+        required_shots.update(manager=('portable-store-row','portable-manager-open','portable-manager','portable-cancel','portable-cancel-return','portable-confirm','portable-removed'),
                               workload=('workload-browser','workload','workload-doc-preflight','workload-browser-preflight','workload-papyrus-desk','workload-papyrus-main'))
         def checked(stage,fn):
             try:
@@ -418,7 +441,7 @@ def readback(vm,completed):
             vm.report['fat_teardown']=result;save(vm,'readback-fat-teardown')
         else:vm.report['fat_teardown']={'missing':True}
         vm.report['office_partial_readback']={}
-        for loc in OFFICE_LOCATIONS:
+        for loc in ('fat',):
             try:
                 if loc=='fat':actual=raw_fat_inventory(vm)
                 else:
@@ -494,14 +517,16 @@ def readback(vm,completed):
         def verify_files():
             screenshots('files');verify_office_clicks('files');verify_office(g,HOME/'QA19-办公文件',obj['files'])
         def verify_fat():
-            screenshots('fat');verify_office_clicks('fat');raw_fat_inventory(vm,obj['fat'])
+            screenshots('fat');verify_office_clicks('fat')
+            strict_fat_dual_readback(vm.report,obj['fat'])
         def verify_portable():
-            q=obj['portable'];need(q['source_sha256']==vm.report['synthetic_appimage_sha256'] and q['launched_exit'] is True and SHA.fullmatch(q['launch_marker_sha256']),'launch gate')
+            q=obj['portable'];p=obj['portable_progress'];need(q['source_sha256']==vm.report['synthetic_appimage_sha256'] and q.get('setup_only') is True and q.get('launch_repeated') is False
+                and p.get('inspect_ok') is True and p.get('install_ok') is True and p['phase']=='ready-for-management','management fixture gate')
             source=checked_relative(q['download_relative'],HOME)
-            need(g.checksum('sha256',str(source))==q['source_sha256'] and g.checksum('sha256',str(HOME/'.cache/ming-qa-remaining-launch.txt'))==q['launch_marker_sha256'],'launch disk')
+            need(g.checksum('sha256',str(source))==q['source_sha256'],'management source disk')
         def verify_manager():
             screenshots('manager');q=obj['portable']
-            need(obj['flags'].get('local_deb_inventory_readonly') is True and obj['flags'].get('portable_management_lifecycle') is True and q.get('cancel_preserved') is True and q.get('removed') is True and q.get('user_config_preserved') is True,'manager gate')
+            need(obj['flags'].get('portable_management_lifecycle') is True and q.get('cancel_preserved') is True and q.get('removed') is True and q.get('user_config_preserved') is True,'manager gate')
             for name in ('installed_relative','desktop_relative'):
                 rel=Path(q[name]);need(not rel.is_absolute() and '..' not in rel.parts and bool(rel.parts) and rel.parts[0] in ('.local','.config','Applications'),'manager path');need(not g.exists(str(HOME/rel)),'manager path')
             need(g.read_file(str(HOME/'.config/QA19Portable/user.txt'))==CONTENT,'manager data')
@@ -585,7 +610,7 @@ class PrivateVM(run.VM):
 
 def main(folder):
     need(__debug__ and sys.platform=='linux' and os.geteuid()==0 and os.environ.get('CI')==os.environ.get('GITHUB_ACTIONS')=='true'
-         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa22-feedback-final-exact'
+         and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os' and os.environ.get('GITHUB_REF')=='refs/heads/dot/qa22-feedback-night-final'
          and Path('/dev/kvm').is_char_device() and owner_probe.private_network() and
          os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and folder==Path('/home/runner/work/_temp'),'hosted isolated CI only')
     number,sha,dig,size=pin((HERE/'request').read_text())
@@ -596,7 +621,7 @@ def main(folder):
     report=owner_probe.candidate(' '.join((number,sha,dig)),build,sha)
     report.update(memory_mib=2048,passed=False,real_accounts=False,online_install_tested=False,events=[],
                   firmware='bios',remaining_only=True,large_deb_repeated=False,wps_installed=False,
-                  QA_fixture=True,network='none',product_replaced=False,physical_hardware=False)
+                  QA_fixture=True,network='none',product_replaced=False,physical_hardware=False,night_remaining_only=True,excluded=['desktop','ordinary-files','monitor','standard-four','large-deb','ota','portable-launch','debian-detail'])
     with tempfile.TemporaryDirectory(prefix='ming27-',dir='/tmp') as tmp:
         work=Path(tmp);private=work/'private';private.mkdir(mode=0o700)
         shutil.copyfile(folder/'media/build.json',private/'build.json')

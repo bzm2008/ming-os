@@ -411,22 +411,10 @@ def portable_install():
     portable_config.write_bytes(CONTENT)
     data['portable']={'source_sha256':sha,'download_relative':rel,'download_method':method,'cancel_preserved':False,'removed':False,'user_config_preserved':False,
                       'installed_relative':str(install_path.relative_to(HOME)),'desktop_relative':str(desktop_path.relative_to(HOME))}
-    marker=CACHE/'ming-qa-remaining-launch.txt';need(not marker.exists(),'manager-failed')
-    env=dict(os.environ,MING_QA_RESULT=str(marker))
-    portable_phase('launch')
-    cp=subprocess.run(['gio','launch',str(desktop_path)],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=20)
-    need(cp.returncode==0,'manager-failed')
-    portable_phase('wait-launch-marker')
-    wait(lambda:marker.is_file() and marker.read_text().splitlines()==['version1',portable['run_mode']],20)
-    portable_phase('wait-process-exit')
-    def stopped():
-        for proc in PROC.iterdir():
-            try:
-                if proc.name.isdigit() and proc.stat().st_uid==UID and os.fsencode(install_path) in proc.joinpath('cmdline').read_bytes():return False
-            except (OSError,PermissionError):pass
-        return True
-    wait(stopped,12);data['portable']['launch_marker_sha256']=digest(marker);data['portable']['launched_exit']=True
-    portable_phase('complete')
+    # Prior exact22 real launch + normal exit was verified twice. This fresh
+    # managed copy is only the indispensable fixture for the untested removal.
+    data['portable']['setup_only']=True;data['portable']['launch_repeated']=False
+    portable_phase('ready-for-management')
 
 
 def process_identity(pid):
@@ -618,7 +606,6 @@ def manage():
                 wm_close(wid)
                 w=main_window()
                 need(w is not None,'manager-failed')
-                data['flags']['local_deb_inventory_readonly']=True
                 state['visited']=True;w.close();return False
             w=main_window()
             if not w or not w.is_active():return True
@@ -627,44 +614,13 @@ def manage():
                 rows=[x for x in ui['mapped'](w) if isinstance(x,Gtk.ListBoxRow) and getattr(x,'page_name',None)=='installed']
                 if len(rows)!=1:return True
                 data['store_first_window_ms']=round((time.monotonic()-state['start'])*1000)
-                state.update(step='rows',nav_at=time.monotonic())
-                # Activate the actual sidebar widget through GTK user semantics.
-                need(rows[0].activate(),'manager-failed')
-                return True
-            if state['step']=='rows':
-                rows=[x for x in ui['mapped'](w) if isinstance(x,Adw.ActionRow) and x.get_title()==TITLE]
-                if len(rows)!=1:
-                    more=button(w,'显示更多')
-                    if more:ui['activate'](more)
-                    return True
-                sub=rows[0].get_subtitle()
-                need('版本 '+VERSION in sub and '只读' in sub and any('Debian 软件包' in v for v in values)
-                     and button(rows[0],'详情') and not button(rows[0],'卸载'),'manager-failed')
-                screen('manager')
-                data['store_inventory_ms']=round((time.monotonic()-state['nav_at'])*1000)
-                state['step']='detail';ui['activate'](button(rows[0],'详情'));return True
-            if state['step']=='detail':
-                text='\n'.join(values)
-                back=button(w,'返回')
-                if APP not in text or not back:return True
-                need('未能从受信任的商店目录核实来源' in text and not button(w,'卸载'),'manager-failed')
-                data['flags']['local_deb_inventory_readonly']=True
-                screen('manager-detail');state['step']='back';ui['activate'](back);return True
-            if state['step']=='back':
-                if not any('Debian 软件包' in v for v in values):return True
-                refresh=button(w,'刷新')
-                if not refresh:return True
-                ui['activate'](refresh);state['step']='refreshed';return True
-            if state['step']=='refreshed':
-                if portable is None:
-                    if not any('Debian 软件包' in v for v in values):return True
-                    data['flags']['local_deb_inventory_readonly']=True
-                    state['visited']=True;w.close();return False
+                state.update(step='portable-find',nav_at=time.monotonic())
+                need(rows[0].activate(),'manager-failed');return True
+            if state['step']=='portable-find':
                 rows=[x for x in ui['mapped'](w) if isinstance(x,Adw.ActionRow) and x.get_title()==portable['name']]
                 if len(rows)!=1:return True
-                need('本机托管文件' in rows[0].get_subtitle() and any('AppImage' in v for v in values)
-                     and button(rows[0],'管理'),'manager-failed')
-                state['step']='portable-dispatch';return True
+                need('本机托管文件' in rows[0].get_subtitle() and any('AppImage' in v for v in values) and button(rows[0],'管理'),'manager-failed')
+                data['store_inventory_ms']=round((time.monotonic()-state['nav_at'])*1000);state['step']='portable-dispatch';return True
             if state['step']=='portable-dispatch':
                 # Rebind the real row after asynchronous refresh, not a stale
                 # widget reference. Continue only with the exact visible row.
@@ -875,22 +831,10 @@ def main():
     time.sleep(3);ready()
     data['desktop_idle']=mem();mark('session');client_phase('session')
     need(manifest['fixture_preinstalled'] is True and pkgstate()=='installed 1.0 amd64','fixture')
-    def desktop_case():
-        path=Path(command('xdg-user-dir','DESKTOP'));need(path.is_absolute() and path.is_relative_to(HOME) and path.is_dir(),'office-failed')
-        need(path.name in ('Desktop','桌面'),'office-failed');data['desktop_folder']=path.name
-        try:data['desktop']=create_all(path,[(900,430),(1100,550),(1000,370),(720,680)],'desktop-office')
-        except Exception as exc:
-            row=data.setdefault('office_progress',{}).setdefault('desktop',{})
-            row.setdefault('failure_phase',row.get('phase','unknown'));row.setdefault('failure_class',diagnostic_result(exc));checkpoint()
-            try:row['observed_files']=office_snapshot(path);checkpoint()
-            except Exception as e:row['inventory_error']=diagnostic_result(e);checkpoint()
-            safe_diagnostic_screen('desktop-failure');raise
-    def files_case():
-        folder=HOME/'QA19-办公文件';folder.mkdir(mode=0o700);data['files']=files(folder,'files-office')
     def fat_case():
         fat=Path(FAT)/'qa-office';need(fat.stat().st_dev==manifest['fat_dev']!=HOME.stat().st_dev,'office-failed');data['fat']=files(fat,'fat-office')
-    execute_stage('desktop',desktop_case);execute_stage('files',files_case);execute_stage('fat',fat_case)
-    data['flags']['office_template_and_duplicate']=all(data['stages'].get(x)=='passed' for x in ('desktop','files','fat'));checkpoint()
+    execute_stage('fat',fat_case)
+    data['flags']['fat_office_template_and_duplicate']=data['stages'].get('fat')=='passed';checkpoint()
     execute_stage('portable',portable_install)
     execute_stage('manager',manage)
     execute_stage('workload',workload)

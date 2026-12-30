@@ -1,0 +1,108 @@
+name: Ming 27 exact22 night remaining FAT management and native workload
+on:
+  push:
+    branches: [dot/qa22-feedback-night-final]
+    paths: ['tools/qa/feedback22-night/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  remaining-ui:
+    if: github.repository=='bzm2008/ming-os' && github.ref=='refs/heads/dot/qa22-feedback-night-final'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify exact closed candidate pin
+        run: |
+          set -Eeuo pipefail
+          install -d -m 700 "$RUNNER_TEMP/feedback22"
+          printf '{"passed":false,"stage":"pin"}\n' > "$RUNNER_TEMP/feedback22/report.json"
+          cmp tools/qa/feedback22-night/request tools/qa/dot-feedback19/request
+          python3 -B -c 'import sys; sys.path.insert(0,"tools/qa/dot-feedback19"); from case import pin; from pathlib import Path; print(pin(Path("tools/qa/feedback22-night/request").read_text()))'
+      - id: image
+        name: Retrieve only original exact candidate artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          read -r run sha digest bytes extra < tools/qa/feedback22-night/request
+          read -r image_job < tools/qa/feedback22-night/image-job
+          [[ -z "$extra" && $(wc -l < tools/qa/feedback22-night/request) = 1 && $(wc -l < tools/qa/feedback22-night/image-job) = 1 && "$image_job" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and
+            .head_branch=="codex/ming-os-27-release" and .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e --argjson job "$image_job" '
+            [.jobs[] | select(.name=="image" and .id==$job and .conclusion=="success")] | length==1'
+          gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$sha" --arg hash "$digest" --argjson bytes "$bytes" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and
+            .architecture=="amd64" and .version=="27.0.0" and .profile=="release-candidate" and
+            .release_eligible and (.xiahai_included==false)' "$RUNNER_TEMP/media/build.json"
+          jq -e '.ok and .rootfs.errors==[]' "$RUNNER_TEMP/media/audit.json"
+          jq -e '(.production_signed==false) and (.ship_authorized==false) and .compressed_readback' "$RUNNER_TEMP/media/profile.json"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.image.outputs.sha }}
+          path: pinned-core-source
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-files.py
+            assets/ming_install_review.py
+            assets/ming-store.py
+            assets/ming-store-core.py
+            assets/ming_market27.py
+            assets/ming-files-model.py
+            assets/ming-storage27.py
+            assets/ming_apt_plan.py
+            assets/ming-office-templates.py
+            assets/ming-package-installer.py
+            assets/ming-appimage-installer.py
+            assets/ming_appimage_storage.py
+            desktop/shell/ming_shell/desktop_grid_gtk.py
+            apps/ming-compat/center.py
+            apps/papyrus/papyrus-workbench.desktop
+            apps/papyrus/workbench/__main__.py
+            apps/papyrus/workbench/core.py
+            apps/papyrus/workbench/ui.py
+            apps/papyrus/workbench/documents_ui.py
+            apps/papyrus/workbench/documents.py
+          sparse-checkout-cone-mode: false
+      - id: tools
+        name: Prepare isolated hosted KVM tools and recheck QA protocol contracts
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs dosfstools squashfs-tools xorriso python3-guestfs python3-pil python3-docx mtools tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+          /usr/bin/python3 -B -m unittest discover -s tests -p 'test_dot_feedback*.py'
+      - id: feedback
+        name: One fresh 2 GiB only FAT management and native workload
+        env:
+          CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
+        run: |
+          set -Eeuo pipefail
+          sudo timeout --kill-after=15s 1750s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
+            /usr/bin/python3 -IB tools/qa/dot-feedback19/host.py "$RUNNER_TEMP"
+          jq -e '.passed and .stage=="verified" and .memory_mib==2048 and .network=="none" and .night_remaining_only and
+            (.events==["session","fat","portable","manager","workload","done"]) and (.large_deb_repeated==false) and (.wps_installed==false) and
+            .guest.flags.fat_office_template_and_duplicate and .guest.flags.portable_management_lifecycle and .guest.flags.dual_workload and
+            .fat_two_decoder_verified and .fat_teardown.synced and .fat_teardown.unmounted and .fat_raw_diagnostics.immutable_after and .fat_raw_diagnostics.raw_bytes==67108864 and
+            .readback.fat and .readback.portable and .readback.manager and .readback.workload and .readback.office_templates and
+            .guest.portable.setup_only and (.guest.portable.launch_repeated==false) and .guest.portable.cancel_preserved and .guest.portable.removed and .guest.portable.user_config_preserved and
+            .guest.workload.both_windows_closed and .guest.workload.papyrus_windows_closed and .guest.workload.editor=="LibreOffice Writer" and .guest.workload.filedesk_copy_observed and .guest.workload.elapsed_ms>=60000 and (.product_replaced==false)' "$RUNNER_TEMP/feedback22/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-feedback22-night-remaining-evidence
+          path: ${{ runner.temp }}/feedback22/
+          if-no-files-found: error
+          retention-days: 14
