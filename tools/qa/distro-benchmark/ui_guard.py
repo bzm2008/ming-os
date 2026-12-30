@@ -230,7 +230,7 @@ def desktop_signature_matches(distro,path,expected):
         if sum(d>28 for d in delta)/len(delta)>(.075 if i==0 else .15):return False
     return True
 
-def changed_window(before,after):
+def changed_window(before,after,distro=None):
     """Geometry of a newly opened candidate window, independent of title/text.
 
     Only a harmless ANSI proof may be sent here; this geometry alone never
@@ -248,6 +248,10 @@ def changed_window(before,after):
             # Ignore the varying clock/corner and bottom tray. These cannot
             # identify a terminal by themselves.
             if x>=135 and y<=14:continue
+            # Real Ubuntu frames add dock icons and removable-media desktop
+            # icons asynchronously while the normal terminal opens. Exclude
+            # those known edge-only regions, not the actual central terminal.
+            if distro=="ubuntu" and (x<10 or (x>=143 and y>=65)):continue
             if max(delta[y*160+x])>15:mask.add((x,y))
     if len(mask)<100:return None
     rows=[sum((x,y) in mask for x in range(160)) for y in range(96)]

@@ -148,7 +148,7 @@ class RepairContract(unittest.TestCase):
     def test_real_utc_alignment_rejects_wrong_gate_or_dirty_frame(self):
         second=10**9;token="A23456789ABCDEFG"; launch=100*second
         result={"idle_gate":{"authorized":True,"launch_epoch_ns":launch},"timed_screens":[]}
-        guest={"complete":True,"gate_nonce":token}
+        guest={"complete":True,"gate_nonce":token,"idle":{"samples":[{"elapsed_ms":j*2000,"memory_kib":{"MemTotal":2048000,"MemAvailable":1200000}} for j in range(31)]}}
         events=[{"event":name,"gate_nonce":token,"guest_epoch_ns":(t+100)*second}
                 for name,t in (("desktop_session_verified",1),("idle_start",21),("idle_end",81))]
         for t in range(21,82,4):

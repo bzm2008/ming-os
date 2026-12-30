@@ -17,13 +17,17 @@ ROOT = Path.cwd()
 PORT = Path("/dev/virtio-ports/org.ming.bench")
 START = time.monotonic()
 GATE = None
-base = {
-    "schema": 1,
-    "phase": "stock live",
-    "desktop": os.environ.get("XDG_CURRENT_DESKTOP", ""),
-    "session_type": os.environ.get("XDG_SESSION_TYPE", ""),
-    "display": os.environ.get("DISPLAY", "") or os.environ.get("WAYLAND_DISPLAY", ""),
-}
+def graphical_metadata(env):
+    source=next((k for k in ("XDG_CURRENT_DESKTOP","XDG_SESSION_DESKTOP","DESKTOP_SESSION","GDMSESSION")
+                 if env.get(k)),"")
+    return {"desktop":env.get(source,"") if source else "",
+            "desktop_source":source,
+            "session_type":env.get("XDG_SESSION_TYPE",""),
+            "display":env.get("DISPLAY","") or env.get("WAYLAND_DISPLAY","")}
+
+
+base = {"schema":1,"phase":"stock live",**graphical_metadata(os.environ)}
+
 
 
 def event(name, **fields):
@@ -58,6 +62,66 @@ def text(path):
         return Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def live_evidence(cmdline,casper_marker,mounts,media_trees=()):
+    """Conservative identity for newer stock ISOs which omit boot=casper.
+
+    Alternative proof requires both an overlay root and a mounted read-only
+    ISO filesystem at a canonical live-medium mountpoint and the actual
+    casper/live kernel path or corresponding mounted kernel+initrd tree; an installed root
+    with an inserted DVD or an arbitrary overlay alone is not enough.
+    """
+    tokens=cmdline.split()
+    explicit=any(v in ("boot=live","boot=casper") for v in tokens)
+    root_type="";media=[]
+    for row in mounts.splitlines():
+        v=row.split()
+        if len(v)<4:continue
+        device,target,fstype,opts=v[:4]
+        if target=="/":root_type=fstype
+        if (target in ("/cdrom","/run/live/medium","/run/casper/medium")
+                and fstype in ("iso9660","udf") and "ro" in opts.split(",")):
+            media.append({"device":device,"target":target,"fstype":fstype,"readonly":True})
+    kernel_arg=next((t for t in tokens if t.startswith(("BOOT_IMAGE=/casper/vmlinuz","BOOT_IMAGE=/live/vmlinuz"))),"")
+    trees=set(media_trees)
+    tree_proven=any(all(m["target"]+"/"+part in trees for part in pair)
+        for m in media for pair in (("casper/vmlinuz","casper/initrd"),
+                                    ("live/vmlinuz","live/initrd"),("live/vmlinuz.efi","live/initrd")))
+    overlay_medium=(root_type in ("overlay","overlayfs","aufs") and bool(media)
+                    and bool(kernel_arg or tree_proven))
+    return {"verified":bool(explicit or casper_marker or overlay_medium),
+            "explicit_live_boot_arg":explicit,"casper_runtime_marker":bool(casper_marker),
+            "root_fstype":root_type,"readonly_live_mediums":media,"live_kernel_argument":kernel_arg,
+            "canonical_media_tree_verified":tree_proven,"overlay_with_readonly_live_medium":overlay_medium}
+
+
+def preflight_failure(reason,fields):
+    # This function is invoked only after the exact isolated DMI/nonce gate.
+    if not GATE or not re.fullmatch(r"[A-HJ-NP-Z2-9]{16}",GATE):
+        raise SystemExit(reason)
+    result=dict(base,gate_nonce=GATE,complete=False,instrumentation_error=reason,**fields)
+    event("instrumentation_error",reason=reason)
+    write_result(result)
+    raise SystemExit(reason)
+
+
+def record_probe_exception(error):
+    if not GATE or not re.fullmatch(r"[A-HJ-NP-Z2-9]{16}",GATE):return
+    result=dict(base,gate_nonce=GATE)
+    try:
+        prior=ROOT/"result.json"
+        if prior.is_file() and prior.stat().st_size<=2*1024*1024:
+            value=json.loads(prior.read_text(encoding="utf-8"))
+            if (isinstance(value,dict) and value.get("phase")=="stock live"
+                    and value.get("gate_nonce")==GATE):
+                result=value
+    except (OSError,ValueError):pass
+    # Preserve already measured phases; a later task error is not a reason to
+    # erase actual data or to claim that the failed task passed.
+    result.update(complete=False,instrumentation_error=type(error).__name__)
+    event("instrumentation_error",exception=type(error).__name__)
+    write_result(result)
 
 
 def mem():
@@ -196,16 +260,21 @@ def main():
     # This test never runs in a user's actual installed desktop.
     if text("/sys/class/dmi/id/product_name").strip() != "MingCrossDistroLive":
         raise SystemExit("not the isolated comparison VM")
-    cmdline = text("/proc/cmdline").strip()
-    if "boot=live" not in cmdline and "boot=casper" not in cmdline and not Path("/run/casper").exists():
-        raise SystemExit("stock Live session not proven")
-    if not base["display"] or not base["desktop"]:
-        raise SystemExit("not a graphical desktop session")
     GATE=text(ROOT / "gate.txt").strip()
     if not re.fullmatch(r"[A-HJ-NP-Z2-9]{16}",GATE):
         raise SystemExit("unique lab evidence nonce absent")
+    cmdline=text("/proc/cmdline").strip()
+    trees=[target+"/"+name
+           for target in ("/cdrom","/run/live/medium","/run/casper/medium")
+           for name in ("casper/vmlinuz","casper/initrd","live/vmlinuz","live/vmlinuz.efi","live/initrd")
+           if Path(target+"/"+name).is_file()]
+    proof=live_evidence(cmdline,Path("/run/casper").exists(),text("/proc/mounts"),trees)
+    if not proof["verified"]:
+        preflight_failure("stock Live session not proven",{"proc_cmdline":cmdline,"live_proof":proof})
+    if not base["display"] or not base["desktop"]:
+        preflight_failure("not a graphical desktop session",{"proc_cmdline":cmdline,"live_proof":proof})
     result = dict(base,gate_nonce=GATE)
-    result.update(proc_cmdline=cmdline, os_release=text("/etc/os-release"),
+    result.update(proc_cmdline=cmdline,live_proof=proof, os_release=text("/etc/os-release"),
                   version=command_output(["uname", "-a"]),
                   browser_default=command_output(["xdg-mime", "query", "default", "x-scheme-handler/http"]),
                   xrandr=command_output(["xrandr", "--current"]),
@@ -248,7 +317,6 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         try:
-            event("instrumentation_error", exception=type(error).__name__)
-            write_result({"complete": False, "instrumentation_error": type(error).__name__})
+            record_probe_exception(error)
         finally:
             raise

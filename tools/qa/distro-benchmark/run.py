@@ -345,10 +345,21 @@ class Guest:
             self.stream.close()
         if self.sock:
             self.sock.close()
-        # Read the FAT only after the guest stopped.
-        for name in ("result.json", "events.jsonl"):
-            subprocess.run(["mcopy", "-i", str(self.evidence), "::"+name, str(self.out / ("guest-"+name))],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        # Read the FAT only after the guest stopped. Preserve each individual
+        # extraction outcome; absence of a guest file is not a zero measurement.
+        receipts=[]
+        for name in ("result.json","events.jsonl","launcher-status.txt","launcher-output.txt"):
+            target=self.out/("guest-"+name)
+            try:
+                r=subprocess.run(["mcopy","-i",str(self.evidence),"::"+name,str(target)],
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=15,check=False)
+                copied=r.returncode==0 and target.is_file()
+                receipts.append({"member":name,"copied":copied,"returncode":r.returncode,
+                    "bytes":target.stat().st_size if copied else None,
+                    "error":r.stderr.decode("utf-8",errors="replace")[:180] if r.stderr else ""})
+            except (OSError,subprocess.TimeoutExpired) as error:
+                receipts.append({"member":name,"copied":False,"error":type(error).__name__})
+        write(self.out/"fat-readback.json",{"only_after_guest_stop":True,"members":receipts})
 
 
 def ocr(path):
@@ -563,7 +574,7 @@ def boot_live(g, distro):
             else:
                 reference_candidate=None
         if not launched and g.reference is not None and terminal_attempts>0:
-            box=changed_window(g.reference,path)
+            box=changed_window(g.reference,path,distro)
             if box:
                 g.capture("launcher-candidate-window")
                 result["terminal_window_geometry"]={"frame":path.name,"bounds":list(box)}
@@ -653,8 +664,23 @@ def collect(g,result,distro):
 def align_guest_events(result,guest,events,token):
     """Map host/guest UTC only when the guest start matches real launch time."""
     gate=result.get("idle_gate",{})
-    if not gate.get("authorized") or not guest.get("complete") or guest.get("gate_nonce")!=token:
+    if not gate.get("authorized") or guest.get("gate_nonce")!=token:
         return {"eligible":False,"reason":"guest proof or clean desktop gate unavailable"}
+    # A successful later browser/file task is not a precondition for a full,
+    # separately proven idle window. Incomplete idle samples remain a hard
+    # rejection even if another stage reports complete.
+    idle=guest.get("idle",{}).get("samples",[])
+    if not isinstance(idle,list) or len(idle)!=31:
+        return {"eligible":False,"reason":"idle sample series incomplete"}
+    elapsed=[r.get("elapsed_ms") if isinstance(r,dict) else None for r in idle]
+    if not (all(type(v) is int for v in elapsed) and 0<=elapsed[0]<=1000 and
+            59900<=elapsed[-1]<=62000 and all(a<b for a,b in zip(elapsed,elapsed[1:]))):
+        return {"eligible":False,"reason":"idle sample series timing invalid"}
+    for sample in idle:
+        m=sample.get("memory_kib",{})
+        total,available=m.get("MemTotal"),m.get("MemAvailable")
+        if type(total) is not int or type(available) is not int or not 0<=available<=total:
+            return {"eligible":False,"reason":"invalid actual guest memory sample"}
     event={e.get("event"):e for e in events if e.get("gate_nonce")==token}
     begin=event.get("desktop_session_verified",{}).get("guest_epoch_ns")
     start=event.get("idle_start",{}).get("guest_epoch_ns")
@@ -748,12 +774,13 @@ def main():
                             try:
                                 parsed=json.loads(guest_result.read_text())
                                 current=json.loads(observation.read_text())
-                                if parsed.get("phase")=="stock live" and parsed.get("complete") is True and parsed.get("gate_nonce")==g.gate_token:
-                                    current["guest_fat_complete"]=True
+                                if parsed.get("phase")=="stock live" and parsed.get("gate_nonce")==g.gate_token:
+                                    current["guest_fat_complete"]=parsed.get("complete") is True
                                     events_path=evidence/"guest-events.jsonl"
                                     events=[json.loads(row) for row in events_path.read_text().splitlines()] if events_path.is_file() else []
                                     current["guest_host_alignment"]=align_guest_events(current,parsed,events,g.gate_token)
-                                    current["status"]="guest completed (FAT readback); matched screenshots require independent review"
+                                    current["status"]=("guest completed (FAT readback); matched screenshots require independent review"
+                                                       if current["guest_fat_complete"] else "guest returned partial/diagnostic FAT record; evaluate each proven phase separately")
                                     write(observation,current)
                             except (ValueError,OSError):
                                 pass
