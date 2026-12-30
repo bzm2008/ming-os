@@ -1,14 +1,14 @@
-name: Ming 27 isolated boot animation witness
+name: Ming 27 candidate 21 isolated boot animation witness
 on:
   push:
-    branches: [dot/ming27-bootsplash-qa]
+    branches: [dot/ming27-bootsplash-qa21]
     paths: ['tools/qa/bootsplash27/request']
 permissions:
   actions: read
   contents: read
 jobs:
   witness:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-bootsplash-qa'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-bootsplash-qa21'
     runs-on: ubuntu-24.04
     timeout-minutes: 42
     strategy:
@@ -29,6 +29,9 @@ jobs:
           read -r run sha digest bytes extra < tools/qa/bootsplash27/request
           [[ -z "$extra" && $(wc -l < tools/qa/bootsplash27/request) == 1 ]]
           [[ "$run" =~ ^[1-9][0-9]{5,16}$ && "$sha" =~ ^[a-f0-9]{40}$ && "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          [[ "$run" == 52740452920 && "$sha" == 88076bee2dadcfba1982806bf683d6c0692c1ca5 ]]
+          [[ "$(head -n 1 tools/vm27/preservation-request)" == "$run $sha $digest $bytes" ]]
+          [[ "$(tail -n 1 tools/vm27/preservation-request)" == slots && $(wc -l < tools/vm27/preservation-request) == 2 ]]
           git merge-base --is-ancestor "$sha" HEAD || {
             printf '%s\n' 'QA code must descend from the exact product source'; exit 1;
           }
@@ -37,7 +40,7 @@ jobs:
               .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml")
             | {id,head_sha,head_branch,path}' > "$RUNNER_TEMP/report/source.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
-            [.jobs[] | select(.name=="image" and .conclusion=="success")] | select(length==1)
+            [.jobs[] | select(.id==163232077010 and .name=="image" and .conclusion=="success")] | select(length==1)
             | .[0] | {id,name,conclusion}' > "$RUNNER_TEMP/report/job.json"
           gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"

@@ -1,14 +1,14 @@
-name: Ming 27 release same-disk upgrade and rollback
+name: Ming 27 candidate 21 same-disk boot animation and rollback
 on:
   push:
-    branches: [codex/ming-os-27-release]
-    paths: ['tools/vm27/preservation-request', 'tools/vm27/preservation-recheck']
+    branches: [dot/ming27-bootsplash-qa21]
+    paths: ['tools/qa/bootsplash27/request', 'tools/vm27/preservation-request']
 permissions:
   actions: read
   contents: read
 jobs:
   preservation:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-release'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-bootsplash-qa21'
     runs-on: ubuntu-24.04
     timeout-minutes: 85
     strategy:
@@ -17,10 +17,23 @@ jobs:
         baseline: [c04, preview1]
     env:
       BASELINE: ${{ matrix.baseline }}
+      MING_BOOT_SPLASH_WITNESS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          fetch-depth: 12
+      - name: Require a shared exact candidate-21 pin and slots-only scope
+        run: |
+          set -Eeuo pipefail
+          read -r run sha digest bytes extra < tools/qa/bootsplash27/request
+          [[ -z "$extra" && $(wc -l < tools/qa/bootsplash27/request) == 1 ]]
+          [[ "$run" == 52740452920 && "$sha" == 88076bee2dadcfba1982806bf683d6c0692c1ca5 ]]
+          [[ "$digest" =~ ^[a-f0-9]{64}$ && "$bytes" =~ ^[1-9][0-9]{8,9}$ ]]
+          [[ "$(head -n 1 tools/vm27/preservation-request)" == "$run $sha $digest $bytes" ]]
+          [[ "$(tail -n 1 tools/vm27/preservation-request)" == slots && $(wc -l < tools/vm27/preservation-request) == 2 ]]
+          git merge-base --is-ancestor "$sha" HEAD
+          test -s tools/iso27/bootsplash/migrate-menu.py
       - id: scope
         name: Limit a targeted retry to the requested experiment
         run: python3 -B tools/vm27/preservation_pin.py plan "$BASELINE" >> "$GITHUB_OUTPUT"
@@ -37,8 +50,14 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg commit "$commit" --arg branch "$2" '
               .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$commit and .head_branch==$branch
               and .path==".github/workflows/ming-27-iso.yml"'
-            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
-              any(.jobs[]; .name=="image" and .conclusion=="success")'
+            if [[ "$1" == candidate ]]; then
+              [[ "$run" == 52740452920 && "$sha" == 88076bee2dadcfba1982806bf683d6c0692c1ca5 ]]
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+                [.jobs[] | select(.id==163232077010 and .name=="image" and .conclusion=="success")] | length==1'
+            else
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+                any(.jobs[]; .name=="image" and .conclusion=="success")'
+            fi
             gh run download "$run" -n "ming27-$3-$commit" --dir "$RUNNER_TEMP/$1"
             jq -e --arg commit "$commit" --arg sha "$digest" --argjson size "$size" '
               .architecture=="amd64" and .source_commit==$commit and .iso_sha256==$sha
@@ -63,10 +82,10 @@ jobs:
         if: steps.scope.outputs.vm == 'true'
         timeout-minutes: 45
         run: |
-          splash=0
-          if [[ -s tools/iso27/bootsplash/migrate-menu.py ]]; then splash=1; fi
+          test "$MING_BOOT_SPLASH_WITNESS" = 1
+          test -s tools/iso27/bootsplash/migrate-menu.py
           sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
-            MING_BOOT_SPLASH_WITNESS="$splash" \
+            MING_BOOT_SPLASH_WITNESS=1 \
             GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             GITHUB_SHA="$GITHUB_SHA" BASELINE="$BASELINE" LIBGUESTFS_BACKEND=direct \
             /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"

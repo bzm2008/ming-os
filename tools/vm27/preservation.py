@@ -35,7 +35,9 @@ def guard():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0 and owner_probe.private_network()
             and os.getenv("GITHUB_ACTIONS") == os.getenv("CI") == "true"
             and os.getenv("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-release"
+            and (os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-release"
+                 or (os.getenv("GITHUB_REF") == "refs/heads/dot/ming27-bootsplash-qa21"
+                     and os.getenv("MING_BOOT_SPLASH_WITNESS") == "1"))
             and Path("/dev/kvm").is_char_device() and os.getenv("LIBGUESTFS_BACKEND") == "direct")
 
 

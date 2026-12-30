@@ -61,3 +61,26 @@ animation acceptance. The existing interrupted staging, health-rejected
 candidate, user profile continuity, one-shot return, saved target,
 cryptographic identity, secondary device and original account checks
 remain mandatory. None of these checks writes the GRUB menu.
+
+## Candidate 21 isolated execution plan (not yet armed)
+
+The QA-only branch is `dot/ming27-bootsplash-qa21`, based on exact product
+commit `88076bee2dadcfba1982806bf683d6c0692c1ca5`. Both QA workflows
+require product image run `52740452920`, exact image job `163232077010`
+with success, and the same verified full ISO digest and byte count. They
+use the existing artifact and do not build a replacement.
+
+After the image job has succeeded and the exact artifact receipt has
+been independently verified, write the same single-line pin to
+`tools/qa/bootsplash27/request` and the first line of
+`tools/vm27/preservation-request`; the latter must also contain a second
+line, `slots`. Commit these two pins together. A single push to the exact
+QA-only branch then triggers the optical/installed/secure boot witness
+and the existing two-baseline same-disk preservation jobs. The slots-only
+request prevents duplicate independent OSTree experiments. Main product
+CI and the four general install/desktop lanes are not retriggered.
+
+Do not publish placeholder values or begin this run before the image job
+and both SHA256/byte count are verified. The current preparation commit
+contains no new armed request; the existing inherited preservation pin
+is deliberately left untouched until the exact candidate21 pin arrives.
