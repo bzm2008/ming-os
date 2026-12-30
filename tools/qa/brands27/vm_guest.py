@@ -48,6 +48,11 @@ WPS_FLAGS = (tuple("wps_hit_" + kind + "_" + form for kind, _ in WPS_MARKERS
                 "wps_hit_nnp", "wps_hit_incomplete"))
 
 
+PROTECTED = "wps_protected_remove"
+PROTECTED_FLAGS = ("wps_namespace_checked", "wps_source_checked", "wps_version_checked",
+                   "wps_default_cancel", "wps_dialog_dismissed", "wps_cancel_unchanged",
+                   "wps_explicit_remove", "wps_version_request", "wps_remove_ui",
+                   "wps_cancel_required", "wps_check_failed")
 DEPLOY = "wps_install_remove_only"
 DEPLOY_BUILD = "2700-release-3f820701a94f-20261230T033054Z"
 DEPLOY_MARK = base.ROOT / "wps-deployment"
@@ -61,7 +66,8 @@ DEPLOY_FLAGS = ("deployment_only", "deployment_entry_only", "deployment_warning"
 def configure():
     # Extend only the QA fixture. No modifications to the Store, desktop or policy.
     base.PHASES = ("old", "retry", "reopen", "remove")
-    base.FLAGS += picker.FLAGS + WPS_FLAGS + DEPLOY_FLAGS
+    base.FLAGS += picker.FLAGS + WPS_FLAGS + DEPLOY_FLAGS + PROTECTED_FLAGS
+    base.ERRORS += ("protected-removal-boundary", "wps-precheck", "wps-remove-failed")
     base.ERRORS += ("deployment-boundary", "deployment-activity", "deployment-review-timeout")
     base.COUNTS += ("wps_hit_seccomp_mode",)
     base.ERRORS += picker.ERRORS
@@ -99,7 +105,12 @@ def stamp(path):
 
 def matching_request(plan, phase):
     if phase == "remove":
-        return ORIGINAL_MATCH(plan, phase)
+        matched = ORIGINAL_MATCH(plan, phase)
+        if matched and plan.get(PROTECTED):
+            proof()
+            require(base.data.get("wps_explicit_remove") is True, "protected-removal-boundary")
+            base.data["wps_version_request"] = True
+        return matched
     uid = os.getuid()
     runtime = Path("/run/user") / str(uid)
     require(os.environ.get("XDG_RUNTIME_DIR") == str(runtime), "request")
@@ -408,7 +419,7 @@ def wps_hit_status(path):
 
 
 def launch(data, plan):
-    require(DEPLOY not in plan, "deployment-boundary")
+    require(DEPLOY not in plan and PROTECTED not in plan, "deployment-boundary")
     app = plan["app"]
     staging(data)
     require(data["staging_clean"], "staging-residue")
@@ -566,6 +577,13 @@ class Session(base.Session):
 
 
 def deployment_guard(plan, build, phase):
+    if PROTECTED in plan:
+        import wps_protection as guard
+        guard.identity(json.loads(guard.trusted(Path("/etc/ming-os-build.json"))), plan)
+        require(phase in ("old", "reopen", "remove") and picker.pinned(plan)
+                and guard.trusted(DEPLOY_MARK, 128) == build.encode() == guard.PIN["build"].encode(),
+                "protected-removal-boundary")
+        return True
     enabled = plan.get(DEPLOY) is True
     require((DEPLOY not in plan or enabled) and os.path.lexists(DEPLOY_MARK) == enabled, "deployment-boundary")
     if enabled:
@@ -604,8 +622,9 @@ def watch_deployment(data, services=True):
 
 def installed_entry_only(data, plan):
     """Replacement only for the QA post-transaction hook; no Gio launch."""
-    require(plan.get(DEPLOY) is True and picker.pinned(plan) and base.phase in ("old", "reopen"),
-            "deployment-boundary")
+    allowed = (plan.get(DEPLOY) is True and base.phase in ("old", "reopen")
+               or plan.get(PROTECTED) is True and base.phase in ("old", "reopen", "remove"))
+    require(allowed and picker.pinned(plan), "deployment-boundary")
     watch_deployment(data)
     require(not base.check["vendor_processes"]("wps"), "auto-started")
     owned = set(base.check["run"]("dpkg-query", "-L", picker.PACKAGE).splitlines())
@@ -694,6 +713,8 @@ class DeploymentSession(Session):
                 state.get("version") == picker.VERSION and state.get("architecture") == "amd64")
             remove = ui["button"](row, "卸载")
             data["deployment_remove_button"] = bool(remove and getattr(remove, "store_action", "") == "remove")
+            if isinstance(self, ProtectedSession):
+                return self.open_confirmation(main, row, remove)
             # In image 11 create_transaction uses the catalog version, not
             # _installed_state. This local artifact has no catalog version.
             data["deployment_version_bound"] = bool(item.get("version") == picker.VERSION)
@@ -725,6 +746,152 @@ class DeploymentSession(Session):
                 return self.cold_review()
             require(base.phase == "old", "deployment-boundary")
             return super().tick()
+        except Exception as exc:
+            base.failed(exc)
+
+
+def proof():
+    import wps_protection as guard
+    require(base.plan.get(PROTECTED) is True and base.phase in ("reopen", "remove"),
+            "protected-removal-boundary")
+    try:
+        guard.check_proof(base.phase)
+    except Exception:
+        base.data["wps_check_failed"] = True
+        raise RuntimeError("wps-precheck") from None
+    base.data["wps_namespace_checked"] = True
+
+
+def protected_preflight(data, plan, phase):
+    require(phase == base.phase and phase in ("reopen", "remove")
+            and plan.get(PROTECTED) is True and picker.pinned(plan), "protected-removal-boundary")
+    preflight(data, plan, "reopen")
+    proof()
+
+
+def verified_dialog(dialog, Adw):
+    text = ("版本 " + picker.VERSION + "\n\n此版本原有的卸载脚本会清理其他用户的设置。"
+            "商店将隔离用户目录并检查当前版本。如无法确认保护已生效，将停止卸载。"
+            "请先保存文档并完全退出 WPS。")
+    return (dialog.get_heading() == "卸载WPS Office？" and dialog.get_body() == text
+            and dialog.get_default_response() == dialog.get_close_response() == "cancel"
+            and dialog.get_response_label("cancel") == "取消"
+            and dialog.get_response_label("accept") == "检查后卸载"
+            and dialog.get_response_appearance("accept") == Adw.ResponseAppearance.DESTRUCTIVE)
+
+
+def removal_state():
+    proof()
+    watch_deployment(base.data)
+    staging(base.data)
+    requests = Path(os.environ["XDG_RUNTIME_DIR"]) / "ming-os/store/requests"
+    require(base.marker() and base.data.get("staging_clean") and not base.owner["focused_agent"]()
+            and not base.check["vendor_processes"]("wps") and not base.check["run"]("dpkg", "--audit")
+            and base.check["package_state"](picker.PACKAGE) ==
+            dict(installed=True, version=picker.VERSION, architecture="amd64")
+            and (not os.path.lexists(requests) or requests.resolve() == requests
+                 and requests.is_dir() and not any(requests.glob("*.json"))), "protected-removal-boundary")
+    files = (Path("/var/lib/dpkg/status"), Path("/var/lib/apt/extended_states"),
+             Path("/var/log/dpkg.log"), Path("/var/log/ming-package-installer.log"), base.JOURNAL)
+    return tuple(stamp(path) if os.path.lexists(path) else None for path in files)
+
+
+class ProtectedSession(DeploymentSession):
+    """Two separate cold boots. Only the final boot has an authorization event."""
+    def finish_review(self):
+        raise RuntimeError("protected-removal-boundary")
+
+    def open_confirmation(self, main, row, button):
+        data = base.data
+        item = row._detail_item
+        require(data.get("deployment_exact_version") and data.get("deployment_apt_remove")
+                and data.get("deployment_remove_button") and item.get("name") == "WPS Office"
+                and picker.product_row(item) and item.get("protected") is False
+                and button.get_label() == "卸载" and button.get_root() is main and main.is_active(),
+                "protected-removal-boundary")
+        self.before = removal_state()
+        data.update(wps_source_checked=True, wps_version_checked=True, catalog_hit=True,
+                    removal_entry_verified=True, wps_cancel_required=base.phase == "reopen")
+        self.main, self.step = main, "confirm"
+        base.ui["activate"](button)
+        return True
+
+    def confirm(self):
+        windows = [w for w in base.Gtk.Window.list_toplevels() if w.get_mapped() and w.is_active()]
+        if not windows or windows == [self.main]:
+            return
+        require(len(windows) == 1, "protected-removal-boundary")
+        dialog, = windows
+        require(isinstance(dialog, base.Adw.MessageDialog) and dialog.get_transient_for() == self.main
+                and verified_dialog(dialog, base.Adw), "protected-removal-boundary")
+        base.data["wps_default_cancel"] = True
+        cancel = base.phase == "reopen"
+        button = base.ui["button"](dialog, "取消" if cancel else "检查后卸载")
+        require(button and button.get_root() is dialog and self.before == removal_state()
+                and dialog.is_active() and verified_dialog(dialog, base.Adw)
+                and base.check["run"]("/usr/bin/xdotool", "getactivewindow", "getwindowpid")
+                == str(os.getpid()), "protected-removal-boundary")
+        self.start = time.monotonic()
+        if cancel:
+            self.step = "cancelled"
+        else:
+            require(base.phase == "remove", "protected-removal-boundary")
+            self.step, self.reason = "prompt", "request"
+            base.data.update(wps_explicit_remove=True, deployment_remove_submitted=True)
+            base.mark("review")
+        base.ui["activate"](button)
+
+    def cancelled(self):
+        if time.monotonic() - self.start < 1 or not self.main.is_active():
+            return
+        require(self.before == removal_state() and self.initial == base.profile("wps"), "state")
+        base.data.update(wps_dialog_dismissed=True, wps_cancel_unchanged=True,
+                         marker_retained=True, audit_clean=True, deployment_no_mutation=True,
+                         deployment_remove_submitted=False)
+        base.finish("done")
+
+    def readback(self, main, age):
+        # Only inspect installed Store controls after the authentication handoff.
+        require(base.phase == "remove" and base.data.get("wps_version_request"), "request")
+        if age < 2.9:
+            require(base.owner["focused_agent"](), "focus-lost")
+            return
+        if base.owner["focused_agent"]():
+            require(age < 16, "authorization-timeout")
+            return
+        if not main or not base.journal(base.plan, "remove"):
+            return
+        if "已卸载" not in base.ui["labels"](main) or not base.ui["button"](main, "获取 WPS"):
+            return
+        staging(base.data)
+        require(not base.check["package_state"](picker.PACKAGE)["installed"]
+                and not base.check["run"]("dpkg", "--audit") and base.marker()
+                and not os.path.lexists(Path("/usr/share/applications") / base.plan["desktop"])
+                and base.data.get("staging_clean") and self.initial == base.profile("wps"),
+                "wps-remove-failed")
+        watch_deployment(base.data)
+        base.data.update(removed=True, package_readback=True, audit_clean=True, marker_retained=True,
+                         store_journal=True, authenticated=True, wps_remove_ui=True)
+        base.mark("transaction")
+        base.finish("done")
+
+    def tick(self):
+        try:
+            watch_deployment(base.data, services=False)
+            if self.step in ("prompt", "transaction"):
+                require(base.phase == "remove", "protected-removal-boundary")
+                return base.Session.tick(self)
+            require(time.monotonic() - self.start < 55 and not base.owner["focused_agent"](),
+                    "deployment-review-timeout")
+            if self.step == "review":
+                return self.cold_review()
+            if self.step == "confirm":
+                self.confirm()
+            elif self.step == "cancelled":
+                self.cancelled()
+            else:
+                raise RuntimeError("protected-removal-boundary")
+            return True
         except Exception as exc:
             base.failed(exc)
 
@@ -778,21 +945,30 @@ def main():
         base.check["OWNED_EXECUTABLE_PACKAGES"][app] = base.plan["package"]
         base.ui = runpy.run_path(str(base.ROOT / "vendor_guest.py"), init_globals={
             "Gtk": Gtk, "Atspi": Atspi, "owner": base.owner, "check": base.check})
-        deploy = base.plan.get(DEPLOY) is True
+        protected = base.plan.get(PROTECTED) is True
+        deploy = protected or base.plan.get(DEPLOY) is True
         base.preflight, base.matching_request = preflight, matching_request
+        if protected and observed in ("reopen", "remove"):
+            # Both boots start from the same verified installed state. Neither
+            # may enter the catalog-removal path for a generic network package.
+            base.preflight = protected_preflight
         base.launch = installed_entry_only if deploy else launch
         if deploy:
             base.data["deployment_only"] = True
             watch_deployment(base.data)
         Atspi.init()
         time.sleep(5)
-        session = DeploymentSession() if deploy else Session()
+        session = (ProtectedSession() if protected and observed != "old"
+                   else DeploymentSession() if deploy else Session())
         if observed == "old" and app == "wps" and not base.plan["legacy"]:
             picker.before_install(base, build)
             session.start = time.monotonic()
-        if deploy and observed == "reopen":
+        if deploy and (observed == "reopen" or protected and observed == "remove"):
             installed_entry_only(base.data, base.plan)
             base.data.update(deployment_cold_state=True, deployment_apt_remove=simulate_wps_remove())
+            if protected:
+                require(base.data["deployment_apt_remove"], "apt-plan")
+                base.data.update(apt_only_target=True, apt_actions=1)
             session.start = time.monotonic()
             GLib.timeout_add(230, session.tick)
             sys.argv = [base.STORE]

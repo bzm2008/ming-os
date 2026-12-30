@@ -24,6 +24,7 @@ jobs:
           set -euo pipefail
           python3 -B -m unittest discover -s tests -p test_brand_vm27.py
           python3 -IB -m unittest discover -s tests -p test_brand_vm27_wps_deployment.py
+          python3 -IB -m unittest discover -s tests -p test_brand_vm27_wps_protected.py
           python3 -IB tools/qa/brands27/vm_scope.py select >> "$GITHUB_OUTPUT"
   offline:
     needs: scope
@@ -74,6 +75,12 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e --arg sha "$sha" --argjson run "$run" '
               [.jobs[] | select(.name=="image" and .head_sha==$sha and .run_id==$run and .conclusion=="success")] | length==1'
           fi
+          if jq -e '.wps_protected_remove == true' tools/qa/brands27/vm-request.json >/dev/null; then
+            test "$BRAND" = wps
+            jq -e --argjson run "$run" '.run==$run and .run_attempt==1' "$RUNNER_TEMP/media/profile.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e --arg sha "$sha" --argjson run "$run" '
+              [.jobs[] | select(.name=="image" and .head_sha==$sha and .run_id==$run and .conclusion=="success")] | length==1'
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         if: needs.scope.outputs.mode == 'vm'
@@ -88,6 +95,7 @@ jobs:
             assets/ming_install_review.py
             assets/ming_market27.py
             assets/ming_wps_handoff.py
+            assets/ming_wps_maintenance.py
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
@@ -177,7 +185,15 @@ jobs:
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -B tools/qa/brands27/vm_run.py "$RUNNER_TEMP" "$BRAND"
-          if jq -e '.wps_install_remove_only == true' tools/qa/brands27/vm-request.json >/dev/null; then
+          if jq -e '.wps_protected_remove == true' tools/qa/brands27/vm-request.json >/dev/null; then
+            jq -e '.wps_protected_remove==true and .protected_remove_verified==true and .passed==false
+                    and .stage=="protected-removal-verified" and .launch_attempted==false
+                    and .cancel_disk_verified==true and .installation_verified==true and .release_hold==true
+                    and .long_term_retention_verified==false and .renderer_verified==false
+                    and .remove.root_journal_confirmed==true and .remove.remove_not_purge==true
+                    and .remove.user_samples_retained==true and .remove.root_samples_retained==true
+                    and .deployment_cycle_verified==false and .vendor_functionality_verified==false' "$RUNNER_TEMP/brand-report.json"
+          elif jq -e '.wps_install_remove_only == true' tools/qa/brands27/vm-request.json >/dev/null; then
             jq -e '.wps_install_remove_only==true and .deployment_preflight_verified==true
                     and .installation_verified==true and .cold_installation_verified==true
                     and .stage=="deployment-removal-held" and .remove.submitted==false

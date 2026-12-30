@@ -38,6 +38,11 @@ def require(ok, error="unverified"):
 def request(path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024)
     obj = json.loads(path.read_bytes())
+    if type(obj) is dict and "wps_protected_remove" in obj:
+        # -I excludes this QA script's directory from sys.path.
+        check = runpy.run_path(str(HERE / "wps_protection.py"))
+        check["request"](obj, PINS["wps"])
+        return obj
     if type(obj) is dict and obj.get("mode") == "static":
         require(set(obj) == {"mode", "brands", "attempt"} and obj["brands"] == ["feishu"]
                 and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)

@@ -19,6 +19,7 @@ import vm_guest
 import install_diagnosis as wps_diag
 import vm_evidence as evidence
 import vm_scope as scope
+import wps_cycle as cycle
 from update_fixture import appliance, require
 
 guest = lab.guest
@@ -298,6 +299,10 @@ def prepare(vm):
         g.write(picker, source)
         g.chmod(0o644, picker)
         require(g.read_file(picker) == source and g.statns(picker)["st_uid"] == 0, "picker readback")
+        if vm.plan.get(cycle.guard.MODE):
+            require(json.loads(g.read_file(str(guest.ROOT / "plan.json"))) == vm.plan, "protected plan")
+            cycle.prepare(g, vm, json.loads((vm.out / "build.json").read_bytes()))
+            vm.before_sensitive = sensitive_inventory(g)
         if vm.plan.get(scope.WPS_MODE):
             require(json.loads(g.read_file(str(guest.ROOT / "plan.json"))) == vm.plan, "deployment plan")
             marker = str(vm_guest.DEPLOY_MARK)
@@ -356,6 +361,12 @@ def inspect(vm, phase, complete):
         require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 8192
                 and g.statns(path)["st_uid"] == g.statns(str(guest.HOME))["st_uid"], "guest evidence")
         row["guest"] = data = lab.checked(json.loads(g.read_file(path)))
+        protected_remove = plan.get(cycle.guard.MODE) is True
+        if protected_remove:
+            try:
+                cycle.readback(vm, g, phase, row, sensitive_inventory(g), changes(g))
+            finally:
+                save(vm, phase + "-protection-evidence")
         if plan.get(scope.WPS_MODE):
             deployment_readback(vm, g, phase, row)
         if plan["app"] == "feishu":
@@ -387,7 +398,19 @@ def inspect(vm, phase, complete):
             deployment = row["deployment"]
             require(deployment["shipped"] == deployment["present"]
                     and (not deployment["present"] or deployment["file_verified"]), "unexpected deployment plugin")
-        if plan.get(scope.WPS_MODE) and complete:
+        if protected_remove and complete:
+            require(row["events"] == cycle.order(phase) and data.get("deployment_checked")
+                    and data.get("deployment_entry_only") and data.get("deployment_only")
+                    and not data.get("window_stable"), "protected scope")
+            if phase != "old":
+                require(all(data.get(k) is True for k in (
+                    "wps_default_cancel", "wps_source_checked", "wps_version_checked",
+                    "deployment_card", "deployment_detail", "deployment_installed_tab",
+                    "deployment_exact_version", "deployment_remove_button", "deployment_apt_remove")),
+                    "missing user review")
+            if phase == "remove":
+                cycle.removed(g, row, evidence.appended(g, vm.logs, "dpkg"))
+        if (plan.get(scope.WPS_MODE) or protected_remove and phase != "remove") and complete:
             disk = row["disk_evidence"]
             require(row["events"] == deployment_order(phase) and row["installed_on_disk"]
                     and row["reviewed_removal_scripts_intact"] and data.get("deployment_checked")
@@ -416,6 +439,10 @@ def inspect(vm, phase, complete):
             require(row["submitted"] and data["authenticated"] and data["store_journal"]
                     and data["package_readback"] and "transaction" in row["events"], "transaction")
         if phase == "remove":
+            if protected_remove:
+                require(complete and data.get("wps_remove_ui") and data.get("wps_version_request"),
+                        "protected UI readback")
+                row["protected_readback"] = True
             return
         desktop = "/usr/share/applications/" + plan["desktop"]
         require(g.is_file(desktop) and g.realpath(desktop) == desktop and g.statns(desktop)["st_uid"] == 0
@@ -442,6 +469,8 @@ def inspect(vm, phase, complete):
             vm.report.update(installation_verified=True, installed_at_mib=vm.memory)
         if plan["app"] == "feishu" and complete:
             require(data["alias_verified"], "publisher alias mismatch")
+        if protected_remove and complete:
+            row["protected_readback"] = True
         row["window_verified"] = bool(complete and window_evidence(data))
         row["renderer_verified"] = renderer_evidence(data)
         row["normal_exit_verified"] = (row["window_verified"] and data.get("window_closed") is True
@@ -490,14 +519,15 @@ def exercise(vm, secret):
     prepare(vm)
     install = "old"
     deploy = vm.plan.get(scope.WPS_MODE) is True
-    phases = ("old", "reopen") if deploy else guest.PHASES
+    protected_remove = vm.plan.get(cycle.guard.MODE) is True
+    phases = ("old", "reopen", "remove") if protected_remove else ("old", "reopen") if deploy else guest.PHASES
     for phase in phases:
         if phase == "retry":
             if not can_retry(vm.plan, vm.report["old"]):
                 continue
             install = phase
             vm.memory = RETRY_MIB
-        if (phase == "remove" and not vm.report["store_removal_supported"]
+        if (phase == "remove" and not protected_remove and not vm.report["store_removal_supported"]
                 and not vm.report["reopen"].get("guest", {}).get("removal_entry_verified")):
             vm.report["remove"] = {"verified": False, "reason": "no-reviewed-catalog-action"}
             break
@@ -514,7 +544,8 @@ def exercise(vm, secret):
         row["relay_guard"] = boot_status(vm.work / (phase + ".serial"))
         save(vm, phase + "-awaiting-session")
         try:
-            with patch.object(lab, "order", deployment_order if deploy else order):
+            expected = cycle.order if protected_remove else deployment_order if deploy else order
+            with patch.object(lab, "order", expected):
                 complete = lab.observe(vm, phase, secret)
         except RuntimeError as exc:
             if row["events"] or row.get("submitted") or str(exc) != "timeout":
@@ -534,6 +565,13 @@ def exercise(vm, secret):
             return
         save(vm, phase + "-readback")
         inspect(vm, phase, complete)
+        if protected_remove and complete and phase in ("old", "reopen"):
+            if phase == "reopen":
+                vm.report["cancel_disk_verified"] = row["cancel_disk_unchanged"]
+            # The regular helper asserts clean shutdown, one standalone
+            # disposable disk, no backing file and read-only /home.
+            with appliance(vm, False) as (g, build):
+                cycle.offline_arm(g, vm, phase, build)
         if phase == "remove" and complete:
             require(row["guest"]["removal_entry_verified"], "unverified removal")
             lab.inspect(vm, phase, complete)
@@ -542,6 +580,10 @@ def exercise(vm, secret):
         if not complete and not (phase == "old" and can_retry(vm.plan, row)):
             save(vm, phase + "-failed")
             return
+    if protected_remove:
+        cycle.finish(vm.report)
+        save(vm, "protected-removal-verified")
+        return
     if deploy:
         deployment_result(vm.report)
         save(vm, "deployment-removal-held" if vm.report["deployment_preflight_verified"]
@@ -573,6 +615,8 @@ def main(folder, app):
     require(build["iso_size"] == int(length), "image size")
     plan = scope.plan(app, folder / "packet", sha)
     scope.bind_deployment(request, build, plan)
+    if cycle.guard.MODE in request:
+        cycle.bind(request, scope.PINS["wps"], plan, build)
     medium = folder / "brand.iso"
     require(medium.resolve() == medium and medium.is_file() and medium.stat().st_nlink == 1, "input medium")
     report["maintainer_signal_lines"] = evidence.checked_static(plan["old"]["payload"]["control_signals"], scope.PINS[app])
@@ -590,6 +634,8 @@ def main(folder, app):
                   online_store_verified=False, vendor_functionality_verified=False, publisher_signature_verified=False,
                   scope="offline local DEB only; distinct cold boots, no vendor interaction")
 
+    if plan.get(cycle.guard.MODE):
+        report.update(cycle.report())
     if plan.get(scope.WPS_MODE):
         report.update(deployment_report())
 
@@ -629,7 +675,11 @@ def main(folder, app):
             save(vm, "clean-install")
             with patch.object(owner_probe, "exercise_owner", exercise):
                 run.exercise(vm, iso, 1)
-            if plan.get(scope.WPS_MODE):
+            if plan.get(cycle.guard.MODE):
+                require(vm.report["protected_remove_verified"] and not vm.report["passed"]
+                        and not vm.report["deployment_cycle_verified"] and vm.report["release_hold"],
+                        "protected removal incomplete")
+            elif plan.get(scope.WPS_MODE):
                 require(vm.report["deployment_preflight_verified"] and not vm.report["passed"]
                         and not vm.report["deployment_cycle_verified"] and vm.report["release_hold"],
                         "incomplete deployment")
