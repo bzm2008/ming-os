@@ -32,7 +32,7 @@ MAX = 192 * 1024**2
 
 def select(request):
     require(type(request) is dict and set(request) == {"app", "iso_run", "attempt"}
-            and request["app"] == "saber" and type(request["iso_run"]) is int and request["iso_run"] == RUN
+            and request["app"] in ("saber", "localsend") and type(request["iso_run"]) is int and request["iso_run"] == RUN
             and type(request["attempt"]) is int and 1 <= request["attempt"] <= 99, "request")
 
 
@@ -41,7 +41,48 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def retrieve(directory):
+def pinned_plan(product):
+    if product == "saber":
+        return scope.plan("fuse", COMMIT)
+    proof = HERE / "localsend-audit.json"
+    require(product == "localsend" and proof.resolve() == proof and
+            digest(proof) == "ec365a7a8adf5cacd3b617761a851805d982566b55c4ddcec87cc5890c58e894", "identity")
+    doc = json.loads(proof.read_bytes())
+    require(doc["manifest_sha256"] == scope.static.LOCALSEND_PINS and doc["stage"] == "finish"
+            and doc["brand"] == "localsend" and doc["repository"] == "localsend/localsend"
+            and doc["pair_inspected"] and doc["pair_anonymous_store_verified"]
+            and doc["static_only"] and not doc["release_approved"], "static-proof")
+    selected = dict(repository=doc["repository"])
+    for stage, label in (("old","previous"), ("new","current")):
+        entry = doc["versions"][label]
+        pin = entry["pin"]
+        programs = {row["path"]: row for row in entry["analysis"]["programs"]}
+        require(entry["download_verified"] and entry["source_verified"] and entry["anonymous_store_verified"]
+                and pin == scope.static.catalog()["localsend"][label]
+                and set(programs) == {"AppRun", "AppRun.env", "localsend_app"}
+                and all(not p["signals"] for p in programs.values()), "static-scope")
+        selected[stage] = dict(pin, main_path="localsend_app",
+                               executable_sha256=programs["localsend_app"]["sha256"],
+                               wrapper_sha256=programs["AppRun"]["sha256"],
+                               setup_sha256=programs["AppRun.env"]["sha256"])
+    return selected
+
+
+def external_links(entries):
+    # Inspect metadata only. Never dereference an archive link on the runner.
+    result = []
+    for name, entry in entries.items():
+        if entry.mode[0] != "l":
+            continue
+        dest = posixpath.normpath(posixpath.join(posixpath.dirname(name), entry.link))
+        if dest == ".." or dest.startswith(("../","/")) or not entry.link.isprintable():
+            require(len(result) < 512 and all(re.fullmatch(r"[A-Za-z0-9./+_@ -]{1,350}",v)
+                                             for v in (name, entry.link)), "external-layout")
+            result.append(dict(path=name, target=entry.link, absolute=dest.startswith("/")))
+    return sorted(result,key=lambda r:r["path"])
+
+
+def retrieve(directory, product="saber"):
     # No CI credentials in this step. Both official URLs are immutable inputs
     # from the two earlier, digest-bound metadata and static inspections.
     require(sys.platform == "linux" and sys.flags.isolated and sys.dont_write_bytecode
@@ -51,7 +92,7 @@ def retrieve(directory):
             and os.environ.get("GITHUB_REF") == scope.BRANCH
             and directory.resolve(strict=True) == directory and not directory.stat().st_mode & 0o077
             and directory.stat().st_uid == os.getuid() and not list(directory.iterdir()), "ci-only")
-    plan = scope.plan("fuse", COMMIT)
+    plan = pinned_plan(product)
     for key in ("old", "new"):
         pin = plan[key]
         dest = directory / (key + ".AppImage")
@@ -153,8 +194,16 @@ def scan_image(path, pin, audit, installer):
     offset, runtime = pair.image_offset(installer, path)
     require(len(runtime) == offset, "runtime-incomplete")
     entries, read = listing(path, offset, audit)
-    main = pair.resolve(entries, "AppRun")[0]
-    require(main == "usr/bin/saber" and len(entries) <= 2000, "entry")
+    entrypoint = pair.resolve(entries, "AppRun")[0]
+    main = pin.get("main_path", "usr/bin/saber")
+    require(len(entries) <= 2000, "entry")
+    if main == "localsend_app":
+        require(entrypoint == "AppRun" and pair.resolve(entries, main)[0] == main
+                and hashlib.sha256(read("AppRun")).hexdigest() == pin["wrapper_sha256"]
+                and hashlib.sha256(read("AppRun.env")).hexdigest() == pin["setup_sha256"], "entry")
+    else:
+        require(main == entrypoint == "usr/bin/saber", "entry")
+    links = external_links(entries)
     records = [elf("@runtime", runtime)]
     members = [k for k, v in entries.items() if v.mode[0] == "-"]
     require(sum(entries[k].size for k in members) <= 2**30, "archive-size")
@@ -165,7 +214,7 @@ def scan_image(path, pin, audit, installer):
             records.append(elf(name, data))
     root, = [row for row in records if row["path"] == main]
     require(root["sha256"] == pin["executable_sha256"] and root["machine"] == 62, "app-run")
-    return dict(pin=pin, main=main, regular_members_checked=len(members), elf_count=len(records),
+    return dict(pin=pin, main=main, external_links=links, regular_members_checked=len(members), elf_count=len(records),
                 objects=records, main_requires_max=root["requires_max"],
                 package_requires_max=maxima(v for r in records for v in r["requires_max"].values()))
 
@@ -251,17 +300,17 @@ def compare(image, system):
     return gaps
 
 
-def scan():
+def scan(product="saber"):
     pair.guard()
     require(os.statvfs("/media").f_flag & os.ST_RDONLY and os.statvfs("/tmp").f_flag & os.ST_NOEXEC,
             "isolated-tmpfs")
-    plan = scope.plan("fuse", COMMIT)
+    plan = pinned_plan(product)
     audit = pair.module("portable_squash", ROOT / "tools/qa/beta-audit27/audit.py")
     installer = pair.module("portable_installer", ROOT / "assets/ming-appimage-installer.py")
     iso = Path("/media/ming-os-27.0.0-amd64.iso")
     require(iso.is_file() and not iso.is_symlink() and iso.stat().st_size == ISO_BYTES and digest(iso) == ISO_SHA,
             "candidate")
-    report = dict(schema="ming.portable-abi27.v1", iso_run=RUN, source_commit=COMMIT, iso_sha256=ISO_SHA,
+    report = dict(schema="ming.portable-abi27.v1", app=product, iso_run=RUN, source_commit=COMMIT, iso_sha256=ISO_SHA,
                   rootfs_sha256=ROOT_SHA, complete=False, static_only=True, execution_verified=False,
                   approved=False, signed_repo_remedy_verified=False, stages={})
     with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
@@ -289,16 +338,17 @@ def scan():
 
 if __name__ == "__main__":
     try:
+        path = HERE / "request.json"
+        require(path.resolve(strict=True) == path and path.stat().st_size <= 256, "request")
+        request = json.loads(path.read_bytes())
+        select(request)
         if sys.argv[1:] == ["scan"]:
-            scan()
+            scan(request["app"])
+        elif len(sys.argv) == 3 and sys.argv[1] == "retrieve":
+            retrieve(Path(sys.argv[2]), request["app"])
         else:
-            path = HERE / "request.json"
-            require(path.resolve(strict=True) == path and path.stat().st_size <= 256, "request")
-            select(json.loads(path.read_bytes()))
-            if len(sys.argv) == 3 and sys.argv[1] == "retrieve":
-                retrieve(Path(sys.argv[2]))
-            else:
-                require(sys.argv[1:] == ["select"], "bad-command")
+            require(sys.argv[1:] == ["select"], "bad-command")
+            print("app=" + request["app"])
     except Exception as exc:
         print("ABI audit stopped:", str(exc) if isinstance(exc, scope.static.Refused) else type(exc).__name__,
               file=sys.stderr)

@@ -44,6 +44,20 @@ class StaticABI(unittest.TestCase):
             abi.retrieve(ROOT)
         self.assertEqual(abi.scope.plan("fuse", abi.COMMIT)["old"]["tag"], "v1.37.2")
 
+    def test_local_release_and_external_link_targets_never_followed(self):
+        abi.select({"app":"localsend","iso_run":52569625288,"attempt":1})
+        release = abi.pinned_plan("localsend")
+        self.assertEqual(release["repository"],"localsend/localsend")
+        self.assertEqual(release["new"]["main_path"],"localsend_app")
+        self.assertNotEqual(release["old"]["executable_sha256"],release["new"]["executable_sha256"])
+        link = lambda to:NS(mode="lrwxrwxrwx",link=to)
+        rows=abi.external_links({"app/data":link("../internal"),"share/static":link("/usr/share/doc"),
+                                 "lib/alias":link("../../host"),"AppRun":NS(mode="-rwxr-xr-x")})
+        self.assertEqual(rows,[dict(path="lib/alias",target="../../host",absolute=False),
+                              dict(path="share/static",target="/usr/share/doc",absolute=True)])
+        with self.assertRaises(abi.scope.static.Refused):
+            abi.external_links({"link":link("/path?private=x")})
+
     def test_needs_defines_weak_and_search_paths_are_separate(self):
         row = abi.parse_readelf(ELF)
         self.assertEqual(row["needed"], ["libc.so.6", "libstdc++.so.6"])

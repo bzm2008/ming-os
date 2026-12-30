@@ -1,4 +1,4 @@
-name: Ming 27 Saber ABI evidence against release 08
+name: Ming 27 fixed AppImage ABI evidence against release 08
 on:
   push:
     branches: [codex/ming-os-27-release]
@@ -16,10 +16,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Check exact review scope
+        id: choice
         run: |
           set -euo pipefail
           python3 -IB -m unittest discover -s tests -p test_portable_abi27.py
-          python3 -IB tools/qa/portable-abi27/abi.py select
+          python3 -IB tools/qa/portable-abi27/abi.py select >> "$GITHUB_OUTPUT"
       - name: Retrieve only the verified internal 08 release build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,14 +73,19 @@ jobs:
           test "$(stat -c%s "$RUNNER_TEMP/abi-inspection.json")" -lt 8388608
           jq -e '.schema=="ming.portable-abi27.v1" and .static_only==true and .approved==false
             and .execution_verified==false and .iso_run==52569625288' "$RUNNER_TEMP/abi-inspection.json"
-          cp "$RUNNER_TEMP/abi-inspection.json" "$RUNNER_TEMP/saber-abi.json"
+          case "${{ steps.choice.outputs.app }}" in
+            saber) report=saber-abi.json ;;
+            localsend) report=localsend-abi.json ;;
+            *) exit 1 ;;
+          esac
+          cp "$RUNNER_TEMP/abi-inspection.json" "$RUNNER_TEMP/$report"
           jq -e '.complete and (.stages|length)==2 and all(.stages[]; .elf_count>1 and (.gaps|type)=="array")' \
-            "$RUNNER_TEMP/saber-abi.json"
+            "$RUNNER_TEMP/$report"
       - name: Archive ABI metadata only
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ming27-saber-abi-08-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/saber-abi.json
+          name: ming27-${{ steps.choice.outputs.app }}-abi-08-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/${{ steps.choice.outputs.app }}-abi.json
           if-no-files-found: warn
           retention-days: 14
