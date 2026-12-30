@@ -3,7 +3,6 @@ from pathlib import Path
 import json
 import os
 import re
-import runpy
 import time
 
 ROOT = Path("/usr/local/lib/ming-qa-vendor")
@@ -15,6 +14,8 @@ SETTINGS = ("设置", "设置…", "设置...", "Settings", "Settings…", "Sett
 STATES = ("unavailable", "identity", "screen", "ambiguous", "unsupported", "modal", "consent",
           "inaccessible", "no-help", "no-settings", "changed", "timeout", "unrecognized",
           "settings-checked", "cannot-return")
+COUNTS = ("frames", "bars", "toolbar", "buttons", "menu_controls", "help_labels", "eligible_help",
+          "settings_labels", "visible_controls")
 STEPS = ("cold-owner", "accessible", "menu", "settings", "local-panel", "samples", "returned")
 
 
@@ -42,13 +43,23 @@ def verified_renderer(rows):
 def checked(data, tray):
     # Only finite state, two aggregate role observations and booleans can
     # leave the machine. Nothing read from the vendor UI is copied out.
-    require(type(data) is dict and set(data) == {"state", "steps", "samples", "safe_return", "renderer_verified"})
+    fields = {"state", "steps", "samples", "safe_return", "renderer_verified"}
+    require(type(data) is dict and set(data) in (fields, fields | {"visible"}))
+    if "visible" in data:
+        item = data["visible"]
+        require(type(item) is dict and set(item) == set(COUNTS)
+                and all(type(n) is int and 0 <= n <= 384 for n in item.values())
+                and item["eligible_help"] <= item["help_labels"] <= item["visible_controls"]
+                and item["settings_labels"] <= item["visible_controls"])
     steps, rows = data["steps"], data["samples"]
     require(data["state"] in STATES and type(steps) is list and steps == list(STEPS[:len(steps)])
             and type(rows) is list and len(rows) <= 2 and type(data["safe_return"]) is bool
             and type(data["renderer_verified"]) is bool)
+    before = -1000
     for row in rows:
-        require(tray["checked_passive"]([row])[0]["state"] == "observed")
+        require(tray["checked_passive"]([row])[0]["state"] == "observed"
+                and row["elapsed_ms"] >= before + 1000 and row["elapsed_ms"] <= 16000)
+        before = row["elapsed_ms"]
     full = steps == list(STEPS)
     require((not rows or "local-panel" in steps) and ("samples" not in steps or len(rows) == 2)
             and full == (data["state"] == "settings-checked")
@@ -80,9 +91,21 @@ def app_for(spi, pid, deadline):
     return candidates[0]
 
 
-def scan(spi, app, pid, deadline, panel=False):
+def menu_role(node, spi):
+    role = node.get_role()
+    if role in (spi.Role.MENU, spi.Role.MENU_ITEM):
+        return True
+    # A toolbar's ordinary Help button may open a webpage. Only accept a
+    # declared popup menu on the same toolbar and inspect its children.
+    popup = getattr(spi.StateType, "HAS_POPUP", None)
+    return (role in (spi.Role.PUSH_BUTTON, spi.Role.TOGGLE_BUTTON) and popup is not None
+            and node.get_state_set().contains(popup))
+
+
+def scan(spi, app, pid, deadline, panel=False, counts=None):
     role = spi.Role
     pending = [(app, False, False)]
+    tally = counts if counts is not None else dict.fromkeys(COUNTS, 0)
     visits, help_items, options, panels = 0, [], [], []
     while pending:
         require(time.monotonic() < deadline and visits < 384, "timeout")
@@ -96,6 +119,12 @@ def scan(spi, app, pid, deadline, panel=False):
         require(node.get_process_id() == pid, "changed")
         visible = shown(node, spi)
         if visible:
+            tally["visible_controls"] += 1
+            tally["frames"] += int(kind == role.FRAME)
+            tally["toolbar"] += int(kind == role.TOOL_BAR)
+            tally["bars"] += int(kind == role.MENU_BAR)
+            tally["buttons"] += int(kind in (role.PUSH_BUTTON, role.TOGGLE_BUTTON))
+            tally["menu_controls"] += int(kind in (role.MENU, role.MENU_ITEM))
             if (kind in (role.ALERT, role.DIALOG) or node.get_state_set().contains(spi.StateType.MODAL)):
                 raise Hold("modal")
             if not panel and kind in (role.CHECK_BOX, role.RADIO_BUTTON):
@@ -104,7 +133,10 @@ def scan(spi, app, pid, deadline, panel=False):
                 label = node.get_name() or ""
                 require(not re.search(r"协议|同意|授权|隐私政策|accept|consent|agreement|authorize",
                                       label, flags=re.I), "consent")
-                if kind in (role.MENU, role.MENU_ITEM) and under_bar and label in HELP and enabled(node, spi):
+                tally["help_labels"] += int(label in HELP)
+                tally["settings_labels"] += int(label in SETTINGS)
+                if under_bar and label in HELP and menu_role(node, spi) and enabled(node, spi):
+                    tally["eligible_help"] += 1
                     help_items.append(node)
                     under_help = True
                 if kind == role.MENU_ITEM and under_help and label in SETTINGS and enabled(node, spi):
@@ -116,19 +148,19 @@ def scan(spi, app, pid, deadline, panel=False):
         n = node.get_child_count()
         require(0 <= n <= 96, "unsupported")
         for index in range(n):
-            pending.append((node.get_child_at_index(index), under_bar or kind == role.MENU_BAR, under_help))
+            pending.append((node.get_child_at_index(index), under_bar or kind in (role.MENU_BAR, role.TOOL_BAR), under_help))
     require(len(help_items) <= 1 and len(options) <= 1 and len(panels) <= 1, "ambiguous")
     return help_items, options, panels
 
 
 def activate(node, spi, pid, step, guard):
     require(step in ("menu", "settings"), "unsupported")
-    kinds = (spi.Role.MENU, spi.Role.MENU_ITEM) if step == "menu" else (spi.Role.MENU_ITEM,)
     labels = HELP if step == "menu" else SETTINGS
     permitted = ("click", "activate", "press", "show menu") if step == "menu" else ("click", "activate", "press")
     guard()
     node.clear_cache()
-    require(node.get_process_id() == pid and node.get_role() in kinds and node.get_name() in labels
+    require(node.get_process_id() == pid and node.get_name() in labels
+            and (menu_role(node, spi) if step == "menu" else node.get_role() == spi.Role.MENU_ITEM)
             and enabled(node, spi), "changed")
     action = node.get_action_iface()
     require(action and action.get_n_actions() == 1 and action.get_action_name(0) in permitted, "unsupported")
@@ -172,8 +204,11 @@ def observe(probe, check, owner, sample, spi, tray):
         steps.append("cold-owner")
         app = app_for(spi, pid, deadline)
         steps.append("accessible")
-        help_items, choices, _ = scan(spi, app, pid, deadline)
+        result["visible"] = dict.fromkeys(COUNTS, 0)
+        help_items, choices, _ = scan(spi, app, pid, deadline, counts=result["visible"])
         require(len(help_items) == 1 and not choices, "no-help")
+        stable = scan(spi, app, pid, deadline)
+        require(stable[0] == help_items and not stable[1], "changed")
         steps.append("menu")
         result["safe_return"] = False
         activate(help_items[0], spi, pid, "menu", guard)

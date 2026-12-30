@@ -14,9 +14,9 @@ finally:
     sys.path.pop(0)
 
 TRAY = runpy.run_path(str(ROOT / "tools/qa/brands27/tray_action.py"))
-ROLES = "LABEL MENU MENU_BAR MENU_ITEM ENTRY IMAGE PASSWORD_TEXT PUSH_BUTTON TEXT LINK DIALOG ALERT CHECK_BOX RADIO_BUTTON FRAME TOGGLE_BUTTON".split()
+ROLES = "LABEL MENU MENU_BAR TOOL_BAR MENU_ITEM ENTRY IMAGE PASSWORD_TEXT PUSH_BUTTON TEXT LINK DIALOG ALERT CHECK_BOX RADIO_BUTTON FRAME TOGGLE_BUTTON".split()
 SPI = SimpleNamespace(Role=SimpleNamespace(**{k:k for k in ROLES}),
-                      StateType=SimpleNamespace(SHOWING=1, SENSITIVE=2, MODAL=3))
+                      StateType=SimpleNamespace(SHOWING=1, SENSITIVE=2, MODAL=3, HAS_POPUP=4))
 
 
 def item(role, title="", *children):
@@ -59,6 +59,25 @@ class WorkBuddySettings(unittest.TestCase):
         leaf.get_process_id.return_value=84
         with self.assertRaises(panel.Hold):
             panel.scan(SPI, app, 92, float("inf"))
+
+    def test_toolbar_only_if_popup_and_recheck(self):
+        plain=item("PUSH_BUTTON","帮助")
+        app=item("TOOL_BAR","",plain)
+        counts=dict.fromkeys(panel.COUNTS,0)
+        self.assertEqual(panel.scan(SPI,app,92,float("inf"),counts=counts),([],[],[]))
+        self.assertEqual((counts["toolbar"],counts["buttons"],counts["help_labels"],counts["eligible_help"]),(1,1,1,0))
+        with self.assertRaises(panel.Hold):
+            panel.activate(plain,SPI,92,"menu",lambda:None)
+        self.assertTrue(panel.checked(dict(empty(),visible=counts),TRAY))
+        for delta in ({"extra":"x"},{"buttons":False},{"toolbar":500},{"eligible_help":2}):
+            with self.assertRaises(panel.Hold):
+                panel.checked(dict(empty(),visible=dict(counts,**delta)),TRAY)
+        plain.get_state_set.return_value.contains.side_effect=lambda x:x in (1,2,4)
+        self.assertEqual(panel.scan(SPI,app,92,float("inf"))[0],[plain])
+        plain.get_state_set.return_value.contains.side_effect=lambda x:x in (1,2)
+        with self.assertRaises(panel.Hold):
+            panel.activate(plain,SPI,92,"menu",lambda:None)
+        plain.get_action_iface.return_value.do_action.assert_not_called()
 
     def test_refuses_modal_consent_and_never_reads_entry_or_link(self):
         for node in (item("CHECK_BOX"), item("DIALOG"), item("ALERT"), item("PUSH_BUTTON","同意并开启"),
@@ -104,11 +123,11 @@ class WorkBuddySettings(unittest.TestCase):
 
     def test_zero_or_unattributed_processes_cannot_prove_browser_isolation(self):
         row=measured()
-        good=dict(empty(),state="settings-checked",steps=list(panel.STEPS),samples=[row,measured()],renderer_verified=True)
+        good=dict(empty(),state="settings-checked",steps=list(panel.STEPS),samples=[row,dict(measured(),elapsed_ms=3200)],renderer_verified=True)
         self.assertEqual(panel.checked(good,TRAY),good)
         for field,key in (("isolation","tree_incomplete"), ("isolation","unattributed_descendants"),
                           ("processes","sandbox_off"), ("processes","incomplete_threads")):
-            current=measured()
+            current=dict(measured(),elapsed_ms=3200)
             current[field][key]=True if key=="tree_incomplete" else 1
             with self.assertRaises(panel.Hold):
                 panel.checked(dict(good,samples=[row,current]),TRAY)
