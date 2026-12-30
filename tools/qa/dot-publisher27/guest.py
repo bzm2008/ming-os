@@ -77,9 +77,23 @@ def main():
     actual_review = channel.review
     def reviewed(app_id):
         pin.require(app_id in (pin.APP, pin.ANCHOR), 'unknown target')
-        plan = actual_review(app_id)
+        try:
+            plan = actual_review(app_id)
+        except Exception as exc:
+            event('review_diagnostic', app_id=app_id, stage='native-review', outcome='rejected',
+                  error=type(exc).__name__)
+            raise
         if app_id == pin.APP:
-            pin.require_review(plan)
+            row = plan.get('app', {})
+            event('review_diagnostic', app_id=app_id, stage='fixed-pin-before-apply', action=plan.get('action'),
+                  ref=row.get('ref'), commit=row.get('commit'), runtime=plan.get('runtime'),
+                  previous=row.get('old'), policy=pin.permission_hash(row.get('metadata', ())))
+            try:
+                pin.require_review(plan)
+            except Exception as exc:
+                event('review_diagnostic', app_id=app_id, stage='fixed-pin', outcome='rejected',
+                      error=type(exc).__name__, reason=str(exc)[:120])
+                raise
         return plan
     channel.review = reviewed
     lab.history = history
