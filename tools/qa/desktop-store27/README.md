@@ -29,3 +29,16 @@
 商店原安装、取消和卸载授权流程不变。仅在断网冷启动的 `reopen` 阶段，使用本次 [GIO AppLaunchContext](https://docs.gtk.org/gio/class.AppLaunchContext.html) 清除禁用沙盒的变量，并设置 `WEBKIT_FORCE_SANDBOX=1`。不改父进程环境、用户配置、厂商包、系统策略或启动命令。失败时不重试普通方式，不读回或保存环境原文。
 
 独立判断要求真实可见窗口、进程归属、WebKitWebProcess 数量大于零、每个已观测渲染器 Seccomp=2 和 NoNewPrivs=1、正常退出、文件与配置保留及完整卸载。只有全部门槛通过才记录 `experiment_passed=true` 和 `stage=context-verified`。普通 `passed`、`product_verified` 和 `release_approved` 始终为 false。CI 按已验证请求选择独立验收，绿色试验不代表原生默认启动已获准入。历史对照 52574487329 和 52574574338 的原结论保留。
+
+## 集成 14 控制中心主动退出专项
+
+默认关闭。仅接受集成 14 固定镜像与指定的 NoteGen 0.42.0 → 0.43.0、Vibe 3.3.8 → 3.4.0 两组包。可单选一款或一个模式，不能叠加 08 的启动上下文实验。下列示例同时选择新装及升级。
+
+```json
+{"apps":["note-gen","vibe"],"mode":"both","image":"52688092968 abf1eb78427f5461e2e12cf234909e1d758bdfd6 77a66219a1ba3f0fa7eb2e9ec8608d8c9c1e9fb5f03f92aa1bc1734b9b5deefd 1882216448","attempt":22,"desktop_gtk_quit":true}
+```
+
+- 保留 52690082905 的四份对照结果。沿用原商店、原 WebKit 启动策略和关窗后的 8 秒及 11 秒观察。新装只在新版 `reopen` 检查，升级还要在旧版 `old` 检查。两阶段均无网卡、麦克风或摄像头。只有安装或更新阶段沿用原有受限下载。
+- 只在稳定窗口已关闭且原进程仍单独驻留时尝试。须先确认已安装版本和 ELF、同一进程出生时间、所有已观测 WebKit 渲染器隔离、可信 Shell 和活动未锁定会话。只读复核唯一匹配的 SNI 注册和可用的一级退出项，随后通过原 Shell 的 GTK 无障碍控件依次操作「控制中心 → 后台应用 → 对应应用的菜单 → 退出」。每步重新核对，失败不重试、不直接发菜单事件、不强退。不会操作厂商窗口中的协议、账户或业务控件。
+- `old` 和 `reopen` 分别记录 `tray_action_taken`、`tray_exit_verified`，保留原始 `guest.residual_processes`。点击后须确认原注册与连接消失、应用及跟踪到的子进程清空，持续至少 2 秒且至少 3 次观测。进程被回收后无法追溯其退出码。失败时仅保留固定的 `tray_*` 阶段标记和计数，不记录窗口文本、进程号、菜单原文或地址。
+- 专项工作流只依据独立的 `tray_exit_passed` 和全轮真实交易、取消、配置保留、卸载、安全检查及逐阶段退出证据判定。若关窗后驻留，原 `normal_exit=false`、`passed=false` 和 `stage=partial` 不变。始终保留 `release_hold=true`，不增加准入数，不代表业务可用。

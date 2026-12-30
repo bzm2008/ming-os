@@ -90,6 +90,11 @@ jobs:
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
+            desktop/shell/ming-shell
+            desktop/shell/ming_shell/__init__.py
+            desktop/shell/ming_shell/tray27.py
+            desktop/shell/ming_shell/tray27_bus.py
+            desktop/shell/ming_shell/tray27_gtk.py
             desktop/shell/ming_shell/catalog27.py
             desktop/shell/ming_shell/web_launch27.py
           sparse-checkout-cone-mode: false
@@ -155,14 +160,39 @@ jobs:
           # Branch on the already validated request, never a guest or report value.
           if jq -e '.explicit_context_experiment==true' "$request" >/dev/null; then
             echo '仅验证 08 单次 GIO 启动上下文对照，不计产品准入。' >> "$GITHUB_STEP_SUMMARY"
+          elif jq -e '.desktop_gtk_quit==true' "$request" >/dev/null; then
+            echo '仅检查集成 14 控制中心主动退出。保留原始关窗驻留和未通过状态，不计产品准入。' >> "$GITHUB_STEP_SUMMARY"
           fi
           sudo timeout --kill-after=15s 1880s env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -IB tools/qa/desktop-store27/host_tx.py "$RUNNER_TEMP" "$APP" "$CASE_MODE"
           jq -e --slurpfile request "$request" '
-            (if $request[0].explicit_context_experiment==true then
-                .explicit_context_experiment==true and .experiment_passed==true and
+            def gtk_quit:
+              .network=="none" and .operation_verified and .shell_verified and .renderer_verified and
+              .normal_exit==false and .tray_action_taken and .tray_exit_verified and
+              (.guest | .installed_store_launch and .no_capture_device and .offline and .exact_provider and
+                 .window_stable and .renderer_restricted and .renderer_count>0 and
+                 .renderer_count==.filtered and .renderer_count==.no_new_privs and .sandbox_disabled==false and
+                 .residual_processes==1 and .exited_after_close==false and .closed_after_grace==false and
+                 .tray_requested and .tray_window_owner and .tray_window_closed and .tray_session and
+                 .tray_unique_owner and .tray_exact_quit and .tray_stable_menu and .tray_verified and
+                 .tray_center and .tray_expanded and .tray_menu and .tray_quit and .tray_success and
+                 .tray_registry_clear and .tray_processes_gone and .tray_remaining==0 and
+                 .tray_clean_samples>=3 and .tray_clean_samples<=32 and .tray_quiet_ms>=2000 and .tray_quiet_ms<=12000
+                 and (keys | all(startswith("tray_error_")|not)));
+            (if $request[0].desktop_gtk_quit==true then
+                .desktop_gtk_quit==true and .tray_exit_passed==true and .shell_verified and
+                .passed==false and .normal_exit==false and .stage=="partial" and .new_application_count==0 and
+                .real_accounts==false and .business_features_tested==false and
+                .capture_device_attached==false and .model_download_requested==false and
+                (.app=="note-gen" or .app=="vibe") and (.app as $app | $request[0].apps | index($app)!=null) and
+                (.mode==$request[0].mode or $request[0].mode=="both") and
+                ( [.iso_run,.source_commit,.iso_sha256,(.iso_size|tostring)]|join(" ") )==$request[0].image and
+                (.reopen|gtk_quit) and
+                (if .mode=="upgrade" then (.old|gtk_quit) else .mode=="fresh" and (has("old")|not) end)
+             elif $request[0].explicit_context_experiment==true then
+                .normal_exit and .explicit_context_experiment==true and .experiment_passed==true and
                 .passed==false and .product_verified==false and .stage=="context-verified" and
                 .new_application_count==0 and .context_phase=="reopen" and
                 .mode=="fresh" and [.app]==$request[0].apps and
@@ -172,9 +202,9 @@ jobs:
                 .reopen.guest.runtime_matched==true and .reopen.guest.renderer_count>0 and
                 .reopen.guest.renderer_count==.reopen.guest.filtered and
                 .reopen.guest.renderer_count==.reopen.guest.no_new_privs
-             else .passed and .stage=="verified" end)
+             else .normal_exit and .passed and .stage=="verified" and (has("desktop_gtk_quit")|not) end)
                 and .release_hold and .release_approved==false and
-                 .store_transaction_verified and .cancellation_verified and .cold_reopen_verified and .normal_exit and
+                 .store_transaction_verified and .cancellation_verified and .cold_reopen_verified and
                  .new.root_journal and .new.dpkg_verified and .new.enabled_after_claim and .new.link_down and
                  .new.guest.rx_covers_object and .renderer_verified and .profile_preserved and .uninstall_verified and
                  .remove.root_journal and .agreement_accepted==false' "$RUNNER_TEMP/store-report.json"

@@ -17,6 +17,7 @@ ROOT=HERE.parents[2]
 sys.path[:0]=[str(HERE),str(DAILY),str(BRANDS),str(ROOT/"tools/vm27")]
 import runner as lab
 import guest_tx as guest
+import desktop_quit
 import tx
 from update_fixture import appliance,require
 
@@ -79,8 +80,18 @@ def profile(g,vm):
     return result
 
 
+def shell_identity(vm,g):
+    for path,digest in desktop_quit.SHELL.items():
+        src=vm.source/"desktop/shell"
+        src=src/"ming-shell" if path=="/usr/bin/ming-shell" else src/"ming_shell"/Path(path).name
+        require(src.is_file() and src.resolve()==src and tx.digest(src)==digest
+                and g.is_file(path) and g.realpath(path)==path and g.statns(path)["st_uid"]==0
+                and not g.statns(path)["st_mode"]&0o022 and g.checksum("sha256",path)==digest,"shell identity")
+    return True
+
+
 def prepare(vm):
-    guest.configure(vm.plan["mode"])
+    guest.configure(vm.plan["mode"],vm.plan.get(tx.GTK_QUIT,False))
     app=vm.plan["app"]
     with appliance(vm,True) as (g,_):
         vm.initial=DEPS["inventory"](g.read_file(common.DPKG))
@@ -114,6 +125,12 @@ def prepare(vm):
                 and approved[0]["download_size"]==vm.plan["new"]["size"]
                 and approved[0]["name"]==tx.PINS[app]["name"],"publisher")
         scripts=[HERE/"tx.py",HERE/"pins.json",HERE/"guest_tx.py",DAILY/"daily_guest.py",BRANDS/"vm_guest.py"]
+        if vm.plan.get(tx.GTK_QUIT):
+            vm.report["shell_verified"]=shell_identity(vm,g)
+            scripts.append(HERE/"desktop_quit.py")
+            for name,digest in desktop_quit.TOOLS.items():
+                require(tx.digest(BRANDS/name)==digest,"tray tooling")
+                scripts.append(BRANDS/name)
         if hasattr(guest.local,"picker"):
             scripts.append(BRANDS.parent/"wps27/picker.py")
         for src in scripts:
@@ -194,6 +211,9 @@ def require_flags(data,*keys):
 def core_checks(phase,row,plan):
     data=row.get("guest",{})
     fresh=plan["mode"]=="fresh"
+    if (not plan.get(tx.GTK_QUIT) or phase not in ("old","reopen")) and any(
+            key.startswith("tray_") for key in data):
+        return False
     if phase=="reopen" and plan.get(tx.EXPERIMENT) is True:
         if not (fresh and require_flags(data,tx.EXPERIMENT,"context_checked","context_local","runtime_matched")):
             return False
@@ -273,6 +293,8 @@ def inspect(vm,phase,done):
         state=common.sensitive_inventory(g)
         row["changed"]={k:state[k]!=value for k,value in vm.sensitive.items()}
         row["policy_unchanged"]=not any(row["changed"].values()) and common.protected(vm,g)==vm.protected
+        if plan.get(tx.GTK_QUIT):
+            row["shell_verified"]=shell_identity(vm,g)
         marker=str(base.MARKER)
         row["marker"]=(g.is_file(marker) and g.realpath(marker)==marker and g.statns(marker)["st_uid"]==vm.user_id
                        and g.statns(marker)["st_mode"]&0o7777==0o600 and g.statns(marker)["st_nlink"]==1
@@ -311,6 +333,10 @@ def inspect(vm,phase,done):
         if phase in ("old","reopen") and vm.report.get("installed_launch_policy") and done:
             require(row["guest"].get("installed_store_launch") is True, "missing installed launch evidence")
         row["operation_verified"]=bool(done and core_checks(phase,row,plan))
+        if plan.get(tx.GTK_QUIT) and phase in ("old","reopen"):
+            row["tray_action_taken"]=data.get("tray_quit") is True
+            row["tray_exit_verified"]=bool(row["operation_verified"] and not row["normal_exit"]
+                                            and row["renderer_verified"] and desktop_quit.evidence(data))
         save(vm,phase+"-readback")
         require(row["operation_verified"],"incomplete evidence")
 
@@ -368,6 +394,20 @@ def conclude(result,plan):
                 and result["new_application_count"]==0,"context-scope")
         result.update(passed=False,experiment_passed=verified)
         return "context-verified" if verified else "context-partial"
+    if plan.get(tx.GTK_QUIT):
+        tx.validate(plan)
+        require(result.get(tx.GTK_QUIT) is True and result["build_id"]==tx.BUILD14
+                and result["app"]==plan["app"] and result["mode"]==plan["mode"]
+                and result["release_hold"] is True and result["release_approved"] is False
+                and result["new_application_count"]==0 and result["agreement_accepted"] is False
+                and result["real_accounts"] is False and result["business_features_tested"] is False
+                and result["capture_device_attached"] is False and result["model_download_requested"] is False,
+                "quit-scope")
+        result["tray_exit_passed"]=bool(result["renderer_verified"] and result["profile_preserved"]
+            and result.get("shell_verified") is True and result.get("installed_launch_policy") is True
+            and all(require_flags(result[p],"operation_verified","shell_verified") for p in tx.steps(plan["mode"]))
+            and all(result[p]["normal_exit"] is False and require_flags(result[p],"tray_action_taken","tray_exit_verified")
+                    and desktop_quit.evidence(result[p]["guest"]) for p in opens))
     result["passed"]=verified
     return "verified" if verified else "partial"
 
@@ -390,7 +430,11 @@ def main(folder,app,mode):
     require(tx.read(folder/"pair.json")==dict(app=app,mode=mode,prior=tx.REVIEWS[app],
                                              static_rechecked=True,approved_for_release=False,installed=False),"static")
     experiment=req.get(tx.EXPERIMENT,False)
-    plan=tx.plan(app,mode,commit,experiment=experiment)
+    gtk_quit=req.get(tx.GTK_QUIT,False)
+    plan=tx.plan(app,mode,commit,experiment=experiment,gtk_quit=gtk_quit)
+    if gtk_quit:
+        require(build["build_id"]==tx.BUILD14 and req["image"]==tx.IMAGE14,"quit-scope")
+        report.update(desktop_gtk_quit=True,tray_exit_passed=False)
     if experiment:
         require(build["build_id"]==tx.BUILD08,"context-scope")
         report.update(explicit_context_experiment=True,experiment_passed=False,
@@ -450,7 +494,8 @@ def main(folder,app,mode):
                  patch.object(lab,"DMI","type=1,manufacturer=QEMU,product=MingDesktopStore,version="), \
                  patch.object(lab.vendor,"exercise_vendor",exercise):
                 run.exercise(vm,iso,1)
-            require(report["experiment_passed" if experiment else "passed"],"partial cycle")
+            gate="tray_exit_passed" if gtk_quit else "experiment_passed" if experiment else "passed"
+            require(report[gate],"partial cycle")
         finally:
             vm.permit.unlink(missing_ok=True)
             vm.pending.unlink(missing_ok=True)

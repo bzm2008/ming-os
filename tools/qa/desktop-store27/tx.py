@@ -17,8 +17,12 @@ def require(value,reason="scope"):
 
 
 def read(path):
+    def unique(items):
+        obj=dict(items)
+        require(len(obj)==len(items),"duplicate-key")
+        return obj
     require(path.is_file() and path.resolve()==path and 0<path.stat().st_size<256*1024,"input")
-    return json.loads(path.read_bytes())
+    return json.loads(path.read_bytes(),object_pairs_hook=unique)
 
 
 def digest(path):
@@ -60,14 +64,36 @@ def context_dependency(data):
     require(len(items)==1 and all(items[0].get(k)==v for k,v in WEBKIT08.items()),"context-runtime")
 
 
+# Single-image GTK quit observation, separate from normal window-close evidence.
+GTK_QUIT="desktop_gtk_quit"
+IMAGE14=("52688092968 abf1eb78427f5461e2e12cf234909e1d758bdfd6 "
+         "77a66219a1ba3f0fa7eb2e9ec8608d8c9c1e9fb5f03f92aa1bc1734b9b5deefd 1882216448")
+BUILD14="2700-release-abf1eb78427f-20261230T053650Z"
+QUIT_PINS={
+    "note-gen":"dac33c560c301c5b08bbed72cef188cc2997a9d26909b41f317b51c9b5f0aab1",
+    "vibe":"8858c795294675ebb545582fe1249c845ac9975b1e9a7693fc04f27536a685b4",
+}
+
+
+def quit_scope(app,mode,commit):
+    require(app in QUIT_PINS and mode in MODES and commit==IMAGE14.split()[1],"quit-scope")
+    identity=hashlib.sha256(json.dumps(PINS[app],sort_keys=True,separators=(",",":")).encode()).hexdigest()
+    require(identity==QUIT_PINS[app],"quit-scope")
+
+
 def request(path=HERE/"request.json"):
     data=read(path)
-    require(set(data)-{EXPERIMENT}=={"apps","mode","image","attempt"} and type(data["apps"]) is list
+    require(set(data)-{EXPERIMENT,GTK_QUIT}=={"apps","mode","image","attempt"} and type(data["apps"]) is list
             and 1<=len(data["apps"])<=2 and all(a in PINS for a in data["apps"])
             and len(set(data["apps"]))==len(data["apps"]) and data["mode"] in (*MODES,"both")
             and type(data["attempt"]) is int and 1<=data["attempt"]<=99 and type(data["image"]) is str
             and re.fullmatch(r"[1-9][0-9]{5,15} [a-f0-9]{40} [a-f0-9]{64} [1-9][0-9]{8,9}", data["image"])
             and int(data["image"].split()[0])>52554587805,"selection")
+    if GTK_QUIT in data:
+        require(data[GTK_QUIT] is True and EXPERIMENT not in data and data["image"]==IMAGE14,"quit-scope")
+        for app in data["apps"]:
+            for mode in MODES if data["mode"]=="both" else (data["mode"],):
+                quit_scope(app,mode,data["image"].split()[1])
     if EXPERIMENT in data:
         require(data[EXPERIMENT] is True and len(data["apps"])==1 and data["image"]==IMAGE08,"context-scope")
         context_scope(data["apps"][0],data["mode"],data["image"].split()[1])
@@ -112,7 +138,7 @@ def roots(app,mode,installed):
     return tuple(k for k in pinned if k not in installed)
 
 
-def plan(app,mode,commit,*,experiment=False):
+def plan(app,mode,commit,*,experiment=False,gtk_quit=False):
     require(app in PINS and mode in MODES and re.fullmatch("[a-f0-9]{40}",commit),"case")
     pin=PINS[app]
     obj=dict(app=app,mode=mode,commit=commit,legacy=False,url=pin["new"]["url"],
@@ -124,6 +150,10 @@ def plan(app,mode,commit,*,experiment=False):
                         payload=dict(
                         desktop=dict(regular=True,path="/usr/share/applications/"+pin["desktop"],sha256=row["desktop_sha256"]),
                         program=dict(regular=True,path=pin["executable"],sha256=row["elf_sha256"])))
+    if gtk_quit is not False:
+        require(gtk_quit is True and experiment is False,"quit-scope")
+        quit_scope(app,mode,commit)
+        obj.update(desktop_gtk_quit=True,quit_image=IMAGE14)
     if experiment is not False:
         require(experiment is True,"context-scope")
         context_scope(app,mode,commit)
@@ -133,7 +163,8 @@ def plan(app,mode,commit,*,experiment=False):
 
 
 def validate(plan_data):
-    expected=plan(plan_data["app"],plan_data["mode"],plan_data["commit"],experiment=plan_data.get(EXPERIMENT,False))
+    expected=plan(plan_data["app"],plan_data["mode"],plan_data["commit"],
+                  experiment=plan_data.get(EXPERIMENT,False),gtk_quit=plan_data.get(GTK_QUIT,False))
     if expected.get(EXPERIMENT):
         context_dependency(plan_data)
     require(all(plan_data[k]==value for k,value in expected.items())

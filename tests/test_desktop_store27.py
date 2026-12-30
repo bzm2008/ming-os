@@ -17,7 +17,7 @@ WORKFLOW=ROOT/".github/workflows/ming-27-desktop-store.yml"
 with patch.object(sys,"path",sys.path.copy()),patch.dict(sys.modules):
     for name in ("tx","runner","scope","guest_tx","daily_guest","domestic_guest","domestic_probe","vm_guest",
                  "vm_run","vm_evidence","vendor_probe","vendor_guest","https_relay","catalog","review",
-                 "prepare_tx","vm_scope","vendor_forward","update_fixture"):
+                 "desktop_quit","prepare_tx","vm_scope","vendor_forward","update_fixture"):
         sys.modules.pop(name,None)
     host=runpy.run_path(str(HERE/"host_tx.py"))
     prepare=runpy.run_path(str(HERE/"prepare_tx.py"))
@@ -456,3 +456,236 @@ class DesktopStore(unittest.TestCase):
         self.assertIn("path: ${{ runner.temp }}/store-report.json",text)
         self.assertNotIn("packets",text.split("actions/upload-artifact@")[-1])
         self.assertEqual(tx.HOSTS,lab.https_relay.HOSTS)
+
+
+quit_probe=host["desktop_quit"]
+
+
+def gtk_plan(app="note-gen",mode="upgrade"):
+    return tx.plan(app,mode,tx.IMAGE14.split()[1],gtk_quit=True)
+
+
+def gtk_report(case):
+    app,mode=case["app"],case["mode"]
+    run,commit,digest,size=tx.IMAGE14.split()
+    result=dict(app=app,mode=mode,build_id=tx.BUILD14,iso_run=run,source_commit=commit,iso_sha256=digest,
+                iso_size=int(size),release_hold=True,release_approved=False,new_application_count=0,
+                desktop_gtk_quit=True,agreement_accepted=False,real_accounts=False,business_features_tested=False,
+                model_download_requested=False,capture_device_attached=False,shell_verified=True,installed_launch_policy=True)
+    for phase in tx.steps(mode):
+        row=result[phase]=receipt(phase,case)
+        row.update(operation_verified=True,shell_verified=True,profile_verified=True)
+        if phase in ("old","reopen"):
+            row.update(normal_exit=False,tray_action_taken=True,tray_exit_verified=True,renderer_verified=True)
+            row["guest"].update(process_count=1,installed_store_launch=True,residual_processes=1,
+                exited_after_close=False,closed_after_grace=False,renderer_restricted=True,
+                renderer_count=2,filtered=2,no_new_privs=2,tray_quiet_ms=2100,tray_clean_samples=6,tray_remaining=0)
+            row["guest"].update({"tray_"+key:True for key in quit_probe.REQUIRED})
+    result["stage"]=host["conclude"](result,case)
+    return result
+
+
+class DesktopGtkQuit(unittest.TestCase):
+    def test_opt_in_only_exact_14_and_fixed_deb_pairs(self):
+        req=dict(apps=["note-gen","vibe"],image=tx.IMAGE14,attempt=22,mode="both",desktop_gtk_quit=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp).resolve()/"selection"
+            path.write_text(json.dumps(req))
+            self.assertEqual(len(tx.cases(tx.request(path))),4)
+            for change in (dict(image=PIN),dict(image=tx.IMAGE14[:-1]+"9"),dict(apps=["handy"]),
+                           dict(desktop_gtk_quit=1),dict(desktop_gtk_quit=False),dict(explicit_context_experiment=True)):
+                path.write_text(json.dumps(dict(req,**change)))
+                with self.assertRaises(RuntimeError):
+                    tx.request(path)
+            path.write_text('{"desktop_gtk_quit":false,'+json.dumps(req)[1:])
+            with self.assertRaisesRegex(RuntimeError,"duplicate-key"):
+                tx.request(path)
+            (Path(tmp)/"video0").touch()
+            self.assertFalse(guest.no_capture(Path(tmp)))
+        for app in req["apps"]:
+            case=gtk_plan(app)
+            tx.validate(case)
+            for change in (dict(quit_image=PIN),dict(commit="e"*40),dict(executable="/usr/bin/other"),
+                           dict(old=case["new"]),dict(new=case["old"]),dict(mode="both")):
+                with self.assertRaises(RuntimeError):
+                    tx.validate(dict(case,**change))
+            with patch.dict(tx.PINS[app]["old"],elf_sha256="e"*64),self.assertRaises(RuntimeError):
+                gtk_plan(app)
+        for file,digest in quit_probe.TOOLS.items():
+            self.assertEqual(tx.digest(HERE.parent/"brands27"/file),digest)
+
+    def test_before_close_samples_and_birth_must_match(self):
+        case=gtk_plan()
+        read=Mock(return_value=("42","0x123",[600,400]))
+        window=quit_probe.Window(case,read)
+        with patch.object(quit_probe,"stamp",side_effect=[111,111,112]):
+            for same in (False,True,False):
+                self.assertEqual(window(case["app"],{case["executable"]}),read.return_value)
+                self.assertIs(window.same,same)
+        read.return_value=None
+        self.assertIsNone(window(case["app"],{case["executable"]}))
+        self.assertFalse(window.same)
+
+    def test_only_exact_quit_and_stable_unique_registration(self):
+        item=SimpleNamespace(name="SYNTHETIC",identity="fixture",menu="/Menu")
+        choice=SimpleNamespace(kind="quit",node=1,revision=1,label="Quit")
+        stats=dict(state="eligible",recognized=1,eligible=1,malformed=0)
+        self.assertTrue(quit_probe.permitted(item,choice,stats))
+        for label in ("退出登录","Close","Quit meeting","退出并删除","退出\n","Exit other"):
+            self.assertFalse(quit_probe.permitted(item,SimpleNamespace(**dict(vars(choice),label=label)),stats))
+        for change in (dict(recognized=2),dict(eligible=0),dict(malformed=1)):
+            self.assertFalse(quit_probe.permitted(item,choice,dict(stats,**change)))
+        snapshot=("shell",("synthetic",),"source",item,choice)
+        reg=Mock(menu_stats=stats)
+        reg.watcher.return_value=snapshot[:2]
+        live=Mock(return_value={42:"/usr/bin/vibe"})
+        action=Mock()
+        owners=Mock(return_value=({42},2))
+        result=dict(steps=[])
+        def submit():
+            return quit_probe.submit(action,reg,owners,42,live,lambda _:None,1e12,result,{})
+        with patch.object(quit_probe.time,"sleep"):
+            with self.assertRaisesRegex(RuntimeError,"registry"):
+                submit()
+            owners.return_value=({42},1)
+            reg.snapshot.side_effect=[snapshot,snapshot,(*snapshot[:4],SimpleNamespace(**dict(vars(choice),revision=2)))]
+            def navigate(first,result,validate,deadline):
+                validate()
+                self.fail("changed menu must not get clicked")
+            action._navigate.side_effect=navigate
+            with self.assertRaisesRegex(RuntimeError,"changed"):
+                submit()
+        self.assertEqual(result["steps"],["verified"])
+        action._observe.assert_not_called()
+
+    def test_renderer_and_original_residence_required_before_action(self):
+        data=gtk_report(gtk_plan())["reopen"]["guest"]
+        original={k:v for k,v in data.items() if not k.startswith("tray_")}
+        self.assertTrue(quit_probe.ready(original))
+        for change in (dict(no_new_privs=0),dict(renderer_count=0),dict(filtered=1),dict(offline=False),
+                       dict(window_stable=False),dict(exact_provider=False),dict(installed_store_launch=False),
+                       dict(no_capture_device=False),dict(residual_processes=0),dict(exited_after_close=True)):
+            row=dict(original,**change)
+            fake=SimpleNamespace(data=row,plan={},phase="reopen")
+            with patch.object(quit_probe,"scope") as scope:
+                quit_probe.run(fake,SimpleNamespace(same=True,last=()),None,None,None)
+                scope.assert_not_called()
+            self.assertTrue(row["tray_error_not_resident"])
+            self.assertNotIn("tray_quit",row)
+            self.assertFalse(quit_probe.evidence(row))
+
+    def test_active_exit_never_relabels_close_or_weakens_uninstall(self):
+        with patch.dict(sys.modules,desktop_quit=quit_probe):
+            guest.configure("upgrade",True)
+        for app in ("note-gen","vibe"):
+            for mode in tx.MODES:
+                case=gtk_plan(app,mode)
+                report=gtk_report(case)
+                self.assertTrue(report["tray_exit_passed"])
+                self.assertFalse(report["passed"] or report["normal_exit"] or report["release_approved"])
+                self.assertEqual(report["stage"],"partial")
+                data=report["reopen"]["guest"]
+                lab.lab.checked(data)
+                with self.assertRaises(RuntimeError):
+                    lab.lab.checked(dict(data,tray_secret="private"))
+                self.assertFalse(host["core_checks"]("reopen",report["reopen"],plan(mode,app)))
+                for key in ("tray_session","tray_window_owner","tray_stable_menu","tray_registry_clear",
+                            "tray_quit","tray_processes_gone","tray_window_closed","tray_exact_quit"):
+                    with patch.dict(data,{key:False}):
+                        host["conclude"](report,case)
+                        self.assertFalse(report["tray_exit_passed"])
+                for phase,key in (("remove","profile_verified"),("cancel","operation_verified"),
+                                  ("new","shell_verified"),("old" if mode=="upgrade" else "reopen","renderer_verified")):
+                    with patch.dict(report[phase],{key:False}):
+                        host["conclude"](report,case)
+                        self.assertFalse(report["tray_exit_passed"])
+                for change in (dict(tray_quiet_ms=1999),dict(tray_clean_samples=2),
+                               dict(tray_error_changed=True),dict(tray_remaining=1)):
+                    self.assertFalse(quit_probe.evidence(dict(data,**change)))
+
+    @unittest.skipUnless(shutil.which("jq"),"requires the workflow's jq")
+    def test_gtk_gate_requires_the_request_and_both_launches(self):
+        program=WORKFLOW.read_text().split("""jq -e --slurpfile request "$request" '""",1)[1].split("'",1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"request"
+            req=dict(apps=["note-gen","vibe"],image=tx.IMAGE14,attempt=22,mode="both",desktop_gtk_quit=True)
+            def accepted(report):
+                proc=subprocess.run(["jq","-e","--slurpfile","request",str(path),program],
+                         input=json.dumps(report),text=True,capture_output=True,timeout=5)
+                self.assertIn(proc.returncode,(0,1),proc.stderr)
+                return proc.returncode==0
+            for mode in tx.MODES:
+                report=gtk_report(gtk_plan(mode=mode))
+                path.write_text(json.dumps(req))
+                self.assertTrue(accepted(report))
+                for key in ("passed","normal_exit","agreement_accepted","model_download_requested"):
+                    self.assertFalse(accepted(dict(report,**{key:True})))
+                for row in [report["reopen"]]+([report["old"]] if mode=="upgrade" else []):
+                    for key in ("tray_quit","tray_registry_clear","no_new_privs"):
+                        with patch.dict(row["guest"],{key:False}):
+                            self.assertFalse(accepted(report))
+                path.write_text(json.dumps(dict(req,desktop_gtk_quit=False)))
+                self.assertFalse(accepted(report))
+
+    def test_synthetic_session_locks_identity_and_post_click_observation(self):
+        # A fake Shell and registry, no real desktop, process, device or D-Bus.
+        shared=runpy.run_path(str(HERE.parent/"brands27/tray_action.py"))
+        session=runpy.run_path(str(HERE.parent/"brands27/session_probe.py"))
+        def exercise(*,locked=False,birth=111,clear=True,survivor=False,network=False):
+            case=gtk_plan("vibe","fresh")
+            data={k:v for k,v in gtk_report(case)["reopen"]["guest"].items() if not k.startswith("tray_")}
+            case["vendor"]={"test":"synthetic"}
+            daily=SimpleNamespace(same_version=lambda *_:True,catalog=lambda p:p["vendor"])
+            touches=[]
+            window=SimpleNamespace(last=(42,"PRIVATE",111),same=True)
+            owner=dict(connect=Mock(),session=lambda _:("PRIVATE",locked),focused_agent=lambda:None)
+            def processes(app):
+                return {42:case["executable"]} if survivor or "quit" not in touches else {}
+            def read_only(tool,*args,**opts):
+                if tool=="/usr/bin/xprop":
+                    return "_NET_CLIENT_LIST(WINDOW)"
+                if tool=="/usr/bin/xdotool" and args==("search","--onlyvisible","--pid","42") and opts==dict(allowed=(1,)):
+                    return ""
+                raise RuntimeError("PRIVATE")
+            fake=SimpleNamespace(plan=case,data=data,phase="reopen",owner=owner,entry_checks=Mock(),
+                                 check=dict(vendor_processes=processes,run=read_only))
+            item=SimpleNamespace(identity="PRIVATE",name="PRIVATE",menu="/Menu")
+            choice=SimpleNamespace(kind="quit",node=5,revision=2,label="Quit")
+            snap=(("watcher",41,21),("org.test.App/StatusNotifierItem",),"PRIVATE",item,choice)
+            registry=Mock(menu_stats=dict(state="eligible",recognized=1,eligible=1,malformed=0))
+            registry.watcher.return_value=snap[:2]
+            registry.snapshot.return_value=snap
+            registry.resolve.return_value=("PRIVATE",42)
+            registry.cleared.return_value=clear
+            def navigate(first,result,validate,deadline):
+                for step in quit_probe.STEPS[1:]:
+                    validate()
+                    touches.append(step)
+                    result["steps"].append(step)
+            def module(name,folder,**values):
+                return SimpleNamespace(__name__=name,__file__=str(folder/(name+".py")),**values)
+            action=module("tray_action",quit_probe.ROOT,STEPS=shared["STEPS"],Registry=Mock(return_value=registry),
+                          _navigate=navigate,_observe=shared["_observe"],_tree=lambda _,members:len(members))
+            mod=module("session_probe",quit_probe.ROOT,_tray_owners=session["_tray_owners"])
+            shell=SimpleNamespace(**{name:module(name,quit_probe.LIB/"ming_shell") for name in ("tray27","tray27_bus")})
+            clock=[0.]
+            with patch.dict(sys.modules,tray_action=action,session_probe=mod,ming_shell=shell), \
+                 patch.object(quit_probe,"scope"),patch.object(quit_probe,"stamp",return_value=birth), \
+                 patch.object(quit_probe.os,"listdir",return_value=["eth0","lo"] if network else ["lo"]), \
+                 patch.object(quit_probe.time,"sleep",lambda delta:clock.__setitem__(0,clock[0]+delta)), \
+                 patch.object(quit_probe.time,"monotonic",lambda:clock[0]):
+                quit_probe.run(fake,window,lambda:True,Mock(),daily)
+            self.assertNotIn("PRIVATE",json.dumps(data))
+            self.assertEqual(data["residual_processes"],1)
+            return touches,data
+        log,data=exercise()
+        self.assertEqual(log,list(quit_probe.STEPS[1:]))
+        self.assertTrue(quit_probe.evidence(data))
+        for change in (dict(locked=True),dict(birth=222),dict(network=True)):
+            log,data=exercise(**change)
+            self.assertEqual(log,[])
+            self.assertFalse(quit_probe.evidence(data))
+        for change in (dict(clear=False),dict(survivor=True)):
+            log,data=exercise(**change)
+            self.assertEqual(log.count("quit"),1)
+            self.assertFalse(quit_probe.evidence(data))

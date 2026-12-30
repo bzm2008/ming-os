@@ -29,7 +29,7 @@ PAGE_FLAGS={
 }
 
 
-def configure(mode):
+def configure(mode,gtk_quit=False):
     global STEPS
     STEPS=tx.steps(mode)
     daily.TITLES=tx.TITLES
@@ -49,6 +49,10 @@ def configure(mode):
     base.ERRORS+=("no-product","page-timeout","page-unavailable","home-busy")
     base.FLAGS+=tuple(PAGE_FLAGS)+("desk_home_ready","desk_home_loading","desk_row_selected",
                                    "desk_title_seen","desk_result_seen","desk_meta_seen")
+    if gtk_quit:
+        import desktop_quit
+        base.FLAGS+=desktop_quit.FLAGS
+        base.COUNTS+=desktop_quit.COUNTS
     base.COUNTS+=("residual_processes","guest_rx_mib","cache_resolved","desk_cards")
 
 
@@ -65,7 +69,11 @@ def guarded(build,app):
               base.ROOT/"daily_guest.py",base.ROOT/"pins.json",base.ROOT/"tx.py",daily.CORE,Path(base.STORE)):
         require(p.resolve()==p and p.is_file() and p.stat().st_uid==0 and not p.stat().st_mode&0o022,"identity")
     plan=tx.validate(tx.read(base.ROOT/"plan.json"))
-    configure(plan["mode"])
+    if plan.get(tx.GTK_QUIT):
+        module=base.ROOT/"desktop_quit.py"
+        require(build==tx.BUILD14 and module.resolve()==module and module.is_file()
+                and module.stat().st_uid==0 and not module.stat().st_mode&0o022,"identity")
+    configure(plan["mode"],plan.get(tx.GTK_QUIT,False))
     if plan.get(tx.EXPERIMENT):
         require(build==tx.BUILD08,"context-scope")
     rec=tx.read(Path("/etc/ming-os-build.json"))
@@ -179,7 +187,7 @@ def no_capture(root=Path("/dev")):
     # The host separately checks exact QEMU argv: no sound device, USB
     # passthrough, shared path or audio server. Reject even an unexpected
     # capture-only device in the synthetic guest.
-    return not any((root/"snd").glob("pcm*c")) and not any(root.glob("dsp*"))
+    return not any((root/"snd").glob("pcm*c")) and not any(root.glob("dsp*")) and not any(root.glob("video*"))
 
 
 def preflight(data,plan,phase):
@@ -524,12 +532,24 @@ def launch(data,plan):
                 and trusted.stat().st_uid == 0 and not trusted.stat().st_mode & 0o022
                 and helper.ENTRIES[plan[stage]["payload"]["desktop"]["path"]] == Path(plan["executable"]).name,
                 "context-invalid")
-        original_launch(data,plan,product_launch=entry)
+        if plan.get(tx.GTK_QUIT):
+            import desktop_quit
+            window=desktop_quit.Window(plan,base.driver["window"])
+            base.driver["window"]=window
+            try:
+                original_launch(data,plan,product_launch=entry)
+            finally:
+                base.driver["window"]=window.read
+        else:
+            original_launch(data,plan,product_launch=entry)
         data["installed_store_launch"]=True
     if not data["exited_after_close"]:
         data["closed_after_grace"]=bool(base.driver["wait_for"](lambda:not base.check["vendor_processes"](plan["app"]),11))
     data["residual_processes"]=len(base.check["vendor_processes"](plan["app"]))
     data["profile_observed"]=bool(base.profile(plan["app"]))
+    if plan.get(tx.GTK_QUIT):
+        # Never overwrite normal close, grace-period or renderer observations.
+        desktop_quit.run(base,window,no_capture,parents,daily)
 
 
 original_launch=base.launch
