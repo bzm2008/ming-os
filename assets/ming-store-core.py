@@ -396,7 +396,13 @@ def parse_dep11_yaml(document):
     if yaml is None:
         return []
     try:
-        documents = yaml.safe_load_all(document)
+        # The signed Debian index contains thousands of documents. Keep
+        # safe constructors on both paths. Never retry invalid input with a
+        # more permissive loader. CI 52663319157 compares all row digests.
+        if getattr(yaml, "CSafeLoader", None) is not None:
+            documents = yaml.load_all(document, Loader=yaml.CSafeLoader)
+        else:
+            documents = yaml.safe_load_all(document)
     except (TypeError, ValueError, yaml.YAMLError):
         return []
     items = []
@@ -450,8 +456,10 @@ def parse_dep11_yaml(document):
             }
             items.append(item)
             seen_packages.add(package)
-    except (TypeError, AttributeError):
-        return items
+    except (yaml.YAMLError, UnicodeError, RecursionError, TypeError, AttributeError, ValueError):
+        # load_all is lazy. Do not expose a trusted-looking prefix of a
+        # broken index or let one optional source hide the vendor catalog.
+        return []
     return items
 
 
@@ -2748,12 +2756,26 @@ class DebianAptProvider(CatalogProvider):
         except (OSError, UnicodeError):
             return ""
 
+    @staticmethod
+    def _dep11_rows(path):
+        # Parse the decompression stream in bounded chunks, avoiding a
+        # second full Unicode copy in the Store process on small machines.
+        try:
+            reader = gzip.open if path.suffix.casefold() == ".gz" else open
+            with reader(path, "rt", encoding="utf-8") as stream:
+                return parse_dep11_yaml(stream)
+        except (OSError, EOFError, UnicodeError):
+            return []
+
     def refresh_catalog(self):
         curated = super().refresh_catalog()
         merged = {item["package_name"]: item for item in curated}
         for path in self.appstream_paths:
-            parser = parse_dep11_yaml if path.suffix.casefold() in {".yml", ".yaml"} or path.name.casefold().endswith((".yml.gz", ".yaml.gz")) else parse_appstream_xml
-            for raw in parser(self._read_appstream(path)):
+            if path.name.casefold().endswith((".yml", ".yaml", ".yml.gz", ".yaml.gz")):
+                rows = self._dep11_rows(path)
+            else:
+                rows = parse_appstream_xml(self._read_appstream(path))
+            for raw in rows:
                 if raw["package_name"] in merged:
                     continue
                 item = self._validate_item(raw)
