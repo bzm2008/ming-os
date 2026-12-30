@@ -1002,10 +1002,13 @@ VENDOR_REVIEWED_PAGES = {
     "google-chrome": "https://www.google.com/chrome/",
     "ima": "https://ima.qq.com/",
     "iqiyi": "https://www.iqiyi.com/",
+    "douyin": "https://www.douyin.com/",
     "jianying": "https://www.capcut.cn/",
     "kimi": "https://www.kimi.com/",
     "marktext": "https://github.com/marktext/marktext/releases/tag/v0.24.0",
-    "meitu": "https://xiuxiu.meitu.com/",
+    "meitu": "https://pc.meitu.com/",
+    "pixso": "https://pixso.cn/",
+    "zwcad": "https://www.zwsoft.cn/download",
     "microsoft-edge": "https://www.microsoft.com/edge/download",
     "motrix": "https://github.com/agalwood/Motrix/releases/tag/v2.7.2",
     "netease-cloud-music": "https://music.163.com/",
@@ -1054,7 +1057,7 @@ _VENDOR_PAGE_ROWS = frozenset({
     "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",
     "qwenwork", "rustdesk", "crossdesk", "kimi", "doubao", "deepseek",
     "qianwen", "ima", "youku", "iqiyi", "tencent-video", "seewo",
-    "chaoxing", "zhihuishu", "meitu", "jianying",
+    "chaoxing", "zhihuishu", "meitu", "jianying", "douyin", "pixso", "zwcad",
 })
 
 
@@ -2750,6 +2753,38 @@ class DebianAptProvider(CatalogProvider):
         self.runner = runner or _default_runner
         self.appstream_paths = self._resolve_appstream_paths(appstream_paths)
 
+    def _validate_item(self, raw):
+        item = super()._validate_item(raw)
+        if ("steam-installer" in (item["app_id"], item["package_name"])
+                or item.get("origin") == "debian-contrib"):
+            # A single audited contrib channel, not a general allow-list for
+            # proprietary or third-party packages. Keep the versioned legacy
+            # catalog intact; normalize only its exact known Steam identity.
+            source_identity = (item.get("origin"), item.get("source_package"))
+            if not (item["app_id"] == item["package_name"] == "steam-installer"
+                    and source_identity in ((None, None), ("debian-contrib", "steam-installer"))
+                    and item["architectures"] == ["amd64"] and item.get("desktop_ids") == ["steam.desktop"]
+                    and item["version"] == "candidate" and item["install_method"] == "apt"
+                    and item["identity"] == {"type": "apt-repository-signature", "required": True}):
+                raise InvalidCatalog("Steam 安装器仅允许经审核的 Debian contrib 签名渠道。")
+            item.update(origin="debian-contrib", source_package="steam-installer",
+                        summary="Steam 游戏平台的 Debian 安装器；首次打开需联网下载 Steam 客户端。",
+                        installation_note="仅接受 Debian 官方签名 contrib 的 Steam 安装器。需要 32 位（i386）运行库，系统不会静默添加其他架构；首次启动需要联网下载客户端并按 Valve 许可使用。安装器不代表游戏已经适配或能够运行。")
+        if item["app_id"] == item["package_name"] == "blender":
+            # Blender was already present in Debian's dynamic AppStream. Do
+            # not manufacture an untested release-catalog entry or count a
+            # second brand. Retain a real dynamic row, strictly bind its
+            # candidate to the corresponding signed Debian main source.
+            item.update(name="Blender", origin="debian-main", source_package="blender",
+                        summary="三维建模、动画制作、渲染与视频编辑。", categories=["设计"],
+                        installation_note="仅接受 Debian 官方 main 签名仓库中匹配的软件包。本机 OpenGL 与 GPU、渲染性能需另行验证；首次安装可能需要较多空间。")
+            if (item.get("desktop_ids") != ["blender.desktop"] or item["version"] != "candidate"
+                    or item["architectures"] != ["amd64"] or item["install_method"] != "apt"
+                    or item["identity"] != {"type": "apt-repository-signature", "required": True}):
+                item["enabled"] = False
+                item["disabled_reason"] = "Blender 桌面启动器或软件包身份与已核实的 Debian 条目不一致。"
+        return item
+
     @staticmethod
     def _resolve_appstream_paths(paths):
         if paths is not None:
@@ -2883,8 +2918,8 @@ class DebianAptProvider(CatalogProvider):
             return None
 
     @staticmethod
-    def _debian_main_candidate(item, version, cache):
-        """Curated Debian-main channels must resolve to an authenticated source.
+    def _debian_archive_candidate(item, version, cache, component):
+        """Curated Debian archive channels must resolve to an authenticated source.
 
         A version string alone is insufficient: APT can report a local-only
         installed version or the same version from a different archive.
@@ -2900,11 +2935,22 @@ class DebianAptProvider(CatalogProvider):
                 origin.trusted is True and origin.origin == "Debian"
                 and origin.label in {"Debian", "Debian-Security"}
                 and origin.codename in {"trixie", "trixie-updates", "trixie-security"}
-                and origin.component == "main"
+                and origin.component == component
                 for origin in origins
             )
         except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
             return False
+
+    @staticmethod
+    def _debian_main_candidate(item, version, cache):
+        return DebianAptProvider._debian_archive_candidate(item, version, cache, "main")
+
+    @staticmethod
+    def _debian_contrib_candidate(item, version, cache):
+        if not (item.get("app_id") == item.get("package_name") == item.get("source_package") == "steam-installer"
+                and item.get("origin") == "debian-contrib"):
+            return False
+        return DebianAptProvider._debian_archive_candidate(item, version, cache, "contrib")
 
     def trusted_debian_main_versions(self, items):
         """Reuse one read-only APT cache for a catalog or updates-list refresh.
@@ -2912,7 +2958,19 @@ class DebianAptProvider(CatalogProvider):
         The privileged transaction always opens a fresh cache independently
         and compares its candidate to current APT policy before installing.
         """
-        entries = [item for item in items if item.get("origin") == "debian-main"]
+        return self._trusted_debian_archive_versions(items, {"debian-main": self._debian_main_candidate})
+
+    def trusted_debian_contrib_versions(self, items):
+        return self._trusted_debian_archive_versions(items, {"debian-contrib": self._debian_contrib_candidate})
+
+    def trusted_debian_archive_versions(self, items):
+        return self._trusted_debian_archive_versions(items, {
+            "debian-main": self._debian_main_candidate,
+            "debian-contrib": self._debian_contrib_candidate,
+        })
+
+    def _trusted_debian_archive_versions(self, items, accept_by_origin):
+        entries = [item for item in items if item.get("origin") in accept_by_origin]
         if not entries:
             return {}
         cache = self._debian_main_cache()
@@ -2925,7 +2983,7 @@ class DebianAptProvider(CatalogProvider):
                     candidate = cache[item["package_name"]].candidate
                 except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
                     continue
-                if candidate and self._debian_main_candidate(item, candidate.version, cache):
+                if candidate and accept_by_origin[item["origin"]](item, candidate.version, cache):
                     versions[item["app_id"]] = candidate.version
             return versions
         finally:
@@ -2939,7 +2997,7 @@ class DebianAptProvider(CatalogProvider):
             rc, output, _ = self.runner(["apt-cache", "policy", *packages[start:start + 600]], timeout=15)
             if not rc:
                 policies.update(self._policies(output))
-        trusted_versions = self.trusted_debian_main_versions(items)
+        trusted_versions = self.trusted_debian_archive_versions(items)
         for item in items:
             policy = policies.get(item["package_name"])
             if not self._accept_candidate(item, policy):
@@ -2951,11 +3009,16 @@ class DebianAptProvider(CatalogProvider):
                   and trusted_versions.get(item["app_id"]) != policy["version"]):
                 item["enabled"] = False
                 item["disabled_reason"] = "当前候选未通过 Debian main 仓库、签名索引或软件包身份检查。"
+            elif (item.get("origin") == "debian-contrib"
+                  and trusted_versions.get(item["app_id"]) != policy["version"]):
+                item["enabled"] = False
+                item["disabled_reason"] = "Steam 安装器未通过 Debian contrib 仓库、签名索引或软件包身份检查。"
             else:
                 item["resolved_version"] = policy["version"]
                 item["repository"] = {
                     "ming-local": "Ming 镜像内置",
                     "debian-main": "Debian 官方 main",
+                    "debian-contrib": "Debian 官方 contrib",
                 }.get(item.get("origin"), "系统 APT")
 
     def resolve(self, app_id):
@@ -2969,6 +3032,9 @@ class DebianAptProvider(CatalogProvider):
         if (item.get("origin") == "debian-main"
                 and self.trusted_debian_main_versions([item]).get(app_id) != version):
             raise ProviderUnavailable("当前候选未通过 Debian main 仓库、签名索引或软件包身份检查。")
+        if (item.get("origin") == "debian-contrib"
+                and self.trusted_debian_contrib_versions([item]).get(app_id) != version):
+            raise ProviderUnavailable("Steam 安装器未通过 Debian contrib 仓库、签名索引或软件包身份检查。")
         if item.get("origin") == "ming-local" or "Version table:" in output:
             policy = self._policies(output).get(package)
             if not self._accept_candidate(item, policy):

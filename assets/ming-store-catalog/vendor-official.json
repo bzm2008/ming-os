@@ -89,7 +89,7 @@
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "旧版 Linux 包未能通过 HTTPS 获取。请在网页版按平台授权使用。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "网易云音乐官网旧 Linux 包未能通过 HTTPS 核验；目前仅提供官方网页入口，听歌和下载权限以平台授权为准。"
     },
     {
       "app_id": "tencent-docs", "name": "腾讯文档", "categories": ["办公文档"],
@@ -257,7 +257,7 @@
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版。播放权限和浏览器支持以平台说明为准。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商帮助中心说明暂无适配 Linux 的客户端。仅提供官方网页，播放权限和浏览器支持以平台说明为准。"
     },
     {
       "app_id": "tencent-video", "name": "腾讯视频", "categories": ["影音娱乐"],
@@ -265,7 +265,15 @@
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版。播放权限和浏览器支持以平台说明为准。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商曾发布 Linux 客户端，但当前受支持发行包及可验证升级路径尚未确认。仅提供官方网页。"
+    },
+    {
+      "app_id": "douyin", "name": "抖音", "categories": ["影音娱乐"],
+      "vendor_homepage": "https://www.douyin.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官方电脑客户端目前列 Windows 和 macOS，未确认通用 Linux 安装包。仅提供官方网页入口。"
     },
     {
       "app_id": "seewo", "name": "希沃白板", "categories": ["学习教育"],
@@ -293,11 +301,27 @@
     },
     {
       "app_id": "meitu", "name": "美图秀秀", "categories": ["创作设计"],
-      "vendor_homepage": "https://xiuxiu.meitu.com/", "link_role": "publisher",
+      "vendor_homepage": "https://pc.meitu.com/", "link_role": "web",
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供产品官网，未确认通用 Linux 桌面包。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网在线修图可在支持的浏览器尝试使用，上传图片前请核对隐私约定；未确认通用 Linux 正式桌面包。"
+    },
+    {
+      "app_id": "pixso", "name": "Pixso", "categories": ["创作设计"],
+      "vendor_homepage": "https://pixso.cn/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商帮助中心支持 Linux 浏览器访问；官方下载页未列通用 Linux 桌面包。网页版协同设计，账号和团队权限以厂商说明为准。"
+    },
+    {
+      "app_id": "zwcad", "name": "中望CAD", "categories": ["创作设计"],
+      "vendor_homepage": "https://www.zwsoft.cn/download", "link_role": "download",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商许可协议；使用须具备相应授权", "disabled_reason": "官方 Linux 版本面向麒麟、统信等适配环境。请选择对应架构和厂商授权的版本；通用 Debian / Ming OS 安装、运行与升级尚未实测，不提供直装。"
     },
     {
       "app_id": "jianying", "name": "剪映", "categories": ["创作设计"],
@@ -326,6 +350,7 @@
       "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["开发"], "vendor_homepage": "https://code.visualstudio.com/Download",
+      "installation_note": "从微软官网下载适合本机的 DEB 后在本地安装器检查。厂商安装脚本可能配置软件源和密钥，须检查包内行为；原厂签名版本已核验，Ming OS 受管升级尚未完成验收。",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {

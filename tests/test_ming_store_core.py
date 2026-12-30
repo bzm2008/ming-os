@@ -752,13 +752,13 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        counts = {"社交":8, "办公":12, "浏览器":5, "开发":11, "影音":11, "工具":10,
+        counts = {"社交":8, "办公":12, "浏览器":5, "开发":11, "影音":12, "工具":10,
                   "远程控制":4, "AI效率":9,
-                  "网盘与下载":7, "输入法与系统工具":4, "学习教育":4, "游戏":2, "设计":4}
+                  "网盘与下载":7, "输入法与系统工具":4, "学习教育":4, "游戏":2, "设计":7}
         entries = controller.featured_apps()
-        self.assertEqual(79, len(entries))
-        self.assertEqual(79, len({entry["name"] for entry in entries}))
-        self.assertEqual(66, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(83, len(entries))
+        self.assertEqual(83, len({entry["name"] for entry in entries}))
+        self.assertEqual(70, sum(bool(entry["sources"]) for entry in entries))
         self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():
@@ -775,7 +775,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
         self.assertEqual(["vendor-official", "wine-official"], [variant["source_id"] for variant in variants])
         self.assertEqual(["wechat", "wechat-wine"], [variant["item"]["app_id"] for variant in variants])
 
-    def test_featured_references_match_static_catalogs_except_appstream_telegram(self):
+    def test_featured_references_match_static_catalogs_except_reviewed_appstream(self):
         controller = self.ui.StoreController()
         documents = {
             source_id: json.loads((CATALOG_ROOT / (source_id + ".json")).read_text(encoding="utf-8"))["applications"]
@@ -784,7 +784,7 @@ class MingStoreUiLogicTests(unittest.TestCase):
         items = {(source_id, item["app_id"]): item for source_id, apps in documents.items() for item in apps}
         for entry in controller.featured_apps():
             for source_id, app_id in entry["sources"]:
-                if (source_id, app_id) == ("debian-apt", "telegram-desktop"):
+                if (source_id, app_id) in (("debian-apt", "telegram-desktop"), ("debian-apt", "blender")):
                     continue
                 item = items[(source_id, app_id)]
                 if source_id == "vendor-official":

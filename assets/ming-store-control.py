@@ -1009,7 +1009,8 @@ class StoreControl:
                         raise StoreControlError("candidate_not_newer", "未找到可安全升级的同架构发行包。请刷新软件状态。", 9)
                 elif action == "update":
                     raise StoreControlError("candidate_changed", "应用已卸载，请刷新软件状态。", 9)
-            if action == "update" and request.provider == "debian-apt" and item.get("origin") == "debian-main":
+            if (action == "update" and request.provider == "debian-apt"
+                    and item.get("origin") in ("debian-main", "debian-contrib")):
                 previous = self._installed(package)
                 newer = previous["installed"] and self._call((
                     "dpkg", "--compare-versions", str(version), "gt", str(previous["version"]),

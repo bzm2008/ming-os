@@ -53,6 +53,7 @@
       {"name": "QQ 音乐", "sources": [["vendor-official", "qqmusic"]]},
       {"name": "爱奇艺", "aliases": ["iQIYI"], "sources": [["vendor-official", "iqiyi"]]},
       {"name": "腾讯视频", "aliases": ["WeTV"], "sources": [["vendor-official", "tencent-video"]]},
+      {"name": "抖音", "aliases": ["Douyin", "短视频"], "sources": [["vendor-official", "douyin"]]},
       {"name": "哔哩哔哩", "aliases": ["Bilibili", "B站"], "sources": [["vendor-official", "bilibili"]]},
       {"name": "VLC", "sources": [["debian-apt", "vlc"]]},
       {"name": "MPV", "sources": [["debian-apt", "mpv"]]},
@@ -77,7 +78,10 @@
     "设计": [
       {"name": "GIMP", "sources": [["debian-apt", "gimp"]]},
       {"name": "Inkscape", "sources": [["debian-apt", "inkscape"]]},
+      {"name": "Blender", "aliases": ["三维建模", "3D建模"], "sources": [["debian-apt", "blender"]]},
       {"name": "美图秀秀", "sources": [["vendor-official", "meitu"]]},
+      {"name": "Pixso", "aliases": ["协同设计", "界面设计"], "sources": [["vendor-official", "pixso"]]},
+      {"name": "中望CAD", "aliases": ["ZWCAD", "工程制图"], "sources": [["vendor-official", "zwcad"]]},
       {"name": "剪映", "sources": [["vendor-official", "jianying"]]}
     ],
     "远程控制": [

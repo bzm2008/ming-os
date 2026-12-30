@@ -28,7 +28,8 @@ DAILY = (
     "tencent-docs", "quark", "alipan", "youdao-note", "youdao-dict", "nutstore", "xmind",
     "tianyi-cloud", "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",
     "qwenwork", "kimi", "doubao", "deepseek", "qianwen", "ima", "youku", "iqiyi",
-    "tencent-video", "seewo", "chaoxing", "zhihuishu", "meitu", "jianying",
+    "tencent-video", "douyin", "steam-installer", "blender", "meitu", "pixso", "zwcad", "vscode",
+    "seewo", "chaoxing", "zhihuishu", "jianying",
 )
 _PRIORITY = {key: n for n, key in enumerate(DAILY)}
 
@@ -154,6 +155,7 @@ _add((MEDIA,), (
     ("youku", "在线视频", "优酷 youku yk"),
     ("iqiyi", "在线视频", "爱奇艺 aiqiyi aqy"),
     ("tencent-video", "在线视频", "腾讯视频 腾讯影视 tengxunshipin txsp wetv"),
+    ("douyin", "短视频", "抖音 抖音电脑版 短视频 douyin dy"),
     ("vlc", "影音播放器", "本地视频 音乐 播放器"),
     ("mpv", "视频播放器", "本地影音播放"),
     ("deepin-movie", "视频播放", "深度影院 shenduyingyuan sdyy"),
@@ -197,6 +199,9 @@ _add((LEARN,), (
 ))
 _add((DESIGN,), (
     ("meitu", "图片美化", "美图秀秀 美图 meituxiuxiu mtxx 修图"),
+    ("blender", "三维建模与渲染", "Blender 三维建模 3D建模 三维动画 3D动画 渲染 sanweijianmo"),
+    ("pixso", "协同设计", "Pixso 界面设计 UI设计 协同设计 原型设计"),
+    ("zwcad", "工程制图", "中望CAD 中望 CAD 二维CAD 工程制图 图纸 DWG zhongwangcad zwcad"),
     ("jianying", "视频剪辑", "剪映 剪映专业版 jianying jy"),
     ("audacity", "音频编辑", "录音 音乐剪辑"),
     ("obs-studio", "录屏与直播", "录制视频 直播推流 luping"),
@@ -211,7 +216,7 @@ _add((DEV, AI), (
     ("trae", "智能编程助手", "字节跳动 IDE"),
 ))
 _add((DEV,), (
-    ("vscode", "代码编辑器", "微软 Visual Studio Code VS Code"),
+    ("vscode", "代码编辑器", "微软 Visual Studio Code VS Code vscode 微软编程 代码编辑 编程工具"),
     ("dbeaver", "数据库管理", "数据库 SQL"),
     ("tiny-rdm", "Redis 管理", "数据库"),
     ("switchhosts", "Hosts 管理", "域名解析"),
@@ -219,7 +224,7 @@ _add((DEV,), (
     ("python3", "编程语言", "python"),
     ("notepad-plus-plus", "文本编辑器", "Notepad++ 记事本"),
 ))
-_add((GAME,), (("steam-installer", "游戏平台", "Steam 商店"),))
+_add((GAME,), (("steam-installer", "游戏平台安装器", "Steam 商店 游戏平台 游戏库 steam游戏 游戏启动器"),))
 
 # Short descriptions for the shipped community catalog. Explicit purpose labels
 # avoid truncating sentences or mangling upstream names to manufacture a brand.
@@ -405,6 +410,9 @@ _DESCRIPTIONS = {
     "cocomusic": "管理和播放本地音乐",
     "qqmusic": "浏览音乐与管理歌单",
     "netease-cloud-music": "搜索歌曲与浏览歌单",
+    "douyin": "通过官方网页浏览短视频",
+    "pixso": "在浏览器中进行协同界面与原型设计",
+    "zwcad": "厂商提供工程制图与 DWG 编辑软件",
     "zoom": "参加和安排视频会议",
     "vscode": "编写、浏览和调试代码",
     "obsidian": "记录想法，关联笔记与资料",

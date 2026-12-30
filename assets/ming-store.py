@@ -568,6 +568,8 @@ def website_label(item):
 
 
 def channel_caption(item):
+    if item.get("source_id") == "debian-apt" and item.get("app_id") == "steam-installer":
+        return "Linux 原生安装器 · 需32位运行库"
     if item.get("source_id")=="wine-official":
         return "Windows 兼容入口 · 需核对版本"
     if item.get("installation_mode")=="website":
@@ -1276,19 +1278,21 @@ class StoreController:
         updates = []
         items = self.installed_apps(section=section)
         managed = [item for item in items if item.get("enabled", True)
-                   and item.get("source_id") == "debian-apt" and item.get("origin") == "debian-main"]
+                   and item.get("source_id") == "debian-apt" and item.get("origin") in ("debian-main", "debian-contrib")]
         trusted_versions = None
         if managed:
             try:
                 provider = self.catalog.registry.get("debian-apt")
-                trusted_versions = provider.trusted_debian_main_versions(managed)
+                trusted_versions = (provider.trusted_debian_archive_versions(managed)
+                                    if any(item.get("origin") == "debian-contrib" for item in managed)
+                                    else provider.trusted_debian_main_versions(managed))
             except (AttributeError, KeyError, OSError, RuntimeError, subprocess.SubprocessError, ValueError):
                 trusted_versions = {}
         for item in items:
             if not item.get("enabled", True):
                 continue
             if (trusted_versions is not None and item.get("source_id") == "debian-apt"
-                    and item.get("origin") == "debian-main"):
+                    and item.get("origin") in ("debian-main", "debian-contrib")):
                 candidate = trusted_versions.get(item["app_id"])
             else:
                 try:
