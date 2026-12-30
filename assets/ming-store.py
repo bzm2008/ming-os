@@ -3138,6 +3138,22 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         return min(area.width, window.get_width() or area.width)
 
     def present_prompt(dialog):
+        # Keep the exact review text (including the full version and host)
+        # available to accessibility clients. Permit wrapping a long token
+        # only if normal word breaks are insufficient. A theme without an
+        # accessible body label still has the width guard below.
+        body = dialog.get_body()
+        children = [dialog]
+        while body and children:
+            node = children.pop()
+            if isinstance(node, Gtk.Label) and node.get_text() == body:
+                node.set_wrap(True)
+                node.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                break
+            child = node.get_first_child()
+            while child is not None:
+                children.append(child)
+                child = child.get_next_sibling()
         dialog.add_css_class("ming-store-prompt")
         _scale_prompt(dialog, current_type[0], prompt_space())
         dialog.present()

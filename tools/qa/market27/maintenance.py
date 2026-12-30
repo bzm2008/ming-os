@@ -88,7 +88,10 @@ def main():
                 description=Pango.FontDescription.from_string(font)
                 multiplier=1 if description.get_size_is_absolute() else 96/72
                 metrics.append(round(description.get_size()*multiplier/Pango.SCALE,3))
-            fields[token]=dict(box=rect(label,window), text_box=[logical.width,logical.height],
+            minimum, natural, _, _ = label.measure(Gtk.Orientation.HORIZONTAL, -1)
+            fields[token]=dict(minimum_width=minimum,natural_width=natural,
+                               word_char=bool(label.get_wrap() and label.get_wrap_mode()==Pango.WrapMode.WORD_CHAR),
+                               box=rect(label,window), text_box=[logical.width,logical.height],
                                font_px=metrics,
                                lines=layout.get_line_count(), fonts=fonts, ellipsized=layout.is_ellipsized(),
                                fits=logical.height<=label.get_height()+2 and logical.width<=label.get_width()+2)
@@ -102,6 +105,7 @@ def main():
         # is shown above it. Both must fit the screen in the mapped window.
         cancel_ok = True
         if name == "confirm":
+            check(window.get_body().startswith(TARGETS[name][0]) and fields[TARGETS[name][0]]["word_char"])
             cancel, = [c for c in descendants(window) if isinstance(c,Gtk.Button)
                        and c.get_mapped() and c.get_label()=="取消" and c.is_sensitive()]
             cx,cy,cw,ch=rect(cancel,window)
