@@ -45,7 +45,7 @@ def verify_listing(listing, kernel):
     """Use the complete lsinitramfs listing for the selected kernel version."""
     require(type(listing) is str and 0 < len(listing) < 8 * 1024**2 and '\0' not in listing
             and re.fullmatch(r'[0-9][A-Za-z0-9.+_-]{1,95}', kernel) is not None, 'invalid initramfs listing')
-    files = [name.removeprefix('./').lstrip('/') for name in listing.splitlines() if name]
+    files = [(name[2:] if name.startswith('./') else name).lstrip('/') for name in listing.splitlines() if name]
 
     def module_paths(module):
         pattern = r'(?:usr/)?lib/modules/' + re.escape(kernel) + '/' + re.escape(module) + r'(?:\.(?:xz|zst|gz))?'
@@ -101,13 +101,13 @@ def audit(root, capture):
     require(image in images and 1 <= len(images) <= 8,'invalid shipped initramfs inventory')
     receipts = []
     for path in images:
-        kernel = path.name.removeprefix('initrd.img-')
+        kernel = (path.name[len('initrd.img-'):] if path.name.startswith('initrd.img-') else path.name)
         require(re.fullmatch(r'[0-9][A-Za-z0-9.+_-]{1,95}',kernel), 'invalid shipped initramfs version')
         path = regular(root,'boot/'+path.name,'invalid shipped initramfs')
         receipt = verify_listing(capture(('/usr/bin/lsinitramfs','/boot/'+path.name)),kernel)
         receipt.update(kernel=kernel, sha256=sha(path), bytes=path.stat().st_size)
         receipts.append(receipt)
-    selected, = [r for r in receipts if r['kernel'] == image.name.removeprefix('initrd.img-')]
+    selected, = [r for r in receipts if r['kernel'] == (image.name[len('initrd.img-'):] if image.name.startswith('initrd.img-') else image.name)]
     return {'schema':1,'physical_mac_tested':False,
             'firmware':{'package':FIRMWARE_PACKAGE,'version':status[1],'installed_size_kib':int(status[2]),
                         'path':'/'+KBL_DMC,'bytes':firmware.stat().st_size,'sha256':sha(firmware),'package_verify':True},
@@ -122,7 +122,7 @@ def main():
 
     def capture(args):
         result=subprocess.run(['chroot',str(root),*args],check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-                              text=True,encoding='utf-8',timeout=90,env=dict(os.environ,LC_ALL='C'))
+                              universal_newlines=True,encoding='utf-8',timeout=90,env=dict(os.environ,LC_ALL='C'))
         require(len(result.stdout)<8*1024**2,'oversized image audit result')
         return result.stdout
 

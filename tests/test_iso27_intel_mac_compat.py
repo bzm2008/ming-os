@@ -84,7 +84,7 @@ class IntelMacTests(unittest.TestCase):
             }
             '''
             result = subprocess.run(['sh','-ec',fake+code.replace(entry,'\nload_apple_spi "$1"\n'), 'fixture',str(sys)],
-                env=dict(os.environ,LOAD_LOG=str(log),FAIL_MODULE=fail), text=True, capture_output=True, timeout=2)
+                env=dict(os.environ,LOAD_LOG=str(log),FAIL_MODULE=fail), universal_newlines=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=2)
             return result, log.read_text().splitlines() if log.exists() else []
 
     def test_guarded_apple_spi_loads_in_order_on_supported_dmi_and_acpi(self):
@@ -114,8 +114,8 @@ class IntelMacTests(unittest.TestCase):
         self.assertNotIn('sleep ',BOOT.read_text())
         self.assertNotIn('force_load',HOOK.read_text())
         for script, prereq in ((HOOK,''),(BOOT,'udev blacklist')):
-            self.assertEqual(subprocess.run(['sh','-n',str(script)],capture_output=True).returncode,0)
-            result=subprocess.run(['sh',str(script),'prereqs'],capture_output=True,text=True,timeout=2)
+            self.assertEqual(subprocess.run(['sh','-n',str(script)],stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode,0)
+            result=subprocess.run(['sh',str(script),'prereqs'],stdout=subprocess.PIPE, stderr=subprocess.PIPE,universal_newlines=True,timeout=2)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(result.stdout.strip(),prereq)
 
@@ -129,7 +129,7 @@ class IntelMacTests(unittest.TestCase):
         '''
         for failure in ('', 'spi_pxa2xx_platform'):
             result = subprocess.run(['sh','-ec',code.replace(source,stub)],
-                env=dict(os.environ,FAIL_MODULE=failure),capture_output=True,text=True,timeout=2)
+                env=dict(os.environ,FAIL_MODULE=failure),stdout=subprocess.PIPE, stderr=subprocess.PIPE,universal_newlines=True,timeout=2)
             self.assertEqual(result.returncode==0,not failure,result.stderr)
             expected = list(MODNAMES) if not failure else list(MODNAMES[:2])
             self.assertEqual(result.stdout.splitlines(),expected)
