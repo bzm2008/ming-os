@@ -16,21 +16,23 @@ import sys
 
 
 MODE = "wps_protected_remove"
-# Closed until the exact candidate, image job, worker and both Store files
-# have been reviewed. No request can supply or override this binding.
-PIN = dict(image='52677348764 2c23deb343c7090242ee23b541a97dc113917262 999eb2237b73c409f17ef4736780548b36eb4e1cc178bb255417affc7019a274 1882216448',
-           build='2700-release-2c23deb343c7-20261230T041441Z',
-           helper='a560993c31d76ce9af3a31cc22fb6fdfc819a38338b81de2f1d3550f875a0a24',
-           control='4040dbb97fefb432d35c0c7738a359e34bdefb4214b1e4f520a80369cb01e4dd',
-           store='e13d8a95d042780de08613d6b16926862e3523602710981667cddfc7b94b6b03')
+# Integration 12 remains a recorded failure. Only a new reviewed image
+# and all four product files can be pinned here, never in a request.
+PIN = None
 ROOT = Path("/usr/local/lib/ming-qa-domestic")
 SCRIPT = ROOT / "wps_protection.py"
 ARM = ROOT / "wps-seed-ready"
+DEPLOY = ROOT / "wps-deployment"
+SAMPLE_BASELINE = ROOT / "wps-sample-baseline"
+INSTALLED = ROOT / "wps-install-verified"
 CANCEL = ROOT / "wps-cancel-verified"
 HELPER = Path("/usr/local/lib/ming-os/ming_wps_maintenance.py")
 CONTROL = Path("/usr/local/sbin/ming-store-control")
 STORE = Path("/usr/local/bin/ming-store")
-PRODUCT = {"helper": HELPER, "control": CONTROL, "store": STORE}
+INSTALLER = Path("/usr/local/sbin/ming-package-installer")
+PRODUCT = {"helper": HELPER, "control": CONTROL, "store": STORE, "installer": INSTALLER}
+PRIVATE_DIR = Path("/opt/kingsoft/.auth")
+READ_ONLY = "ReadOnlyPaths=" + str(PRIVATE_DIR)
 PACKAGE = "wps-office"
 VERSION = "12.1.2.30327.AK.preread.sw"
 DEB = "7b3b25acb55f66471981e2884990c235013feb097214e833815eb6cc19e988be"
@@ -43,13 +45,14 @@ SCRIPTS = {
 USER_HOME = Path("/home/mingtester")
 ROOT_HOME = Path("/root")
 SAMPLES = (
-    ".config/Kingsoft/kdcaccount.conf", ".config/Kingsoft/default.ini",
-    ".config/Kingsoft/office6/default.ini", ".config/Kingsoft/office6/mailconfig/encrypt.txt",
-    ".local/share/Kingsoft/updates/ming-qa.txt", ".local/share/Kingsoft/ns/ming-qa.txt",
-    ".local/share/Kingsoft/account/ming-qa.txt", ".local/share/Kingsoft/Ksearch/ming-qa.txt",
-    ".local/share/Kingsoft/office6/mailconfig/encrypt.txt", ".kingsoft/wps/jsaddons/ming-qa.txt",
-    ".local/share/mime/packages/Override.xml",
+    "Documents/MingQA/ordinary-document.txt",
+    ".config/Kingsoft/default.ini", ".config/Kingsoft/office6/default.ini",
+    ".local/share/Kingsoft/updates/ming-qa.txt", ".local/share/Kingsoft/Ksearch/ming-qa.txt",
+    ".kingsoft/wps/jsaddons/ming-qa.txt", ".local/share/mime/packages/Override.xml",
 )
+# These are exclusively test-created trees. Never enumerate vendor state
+# in /opt or walk an unexpected child of a user directory.
+SAMPLE_ROOTS = ("Documents/MingQA", ".config/Kingsoft", ".local/share/Kingsoft", ".kingsoft")
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 SERVICE = "ming-qa-wps-check.service"
 SEED = "ming-qa-wps-samples.service"
@@ -65,7 +68,8 @@ def pin():
     need(all(re.fullmatch("[0-9a-f]{64}", PIN[k]) for k in PRODUCT))
     need(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", PIN["image"]))
     run, sha, digest, size = PIN["image"].split()
-    need(int(run) > 52671562825 and not sha.startswith("3f820701a94f")
+    need(int(run) > 52677348764 and not sha.startswith(("3f820701a94f", "2c23deb343c7"))
+         and digest != "999eb2237b73c409f17ef4736780548b36eb4e1cc178bb255417affc7019a274"
          and re.fullmatch("2700-release-" + sha[:12] + r"-[0-9]{8}T[0-9]{6}Z", PIN["build"]))
     return run, sha, digest, int(size)
 
@@ -113,7 +117,7 @@ def check_product():
 
 
 def sample_bytes(home, index):
-    # Inert, deterministic and distinct for every account/target. No tokens.
+    # Inert, deterministic and distinct for the test user and root. No tokens.
     tag = ("fixture-%s-%02d" % ("system" if home == ROOT_HOME else "user", index)).encode()
     if SAMPLES[index].endswith(".xml"):
         return (b'<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">'
@@ -126,7 +130,10 @@ def seed(home, uid, gid, create):
     # at boot, before the greeter. A collision refuses the entire sample set.
     need(os.getuid() == os.geteuid() == uid and home == (ROOT_HOME if uid == 0 else USER_HOME)
          and home.resolve(strict=True) == home and home.stat().st_uid == uid)
+    need(os.getgid() == os.getegid() == gid)
     targets = [home / rel for rel in SAMPLES]
+    if create:
+        need(all(not os.path.lexists(home / name) for name in SAMPLE_ROOTS))
     for path in targets:
         for parent in reversed(path.parents):
             if home in parent.parents and os.path.lexists(parent):
@@ -150,6 +157,73 @@ def seed(home, uid, gid, create):
              and info.st_size == len(sample_bytes(home, i)) and path.read_bytes() == sample_bytes(home, i))
 
 
+def private_directory(lstat):
+    # The only permitted operation is lstat of the fixed directories.
+    # In particular never resolve, list, open or hash PRIVATE_DIR.
+    for path in (Path("/opt"), Path("/opt/kingsoft"), PRIVATE_DIR):
+        uid, gid, mode, inode = lstat(path)
+        need(stat.S_ISDIR(mode) and uid == gid == 0 and inode > 0)
+        if path == PRIVATE_DIR:
+            need(not mode & 0o007)
+            return (inode, stat.S_IMODE(mode))
+        need(not mode & 0o022)
+
+
+def dir_fields(path):
+    info = path.lstat()
+    return info.st_uid, info.st_gid, info.st_mode, info.st_ino
+
+
+def expected_children():
+    children = {}
+    for relative in SAMPLES:
+        path = Path(relative)
+        while path.parent != Path("."):
+            ancestor = path.parent
+            if any(Path(root) == ancestor or Path(root) in ancestor.parents for root in SAMPLE_ROOTS):
+                children.setdefault(ancestor, set()).add(path.name)
+            path = ancestor
+    return children
+
+
+def sample_manifest(home, uid, gid):
+    # Read only the exact synthetic samples. An unexpected entry stops
+    # verification without opening or enumerating it.
+    need(home in (USER_HOME, ROOT_HOME) and home.resolve(strict=True) == home)
+    fields = []
+    for relative, allowed in sorted(expected_children().items()):
+        folder = home / relative
+        need(folder.resolve(strict=True) == folder)
+        st = folder.lstat()
+        need(stat.S_ISDIR(st.st_mode) and st.st_uid == uid and st.st_gid == gid
+             and stat.S_IMODE(st.st_mode) == 0o700 and set(os.listdir(folder)) == allowed)
+        fields.append(st.st_ino)
+    for i, relative in enumerate(SAMPLES):
+        path = home / relative
+        info = path.lstat()
+        need(path.parent.resolve(strict=True) == path.parent and stat.S_ISREG(info.st_mode)
+             and info.st_uid == uid and info.st_gid == gid and info.st_nlink == 1
+             and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size == len(sample_bytes(home, i))
+             and path.read_bytes() == sample_bytes(home, i))
+        fields.append(info.st_ino)
+    return fields
+
+
+def sample_identity(user, root):
+    # Private inode manifest for fixture nodes only, never authorization state.
+    return digest(json.dumps([user, root], separators=(",", ":")).encode()).encode()
+
+
+def write_once(path, value):
+    need(path in (DEPLOY, SAMPLE_BASELINE, proof_path("reopen"), proof_path("remove")))
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(value)
+        f.flush()
+        os.fchmod(f.fileno(), 0o644)
+        os.fsync(f.fileno())
+
+
 def unit(user):
     dependency = "" if user else "Requires=" + SEED + "\nAfter=" + SEED + "\n"
     return ("""[Unit]
@@ -157,7 +231,7 @@ Description=Ming isolated WPS no-change check
 ConditionVirtualization=vm
 ConditionPathExists=%s
 After=local-fs.target dbus.socket
-Before=display-manager.service
+Before=ming-qa-domestic.service display-manager.service
 %s[Service]
 Type=oneshot
 User=%s
@@ -178,6 +252,8 @@ def runner_command(module):
         "--service-type=exec", "--expand-environment=no")
         and command[-5:] == ("--", "/usr/bin/python3", "-IB", str(HELPER), "--check-only")
         and command[8:-5] == tuple("--property=" + param for param in module["PROPERTIES"])
+        and module["PROPERTIES"][-1:] == (READ_ONLY,)
+        and sum(p.startswith("ReadOnlyPaths=") for p in module["PROPERTIES"]) == 1
         and {"ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
              "NoNewPrivileges=yes", "RestrictNamespaces=yes"} <= set(module["PROPERTIES"]))
     return command
@@ -208,7 +284,7 @@ def main():
     need((dmi / "sys_vendor").read_text().strip() == "QEMU"
          and (dmi / "product_name").read_text().strip() == "MingQADomestic")
     phase = (dmi / "product_version").read_text().strip()
-    need(phase in ("reopen", "remove"))
+    need(phase in ("old", "reopen", "remove"))
     identity(json.loads(trusted(Path("/etc/ming-os-build.json"))), json.loads(trusted(ROOT / "plan.json")))
     check_product()
     home_id = trusted(ARM, 64).decode()
@@ -218,11 +294,24 @@ def main():
          and USER_HOME.stat().st_dev != ROOT_HOME.stat().st_dev)
     if phase == "remove":
         need(trusted(CANCEL, 128) == trusted(proof_path("reopen"), 128))
+    user = pwd.getpwnam("mingtester")
+    need(user.pw_uid >= 1000 and Path(user.pw_dir) == USER_HOME)
     if os.getuid() != 0:
-        user = pwd.getpwnam("mingtester")
-        seed(USER_HOME, user.pw_uid, user.pw_gid, phase == "reopen")
+        seed(USER_HOME, user.pw_uid, user.pw_gid, phase == "old")
         return
-    seed(ROOT_HOME, 0, 0, phase == "reopen")
+    seed(ROOT_HOME, 0, 0, phase == "old")
+    samples = sample_identity(sample_manifest(USER_HOME, user.pw_uid, user.pw_gid),
+                              sample_manifest(ROOT_HOME, 0, 0))
+    if phase == "old":
+        # This marker is required by the existing guest/relay identity check.
+        # Publish it last, only after both independently seeded homes verify.
+        need(not any(os.path.lexists(p) for p in (CANCEL, INSTALLED, DEPLOY, SAMPLE_BASELINE)))
+        write_once(SAMPLE_BASELINE, samples)
+        write_once(DEPLOY, PIN["build"].encode())
+        return
+    need(trusted(SAMPLE_BASELINE, 128) == samples)
+    metadata = private_directory(dir_fields)
+    need(trusted(INSTALLED, 128) == json.dumps(metadata).encode())
     # The trusted product decides the complete namespace contract. No other
     # worker argument, shell, service, or fallback removal is available here.
     command = runner_command(runpy.run_path(str(HELPER)))
@@ -236,12 +325,8 @@ def main():
     elif token in (b"wps-removal-unverified-namespace", b"wps-removal-unverified-identity",
                    b"wps-removal-unverified-database", b"wps-removal-unverified-simulation"):
         outcome = token.rsplit(b"-", 1)[1]
-    fd = os.open(proof_path(phase), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(outcome + b" " + boot_token())
-        f.flush()
-        os.fchmod(f.fileno(), 0o644)
-        os.fsync(f.fileno())
+    need(private_directory(dir_fields) == metadata)
+    write_once(proof_path(phase), outcome + b" " + boot_token())
     need(outcome == b"verified")
 
 

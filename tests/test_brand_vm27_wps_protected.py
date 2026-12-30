@@ -22,7 +22,7 @@ base, guard = guest.base, cycle.guard
 guest.configure()
 PIN = dict(image="98765432100 " + "a"*40 + " " + "b"*64 + " 1882212352",
            build="2700-release-aaaaaaaaaaaa-20261230T065959Z",
-           helper="c"*64, control="d"*64, store="e"*64)
+           helper="c"*64, control="d"*64, store="e"*64, installer="f"*64)
 REQUEST = dict(brands=["wps"], image=PIN["image"], attempt=1, wps_protected_remove=True)
 
 
@@ -72,7 +72,7 @@ class Guard(unittest.TestCase):
 
     def test_only_fixed_check_command(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
-                 "NoNewPrivileges=yes", "RestrictNamespaces=yes")
+                 "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.READ_ONLY)
         cmd = ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect", "--no-ask-password",
                "--service-type=exec", "--expand-environment=no",
                *("--property=" + v for v in props), "--", "/usr/bin/python3", "-IB",
@@ -155,7 +155,12 @@ class Guard(unittest.TestCase):
         disk = Mock()
         disk.get_network.return_value = False
         disk.is_symlink.return_value = disk.exists.return_value = False
-        with patch.object(guard, "PIN", PIN), patch.object(cycle, "product"):
+        vm.private_meta = vm.samples_before = vm.installer_log = vm.wps_root_journal = (1,)
+        vm.report["reopen"].update(guarded_install_verified=True, preinstall_samples_verified=True)
+        with patch.object(guard, "PIN", PIN), patch.object(cycle, "product"), \
+                patch.object(cycle, "check_installed_marker"), patch.object(cycle, "verify_samples", return_value=(1,)), \
+                patch.object(cycle, "private_directory", return_value=(1,)), \
+                patch.object(cycle, "root_journal", return_value=(1,)), patch.object(cycle, "file_identity", return_value=(1,)):
             for rc in (None, 1, 0):
                 vm.proc.poll.return_value = rc
                 with self.assertRaises(RuntimeError):
@@ -252,7 +257,11 @@ class FinalReadback(unittest.TestCase):
         report = cycle.report()
         report.update(installation_verified=True, cancel_disk_verified=True)
         for phase in ("old", "reopen", "remove"):
-            report[phase] = dict(protected_readback=True, events=cycle.order(phase), guest={"outcome":"done"})
+            report[phase] = dict(protected_readback=True, events=cycle.order(phase), guest={"outcome":"done"},
+                                 guarded_install_verified=True, root_samples_retained=True,
+                                 user_samples_retained=True, preinstall_samples_verified=True,
+                                 private_directory_safe=True, private_directory_preserved=True,
+                                 guarded_install_log_preserved=True)
         report["remove"].update(verified=True, root_journal_confirmed=True, remove_not_purge=True,
                                 cold_files_unchanged=True)
         report["remove"]["guest"].update(wps_version_request=True, wps_explicit_remove=True, wps_remove_ui=True)
@@ -270,3 +279,179 @@ class FinalReadback(unittest.TestCase):
         all_fields.update(dict.fromkeys(base.COUNTS, 100000))
         all_fields.update(outcome="protected-removal-boundary", mentioned_libraries=list(base.LIBS))
         self.assertLess(len(json.dumps(runner["lab"].checked(all_fields)).encode()), 8192)
+
+
+class ProtectedBoundary(unittest.TestCase):
+    def test_installer_required_and_old_failure_cannot_be_repinned(self):
+        self.assertEqual(str(guard.PRODUCT["installer"]), "/usr/local/sbin/ming-package-installer")
+        bad = dict(PIN)
+        del bad["installer"]
+        for invalid in (bad, dict(PIN, image=PIN["image"].replace("98765432100", "52677348764")),
+                        dict(PIN, installer="not-a-hash")):
+            with patch.object(guard, "PIN", invalid), self.assertRaises(RuntimeError):
+                guard.pin()
+
+    def test_only_lstat_for_private_directory(self):
+        disk = Mock()
+        path = "/opt/kingsoft/.auth"
+        def info(name):
+            self.assertIn(name, ("/opt", "/opt/kingsoft", path))
+            return dict(st_uid=0, st_gid=0, st_ino=71928, st_mode=0o40750 if name == path else 0o40755)
+        disk.lstatns.side_effect = info
+        self.assertEqual(cycle.private_directory(disk), (71928, 0o750))
+        self.assertEqual([call[0] for call in disk.method_calls], ["lstatns"]*3)
+        for changed in (dict(st_uid=1000), dict(st_gid=1000), dict(st_mode=0o40701),
+                        dict(st_ino=0), dict(st_mode=0o120700), dict(st_mode=0o100600)):
+            disk.lstatns.side_effect = lambda name: dict(info(name), **changed) if name == path else info(name)
+            with self.assertRaises(RuntimeError):
+                cycle.private_directory(disk)
+        self.assertEqual(set(call[0] for call in disk.method_calls), {"lstatns"})
+        disk.lstatns.side_effect = lambda _: dict(info(path), st_mode=0o120777)
+        disk.reset_mock()
+        with self.assertRaises(RuntimeError):
+            cycle.private_directory(disk)
+        disk.lstatns.assert_called_once_with("/opt")
+
+    def test_readonly_path_must_be_exact_unique_final_property(self):
+        props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
+                 "NoNewPrivileges=yes", "RestrictNamespaces=yes")
+        for suffix in ((), ("ReadOnlyPaths=-/opt/kingsoft/.auth",), (guard.READ_ONLY, guard.READ_ONLY),
+                       ("ReadOnlyPaths=/tmp", guard.READ_ONLY), (guard.READ_ONLY, "PrivateIPC=yes")):
+            command = ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect",
+                       "--no-ask-password", "--service-type=exec", "--expand-environment=no",
+                       *("--property=" + p for p in props + suffix), "--", "/usr/bin/python3",
+                       "-IB", str(guard.HELPER), "--check-only")
+            with self.assertRaises(RuntimeError):
+                guard.runner_command(dict(PROPERTIES=props + suffix, service_command=Mock(return_value=command)))
+
+    def test_fixture_nodes_match_before_and_after_in_both_readers(self):
+        self.assertTrue(all(not any(key in name.lower() for key in (
+            "encrypt", "license", "account", "auth", "password", "credential")) for name in guard.SAMPLES))
+        key = "ROOT_HOME" if os.getuid() == 0 else "USER_HOME"
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            disk = Mock()
+            def synthetic_meta(name):
+                info = Path(name).lstat()
+                result = {field: getattr(info, field) for field in
+                          ("st_uid", "st_gid", "st_ino", "st_size", "st_nlink", "st_mode")}
+                if 0 < result["st_uid"] < 1000:
+                    result["st_uid"] = 1001
+                return result
+            disk.lstatns.side_effect = synthetic_meta
+            disk.statns.side_effect = disk.lstatns.side_effect
+            disk.ls.side_effect = os.listdir
+            disk.is_symlink.side_effect = os.path.islink
+            disk.realpath.side_effect = os.path.realpath
+            # The guest's ext4 lookup is case sensitive even on a macOS host.
+            disk.exists.side_effect = lambda name: os.path.exists(name) and Path(name).name in os.listdir(Path(name).parent)
+            disk.is_file.side_effect = os.path.isfile
+            disk.checksum.side_effect = lambda _, name: guard.digest(Path(name).read_bytes())
+            uid, gid = os.getuid(), os.getgid()
+            with patch.object(guard, key, home):
+                guard.seed(home, uid, gid, True)
+                baseline = guard.sample_manifest(home, uid, gid)
+                self.assertEqual(cycle.sentinel_state(disk, home), baseline)
+                target = home / guard.SAMPLES[1]
+                replacement = home / "replacement"
+                replacement.write_bytes(target.read_bytes())
+                replacement.chmod(0o600)
+                replacement.replace(target)
+                self.assertNotEqual(guard.sample_manifest(home, uid, gid), baseline)
+                target.write_bytes(b"other bytes")
+                with self.assertRaises(RuntimeError):
+                    guard.sample_manifest(home, uid, gid)
+                target.write_bytes(guard.sample_bytes(home, 1))
+                (target.parent / "extra").mkdir()
+                with self.assertRaises(RuntimeError):
+                    guard.sample_manifest(home, uid, gid)
+                with self.assertRaises(RuntimeError):
+                    cycle.sentinel_state(disk, home)
+
+    def test_postinstallation_marker_and_installer_log_must_survive(self):
+        vm = SimpleNamespace(installer_prefix=(0, guard.digest(b"")))
+        disk = Mock()
+        before = (41, 0o750)
+        log = (0, 0, 0o600, "synthetic")
+        def identity(_, path):
+            if path == guard.DEPLOY:
+                return (0, 0, 0o644, guard.digest(PIN["build"].encode()))
+            return log
+        with patch.object(guard, "PIN", PIN), patch.object(cycle, "private_directory", return_value=before), \
+                patch.object(cycle, "verify_samples", return_value=b"test"), \
+                patch.object(cycle, "file_identity", side_effect=identity), \
+                patch.object(cycle, "guarded_install", return_value=True), \
+                patch.object(cycle, "check_installed_marker"), patch.object(cycle, "root_journal", return_value="after"):
+            cycle.boundary(vm, disk, "old", {})
+            self.assertEqual(vm.wps_root_journal, "after")
+            row = {}
+            cycle.boundary(vm, disk, "reopen", row)
+            self.assertTrue(row["private_directory_preserved"])
+            self.assertNotIn("41", json.dumps(row))
+            for bad in ((42, before[1]), (41, 0o700)):
+                with patch.object(cycle, "private_directory", return_value=bad), self.assertRaises(RuntimeError):
+                    cycle.boundary(vm, disk, "remove", {})
+            vm.installer_log = None
+            with self.assertRaises(RuntimeError):
+                cycle.boundary(vm, disk, "remove", {})
+
+
+class InstallerEvidence(unittest.TestCase):
+    def setUp(self):
+        self.prefix = b"[old] ignored\n"
+        self.baseline = len(self.prefix), guard.digest(self.prefix)
+        self.disk = Mock()
+        self.disk.is_symlink.return_value = False
+        self.disk.exists.return_value = True
+        self.disk.is_file.return_value = True
+        self.disk.realpath.side_effect = lambda path: path
+        self.disk.filesize.side_effect = lambda _: len(self.data)
+        self.disk.statns.side_effect = lambda _: dict(st_uid=0, st_gid=0, st_nlink=1,
+                                                       st_mode=0o100644, st_size=len(self.data))
+        self.disk.checksum.side_effect = lambda *_: guard.digest(self.data)
+        self.disk.read_file.side_effect = lambda _: self.data
+        self.good = b"[2026-12-30 12:42:02] wps guarded install verified\n"
+        self.stop = b"[2026-12-30 12:42:02] wps guarded install stopped phase="
+
+    def test_stale_duplicate_and_mixed_status_rejected(self):
+        self.data = self.prefix + self.good
+        self.assertTrue(cycle.guarded_install(self.disk, self.baseline))
+        for suffix in (self.good*2, b"other message wps guarded install verified\n",
+                       self.good + self.stop + b"directory\n"):
+            self.data = self.prefix + suffix
+            self.assertFalse(cycle.guarded_install(self.disk, self.baseline))
+        for content in (self.good, self.prefix, self.prefix + self.good.rstrip()):
+            self.data = content
+            with self.assertRaises(RuntimeError):
+                cycle.guarded_install(self.disk, self.baseline)
+
+    def test_only_fixed_new_failure_enum(self):
+        for phase in cycle.STOP_PHASES:
+            self.data = self.prefix + self.stop + phase.encode() + b"\n"
+            self.assertEqual(cycle.stopped(self.disk, self.baseline), phase)
+        for suffix in (b"secret\n", b"input /other\n", b"install\n" + self.stop + b"audit\n",
+                       b"simulation\n", b"input\n" + self.good):
+            self.data = self.prefix + self.stop + suffix
+            self.assertIsNone(cycle.stopped(self.disk, self.baseline))
+        self.data = self.stop + b"install\n"
+        self.assertIsNone(cycle.stopped(self.disk, self.baseline))
+
+    def test_failed_install_no_vendor_directory_access(self):
+        self.data = self.prefix + self.stop + b"prior-state\n"
+        vm = SimpleNamespace(before_sensitive={}, installer_prefix=self.baseline)
+        expected = guard.digest(Path(guard.__file__).read_bytes())
+        row = dict(guest={}, submitted=True, events=["session", "review", "authorization"])
+        check = cycle.file_identity
+        with patch.object(cycle, "product"), patch.object(cycle, "boundary") as boundary, \
+                patch.object(cycle, "verify_samples", side_effect=RuntimeError("test")) as samples, \
+                patch.object(cycle, "file_identity", side_effect=lambda disk, name:
+                             (0, 0, 0o644, expected) if name == guard.SCRIPT else check(disk, name)):
+            cycle.readback(vm, self.disk, "old", row, {}, {})
+            self.assertEqual(row["guarded_install_stop_phase"], "prior-state")
+            self.assertFalse(row["guarded_install_verified"])
+            boundary.assert_not_called()
+            samples.assert_called_once_with(self.disk)
+            self.assertFalse(row["preinstall_samples_verified"])
+            self.disk.read_file.reset_mock()
+            cycle.readback(vm, self.disk, "old", dict(guest={}, submitted=False, events=[]), {}, {})
+            self.disk.read_file.assert_not_called()
