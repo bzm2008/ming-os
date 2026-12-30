@@ -162,16 +162,33 @@ def raw(vm,name,size,argv):
 def block(vm,path,name,serial):
     identity(vm)
     need(path.parent==vm.work and re.fullmatch('qa-(data|fat)',name),'fixture')
-    vm.call('blockdev-add',**{'node-name':name,'driver':'raw','read-only':False,
-                             'file':{'driver':'file','filename':str(path),'read-only':False}})
-    vm.call('device_add',driver='virtio-blk-pci',drive=name,id=name,serial=serial)
+    params=attach_args(name,serial)
+    peripheral={row.get('name') for row in vm.call('qom-list',path='/machine/peripheral')}
+    need(params['bus'] in peripheral and name not in peripheral,'isolated port')
+    for action,arguments in (
+         ('blockdev-add',{'node-name':name,'driver':'raw','read-only':False,
+                          'file':{'driver':'file','filename':str(path),'read-only':False}}),
+         ('device_add',params)):
+        try:vm.call(action,**arguments)
+        except RuntimeError as exc:
+            vm.report['qmp_failure']=dict(action=action,target=name,**qmp_class(exc))
+            save(vm,'hotplug-failure')
+            raise
+    need(name in {row.get('name') for row in vm.call('qom-list',path='/machine/peripheral')},'missing hotplug device')
 
 def verify_running(vm,phase):
     identity(vm)
     args=vm.proc.args
     media={d['inserted']['file']:d['inserted']['ro'] for d in vm.call('query-block') if 'inserted' in d}
     expect={str(vm.disk):False}
-    if phase=='feedback':expect.update({str(vm.raw_data):False,str(vm.raw_fat):False})
+    if phase=='feedback':
+        expect.update({str(vm.raw_data):False,str(vm.raw_fat):False})
+        vm.report['hotplug_observation']={
+            'expected_media_count':len(expect),'actual_media_count':len(media),
+            'exact_private_media':media==expect,
+            'both_data_ports':all(config[0] in {row.get('name') for row in vm.call('qom-list',path='/machine/peripheral')}
+                                  for config in PORTS.values())}
+        need(vm.report['hotplug_observation']['both_data_ports'],'isolated port')
     need(vm.memory==2048 and vm.firmware=='bios' and args.count('-drive')==1
          and args.count('-nic')==1 and args[args.index('-nic')+1]=='none'
          and not any(t in args for t in ('-netdev','-cdrom','-virtfs','-fsdev'))
@@ -285,14 +302,21 @@ def exercise(vm,secret):
     verify_running(vm,'installed')
     run.normal_power(vm,'shutdown');save(vm,'prepare')
     prepare(vm)
+    save(vm,'fixtures-prepared')
     vm.raw_data=raw(vm,'data',1024*MIB,['mkfs.ext4','-F','-U',DATA_UUID])
     vm.raw_fat=raw(vm,'fat',64*MIB,['mkfs.vfat','-i',FAT_UUID.replace('-','')])
-    vm.flags=['-smbios',DMI_FLAG]
+    vm.flags=['-smbios',DMI_FLAG,*port_args()]
+    save(vm,'feedback-boot')
     start=time.monotonic()
     vm.boot('feedback')
+    save(vm,'hotplug-data')
     block(vm,vm.raw_data,'qa-data','MingQAData19')
+    save(vm,'hotplug-fat')
     block(vm,vm.raw_fat,'qa-fat','MingQAFat19')
-    verify_running(vm,'feedback');owner_probe.login(vm,secret)
+    save(vm,'verify-private-media')
+    verify_running(vm,'feedback')
+    save(vm,'feedback-login')
+    owner_probe.login(vm,secret)
     completed=observe(vm,secret,start)
     vm.call('system_powerdown')
     need(vm.proc.wait(timeout=145)==0,'shutdown')
@@ -339,6 +363,7 @@ def main(folder):
             need(vm.report['passed'],'actual gate')
         except Exception as exc:
             vm.report['host_failure']=type(exc).__name__
+            vm.report['last_stage_before_failure']=vm.report['stage']
             if str(exc) in ('composite gate','office gate','portable lifecycle gate','office identity','workload gate','disk readback','root stage evidence','source changed'):vm.report['failed_gate']=str(exc)
             save(vm,'incomplete')
             raise

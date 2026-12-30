@@ -19,6 +19,9 @@ FAT='/mnt/ming-qa19-fat'
 ROOT='/usr/local/lib/ming-qa-feedback19'
 OUT='/var/lib/ming-qa-feedback19'
 DMI='MingQAFeedback19'
+# The Q35 pcie.0 root bus is not a hotplug bus. Match the existing
+# storage_replacement QA's pre-allocated real root-port pattern.
+PORTS={'qa-data':('qa-data-port',27,7,'MingQAData19'), 'qa-fat':('qa-fat-port',28,8,'MingQAFat19')}
 EVENTS=('session','office','before-negative','negative-auth','negative-refused','before-install','authorization','installed','manager','workload','done')
 ERRORS=('identity','fixture','office-failed','review-failed','authorize-failed','install-failed','manager-failed','workload-failed','unexpected')
 SHOTS=('desktop-office','files-office','fat-office','negative-refused','before-install','installed','manager','manager-detail','portable-manager','portable-cancel','workload-browser','workload')
@@ -35,6 +38,26 @@ SHA=re.compile('[0-9a-f]{64}')
 
 def need(ok, stage):
     if not ok: raise RuntimeError(stage)
+
+def port_args():
+    rows=[]
+    for bus,chassis,slot,_ in PORTS.values():
+        rows.extend(['-device','pcie-root-port,id=%s,chassis=%d,slot=%d' % (bus,chassis,slot)])
+    return rows
+
+def attach_args(name,serial):
+    need(name in PORTS and PORTS[name][3]==serial,'fixture')
+    return dict(driver='virtio-blk-pci',drive=name,id=name,serial=serial,bus=PORTS[name][0])
+
+def qmp_class(exc):
+    # Only fixed diagnostic categories; QMP descriptions may include paths.
+    row=exc.args[0] if exc.args and isinstance(exc.args[0],dict) else {}
+    kind=row.get('class','unknown')
+    if kind not in ('GenericError','DeviceNotFound','CommandNotFound','DeviceInUse','InvalidParameter','unknown'):
+        kind='other'
+    text=str(row.get('desc','')).casefold()
+    reason=next((key for key in ('hotplug','bus','device','node','permission','format') if key in text),'other')
+    return dict(error_class=kind,reason=reason)
 
 def pin(text):
     require=re.fullmatch(r'([1-9][0-9]{5,15}) ([a-f0-9]{40}) ([a-f0-9]{64}) ([1-9][0-9]{8,9})\n?',text)

@@ -28,6 +28,20 @@ class Feedback19(unittest.TestCase):
         self.assertEqual(m.bounded_progress(good),good)
         for change in ({'path_kind':'cache'},{'max_bytes':1024},{'clean':False},{'mode':0o644},{'caps':{**good['caps'],'data':1024}}):
             with self.assertRaises(RuntimeError):m.bounded_progress({**good,**change})
+    def test_hotplug_is_not_implicit_pcie_root(self):
+        flags=m.port_args()
+        self.assertEqual(flags.count('-device'),2)
+        self.assertEqual(len(set(flags[1::2])),2)
+        for name,serial in [('qa-data','MingQAData19'),('qa-fat','MingQAFat19')]:
+            args=m.attach_args(name,serial)
+            self.assertNotEqual(args['bus'],'pcie.0')
+            self.assertTrue(any('id='+args['bus']+',' in p for p in flags))
+        for args in [('physical','MingQAData19'),('qa-data','MingQAFat19')]:
+            with self.assertRaises(RuntimeError):m.attach_args(*args)
+        err=RuntimeError({'class':'GenericError','desc':'Bus pcie.0 does not support hotplugging /private'})
+        self.assertEqual(m.qmp_class(err),{'error_class':'GenericError','reason':'hotplug'})
+        self.assertNotIn('private',str(m.qmp_class(err)))
+
     def test_mem_metrics(self):
         row='MemTotal: 2048000 kB\nMemAvailable: 500000 kB\nSwapTotal: 1000 kB\nSwapFree: 900 kB'
         self.assertEqual(m.read_mem(row,'some avg10=0.01 avg60=0.00')['swap_used'],102400)

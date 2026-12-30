@@ -10,6 +10,7 @@ No product files are replaced and no supplied physical device is ever
 selected or written. Only a new disposable 48 GiB system disk and two
 small synthetic raw data blobs are attached; the data blobs are hotplugged
 only **after** the real installer has booted and initialized its sole disk.
+Each writable data fixture gets its own explicitly allocated hotplug root port, matching the accepted Q35 replacement protocol. The original attempt 52738057799 stopped in the host preparation before any feedback test; its evidence is retained independently.
 
 The normal installed 2 GiB BIOS guest is exercised like a user, under
 bounded fixture constraints:
