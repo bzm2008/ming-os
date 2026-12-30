@@ -106,6 +106,20 @@ def main():
         cancel_ok = True
         if name == "confirm":
             check(window.get_body().startswith(TARGETS[name][0]) and fields[TARGETS[name][0]]["word_char"])
+            # Do not guess which type of label caused a constraint warning.
+            # Report measurements and roles for the fixed synthetic review only.
+            proof["long_text_metrics"] = []
+            for role, root_widget in (("window",test.body),("confirm",window)):
+                for label in descendants(root_widget):
+                    if isinstance(label, Gtk.Label) and label.get_mapped():
+                        minimum = label.measure(Gtk.Orientation.HORIZONTAL,-1)[0]
+                        if minimum>=90 or "30327" in label.get_text():
+                            proof["long_text_metrics"].append(dict(
+                                role=role, minimum=minimum, actual=label.get_width(),
+                                is_version="30327" in label.get_text(),wrapped=label.get_wrap(),
+                                is_title=label.has_css_class("title"), is_subtitle=label.has_css_class("subtitle"),
+                                allows_word_char=label.get_wrap_mode()==Pango.WrapMode.WORD_CHAR,
+                                ellipsized=label.get_layout().is_ellipsized()))
             cancel, = [c for c in descendants(window) if isinstance(c,Gtk.Button)
                        and c.get_mapped() and c.get_label()=="取消" and c.is_sensitive()]
             cx,cy,cw,ch=rect(cancel,window)

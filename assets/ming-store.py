@@ -3137,23 +3137,26 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         area = monitor.get_geometry() if monitor else screen
         return min(area.width, window.get_width() or area.width)
 
-    def present_prompt(dialog):
-        # Keep the exact review text (including the full version and host)
-        # available to accessibility clients. Permit wrapping a long token
-        # only if normal word breaks are insufficient. A theme without an
-        # accessible body label still has the width guard below.
-        body = dialog.get_body()
-        children = [dialog]
-        while body and children:
+    def wrap_identifier(parent, text):
+        # Do not insert spaces or soft hyphens into a reviewed version,
+        # host or package name. Prefer word breaks but allow a long token
+        # to wrap in a narrow column. Leave other labels untouched.
+        if not text or not re.search(r"[A-Za-z0-9._:/+~-]{14,}", text):
+            return
+        children = [parent]
+        while children:
             node = children.pop()
-            if isinstance(node, Gtk.Label) and node.get_text() == body:
+            if isinstance(node, Gtk.Label) and node.get_text() == text:
                 node.set_wrap(True)
                 node.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
-                break
+                return
             child = node.get_first_child()
             while child is not None:
                 children.append(child)
                 child = child.get_next_sibling()
+
+    def present_prompt(dialog):
+        wrap_identifier(dialog, dialog.get_body())
         dialog.add_css_class("ming-store-prompt")
         _scale_prompt(dialog, current_type[0], prompt_space())
         dialog.present()
@@ -3197,6 +3200,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
         row.set_use_markup(False)
         row.set_title(str(title_text))
         row.set_subtitle(str(subtitle))
+        wrap_identifier(row, str(title_text))
+        wrap_identifier(row, str(subtitle))
         row.add_css_class("ming-store-card")
         row.add_css_class("ming-store-message")
         if tone in ("loading", "empty", "error", "warning", "success"):
