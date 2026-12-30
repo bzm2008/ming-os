@@ -171,7 +171,10 @@ class FreshOnly(unittest.TestCase):
                      row.replace(str(root),str(root)+"-other"), row+"\n"+row.replace(str(root),str(root)+"/nested")):
             with self.assertRaises(service.Refused):
                 service.require_read_only_view(root,text)
-        self.assertIn("--property=ReadOnlyPaths=/opt/kingsoft/.auth", service.service_command(check_only=True))
+        for check in (True, False):
+            cmd = service.service_command(check_only=check)
+            self.assertEqual([arg for arg in cmd if str(root) in arg],
+                             ["--property=TemporaryFileSystem=/opt/kingsoft/.auth:ro,nosuid,nodev,noexec,mode=0700"])
 
     def test_private_view_cannot_be_replaced_by_a_read_only_copy_of_the_real_tree(self):
         root = service.STATE

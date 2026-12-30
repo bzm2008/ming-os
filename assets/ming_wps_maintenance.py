@@ -44,7 +44,10 @@ COMMON = (
 # read-only bind still exposes the original files. Isolate removal scripts
 # from those files altogether, just as ProtectHome does for home directories.
 EMPTY_STATE = "TemporaryFileSystem=" + str(STATE) + ":ro,nosuid,nodev,noexec,mode=0700"
-PROPERTIES = COMMON + (EMPTY_STATE, "ReadOnlyPaths=" + str(STATE))
+# Do not also set ReadOnlyPaths or NoExecPaths on this path. On the
+# installed systemd those can replace the mask with a bind of the real
+# directory. Require all four flags on the tmpfs itself and verify in worker.
+PROPERTIES = COMMON + (EMPTY_STATE,)
 CONTEXT = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
            "HOME": "/root", "DEBIAN_FRONTEND": "noninteractive"}
 

@@ -92,7 +92,7 @@ class Guard(unittest.TestCase):
 
     def test_only_fixed_check_command(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
-                 "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.MASKED, guard.READ_ONLY)
+                 "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.MASKED,)
         cmd = ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect", "--no-ask-password",
                "--service-type=exec", "--expand-environment=no",
                *("--property=" + v for v in props), "--", "/usr/bin/python3", "-IB",
@@ -335,12 +335,14 @@ class ProtectedBoundary(unittest.TestCase):
             cycle.private_directory(disk)
         disk.lstatns.assert_called_once_with("/opt")
 
-    def test_readonly_path_must_be_exact_unique_final_property(self):
+    def test_mask_must_be_exact_unique_and_not_combined_with_a_bind(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
                  "NoNewPrivileges=yes", "RestrictNamespaces=yes")
-        for suffix in ((), (guard.READ_ONLY,), (guard.MASKED,guard.MASKED,guard.READ_ONLY),
-                       (guard.MASKED.replace(":ro",":rw"),guard.READ_ONLY), ("ReadOnlyPaths=-/opt/kingsoft/.auth",), (guard.READ_ONLY, guard.READ_ONLY),
-                       ("ReadOnlyPaths=/tmp", guard.READ_ONLY), (guard.READ_ONLY, "PrivateIPC=yes")):
+        for suffix in ((), (guard.READ_ONLY,), (guard.MASKED, guard.MASKED),
+                       (guard.MASKED.replace(":ro", ":rw"),), (guard.MASKED, guard.READ_ONLY),
+                       (guard.READ_ONLY, guard.MASKED), ("ReadOnlyPaths=-/opt/kingsoft/.auth", guard.MASKED),
+                       ("NoExecPaths=/opt/kingsoft/.auth", guard.MASKED),
+                       ("BindReadOnlyPaths=/opt", guard.MASKED), (guard.MASKED, "PrivateIPC=yes")):
             command = ("/usr/bin/systemd-run", "--wait", "--quiet", "--pipe", "--collect",
                        "--no-ask-password", "--service-type=exec", "--expand-environment=no",
                        *("--property=" + p for p in props + suffix), "--", "/usr/bin/python3",

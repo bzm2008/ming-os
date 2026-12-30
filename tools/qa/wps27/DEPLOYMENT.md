@@ -18,7 +18,8 @@
 - 本地 DEB 先核对审批时的包身份、架构和依赖。管理员授权后再次验证受保护副本，所需依赖仅按审核结果预取。未知版本、覆盖安装、脚本身份变化及不受支持的路径停止处理。通用修复不重试 WPS，也不对其他未完成软件包发起全局修复。
 - [受控维护程序](../../../assets/ming_wps_maintenance.py)仅接收固定操作。安装使用临时的 root 独占目录及只读挂载，检查安装包、原始审批计划、用户身份和已存在的系统目录。工作单元在发起包操作前读回个人目录、网络、进程和权限限制。内核或服务不支持所需能力就停止。具体语义参见 [Debian 的 systemd.exec](https://manpages.debian.org/trixie/systemd/systemd.exec.5.en.html)。
 - 只有全新安装可以初始化一个新的目录边界。收紧新目录访问范围时仅配置目录 ACL，保留 root 所有权，不递归处理目录下的文件。不得查询、修改或创建激活凭据。目录 ACL 检查参见 [setfacl](https://manpages.debian.org/trixie/acl/setfacl.1.en.html) 和 [getfacl](https://manpages.debian.org/trixie/acl/getfacl.1.en.html)。
-- 移除绑定用户看到的版本和软件包，默认取消。可见应用进程先在宿主会话范围检查。隔离工作单元要求状态目录单独只读挂载、无额外子挂载、有效权限符合要求，复核脚本、已装对象、包数据库和模拟计划，保持前端锁且只移除一个包。锁语义参见 [python-apt](https://apt-team.pages.debian.net/python-apt/library/apt_pkg.html#apt_pkg.pkgsystem_lock) 和 [dpkg](https://manpages.debian.org/trixie/dpkg/dpkg.1.en.html)。
+- 移除绑定用户看到的版本和软件包，默认取消。可见应用进程先在宿主会话范围检查。隔离工作单元只接受独立的空白只读 tmpfs，内核须报告 ro、nodev、nosuid、noexec，根目录须属于 root 且权限为 0700，无额外子挂载，复核脚本、已装对象、包数据库和模拟计划，保持前端锁且只移除一个包。锁语义参见 [python-apt](https://apt-team.pages.debian.net/python-apt/library/apt_pkg.html#apt_pkg.pkgsystem_lock) 和 [dpkg](https://manpages.debian.org/trixie/dpkg/dpkg.1.en.html)。
+- [集成 15 四组对照](https://github.com/bzm2008/ming-os/actions/runs/52698719122)只使用无网络的合成目录。叠加同路径的 ReadOnlyPaths 或 NoExecPaths 会使标记仍可见。仅使用 TemporaryFileSystem 并直接指定全部限制时，标记不可见，目录模式与全部挂载选项均符合要求。此诊断不调用厂商程序或卸载脚本。
 - 不会主动清除授权目录。因此移除后若保留了原目录，后续覆盖或重新安装会被暂停。多用户共享授权、厂商应用进程自身的隔离、跨版本正常升级和真实用户历史资料兼容仍须单独验证。
 
 ## 每份新镜像单独取证

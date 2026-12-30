@@ -258,9 +258,11 @@ def runner_command(module):
         "--service-type=exec", "--expand-environment=no")
         and command[-5:] == ("--", "/usr/bin/python3", "-IB", str(HELPER), "--check-only")
         and command[8:-5] == tuple("--property=" + param for param in module["PROPERTIES"])
-        and module["PROPERTIES"][-2:] == (MASKED, READ_ONLY)
+        and module["PROPERTIES"][-1:] == (MASKED,)
         and sum(p.startswith("TemporaryFileSystem=") for p in module["PROPERTIES"]) == 1
-        and sum(p.startswith("ReadOnlyPaths=") for p in module["PROPERTIES"]) == 1
+        and not any(p.startswith(("ReadOnlyPaths=", "ReadWritePaths=", "NoExecPaths=",
+                                  "ExecPaths=", "BindPaths=", "BindReadOnlyPaths="))
+                    or str(PRIVATE_DIR) in p for p in module["PROPERTIES"][:-1])
         and {"ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
              "NoNewPrivileges=yes", "RestrictNamespaces=yes"} <= set(module["PROPERTIES"]))
     return command
