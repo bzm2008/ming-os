@@ -21,7 +21,6 @@ jobs:
           install -d -m 700 "$RUNNER_TEMP/monitor21"
           echo '{"passed":false,"stage":"pin"}' > "$RUNNER_TEMP/monitor21/report.json"
           python3 -B -m unittest discover -s tests -p test_dot_monitor21_evidence.py
-          python3 -B -m unittest discover -s tests -p test_monitor_search_preflight27.py
       - id: image
         name: Retrieve only the original candidate21 artifact
         env:
@@ -63,6 +62,8 @@ jobs:
           if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
             sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
           fi
+      - name: Verify visual preflight with distro Python after installing Pillow
+        run: /usr/bin/python3 -B -m unittest discover -s tests -p test_monitor_search_preflight27.py
       - name: Fresh 2 GiB UEFI install, two bounded ordinary search sequences, focus observer
         env:
           CANDIDATE_SHA: ${{ steps.image.outputs.sha }}
