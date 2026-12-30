@@ -1,0 +1,124 @@
+name: Ming 27 candidate22 C04 verified boot-menu and preservation only
+on:
+  push:
+    branches: [dot/qa22-ota-r2]
+    paths: ['tools/qa/ota22/semantic-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  ota:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/qa22-ota-r2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch the exact existing candidate and authorized C04 predecessor only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          cmp <(head -n1 tools/vm27/preservation-request) tools/qa/ota22/request
+          test "$(tail -n1 tools/vm27/preservation-request)" = c04
+          fetch() {
+            local side=$1 branch=$2 profile=$3 run=$4 sha=$5 digest=$6 size=$7
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg branch "$branch" '
+              .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch==$branch and
+              .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+            if [[ "$side" == candidate ]]; then
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+                [.jobs[] | select(.name=="image" and .id==163307001681 and .conclusion=="success")]|length==1'
+            else
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e 'any(.jobs[];.name=="image" and .conclusion=="success")'
+            fi
+            install -d -m700 "$RUNNER_TEMP/$side"
+            gh run download "$run" -n "ming27-$profile-$sha" --dir "$RUNNER_TEMP/$side"
+            jq -e --arg sha "$sha" --arg digest "$digest" --argjson bytes "$size" '
+              .source_commit==$sha and .iso_sha256==$digest and .iso_size==$bytes and .architecture=="amd64" and
+              .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/$side/build.json"
+            jq -e '.production_signed==false and .ship_authorized==false and .compressed_readback==true' "$RUNNER_TEMP/$side/profile.json"
+            jq -e '.ok==true and .rootfs.errors==[]' "$RUNNER_TEMP/$side/audit.json"
+          }
+          read -r run sha digest bytes extra < tools/qa/ota22/request
+          test -z "$extra"
+          test "$run $sha $digest $bytes" = '52762630776 e3501aef77d875a821be303857087dfcc8965f16 6bba8009167d08dccd5dbf487a099a684f288ea7af5e168b9235628b870acfc8 1837950976'
+          fetch candidate codex/ming-os-27-release release "$run" "$sha" "$digest" "$bytes"
+          read -r oldrun oldsha olddigest oldbytes < <(python3 -B tools/vm27/preservation_pin.py c04)
+          fetch c04 codex/ming-os-27-rc3 beta "$oldrun" "$oldsha" "$olddigest" "$oldbytes"
+      - id: tools
+        name: Prepare hosted KVM tools and verify archived predecessor signature offline
+        env:
+          BASELINE: c04
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk minisign squashfs-tools xorriso python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-guestfs
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+          bash tools/vm27/preservation-source.sh
+      - id: rollback
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        name: Only C04 to 22 exact same-disk preservation and boot delta
+        env:
+          BASELINE: c04
+        run: |
+          set -Eeuo pipefail
+          sudo timeout --kill-after=15s 3300s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" BASELINE=c04 LIBGUESTFS_BACKEND=direct MING_BOOT_SPLASH_WITNESS=1 /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
+          sudo test ! -L "$RUNNER_TEMP/preservation/report.json"
+          sudo jq -e '.passed and .baseline=="c04" and (.production_signed_candidate==false) and
+            .media.source_minisign_checked and .["boot-splash-witness-required"] and
+            (.continuity.sequence=="A-cut-A-B(rejected)-A-B-A-B") and .continuity.same_disk and
+            .continuity.automatic_health_rollback and .continuity.user_app_and_settings_preserved and
+            .continuity.original_A_kernel_and_initrd_unchanged and .continuity.only_verified_boot_menu_delta and
+            ([.upgraded,.returned,.persisted] | all(.[]; .original_A_kernel_and_initrd_unchanged and
+              .shared_volume_unchanged and .credential_records_identical and
+              .boot_menu_verified_delta.previous_slot_exact and .boot_menu_verified_delta.same_kernel_root_boot_initrd and
+              .boot_menu_verified_delta.diagnostics and .boot_menu_verified_delta.only_expected_menu_byte_delta and
+              (.boot_menu_verified_delta.backup_sha256==.boot_menu_verified_delta.old_sha256) and
+              .slot_B_template_verified_delta.previous_slot_exact and .slot_B_template_verified_delta.same_kernel_root_boot_initrd and
+              .slot_B_template_verified_delta.only_expected_menu_byte_delta and
+              (.slot_B_template_verified_delta.backup_sha256==.slot_B_template_verified_delta.old_sha256)))' "$RUNNER_TEMP/preservation/report.json"
+      - name: Require semantic gate without overriding any failure
+        if: always()
+        env:
+          RESULT: ${{ steps.rollback.outcome }}
+        run: test "$RESULT" = success
+      - name: Export only allowlisted synthetic proof
+        if: always()
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          out="$RUNNER_TEMP/ota22-semantic-public"
+          test ! -e "$out"
+          install -d -m 700 "$out"
+          source="$RUNNER_TEMP/preservation/report.json"
+          if sudo test -f "$source"; then
+            sudo test ! -L "$source"
+            sudo jq -e 'def boot_proof: {old_sha256,new_sha256,previous_slot_exact,current_slot,same_kernel_root_boot_initrd,diagnostics,only_expected_menu_byte_delta,backup_sha256};
+              def phase: {original_A_kernel_and_initrd_unchanged,original_boot_files_unchanged,shared_volume_unchanged,
+                credential_records_identical,boot_menu_verified_delta:(.boot_menu_verified_delta|boot_proof),
+                slot_B_template_verified_delta:(.slot_B_template_verified_delta|boot_proof)};
+              {passed,baseline,production_signed_candidate,workflow,test_commit,
+                source_minisign_checked:(.media.source_minisign_checked // false),
+                source_commit:.media.source.source_commit,candidate_commit:.media.candidate.source_commit,
+                candidate_iso_sha256:.media.candidate.iso_sha256,
+                checkpoints:(keys - ["resources"]),boot_guard_diagnostic,
+                failed_phase:(.failure.phase // null),failure_type:(.failure.error // null),
+                continuity:(.continuity | {sequence,same_disk,automatic_health_rollback,requested_return,reentry,
+                  user_app_and_settings_preserved,original_A_kernel_and_initrd_unchanged,only_verified_boot_menu_delta,production_ota_test}),
+                upgraded:(.upgraded|phase),returned:(.returned|phase),persisted:(.persisted|phase)}' "$source" > "$out/c04-semantic.json"
+          fi
+          find "$out" -type f -printf '%f %s bytes\n'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-ota22-c04-semantic-only
+          path: ${{ runner.temp }}/ota22-semantic-public/*.json
+          if-no-files-found: warn
+          retention-days: 14
