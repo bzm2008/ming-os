@@ -86,6 +86,8 @@ FEISHU_HOSTS = frozenset(("lf26-ug-sign.feishucdn.com","lf9-ug-sign.feishucdn.co
 REVIEWED = {
     # Re-read the same public bytes as the first download-only receipts
     # from 52714434143. Never use these pins for automatic installation.
+    "tencent-docs":"558c9dfebb6e09324c0360f6c27f73601e4176b8a8c00aa9b244d9d51912e584",
+    "mailmaster":"97bab6171df06aeea24564551d853900a7c2bbffea53332d707dfc5d08064bfa",
     "meitu-kylin":"ba509dc102bed9a9a82dc31c06b3d5f4944148a10efb32d8b558b42ef0cd3d78",
     "meitu-uos":"573b232af036631a1714a40fe80948afc7fa42079af92f6af47c56115a7d9dd0",
     # Corroboration from the public wolai-bin source recipes, not the
