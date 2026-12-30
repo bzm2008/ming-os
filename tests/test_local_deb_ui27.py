@@ -202,6 +202,55 @@ class LocalDebGtkReview(unittest.TestCase):
         self.cancel.emit("clicked")
         self.assertFalse(self.calls)
 
+    def test_wps_removal_shows_installed_version_and_cancel_never_queues(self):
+        from gi.repository import Adw
+        version = "12.1.2.30327.AK.preread.sw"
+        controller = STORE.StoreController()
+        controller.live_mode = lambda: False
+        controller.run_transaction = mock.Mock(side_effect=AssertionError("unexpected authorization"))
+        apt = controller.catalog.registry.get("debian-apt")
+        apt.appstream_paths = ()
+        packages = {"wps-office": dict(installed=True, version=version, architecture="amd64")}
+        def select(cls, predicate):
+            return [w for w in descendants(self.body) if isinstance(w, cls) and w.get_mapped() and predicate(w)]
+
+        def dialogs():
+            return [w for w in self.Gtk.Window.list_toplevels()
+                    if isinstance(w, Adw.MessageDialog) and w.get_mapped() and "卸载" in w.get_heading()]
+
+        with mock.patch.object(STORE, "_store_packages", return_value=packages):
+            self.body = STORE._build_window(self.app, controller)
+            self.addCleanup(self.body.destroy)
+            self.body.present()
+            ready = lambda: select(self.Gtk.Button, lambda w: w.has_css_class("store-shortcut"))
+            self.wait(ready)
+            search, = select(self.Gtk.SearchEntry, lambda _: True)
+            search.set_text("金山办公")
+            def wps():
+                return [b for b in ready() if "厂商官方" in (b.get_tooltip_text() or "") and
+                        any(isinstance(w, self.Gtk.Label) and
+                        w.get_text()=="WPS Office（金山办公）" for w in descendants(b))]
+            self.wait(lambda: len(ready()) < 8 and len(wps()) == 1)
+            wps()[0].emit("clicked")
+            def actions():
+                return select(self.Gtk.Button, lambda w: getattr(w, "store_action", None) == "remove"
+                              and w.get_label() == "卸载")
+            self.wait(actions)
+            self.assertEqual(len(actions()), 1)
+            actions()[0].emit("clicked")
+            self.wait(dialogs)
+            dialog, = dialogs()
+            self.assertEqual(dialog.get_default_response(), "cancel")
+            self.assertEqual(dialog.get_close_response(), "cancel")
+            self.assertIn(version, dialog.get_body())
+            self.assertIn("隔离用户目录", dialog.get_body())
+            self.assertEqual(dialog.get_response_label("accept"), "检查后卸载")
+            cancel, = [w for w in descendants(dialog) if isinstance(w, self.Gtk.Button)
+                       and w.get_mapped() and w.get_label() == "取消"]
+            cancel.emit("clicked")
+            self.wait(lambda: not dialogs())
+            controller.run_transaction.assert_not_called()
+
     def test_wps_install_from_file_also_discloses_observed_runtime_risk(self):
         folder = self.root / "build"
         control = folder / "DEBIAN/control"
