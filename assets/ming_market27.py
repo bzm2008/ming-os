@@ -438,7 +438,11 @@ def _words(key, name, app_id, package, categories, extra, source):
             group_names.append(group)
         group_names.append(_GROUP_WORDS.get(group, ""))
     _, purpose, aliases = _INFO.get(key, ((), _PURPOSE.get(key, ""), ""))
-    text = " ".join((name, app_id, package, purpose, aliases, extra))
+    # Display captions such as “腾讯 AI 办公助手” are often typed without
+    # spaces. Only collapse within one caption, never across fields or aliases.
+    compact = ["".join(caption.split()) for caption in (name, purpose)
+               if " " in caption and _HAN.search(caption)]
+    text = " ".join((name, app_id, package, purpose, aliases, extra, *compact))
     topics = [words for topic, words in _TOPIC_WORDS.items() if topic in text]
     return _fold(" ".join((text, *topics, *group_names, source)))
 

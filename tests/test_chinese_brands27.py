@@ -99,7 +99,8 @@ class DailyBrands(unittest.TestCase):
              mock.patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("no network")):
             for query, expected in (
                     ("ＵＵ", {"uuyc"}), ("远程", {"uuyc", "todesk", "sunlogin", "crossdesk", "rustdesk"}),
-                    ("腾讯 AI 办公助手", {"workbuddy"}), ("金山", {"wps"}), ("办公", {"wps", "workbuddy"}),
+                    ("腾讯 AI 办公助手", {"workbuddy"}), ("腾讯AI办公助手", {"workbuddy"}),
+                    ("腾讯ＡＩ办公助手", {"workbuddy"}), ("金山", {"wps"}), ("办公", {"wps", "workbuddy"}),
                     ("网盘", {"baidunetdisk", "alipan", "quark", "tianyi-cloud"}), ("企微", {"wecom"}),
                     ("tengxunwendang", {"tencent-docs"}), ("qqyy", {"qqmusic"}), ("wyy", {"netease-cloud-music"}),
                     ("sogoupinyin", {"sogou-pinyin"}), ("codebuddy", {"codebuddy"}),

@@ -25,6 +25,15 @@ QUERIES = (
     ("办公", ("wps", "workbuddy")),
     ("WPS", ("wps",)),
     ("WorkBuddy", ("workbuddy",)),
+    ("腾讯AI办公助手", ("workbuddy",)),
+    ("微信", ("wechat",)),
+    ("QQ", ("qq",)),
+    ("腾讯会议", ("tencent-meeting",)),
+    ("飞书", ("feishu",)),
+    ("Lark", ("feishu",)),
+    ("钉钉", ("dingtalk",)),
+    ("dingding", ("dingtalk",)),
+    ("百度网盘", ("baidunetdisk",)),
     ("网盘", ("baidunetdisk", "quark", "alipan")),
     ("jsbg", ("wps",)),
     ("uuyuancheng", ("uuyc",)),
@@ -58,6 +67,8 @@ DETAILS = (
     ("wechat", "微信", "https://linux.weixin.qq.com/"),
     ("qq", "QQ", "https://im.qq.com/linuxqq/index.shtml"),
     ("tencent-meeting", "腾讯会议", "https://meeting.tencent.com/download/"),
+    ("feishu", "飞书", "https://www.feishu.cn/download"),
+    ("dingtalk", "钉钉", "https://www.dingtalk.com/download"),
 )
 HAN = re.compile(r"[\u3400-\u9fff]")
 
@@ -308,7 +319,7 @@ class MarketGTK(unittest.TestCase):
             "render_time_ms_including_debounce": elapsed, "first_twelve_titles": names[:12],
             "target_labels": selected,
         }
-        if query in {"远程", "金山", "WorkBuddy", "网盘"}:
+        if query in {"远程", "金山", "WorkBuddy", "网盘", "飞书", "钉钉"}:
             self.capture(f"search-{index:02d}")
 
     def nav(self, name):
@@ -418,7 +429,7 @@ class MarketGTK(unittest.TestCase):
             "disposition": disposition, "actually_installed": False,
             "detail_labels": detail_labels,
         }
-        if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat"}:
+        if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat", "feishu", "dingtalk"}:
             self.capture(f"detail-{index:02d}")
         self.choose(self.wait(lambda w: isinstance(w, self.Gtk.Button)
                               and w.get_tooltip_text() == "后退"))
