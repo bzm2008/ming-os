@@ -17,7 +17,8 @@ def align4(offset):
 def zstd_frame_offset(stream, size):
     """Follow cpio record boundaries; compressed modules may contain magic bytes."""
     in_archive = False
-    while (offset := stream.tell()) < size:
+    while stream.tell() < size:
+        offset = stream.tell()
         prefix = stream.read(6)
         if not in_archive:
             if prefix.startswith(ZSTD_MAGIC) and len(prefix) == 6:
@@ -50,7 +51,8 @@ def zstd_frame_offset(stream, size):
 def check(root, live):
     boot = (root / "boot").resolve(strict=True)
     initrd = (root / "initrd.img").resolve(strict=True)
-    name = initrd.name.removeprefix("initrd.img-")
+    prefix = "initrd.img-"
+    name = initrd.name[len(prefix):] if initrd.name.startswith(prefix) else initrd.name
     if initrd.parent != boot or name == initrd.name or not name:
         raise ValueError("initramfs must resolve to a versioned file under /boot")
     config = (boot / ("config-" + name)).read_text(encoding="ascii")

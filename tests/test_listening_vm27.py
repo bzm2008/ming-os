@@ -144,6 +144,18 @@ class Listening(unittest.TestCase):
         for name, digest in hashes['source'].items():
             path = ROOT / ('tools/iso27-apps/build-music' if name == 'build-music' else 'apps/ming-music/' + name)
             data = path.read_bytes()
+            if name == 'ming/README.md':
+                # The archived integration18 test remains tied to its exact
+                # historical packaged README, not a later source-only note.
+                historical = (ROOT / 'tools/qa/listen-vm27/readme-integration18.md').read_bytes()
+                self.assertEqual(probe.sha(historical), digest)
+                old_note = '验证使用自有 HTTPS 合成服务，尚未对真实部署进行互操作验收。'.encode()
+                new_note = ('已在自有 HTTPS 合成服务及隔离的真实 Jellyfin 10.11.5 服务中验证；'
+                            '实际曲库仅含测试用无旋律信号，未验证用户的线上部署或商业平台。'
+                            '见[隔离互操作回执](https://github.com/bzm2008/ming-os/actions/runs/52549012018)。').encode()
+                self.assertEqual(historical.count(old_note), 1)
+                self.assertEqual(data, historical.replace(old_note, new_note, 1))
+                data = historical
             self.assertEqual(probe.sha(data), digest, name)
             inputs['source/' + name] = data
         actual = probe.packaged_tests(archive(inputs.items()), hashes['source'])
