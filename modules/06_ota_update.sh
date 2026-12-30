@@ -1435,7 +1435,25 @@ download_manifest_iso() {
                 if [[ -f "${target}" && "$(stat -c '%s' -- "${target}")" -ge "${size}" ]]; then
                     download_ota_iso_preserving_cache "${entry}" "${target}" "${size}" "${digest}" "${tries}"
                 else
-                    download_ota_iso "${entry}" "${target}" "${size}" "${digest}" "${tries}"
+                    if [[ "${entry}" == "${DOWNLOAD_SERVER}/"* && "${size}" -ge 33554432 ]]; then
+                        # This function is reached only after the snapshot's
+                        # release signature/schema have been verified. Accel
+                        # writes the same checksum-bound contiguous prefix.
+                        local accel_status=0
+                        python3 -I /usr/lib/ming-os/ming_ota_mirrors.py accelerate-r2 \
+                            "${manifest_path}" "${entry}" "${target}" || accel_status=$?
+                        if [[ "${accel_status}" == 2 ]]; then
+                            log_warn "R2 加速线路身份或访问校验失败，停止尝试该线路。"
+                            continue
+                        fi
+                        if [[ "${accel_status}" != 0 ]] ||
+                           ! ota_iso_is_complete "${target}" "${size}" "${digest}"; then
+                            log_info "使用普通下载路径继续。"
+                            download_ota_iso "${entry}" "${target}" "${size}" "${digest}" "${tries}"
+                        fi
+                    else
+                        download_ota_iso "${entry}" "${target}" "${size}" "${digest}" "${tries}"
+                    fi
                 fi || {
                     log_warn "${label} 下载未完成，尝试后续来源。"
                     continue
