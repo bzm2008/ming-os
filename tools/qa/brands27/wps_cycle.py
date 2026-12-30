@@ -210,6 +210,11 @@ def boundary(vm, g, phase, row):
     row["private_directory_safe"] = True
     need(file_identity(g, guard.DEPLOY) == (0, 0, 0o644, guard.digest(guard.PIN["build"].encode())))
     if phase == "old":
+        # Describe only the ownership class and mode. Never send names, IDs,
+        # content or a hash of guest logs to the CI artifact, even on failure.
+        uid, gid, mode, _ = file_identity(g, INSTALL_LOG)
+        row["install_journal_permissions"] = dict(root_owner=uid == 0, root_group=gid == 0,
+                                                   mode=oct(mode), new=vm.installer_prefix[0] == 0)
         need(guarded_install(g, vm.installer_prefix))
         vm.private_meta = identity
         vm.samples_before = samples

@@ -413,6 +413,27 @@ class InstallerEvidence(unittest.TestCase):
         self.good = b"[2026-12-30 12:42:02] wps guarded install verified\n"
         self.stop = b"[2026-12-30 12:42:02] wps guarded install stopped phase="
 
+    def test_bad_install_log_permissions_described_without_sensitive_details(self):
+        self.data = self.prefix + self.good
+        vm = SimpleNamespace(installer_prefix=self.baseline)
+        sample = "not-for-export"
+        for uid,gid,mode in ((0,0,0o664),(0,52,0o666),(18765,91,0o600)):
+            row = {}
+            def metadata(g,path):
+                if path == guard.DEPLOY:
+                    return (0,0,0o644,guard.digest(PIN["build"].encode()))
+                self.assertEqual(path,cycle.INSTALL_LOG)
+                return uid,gid,mode,sample
+            with patch.object(guard,"PIN",PIN), patch.object(cycle,"verify_samples",return_value=b"test"), \
+                    patch.object(cycle,"file_identity",side_effect=metadata), \
+                    patch.object(cycle,"private_directory",return_value=(41,0o750)), self.assertRaises(RuntimeError):
+                cycle.boundary(vm,self.disk,"old",row)
+            self.assertEqual(row["install_journal_permissions"],dict(root_owner=uid==0, root_group=gid==0,
+                                                                      mode=oct(mode), new=False))
+            self.assertNotIn(sample,json.dumps(row))
+            self.assertNotIn("18765",json.dumps(row))
+            self.disk.read_file.assert_not_called()
+
     def test_stale_duplicate_and_mixed_status_rejected(self):
         self.data = self.prefix + self.good
         self.assertTrue(cycle.guarded_install(self.disk, self.baseline))
