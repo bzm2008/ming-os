@@ -101,8 +101,13 @@ class PackageRuntimeContracts(unittest.TestCase):
         )[0]
         remove = execute.split('elif action == "remove":', 1)[1].split("        else:", 1)[0]
         self.assertIn('"remove", "--no-auto-remove", package', remove)
-        self.assertIn("state = self._installed(package)", remove)
-        self.assertIn('if state["installed"]:', remove)
+        self.assertIn("state = self._verify_removed(package)", remove)
+        self.assertLess(remove.index('"remove", "--no-auto-remove", package'),
+                        remove.index("state = self._verify_removed(package)"))
+        verification = STORE_CONTROL.split("    def _verify_removed", 1)[1].split("    def ", 1)[0]
+        self.assertIn('"dpkg-query", "-W"', verification)
+        self.assertIn('if name == package and status.strip() not in', verification)
+        self.assertIn("readback_failed", verification)
 
     def test_store_request_contains_no_command_or_arbitrary_url(self):
         transaction = STORE.split("    def create_transaction", 1)[1].split(
