@@ -1,0 +1,102 @@
+"""One failing synthetic DEB, strictly inside a new offline test container."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+
+
+def check(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def run(*args):
+    result = subprocess.run(args, timeout=40, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, check=False, universal_newlines=True)
+    check(result.returncode == 0, "fixture command")
+    return result.stdout.strip()
+
+
+def main():
+    check(sys.flags.isolated and __debug__ and Path("/.dockerenv").is_file() and Path.cwd() == Path("/code")
+          and os.environ.get("MING_APT27_DISPOSABLE") == "1" and os.geteuid() == 0
+          and not os.environ.get("PKEXEC_UID") and set(os.listdir("/sys/class/net")) == {"lo"}
+          and Path("/.ming-apt27-throwaway").read_bytes() == b"empty-container\n"
+          and "VERSION_CODENAME=trixie" in Path("/etc/os-release").read_text(), "disposable trixie only")
+    sys.path.insert(0, "/code/assets")
+    import ming_apt_plan as preview
+    care = runpy.run_path("/code/care/metrics.py")
+    installer = runpy.run_path("/code/assets/ming-package-installer.py")["PackageInstaller"]()
+    controller = runpy.run_path("/code/assets/ming-store-control.py")
+    control = controller["StoreControl"]()
+    name = "ming-qa-clock-pending"
+    ready = Path("/run/ming-qa-clock-ready")
+    count = Path("/run/ming-qa-clock-count")
+    config = Path("/etc/ming-qa-clock-pending.conf")
+    db = Path("/var/lib/dpkg/status")
+    check(not run("dpkg", "--audit") and name not in db.read_text()
+          and not any(os.path.lexists(f) for f in (ready, count, config)), "dirty test root")
+
+    def state():
+        return run("dpkg-query", "-W", "-f=${db:Status-Status}", name)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "fixture"
+        scripts = tree / "DEBIAN"
+        scripts.mkdir(parents=True)
+        (scripts / "control").write_text(
+            "Package: ming-qa-clock-pending\nVersion: 2.1\nArchitecture: all\nInstalled-Size: 8\n"
+            "Maintainer: QA <test@example.invalid>\nDescription: Isolated synthetic package\n")
+        (scripts / "conffiles").write_text(str(config) + "\n")
+        conf = tree / config.relative_to("/")
+        conf.parent.mkdir()
+        conf.write_bytes(b"fixture\n")
+        post = scripts / "postinst"
+        post.write_text("#!/bin/sh\nset -eu\nprintf x >> /run/ming-qa-clock-count\n"
+                        "test -f /run/ming-qa-clock-ready || exit 27\n")
+        post.chmod(0o755)
+        obj = Path(tmp) / "local.deb"
+        run("dpkg-deb", "--build", str(tree), str(obj))
+        check(preview.preview(str(obj), name, "2.1", local=True)["ok"], "preview")
+        reply = installer.install(str(obj))
+        check(not reply["ok"] and not reply["installed"] and reply["state"] == "configuration_pending"
+              and reply["error_code"] == "E_PACKAGE_PENDING" and not reply["dependency_repair_attempted"],
+              "pending classification")
+        check(state() == "half-configured" and count.read_bytes() == b"x", "actual half configuration")
+        pending = control._installed(name)
+        check(pending["pending"] and not pending["installed"], "readback")
+        before = hashlib.sha256(db.read_bytes()).hexdigest()
+        check(name + "（配置中断）" in care["audit"]()[0], "health check")
+        deny = preview.preview(str(obj), name, "2.1", local=True)
+        check(not deny["ok"] and deny["code"] == "dpkg_broken" and count.read_bytes() == b"x"
+              and hashlib.sha256(db.read_bytes()).hexdigest() == before, "implicit reconfiguration")
+        try:
+            control._verify_removed(name)
+            raise AssertionError("partial package was reported removed")
+        except controller["StoreControlError"] as exc:
+            check(exc.state == "readback_failed", "removal check")
+        # Harness-only repair of this one self-authored object, no product auto-repair.
+        with ready.open("xb") as marker:
+            marker.write(b"fixture\n")
+        run("dpkg", "--configure", name)
+        check(count.read_bytes() == b"xx" and not run("dpkg", "--audit")
+              and control._installed(name)["installed"], "single fixture repair")
+        config.write_bytes(b"preserve-this-adjustment\n")
+        run("dpkg", "--remove", name)
+        check(state() == "config-files" and not control._verify_removed(name)["installed"]
+              and not control._installed(name)["pending"]
+              and config.read_bytes() == b"preserve-this-adjustment\n" and not run("dpkg", "--audit"),
+              "configuration preservation")
+        print(json.dumps(dict(passed=True, synthetic=True, production=False, network="none",
+                              gui_repair_tested=False, attempted_before_explicit_repair=1,
+                              initial_status="half-configured", retry_rejected=True,
+                              health_identified=True, read_only_check=True, explicit_fixture_recovery=True,
+                              final_status="config-files", config_preserved=True, dpkg_audit_clean=True)))
+
+
+if __name__ == "__main__":
+    main()

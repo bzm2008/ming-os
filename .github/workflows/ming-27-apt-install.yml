@@ -37,6 +37,18 @@ jobs:
             -e MING_APT27_DISPOSABLE=1 -e LC_ALL=C.UTF-8 -w /code ming-trixie-apt-gui \
             /usr/bin/python3 -IB tools/qa/apt27/execute.py > "$RUNNER_TEMP/apt-execute.json"
           jq -e '.passed and .owner_staging and .stale_refused and .dpkg_audit_clean' "$RUNNER_TEMP/apt-execute.json"
+      - name: Distinguish interrupted configuration from deliberately retained settings
+        run: |
+          set -euo pipefail
+          docker run --rm --network=none --security-opt=no-new-privileges --memory=2g --pids-limit=250 \
+            -v "$PWD/assets:/code/assets:ro" -v "$PWD/apps/ming-care:/code/care:ro" \
+            -v "$PWD/tools/qa/apt27:/code/tools/qa/apt27:ro" \
+            -e MING_APT27_DISPOSABLE=1 -e LC_ALL=C.UTF-8 -w /code ming-trixie-apt-gui \
+            /usr/bin/python3 -IB tools/qa/apt27/pending.py > "$RUNNER_TEMP/apt-pending.json"
+          jq -e '.passed and .health_identified and .read_only_check and .retry_rejected and
+            .attempted_before_explicit_repair==1 and .config_preserved and .dpkg_audit_clean and
+            .initial_status=="half-configured" and .final_status=="config-files" and
+            .explicit_fixture_recovery and .gui_repair_tested==false' "$RUNNER_TEMP/apt-pending.json"
       - name: Open the real GTK local package review with a synthetic authorization runner
         if: always()
         run: |
@@ -50,5 +62,7 @@ jobs:
         if: always()
         with:
           name: ming27-apt-execute
-          path: ${{ runner.temp }}/apt-execute.json
+          path: |
+            ${{ runner.temp }}/apt-execute.json
+            ${{ runner.temp }}/apt-pending.json
           if-no-files-found: warn
