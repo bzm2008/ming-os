@@ -110,6 +110,27 @@ POLICY = {
         "license_reference": "https://github.com/siyuan-note/siyuan",
         "license_scope": "Upstream source AGPL-3.0; no redistribution, execution, sync or paid-service activation.",
     },
+    "esearch": {
+        "package": "esearch",
+        "launchers": ("e-search.desktop",),
+        "github": "xushengfeng/eSearch",
+        # Exact stable releases; eSearch does not prefix tags with "v".
+        "tags": ("15.8.0", "15.7.1"),
+        "source_license": "GPL-3.0",
+        "source_license_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+        "license_reference": "https://github.com/xushengfeng/eSearch",
+        "license_scope": "Upstream source GPL-3.0. Package, bundled OCR models and third-party licensing and screen permissions require review; static only, no screen access or redistribution.",
+    },
+    "cherrystudio": {
+        "package": "cherrystudio",
+        "launchers": ("cherrystudio.desktop", "CherryStudio.desktop", "cherry-studio.desktop"),
+        "github": "CherryHQ/cherry-studio",
+        "tags": ("v2.2.12", "v2.2.11"),
+        "source_license": "AGPL-3.0",
+        "source_license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+        "license_reference": "https://github.com/CherryHQ/cherry-studio",
+        "license_scope": "Upstream source AGPL-3.0; DEB control License is unknown, bundled runtimes and separate terms require review. No account, model, paid service, tool execution, installation or redistribution.",
+    },
     "obsidian": {
         "package": "obsidian",
         "launchers": ("md.obsidian.Obsidian.desktop",),
@@ -171,6 +192,12 @@ class RedirectPolicy(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def github_tag_allowed(policy, tag):
+    if "tags" in policy:
+        return isinstance(tag, str) and tag in policy["tags"]
+    return isinstance(tag, str) and bool(re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag))
+
+
 def request_headers(url):
     parts = urllib.parse.urlsplit(url)
     host = parts.hostname
@@ -181,9 +208,11 @@ def request_headers(url):
     }
     if host == "api.github.com":
         safe_url(url, {"api.github.com"})
-        approved = any(re.fullmatch(r"/repos/" + re.escape(policy["github"])
-                                    + r"/releases/tags/v\d+(?:\.\d+){1,3}", parts.path)
-                       for policy in POLICY.values() if "github" in policy)
+        approved = any(
+            parts.path.startswith(f"/repos/{policy['github']}/releases/tags/")
+            and github_tag_allowed(policy, parts.path[len(f"/repos/{policy['github']}/releases/tags/"):])
+            for policy in POLICY.values() if "github" in policy
+        )
         require(approved, "github-metadata-route")
         token = os.environ.get("DAILY27_GITHUB_API_TOKEN", "")
         if token:
@@ -250,7 +279,7 @@ def github_rows(entry, policy):
     require(type(rows) is list and len(rows) == 2, "manifest-versions")
     for row in rows:
         tag, url = row["version"], row["url"]
-        require(re.fullmatch(r"v\d+(?:\.\d+){1,3}", tag), "manifest-version")
+        require(github_tag_allowed(policy, tag), "manifest-version")
         safe_url(url, {"github.com"})
         prefix = f"https://github.com/{policy['github']}/releases/download/{tag}/"
         require(url.startswith(prefix) and url.rsplit("/", 1)[1].endswith(".deb")
@@ -521,8 +550,12 @@ def github_proof(policy, rows, read=small):
             license_url = f"https://raw.githubusercontent.com/{repo}/{tag}/LICENSE"
             data = read(license_url, 128*1024)
             digest = hashlib.sha256(data).hexdigest()
-            require(digest == policy["source_license_sha256"]
-                    and b"GNU AFFERO GENERAL PUBLIC LICENSE" in data and b"Version 3" in data,
+            header = {
+                "AGPL-3.0": b"GNU AFFERO GENERAL PUBLIC LICENSE",
+                "GPL-3.0": b"GNU GENERAL PUBLIC LICENSE",
+            }.get(policy["source_license"])
+            require(header is not None and digest == policy["source_license_sha256"]
+                    and header in data[:256] and b"Version 3" in data[:256],
                     "source-license")
             proof["source_license"] = {
                 "declared": policy["source_license"],

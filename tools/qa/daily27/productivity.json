@@ -6,6 +6,92 @@
   "source_integrity": "APT metadata not cryptographically authenticated here because no gpg/gpgv on host; verified compressed Packages SHA256 and byte length against public InRelease SHA256 section, recorded exact package digests and HEAD lengths. Official GH asset metadata digest pins current public publisher asset but is not per-package GPG signature. Publisher SHA sidecars record exact content identity, not independent signature. All actual package install/lifecycle pending.",
   "applications": [
     {
+      "app_id": "esearch",
+      "name": "eSearch",
+      "use_case": "中文本地截图、OCR、屏幕识别",
+      "publisher_sources": [
+        "https://github.com/xushengfeng/eSearch",
+        "https://github.com/xushengfeng/eSearch/releases"
+      ],
+      "existing_spark_packages": [],
+      "existing_c04_entries": [],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-github-two-versions",
+      "deduplication_status": "existing-community-static-lead; reviewed public snapshots had no matching old package, not a new application",
+      "notes": "中国开发者公开 GPL-3.0 源码；本次复核两版稳定发布摘要、源码许可证及包控制归档。历史完整 DEB 静态审查 52564755568 已有相同对象，pair_static_verified=false，明确沙盒、自动剪贴板/搜索外发、权限和第三方更新路径风险；保留原件证据，不重新下载或触发该品牌 CI。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "github": [
+        {
+          "version": "15.8.0",
+          "url": "https://github.com/xushengfeng/eSearch/releases/download/15.8.0/eSearch-15.8.0-linux-x64.deb",
+          "bytes": 336803284,
+          "sha256": "d5319a3b8460d6465e075c42695678f44f22dba205265fa6af705af98caed0dc",
+          "architecture": "amd64",
+          "asset_id": 737936816,
+          "published": "2026-11-11T15:39:10Z"
+        },
+        {
+          "version": "15.7.1",
+          "url": "https://github.com/xushengfeng/eSearch/releases/download/15.7.1/eSearch-15.7.1-linux-x64.deb",
+          "bytes": 333895536,
+          "sha256": "8b9279795d50066a0955085aaff956ae3363c0a7abee81e1d522303076665537",
+          "architecture": "amd64",
+          "asset_id": 708825898,
+          "published": "2026-11-04T08:30:55Z"
+        }
+      ],
+      "publisher_license_reference": [
+        "https://raw.githubusercontent.com/xushengfeng/eSearch/15.8.0/LICENSE",
+        "https://raw.githubusercontent.com/xushengfeng/eSearch/15.7.1/LICENSE"
+      ]
+    },
+    {
+      "app_id": "cherrystudio",
+      "name": "Cherry Studio",
+      "use_case": "AI 对话、模型工作台与本地资料处理",
+      "publisher_sources": [
+        "https://github.com/CherryHQ/cherry-studio",
+        "https://github.com/CherryHQ/cherry-studio/releases"
+      ],
+      "existing_spark_packages": [],
+      "existing_c04_entries": [],
+      "formats": [
+        "deb"
+      ],
+      "status": "official-github-two-versions",
+      "deduplication_status": "old Spark brand history not re-proven; prior Flathub lead unverified, no new-brand claim",
+      "notes": "公开 AGPL-3.0 源码；两版 amd64 DEB 的 GitHub 稳定发布摘要及256KiB范围内包控制归档已核，未完整下载。DEB License=unknown、安装脚本权限调整、外部AI/工具/自更新须分开评估。",
+      "new_application_count": 0,
+      "install_or_upgrade_verified_this_task": false,
+      "github": [
+        {
+          "version": "v2.2.12",
+          "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.12/Cherry-Studio-2.2.12-linux-x64.deb",
+          "bytes": 285168556,
+          "sha256": "1ed4ab7a669be81af555e6dd241f5d754e968a7ad6cccac7b2bcb065044c3bcf",
+          "architecture": "amd64",
+          "asset_id": 940543691,
+          "published": "2026-12-25T12:48:44Z"
+        },
+        {
+          "version": "v2.2.11",
+          "url": "https://github.com/CherryHQ/cherry-studio/releases/download/v2.2.11/Cherry-Studio-2.2.11-linux-x64.deb",
+          "bytes": 284715276,
+          "sha256": "d7ef5a1dc2b65adcfbaf905026f233ef2c70ea43a2ea07775f8e98079756cc05",
+          "architecture": "amd64",
+          "asset_id": 924725211,
+          "published": "2026-12-23T00:36:55Z"
+        }
+      ],
+      "publisher_license_reference": [
+        "https://raw.githubusercontent.com/CherryHQ/cherry-studio/v2.2.12/LICENSE",
+        "https://raw.githubusercontent.com/CherryHQ/cherry-studio/v2.2.11/LICENSE"
+      ]
+    },
+    {
       "app_id": "chrome",
       "name": "Google Chrome",
       "use_case": "跨平台兼容网页访问、办公云文档及开发者调试",

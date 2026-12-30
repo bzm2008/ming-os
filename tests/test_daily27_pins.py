@@ -22,7 +22,7 @@ import pins_source as source
 class ManifestTests(unittest.TestCase):
     def test_reviewed_pairs_are_distinct(self):
         self.assertEqual(set(source.POLICY),
-                         {"edge", "vscode", "typora", "onlyoffice", "siyuan", "obsidian"})
+                         {"edge", "vscode", "typora", "onlyoffice", "siyuan", "obsidian", "esearch", "cherrystudio"})
         for name in source.POLICY:
             with self.subTest(name=name):
                 rows, gh_rows = source.candidates(name)
@@ -415,6 +415,69 @@ class OfflineArchiveTests(unittest.TestCase):
         fields["Architecture"] = "arm64"
         with self.assertRaisesRegex(source.AuditError, "control-identity"):
             inspect.require_package_identity(fields, expected, source.POLICY["vscode"])
+
+
+
+
+class AdditionalDomesticallyRelevantPins(unittest.TestCase):
+    def test_two_fixed_upstream_pairs_and_metadata_route(self):
+        expected = {
+            "esearch": ("xushengfeng/eSearch", "GPL-3.0", ("15.8.0", "15.7.1"),
+                        (737936816, 708825898)),
+            "cherrystudio": ("CherryHQ/cherry-studio", "AGPL-3.0", ("v2.2.12", "v2.2.11"),
+                             (940543691, 924725211)),
+        }
+        for name, (repo, license_name, tags, ids) in expected.items():
+            with self.subTest(name=name):
+                policy = source.POLICY[name]
+                self.assertEqual((policy["github"], policy["source_license"]), (repo, license_name))
+                rows, github = source.candidates(name)
+                self.assertEqual(rows, github)
+                self.assertEqual(tuple(row["version"] for row in rows), tags)
+                self.assertEqual(tuple(row["asset_id"] for row in rows), ids)
+                for tag in tags:
+                    self.assertNotIn("Authorization", source.request_headers(
+                        f"https://api.github.com/repos/{repo}/releases/tags/{tag}"))
+                # Do not grant a broader credential route to arbitrary versions.
+                with self.assertRaises(source.AuditError):
+                    source.request_headers(f"https://api.github.com/repos/{repo}/releases/tags/v99.0.0")
+
+    def test_gpl_exact_text_is_accepted_and_agpl_is_not_interchangeable(self):
+        license_data = b"GNU GENERAL PUBLIC LICENSE\nVersion 3\nsynthetic fixture\n"
+        repo = "xushengfeng/eSearch"
+        rows, _ = source.candidates("esearch")
+        policy = {**source.POLICY["esearch"],
+                  "source_license_sha256": hashlib.sha256(license_data).hexdigest()}
+        replies = {
+            f"https://api.github.com/repos/{repo}/releases/tags/{r['version']}": {
+                "tag_name": r["version"], "draft": False, "prerelease": False,
+                "assets": [{"id": r["asset_id"], "browser_download_url": r["url"],
+                            "name": r["url"].rsplit("/", 1)[-1], "size": r["bytes"],
+                            "digest": "sha256:" + r["sha256"]}],
+            } for r in rows
+        }
+        def read(url, limit):
+            return license_data if url.startswith("https://raw.githubusercontent.com/") else json.dumps(replies[url]).encode()
+        proofs = source.github_proof(policy, rows, read)
+        self.assertEqual(len(proofs), 2)
+        self.assertTrue(all(p["source_license"]["declared"] == "GPL-3.0"
+                            and not p["source_license"]["complete_binary_licensing_verified"] for p in proofs))
+        with self.assertRaisesRegex(source.AuditError, "source-license"):
+            source.github_proof(dict(policy, source_license="AGPL-3.0"), rows, read)
+
+    def test_unprefixed_tags_only_for_the_exact_esearch_pair(self):
+        for name, bad in (("esearch", "15.9.0"), ("esearch", "v15.8.0"),
+                          ("cherrystudio", "2.2.12"), ("siyuan", "3.9.1")):
+            with tempfile.TemporaryDirectory() as td:
+                path = Path(td) / "manifest.json"
+                doc = json.loads(source.MANIFEST.read_text())
+                item = next(row for row in doc["applications"] if row["app_id"] == name)
+                row = item["github"][0]
+                row["url"] = row["url"].replace("/" + row["version"] + "/", "/" + bad + "/")
+                row["version"] = bad
+                path.write_text(json.dumps(doc))
+                with self.subTest(name=name, tag=bad), self.assertRaisesRegex(source.AuditError, "manifest-version"):
+                    source.candidates(name, path)
 
 
 if __name__ == "__main__":
