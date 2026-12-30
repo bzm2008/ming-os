@@ -145,6 +145,26 @@ class StoreSafety(unittest.TestCase):
                 self.assertFalse(host.desk.actions_exact(raw+b"date time purge other 1 <none>\n", actions))
                 self.assertFalse(host.desk.actions_exact(raw+b"date time upgrade base 1 2\n", actions))
 
+    def test_brand_observer_still_checks_out_of_package_webkit(self):
+        # Run the real transport setup and real brand observer against an
+        # empty process set. No software is launched. Missing renderers must
+        # return failed evidence, never an unrelated dispatch exception.
+        with patch.dict(vars(guest.base)), patch.dict(vars(guest.daily)), \
+                patch.dict(vars(guest.desktop)), patch.dict(vars(guest.desktop.tx)):
+            guest.configure()
+            guest.base.driver = runpy.run_path(str(ROOT / "tools/qa/vendor27/fixture_user.py"))
+            self.assertNotIn("wps", cases.TITLES)
+            self.assertNotIn("wps", guest.base.ELECTRON)
+            data = {}
+            guest.local.renderer(data, {})
+            self.assertEqual(data["renderer_count"], 0)
+            self.assertEqual(data["webkit_count"], 0)
+            self.assertFalse(data["renderer_restricted"])
+            self.assertFalse(host.common.renderer_evidence(data))
+            with patch.object(guest.base, "WEBKIT", set(guest.desktop.tx.PINS)):
+                with self.assertRaisesRegex(RuntimeError, "^renderer$"):
+                    guest.local.renderer({}, {})
+
     def test_forged_results_refused(self):
         for key, value in (("cmd", "example"), ("profile_files", -1), ("open_clicked", 1), ("unknown", True)):
             with self.assertRaises(RuntimeError):

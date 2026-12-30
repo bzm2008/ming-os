@@ -20,6 +20,13 @@ ENTRY = base.ROOT / "lark_guest.py"
 
 def configure():
     desktop.configure("fresh")
+    # The desktop transport replaces the brand observer's WebKit categories.
+    # brands27.renderer uses its "wps" branch to inspect out-of-package
+    # descendants in addition to the package-owned Chromium renderers.
+    # Restore the observer's dispatch, not its list of eligible test apps.
+    base.ELECTRON = {"workbuddy"}
+    base.WEBKIT = local.BRANDS - base.ELECTRON
+    require("wps" in base.WEBKIT and "wps" not in cases.TITLES, "renderer")
     daily.STEPS = STEPS
     daily.TITLES = cases.TITLES
     daily.notice_matches = cases.notice
