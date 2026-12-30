@@ -34,7 +34,7 @@ def guard():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0 and owner_probe.private_network()
             and os.getenv("GITHUB_ACTIONS") == os.getenv("CI") == "true"
             and os.getenv("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-release"
+            and os.getenv("GITHUB_REF") == "refs/heads/dot/qa22-ota-r2"
             and Path("/dev/kvm").is_char_device() and os.getenv("LIBGUESTFS_BACKEND") == "direct")
 
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Authenticate the exact old ISO before entering the fully disconnected guest lab.
 set -Eeuo pipefail
-[[ $GITHUB_REPOSITORY == bzm2008/ming-os && $GITHUB_REF == refs/heads/codex/ming-os-27-release ]]
+[[ $GITHUB_REPOSITORY == bzm2008/ming-os && $GITHUB_REF == refs/heads/dot/qa22-ota-r2 ]]
 [[ $GITHUB_ACTIONS == true && $RUNNER_TEMP == /home/runner/work/_temp ]]
 key="$GITHUB_WORKSPACE/assets/trusted-keys/ota-release.minisign.pub"
 echo "a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a  $key" | sha256sum -c -

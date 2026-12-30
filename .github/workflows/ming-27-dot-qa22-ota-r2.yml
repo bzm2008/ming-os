@@ -1,0 +1,101 @@
+name: Ming 27 candidate22 installed OTA R2 and C04 rollback
+on:
+  push:
+    branches: [dot/qa22-ota-r2]
+    paths: ['tools/qa/ota22/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  ota:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/qa22-ota-r2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch the exact existing candidate and authorized C04 predecessor only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          cmp <(head -n1 tools/vm27/preservation-request) tools/qa/ota22/request
+          test "$(tail -n1 tools/vm27/preservation-request)" = c04
+          fetch() {
+            local side=$1 branch=$2 profile=$3 run=$4 sha=$5 digest=$6 size=$7
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg branch "$branch" '
+              .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch==$branch and
+              .event=="push" and .path==".github/workflows/ming-27-iso.yml"'
+            if [[ "$side" == candidate ]]; then
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+                [.jobs[] | select(.name=="image" and .id==163307001681 and .conclusion=="success")]|length==1'
+            else
+              gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e 'any(.jobs[];.name=="image" and .conclusion=="success")'
+            fi
+            install -d -m700 "$RUNNER_TEMP/$side"
+            gh run download "$run" -n "ming27-$profile-$sha" --dir "$RUNNER_TEMP/$side"
+            jq -e --arg sha "$sha" --arg digest "$digest" --argjson bytes "$size" '
+              .source_commit==$sha and .iso_sha256==$digest and .iso_size==$bytes and .architecture=="amd64" and
+              .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/$side/build.json"
+            jq -e '.production_signed==false and .ship_authorized==false and .compressed_readback==true' "$RUNNER_TEMP/$side/profile.json"
+            jq -e '.ok==true and .rootfs.errors==[]' "$RUNNER_TEMP/$side/audit.json"
+          }
+          read -r run sha digest bytes extra < tools/qa/ota22/request
+          test -z "$extra"
+          test "$run $sha $digest $bytes" = '52762630776 e3501aef77d875a821be303857087dfcc8965f16 6bba8009167d08dccd5dbf487a099a684f288ea7af5e168b9235628b870acfc8 1837950976'
+          fetch candidate codex/ming-os-27-release release "$run" "$sha" "$digest" "$bytes"
+          read -r oldrun oldsha olddigest oldbytes < <(python3 -B tools/vm27/preservation_pin.py c04)
+          fetch c04 codex/ming-os-27-rc3 beta "$oldrun" "$oldsha" "$olddigest" "$oldbytes"
+      - id: tools
+        name: Prepare hosted KVM tools and verify archived predecessor signature offline
+        env:
+          BASELINE: c04
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk minisign squashfs-tools xorriso python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-guestfs
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends linux-image-virtual
+          fi
+          bash tools/vm27/preservation-source.sh
+      - id: installed
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        name: Real freshly installed candidate22 updater -- isolated synthetic HTTPS only
+        run: |
+          set -Eeuo pipefail
+          sudo timeout --kill-after=15s 1800s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF"             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct             CANDIDATE_SHA=e3501aef77d875a821be303857087dfcc8965f16             /usr/bin/python3 -IB tools/qa/ota22/host.py "$RUNNER_TEMP"
+          jq -e '.passed and .real_installed_client and .host_readback_trust_restored and
+             .guest.passed and .guest.trust_restored and .guest.no_nic and (.guest.cases|length==12 and all(.[];.==true))
+             and (.guest.install_synthetic_bytes==false) and (.guest.private_key_uploaded==false)' "$RUNNER_TEMP/ota22-report/report.json"
+      - id: rollback
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        name: Reuse the authorized C04 signed archival ISO and exact22 for actual same-disk rollback
+        env:
+          BASELINE: c04
+        run: |
+          set -Eeuo pipefail
+          sudo timeout --kill-after=15s 3300s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8             CI=true GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF"             GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" BASELINE=c04 LIBGUESTFS_BACKEND=direct             /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
+          jq -e '.passed and .baseline=="c04" and (.production_signed_candidate==false)' "$RUNNER_TEMP/preservation/report.json"
+      - name: Require both independent gates
+        if: always()
+        env:
+          INSTALLED_RESULT: ${{ steps.installed.outcome }}
+          ROLLBACK_RESULT: ${{ steps.rollback.outcome }}
+        run: |
+          test "$INSTALLED_RESULT" = success
+          test "$ROLLBACK_RESULT" = success
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming27-ota22-https-and-rollback-evidence
+          path: |
+            ${{ runner.temp }}/ota22-report/report.json
+            ${{ runner.temp }}/preservation/report.json
+            ${{ runner.temp }}/preservation/c04.json
+          if-no-files-found: warn
+          retention-days: 14
