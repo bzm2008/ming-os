@@ -6,7 +6,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass, replace
-from run import signin,desktop_checks,normal_power
+from run import signin,desktop_checks,normal_power,ready_after_close
 from update_fixture import appliance, identity, require
 
 # CPUID masking on KVM exercises instruction dispatch. It cannot reproduce
@@ -420,6 +420,20 @@ def gui_shutdown_evidence(vm,phase):
                     target.write(path.read_bytes())
 
 
+def shutdown_after_input(vm):
+    # Input opens Settings again after desktop_checks has already verified
+    # and closed it once. Under TCG Alt+F4 can still be draining when the
+    # first Start click arrives. Verify the real desktop before *any* click.
+    if vm.compat_check in AMD_MODELS:
+        start = time.monotonic()
+        ready_after_close(vm, "input-settings")
+        proof = dict(same_desktop=True, dock_icons_verified=True, before_start_click=True,
+                     seconds=round(time.monotonic()-start, 3))
+        with (vm.out/"compat-after-input.json").open("x") as handle:
+            json.dump(proof, handle)
+    gui_shutdown_evidence(vm, "installed")
+
+
 def exercise(vm,secret):
     build=lab_identity(vm)
     amd=AMD_MODELS.get(vm.compat_check)
@@ -441,7 +455,7 @@ def exercise(vm,secret):
     desktop_checks(vm,'compat-')
     from input_gui import pinyin
     pinyin(vm)
-    gui_shutdown_evidence(vm,'installed')
+    shutdown_after_input(vm)
     stage(vm)
     vm.boot('compat-hardware')
     signin(vm,secret,False)

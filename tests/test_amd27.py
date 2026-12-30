@@ -51,6 +51,26 @@ def observed(profile, memory=2048, firmware='bios'):
 
 
 class AmdChecks(unittest.TestCase):
+    def test_pinyin_settings_must_settle_before_single_shutdown_path(self):
+        events=[]
+        with tempfile.TemporaryDirectory() as tmp:
+            vm=SimpleNamespace(compat_check="amd-piledriver",out=Path(tmp))
+            file=vm.out/"compat-after-input.json"
+            with patch.object(probe,"ready_after_close",side_effect=RuntimeError("unstable")), \
+                    patch.object(probe,"gui_shutdown_evidence") as shutdown, self.assertRaises(RuntimeError):
+                probe.shutdown_after_input(vm)
+            self.assertFalse(file.exists())
+            shutdown.assert_not_called()
+            with patch.object(probe,"ready_after_close",side_effect=lambda v,s:events.append((v,s))), \
+                    patch.object(probe,"gui_shutdown_evidence",side_effect=lambda v,s:events.append((v,s))):
+                probe.shutdown_after_input(vm)
+            self.assertEqual(events,[(vm,"input-settings"),(vm,"installed")])
+            self.assertTrue(json.loads(file.read_bytes())["before_start_click"])
+            with patch.object(probe,"ready_after_close"),patch.object(probe,"gui_shutdown_evidence") as shutdown, \
+                    self.assertRaises(FileExistsError):
+                probe.shutdown_after_input(vm)
+            shutdown.assert_not_called()
+
     def test_exact_candidate_binding(self):
         probe.check_rc2(BUILD, ENV)
         for key, value in (('GITHUB_REPOSITORY','other/ming-os'),
