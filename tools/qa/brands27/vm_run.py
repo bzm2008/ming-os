@@ -53,6 +53,19 @@ def deployment_report():
                 scope="offline WPS install and cold removal preflight only")
 
 
+def relative_children(root, children):
+    # No guest-provided path can change the fixed monitored root. Accept
+    # only clean relative entries, optionally carrying a single tree slash.
+    found = set()
+    for item in children:
+        require(isinstance(item, str), "inventory entry")
+        rel = item[1:] if item.startswith("/") else item
+        require(rel not in found and len(rel) < 4096 and chr(0) not in rel
+                and all(p not in ("", ".", "..") for p in rel.split("/")), "inventory entry")
+        found.add(rel)
+        yield root + "/" + rel
+
+
 def deployment_files(g):
     """Private comparison of bounded synthetic user data, not an exported inventory."""
     home = str(guest.HOME)
@@ -65,10 +78,11 @@ def deployment_files(g):
             root = home + "/" + name
             if not g.exists(root) and not g.is_symlink(root):
                 continue
-            require(not g.is_symlink(root) and g.realpath(root) == root, "user root")
+            require(not g.is_symlink(root), "monitored root alias")
+            require(g.realpath(root) == root, "monitored root path")
             entries = [root]
             if g.is_dir(root):
-                entries.extend(root + "/" + child for child in g.find(root))
+                entries.extend(relative_children(root, g.find(root)))
             require(len(record) + len(entries) <= 500, "fixture bound")
             for path in entries:
                 info = g.lstatns(path)
@@ -78,8 +92,9 @@ def deployment_files(g):
                 elif g.is_dir(path):
                     record[path] = identity
                 else:
-                    require(g.is_file(path) and g.realpath(path) == path
-                            and 0 <= info["st_size"] <= 8 * 1024**2, "fixture file")
+                    require(g.is_file(path), "monitored file type")
+                    require(g.realpath(path) == path, "monitored file path")
+                    require(0 <= info["st_size"] <= 8 * 1024**2, "monitored file size")
                     record[path] = identity + (g.checksum("sha256", path),)
     require(home + "/.config/ming-os/oobe-account-done" in existing, "missing provisioned user")
     return existing, settings
@@ -89,7 +104,14 @@ def deployment_readback(vm, g, phase, row):
     data = row["guest"]
     now = sensitive_inventory(g)
     row["sensitive_changes"] = {k: now[k] != v for k, v in vm.before_sensitive.items()}
-    originals, configs = deployment_files(g)
+    try:
+        originals, configs = deployment_files(g)
+    except (RuntimeError, ValueError, OSError, TypeError) as error:
+        reasons = ("monitored root alias", "monitored root path", "fixture bound", "inventory entry",
+                   "monitored file type", "monitored file path", "monitored file size", "missing provisioned user")
+        row["inventory_refusal"] = str(error) if str(error) in reasons else "readback unavailable"
+        save(vm, phase + "-inventory-refused")
+        raise
     row["preexisting_user_files_retained"] = all(originals.get(k) == v for k, v in vm.original_user.items())
     row["configuration_sample_present"] = any(stat.S_ISREG(v[2]) for v in vm.original_config.values())
     row["configuration_inventory_unchanged"] = vm.original_config == configs

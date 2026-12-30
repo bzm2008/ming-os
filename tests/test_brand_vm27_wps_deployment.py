@@ -31,6 +31,29 @@ def plan():
     return dict(app="wps", package="wps-office", legacy=False, old=old, new=dict(old))
 
 
+class InventorySafety(unittest.TestCase):
+    def test_fixed_inventory_base_and_malformed_components(self):
+        join = runner["relative_children"]
+        self.assertEqual(list(join("/example", ["first", "/second/file"])),
+                         ["/example/first", "/example/second/file"])
+        for bad in (["."], [".."], [""], ["/"], ["//root"], ["name/../other"],
+                    ["first", "/first"], ["nested//two"], [42], ["secret"+chr(0)]):
+            with self.assertRaises(RuntimeError):
+                list(join("/example", bad))
+
+    def test_no_filename_in_failure(self):
+        fn = runner["deployment_readback"]
+        for cause, label in (("monitored file size", "monitored file size"),
+                             ("/never-export-this", "readback unavailable")):
+            row = {"guest":{}}
+            with patch.dict(fn.__globals__, sensitive_inventory=lambda _: {},
+                            deployment_files=Mock(side_effect=RuntimeError(cause)), save=Mock()), \
+                    self.assertRaises(RuntimeError):
+                fn(SimpleNamespace(before_sensitive={}), Mock(), "old", row)
+            self.assertEqual(row["inventory_refusal"], label)
+            self.assertNotIn("never-export", json.dumps(row))
+
+
 class Receipt(unittest.TestCase):
     def test_request_only_explicit_single_pinned_wps(self):
         with tempfile.TemporaryDirectory() as tmp:
