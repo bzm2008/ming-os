@@ -1,0 +1,39 @@
+#!/bin/bash
+set -Eeuo pipefail
+umask 077
+[[ -f /.dockerenv && $(id -un) == inputqa && $EUID != 0 && -O /proof ]]
+[[ -z ${DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}${WAYLAND_DISPLAY:-} && $(ls /sys/class/net) == lo ]]
+export HOME=$(mktemp -d /tmp/input-lab.XXXXXXXX)
+export PYTHONDONTWRITEBYTECODE=1
+cd /source
+meson setup /tmp/build desktop -Dtests=true
+ninja -C /tmp/build wm/ming-wm
+meson test -C /tmp/build --suite wm --print-errorlogs
+python3 -B -m pytest -p no:cacheprovider -q tests/test_ming_ime27.py tests/test_inputs2701.py
+binary=/tmp/build/wm/ming-wm
+dpkg-query -W fcitx5 fcitx5-pinyin fcitx5-frontend-gtk3 fcitx5-frontend-qt6 xvfb >/proof/versions.txt
+sha256sum "$binary" assets/ming-ime27/ming_ime.py >>/proof/versions.txt
+python3 -B desktop/wm/tests/focus27.py "$binary"
+python3 -B desktop/wm/tests/compositor27.py "$binary"
+stage=$(mktemp -d /tmp/ime-stage.XXXXXXXX)
+python3 -B assets/ming-ime27/install.py "$stage"
+status=0
+for scenario in fresh upgraded restart; do
+    home="$HOME/user"
+    if [[ $scenario != restart ]]; then
+        home="$HOME/$scenario"
+        mkdir -m700 "$home" "$home/runtime"
+        cp -R "$stage/etc/skel/." "$home/"
+    else
+        home="$HOME/upgraded"
+        test -s /proof/upgraded.json
+    fi
+    env -i PATH=/usr/bin:/bin HOME="$home" XDG_RUNTIME_DIR="$home/runtime" \
+        XDG_DATA_DIRS="$stage/usr/share:/usr/share" FCITX_DATA_DIRS="$stage/usr/share/fcitx5:/usr/share/fcitx5" \
+        GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx NO_AT_BRIDGE=1 \
+        GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
+        QT_QPA_PLATFORM=xcb LANG=C.UTF-8 MING_QA_ROOT="$stage" \
+        timeout -k 5s 95s xvfb-run -a -s '-nolisten tcp -screen 0 1280x800x24 -dpi 96' \
+        dbus-run-session -- python3 -IB /source/tools/qa/inputs2701/probe.py "$scenario" || status=1
+done
+exit "$status"
