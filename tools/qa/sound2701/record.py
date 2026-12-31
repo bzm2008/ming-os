@@ -125,7 +125,7 @@ def measure(label, trigger, event=None, lane='ming_a', settle=.55):
     for s,buf in taps.items():
         raw = bytes(buf[start[s]:])
         track = np.frombuffer(raw,dtype='<i2').astype(float)
-        assert len(track)>RATE//5
+        assert len(track)>RATE//5, (label,s,len(track))
         path = ROOT/(label+'-'+s+'.wav')
         with wave.open(str(path),'wb') as f:
             f.setparams((1,2,RATE,0,'NONE','not compressed'))
@@ -208,7 +208,13 @@ taps={name:record(name) for name in SINKS}
 for s in SINKS:
     ctl('set-sink-volume',s,'100%')
     ctl('set-sink-mute',s,'0')
-pump(.4)
+# FIFO sinks can pause clocking when idle. Run an independent, all-zero
+# baseline stream into each output so a missing reader never passes as silence.
+with open('/dev/zero','rb') as zeros:
+    clocks = [subprocess.Popen(['pacat','--playback','--device='+s,'--raw','--channels=1',
+                                '--format=s16le','--rate=32000','--latency-msec=24'],
+                               stdin=zeros) for s in SINKS]
+pump(3,lambda:all(len(x)>RATE//2 for x in taps.values()))
 measure('login',lambda:once('login'),'login')
 measure('once',lambda:once('login','already-played'))
 daemon=notifications.NotificationDaemon()
@@ -242,6 +248,10 @@ prefs.write_text(json.dumps(data))
 measure('restored',lambda:press('已播放'),'test','ming_b')
 window.close()
 stage('no output')
+for clock in clocks:
+    assert clock.poll() is None
+    clock.terminate()
+    clock.wait(timeout=3)
 for m in json.loads(ctl('-f','json','list','modules')):
     if m['name']=='module-pipe-sink':
         ctl('unload-module',str(m['index']))
