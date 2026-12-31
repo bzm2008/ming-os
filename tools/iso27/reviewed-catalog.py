@@ -8,6 +8,7 @@ import sys
 
 BASE = "840c035ac465630abb3e45ed395cd2292239c8bb"
 SHA = re.compile("[a-f0-9]{64}")
+HARDWARE_SUPPORT_SHA = "63b5ef0ae657f5b8d7456cb1628f503215b39aca30f0d3c0c22245fc2d431999"
 
 
 def digest(item):
@@ -28,7 +29,12 @@ def project(original, review):
     deferred = []
     found = set()
     require(isinstance(tested,dict) and tested)
-    prior = [item for item in original["applications"] if item.get("catalog_round")!="27-release"]
+    hardware = [item for item in original["applications"] if item.get("catalog_round") == "27-hardware-support"]
+    require(len(hardware) == 1 and digest(hardware[0]) == HARDWARE_SUPPORT_SHA)
+    # A separately pinned on-demand driver helper is not a tested desktop
+    # application, nor a change to the prior catalog's evidence.
+    prior = [item for item in original["applications"] if item.get("catalog_round") not in
+             {"27-release", "27-hardware-support"}]
     require(digest(prior)==review["legacy_sha256"])
     for item in original["applications"]:
         if item.get("catalog_round")!="27-release":

@@ -148,6 +148,17 @@
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     },
     {
+      "app_id": "firmware-b43-installer", "name": "Broadcom b43 无线固件安装器", "package_name": "firmware-b43-installer",
+      "version": "1:019-14", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": ["b43-fwcutter", "bzip2", "ca-certificates", "pciutils", "wget"],
+      "license": "安装器依 Debian 许可；提取的 Broadcom 固件适用其原许可，不随 Ming OS 再分发。",
+      "categories": ["工具"], "desktop_ids": [], "origin": "debian-contrib", "source_package": "b43-fwcutter",
+      "catalog_round": "27-hardware-support",
+      "summary": "为兼容的 Broadcom b43 无线网卡（含 BCM43228）在本机获取固件。",
+      "installation_note": "Debian contrib 1:019-14。安装器在安装时另行联网下载并核对固定 SHA512 后提取 Broadcom 固件；需要有线连接或 USB 网络共享。软件包安装完成后需重启并在网络设置重新检测，实际无线可用性仍待确认。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
       "app_id": "vlc",
       "name": "VLC 媒体播放器",
       "package_name": "vlc",

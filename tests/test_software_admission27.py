@@ -24,6 +24,9 @@ def test_clean_build_matches_independent_inventory():
     info=AUDIT["reviewed_catalog"](Files(),ROOT)
     assert info["additional"]==len(REVIEW["channels"]) and REVIEW["new_identities"]>=100
     assert info["deferred"]==len(REVIEW["held"]) and info["original"]==36
+    assert info["hardware_support"]==1
+    assert any(row["package_name"]=="firmware-b43-installer" for row in actual["applications"])
+    assert "firmware-b43-installer" not in REVIEW["channels"]
     assert {"kylin-video","cherrytree","zanshin","ukui-system-monitor"} <= set(REVIEW["held"])
     assert all(row["package_name"] not in REVIEW["held"] for row in actual["applications"])
 
@@ -54,3 +57,21 @@ def test_no_admission_from_stale_claim_or_editing_identity():
             data["applications"].remove(next(r for r in data["applications"] if not r.get("catalog_round")))
         with pytest.raises((ValueError,KeyError)):
             GATE["project"](data,proof)
+
+
+def test_hardware_support_exception_rejects_changed_missing_duplicate_or_extra_rows():
+    for mode in ("version", "package", "missing", "duplicate", "second"):
+        data=copy.deepcopy(CHANNELS)
+        item=next(row for row in data["applications"] if row.get("catalog_round")=="27-hardware-support")
+        if mode=="version":
+            item["version"]="candidate"
+        elif mode=="package":
+            item["package_name"]="another-package"
+        elif mode=="missing":
+            data["applications"].remove(item)
+        elif mode=="duplicate":
+            data["applications"].append(copy.deepcopy(item))
+        else:
+            data["applications"].append(dict(item,app_id="another-package"))
+        with pytest.raises(ValueError):
+            GATE["project"](data,REVIEW)

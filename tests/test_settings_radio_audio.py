@@ -312,6 +312,62 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         self.assertIn("b43", hardware)
         self.assertIn("不可内置", hardware)
 
+    def test_b43_help_requires_supported_device_and_explicit_current_dialog_response(self):
+        launched = []
+        dialogs = []
+
+        class Dialog:
+            def __init__(self, **kwargs):
+                self.body = kwargs["body"]
+                self.responses = set()
+                self.on_response = None
+                dialogs.append(self)
+
+            def add_response(self, response, _title):
+                self.responses.add(response)
+
+            def set_default_response(self, response):
+                self.default = response
+
+            def set_close_response(self, response):
+                self.close = response
+
+            def connect(self, _signal, callback):
+                self.on_response = callback
+
+            def present(self):
+                pass
+
+        show = executable_function("show_b43_firmware_help", {
+            "Adw": types.SimpleNamespace(MessageDialog=Dialog)}, "MingSettings")
+        window = types.SimpleNamespace(
+            wifi_diagnostic={"action": "show_b43_help", "detail": "BCMA bridge",
+                             "firmware_install_app_id": "firmware-b43-installer"},
+            launch_first_available=lambda commands, _failure: launched.extend(commands))
+        show(window)
+        dialog = dialogs[-1]
+        self.assertEqual("cancel", dialog.default)
+        self.assertEqual("cancel", dialog.close)
+        self.assertIn("contrib", dialog.body)
+        self.assertIn("SHA512", dialog.body)
+        self.assertIn("联网", dialog.body)
+        self.assertEqual([], launched)
+        dialog.on_response(dialog, "cancel")
+        self.assertEqual([], launched)
+        dialog.on_response(dialog, "store")
+        self.assertEqual([["ming-store", "--search", "firmware-b43-installer"]], launched)
+
+        show(window)
+        stale = dialogs[-1]
+        window.wifi_diagnostic = {"action": "none", "firmware_install_app_id": None}
+        stale.on_response(stale, "store")
+        self.assertEqual(1, len(launched))
+
+        window.wifi_diagnostic = {"action": "show_b43_help", "firmware_install_app_id": "untrusted-app"}
+        show(window)
+        self.assertEqual({"cancel"}, dialogs[-1].responses)
+        self.assertIsNone(dialogs[-1].on_response)
+
     def test_network_page_exposes_ethernet_status_and_single_interface_repair(self):
         page = function_source("build_network", "MingSettings")
         snapshot = function_source("ethernet_status_snapshot")

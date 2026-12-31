@@ -629,9 +629,15 @@ def reviewed_catalog(fs, source):
     require(set(tested["channels"]).isdisjoint(tested["held"]), "overlapping-catalog")
     eligible = []
     prior = []
+    hardware_support = []
     for item in original:
         name = item["package_name"]
-        if item.get("catalog_round")!="27-release":
+        if item.get("catalog_round") == "27-hardware-support":
+            hardware_digest = sha(json.dumps(item,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode())
+            require(hardware_digest == "63b5ef0ae657f5b8d7456cb1628f503215b39aca30f0d3c0c22245fc2d431999",
+                    "hardware-support-catalog-identity")
+            hardware_support.append(item)
+        elif item.get("catalog_round")!="27-release":
             prior.append(item)
         elif name in tested["held"]:
             continue
@@ -643,10 +649,11 @@ def reviewed_catalog(fs, source):
                     and item["origin"]=="debian-main" and item["identity"]=={
                         "type":"apt-repository-signature","required":True}, "untested-catalog-record")
         eligible.append(item)
-    require(installed==dict(catalog,applications=eligible) and
+    require(len(hardware_support) == 1 and installed==dict(catalog,applications=eligible) and
             sha(json.dumps(prior,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode())==tested["legacy_sha256"]
-            and len(eligible)==len(prior)+len(tested["channels"]), "installed-catalog-projection")
+            and len(eligible)==len(prior)+len(tested["channels"])+len(hardware_support), "installed-catalog-projection")
     return dict(original=len(prior),additional=len(tested["channels"]),deferred=len(tested["held"]),
+                hardware_support=len(hardware_support),
                 evidence_sha256=sha(recorded),raw_gui_artifacts_replayed=False)
 
 

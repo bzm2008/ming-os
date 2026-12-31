@@ -90,7 +90,7 @@ class MingStoreCatalogTests(unittest.TestCase):
                 "vlc", "libreoffice", "gimp", "inkscape", "audacity",
                 "thunderbird", "filezilla", "remmina", "obs-studio",
                 "qbittorrent", "keepassxc", "flameshot", "simple-scan", "firefox-esr",
-                "git", "mpv", "7zip", "steam-installer", "python3",
+                "git", "mpv", "7zip", "steam-installer", "firmware-b43-installer", "python3",
                 "ming-music", "ming-checksum", "ming-recorder", "ming-calculator", "ming-papyrus-workbench",
                 "ming-search", "ming-care", "ming-backup", "ming-reader", "ming-media-assist",
                 "ming-tools", "ming-share", "ming-updates",
@@ -105,7 +105,7 @@ class MingStoreCatalogTests(unittest.TestCase):
         self.assertTrue(all(item["desktop_ids"] and item["catalog_round"] == "27-release" for item in additions))
         for item in entries:
             self.assertEqual("apt", item["install_method"])
-            self.assertEqual("candidate", item["version"])
+            self.assertEqual("1:019-14" if item["app_id"] == "firmware-b43-installer" else "candidate", item["version"])
             self.assertEqual(["amd64"], item["architectures"])
             self.assertEqual("apt-repository-signature", item["identity"]["type"])
         self.assertTrue(provider.get("firefox-esr")["protected"])
@@ -282,6 +282,77 @@ class MingStoreProviderRuntimeTests(unittest.TestCase):
         candidate.record = {}
         self.assertFalse(valid(item, "1.0", cache))
         self.assertFalse(valid(item, "1.0", None))
+
+    def test_b43_installer_requires_exact_version_and_signed_contrib_archive(self):
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())
+        item = provider.get("firmware-b43-installer")
+        self.assertEqual(["firmware-b43-installer"],
+                         [row["app_id"] for row in provider.search("firmware-b43-installer")])
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian",
+                                       label="Debian", codename="trixie", component="contrib")
+        installer_digest = "4f1c3ff18d09382f6e1c36c5fc9f498f9ac5b111ce8af7616b792f722c729bd8"
+        cutter_digest = "0a0b3667a6de85a850ba1a0778aec334e0970dcaab2a03b31d0630f1978933c7"
+        candidate = types.SimpleNamespace(version="1:019-14", source_name="b43-fwcutter",
+                                         architecture="all", record={"SHA256": installer_digest}, origins=[origin])
+        cutter = types.SimpleNamespace(version="1:019-14", source_name="b43-fwcutter",
+                                      architecture="amd64", record={"SHA256": cutter_digest}, origins=[origin])
+        cache = {item["package_name"]: types.SimpleNamespace(candidate=candidate),
+                 "b43-fwcutter": types.SimpleNamespace(candidate=cutter)}
+        allowed = provider._debian_contrib_candidate
+        self.assertTrue(allowed(item, "1:019-14", cache))
+        self.assertFalse(allowed(item, "1:019-15", cache))
+        for key, wrong in (("trusted", False), ("origin", "Other"), ("codename", "sid"), ("component", "main")):
+            before = getattr(origin, key)
+            setattr(origin, key, wrong)
+            self.assertFalse(allowed(item, "1:019-14", cache))
+            setattr(origin, key, before)
+        candidate.source_name = "unexpected"
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        candidate.source_name = "b43-fwcutter"
+        candidate.architecture = "amd64"
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        candidate.architecture = "all"
+        candidate.record = {}
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        candidate.record = {"SHA256": installer_digest}
+        cutter.record = {"SHA256": "b" * 64}
+        self.assertFalse(allowed(item, "1:019-14", cache))
+        with self.assertRaises(self.core.InvalidCatalog):
+            provider._validate_item(dict(item, version="candidate"))
+        with self.assertRaises(self.core.InvalidCatalog):
+            provider._validate_item(dict(item, source_package="unexpected"))
+        with self.assertRaises(self.core.InvalidCatalog):
+            provider._validate_item(dict(item, app_id="another-package"))
+
+    def test_b43_store_resolves_fixed_candidate_before_transaction(self):
+        selected_version = "1:019-14"
+
+        def runner(command, timeout=15):
+            if command == ["apt-cache", "policy", "firmware-b43-installer"]:
+                return 0, ("firmware-b43-installer:\n  Candidate: " + selected_version
+                           + "\n  Version table:\n     " + selected_version
+                           + " 500\n        500 https://deb.debian.org/debian trixie/contrib amd64 Packages"), ""
+            if command == ["dpkg", "--print-architecture"]:
+                return 0, "amd64", ""
+            self.fail("Unexpected command: %r" % command)
+
+        provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, runner=runner, appstream_paths=())
+        origin = types.SimpleNamespace(archive="stable", trusted=True, origin="Debian", label="Debian",
+                                       codename="trixie", component="contrib")
+        candidate = types.SimpleNamespace(version=selected_version, source_name="b43-fwcutter", architecture="all",
+                                          record={"SHA256": "4f1c3ff18d09382f6e1c36c5fc9f498f9ac5b111ce8af7616b792f722c729bd8"}, origins=[origin])
+        cutter = types.SimpleNamespace(version=selected_version, source_name="b43-fwcutter", architecture="amd64",
+                                      record={"SHA256": "0a0b3667a6de85a850ba1a0778aec334e0970dcaab2a03b31d0630f1978933c7"}, origins=[origin])
+        cache = mock.MagicMock()
+        cache.__getitem__.side_effect = {"firmware-b43-installer": types.SimpleNamespace(candidate=candidate),
+                                         "b43-fwcutter": types.SimpleNamespace(candidate=cutter)}.__getitem__
+        with mock.patch.object(provider, "_debian_main_cache", return_value=cache):
+            resolved = provider.resolve("firmware-b43-installer")
+            self.assertEqual("firmware-b43-installer=1:019-14", resolved["apt_target"])
+            selected_version = "1:019-15"
+            candidate.version = selected_version
+            with self.assertRaises(self.core.ProviderUnavailable):
+                provider.resolve("firmware-b43-installer")
 
     def test_curated_version_batch_opens_and_releases_one_cache(self):
         provider = self.core.DebianAptProvider(catalog_root=CATALOG_ROOT, appstream_paths=())

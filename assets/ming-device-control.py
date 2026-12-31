@@ -247,6 +247,8 @@ def classify_wifi(
         "action": action,
         "firmware_policy": firmware_policy,
         "firmware_missing_confirmed": b43_missing and state == "firmware_external_required",
+        "firmware_install_app_id": ("firmware-b43-installer"
+                                    if bcm43228 and action == "show_b43_help" else None),
         "redistributable_firmware": firmware_policy != "unredistributable_b43",
     }
 

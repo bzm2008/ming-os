@@ -114,6 +114,7 @@ class WifiClassificationTests(unittest.TestCase):
         self.assertFalse(status["available"])
         self.assertFalse(status["firmware_missing_confirmed"])
         self.assertEqual("show_b43_help", status["action"])
+        self.assertEqual("firmware-b43-installer", status["firmware_install_app_id"])
         self.assertIn("firmware-b43-installer", status["detail"])
 
     def test_dell_b43_firmware_error_is_distinct_from_bridge_detection(self):
@@ -128,12 +129,14 @@ class WifiClassificationTests(unittest.TestCase):
                                firmware_output='b43-phy0 ERROR: Firmware file "b43/ucode30_mimo.fw" not found')
         self.assertEqual("ready", status["state"])
         self.assertEqual("none", status["action"])
+        self.assertIsNone(status["firmware_install_app_id"])
         self.assertTrue(status["available"])
 
     def test_unrelated_bridge_does_not_offer_b43_installer(self):
         status = self.classify(pci_output=self.DELL_BCM43228.replace("14e4:4359", "14e4:9999"))
         self.assertEqual("driver_interface_missing", status["state"])
         self.assertEqual("none", status["action"])
+        self.assertIsNone(status["firmware_install_app_id"])
 
     def test_b43_missing_ucode_is_compatibility_help_not_installable_firmware(self):
         status = self.classify(

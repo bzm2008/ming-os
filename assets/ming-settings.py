@@ -4078,10 +4078,39 @@ class MingSettings(Adw.ApplicationWindow):
             self.wifi_rows.remove(editor.row)
             editor.button.grab_focus()
 
+    def show_b43_firmware_help(self):
+        snapshot = self.wifi_diagnostic
+        supported = snapshot.get("firmware_install_app_id") == "firmware-b43-installer"
+        body = snapshot.get("detail", "请按具体硬件型号检查 b43 驱动和固件。")
+        if supported:
+            body += ("\n\n应用商店只接受 Debian 官方签名 contrib 的 firmware-b43-installer 1:019-14。"
+                     "安装器会按 Debian 维护脚本的固定 SHA512 另行获取并提取本机所需的 Broadcom 固件。"
+                     "这一步需要联网，可先使用有线连接或 USB 网络共享。"
+                     "在商店内需再次确认安装与系统授权；安装包完成后请重启并实际检测无线接口。")
+        dialog = Adw.MessageDialog(transient_for=self, heading="Broadcom 无线兼容说明", body=body)
+        dialog.add_response("cancel", "关闭")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        if supported:
+            dialog.add_response("store", "在应用商店检查安装")
+
+            def respond(_dialog, response):
+                if (response == "store" and self.wifi_diagnostic is snapshot
+                        and snapshot.get("action") == "show_b43_help"
+                        and snapshot.get("firmware_install_app_id") == "firmware-b43-installer"):
+                    self.launch_first_available([["ming-store", "--search", "firmware-b43-installer"]],
+                                                "无法打开应用商店，请检查安装状态。")
+
+            dialog.connect("response", respond)
+        dialog.present()
+
     def on_wifi_scan(self, _btn):
         if self.wifi_toggle_busy:
             return False
-        if self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help"}:
+        if self.wifi_diagnostic.get("action") == "show_b43_help":
+            self.show_b43_firmware_help()
+            return False
+        if self.wifi_diagnostic.get("action") == "compatibility_help":
             self.toast(self.wifi_diagnostic["detail"], "warning")
             return False
         if self.wifi_editor or self.wifi_connect_busy:

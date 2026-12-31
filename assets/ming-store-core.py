@@ -63,6 +63,13 @@ ALLOWED_ACTIONS = ("install", "update", "remove", "refresh")
 SAFE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}\Z")
 REQUEST_ID = re.compile(r"[a-f0-9]{32}\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+# Both exact archives were located in the authenticated trixie contrib
+# Packages index. New archive versions/bytes require review of the installer.
+B43_INSTALLER_VERSION = "1:019-14"
+B43_FIRMWARE_PACKAGES = (
+    ("firmware-b43-installer", "all", "4f1c3ff18d09382f6e1c36c5fc9f498f9ac5b111ce8af7616b792f722c729bd8"),
+    ("b43-fwcutter", "amd64", "0a0b3667a6de85a850ba1a0778aec334e0970dcaab2a03b31d0630f1978933c7"),
+)
 SAFE_PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}\Z")
 # Catalog metadata is installed separately from the Python runtime in release
 # images.  Keep the path explicit so a deployed store never silently falls
@@ -2761,7 +2768,17 @@ class DebianAptProvider(CatalogProvider):
 
     def _validate_item(self, raw):
         item = super()._validate_item(raw)
-        if ("steam-installer" in (item["app_id"], item["package_name"])
+        if "firmware-b43-installer" in (item["app_id"], item["package_name"]):
+            # Debian's reviewed postinst downloads firmware separately and
+            # verifies its fixed SHA512 before extraction. Never generalize
+            # this exception to arbitrary contrib or proprietary packages.
+            if not (item["app_id"] == item["package_name"] == "firmware-b43-installer"
+                    and item.get("origin") == "debian-contrib" and item.get("source_package") == "b43-fwcutter"
+                    and item["version"] == B43_INSTALLER_VERSION and item["architectures"] == ["amd64"]
+                    and item.get("desktop_ids") == [] and item["install_method"] == "apt"
+                    and item["identity"] == {"type": "apt-repository-signature", "required": True}):
+                raise InvalidCatalog("Broadcom 固件安装器仅允许固定版本的 Debian contrib 签名渠道。")
+        elif ("steam-installer" in (item["app_id"], item["package_name"])
                 or item.get("origin") == "debian-contrib"):
             # A single audited contrib channel, not a general allow-list for
             # proprietary or third-party packages. Keep the versioned legacy
@@ -2953,6 +2970,21 @@ class DebianAptProvider(CatalogProvider):
 
     @staticmethod
     def _debian_contrib_candidate(item, version, cache):
+        if item.get("app_id") == item.get("package_name") == "firmware-b43-installer":
+            if (item.get("origin") != "debian-contrib" or item.get("source_package") != "b43-fwcutter"
+                    or item.get("version") != B43_INSTALLER_VERSION or version != B43_INSTALLER_VERSION):
+                return False
+            for package, arch, digest in B43_FIRMWARE_PACKAGES:
+                try:
+                    candidate = cache[package].candidate
+                    if candidate.architecture != arch or candidate.record["SHA256"] != digest:
+                        return False
+                except (AttributeError, KeyError, TypeError, OSError, RuntimeError):
+                    return False
+                if not DebianAptProvider._debian_archive_candidate(
+                        {"package_name": package, "source_package": "b43-fwcutter"}, version, cache, "contrib"):
+                    return False
+            return True
         if not (item.get("app_id") == item.get("package_name") == item.get("source_package") == "steam-installer"
                 and item.get("origin") == "debian-contrib"):
             return False
@@ -3018,7 +3050,7 @@ class DebianAptProvider(CatalogProvider):
             elif (item.get("origin") == "debian-contrib"
                   and trusted_versions.get(item["app_id"]) != policy["version"]):
                 item["enabled"] = False
-                item["disabled_reason"] = "Steam 安装器未通过 Debian contrib 仓库、签名索引或软件包身份检查。"
+                item["disabled_reason"] = "该安装器未通过固定 Debian contrib 仓库、签名索引或软件包身份检查。"
             else:
                 item["resolved_version"] = policy["version"]
                 item["repository"] = {
@@ -3040,7 +3072,7 @@ class DebianAptProvider(CatalogProvider):
             raise ProviderUnavailable("当前候选未通过 Debian main 仓库、签名索引或软件包身份检查。")
         if (item.get("origin") == "debian-contrib"
                 and self.trusted_debian_contrib_versions([item]).get(app_id) != version):
-            raise ProviderUnavailable("Steam 安装器未通过 Debian contrib 仓库、签名索引或软件包身份检查。")
+            raise ProviderUnavailable("该安装器未通过固定 Debian contrib 仓库、签名索引或软件包身份检查。")
         if item.get("origin") == "ming-local" or "Version table:" in output:
             policy = self._policies(output).get(package)
             if not self._accept_candidate(item, policy):
