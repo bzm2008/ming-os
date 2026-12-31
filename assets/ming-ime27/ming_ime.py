@@ -80,7 +80,13 @@ Prediction=False
 SymbolsEnabled=False
 """,
 }
-RC1_CONFIG = DEFAULTS["config"].split("1=clipboard\n", 1)[0]
+# Preserve the exact historical templates for opt-in-by-identity migration.
+# AltTriggerKeys (Shift_L upstream) only toggles after activation. TriggerKeys
+# works in either direction, and Fcitx handles a lone modifier on release.
+PRE_SHIFT_CONFIG = DEFAULTS["config"]
+RC1_CONFIG = PRE_SHIFT_CONFIG.split("1=clipboard\n", 1)[0]
+DEFAULTS["config"] = PRE_SHIFT_CONFIG.replace(
+    "0=Control+space\n", "0=Control+space\n1=Shift_L\n2=Shift_R\n")
 FUZZY = ("Z_ZH", "C_CH", "S_SH", "L_N", "AN_ANG", "EN_ENG", "IN_ING")
 PREEDIT_MODES = ("Commit preview", "Composing pinyin", "Do not show")
 TRIGGERS = ("Control+space", "Control+Shift_L", "Control+Shift_R")
@@ -285,9 +291,12 @@ class Settings:
         legacy = {UI: LEGACY_UI, "profile": RC1_PROFILE,
                   "config": "[Behavior]\nDefaultPageSize=7\n"}
         config = self.path("config")
-        if (not self.config.is_symlink() and not config.is_symlink()
-                and config.is_file() and config.read_bytes() == RC1_CONFIG.encode()):
-            legacy["config"] = RC1_CONFIG
+        if not self.config.is_symlink() and not config.is_symlink() and config.is_file():
+            raw = config.read_bytes()
+            for template in (RC1_CONFIG, PRE_SHIFT_CONFIG):
+                if raw == template.encode():
+                    legacy["config"] = template
+                    break
         # Only our untouched Pinyin seed qualifies. An edited scheme, a
         # user-selected preedit style or a dictionary is never replaced.
         legacy[PINYIN] = DEFAULTS[PINYIN].replace("PreeditMode=Commit preview\n", "")
@@ -305,10 +314,14 @@ class Settings:
                 if name not in legacy or path.read_bytes() != legacy[name].encode():
                     continue
                 suffix = ".ming27-rc1.bak" if legacy[name] in (RC1_PROFILE, RC1_CONFIG) else ".ming27.bak"
+                if name == "config" and legacy[name] == PRE_SHIFT_CONFIG:
+                    suffix = ".ming2701-shift.bak"
                 backup = path.with_name(path.name + suffix)
                 if backup.exists() or backup.is_symlink():
                     continue
                 atomic(backup, legacy[name], new=True)
+                if path.is_symlink() or path.read_bytes() != legacy[name].encode():
+                    continue
                 atomic(path, content)
             else:
                 try:

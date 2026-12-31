@@ -119,7 +119,7 @@ def run_window(settings):
                         note="" if settings.managed_rime() else "仅调整拼音。中州韵沿用你的自定义方案。")
             self.toggle(group, "竖排显示", "vertical", "适合长词、大字或窄屏")
             self.toggle(group, "切换时显示简短提示", "hint", "在光标附近显示，约一秒后消失")
-            group = self.group(typing, "全拼与英文", "默认用 Ctrl + Shift + 空格轮换方案，左 Shift 暂切英文。"
+            group = self.group(typing, "全拼与英文", "默认单按左或右 Shift 切换中英文，Ctrl + Shift + 空格轮换方案。"
                                "拼音用 Tab 选下一项，− / = 翻页，数字或空格确认，Esc 取消。")
             self.choice(group, "中英文主切换键", "shortcut", list(TRIGGERS),
                         ["Ctrl + 空格", "Ctrl + 左 Shift", "Ctrl + 右 Shift"], "保留其他快捷键")
