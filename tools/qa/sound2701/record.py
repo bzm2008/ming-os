@@ -3,6 +3,7 @@
 The only recorder inputs are two single-purpose FIFO sinks in this disposable
 container. No source device, microphone, physical adapter or session is used.
 """
+import fcntl
 import hashlib
 import json
 import os
@@ -67,6 +68,10 @@ def record(name):
     data = bytearray()
     fd = os.open(fifo,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
 
+    # A runner's default FIFO can hold more than a second of queued zeros.
+    # Bound only the private capture pipe, not application latency/volume.
+    fcntl.fcntl(fd,fcntl.F_SETPIPE_SZ,8192)
+    assert fcntl.fcntl(fd,fcntl.F_GETPIPE_SZ)==8192
     def reader():
         while True:
             try:
@@ -118,7 +123,7 @@ def measure(label, trigger, event=None, lane='ming_a', settle=.55):
     trigger()
     pump(settle)
     pump(5,lambda:sounds27._DISPATCHER.worker is None)
-    pump(.38)
+    pump(.72)
     after = levels27.read_control('volume')
     assert after['target']==before['target']
     results = {}
