@@ -13,7 +13,7 @@ from update_fixture import require
 
 STAGE = "/var/lib/ming-update/ab-staging"
 IMAGE = STAGE + "/ming-qa-28-stage.iso"
-MARKER = "/ming/Ming QA exact-floor personal note.txt"
+FILENAME = "Ming QA exact-floor personal note.txt"
 NOTE = b"Only this disposable guest owns this synthetic personal note.\n"
 TX = "/.ming-ota/ab-transaction.json"
 STAGER = "/usr/libexec/ming-qa-28-stage"
@@ -90,18 +90,20 @@ def detail(g):
             "free_nonroot_bytes":fs["frsize"]*fs["bavail"],"free_root_bytes":fs["frsize"]*fs["bfree"]}
 
 
-def home(g, parts, seed=False):
+def home(g, parts, seed=False, user="ming"):
+    require(user in ("ming","mingtester"), "not a QA account")
+    marker = "/"+user+"/"+FILENAME
     g.mount(parts["home"],"/") if seed else g.mount_ro(parts["home"],"/")
     if seed:
-        ident = g.lstatns("/ming")
+        ident = g.lstatns("/"+user)
         require(1000 <= ident["st_uid"] < 60000 and ident["st_uid"] == ident["st_gid"],"unexpected owner")
-        require(not g.exists(MARKER),"fixture note already exists")
-        g.write(MARKER,NOTE)
-        g.chown(ident["st_uid"],ident["st_gid"],MARKER)
-        g.chmod(0o600,MARKER)
-    ident = g.lstatns(MARKER)
-    require(g.read_file(MARKER)==NOTE and ident["st_mode"] & 0o777 == 0o600,"personal note changed")
-    key = dict(sha256=g.checksum("sha256",MARKER), uid=ident["st_uid"], gid=ident["st_gid"], inode=ident["st_ino"])
+        require(not g.exists(marker),"fixture note already exists")
+        g.write(marker,NOTE)
+        g.chown(ident["st_uid"],ident["st_gid"],marker)
+        g.chmod(0o600,marker)
+    ident = g.lstatns(marker)
+    require(g.read_file(marker)==NOTE and ident["st_mode"] & 0o777 == 0o600,"personal note changed")
+    key = dict(sha256=g.checksum("sha256",marker), uid=ident["st_uid"], gid=ident["st_gid"], inode=ident["st_ino"])
     tx = json.loads(g.read_file(TX)) if g.is_file(TX) else None
     free = detail(g)
     g.umount_all()
@@ -111,7 +113,7 @@ def home(g, parts, seed=False):
 def arm(vm, iso, build, first):
     with mounted(vm, True) as (g,p):
         if first:
-            key, tx, _ = home(g,p,True)
+            key, tx, _ = home(g,p,True,user=vm.qa_owner)
             require(tx is None,"unexpected prior update")
             vm.report["ota"]["home_before"] = key
         g.mount(p["root_a"],"/")
@@ -151,7 +153,7 @@ def stage(vm, phase, expected):
     mm = re.findall(rb"MING2800_STAGE_OK ([0-9]+) ([0-9]+) ([0-9]+)",raw)
     require(b"MING2800_STAGE_ERROR" not in raw and len(mm)==1,"real stager did not complete")
     with mounted(vm) as (g,p):
-        note,tx,home_bytes = home(g,p)
+        note,tx,home_bytes = home(g,p,user=vm.qa_owner)
         require(note==expected and tx["status"]=="pending" and tx["previous_slot"]=="A"
                 and tx["target_slot"]=="B","stage failed to preserve data or choose inactive slot")
         g.mount_ro(p["root_b"],"/")
@@ -162,7 +164,9 @@ def stage(vm, phase, expected):
                 staged_inactive_fs=b, post_stage_home=home_bytes)
 
 
-def proof(vm, media):
+def proof(vm, media, source_version="27.0.1", user="ming"):
+    require((source_version,user) in (("27.0.1","ming"),("27.0.0-rc.3","mingtester")), "unexpected source fixture")
+    vm.qa_owner = user
     iso = media/"ming-os-27.0.1-amd64.iso"
     build = json.loads((media/"build.json").read_bytes())
     require(vm.capacity==28*1024**3 and iso.resolve()==iso and iso.is_file() and not iso.is_symlink()
@@ -171,8 +175,9 @@ def proof(vm, media):
             "wrong OTA test input")
     with iso.open("rb") as f:
         require(hashlib.file_digest(f,"sha256").hexdigest()==build["iso_sha256"],"original ISO checksum")
-    report = vm.report["ota"] = dict(passed=False, guest_scope="same-release exact ISO; normal offline stager",
-                                    production_online_or_cross_version=False)
+    report = vm.report["ota"] = dict(passed=False, guest_scope="normal offline stager; disposable exact release artifacts",
+                                    from_version=source_version, to_version=build["version"], production_online=False,
+                                    cross_version=source_version!=build["version"])
     report["copy_first"] = arm(vm,iso,build,True)
     expected = report["home_before"]
     report["first_stage"] = stage(vm,"floor-stage-one",expected)
@@ -189,10 +194,10 @@ def proof(vm, media):
     time.sleep(52)  # The production retry interval is 45 seconds.
     run.normal_power(vm,"shutdown")
     with mounted(vm) as (g,p):
-        note,tx,_ = home(g,p)
+        note,tx,_ = home(g,p,user=vm.qa_owner)
         require(note==expected and tx["status"]=="rolled_back", "failed health rollback or personal data")
         g.mount_ro(p["root_a"],"/")
-        require(g.read_file("/etc/ming-version").strip()==b"27.0.1","rollback A was altered")
+        require(g.read_file("/etc/ming-version").strip()==source_version.encode("ascii"),"rollback A was altered")
         g.umount_all()
     report["automatic_rollback_a"] = True
     report["copy_second"] = arm(vm,iso,build,False)
@@ -203,7 +208,7 @@ def proof(vm, media):
     time.sleep(53)
     run.normal_power(vm,"shutdown")
     with mounted(vm) as (g,p):
-        note,tx,_ = home(g,p)
+        note,tx,_ = home(g,p,user=vm.qa_owner)
         require(note==expected and tx["status"]=="confirmed", "healthy B did not preserve data or commit")
         g.mount_ro(p["root_b"],"/")
         require(g.is_file("/etc/ming-update/account-migration.json") and
