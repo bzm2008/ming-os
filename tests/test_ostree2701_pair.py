@@ -5,6 +5,8 @@ import unittest
 from unittest.mock import patch
 import sys
 import ast
+import http.client
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 QA = ROOT / "tools/qa/ostree2701/pair"
@@ -53,6 +55,43 @@ class PairContracts(unittest.TestCase):
         for name in ("../metadata", "trusted.gpg", "gpg/private", "/etc/passwd", "objects/..",
                      "objects/aa/../../key", "refs/heads/production", "summary.old"):
             self.assertIsNone(transport.ALLOW.fullmatch(name))
+
+    def test_disconnected_transport_accounting_and_faults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key = "a" * 64
+            target = "objects/aa/" + "a" * 62 + ".commit"
+            (root / target).parent.mkdir(parents=True)
+            (root / target).write_bytes(b"A" * 1024)
+            for mode in ("fresh", "damage", "interrupt"):
+                with transport.serve(root, mode, key, port=0) as row:
+                    client = http.client.HTTPConnection("127.0.0.1", row.port, timeout=3)
+                    try:
+                        client.request("GET", "/" + target)
+                        reply = client.getresponse()
+                        self.assertEqual(reply.status, 200)
+                        if mode == "interrupt":
+                            with self.assertRaises(http.client.IncompleteRead):
+                                reply.read()
+                        elif mode == "damage":
+                            self.assertNotEqual(reply.read(), b"A" * 1024)
+                        else:
+                            self.assertEqual(reply.read(), b"A" * 1024)
+                    finally:
+                        client.close()
+                self.assertEqual(row.injected, int(mode != "fresh"))
+                if mode == "fresh":
+                    self.assertEqual(row.summary()["object_body_bytes"], 1024)
+
+    def test_workflow_limits(self):
+        workflow = (ROOT / ".github/workflows/ming-2701-ostree-pair.yml").read_text()
+        self.assertIn("paths: ['tools/qa/ostree2701/pair-request']", workflow)
+        self.assertIn("--network none --read-only", workflow)
+        self.assertIn("ming-2701-iso.yml", workflow)
+        self.assertNotIn("--privileged", workflow)
+        self.assertNotIn("--device", workflow)
+        self.assertNotIn("workflow_dispatch", workflow)
+        self.assertNotIn("secrets.", workflow)
 
     def test_new_python_uses_compatible_syntax_and_subprocess_api(self):
         for source in QA.glob("*.py"):

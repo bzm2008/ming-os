@@ -5,6 +5,7 @@ import hashlib
 import http.server
 import re
 import socket
+import socketserver
 import threading
 import urllib.parse
 
@@ -92,7 +93,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             record.add(path, size)
 
 
-class Origin(http.server.ThreadingHTTPServer):
+class Origin(socketserver.ThreadingMixIn, http.server.HTTPServer):
     request_queue_size = 64
     daemon_threads = True
 
@@ -103,11 +104,12 @@ class Origin(http.server.ThreadingHTTPServer):
 
 
 @contextlib.contextmanager
-def serve(folder, mode, digest):
+def serve(folder, mode, digest, port=38402):
     require(mode in ("old", "incremental", "fresh", "wrong-key", "summary", "interrupt", "damage"),
             "unknown transport phase")
-    with Origin(("127.0.0.1", 38402), Handler) as origin:
+    with Origin(("127.0.0.1", port), Handler) as origin:
         origin.record = Ledger(mode, digest)
+        origin.record.port = origin.server_port
         origin.folder = folder
         origin.lock = threading.Lock()
         origin.aborts = 0
