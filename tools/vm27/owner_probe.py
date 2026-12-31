@@ -11,7 +11,7 @@ import time
 
 from PIL import Image
 
-from candidate_identity import ECOLOGY_QA_REF, ECOLOGY_RELEASE_BUILD, ECOLOGY_RELEASE_PIN
+from candidate_identity import ECOLOGY_QA_REFS, ECOLOGY_RELEASE_BUILD, ECOLOGY_RELEASE_PIN
 
 import owner_guest as guest
 import run
@@ -56,7 +56,7 @@ def ci_only():
             and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
             and (os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-release" or
-                 (os.environ.get("GITHUB_REF") == ECOLOGY_QA_REF
+                 (os.environ.get("GITHUB_REF") in ECOLOGY_QA_REFS
                   and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
                   and os.environ.get("CANDIDATE_SHA") == ECOLOGY_RELEASE_PIN.split()[1]))
             and Path("/dev/kvm").is_char_device() and private_network())
@@ -66,7 +66,7 @@ def candidate(pin, build, sha):
     require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64}\n?", pin), "invalid pin")
     number, commit, digest = pin.split()
     version, prefix = VERSION, "2700-release-"
-    if os.environ.get("GITHUB_REF") == ECOLOGY_QA_REF:
+    if os.environ.get("GITHUB_REF") in ECOLOGY_QA_REFS:
         require(pin.strip() + " " + str(build["iso_size"]) == ECOLOGY_RELEASE_PIN
                 and build["build_id"] == ECOLOGY_RELEASE_BUILD
                 and build["xiahai_included"] is False, "exact ecology ISO mismatch")

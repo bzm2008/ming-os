@@ -43,3 +43,13 @@ class EcologyTrayExit(unittest.TestCase):
                            ('tray_quit_reason', 1), ('window_closed', False)):
             self.assertFalse(self.qa['verified'](dict(data, **{key: value})), key)
         self.assertFalse(data['renderer_restricted'])
+
+    def test_second_isolated_ref_has_exactly_the_two_expected_qa_refs(self):
+        module = MODULE.parents[2] / 'vm27' / 'candidate_identity.py'
+        show = runpy.run_path(str(module))
+        self.assertEqual(show.get('ECOLOGY_QA_REFS'), frozenset({
+            'refs/heads/dot/2702-apps-20261231',
+            'refs/heads/dot/2702-apps-accept-20270101',
+        }))
+        self.assertEqual(show['ECOLOGY_RELEASE_PIN'], self.qa['IMAGE'])
+        self.assertEqual(show['ECOLOGY_RELEASE_BUILD'], self.qa['BUILD'])
