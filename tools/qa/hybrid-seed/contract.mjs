@@ -154,7 +154,7 @@ export async function verifySeedFile(dir,meta,expected){
     const after=await fh.stat(), current=await lstat(path)
     must(actual===expected&&after.ino===before.ino&&after.dev===before.dev&&after.size===before.size&&
       after.mtimeMs===before.mtimeMs&&after.ctimeMs===before.ctimeMs&&current.ino===before.ino&&current.dev===before.dev,'seed SHA256 mismatch or changed during verification')
-    return {path,sha256:actual,size:meta.size,pieces:pieceIndex}
+    return {path,sha256:actual,size:meta.size,pieces:pieceIndex,ino:before.ino,dev:before.dev,mtimeMs:before.mtimeMs,ctimeMs:before.ctimeMs}
   }finally{await fh.close()}
 }
 

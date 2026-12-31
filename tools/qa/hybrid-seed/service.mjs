@@ -3,7 +3,7 @@ import { createServer as httpServer } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
 import { readFile, lstat, realpath, readlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
-import { createHash } from 'node:crypto'
+import { readOnlyStore } from './readonly-store.mjs'
 import WebTorrent from 'webtorrent'
 import { Server as Tracker } from 'bittorrent-tracker'
 import { inspectTorrent, validateConfig, verifySeedFile, bencode, SERVICE_UPLOAD_LIMIT } from './contract.mjs'
@@ -96,7 +96,7 @@ async function start(){
   globalThis.WEBTORRENT_ANNOUNCE=[] // no default public trackers
   const client=new WebTorrent({dht:false,lsd:false,utPex:false,natUpnp:false,natPmp:false,
     utp:true,seedOutgoingConnections:true,maxConns:c.maxConnections,torrentPort:c.peerPort,
-    uploadLimit:c.uploadLimit,downloadLimit:1,
+    uploadLimit:c.uploadLimit,downloadLimit:-1,
     tracker:{rtcConfig:{iceServers:[],bindAddress:c.rtcBind,portRangeBegin:c.rtcPortBegin,
       portRangeEnd:c.rtcPortEnd,enableIceTcp:false}}
   })
@@ -104,7 +104,7 @@ async function start(){
   assert(WebTorrent.UTP_SUPPORT===true&&client.utp,'native uTP unavailable')
   client.on('error',()=>{say('client-error');process.exitCode=6;stop()})
   const transport={}
-  const torrent=client.add(internal,{path:c.dataDir,skipVerify:false,storeCacheSlots:1,destroyStoreOnDestroy:false})
+  const torrent=client.add(internal,{path:c.dataDir,store:readOnlyStore(meta,verified),skipVerify:false,storeCacheSlots:1,destroyStoreOnDestroy:false})
   torrent.on('wire',wire=>{
     const type=wire.type
     if(!['webrtc','tcpIncoming','tcpOutgoing','utpIncoming','utpOutgoing'].includes(type)){wire.destroy();return}
@@ -123,6 +123,7 @@ async function start(){
       maxConnections:c.maxConnections,uploadLimit:c.uploadLimit,configuredCeiling:SERVICE_UPLOAD_LIMIT,
       tcp:true,utp:client.utp,webrtc:true,networkNamespace:ns})
   }
+  torrent.on('ready',()=>{say('store-verified',{downloaded:torrent.downloaded,length:torrent.length});if(torrent.downloaded!==torrent.length){process.exitCode=9;stop()}})
   torrent.on('done',announceReady)
   if(torrent.done)announceReady()
   const timer=setInterval(metric,c.fixture?500:30000)

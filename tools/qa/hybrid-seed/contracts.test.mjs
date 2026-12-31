@@ -62,3 +62,25 @@ test('disabled by default and deployment limits are global/fail closed',()=>{
   assert.throws(()=>validateConfig({...cfg,torrents:[cfg.torrents[0],cfg.torrents[0]]}))
   assert.equal(validateConfig(cfg).uploadLimit,12582912)
 })
+
+test('piece store reads only the verified file and refuses writes/deletion',async()=>{
+  const {readOnlyStore}=await import('./readonly-store.mjs')
+  const fs=await import('node:fs/promises')
+  const path=await import('node:path')
+  const base=await fs.mkdtemp(path.join(await fs.realpath('/tmp'),'ming-ro-'))
+  try {
+    const file=path.join(base,'sample.bin'), data=Buffer.from('abcdef')
+    await fs.writeFile(file,data)
+    const st=await fs.stat(file)
+    const meta={filename:'sample.bin',pieceLength:4,size:data.length}
+    const Store=readOnlyStore(meta,{path:file,dev:st.dev,ino:st.ino,mtimeMs:st.mtimeMs,ctimeMs:st.ctimeMs})
+    const store=new Store(4,{files:[{path:'sample.bin'}],path:base,length:data.length})
+    const get=(i,o)=>new Promise((ok,fail)=>store.get(i,o,(e,b)=>e?fail(e):ok(b)))
+    assert.deepEqual(await get(0,{offset:1,length:2}),Buffer.from('bc'))
+    assert.deepEqual(await get(1,{}),Buffer.from('ef'))
+    await assert.rejects(get(1,{offset:0,length:3}))
+    await assert.rejects(new Promise((ok,fail)=>store.put(0,Buffer.from('zzzz'),e=>e?fail(e):ok())))
+    await new Promise((ok,fail)=>store.destroy(e=>e?fail(e):ok()))
+    assert.deepEqual(await fs.readFile(file),data)
+  } finally { await fs.rm(base,{recursive:true,force:true}) }
+})
