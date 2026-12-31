@@ -11,6 +11,7 @@ import stat
 import subprocess
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -52,6 +53,11 @@ class Handoff(unittest.TestCase):
         stack.enter_context(patch.object(wps, "_require_user"))
         stack.enter_context(patch.multiple(wps, SIZE=len(DATA), SHA256=hashlib.sha256(DATA).hexdigest(),
                                            _CHUNK=7, _MARGIN=11))
+        # Only the handoff owns this synthetic clock/browser. GTK and
+        # background jobs in the same interpreter can sleep during Popen.
+        for name in ("subprocess", "time", "os", "shutil"):
+            private = SimpleNamespace(**vars(getattr(wps, name)))
+            stack.enter_context(patch.object(wps, name, private))
         self.origin = stack.enter_context(patch.object(wps.os, "getxattr", create=True,
                                                       side_effect=OSError(errno.ENODATA, "unavailable")))
         self.launch = stack.enter_context(patch.object(wps.subprocess, "Popen", side_effect=self.open_window))
@@ -191,6 +197,14 @@ class Handoff(unittest.TestCase):
         self.read.side_effect = replace
         self.refused("file_changed", wps.download)
 
+    def test_browser_fixture_is_private_to_handoff(self):
+        self.assertIsNot(time.sleep, self.sleep)
+        self.assertIsNot(subprocess.Popen, self.launch)
+        self.assertIsNot(os.killpg, self.stop)
+        time.sleep(0)
+        self.sleep.assert_not_called()
+        self.launch.assert_not_called()
+
     def test_download_directory_swapped_with_personal_folder(self):
         personal = self.home / "Downloads"
         personal.mkdir()
@@ -201,7 +215,12 @@ class Handoff(unittest.TestCase):
             folder.rename(self.private / "old")
             folder.symlink_to(personal)
         self.sleep.side_effect = replace
+        def open_with_unrelated_tick(*args, **kwargs):
+            time.sleep(0)
+            return self.open_window(*args, **kwargs)
+        self.launch.side_effect = open_with_unrelated_tick
         self.refused("file_changed", wps.download)
+        self.sleep.assert_called_once_with(0.4)
         self.assertEqual(keep.read_bytes(), DATA)
         self.read.assert_not_called()
 
