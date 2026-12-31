@@ -46,11 +46,11 @@ jobs:
           request=tools/qa/appspeed2701/request
           [[ ! -L "$request" && -f "$request" ]]
           [[ $(wc -l < "$request") == 1 ]]
-          grep -Exq 'compare [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$request"
+          grep -Exq 'compare [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}( (0[1-9]|[1-9][0-9]))?' "$request"
           fetch_image baseline codex/ming-os-27-release ming-27-iso.yml 52780378400 \
             aea70b2b6331f1e987dbbbea2c61446636e960e2 \
             174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4 1860247552 27.0.0
-          read -r mode run sha digest bytes <<< "$(cat "$request")"
+          read -r mode run sha digest bytes retry < "$request"
           fetch_image candidate codex/ming-os-27-0-1 ming-2701-iso.yml "$run" "$sha" "$digest" "$bytes" 27.0.1
       - name: Prepare disposable KVM
         run: |

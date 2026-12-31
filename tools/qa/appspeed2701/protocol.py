@@ -1,5 +1,7 @@
 """Closed report vocabulary for the offline desktop application comparison."""
+import hashlib
 import math
+import re
 import statistics
 
 MODES = ("first", "warm1", "warm2")
@@ -11,15 +13,39 @@ ACTIONS = {
 }
 SNAPS = ("home", "page", "input", "tab", "second", "restore", "offline", "recover", "tea", "clear")
 STAGES = ("entry", "ready", "launch", "map", "paint", "home", "address", "page", "input", "tab",
-          "second", "switch", "restore", "offline", "recover", "tea", "clear", "close", "finished")
+          "second", "switch", "restore", "offline", "recover", "tea", "tea-input", "tea-copy", "clear", "close", "finished")
 COLORS = {"one": (27, 111, 124), "typed": (124, 55, 169), "two": (184, 81, 39)}
 TEXT = "73964182"
 SWITCHES = 10
+ERROR_TITLES = ("页面加载出错", "载入页面时发生问题", "加载页面时发生问题", "页面载入出错",
+                "无法连接", "Problem loading page", "无法访问")
+# Identical heading "连接失败" on both native 1280x724 error captures
+# from run 52935443493. Excludes the variable host/port and Firefox chrome.
+REFUSAL_SHA = "e045c671742c1c9c8cdfbd102d1ffbdb4e4cc63451a158728b23a2431ec93f68"
 
 
 def check(ok, reason="unexpected application observation"):
     if not ok:
         raise ValueError(reason)
+
+
+def split_request(text):
+    """Strip only a trailing retry ordinal; the original contract validates the pin."""
+    match = re.fullmatch(
+        r"(compare [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9})(?: (0[1-9]|[1-9][0-9]))?\n",
+        text)
+    check(match, "expected immutable comparison and optional retry 01-99")
+    return match[1]+"\n", match[2]
+
+
+def refusal_heading(image):
+    return (image.size == (1280, 724) and
+            hashlib.sha256(image.crop((474, 354, 608, 401)).convert("RGB").tobytes()).hexdigest() == REFUSAL_SHA)
+
+
+def refusal_page(title, image):
+    return (any(value in title for value in ERROR_TITLES) and refusal_heading(image)
+            and not any(colored(image, tag) for tag in COLORS))
 
 
 def fixture(name):

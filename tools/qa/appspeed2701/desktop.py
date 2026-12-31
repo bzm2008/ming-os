@@ -12,12 +12,11 @@ from time import monotonic, sleep
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ab_guest as app
 from contract import HOME, ROOT, USER_REPORT, WIRE
-from protocol import MODES, SWITCHES, TEXT, check, colored, fixture
+from protocol import MODES, SWITCHES, TEXT, check, colored, fixture, refusal_page
 from workspace_guest import session_ready
 
 DATA = dict(stage="entry", passed=False, runs=[])
 START_PAGE = "若蘅浏览器 · 起始页"
-ERROR_TITLE = ("载入页面时发生问题", "加载页面时发生问题", "页面载入出错", "无法连接", "Problem loading page", "无法访问")
 
 
 def ms():
@@ -83,7 +82,7 @@ def copied(expected):
     clipboard = Gdk.Display.get_default().get_clipboard()
     result = []
 
-    def done(source, task):
+    def done(source, task, *_):
         result.append(source.read_text_finish(task) == expected)
 
     clipboard.read_text_async(None, done)
@@ -191,7 +190,7 @@ class Trial:
                 ok = START_PAGE in title and app.painted(body) and not any(
                     colored(frame, key) for key in ("one", "two", "typed"))
             elif tag == "offline":
-                ok = any(value in title for value in ERROR_TITLE) and app.painted(frame)
+                ok = refusal_page(title, frame) and app.painted(frame)
             else:
                 ok = ("MingLoop-"+tag) in title and colored(frame, tag)
             matches = matches+1 if ok else 0
@@ -215,8 +214,10 @@ class Trial:
         mark(action)
         prior = len(server.hits)
         self.wait(action, self.key("Return"), route)
-        if route != "offline":
-            check("/"+route in server.hits[prior:])
+        if route == "offline":
+            check(host != server.host and len(server.hits) == prior)
+        else:
+            check(host == server.host and "/"+route in server.hits[prior:])
 
     def browse(self, server, closed):
         mark("home")
@@ -259,6 +260,7 @@ class Trial:
             return frame.crop((w//5, h-156, w*3//4, h-48))
         before = region(self.screen.pixels(self.win))
         digits = TEXT+str(MODES.index(self.mode))
+        mark("tea-input")
         start = ms()
         self.xdo("type", "--delay", "18", digits)
         while ms()-start < 3500:
@@ -272,6 +274,7 @@ class Trial:
             sleep(.015)
         else:
             raise TimeoutError()
+        mark("tea-copy")
         self.key("Control_L", "a")
         sleep(.09)
         self.key("Control_L", "c")

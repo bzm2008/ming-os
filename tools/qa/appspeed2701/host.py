@@ -33,6 +33,8 @@ def evidence(vm, g, complete):
             check(im.format == "PNG" and im.mode == "RGB" and 220 <= im.width <= 2000 and 110 <= im.height <= 1400)
             tag = {"page": "one", "input": "typed", "second": "two", "restore": "two", "recover": "two"}.get(name)
             check(not tag or protocol.colored(im, tag))
+            if name == "offline":
+                check(protocol.refusal_heading(im), "unverified Firefox refusal page")
             # Strip metadata and retain just the synthetic owned client pixels.
             clean = Image.new("RGB", im.size)
             clean.paste(im)
@@ -72,7 +74,7 @@ def readback(vm, complete):
         lab.save(vm, "finished")
 
 
-def measure(folder, side, pin, memory, firmware, pair):
+def measure(folder, side, pin, memory, firmware, pair, retry):
     number, commit, digest, size = pin
     media = folder / ("speed-baseline" if side == "baseline" else "speed-candidate")
     build = json.loads((media/"build.json").read_bytes())
@@ -93,7 +95,7 @@ def measure(folder, side, pin, memory, firmware, pair):
         vm.performance_check = None
         vm.evidence = folder / "speed-results" / side
         vm.evidence.mkdir(parents=True)
-        vm.report = dict(schema=1, pair=pair, side=side, memory_mib=memory, firmware=firmware,
+        vm.report = dict(schema=1, pair=pair, retry=retry, side=side, memory_mib=memory, firmware=firmware,
                          experiment=contract.PRELAUNCH_TRIALS[-1] if side=="trial" else "pinned-iso",
                          vcpus=4, graphics="std VGA", resolution=[1280, 800], network="none",
                          iso_run=number, iso_size=size, source_commit=commit, iso_sha256=digest,
@@ -131,21 +133,22 @@ def main(folder, memory, firmware):
           and re.fullmatch("[a-f0-9]{40}", os.environ["GITHUB_SHA"]))
     request = HERE/"request"
     check(request.resolve() == request and request.stat().st_size < 180)
-    pins = contract.request(request.read_bytes().decode("ascii"))
+    raw, retry = protocol.split_request(request.read_bytes().decode("ascii"))
+    pins = contract.request(raw)
     check(tuple(pins) == ("baseline", "candidate"))
     pair = secrets.token_hex(8)
     result = {}
     for side, pin in pins.items():
-        result[side] = measure(folder, side, pin, memory, firmware, pair)
+        result[side] = measure(folder, side, pin, memory, firmware, pair, retry)
     candidate = result["candidate"]
     if candidate["prelaunch_policy"] != {"Value": False, "Status": "default"}:
-        trial = result["trial"] = measure(folder, "trial", pins["candidate"], memory, firmware, pair)
+        trial = result["trial"] = measure(folder, "trial", pins["candidate"], memory, firmware, pair, retry)
         check(trial["prelaunch_trial"]["original_policy_sha256"] == candidate["policy_sha256"]
               and trial["prelaunch_trial"]["measured_policy_sha256"] == trial["policy_sha256"]
               and trial["policy_sha256"] != candidate["policy_sha256"]
               and trial["prelaunch_policy"] == {"Value": False, "Status": "default"}
               and trial["iso_sha256"] == candidate["iso_sha256"])
-    report = dict(pair=pair, memory_mib=memory, firmware=firmware,
+    report = dict(pair=pair, retry=retry, memory_mib=memory, firmware=firmware,
                   passes={key: {field:r[field] for field in ("iso_sha256","version","prelaunch_policy","summary")}
                           for key, r in result.items()}, passed=True)
     (folder/"speed-results/paired.json").write_text(json.dumps(report, indent=2)+"\n")

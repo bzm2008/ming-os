@@ -101,3 +101,24 @@ def test_exact_workflow_scopes_and_no_product_launch_options():
     assert '"Return"' not in tea and "check(copied(digits))" in tea and 'self.key("BackSpace")' in tea
     for name in ("desktop.py", "host.py"):
         compile((HERE/name).read_bytes(), name, "exec")
+
+
+def test_retry_ordinal_leaves_all_pins_untouched():
+    line = "compare 52930932591 " + "a"*40 + " " + "b"*64 + " 1860098048"
+    assert p.split_request(line+"\n") == (line+"\n", None)
+    for ordinal in ("01", "09", "10", "99"):
+        assert p.split_request(line+" "+ordinal+"\n") == (line+"\n", ordinal)
+    for suffix in (" 00\n", " 1\n", " 001\n", " 01 02\n", " 01", "\n\n", "  01\n", " 01\r\n"):
+        with pytest.raises(ValueError):
+            p.split_request(line+suffix)
+
+
+def test_localized_refusal_needs_both_title_and_body(monkeypatch):
+    image = Image.new("RGB", (1280, 724), "white")
+    title = "页面加载出错 — Mozilla Firefox"
+    assert not p.refusal_page(title, image)
+    monkeypatch.setattr(p, "refusal_heading", lambda im: True)
+    assert p.refusal_page(title, image)
+    assert not p.refusal_page("MingLoop-two", image)
+    for rgb in p.COLORS.values():
+        assert not p.refusal_page(title, Image.new("RGB", image.size, rgb))
