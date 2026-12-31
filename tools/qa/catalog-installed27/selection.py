@@ -1,5 +1,6 @@
 """Exact release VM selection: separate test identity and closed app allowlist."""
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -180,7 +181,18 @@ def matching_transaction(payload, plan, action, uid, request_id):
             payload['expected_version']) == (uid, action, 'debian-apt', plan['app'], request_id, expected)
 
 
+def selected_request():
+    from_ref = os.environ.get('GITHUB_REF')
+    if from_ref != 'refs/heads/dot/2702-apps-20261231':
+        return selection(Path(__file__).with_name('request.json'))
+    selected = selection(Path(__file__).with_name('ecology-blender-request.json'))
+    require(selected['apps'] == ['blender'] and selected['image'] == (
+        '52952548523 5669ed59e2f33d0004cc076e3dfb1892e824be9c '
+        '74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a 1860415488'), 'exact ecology Blender scope')
+    return selected
+
+
 if __name__ == '__main__':
-    data = selection(Path(__file__).with_name('request.json'))
+    data = selected_request()
     print('apps=' + json.dumps(data['apps']))
     print('image=' + data['image'])

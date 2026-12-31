@@ -27,7 +27,9 @@ ORDERS = {'install': ('session', 'detail', 'authorization', 'transaction', 'firs
           'remove': ('session', 'detail', 'cold-reopened', 'authorization', 'transaction', 'done')}
 ERRORS = ('identity', 'fixture', 'catalog', 'candidate', 'cache', 'apt-plan', 'dependency-dialog', 'session-invalid', 'detail-timeout',
           'request', 'agent', 'message', 'focus-lost', 'authorization-timeout', 'transaction-timeout', 'transaction-failed',
-          'readback', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate', 'unexpected')
+          'readback', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate',
+          'blender-focus', 'blender-setup', 'blender-view', 'blender-binary', 'blender-console',
+          'blender-model', 'blender-reopen', 'unexpected')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from selection import (APPS, catalog_entry, dynamic_candidate_matches, exact_cached_preview,
@@ -53,8 +55,13 @@ def guarded(build, package):
     require(manifest.resolve() == manifest and manifest.stat().st_uid == 0 and not manifest.stat().st_mode & 0o022,
             'fixture')
     plan = json.loads(manifest.read_bytes())
+    model_mode = (receipt['version'] == '27.0.1' and build == '2701-release-5669ed59e2f3-20261231T110035Z'
+                  and receipt['source_commit'] == '5669ed59e2f33d0004cc076e3dfb1892e824be9c'
+                  and package == 'blender' and plan['version'] == '4.3.2+dfsg-2'
+                  and plan.get('blender_use_demo') is True)
     require(phase in PHASES and package in APPS and plan['app'] == package and build == receipt['build_id']
-            and receipt['version'] == '27.0.0' and receipt['profile'] == 'release-candidate'
+            and (model_mode or (receipt['version'] == '27.0.0' and 'blender_use_demo' not in plan))
+            and receipt['profile'] == 'release-candidate'
             and receipt['architecture'] == 'amd64' and receipt['release_eligible'] is True
             and receipt['xiahai_included'] is False and not os.path.lexists(result(phase)), 'identity')
     return phase, plan
@@ -197,6 +204,9 @@ class Launch:
                 and desktop.stat().st_uid == 0 and not desktop.stat().st_mode & 0o022
                 and not owner['focused_agent'](), 'entry')
         self.probe = WindowProbe(owned)
+        if plan.get('blender_use_demo') and label == 'cold-reopened':
+            from blender_usage import reopen_model
+            data['blender_model_reopened'] = reopen_model(owned)
         require(not self.probe.processes(), 'entry')
         self.label, self.started = label, time.monotonic()
         self.stable = None
@@ -238,6 +248,15 @@ class Launch:
         check['run']('wmctrl', '-ia', hex(wid))
         if check['run']('xdotool', 'getactivewindow') != str(wid):
             return False
+        if plan.get('blender_use_demo') and self.label == 'first-window':
+            from blender_usage import draw_model
+
+            def active():
+                current, _ = self.probe.sample()
+                return (not owner['focused_agent']() and current is not None
+                        and current[:2] == (pid, wid) and check['run']('xdotool', 'getactivewindow') == str(wid))
+
+            data['blender_model_saved'] = draw_model(wid, active)
         self.window_record = dict(visible=True, size=list(size), window_ms=int((self.stable_since-self.started)*1000),
                                   attribution=method, screenshot_sha256=capture(self.label))
         check['run']('wmctrl', '-ic', hex(wid))
@@ -451,6 +470,15 @@ class Session:
         except Exception as exc:
             if type(exc) is RuntimeError and str(exc) == 'detail-timeout' and not owner['focused_agent']():
                 data['detail_failure_sha256'] = capture(phase + '-detail-failure')
+            # Only fixed source locations, not paths/text/arguments or vendor
+            # information. Keep unexpected races separate from app failures.
+            trace = exc.__traceback__
+            while trace is not None:
+                location = trace.tb_frame.f_code
+                if location.co_filename == str(PROBE):
+                    data['probe_failure_line'] = trace.tb_lineno
+                    data['probe_failure_class'] = type(exc).__name__
+                trace = trace.tb_next
             finish(str(exc) if type(exc) is RuntimeError else 'unexpected')
 
 

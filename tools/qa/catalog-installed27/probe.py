@@ -23,8 +23,9 @@ import run
 from update_fixture import appliance, identity
 from workspace_probe import verify_oobe
 from domestic_probe import verify_indexes
-from selection import APPS, selection, catalog_entry, admission_allowed, require, steam_preflight_valid
+from selection import APPS, selected_request, catalog_entry, admission_allowed, require, steam_preflight_valid
 import guest
+import blender_usage
 
 DMI = 'type=1,manufacturer=QEMU,product=MingQACatalogInstalled,version='
 UNIT = '/etc/systemd/system/ming-qa-catalog-installed.service'
@@ -97,6 +98,9 @@ def prepare(vm):
         plan = catalog_entry(json.loads(g.read_file(str(guest.CATALOG))), vm.package)
         row, = [item for item in proof['archives'] if item['package'] == vm.package]
         plan.update(version=row['version'], architecture=row['architecture'], archives=proof['archives'])
+        if build['version'] == '27.0.1':
+            require(vm.package == 'blender' and row['version'] == '4.3.2+dfsg-2', 'Blender witness version')
+            plan['blender_use_demo'] = True
         vm.plan = plan
         vm.report.update(package_version=row['version'], package_architecture=row['architecture'],
                          signed_cache=dict(proof, mode='prefetched-only', installed_before_authorization=False))
@@ -123,7 +127,7 @@ def prepare(vm):
             require(not g.exists(path) and not g.is_symlink(path), 'existing fixture')
         g.mkdir(str(guest.ROOT))
         g.chmod(0o755, str(guest.ROOT))
-        sources = [HERE / 'guest.py', HERE / 'selection.py', HERE / 'window_probe.py',
+        sources = [HERE / 'guest.py', HERE / 'selection.py', HERE / 'window_probe.py', HERE / 'blender_usage.py',
                    HERE.parent / 'catalog-release27/process_identity.py'] + [REPO / 'tools/vm27' / filename for filename in
                    ('owner_guest.py', 'domestic_guest.py', 'vendor_guest.py')] + [REPO / 'tools/qa/vendor27' / filename for filename in
                    ('fixture_user.py', 'check_session.py')]
@@ -261,6 +265,31 @@ def host_readback(vm, phase, completed):
                      'dynamic_appstream_verified')
             row['guest'] = {key: data[key] for key in flags if type(data.get(key)) is bool}
             row['guest']['outcome'] = data['outcome']
+            failure_line = data.get('probe_failure_line')
+            if type(failure_line) is int and 1 <= failure_line <= 1024:
+                row['guest']['probe_failure_line'] = failure_line
+                once = data.get('probe_failure_class')
+                row['guest']['probe_failure_class'] = once if once in (
+                    'RuntimeError', 'OSError', 'AttributeError', 'TypeError', 'ValueError',
+                    'JSONDecodeError', 'CalledProcessError', 'TimeoutExpired', 'Error', 'KeyError') else 'other'
+            if vm.plan.get('blender_use_demo'):
+                key = 'blender_model_saved' if phase == 'install' else 'blender_model_reopened'
+                if key in data:
+                    result = data[key]
+                    model = str(blender_usage.MODEL)
+                    info = g.statns(model)
+                    require(g.is_file(model) and g.realpath(model) == model
+                            and info['st_nlink'] == 1 and info['st_mode'] & 0o777 == 0o600
+                            and info['st_uid'] == g.statns(str(guest.HOME))['st_uid']
+                            and 16384 <= info['st_size'] <= 16*1024**2
+                            and blender_usage.HEADER.fullmatch(g.pread(model, 12, 0))
+                            and set(result) == {'bytes','sha256'} and info['st_size'] == result['bytes']
+                            and g.checksum('sha256', model) == result['sha256'], 'synthetic model evidence')
+                    if phase == 'remove':
+                        require(result == vm.report['install'].get('blender_model_saved'),
+                                'model changed before/after uninstall')
+                        row['blender_model_retained_after_remove'] = not row['target_installed']
+                    row[key] = result
             if 'steam_preflight' in data:
                 require(phase == 'install' and vm.plan.get('dynamic_appstream')
                         and steam_preflight_valid(data['steam_preflight']), 'steam-read-only-proof')
@@ -328,6 +357,10 @@ def host_readback(vm, phase, completed):
                          and row['guest'].get('cache_count') == len(vm.plan['archives'])
                          and row['guest'].get('dependency_count') == len(vm.plan['archives']) - 1
                          and (len(vm.plan['archives']) == 1 or row['guest'].get('dependency_accepted') is True))), 'incomplete installed Store acceptance')
+            if vm.plan.get('blender_use_demo'):
+                require((phase == 'install' and 'blender_model_saved' in row) or
+                        (phase == 'remove' and row.get('blender_model_retained_after_remove') is True),
+                        'Blender actual local model workflow incomplete')
             row['passed'] = True
 
 
@@ -362,7 +395,7 @@ def exercise(vm, secret):
 def main(folder, package):
     from update_gui import ocr
     require(owner_probe.ci_only() and os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted', 'hosted CI only')
-    request = selection(HERE / 'request.json')
+    request = selected_request()
     require(package in request['apps'], 'selection')
     media = folder / 'media'
     build = json.loads((media / 'build.json').read_bytes())
