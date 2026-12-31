@@ -89,9 +89,10 @@ def bound(vm, phase):
     vm.alive()
 
 
-def verify_oobe(g):
+def verify_oobe(g, vm=None):
     # The appliance already checks the persistent owner completion marker.
-    path = str(guest.HOME / '.config/ming/settings.json')
+    home = Path('/home/ming') if getattr(vm,'fresh_owner',False) else guest.HOME
+    path = str(home / '.config/ming/settings.json')
     require(g.realpath(path) == path and g.is_file(path) and 0 < g.filesize(path) <= 1024**2
             and json.loads(g.read_file(path))['oobe']['completed'] is True, 'missing setup completion')
 

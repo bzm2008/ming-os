@@ -21,6 +21,7 @@ import run
 from owner_probe import login, private_network
 from update_fixture import appliance, identity, require
 from workspace_probe import verify_oobe
+from initial_owner import bind_fixture, path_for, username
 from contract import CYCLES, ICON, KINDS, MODES, OUT, OVERLAY, ROOT, ROI, SIZE, pin, summarize
 
 ENTRY = '/etc/xdg/autostart/ming-qa-window2701.desktop'
@@ -76,9 +77,10 @@ def bound(vm, phase):
 
 
 def prepare(vm):
+    out=path_for(vm,OUT)
     with appliance(vm, False) as (g, build):
-        verify_oobe(g)
-        for path in (str(ROOT), str(OUT), APP, ENTRY, UNIT, LINK):
+        verify_oobe(g,vm)
+        for path in (str(ROOT), str(out), APP, ENTRY, UNIT, LINK):
             parent = str(Path(path).parent)
             require(not g.exists(path) and not g.is_symlink(path) and g.realpath(parent) == parent, 'fixture path')
         vm.report['overlay_files'] = {}
@@ -98,7 +100,7 @@ def prepare(vm):
         g.mkdir_mode(str(ROOT), 0o755)
         for file in ('workspace_guest.py', 'contract.py', 'guest.py'):
             target = str(ROOT / file)
-            g.write(target, ((VM if file == 'workspace_guest.py' else HERE) / file).read_bytes())
+            g.write(target, bind_fixture(vm, ((VM if file == 'workspace_guest.py' else HERE) / file).read_bytes()))
             g.chmod(0o644, target)
         # A bright, unambiguous fixture icon can be found in the actual Dock.
         icon = io.BytesIO()
@@ -117,8 +119,8 @@ ConditionVirtualization=vm
 After=local-fs.target
 [Service]
 Type=simple
-User=mingtester
-ExecStart=/bin/sh -c 'until test -f {OUT}/done; do sleep 1; done; echo MING_WINDOW2701_DONE!'
+User={username(vm)}
+ExecStart=/bin/sh -c 'until test -f {out}/done; do sleep 1; done; echo MING_WINDOW2701_DONE!'
 RuntimeMaxSec=440
 NoNewPrivileges=yes
 StandardInput=null
@@ -137,10 +139,11 @@ def read(g, path, maximum):
 
 
 def readback(vm, complete):
+    out=path_for(vm,OUT)
     with appliance(vm, True) as (g, _):
-        verify_oobe(g)
-        if g.is_file(str(OUT / 'report.json')):
-            data = json.loads(read(g, OUT / 'report.json', 2*1024**2))
+        verify_oobe(g,vm)
+        if g.is_file(str(out / 'report.json')):
+            data = json.loads(read(g, out / 'report.json', 2*1024**2))
             require(set(data) <= {'accepted', 'rows', 'checks', 'clips', 'wm_binary_sha256', 'default_preferences',
                                   'summary', 'error_type', 'dock_clips'} and len(data['rows']) <= sum(CYCLES.values())*len(KINDS), 'report shape')
             for row in data['rows']:
@@ -153,7 +156,7 @@ def readback(vm, complete):
                 folder = vm.evidence / key
                 folder.mkdir()
                 for index in range(clip['frames']):
-                    raw = read(g, OUT / key / f'{index:03d}.png', 2*1024**2)
+                    raw = read(g, out / key / f'{index:03d}.png', 2*1024**2)
                     image = Image.open(io.BytesIO(raw))
                     require(image.size == (ROI[2]-ROI[0], ROI[3]-ROI[1]), 'crop dimensions')
                     clean = Image.frombytes('RGB', image.size, image.convert('RGB').tobytes())
@@ -161,7 +164,7 @@ def readback(vm, complete):
                 (folder / 'timestamps-ms.json').write_text(json.dumps(clip['timestamps_ms']))
             for mode in data['dock_clips']:
                 require(mode in MODES, 'dock clip identity')
-                raw = read(g, OUT / f'dock-target-{mode}.png', 2*1024**2)
+                raw = read(g, out / f'dock-target-{mode}.png', 2*1024**2)
                 image = Image.open(io.BytesIO(raw))
                 require(image.size == (SIZE[0], SIZE[1]-712), 'dock crop dimensions')
                 Image.frombytes('RGB', image.size, image.convert('RGB').tobytes()).save(vm.evidence / f'dock-target-{mode}.png')

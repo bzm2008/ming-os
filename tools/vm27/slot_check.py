@@ -56,6 +56,7 @@ def check(vm):
             or not vm.disk.is_file() or vm.disk.is_symlink()):
         raise RuntimeError('expected a powered-off disposable VM')
     build = json.loads((vm.out/'build.json').read_text())
+    owner = 'ming' if getattr(vm,'fresh_owner',False) else 'mingtester'
     assets = Path(__file__).resolve().parents[2]/'assets'
     sys.path.insert(0, str(assets))
     engine = assets/'ming-ota-ab.py'
@@ -106,11 +107,11 @@ def check(vm):
             # Only count fixed event names in this synthetic account. Never
             # include raw desktop output, arbitrary names or arguments.
             read_home=readers[layout['home']['uuid']]
-            xlog=read_home('/mingtester/.xsession-errors')
+            xlog=read_home('/'+owner+'/.xsession-errors')
             # A first-login app failure can precede the reboot. Preserve
             # bounded shortcut diagnostics before the independent OOBE check,
             # which correctly rejects that incomplete test.
-            sl=read_home('/mingtester/.local/state/ming/session.log')
+            sl=read_home('/'+owner+'/.local/state/ming/session.log')
             counts={tag:xlog.count(tag.encode()) for tag in (
                 'keybind <Super>space', 'launcher.search', 'shell-keys: launcher-search',
                 'keybind <Alt>F4', 'window.close', 'keybind <Super>a', 'window.toggle_above',
@@ -143,7 +144,7 @@ def check(vm):
             if build['version'] in ('27.0.0-beta.3', '27.0.0-rc.1', '27.0.0-rc.2', '27.0.0-rc.3', '27.0.0', '27.0.1'):
                 enrollment=json.loads(read_home('/.ming-first-run/installation.json'))
                 answer=read_home('/.ming-first-run/answer')
-                completed=json.loads(read_home('/mingtester/.config/ming/settings.json'))['oobe']
+                completed=json.loads(read_home('/'+owner+'/.config/ming/settings.json'))['oobe']
                 if not (enrollment['build_id']==build['build_id'] and enrollment['uid']>=1000
                         and re.fullmatch(r'[a-f0-9]{32}',enrollment['id'])
                         and answer==('S '+enrollment['id']+'\n').encode()
@@ -154,7 +155,7 @@ def check(vm):
                     'repeated_launch': False, 'legacy_complete': True}))
         if getattr(vm,'lightweight_check',False):
             read_home=readers[layout['home']['uuid']]
-            data=json.loads(read_home('/mingtester/.config/ming/settings.json'))
+            data=json.loads(read_home('/'+owner+'/.config/ming/settings.json'))
             # Only a boolean from this disposable fixture leaves the guest.
             enabled=data.get('appearance',{}).get('lightweight') is True
             (vm.out/'light-settings.json').write_text(json.dumps({'enabled':enabled}))

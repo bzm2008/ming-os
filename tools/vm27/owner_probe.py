@@ -232,6 +232,11 @@ def submit(vm, secret):
 
 
 def login(vm, secret):
+    if getattr(vm, "fresh_owner", False):
+        from initial_owner import inspect_screen
+        inspect_screen(vm, False)
+        submit(vm, secret)
+        return
     deadline = time.monotonic() + 105
     while time.monotonic() < deadline:
         time.sleep(.9)

@@ -67,7 +67,8 @@ def collect(vm, read_home):
             or vm.disk != vm.work / "disposable.qcow2"
             or not vm.disk.is_file() or vm.disk.is_symlink()):
         raise ValueError("expected a stopped, opted-in disposable VM")
-    result = report(read_home(SAMPLE_PATH), vm.memory)
+    path = SAMPLE_PATH.replace('/mingtester/', '/ming/') if getattr(vm, 'fresh_owner', False) else SAMPLE_PATH
+    result = report(read_home(path), vm.memory)
     with (vm.out / "idle-metrics.json").open("x", encoding="ascii") as output:
         json.dump(result, output, indent=2)
     return result

@@ -371,39 +371,47 @@ def await_empty_card(read_empty, clock=time.monotonic, pause=time.sleep):
 
 
 def signin(vm, secret, first):
-    page=vm.wait("greeter" if first else "greeter-again",r"mingtester|切换用户|欢迎回来|输入登录密码|登录密码|输入您的密码|请输入您的密码|选择登录账户|输入用户名|ming-pc|mingpc|取消.*登录",90)
-    # The AMD lab always creates its exact single owner. An early OCR
-    # result must not cause even a username to be typed into its password box.
-    guarded = getattr(vm, 'compat_check', None) in AMD_PROFILES
-    if not guarded and not re.search('欢迎回来|mingtester|切换用户',page,re.I):
-        for c in "mingtester":
-            vm.key(c)
-        if re.search('输入您的密码|取消.*登录|ming-pc|mingpc',page,re.I):
-            vm.key('tab')
+    from initial_owner import fresh, inspect_screen, provision
+    if fresh(vm):
+        if first:
+            provision(vm,secret)
         else:
-            vm.key('ret')
-        time.sleep(1.5)
-        vm.capture('username' if first else 'username-again')
-    time.sleep(2)
-    if first and getattr(vm, 'interaction_check', False):
-        # The first OCR hit may be during LightDM's account selection.
-        # Require the settled, empty password field before both submissions.
-        from interaction_gui import ready_login
-        ready_login(vm)
-    if guarded:
-        from owner_probe import frame
-        from compat_probe import empty_test_card
+            inspect_screen(vm,False)
+        time.sleep(.5)
+    else:
+        page=vm.wait("greeter" if first else "greeter-again",r"mingtester|切换用户|欢迎回来|输入登录密码|登录密码|输入您的密码|请输入您的密码|选择登录账户|输入用户名|ming-pc|mingpc|取消.*登录",90)
+        # The AMD lab always creates its exact single owner. An early OCR
+        # result must not cause even a username to be typed into its password box.
+        guarded = getattr(vm, 'compat_check', None) in AMD_PROFILES
+        if not guarded and not re.search('欢迎回来|mingtester|切换用户',page,re.I):
+            for c in "mingtester":
+                vm.key(c)
+            if re.search('输入您的密码|取消.*登录|ming-pc|mingpc',page,re.I):
+                vm.key('tab')
+            else:
+                vm.key('ret')
+            time.sleep(1.5)
+            vm.capture('username' if first else 'username-again')
+        time.sleep(2)
+        if first and getattr(vm, 'interaction_check', False):
+            # The first OCR hit may be during LightDM's account selection.
+            # Require the settled, empty password field before both submissions.
+            from interaction_gui import ready_login
+            ready_login(vm)
+        if guarded:
+            from owner_probe import frame
+            from compat_probe import empty_test_card
 
-        def observation():
-            image = frame(vm)
-            return image.size if empty_test_card(image) else False
+            def observation():
+                image = frame(vm)
+                return image.size if empty_test_card(image) else False
 
-        size = await_empty_card(observation)
-        role = "first" if first else "again"
-        with (vm.out / ("compat-empty-card-" + role + ".json")).open("x") as out:
-            json.dump(dict(geometry=list(size), same_size_consecutive_samples=2,
-                           empty=True, exact_test_owner=True, pre_input=True), out)
-        print('Verified empty test account card on consecutive samples', size, flush=True)
+            size = await_empty_card(observation)
+            role = "first" if first else "again"
+            with (vm.out / ("compat-empty-card-" + role + ".json")).open("x") as out:
+                json.dump(dict(geometry=list(size), same_size_consecutive_samples=2,
+                               empty=True, exact_test_owner=True, pre_input=True), out)
+            print('Verified empty test account card on consecutive samples', size, flush=True)
     for c in secret:
         vm.key(c)
     vm.key('ret')
@@ -814,6 +822,8 @@ def cold_boot(vm,secret,cycles):
 
 
 def exercise(vm,iso,cycles):
+    from initial_owner import detect
+    vm.fresh_owner = detect(iso)
     vm.boot('live',iso)
     mode=os.environ.get('MING_CPU_BOOT','normal')
     if mode not in ('normal','graphics','legacy-fpu'):
@@ -899,45 +909,50 @@ def exercise(vm,iso,cycles):
         from installer_view import check_loader_target
         check_loader_target(vm, target)
     vm.click(1009,632)
-    form=vm.wait('account',r'姓名|名字|登录名|密码|全名|password|[Uu]sername',15)
-    if not re.search(r'密码|password',form,re.I):
-        raise RuntimeError('not a user form')
-    print('Calamares user form detected',flush=True)
-    emulated = getattr(vm, "compat_check", None) in AMD_PROFILES
-    if emulated:
-        time.sleep(2)
-    vm.key('ctrl+a')
-    for c in 'mingtester':
-        vm.key(c)
-    time.sleep(.8)
-    vm.capture('account-name')
-    if emulated:
-        from installer_view import confirm_entry, field_origin
-        form_origin=field_origin(vm)
-        confirm_entry(vm,form_origin,0)
-    else:
-        for _ in range(3):
-            vm.key('tab')
     # Only a disposable local test account. Never persist its input or the filled form.
     import secrets
     secret = ''.join(secrets.choice('abcdefghjkmnpqrstuvwx23456789') for _ in range(20))
-    for c in secret:
-        vm.key(c)
-    if emulated:
-        confirm_entry(vm,form_origin,1)
-    else:
-        vm.key('tab')
-    for c in secret:
-        vm.key(c)
-    if emulated:
-        confirm_entry(vm,form_origin,2)
-    time.sleep(2 if emulated else 1)
-    vm.click(1009,632)
-    if emulated:
-        from installer_view import await_summary
-        await_summary(vm)
-    else:
+    emulated = getattr(vm, "compat_check", None) in AMD_PROFILES
+    if vm.fresh_owner:
+        # No username, hostname or password events before disk confirmation.
+        # The unchanged summary and target identity gates are still mandatory.
         time.sleep(2)
+    else:
+        form=vm.wait('account',r'姓名|名字|登录名|密码|全名|password|[Uu]sername',15)
+        if not re.search(r'密码|password',form,re.I):
+            raise RuntimeError('not a user form')
+        print('Calamares user form detected',flush=True)
+        if emulated:
+            time.sleep(2)
+        vm.key('ctrl+a')
+        for c in 'mingtester':
+            vm.key(c)
+        time.sleep(.8)
+        vm.capture('account-name')
+        if emulated:
+            from installer_view import confirm_entry, field_origin
+            form_origin=field_origin(vm)
+            confirm_entry(vm,form_origin,0)
+        else:
+            for _ in range(3):
+                vm.key('tab')
+        for c in secret:
+            vm.key(c)
+        if emulated:
+            confirm_entry(vm,form_origin,1)
+        else:
+            vm.key('tab')
+        for c in secret:
+            vm.key(c)
+        if emulated:
+            confirm_entry(vm,form_origin,2)
+        time.sleep(2 if emulated else 1)
+        vm.click(1009,632)
+        if emulated:
+            from installer_view import await_summary
+            await_summary(vm)
+        else:
+            time.sleep(2)
     # Do not write potentially incomplete account forms to the evidence directory.
     p=vm.work/'check.ppm'
     vm.call('screendump',filename=str(p))
@@ -994,6 +1009,8 @@ def exercise(vm,iso,cycles):
             vm.capture('nvme-review')
     if (target not in summary and not nvme_verified) or gib not in disk:
         raise RuntimeError('target not confirmed in summary')
+    if vm.fresh_owner and re.search('设置密码|登录名|您的姓名|自动登录|[Uu]sername',summary):
+        raise RuntimeError('unexpected legacy account fields')
     vm.capture('summary')
     if getattr(vm, 'storage_check', False):
         # The isolated machine has exactly two virtio disks, one NVMe and

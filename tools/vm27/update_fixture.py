@@ -134,7 +134,8 @@ def appliance(vm, readonly):
         require(not set(g.ls('/')) - {'lost+found'}, 'standby is not empty')
         g.umount_all()
         g.mount_ro(volumes[slots['home']['uuid']], '/')
-        require(g.read_file('/mingtester/.config/ming-os/oobe-account-done').strip() == b'configured',
+        owner = 'ming' if getattr(vm, 'fresh_owner', False) else 'mingtester'
+        require(g.read_file('/'+owner+'/.config/ming-os/oobe-account-done').strip() == b'configured',
                 'missing installed test account')
         g.umount_all()
         (g.mount_ro if readonly else g.mount)(volumes[root], '/')

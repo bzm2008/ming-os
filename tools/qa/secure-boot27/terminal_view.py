@@ -98,14 +98,16 @@ def ready(image, owner):
             break
     for scale in (4,3,5):
         text = recognize(prompt,scale=scale)
-        if owner in text and 'password' not in text:
+        matched = (re.search(r'(?<![a-z0-9_])ming@ming[-a-z0-9]*',text)
+                   if owner == 'ming' else owner in text)
+        if matched and 'password' not in text:
             state['prompt'] = True
             break
     return state
 
 
 def open_terminal(vm, owner, save):
-    if owner not in ('mingtester','minglive'):
+    if owner not in ('mingtester','minglive','ming'):
         raise ValueError('invalid test login')
     start = point(frame(vm))
     save('terminal-status',dict(icon_verified=bool(start)))

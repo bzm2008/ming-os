@@ -143,7 +143,8 @@ class EnrolledVM(run.VM):
 def observe(vm):
     # Actual Ming terminal from the default three-part Dock, ordinary login.
     # Read the efivarfs records in full, including their four attribute bytes.
-    view = open_terminal(vm, 'mingtester', measure.save)
+    from initial_owner import username
+    view = open_terminal(vm, username(vm), measure.save)
     for output, command in OBSERVATIONS.items():
         guard(vm,*view)
         for c in command + ' > ' + output:
@@ -234,7 +235,8 @@ def inspect_disk(vm, build, proof):
         require(re.fullmatch('[0-9a-f-]{36}',uuid) and uuid == info['uuid'], 'wrong installed volume')
         uuids.append(uuid)
     require(len(set(uuids)) == 3, 'overlapping volume identities')
-    data = {name: read(home,'/mingtester/'+name) for name in OBSERVATIONS}
+    from initial_owner import username
+    data = {name: read(home,'/'+username(vm)+'/'+name) for name in OBSERVATIONS}
     # Keep lengths only for diagnosing terminal/efivarfs access failures.
     measure.save('observation-sizes', {name: len(value) for name, value in data.items()})
     kernel_name = proof['files']['kernel']['binary']

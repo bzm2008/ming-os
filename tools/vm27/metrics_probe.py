@@ -102,6 +102,8 @@ def prepare(vm):
         observed = installed_certificate(g)
         (vm.out/'installed-tls.json').write_text(json.dumps(observed))
         script = source + 'EXPECTED = ' + repr(expected) + '\n' + LAUNCH
+        if getattr(vm, 'fresh_owner', False):
+            script = script.replace('"/home/mingtester"', '"/home/ming"')
         compile(script, PAYLOAD, 'exec')
         g.write(PAYLOAD, script.encode())
         g.chmod(0o755, PAYLOAD)

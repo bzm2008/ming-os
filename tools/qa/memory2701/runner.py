@@ -19,6 +19,7 @@ import run
 from owner_probe import login, private_network
 from update_fixture import appliance, identity, require
 from workspace_probe import verify_oobe
+from initial_owner import bind_fixture, path_for
 from contract import (BASE, OUT, POLICY_PATHS, PRELAUNCH, PRELAUNCH_TRIALS,
                       ROOT, USER_REPORT, compare, inspect_policy, request,
                       summarize, trial_policy, validate_rows, validate_user)
@@ -115,10 +116,10 @@ def browser_policy(vm, g, prepare):
 
 def prepare(vm):
     with appliance(vm, False) as (g, build):
-        verify_oobe(g)
+        verify_oobe(g,vm)
         if vm.report["experiment"] in PRELAUNCH_TRIALS:
             browser_policy(vm, g, True)
-        paths = (str(ROOT), str(OUT), str(USER_REPORT), ENTRY, UNIT, LINK)
+        paths = (str(ROOT), str(OUT), str(path_for(vm,USER_REPORT)), ENTRY, UNIT, LINK)
         for path in paths:
             parent = str(Path(path).parent)
             require(not g.exists(path) and not g.is_symlink(path) and g.realpath(parent) == parent,
@@ -127,7 +128,7 @@ def prepare(vm):
         g.mkdir_mode(str(OUT), 0o700)
         for name in SOURCES + LOCAL:
             path = str(ROOT / name)
-            g.write(path, ((VM if name in SOURCES else HERE) / name).read_bytes())
+            g.write(path, bind_fixture(vm, ((VM if name in SOURCES else HERE) / name).read_bytes()))
             g.chmod(0o644, path)
         command = f"/usr/bin/python3 -IB {ROOT}/desktop.py {build['source_commit']}"
         g.write(ENTRY, ("[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\n"
@@ -164,14 +165,15 @@ def read(g, path, maximum):
 
 def readback(vm, completed):
     with appliance(vm, True) as (g, _):
-        verify_oobe(g)
+        verify_oobe(g,vm)
         if vm.report["experiment"] in PRELAUNCH_TRIALS:
             browser_policy(vm, g, False)
         if g.is_file(str(OUT / "samples.jsonl")):
             rows = [json.loads(line) for line in read(g, OUT / "samples.jsonl", 4 * 1024**2).splitlines()]
             vm.report["rows"] = validate_rows(rows, vm.memory)
-        if g.is_file(str(USER_REPORT)):
-            vm.report["desktop"] = validate_user(json.loads(read(g, USER_REPORT, 16384)))
+        user_report=path_for(vm,USER_REPORT)
+        if g.is_file(str(user_report)):
+            vm.report["desktop"] = validate_user(json.loads(read(g, user_report, 16384)))
         save(vm, "readback")
         require(completed and vm.report["desktop"]["passed"], "incomplete sampler or desktop")
         vm.report["summary"] = summarize(vm.report["rows"], vm.report["desktop"], vm.memory)

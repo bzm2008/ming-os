@@ -25,8 +25,9 @@ from protocol import check
 
 def evidence(vm, g, complete):
     frames = {}
+    user_report=lab.path_for(vm,contract.USER_REPORT)
     for name in (protocol.SNAPS if complete else (*protocol.SNAPS, "failure")):
-        path = contract.USER_REPORT.parent / ("speed-"+name+".png")
+        path = user_report.parent / ("speed-"+name+".png")
         if not complete and not g.is_file(str(path)):
             continue
         raw = lab.read(g, path, 8*1024**2)
@@ -47,7 +48,8 @@ def evidence(vm, g, complete):
 
 def readback(vm, complete):
     with lab.appliance(vm, True) as (g, _):
-        lab.verify_oobe(g)
+        lab.verify_oobe(g,vm)
+        user_report=lab.path_for(vm,contract.USER_REPORT)
         if vm.report["side"] == "trial":
             lab.browser_policy(vm, g, False)
         configs = [contract.inspect_policy(g, path, {})[1] for path in contract.POLICY_PATHS]
@@ -56,8 +58,8 @@ def readback(vm, complete):
         check(pref in (None, {"Value": True, "Status": "default"}, {"Value": False, "Status": "default"}))
         vm.report.update(policy_sha256=hashlib.sha256(configs[0]).hexdigest(),
                          prelaunch_policy=pref, runtime_pref_direct_readback=False)
-        if g.is_file(str(contract.USER_REPORT)):
-            data = json.loads(lab.read(g, contract.USER_REPORT, 32768))
+        if g.is_file(str(user_report)):
+            data = json.loads(lab.read(g, user_report, 32768))
             vm.report["desktop"] = protocol.validate(data)
         lab.save(vm, "readback")
         evidence(vm, g, complete)
@@ -76,7 +78,7 @@ def readback(vm, complete):
                  browser_roles=r["browser_roles"], cpu=r["cpu"], psi_total_us=r["psi_total_us"])
             for r in rows]
         vm.report["owner_family"] = protocol.owner_family(data, {
-            key: json.loads(lab.read(g, contract.USER_REPORT.parent / ("owner-family-"+key+".json"), 8192))
+            key: json.loads(lab.read(g, user_report.parent / ("owner-family-"+key+".json"), 8192))
             for key in protocol.MODES})
         lab.save(vm, "validated-census")
         try:
