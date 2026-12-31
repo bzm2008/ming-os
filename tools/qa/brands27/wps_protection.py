@@ -4,6 +4,7 @@ The two boot services have no API, credentials, variable command, or arbitrary
 file input. The actual transaction is exclusively the installed GTK Store's.
 """
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import runpy
 import stat
 import subprocess
 import sys
+import zipfile
 
 
 MODE = "wps_protected_remove"
@@ -58,11 +60,13 @@ SCRIPTS = {
 }
 USER_HOME = Path("/home/mingtester")
 ROOT_HOME = Path("/root")
+DOCX_SAMPLE = "Documents/MingQA/ordinary-document.docx"
 SAMPLES = (
     "Documents/MingQA/ordinary-document.txt",
     ".config/Kingsoft/default.ini", ".config/Kingsoft/office6/default.ini",
     ".local/share/Kingsoft/updates/ming-qa.txt", ".local/share/Kingsoft/Ksearch/ming-qa.txt",
     ".kingsoft/wps/jsaddons/ming-qa.txt", ".local/share/mime/packages/Override.xml",
+    DOCX_SAMPLE,
 )
 # These are exclusively test-created trees. Never enumerate vendor state
 # in /opt or walk an unexpected child of a user directory.
@@ -141,6 +145,26 @@ def check_product():
 def sample_bytes(home, index):
     # Inert, deterministic and distinct for the test user and root. No tokens.
     tag = ("fixture-%s-%02d" % ("system" if home == ROOT_HOME else "user", index)).encode()
+    if SAMPLES[index] == DOCX_SAMPLE:
+        target = io.BytesIO()
+        with zipfile.ZipFile(target, "w") as archive:
+            archive.writestr(zipfile.ZipInfo("[Content_Types].xml"),
+                             b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                             b'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                             b'<Default Extension="xml" ContentType="application/xml"/>'
+                             b'<Override PartName="/word/document.xml" '
+                             b'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+                             b'</Types>')
+            archive.writestr(zipfile.ZipInfo("_rels/.rels"),
+                             b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                             b'<Relationship Id="rId1" '
+                             b'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+                             b'Target="word/document.xml"/></Relationships>')
+            archive.writestr(zipfile.ZipInfo("word/document.xml"),
+                             b'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                             b'<w:body><w:p><w:r><w:t>Ming OS QA synthetic document; ' + tag +
+                             b'</w:t></w:r></w:p><w:sectPr/></w:body></w:document>')
+        return target.getvalue()
     if SAMPLES[index].endswith(".xml"):
         return (b'<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">'
                 b'<!--' + tag + b'--></mime-info>\n')

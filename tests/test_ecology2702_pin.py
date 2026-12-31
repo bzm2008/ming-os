@@ -1,5 +1,8 @@
 """Exact-release guards for app QA; no network, KVM, or publisher code."""
 import hashlib
+import io
+from xml.etree import ElementTree
+import zipfile
 import os
 from pathlib import Path
 import runpy
@@ -63,3 +66,19 @@ class EcologyPinTests(unittest.TestCase):
         for key, value in (("app", "workbuddy"), ("legacy", True), ("wps_protected_remove", False)):
             with self.assertRaises(RuntimeError):
                 guard["identity"](RECEIPT, dict(plan, **{key: value}))
+
+    def test_wps_personal_fixture_is_a_real_deterministic_docx(self):
+        guard = runpy.run_path(str(SCRIPTS / "wps_protection.py"))
+        index = next((i for i, path in enumerate(guard["SAMPLES"]) if path.endswith(".docx")), None)
+        self.assertIsNotNone(index, "no DOCX witness is being preserved")
+        user = guard["sample_bytes"](guard["USER_HOME"], index)
+        self.assertEqual(user, guard["sample_bytes"](guard["USER_HOME"], index))
+        self.assertNotEqual(user, guard["sample_bytes"](guard["ROOT_HOME"], index))
+        with zipfile.ZipFile(io.BytesIO(user)) as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(set(archive.namelist()), {"[Content_Types].xml", "_rels/.rels", "word/document.xml"})
+            types, rels, document = (ElementTree.fromstring(archive.read(label)) for label in
+                                      ("[Content_Types].xml", "_rels/.rels", "word/document.xml"))
+            self.assertTrue(any(item.attrib.get("PartName") == "/word/document.xml" for item in types))
+            self.assertEqual(rels[0].get("Target"), "word/document.xml")
+            self.assertIn("Ming OS", "".join(document.itertext()))
