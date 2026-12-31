@@ -149,7 +149,8 @@ def main(folder, memory, firmware):
           and (memory, firmware) in ((2048, "bios"), (4096, "uefi"))
           and os.environ.get("LIBGUESTFS_BACKEND") == "direct"
           and re.fullmatch("[a-f0-9]{40}", os.environ["GITHUB_SHA"]))
-    request = HERE/"request"
+    independent = os.environ.get("MING_APPSPEED_PAIR")=="1"
+    request = HERE/("pair-request" if independent else "request")
     check(request.resolve() == request and request.stat().st_size < 180)
     raw, retry = protocol.split_request(request.read_bytes().decode("ascii"))
     pins = contract.request(raw)
@@ -160,14 +161,14 @@ def main(folder, memory, firmware):
         result[side] = measure(folder, side, pin, memory, firmware, pair, retry)
     check(all(report["passed"] for report in result.values()), "incomplete family coverage")
     candidate = result["candidate"]
-    if candidate["prelaunch_policy"] != {"Value": False, "Status": "default"}:
+    if not independent and candidate["prelaunch_policy"] != {"Value": False, "Status": "default"}:
         trial = result["trial"] = measure(folder, "trial", pins["candidate"], memory, firmware, pair, retry)
         check(trial["prelaunch_trial"]["original_policy_sha256"] == candidate["policy_sha256"]
               and trial["prelaunch_trial"]["measured_policy_sha256"] == trial["policy_sha256"]
               and trial["policy_sha256"] != candidate["policy_sha256"]
               and trial["prelaunch_policy"] == {"Value": False, "Status": "default"}
               and trial["iso_sha256"] == candidate["iso_sha256"])
-    report = dict(pair=pair, retry=retry, memory_mib=memory, firmware=firmware,
+    report = dict(pair=pair, retry=retry, memory_mib=memory, firmware=firmware, pinned_pair_only=independent,
                   passes={key: {field:r[field] for field in ("iso_sha256","version","prelaunch_policy","summary")}
                           for key, r in result.items()}, passed=True)
     (folder/"speed-results/paired.json").write_text(json.dumps(report, indent=2)+"\n")

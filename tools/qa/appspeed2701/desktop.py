@@ -53,6 +53,17 @@ def guard(sha):
           and not USER_REPORT.is_symlink())
 
 
+class Loopback(ThreadingHTTPServer):
+    # Short-lived browser connections include speculative opens. Bound
+    # abandoned keepalive streams and avoid a tiny kernel pending queue.
+    request_queue_size = 32
+
+    def get_request(self):
+        connection, endpoint = super().get_request()
+        connection.settimeout(3)
+        return connection, endpoint
+
+
 class Page(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -68,6 +79,7 @@ class Page(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
         self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'")
         self.end_headers()
         self.wfile.write(content)
@@ -324,16 +336,19 @@ def run():
     sleep(14)
     signal("idle")
     sleep(6)
-    with ThreadingHTTPServer(("127.0.0.1", 0), Page) as server, socket.socket() as unused:
-        server.hits = []
-        server.host = f"127.0.0.1:{server.server_port}"
-        unused.bind(("127.0.0.1", 0))  # bound but not listening, reproducible refusal
-        closed = f"127.0.0.1:{unused.getsockname()[1]}"
-        Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            for i, mode in enumerate(MODES):
-                if i < 2:
-                    signal(("launch", "switch")[i])
+    # Give every launch an independent loopback listener. This prevents an
+    # earlier instance's outstanding requests from being counted as hits.
+    for i, mode in enumerate(MODES):
+        if i < 2:
+            signal(("launch", "switch")[i])
+        with Loopback(("127.0.0.1", 0), Page) as server, socket.socket() as unused:
+            server.hits = []
+            server.host = f"127.0.0.1:{server.server_port}"
+            unused.bind(("127.0.0.1", 0))
+            closed = f"127.0.0.1:{unused.getsockname()[1]}"
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": .05}, daemon=True)
+            thread.start()
+            try:
                 task = Trial(screen, "browser", mode)
                 try:
                     task.launch()
@@ -343,8 +358,10 @@ def run():
                     task.diagnostic()
                     raise
                 sleep(1.6)
-        finally:
-            server.shutdown()
+            finally:
+                server.shutdown()
+                thread.join(2)
+                check(not thread.is_alive())
     signal("cooldown")
     sleep(5)
     signal("reopen")

@@ -96,7 +96,8 @@ def test_exact_workflow_scopes_and_no_product_launch_options():
         subprocess.run(["bash", "-n"], input=textwrap.dedent(block.split("\n      - ",1)[0]), universal_newlines=True, check=True)
     desktop = (HERE/"desktop.py").read_text()
     assert 'Gio.DesktopAppInfo.new' in desktop and 'entry.launch([], None)' in desktop
-    assert 'ThreadingHTTPServer(("127.0.0.1", 0)' in desktop and 'socket.if_nameindex() == [(1, "lo")]' in desktop
+    assert "class Loopback(ThreadingHTTPServer):" in desktop
+    assert 'Loopback(("127.0.0.1", 0)' in desktop and 'socket.if_nameindex() == [(1, "lo")]' in desktop
     tea = desktop.split("    def tea(self):",1)[1].split("    def close(self):",1)[0]
     assert '"Return"' not in tea and "check(copied(digits))" in tea and 'self.key("BackSpace")' in tea
     for name in ("desktop.py", "host.py"):
