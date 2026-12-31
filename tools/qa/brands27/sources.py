@@ -235,7 +235,13 @@ def release(app, read=metadata):
 def browser(dest):
     require(not dest.exists() and not dest.is_symlink(),"occupied")
     result=subprocess.run(["node",str(Path(__file__).with_name("official.cjs")),str(dest)],
-                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=300)
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=300)
+    if result.returncode:
+        # Only record our own fixed stage. Do not export vendor URLs,
+        # temporary download parameters, Chrome errors or page text.
+        stage=re.fullmatch(rb"official-browser-stop:(boundary|sandboxed-browser|official-page|download-dialog|exact-x64-deb|publisher-response|save-transfer)\n",result.stderr)
+        if stage:
+            print("wps official browser stage:", stage[1].decode(), flush=True)
     require(result.returncode==0 and result.stdout==b"official-browser-download\n","site-download")
     require(dest.is_file() and not dest.is_symlink() and 0<dest.stat().st_size<=950*1024**2,"size")
 
