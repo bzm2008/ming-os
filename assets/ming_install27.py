@@ -223,7 +223,7 @@ def build_page(window, compact, uefi, graphics_hint):
     heading = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1 if compact else 5,
                       height_request=50 if compact else 72)
     heading.append(_label("选择安装方式", "headline"))
-    heading.append(_label("下一步选择目标磁盘。整盘安装至少需要 32 GiB。", "lead", wrap=True))
+    heading.append(_label("下一步选择目标磁盘。整盘安装至少需要 28 GiB。", "lead", wrap=True))
     body.append(heading)
     boot = Gtk.Box(spacing=9, height_request=34 if compact else 52, margin_top=5 if compact else 16)
     boot.add_css_class("boot")

@@ -35,13 +35,13 @@ def policy(choice, core):
         bool validSize = false;
         const auto mingSectors = mingSize.open( QIODevice::ReadOnly )
             ? mingSize.readAll().trimmed().toULongLong( &validSize ) : 0ULL;
-        if ( !validSize || mingSectors < 32ULL * 1024 * 1024 * 1024 / 512 )
+        if ( !validSize || mingSectors < 28ULL * 1024 * 1024 * 1024 / 512 )
         {
             m_config->setInstallChoice( InstallChoice::NoChoice );
             checkInstallChoiceRadioButton( InstallChoice::NoChoice );
             hideButtons();
             m_messageLabel->setText( validSize
-                ? QStringLiteral( "目标磁盘太小。整盘安装至少需要 32 GiB。请选择更大的磁盘，或关机后扩容虚拟硬盘。尚未更改磁盘。" )
+                ? QStringLiteral( "目标磁盘太小。整盘安装至少需要 28 GiB。请选择更大的磁盘，或关机后扩容虚拟硬盘。尚未更改磁盘。" )
                 : QStringLiteral( "无法读取磁盘容量。请检查设备连接并重新选择。尚未更改磁盘。" ) );
             m_messageLabel->show();
             updateNextEnabled();
