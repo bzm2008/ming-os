@@ -21,7 +21,7 @@ from update_fixture import require
 
 BASE = ("52780378400", "aea70b2b6331f1e987dbbbea2c61446636e960e2",
         "174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4", 1860247552)
-TARGETS = {"virtio": "/dev/vda", "sata": "/dev/sda", "scsi": "/dev/sda"}
+TARGETS = {"virtio": "/dev/vda", "sata": "/dev/sda", "scsi": "/dev/sda", "ide": "/dev/sda", "nvme": "/dev/nvme0n1"}
 
 
 def pin():
@@ -57,6 +57,7 @@ def save(vm,stage):
     vm.report['stage']=stage
     pending = vm.proof/'pending'
     pending.write_text(json.dumps(vm.report,indent=2)+'\n')
+    pending.chmod(0o644)
     pending.replace(vm.proof/'report.json')
     print("BIOS / MBR",vm.bus,vm.disk_gib,stage,flush=True)
 
@@ -97,7 +98,9 @@ def live_observation(vm):
         type83_hits=len(re.findall('0x83',readout)),
         part_hits=len(re.findall('part[1-4]',readout)),
         log_access_denied='permissiondenied' in readout,
-        log_missing='nosuchfile' in readout)
+        log_missing='nosuchfile' in readout,
+        target_log_primary_counts=re.findall(r'target[.]log([0-9]{1,3})(?=minglive|[a-z]*@)',readout),
+        calamares_target_counts=re.findall(r'calamares[.]log([0-9]{1,3})(?=minglive|[a-z]*@)',readout))
     if 'minglive' in readout and 'password' not in readout:
         vm.key('alt+f4')
         time.sleep(1.5)
@@ -114,7 +117,11 @@ class Probe(run.VM):
                 and args[args.index('-machine')+1]=='q35,accel=kvm','bad guest')
         i=args.index('-drive')
         require(args[i+1]==f'file={self.disk},if=virtio,format=qcow2','unexpected disk')
-        config={'virtio':['-device','virtio-blk-pci,drive=target,serial=MINGMBR'],
+        if self.bus=='ide':
+            args[args.index('-machine')+1]='pc,accel=kvm'
+        config={'nvme':['-device','nvme,drive=target,serial=MINGMBR'],
+                'ide':['-device','ide-hd,bus=ide.0,drive=target,serial=MINGMBR'],
+                'virtio':['-device','virtio-blk-pci,drive=target,serial=MINGMBR'],
                 'scsi':['-device','virtio-scsi-pci,id=scsi0','-device','scsi-hd,bus=scsi0.0,drive=target,serial=MINGMBR'],
                 'sata':['-device','ide-hd,bus=ide.0,drive=target,serial=MINGMBR']}
         args[i:i+2]=['-drive',f'file={self.disk},if=none,format=qcow2,id=target',*config[self.bus]]
@@ -218,6 +225,8 @@ def readback(vm):
             require(left==right,'boot payload differs')
             fact[name]=left
         fact['verified']=True
+        print('MBR_RECEIPT',json.dumps(dict(bus=vm.bus,gib=vm.disk_gib,policy=fact['policy'],table=fact['table'],
+              primary=rows,grub=fact['grub'],slots=fact['slot_order'],disk_only_login=vm.report.get('disk_only_login'))),flush=True)
     finally:
         g.close()
 
@@ -255,7 +264,10 @@ def main():
         vm=Probe(work,private,'bios',4096,disk_gib=capacity)
         vm.bus=bus
         vm.proof=folder/'mbr-results'
-        vm.proof.mkdir(mode=0o700)
+        # A root-run offline lab exports only fixed public fields and
+        # allowlisted screenshots. The separate private folder stays 0700.
+        vm.proof.mkdir(mode=0o755)
+        vm.proof.chmod(0o755)
         vm.report=dict(passed=False,firmware='SeaBIOS',controller=bus,expected_device=TARGETS[bus],
                        gib=capacity,iso_run=number,**info,qa_commit=os.environ['GITHUB_SHA'],
                        physical=False,qa_run=os.environ['GITHUB_RUN_ID'],guest_network=False)
@@ -275,6 +287,7 @@ def main():
             for name in ('live','mode-0','partition','layout','summary','finished','desktop'):
                 if (private/(name+'.png')).is_file() and (name!='finished' or vm.report.get('finished_screen')):
                     shutil.copyfile(private/(name+'.png'),vm.proof/(name+'.png'))
+                    (vm.proof/(name+'.png')).chmod(0o644)
             try:readback(vm)
             except Exception as exc:error("readback_error",exc)
             save(vm,vm.report['stage'])

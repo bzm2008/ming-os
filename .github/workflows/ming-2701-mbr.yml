@@ -20,6 +20,8 @@ jobs:
           - { bus: virtio, gib: 48 }
           - { bus: sata, gib: 48 }
           - { bus: scsi, gib: 64 }
+          - { bus: ide, gib: 32 }
+          - { bus: nvme, gib: 64 }
           - { bus: sata, gib: 64 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
