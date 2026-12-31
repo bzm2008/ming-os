@@ -28,7 +28,9 @@ READ_OPTIONS = {"ext2": "", "ext3": ",noload", "ext4": ",noload",
 NTFS_NOTE = "休眠和卷脏标志未确认。请先在 Windows 完全关机，异常时检查卷。"
 WINDOWS_FILESYSTEMS = frozenset({"ntfs", "ntfs3", "exfat", "vfat", "fat", "fat32"})
 MOUNT_DRIVER = {"ntfs": {"ntfs", "ntfs3", "fuseblk"}, "ntfs3": {"ntfs3"},
-                "vfat": {"vfat"}, "exfat": {"exfat", "fuseblk"}}
+                "vfat": {"vfat"}, "exfat": {"exfat", "fuseblk"},
+                "ext2": {"ext2", "ext4"}, "ext3": {"ext3", "ext4"}, "ext4": {"ext4"},
+                "xfs": {"xfs"}, "btrfs": {"btrfs"}, "f2fs": {"f2fs"}}
 VOLUME_ICONS = {"system": "computer-symbolic", "encrypted": "changes-prevent-symbolic",
                 "recovery": "document-revert-symbolic", "pool": "drive-multidisk-symbolic",
                 "available": "drive-harddisk-symbolic", "unknown": "dialog-question-symbolic",
@@ -252,8 +254,9 @@ def parse(payload, sequence=disk_sequence):
             continue
         bus = disk.get("tran") or ("virtio" if path.startswith("/dev/vd") else "unknown")
         table = disk.get("pttype") or "unknown"
+        detachable = any(str(disk.get(flag)).lower() in ("1", "true", "yes") for flag in ("rm", "hotplug"))
         disks.append(dict(path=path, size=int(disk["size"]), transport=bus,
-                          removable=bool(disk.get("rm") or disk.get("hotplug") or bus == "usb"),
+                          removable=detachable or bus in ("usb", "ieee1394", "sdio", "thunderbolt"),
                           partition_table="mbr" if table == "dos" else table))
         seq = sequence(path)
         system_disk = system_tree(disk)
@@ -287,6 +290,25 @@ def parse(payload, sequence=disk_sequence):
     return Snapshot(disks, volumes, identities)
 
 
+def sidebar_volumes(before):
+    """Order physical rows by parent disk, not by GIO visibility or mount directory.
+
+    Discovery never implies write authorization. Keep protected partitions in
+    the inventory, so an inaccessible disk does not silently disappear.
+    """
+    external = {disk["path"]: disk["removable"] for disk in before.disks}
+    rows = [(external[item["disk"]], item) for item in before.volumes
+            if item["disk"] in external and DEVICE.fullmatch(item["path"])]
+    return sorted(rows, key=lambda row: row[0])
+
+
+def sidebar_title(volume):
+    fs = volume["filesystem"]
+    if not re.fullmatch(r"[a-z0-9_+.:-]{1,32}", fs):
+        fs = "未识别"
+    return Path(volume["path"]).name + " · " + fs.upper()
+
+
 def snapshot():
     data = subprocess.check_output(["/usr/bin/lsblk", "--json", "--bytes", "--tree", "--output", FIELDS],
                                    timeout=5, stderr=subprocess.DEVNULL)
@@ -298,6 +320,51 @@ def verify(snapshot_before, volume, fresh):
     if (volume not in fresh.volumes or name not in fresh.identity or
             snapshot_before.identity.get(name) != fresh.identity[name]):
         raise ValueError("设备已变化，请刷新后重试。")
+
+
+def verified_location(before, volume):
+    """Return an actual current mount, never the empty directory under it."""
+    if volume["state"] not in ("mounted", "readonly") or not volume["mountpoint"] or preview_only(volume):
+        raise ValueError("此分区不能直接浏览，请检查磁盘状态。")
+    verify(before, volume, snapshot())
+    point = volume["mountpoint"]
+    mount, driver, readonly = _mounted_device(volume["path"], point, volume["filesystem"])
+    if readonly != (volume["state"] == "readonly"):
+        raise ValueError("挂载权限已改变，请刷新后重试。")
+    with _open_root(point, mount) as fd:
+        device = os.fstat(fd).st_dev
+        if (driver != "fuseblk" and before.identity[volume["path"]][1] !=
+                "%d:%d" % (os.major(device), os.minor(device))):
+            raise ValueError("分区身份已改变，请刷新后重试。")
+        if bool(os.fstatvfs(fd).f_flag & os.ST_RDONLY) != readonly:
+            raise ValueError("挂载权限已改变，请刷新后重试。")
+    return point, mount
+
+
+def open_location(before, volume, confirm_mount=False):
+    """Only a confirmed, available unmounted data volume may invoke UDisks."""
+    if not volume["can_mount"]:
+        return verified_location(before, volume)
+    if not confirm_mount:
+        raise ValueError("请先确认只读打开此分区。")
+    point = read_only_mount(before, volume)
+    fresh = snapshot()
+    name = volume["path"]
+    match = next((item for item in fresh.volumes if item["path"] == name
+                  and item["mountpoint"] == point and item["state"] == "readonly"), None)
+    if match is None or fresh.identity.get(name) != before.identity.get(name):
+        raise ValueError("无法确认原只读卷，请重新连接。")
+    return verified_location(fresh, match)
+
+
+def guard_location(path, guards):
+    """Reject stale navigation and operation requests after a detach or remount."""
+    if path is None:
+        return
+    for point in (path, *path.parents):
+        if point in guards:
+            with _open_root(str(point), guards[point]):
+                return
 
 
 def read_only_mount(before, volume):
@@ -322,7 +389,12 @@ def read_only_mount(before, volume):
     verify(before, volume, snapshot())
     try:
         point = str(interface.Mount({"fstype": fs, "options": options}, timeout=90))
-    except dbus.DBusException:
+    except dbus.DBusException as exc:
+        reason = getattr(exc, "get_dbus_name", lambda: "")() or ""
+        if "NotAuthorized" in reason or reason.endswith(".Cancelled"):
+            raise ValueError("未获得只读挂载权限。请在本机授权后重试，或联系设备拥有者。") from None
+        if reason.endswith((".NotSupported", ".OptionNotPermitted")):
+            raise ValueError("缺少兼容的文件系统驱动，或系统不允许安全只读挂载。请先核对驱动和挂载策略。") from None
         raise ValueError("未完成只读挂载。请检查权限和文件系统，勿强行修复。"
                          + (NTFS_NOTE if fs == "ntfs" else "")) from None
     after = snapshot()

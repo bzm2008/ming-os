@@ -1,0 +1,97 @@
+"""Only fake block descriptions and private directories, never scan the host."""
+import os
+from pathlib import Path
+from types import SimpleNamespace
+import sys
+from unittest.mock import patch
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets"))
+import ming_storage_disks as disks
+sys.path.pop(0)
+
+
+def fixture():
+    def part(path, fs, num, pt="0x07"):
+        return dict(type="part", path="/dev/" + path, fstype=fs, parttype=pt,
+                    uuid="fixture-" + str(num), size=2000, **{"maj:min": "8:" + str(num)})
+
+    return {"blockdevices": [
+        dict(type="disk", path="/dev/sdc", tran="usb", size=8000, children=[
+            part("sdc1", "vfat", 9), part("sdc2", "ntfs", 10)]),
+        dict(type="disk", path="/dev/nvme0n1", tran="nvme", size=20000,
+             rm="0", hotplug="0", children=[
+                 part("nvme0n1p1", "exfat", 1), part("nvme0n1p2", "BitLocker", 2),
+                 part("nvme0n1p3", "ntfs", 3), part("nvme0n1p4", "vfat", 4, "0xef")]),
+        dict(type="disk", path="/dev/sda", tran="sata", size=5000,
+             children=[part("sda1", "ext4", 6), part("sda2", "ntfs", 7, "0x27")]),
+        dict(type="disk", path="/dev/vda", tran=None, size=10000, **{"maj:min": "12:0"})]}
+
+
+class PhysicalDrives(unittest.TestCase):
+    def setUp(self):
+        self.before = disks.parse(fixture(), lambda _: 36)
+        self.ordered = disks.sidebar_volumes(self.before)
+
+    def test_old_windows_internal_external_and_unknown_visible(self):
+        self.assertEqual([ext for ext, _ in self.ordered], [False] * 7 + [True] * 2)
+        self.assertEqual([disks.sidebar_title(v) for _, v in self.ordered], [
+            "nvme0n1p1 · EXFAT", "nvme0n1p2 · BITLOCKER", "nvme0n1p3 · NTFS",
+            "nvme0n1p4 · VFAT", "sda1 · EXT4", "sda2 · NTFS", "vda · 未识别",
+            "sdc1 · VFAT", "sdc2 · NTFS"])
+        self.assertEqual([v["state"] for _, v in self.ordered], [
+            "available", "encrypted", "available", "system", "available",
+            "recovery", "unknown", "available", "available"])
+        self.assertIn("未确认", self.ordered[2][1]["reason"])
+
+    def test_never_mount_unconfirmed_or_protected(self):
+        with patch.object(disks, "read_only_mount") as mount:
+            for _, item in self.ordered:
+                with self.assertRaises(ValueError):
+                    disks.open_location(self.before, item, confirm_mount=not item["can_mount"])
+            mount.assert_not_called()
+
+    def test_reject_changed_generation_after_mount(self):
+        item = self.ordered[0][1]
+        fresh = disks.parse(fixture(), lambda _: 37)
+        next(v for v in fresh.volumes if v["path"] == item["path"]).update(
+            mountpoint="/media/test/data", state="readonly", can_mount=False)
+        with patch.object(disks, "read_only_mount", return_value="/media/test/data"), \
+                patch.object(disks, "snapshot", return_value=fresh), \
+                patch.object(disks, "verified_location") as verify:
+            with self.assertRaisesRegex(ValueError, "只读卷"):
+                disks.open_location(self.before, item, confirm_mount=True)
+            verify.assert_not_called()
+
+    def test_windows_rw_is_never_given_to_file_manager(self):
+        item = dict(self.ordered[0][1], state="mounted", mountpoint="/media/test/data", can_mount=False)
+        with patch.object(disks, "snapshot") as probe, self.assertRaises(ValueError):
+            disks.open_location(self.before, item)
+        probe.assert_not_called()
+
+    def test_stale_or_substituted_mounts_never_open(self):
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as temp:
+            point = Path(temp).resolve()
+            name = "/dev/sda1"
+            item = dict(path=name, filesystem="ext4", mountpoint=str(point), can_mount=False, state="mounted")
+            fake = disks.Snapshot([], [item], {name: (45, "8:6", "fake", "ext4", 500)})
+            with patch.object(disks, "snapshot", return_value=fake), \
+                    patch.object(disks, "_mounted_device", return_value=(75, "ext4", False)), \
+                    patch.object(disks, "_mount_id", return_value=75) as identity, \
+                    patch.object(os, "fstatvfs", return_value=SimpleNamespace(f_flag=0)):
+                with self.assertRaisesRegex(ValueError, "分区身份"):
+                    disks.open_location(fake, item)
+                with patch.object(os, "major", return_value=8), patch.object(os, "minor", return_value=6):
+                    self.assertEqual(disks.open_location(fake, item), (str(point), 75))
+                guards = {point: 75}
+                disks.guard_location(point / "existing", guards)
+                identity.return_value = 91
+                with self.assertRaisesRegex(ValueError, "分区已改变"):
+                    disks.guard_location(point / "existing", guards)
+                with self.assertRaisesRegex(ValueError, "分区已改变"):
+                    disks.open_location(fake, item)
+
+
+if __name__ == "__main__":
+    unittest.main()
