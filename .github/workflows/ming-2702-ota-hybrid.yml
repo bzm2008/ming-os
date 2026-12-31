@@ -22,13 +22,26 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get -yqq install --no-install-recommends aria2 python3-libtorrent minisign jq python3-pytest wget openssl iproute2 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth imagemagick fonts-noto-cjk
+      - name: Install hosted Linux fixture dependencies
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -yqq install --no-install-recommends aria2 python3-libtorrent minisign jq python3-pytest wget openssl iproute2 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth imagemagick fonts-noto-cjk
       - name: Existing signed OTA regression and strict metainfo contracts
         run: |
           set -Eeuo pipefail
           bash -n modules/06_ota_update.sh
           /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent tests.test_ota_hybrid_import
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups             --no-new-privs env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP"             /usr/bin/python3 -B -m pytest -q -p no:cacheprovider tests/test_ota_domain_migration.py               tests/test_ota_mirror_cli.py tests/test_ota_2641_compatibility.py tests/test_update_single_flow.py
+      - name: Existing HTTPS range and R2 TLS regressions in a loopback namespace
+        run: |
+          sudo unshare --net bash -s "$(id -u)" "$(id -g)" "$RUNNER_TEMP" <<'LOCAL'
+          set -Eeuo pipefail
+          ip link set lo up
+          exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs env -i PATH=/usr/bin:/bin HOME="$3" \
+            /usr/bin/python3 -B -m pytest -q -p no:cacheprovider tests/test_ota_r2_resume.py tests/test_ota_r2_acceleration.py tests/test_ota_security_contracts.py
+          LOCAL
       - name: Verify the actual ordinary-to-root ISO import without mounting or installing
         run: |
           set -Eeuo pipefail
@@ -46,7 +59,7 @@ jobs:
           sudo unshare --net -- /usr/bin/python3 -I assets/ming_ota_import.py "$uid" "$(basename "$file")" "$size" "$digest" "$dest"
           target="$dest/$(basename "$file").$digest.tmp"
           [[ "$(sudo sha256sum "$target" | cut -d' ' -f1)" == "$digest" && "$(sudo stat -c '%u:%a' "$target")" == 0:600 ]]
-          printf 'isolated changed release bytes' > "$file"
+          printf 'isolated tamper release bytes' > "$file"
           if sudo unshare --net -- /usr/bin/python3 -I assets/ming_ota_import.py "$uid" "$(basename "$file")" "$size" "$digest" "$dest"; then
             exit 1
           fi
@@ -78,9 +91,9 @@ jobs:
           exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs             env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/tls.cert" LC_ALL=C.UTF-8             /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key"
           NAMESPACE
           jq -e '.passed and .native_peer_bytes>0 and .webseed_ranges>0 and .default_https_only and
-                 .combined_peer_bytes>0 and .combined_webseed_ranges>0 and .stall_to_https and
+                 .combined_peer_bytes>0 and .combined_webseed_ranges>0 and .stall_to_https and .tracker_redirect_refused and
                  .bad_descriptor_fallback and .metadata_hash_fallback and .bad_release_no_transport and
-                 .wrong_payload_rejected and .cancel_resume_no_background and (.production|not)' "$lab/report.json"
+                 .wrong_payload_rejected and .piece_valid_wrong_whole_sha and .cancel_resume_no_background and (.production|not)' "$lab/report.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -64,11 +64,13 @@ class Fixture:
         self.manifest=sign(MANIFEST,self.key,directory)
         self.descriptor=sign(DESC,self.key,directory)
         self.raw=RAW
+        self.infohash=HASH
         self.data=DATA
         self.peer=True
         self.http=True
         self.slow=False
         self.only_direct=False
+        self.tracker_redirect=False
         self.requests=[]
         self.requests_lock=threading.Lock()
         session=lt.session({"listen_interfaces":"127.0.0.1:0","enable_dht":False,
@@ -129,8 +131,10 @@ class Fixture:
                 if path=="/ota/"+DIGEST+".torrent":
                     return self.reply(200,fixture.raw)
                 if path=="/ota/tracker/announce":
+                    if fixture.tracker_redirect:
+                        return self.reply(302,b"",{"Location":"https://downloads.sca-hub.cn/forbidden"})
                     q=parse_qs(urlsplit(self.path).query,encoding="latin-1")
-                    assert q.get("info_hash")==[bytes.fromhex(HASH).decode("latin-1")]
+                    assert q.get("info_hash")==[bytes.fromhex(fixture.infohash).decode("latin-1")]
                     peers=(socket.inet_aton("127.0.0.1")+struct.pack("!H",fixture.port)) if fixture.peer else b""
                     return self.reply(200,ota.bencode({b"interval":1,b"peers":peers}))
                 if path!="/ota/"+DIGEST+".iso" or (not fixture.http and not (fixture.only_direct and range_header is None)):
@@ -236,6 +240,16 @@ def main():
         assert mixed>0 and result["combined_webseed_ranges"]>0,(mixed,f.requests)
         print("Same transfer used both native peer and webseed",mixed,result["combined_webseed_ranges"],flush=True)
 
+        f.peer=False; f.http=True; f.tracker_redirect=True; f.requests.clear()
+        case=f.fresh("tracker-redirect")
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"torrent") # independent trusted webseed can still supply data.
+        assert not any(p=="/forbidden" for p,_ in f.requests)
+        assert any(p.endswith("/tracker/announce") for p,_ in f.requests)
+        result["tracker_redirect_refused"]=True
+        f.tracker_redirect=False
+
         f.peer=False; f.http=False; f.only_direct=True; f.requests.clear()
         case=f.fresh("timeout")
         start=time.monotonic()
@@ -291,14 +305,25 @@ def main():
         # signed SHA256 still binds the original release: neither torrent nor
         # fallback can make the substituted data installable.
         f.data=b"X"*len(DATA)
+        wrong_info={**INFO,b"pieces":b"".join(hashlib.sha1(f.data[i:i+PIECE]).digest()
+                                               for i in range(0,len(f.data),PIECE))}
+        wrong_meta=ota.bdecode(RAW)
+        wrong_meta[b"info"]=wrong_info
+        f.raw=ota.bencode(wrong_meta)
+        f.infohash=hashlib.sha1(ota.bencode(wrong_info)).hexdigest()
+        f.descriptor=sign({**DESC,"infohash":f.infohash,"torrent_sha256":hashlib.sha256(f.raw).hexdigest()},
+                          f.key,folder)
+        f.requests.clear()
         case=f.fresh("bad-data")
-        # Decline metainfo quickly: the real HTTPS fallback must also reject.
-        f.descriptor=b"{}"
         r=f.invoke(case)
         assert r.returncode!=0,(r.stdout,r.stderr)
         assert not (case[1]/"state.json").exists() and not (case[2]/NAME).exists()
+        assert any(p.endswith(".torrent") for p,_ in f.requests)
+        assert any(p.endswith(".iso") and x is not None for p,x in f.requests)
+        assert "混合下载不可用" in r.stderr
         result["wrong_payload_rejected"]=True
-        f.data=DATA;f.descriptor=signed
+        result["piece_valid_wrong_whole_sha"]=True
+        f.data=DATA;f.descriptor=signed;f.raw=RAW;f.infohash=HASH
 
         # Explicit cancellation of the actual foreground CLI process group,
         # then the same infohash is resumed through that same entry point.
@@ -342,6 +367,11 @@ def main():
                       production=False,tracker_network="loopback",native_and_webseed_separate_checks=True)
         (folder/"report.json").write_text(json.dumps(result,indent=2)+"\n")
         print(json.dumps(result),flush=True)
+    except Exception:
+        result.update(passed=False, infohash=HASH, fixture_bytes=len(DATA),fixture_sha256=DIGEST,
+                      production=False)
+        (folder/"report.json").write_text(json.dumps(result,indent=2)+"\n")
+        raise
     finally:
         f.close()
 

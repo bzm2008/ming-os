@@ -1397,10 +1397,14 @@ download_manifest_iso() {
             return 0
         fi
         local signed_r2="" hybrid_status=0
+        local hybrid_name
+        hybrid_name="$(jq -r '.filename // .iso_name // ("ming-os-" + (.version // .latest_version) + ".iso")' "${manifest_path}")"
         while IFS= read -r entry; do
-            if [[ "${entry}" == "${DOWNLOAD_SERVER}/"* ]]; then
+            if [[ "${entry}" == "${DOWNLOAD_SERVER}/ota/${digest,,}.iso" ]]; then
                 signed_r2="${entry}"
                 break
+            elif [[ "${entry}" == "${DOWNLOAD_SERVER}/${hybrid_name}" ]]; then
+                signed_r2="${entry}"
             fi
         done <<< "${candidates}"
         if [[ -n "${signed_r2}" ]]; then

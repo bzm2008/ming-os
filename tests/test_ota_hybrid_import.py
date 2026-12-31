@@ -39,6 +39,11 @@ class CacheImport(unittest.TestCase):
             with self.assertRaises((OSError,importer.Refused)):
                 importer.import_file(user,os.geteuid(),NAME,len(DATA),SHA,dest)
             (user/NAME).unlink()
+            (user/NAME).write_bytes(DATA)
+            (user/NAME).chmod(0o666)
+            with self.assertRaises(importer.Refused):
+                importer.import_file(user,os.geteuid(),NAME,len(DATA),SHA,dest)
+            (user/NAME).unlink()
             os.link(other,user/NAME)
             with self.assertRaises(importer.Refused):
                 importer.import_file(user,os.geteuid(),NAME,len(DATA),SHA,dest)

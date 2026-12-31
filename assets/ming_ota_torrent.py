@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from urllib.parse import parse_qs, urlsplit
 
 BASE = "https://downloads.sca-hub.cn/ota/"
 NATIVE_TRACKER = BASE + "tracker/announce"
@@ -246,7 +247,7 @@ def safe_file(path, *, absent=True):
         require(absent,"missing payload")
         return False
     st=path.lstat()
-    require(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and st.st_nlink==1,
+    require(stat.S_ISREG(st.st_mode) and st.st_uid==os.geteuid() and st.st_nlink==1 and st.st_mode&0o022==0,
             "unsafe partial file")
     return True
 
@@ -327,7 +328,49 @@ class WebSeed(http.server.BaseHTTPRequestHandler):
         self.reply(True)
 
     def do_GET(self):
-        self.reply(False)
+        if urlsplit(self.path).path==self.server.tracker_path:
+            self.announce()
+        else:
+            self.reply(False)
+
+    def announce(self):
+        origin=self.server
+        if not origin.tracker_slots.acquire(blocking=False):
+            self.send_error(503)
+            return
+        sent=False
+        try:
+            query=urlsplit(self.path).query
+            require(0<len(query)<=4096 and all(32<ord(c)<127 for c in query),"invalid announce")
+            values=parse_qs(query,encoding="latin-1",max_num_fields=24)
+            require(values.get("info_hash")==[bytes.fromhex(origin.infohash).decode("latin-1")],
+                    "announce target differs from signed infohash")
+            url=origin.tracker+"?"+query
+            deadline=time.monotonic()+20
+            body=bytearray()
+            with origin.opener(url) as response:
+                require(response.status==200 and response.geturl()==url
+                        and response.headers.get("Content-Encoding","identity")=="identity",
+                        "untrusted tracker response")
+                while True:
+                    require(time.monotonic()<deadline,"tracker deadline")
+                    chunk=response.read(min(16384,131073-len(body)))
+                    if not chunk:
+                        break
+                    body.extend(chunk)
+                    require(len(body)<=131072,"oversized tracker response")
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Connection","close")
+            self.end_headers()
+            sent=True
+            self.wfile.write(body)
+        except (Refused,OSError,ValueError):
+            if not sent:
+                self.send_error(502)
+        finally:
+            self.close_connection=True
+            origin.tracker_slots.release()
 
     def reply(self,head):
         origin=self.server
@@ -437,10 +480,16 @@ def transfer(release, metadata, target, limit, *, exe="/usr/bin/aria2c", opener=
     with Gateway(("127.0.0.1",0),WebSeed) as origin:
         origin.release=release
         origin.opener=opener
-        origin.path="/"+secrets.token_hex(16)+"/"+release.name
+        nonce="/"+secrets.token_hex(16)+"/"
+        origin.path=nonce+release.name
+        origin.tracker_path=nonce+"announce"
+        origin.tracker=metadata.native_trackers[0]
+        origin.infohash=metadata.infohash
         origin.slots=threading.BoundedSemaphore(4)
-        native={b"info":metadata.info,b"announce":metadata.native_trackers[0].encode("ascii"),
-                b"announce-list":[[u.encode("ascii")] for u in metadata.native_trackers],
+        origin.tracker_slots=threading.BoundedSemaphore(2)
+        local_announce=f"http://127.0.0.1:{origin.server_port}{origin.tracker_path}".encode("ascii")
+        native={b"info":metadata.info,b"announce":local_announce,
+                b"announce-list":[[local_announce]],
                 b"url-list":[f"http://127.0.0.1:{origin.server_port}{origin.path}".encode("ascii")]}
         tor.write_bytes(bencode(native))
         try:

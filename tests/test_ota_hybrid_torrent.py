@@ -83,6 +83,17 @@ class MetainfoContracts(unittest.TestCase):
             self.assertEqual(torrent.salvage_prefix(src,dest,checked,target),0)
             self.assertEqual(dest.read_bytes(),DATA[:PIECE*2])
 
+    def test_explicit_positive_cap_and_no_post_completion_seeding(self):
+        for invalid in (0,1025,-1,False):
+            with self.assertRaises(torrent.Refused):
+                torrent.aria_args("/usr/bin/aria2c",Path("/test/meta"),Path("/test"),invalid)
+        options=torrent.aria_args("/usr/bin/aria2c",Path("/test/meta"),Path("/test"),128)
+        for option in ("--max-overall-upload-limit=128K","--max-upload-limit=128K","--seed-time=0",
+                       "--enable-dht=false","--enable-dht6=false","--enable-peer-exchange=false","--no-conf=true"):
+            self.assertIn(option,options)
+        with self.assertRaises(torrent.Refused):
+            torrent.strict_json(b'{"size":1,"size":2}')
+
     def test_whole_sha_remains_mandatory_even_if_piece_hashes_are_valid(self):
         raw, desc = fixture()
         target = torrent.Release(NAME,len(DATA),SHA,URL)

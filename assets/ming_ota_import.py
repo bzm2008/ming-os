@@ -8,9 +8,9 @@ import os
 from pathlib import Path
 import pwd
 import re
+import secrets
 import stat
 import sys
-import tempfile
 
 
 class Refused(ValueError):
@@ -55,16 +55,22 @@ def import_file(source, uid, name, size, digest, destination):
     with os.fdopen(infd,"rb") as inp:
         item=os.fstat(inp.fileno())
         require(stat.S_ISREG(item.st_mode) and item.st_nlink==1 and item.st_uid==uid
-                and item.st_size==size,"not the invoking user's expected ISO")
+                and item.st_size==size and item.st_mode&0o022==0,"not the invoking user's expected ISO")
         destfd=open_directory(destination)
         try:
             st=os.fstat(destfd)
             require(st.st_uid==os.geteuid() and st.st_mode&0o022==0,"unsafe privileged cache")
-            if os.path.lexists(target):
-                existing=target.lstat()
+            try:
+                existing=os.stat(target.name,dir_fd=destfd,follow_symlinks=False)
+            except FileNotFoundError:
+                existing=None
+            if existing is not None:
                 require(stat.S_ISREG(existing.st_mode) and existing.st_nlink==1
-                        and existing.st_uid==os.geteuid(),"unsafe cached prefix")
-            fd,tmp=tempfile.mkstemp(dir=destination,prefix=".verified-personal-iso-")
+                        and existing.st_uid==os.geteuid() and existing.st_mode&0o022==0,
+                        "unsafe cached prefix")
+            tmp=".verified-personal-iso-"+secrets.token_hex(16)
+            fd=os.open(tmp,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,
+                       0o600,dir_fd=destfd)
             h=hashlib.sha256()
             remaining=size
             try:
@@ -78,13 +84,13 @@ def import_file(source, uid, name, size, digest, destination):
                     require(not inp.read(1) and h.hexdigest()==digest,"personal ISO SHA256 mismatch")
                     out.flush()
                     os.fsync(out.fileno())
-                os.replace(tmp,target)
+                os.replace(tmp,target.name,src_dir_fd=destfd,dst_dir_fd=destfd)
                 tmp=None
                 os.fsync(destfd)
                 return target
             finally:
                 if tmp is not None:
-                    os.unlink(tmp)
+                    os.unlink(tmp,dir_fd=destfd)
         finally:
             os.close(destfd)
 

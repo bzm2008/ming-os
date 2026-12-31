@@ -5274,6 +5274,7 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(self.update_bar)
         self.update_hybrid_cancel = None
         self.update_hybrid_prepared_sha = ""
+        self.update_hybrid_seen_sha = ""
         self.update_hybrid_cancel_button = Gtk.Button(label="取消下载", visible=False, halign=Gtk.Align.START)
         self.update_hybrid_cancel_button.connect("clicked", self.cancel_hybrid_download)
         box.append(self.update_hybrid_cancel_button)
@@ -5346,8 +5347,10 @@ class MingSettings(Adw.ApplicationWindow):
             target = str(status.get("new_version") or "")
             ready = self.update_action_state == "apply"
             hybrid_ready = ready and status.get("update_type") == "major"
-            if self.update_hybrid_prepared_sha != self.update_manifest_sha256:
+            if self.update_hybrid_seen_sha != self.update_manifest_sha256:
                 self.update_hybrid_prepared_sha = ""
+                self.update_hybrid_seen_sha = self.update_manifest_sha256
+                self.update_hybrid_switch.set_active(False)
             self.update_hybrid_switch.set_sensitive(hybrid_ready and self.update_hybrid_cancel is None)
             if not hybrid_ready:
                 self.update_hybrid_switch.set_active(False)
