@@ -12,7 +12,9 @@ import time
 SIDE, CASE, VIEW = sys.argv[1:]
 ROOT = Path.home()
 SOURCE = Path("/" + SIDE)
-OUT = Path("/out") / (VIEW + "-" + CASE + "-" + SIDE + ".json")
+REPEAT = os.getenv("PAPYRUS_QA_PAIR", "")
+assert REPEAT in ("", "1", "2", "3", "4", "5", "6")
+OUT = Path("/out") / (("repeat-" + REPEAT + "-" if REPEAT else "") + VIEW + "-" + CASE + "-" + SIDE + ".json")
 assert (sys.platform == "linux" and sys.flags.isolated and os.getuid() == os.geteuid() >= 1000
         and Path("/.dockerenv").is_file() and set(os.listdir("/sys/class/net")) == {"lo"}
         and os.getenv("MING_LIST_LAB") == "disposable" and ROOT.parent == Path("/tmp")
@@ -246,6 +248,17 @@ settle()
 editor_widgets = dict(title=window.editor_title, editor=window.editor,
                       manual=window.manual_btn, send=window.send_button, chat=window.chat)
 editor_geometry = geometry(window, editor_widgets)
+if REPEAT:
+    # Workload repetitions stop after the time-critical first document. The
+    # first pair in each scenario still exercises the full regression suite.
+    assert CASE == "search" and VIEW in ("normal", "large-text")
+    sampler.result()
+    checkpoint("repeat", passed=True, pair=REPEAT, first_draw_ms=first_frame_ms,
+               first_editor_visible_ms=editor_ms, home_memory=home_memory,
+               home_geometry=home_geometry, editor_geometry=editor_geometry,
+               home_frame_sha256=home_frame, home_widget_count=home_nodes)
+    window.destroy()
+    raise SystemExit(0)
 editor_frame = frame(window, "editor")
 sampler.phase = "editor-idle"
 editor_memory = steady()

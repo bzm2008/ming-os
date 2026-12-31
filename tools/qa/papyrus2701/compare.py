@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import statistics
 
 OUT = Path(sys.argv[1])
 pairs = (("normal", "search"), ("normal", "new"), ("normal", "ai"),
@@ -35,6 +36,21 @@ normal = [result["pairs"]["normal-" + case] for case in ("search", "new", "ai")]
 result["normal_median_home_pss_delta_kib"] = sorted(row["home_memory"]["pss_kib"]["delta"] for row in normal)[1]
 result["normal_median_home_uss_delta_kib"] = sorted(row["home_memory"]["uss_kib"]["delta"] for row in normal)[1]
 result["scope"] = "source-level GTK3 under Xvfb, same 2 GiB container; not installed VM or physical hardware"
+result["repeated_search"] = {}
+for view in ("normal", "large-text"):
+    rows = []
+    for suffix in [""] + ["repeat-%d-" % i for i in range(1, 7)]:
+        pair = [json.loads((OUT / (suffix + view + "-search-" + side + ".json")).read_bytes())
+                for side in ("baseline", "candidate")]
+        a, b = pair
+        assert a["passed"] and b["passed"] and a["home_widget_count"] > b["home_widget_count"]
+        assert all(a[k] == b[k] for k in ("home_geometry", "editor_geometry", "home_frame_sha256"))
+        rows.append([dict(draw=item["first_draw_ms"], editor=item["first_editor_visible_ms"],
+                          pss=item["home_memory"]["pss_kib"], uss=item["home_memory"]["uss_kib"])
+                     for item in pair])
+    result["repeated_search"][view] = {
+        "pairs": rows, "median_delta": {k: round(statistics.median(b[k]-a[k] for a, b in rows), 3)
+                                        for k in ("draw", "editor", "pss", "uss")}}
 result["passed"] = True
 (OUT / "paired.json").write_text(json.dumps(result, indent=2) + "\n")
 print(json.dumps(result, indent=2))

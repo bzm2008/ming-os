@@ -22,4 +22,13 @@ trial candidate search compact 1024x768 1
 trial baseline search compact 1024x768 1
 trial baseline search large-text 1920x1080 2
 trial candidate search large-text 1920x1080 2
+for i in 1 2 3 4 5 6; do
+    export PAPYRUS_QA_PAIR=$i
+    sides=(candidate baseline)
+    if (( i % 2 == 0 )); then sides=(baseline candidate); fi
+    for side in "${sides[@]}"; do
+        trial "$side" search normal 1280x800 1
+        trial "$side" search large-text 1920x1080 2
+    done
+done
 /usr/bin/python3 -IB /qa/compare.py /out
