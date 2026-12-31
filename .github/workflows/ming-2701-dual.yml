@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq 'dual-motion-01' tools/qa/dual2701/request
+          grep -Fxq 'dual-motion-02' tools/qa/dual2701/request
           tar -cf - desktop tools/qa/dual27/xorg.conf tools/qa/dual27/probe_dual.py \
             tools/qa/scaling27/probe.py tools/qa/motion2701/motion.py tools/qa/dual2701 \
             | docker build -t ming-dual2701 -f tools/qa/dual2701/Dockerfile -

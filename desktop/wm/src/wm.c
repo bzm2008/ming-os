@@ -1789,7 +1789,7 @@ static void present_motion(ming_wm_t *wm, ming_client_t *cl, ming_motion_kind_t 
         free(reply);
     }
     composite_transition(cl->frame ? cl->frame : cl->win, kind, client_monitor(wm, cl),
-                         &icon, wm->settings_path);
+                         &icon, wm->settings_path, cl->frame != XCB_NONE);
 }
 
 static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool iconic, bool initial)
@@ -2061,6 +2061,13 @@ static bool send_wm_delete(ming_wm_t *wm, ming_client_t *cl, uint32_t timestamp)
     }
     win = cl->win;
 
+    /* The server removes a reparented client's pixels from the frame
+     * before the WM sees UnmapNotify. Preserve just that surface once.
+     * This is never the signal to start a close transition. */
+    if (!wm->minimal && cl->frame && cl->motion_normal && !cl->fullscreen &&
+        !cl->agent_map_pending && !cl->showing_desktop_exempt && client_visible_here(wm, cl)) {
+        composite_prepare_close(cl->frame, wm->settings_path);
+    }
     if (!client_declares_delete(wm, win)) {
         /* ICCCM 4.2.8 最后手段：老式程序不认 WM_DELETE_WINDOW，只能杀连接。
          * 注意这会让客户端丢失未保存数据 —— 因此日志必须留痕（killed=1）。 */

@@ -738,7 +738,8 @@ void composite_note_configure(xcb_window_t win, xcb_window_t below, bool unsafe_
 void composite_invalidate_layout(void);
 void composite_focus_frame(xcb_window_t frame, const char *settings_path);
 void composite_transition(xcb_window_t top, ming_motion_kind_t kind, const ming_rect_t *monitor,
-                          const ming_rect_t *icon, const char *settings_path);
+                          const ming_rect_t *icon, const char *settings_path, bool framed);
+void composite_prepare_close(xcb_window_t frame, const char *settings_path);
 void composite_end_motion(void);
 /* 合成器：管理/放弃一个客户端窗口（wm.c 的 manage/unmanage 调用）。 */
 void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked, bool local_csd);

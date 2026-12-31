@@ -580,6 +580,13 @@ typedef struct {
         uint64_t start_ms;
         unsigned frames;
     } motion;
+    struct {
+        xcb_window_t frame;
+        xcb_pixmap_t pixmap;
+        xcb_render_picture_t pic;
+        ming_rect_t geom;
+        uint64_t deadline;
+    } closing;
 } comp_state_t;
 
 static comp_state_t g_comp;
@@ -666,8 +673,17 @@ static void motion_stop(comp_state_t *st, const char *event)
     memset(&st->motion, 0, sizeof(st->motion));
 }
 
+static void drop_close(comp_state_t *st)
+{
+    if (!st->closing.frame) { return; }
+    xcb_render_free_picture(st->c, st->closing.pic);
+    xcb_free_pixmap(st->c, st->closing.pixmap);
+    memset(&st->closing, 0, sizeof(st->closing));
+}
+
 void composite_end_motion(void)
 {
+    drop_close(&g_comp);
     motion_stop(&g_comp, "cancel");
 }
 
@@ -677,8 +693,37 @@ static bool motion_env(const char *name)
     return value && strcmp(value, "1") == 0;
 }
 
+/* One private, bounded X server pixmap. Never read the desktop, never
+ * include a sibling surface, and never wait for the application's reply.
+ * Cancelled or delayed requests have no visible effect and expire even
+ * when the event loop has no other work. */
+void composite_prepare_close(xcb_window_t frame, const char *settings_path)
+{
+    comp_state_t *st = &g_comp;
+    if (!st->active) { return; }
+    drop_close(st);
+    comp_client_t *cc = comp_find(st, frame);
+    if (!cc || !cc->pic || !cc->offscreen || !cc->mapped || !cc->root_visual ||
+        cc->fullscreen || cc->showing_desktop_hidden || st->any_fullscreen ||
+        !focus_animation_enabled(settings_path) || st->care_mode ||
+        motion_env("MING_LOW_RESOURCE") || motion_env("MING_LIGHTWEIGHT")) { return; }
+    ming_rect_t r = cc->geom;
+    if (r.w < 96 || r.h < 56 || r.w > 8192 || r.h > 8192 ||
+        (int64_t)r.w * r.h > 960000 || !composite_intersects(&r, &st->screen_rect)) { return; }
+    st->closing.frame = frame;
+    st->closing.geom = r;
+    st->closing.deadline = comp_now_ms() + 350;
+    st->closing.pixmap = xcb_generate_id(st->c);
+    st->closing.pic = xcb_generate_id(st->c);
+    xcb_create_pixmap(st->c, st->screen->root_depth, st->closing.pixmap,
+                      st->root, (uint16_t)r.w, (uint16_t)r.h);
+    xcb_render_create_picture(st->c, st->closing.pic, st->closing.pixmap, st->root_format, 0u, NULL);
+    xcb_render_composite(st->c, XCB_RENDER_PICT_OP_SRC, cc->pic, XCB_NONE, st->closing.pic,
+                         0, 0, 0, 0, 0, 0, (uint16_t)r.w, (uint16_t)r.h);
+}
+
 void composite_transition(xcb_window_t top, ming_motion_kind_t kind, const ming_rect_t *monitor,
-                          const ming_rect_t *icon, const char *settings_path)
+                          const ming_rect_t *icon, const char *settings_path, bool framed)
 {
     comp_state_t *st = &g_comp;
     if (!st->active || !ming_motion_duration(kind)) { return; }
@@ -688,7 +733,12 @@ void composite_transition(xcb_window_t top, ming_motion_kind_t kind, const ming_
         ((kind == MING_MOTION_RESTORE && st->motion.kind == MING_MOTION_MINIMIZE)
           || (outgoing && st->motion.kind && !st->motion.retained));
     ming_pose_t current = st->motion.last;
-    composite_end_motion();
+    motion_stop(st, "cancel");
+    bool framed_close = framed && kind == MING_MOTION_CLOSE;
+    if (!framed_close || st->closing.frame != top || comp_now_ms() >= st->closing.deadline) {
+        drop_close(st);
+        if (framed_close) { return; }
+    }
     if (!cc || !cc->pic || !cc->offscreen || !cc->mapped || cc->fullscreen ||
         cc->showing_desktop_hidden || st->any_fullscreen || !monitor ||
         !focus_animation_enabled(settings_path) || st->care_mode ||
@@ -713,11 +763,22 @@ void composite_transition(xcb_window_t top, ming_motion_kind_t kind, const ming_
         uint32_t index = 0;
         while (index < st->order_len && st->order[index].win != top) { index++; }
         if (index == st->order_len) { return; }
+        if (framed_close) {
+            ming_rect_t before = st->closing.geom;
+            if (before.x != r.x || before.y != r.y || before.w != r.w || before.h != r.h) {
+                drop_close(st);
+                return;
+            }
+            st->motion.pixmap = st->closing.pixmap;
+            st->motion.retained = st->closing.pic;
+            memset(&st->closing, 0, sizeof(st->closing));
+        } else {
+            st->motion.pixmap = cc->offscreen;
+            st->motion.retained = cc->pic;
+            cc->offscreen = cc->pic = XCB_NONE;
+            st->releases++;
+        }
         st->motion.below = index ? st->order[index - 1].win : XCB_NONE;
-        st->motion.pixmap = cc->offscreen;
-        st->motion.retained = cc->pic;
-        cc->offscreen = cc->pic = XCB_NONE;
-        st->releases++;
     }
     st->motion.win = top;
     st->motion.kind = kind;
@@ -1153,6 +1214,11 @@ static bool frame_pending(const comp_state_t *st)
 
 int composite_wait_ms(int idle_ms)
 {
+    if (g_comp.closing.frame) {
+        uint64_t now = comp_now_ms();
+        int remain = now < g_comp.closing.deadline ? (int)(g_comp.closing.deadline - now) : 0;
+        if (idle_ms < 0 || remain < idle_ms) { idle_ms = remain; }
+    }
     if (!frame_pending(&g_comp)) {
         return idle_ms;
     }
@@ -1165,6 +1231,10 @@ void composite_poll(void)
 {
     comp_state_t *st = &g_comp;
 
+    if (st->closing.frame && comp_now_ms() >= st->closing.deadline) {
+        drop_close(st);
+        xcb_flush(st->c);
+    }
     if (!frame_pending(st)) {
         return;             /* 硬指标：无 damage 不重绘 */
     }
@@ -1520,6 +1590,7 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked,
     if (!st->active) {
         return;
     }
+    if (win == st->closing.frame) { drop_close(st); }
     if (tracked) {
         if (st->motion.win == win) { composite_end_motion(); }
         if (comp_find(st, win) != NULL) {
@@ -1577,6 +1648,11 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
         if (cc == NULL) {
             return;
         }
+    }
+    if (st->closing.frame == win &&
+        (!mapped || fullscreen || cc->geom.x != geom->x || cc->geom.y != geom->y ||
+         cc->geom.w != geom->w || cc->geom.h != geom->h)) {
+        drop_close(st);
     }
     if (st->motion.win == win && !st->motion.retained &&
         (!mapped || fullscreen || cc->geom.x != geom->x || cc->geom.y != geom->y ||
