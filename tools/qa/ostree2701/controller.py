@@ -16,7 +16,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from ostree_deploy import REF, REMOTE, OfflineSysroot, Release, require, run
+from ostree_deploy import REF, REMOTE, OfflineSysroot, Release, require, require_maintenance_guest, run
 
 LAB = Path("/lab")
 ROOT = Path("/target")
@@ -246,11 +246,8 @@ def upgrade(stage):
 
 
 if __name__ == "__main__":
-    require(os.geteuid() == 0 and Path.cwd() == LAB and socket.if_nameindex() == [(1, "lo")]
-            and Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingTreeQA"
-            and Path("/sys/block/vdb/serial").read_text().strip() == "MINGTREE-TARGET"
-            and ROOT.is_mount() and os.stat("/dev/vdb").st_rdev == ROOT.stat().st_dev
-            and sys.argv[1] in ("seed", "cut", "update", "promote"), "not in the isolated guest")
+    require_maintenance_guest(ROOT)
+    require(Path.cwd() == LAB and sys.argv[1] in ("seed", "cut", "update", "promote"), "bad stage")
     if sys.argv[1] == "seed":
         prepare()
     else:

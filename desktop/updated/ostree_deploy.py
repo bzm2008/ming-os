@@ -8,6 +8,7 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import socket
 import stat
 import subprocess
 
@@ -74,14 +75,25 @@ def parse_bls(text):
     return dict(priority=int(fields["version"]), link=links[0], linux=fields["linux"], initrd=fields["initrd"])
 
 
+def require_maintenance_guest(root):
+    # This pilot has no production installer. Fail before even reading repo
+    # configuration on a workstation, a booted target, or a second real disk.
+    require(root == Path("/target") and os.geteuid() == 0 and root.is_mount()
+            and root.resolve(strict=True) == root and root.stat().st_dev != Path("/").stat().st_dev,
+            "not a separate offline sysroot")
+    require(socket.if_nameindex() == [(1, "lo")]
+            and Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingTreeQA"
+            and Path("/sys/block/vda/serial").read_text().strip() == "MINGTREE-CONTROL"
+            and Path("/sys/block/vdb/serial").read_text().strip() == "MINGTREE-TARGET"
+            and os.stat("/dev/vdb").st_rdev == root.stat().st_dev, "not in isolated maintenance guest")
+
+
 class OfflineSysroot:
     """Single-writer maintenance environment, never the running root."""
 
     def __init__(self, root):
         self.root = Path(root)
-        require(os.geteuid() == 0 and self.root.is_absolute() and self.root != Path("/")
-                and self.root.resolve(strict=True) == self.root and self.root.is_mount()
-                and self.root.stat().st_dev != Path("/").stat().st_dev, "not a separate offline sysroot")
+        require_maintenance_guest(self.root)
         info = self.root.stat()
         require(info.st_uid == 0 and info.st_mode & 0o022 == 0, "unsafe sysroot ownership")
         self.repo = self.root / "ostree/repo"

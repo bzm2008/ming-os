@@ -36,8 +36,9 @@ options {' '.join(tree.KARGS)} ostree={LINK}
 
 class Contracts(unittest.TestCase):
     def test_host_root_not_supported(self):
-        with self.assertRaises(tree.Refused):
-            tree.OfflineSysroot("/")
+        for path in ("/", "/home", "/target/../target", ".", "/var/tmp"):
+            with self.assertRaises(tree.Refused):
+                tree.OfflineSysroot(path)
 
     def test_chain(self):
         A.validate(None)
