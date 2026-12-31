@@ -16,6 +16,20 @@ commit=${BASH_REMATCH[1]}
 [[ $(stat -c '%d:%i' /var) == "$(stat -c '%d:%i' /sysroot/ostree/deploy/ming/var)" ]]
 [[ -d /var/lib/lightdm && -s /var/lib/dpkg/status && -d /var/log ]]
 echo QA_VAR_OK
+if [[ -d /sys/firmware/efi ]]; then
+    flags=(/sys/firmware/efi/efivars/SecureBoot-*)
+    modes=(/sys/firmware/efi/efivars/SetupMode-*)
+    test "${#flags[@]}" = 1 && test "${#modes[@]}" = 1
+    [[ $(od -An -tu1 -j4 -N1 "${flags[0]}" | xargs) == 1 &&
+       $(od -An -tu1 -j4 -N1 "${modes[0]}" | xargs) == 0 ]]
+    mode=$(cat /sys/kernel/security/lockdown)
+    case "$mode" in
+        'none [integrity] confidentiality') kind=integrity ;;
+        'none integrity [confidentiality]') kind=confidentiality ;;
+        *) false ;;
+    esac
+    echo "QA_SECURE_NATIVE 1 0 $kind"
+fi
 [[ $(findmnt -nro UUID -T /home) == "$(cat /etc/ming-tree-home)" ]]
 [[ $(findmnt -nro UUID -T /) == "$(cat /etc/ming-tree-root)" ]]
 [[ $(cat /home/mingtester/.config/ming-os/oobe-account-done) == configured ]]

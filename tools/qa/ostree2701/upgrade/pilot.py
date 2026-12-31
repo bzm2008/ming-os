@@ -18,6 +18,10 @@ import continuity_checks
 import preservation_checks
 import preservation_pin
 
+SECURE = None
+if os.environ.get("MING_TREE_UEFI_SECURE") == "1":
+    import secure as SECURE
+
 ADDON = "/grub/custom.cfg"
 LAB = "/mingtester/.tree-upgrade"
 ENTRY = "/mingtester/.config/autostart/ming-tree-upgrade.desktop"
@@ -30,7 +34,8 @@ def sha(path):
 
 
 def prepare(vm):
-    vm.report.update(scope="C23 installed A to 27.0.1 C04 OSTree on private B, original BIOS GRUB + removable addon",
+    vm.report.update(scope="C23 installed A to 27.0.1 C04 OSTree on private B, original " +
+                           ("UEFI enrolled GRUB + full ESP" if SECURE else "BIOS GRUB") + " + removable addon",
                      optical_bootstrap=False, session={}, disk_only=[], native_checks={},
                      previous_ostree_boot=False, production_ota=False)
     observe.save(vm, "verify-new")
@@ -151,6 +156,8 @@ def live(vm, stage, records, text):
 
 def plain_boot(vm, stage):
     disks = [d["inserted"] for d in vm.call("query-block") if "inserted" in d]
+    if SECURE:
+        disks = [d for d in disks if not d["file"].endswith(".fd")]
     require(len(disks) == 1 and disks[0]["file"] == str(vm.disk) and not disks[0]["ro"], "unexpected medium")
     vm.report["disk_only"].append(stage)
 
@@ -186,10 +193,17 @@ def profile(vm, g, stage, uid, gid):
         raise ValueError("missing authenticated user readback")
     preservation_checks.entry(g, path, uid, gid, 0o600)
     receipt = json.loads(g.read_file(path))
+    firmware = receipt.pop("secure", None)
+    if SECURE:
+        require(SECURE.session(firmware), "non-enrolled Secure Boot user session")
+    else:
+        require(firmware is None, "BIOS pilot unexpectedly reported EFI")
     require(receipt == dict(stage=stage, slot=slot, action=action, uid=uid,
                             version="27.0.1" if slot == "B" else "27.0.0"), "actual login differs")
     item = continuity_checks.verify_home(g, stage not in ("baseline", "fallback"))
     vm.report["session"][stage] = dict(**receipt, profile=item)
+    if SECURE:
+        vm.report["session"][stage]["secure"] = firmware
     if stage == "trial":
         continuity_checks.compare_edits(vm.report["session"]["baseline"]["profile"], item)
     if stage in ("rollback", "return", "restored"):

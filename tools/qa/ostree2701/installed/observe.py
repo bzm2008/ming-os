@@ -200,14 +200,18 @@ def firmware(vm, stage):
     upgrade = getattr(vm, "upgrade", None)
     media_args = ["-boot", "order=c,strict=on"] if upgrade else [
         "-cdrom", TOOLS / "selector.iso", "-boot", "order=d,strict=on"]
+    secure = getattr(vm, "secure_module", None)
+    if secure:
+        secure.check_enrollment(vm)
+    machine = "q35,accel=kvm,smm=on" if secure else "q35,accel=kvm"
     vm.proc = subprocess.Popen([
-        "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "4096",
+        "qemu-system-x86_64", "-machine", machine, "-cpu", "host", "-m", "4096",
         "-smp", "4", "-vga", "std", "-display", "none", "-nic", "none",
         "-device", "qemu-xhci", "-device", "usb-tablet", "-qmp", f"unix:{vm.monitor},server=on,wait=off",
         "-serial", f"file:{serial}", "-smbios", "type=1,manufacturer=QEMU,product=MingTreeInstalled",
         "-drive", f"if=none,id=target,file={vm.disk},format=qcow2",
         "-device", "virtio-blk-pci,drive=target,serial=MINGQA-INSTALLED",
-        *media_args], stdin=subprocess.DEVNULL)
+        *vm.flags, *media_args], stdin=subprocess.DEVNULL)
     for _ in range(150):
         vm.alive()
         if vm.monitor.exists():
@@ -220,6 +224,13 @@ def firmware(vm, stage):
     require("QMP" in json.loads(vm.stream.readline()), "missing monitor")
     vm.call("qmp_capabilities")
     disks = [d["inserted"] for d in vm.call("query-block") if "inserted" in d]
+    if secure:
+        pflash = {str(secure.CODE): True, str(vm.nvram): False}
+        for item in disks:
+            if item["file"].endswith(".fd"):
+                require(item["file"] in pflash and item["ro"] == pflash[item["file"]],
+                        "unverified enrolled flash")
+        disks = [item for item in disks if not item["file"].endswith(".fd")]
     expected_media = {(str(vm.disk), False)}
     if not upgrade:
         expected_media.add((str(TOOLS / "selector.iso"), True))
@@ -237,12 +248,17 @@ def firmware(vm, stage):
     vm.report["firmware"][stage] = labels[:25]
     vm.report.setdefault("var", {})[stage] = {
         "bound_by_lab": "QA_VAR_BOUND" in text, "matched_by_inode": "QA_VAR_OK" in text}
-    save(vm, stage + "-bios")
+    save(vm, stage + ("-uefi" if secure else "-bios"))
     expected = ["MING_TREE_BIOS", "MING_TREE_CONSUMED", "MING_TREE_PICK_B", "MING_TREE_PREPARED",
                 "MING_TREE_ROOT", "MING_TREE_FILE", "MING_TREE_FILE", "MING_TREE_FILE"]
     expected += ["MING_TREE_REJECT", "MING_TREE_BIOS", "MING_TREE_PICK_A"] if stage == "fallback" else ["MING_TREE_OK"]
     require(labels == expected and "MING_TREE_ROOT " + vm.commit in text, "firmware did not enter selected tree")
     records = {path: value for value, path in re.findall(r"MING_TREE_FILE ([0-9a-f]{64}) +(/[^\s]+)", text)}
+    if secure:
+        secure_lines = re.findall(r"^QA_SECURE_NATIVE (1) (0) (integrity|confidentiality)$", text, re.M)
+        require(len(secure_lines) == 1, "native B did not prove EFI runtime Secure Boot and lockdown")
+        vm.report.setdefault("native_secure", {})[stage] = dict(
+            SecureBoot=1, SetupMode=0, lockdown=secure_lines[0][2])
     if upgrade:
         upgrade.live(vm, stage, records, text)
     else:
@@ -253,6 +269,9 @@ def exercise(vm, secret):
     save(vm, "initial-desktop")
     run.normal_power(vm, "shutdown")
     inspect(vm, "installed")
+    secure = getattr(vm, "secure_module", None)
+    if secure:
+        secure.pressure(vm)
     free = shutil.disk_usage(vm.work).free
     vm.report["free_before_deploy"] = free
     require(free >= 9 * 1024**3, "insufficient disposable runner space")
@@ -302,6 +321,13 @@ def exercise(vm, secret):
             require(any(e["event"] == "RESET" and e["data"].get("guest") for e in events), "no guest reset")
             vm.report["same_process_fallback"] = True
         inspect(vm, stage)
+        if secure:
+            secure.audit(vm, stage, remove=(stage == "restored"))
+    if secure:
+        require(set(vm.report["native_secure"]) == {"fallback", "trial", "return"}
+                and set(vm.report["esp_lab"]["checks"]) == set(stages)
+                and vm.report["esp_lab"]["test_file_removed"], "incomplete enrolled EFI pressure lab")
+        vm.report["secure_boot"] = True
     if upgrade:
         upgrade.finish(vm)
     vm.report["passed"] = True
@@ -309,10 +335,12 @@ def exercise(vm, secret):
 
 
 def main(upgrade=None):
+    secure = getattr(upgrade, "SECURE", None)
+    ref = secure.BRANCH if secure else "refs/heads/codex/ming-os-27-0-1"
     require(__debug__ and sys.platform == "linux" and os.geteuid() == 0 and owner_probe.private_network()
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
-            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1"
+            and os.environ.get("GITHUB_REF") == ref
             and os.environ.get("GITHUB_ACTIONS") == "true" and Path("/dev/kvm").is_char_device()
             and BASE.resolve() == BASE, "requires isolated hosted CI")
     for name in ("kernel", "initrd", "controller.img", "selector.iso", "versions"):
@@ -325,7 +353,7 @@ def main(upgrade=None):
         private = work / "private"
         private.mkdir(mode=0o700)
         shutil.copyfile(iso.parent / "build.json", private / "build.json")
-        vm = run.VM(work, private, "bios", 4096)
+        vm = run.VM(work, private, "uefi" if secure else "bios", 4096)
         vm.ab_check = "native-tree"
         vm.metrics = vm.extended = vm.interaction_check = vm.observe_display = False
         vm.performance_check = None
@@ -334,6 +362,8 @@ def main(upgrade=None):
                          media=info, tools=(TOOLS / "versions").read_text(), events=[], reads={}, firmware={},
                          public_update=False, physically_installed=False, production_grub_replaced=False,
                          secure_boot=False, network=False)
+        if secure:
+            secure.setup(vm)
         if upgrade:
             vm.upgrade = upgrade
             upgrade.prepare(vm)

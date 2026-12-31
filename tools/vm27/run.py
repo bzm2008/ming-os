@@ -77,6 +77,10 @@ class VM:
                 '-device','qemu-xhci','-device','usb-tablet','-qmp',f'unix:{self.monitor},server=on,wait=off',
                 '-drive',f'file={self.disk},if=virtio,format=qcow2',
                 '-serial',f'file:{self.work}/{name}.serial',*self.flags]
+        if getattr(self, 'native_secure_boot', False):
+            if self.firmware != 'uefi' or nic != 'none':
+                raise ValueError('enrolled OVMF may only run within the private UEFI test')
+            args[args.index('-machine') + 1] = 'q35,accel=kvm,smm=on'
         if (getattr(self,'resume_check',False) and self.firmware=='bios'
                 and os.environ.get('SLEEP_VARIANT')=='legacy_pc'):
             args[args.index('-machine')+1]='pc,accel=kvm'

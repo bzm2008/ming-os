@@ -33,9 +33,20 @@ def main():
     assert actual == slot and version == {"A": "27.0.0", "B": "27.0.1"}[slot]
     sys.path[:0] = ["/usr/local/lib/ming-os/ming-tools", "/usr/lib/ming-os"]
     runpy.run_path(str(LAB / "continuity.py"))["exercise"](HOME, action)
+    receipt = dict(stage=stage, slot=slot, action=action, version=version, uid=os.getuid())
+    if Path("/sys/firmware/efi").is_dir():
+        efi = Path("/sys/firmware/efi/efivars")
+        boot, = efi.glob("SecureBoot-*")
+        setup, = efi.glob("SetupMode-*")
+        value, mode = boot.read_bytes(), setup.read_bytes()
+        assert value in (b"\x07\x00\x00\x00\x01", b"\x06\x00\x00\x00\x01")
+        assert mode in (b"\x07\x00\x00\x00\x00", b"\x06\x00\x00\x00\x00")
+        lockdown = Path("/sys/kernel/security/lockdown").read_text().strip()
+        assert lockdown in ("none [integrity] confidentiality", "none integrity [confidentiality]")
+        receipt["secure"] = dict(SecureBoot=1, SetupMode=0, lockdown=lockdown)
     with (LAB / (stage + ".ok")).open("x") as f:
         os.fchmod(f.fileno(), 0o600)
-        json.dump(dict(stage=stage, slot=slot, action=action, version=version, uid=os.getuid()), f)
+        json.dump(receipt, f)
         f.flush()
         os.fsync(f.fileno())
 
