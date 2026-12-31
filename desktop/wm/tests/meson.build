@@ -272,3 +272,10 @@ if xcb_res_dep.found() and host_machine.system() == 'linux'
     install: false,
   )
 endif
+
+window_motion_test = executable(
+  'test-window-motion', 'test-window-motion.c',
+  include_directories: include_directories('../include'),
+  install: false,
+)
+test('window-motion', window_motion_test, suite: 'wm', timeout: 15)
