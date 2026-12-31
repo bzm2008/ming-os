@@ -34,6 +34,10 @@ install -d /target/usr/lib/ming-os/lightdm27/art
 install -m644 "$login/"*.py /target/usr/lib/ming-os/lightdm27/
 install -m644 "$login/art/"* /target/usr/lib/ming-os/lightdm27/art/
 python3 tools/iso27/install-assets.py /target
+for cue in login notify warning volume test; do
+    install -Dm644 "assets/sounds27/$cue.wav" "/target/usr/share/sounds/ming/$cue.wav"
+done
+install -Dm644 assets/sounds27/README.md /target/usr/share/doc/ming-os/sound-assets.md
 stage=/target/tmp/ming-build
 mkdir -p "$stage/apps" "$stage/tools"
 cp -a tools/iso27-apps "$stage/tools/"

@@ -32,6 +32,13 @@ FORBIDDEN = (
     'var/lib/systemd/random-seed', 'tmp/ming-build', 'usr/sbin/policy-rc.d',
 )
 MUST_MATCH = {
+    'usr/lib/ming-os/ming_shell/sounds27.py': 'desktop/shell/ming_shell/sounds27.py',
+    'usr/share/doc/ming-os/sound-assets.md': 'assets/sounds27/README.md',
+    'usr/share/sounds/ming/login.wav': 'assets/sounds27/login.wav',
+    'usr/share/sounds/ming/notify.wav': 'assets/sounds27/notify.wav',
+    'usr/share/sounds/ming/warning.wav': 'assets/sounds27/warning.wav',
+    'usr/share/sounds/ming/volume.wav': 'assets/sounds27/volume.wav',
+    'usr/share/sounds/ming/test.wav': 'assets/sounds27/test.wav',
     'usr/libexec/ming-owner-install': 'tools/iso27/owner/install',
     'usr/libexec/ming-owner-init': 'tools/iso27/owner/owner.py',
     'usr/libexec/ming-owner-view': 'tools/iso27/owner/view.py',

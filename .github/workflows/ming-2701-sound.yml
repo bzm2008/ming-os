@@ -1,0 +1,37 @@
+name: Ming 27.0.1 private sound output recordings
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/sound2701/request']
+permissions:
+  contents: read
+jobs:
+  recording:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Create a disposable two-output system with no real devices
+        run: |
+          set -euo pipefail
+          mkdir -m700 "$RUNNER_TEMP/audio"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/audio/commit.txt"
+          docker build -t ming-sound-test --build-arg QA_UID="$(id -u)" tools/qa/sound2701
+      - name: Record and compare actual PCM through two independent virtual sinks
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,size=400m --tmpfs /run:rw,nosuid,nodev,size=32m \
+            -v "$PWD:/source:ro" -v "$PWD/assets/sounds27:/usr/share/sounds/ming:ro" \
+            -v "$RUNNER_TEMP/audio:/proof" ming-sound-test
+          jq -e '.passed and .virtual and .physical==false' "$RUNNER_TEMP/audio/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2701-audio-pcm
+          path: ${{ runner.temp }}/audio/
+          retention-days: 14
+          if-no-files-found: warn
