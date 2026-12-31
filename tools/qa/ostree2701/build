@@ -1,0 +1,49 @@
+#!/bin/bash
+# Fresh non-device files only, inside the disposable Debian CI container.
+set -Eeuo pipefail
+[[ -f /.dockerenv && -d /out && ! -e /out/controller.img && ! -e /out/target.img ]]
+apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
+    linux-image-cloud-amd64 initramfs-tools kmod busybox-static cpio gzip iproute2 python3 \
+    genext2fs ostree gnupg gpgv
+# Only extract prepare-root. Never register the package's GRUB/dracut hooks on the runner.
+mkdir /packages
+(cd /packages && apt-get -o Acquire::Retries=3 download ostree-boot && dpkg-deb -x ostree-boot_*.deb /)
+test -x /usr/lib/ostree/ostree-prepare-root
+cat >/etc/initramfs-tools/hooks/ming-qa <<'HOOK'
+#!/bin/sh
+[ "$1" != prereqs ] || exit 0
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/lib/ostree/ostree-prepare-root
+HOOK
+cat >/etc/initramfs-tools/scripts/init-bottom/ming-qa <<'HOOK'
+#!/bin/sh
+[ "$1" != prereqs ] || exit 0
+case " $(cat /proc/cmdline) " in
+    *" ostree=/ostree/boot."*)
+        /usr/lib/ostree/ostree-prepare-root "${rootmnt}" || { echo MING_PREPARE_FAILED; exit 1; }
+        echo MING_PREPARE_OK
+        ;;
+esac
+HOOK
+chmod +x /etc/initramfs-tools/{hooks,scripts/init-bottom}/ming-qa
+kernel=(/boot/vmlinuz-*)
+[[ ${#kernel[@]} == 1 ]]
+release=${kernel[0]#/boot/vmlinuz-}
+mkinitramfs -o /out/initrd "$release"
+lsinitramfs /out/initrd > /tmp/contents
+grep -x usr/lib/ostree/ostree-prepare-root /tmp/contents
+install -m644 "${kernel[0]}" /out/kernel
+install -d /image/{lab,dev,sys,proc,tmp,run,target} /empty
+cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /image/
+cp /out/{kernel,initrd} /image/lab/
+install -m644 /src/{controller.py,guest-init} /module/ostree_deploy.py /image/lab/
+install -m755 /src/controller-init /image/init
+printf '%s\n' "$release" >/image/lab/kernel-release
+printf '127.0.0.1 localhost\n' >/image/etc/hosts
+: >/image/etc/resolv.conf
+genext2fs -z -B 4096 -b 786432 -N 120000 -d /image /out/controller.img
+genext2fs -z -B 4096 -b 393216 -N 64000 -d /empty /out/target.img
+chmod 644 /out/{controller.img,target.img,kernel,initrd}
+dpkg-query -W linux-image-cloud-amd64 ostree gnupg initramfs-tools genext2fs >/out/versions
+dpkg-deb -f /packages/ostree-boot_*.deb Package Version >>/out/versions

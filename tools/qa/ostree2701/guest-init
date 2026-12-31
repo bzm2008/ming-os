@@ -1,0 +1,69 @@
+#!/bin/busybox sh
+# The init process IN the selected deployment, not an initramfs stub.
+set -eu
+export PATH=/usr/bin:/bin
+exec </dev/console >/dev/console 2>&1
+trap 'busybox sync; busybox reboot -f' EXIT
+test "$$" = 1
+busybox grep -q ' /proc proc ' /proc/mounts 2>/dev/null || busybox mount -t proc proc /proc
+busybox grep -q ' /sys sysfs ' /proc/mounts || busybox mount -t sysfs sysfs /sys
+test "$(busybox cat /sys/class/dmi/id/product_name)" = MingTreeQA
+test "$(busybox cat /sys/block/vda/serial)" = MINGTREE-TARGET
+test ! -b /dev/vdb
+test "$(busybox ls /sys/class/net)" = lo
+busybox grep -q ' /usr [^ ]* ro,' /proc/mounts
+busybox grep -q ' /sysroot ' /proc/mounts
+if ! busybox grep -q ' /var ' /proc/mounts; then
+    busybox mount --bind /sysroot/ostree/deploy/ming/var /var
+fi
+phase=$(busybox sed -n 's/.*ming.phase=\([a-z]*\).*/\1/p' /proc/cmdline)
+link=$(busybox sed -n 's/.*ostree=\([^ ]*\).*/\1/p' /proc/cmdline)
+deployment=$(busybox readlink -f "/sysroot$link")
+test "$(busybox stat -c '%d:%i' "$deployment")" = "$(busybox stat -c '%d:%i' /)"
+commit=$(busybox basename "$deployment")
+version=$(busybox cat /usr/lib/ming-generation)
+test "$(busybox cat /etc/ming-policy)" = "policy-$version"
+test "$(busybox cat /etc/passwd)" = "owner:x:1000:1000::/home/owner:/bin/sh"
+test "$(busybox cat /etc/site)" = "preserve-local"
+test "$(busybox cat /var/lib/ming/oobe)" = "done"
+test "$(busybox stat -c '%u:%g:%a' /home/owner)" = 1000:1000:700
+echo "MING_MOUNT $phase $version ${commit%%.*}"
+cd /home/owner
+umask 077
+put() {
+    printf '%s' "$2" > "$1.tmp"
+    busybox chown 1000:1000 "$1.tmp"
+    busybox mv "$1.tmp" "$1"
+}
+check() {
+    test "$(busybox stat -c '%u:%g:%a' "$1")" = 1000:1000:600
+    test "$(busybox cat "$1")" = "$2"
+    echo "MING_FILE $phase $(busybox sha256sum "$1")"
+}
+case "$phase:$version" in
+    first:1)
+        test ! -e before.txt
+        put before.txt 'owner-before'
+        put state.json '{"dock":"three"}'
+        ;;
+    recover:1|fallback:1|rollback:1|return:2) ;;
+    failed:2)
+        echo "MING_UNHEALTHY $phase"
+        exit 0
+        ;;
+    trial:2)
+        check before.txt 'owner-before'
+        check state.json '{"dock":"three"}'
+        test ! -e after.txt
+        put after.txt 'owner-after'
+        put state.json '{"dock":"unified"}'
+        ;;
+    *) exit 3 ;;
+esac
+check before.txt 'owner-before'
+case "$phase" in
+    first|recover|fallback) check state.json '{"dock":"three"}' ;;
+    *) check after.txt 'owner-after'; check state.json '{"dock":"unified"}' ;;
+esac
+busybox sync
+echo "MING_HEALTHY $phase"
