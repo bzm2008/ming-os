@@ -16,6 +16,7 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "vm27"))
+sys.path.insert(0, str(HERE))
 import ab_probe
 import initial_owner
 import run

@@ -17,6 +17,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from manual import Lab, GIB, PINS, editor, find, fixture, forward_button, host, image, require, run, show_manual_table, guestfs, ocr
 import ab_probe
 

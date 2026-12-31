@@ -8,6 +8,7 @@ import sys
 import tempfile
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from floor import Lab, GIB, BASE, ab_probe, guestfs, image_size, run, require, shutdown
 from floor_ota import proof
 from manual import PINS

@@ -32,7 +32,7 @@ jobs:
           test "$RUNNER_TEMP" = /home/runner/work/_temp
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -c /dev/kvm
-          grep -Exq 'disk-floor-[0-9]{2}' tools/qa/installer2702/floor-request
+          grep -Exq 'disk-floor-[0-9]{2}(-aux)?' tools/qa/installer2702/floor-request
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ISO_RUN" |
             jq -e --arg src "$ISO_COMMIT" '.head_repository.full_name=="bzm2008/ming-os" and .event=="push"
                 and .head_sha==$src and .head_branch=="codex/ming-os-27-0-1" and .path==".github/workflows/ming-2701-iso.yml"'
@@ -65,7 +65,9 @@ jobs:
         run: |
           set -euo pipefail
           overall=0
-          for size in 27.99 28 retail32 32 48; do
+          sizes=(27.99 28 retail32 32 48)
+          if grep -Eq -- '-aux$' tools/qa/installer2702/floor-request; then sizes=(28); fi
+          for size in "${sizes[@]}"; do
             sudo timeout --kill-after=10s 1100s unshare --net -- env -i \
               PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
               GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
