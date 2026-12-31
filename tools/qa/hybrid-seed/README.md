@@ -108,3 +108,10 @@ CI assertions and report require final SHA256, transport evidence, overlap
 and cap, memory, wrong-hash tracker rejection, successful fallback, qdisc.
 A CI failure is not evidence of complete interoperability. No tests here
 establish real public Aliyun routing, strict NAT or production authorization.
+
+2027-01-01 checkpoint: [QA-results.md](QA-results.md) records the successful
+same-instance TCP/uTP/RTC transport evidence and the successful synchronized
+64MiB pair-only run, exact capped veth measurements, and limits of the failed
+automatic built-in fallback. The latest request token runs only synchronized
+pair QA; prior 32MiB standalone transport evidence remains the separate
+historical run. The website / OTA explicit R2 fallback is a separate test.
