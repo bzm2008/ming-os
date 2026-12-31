@@ -419,8 +419,8 @@ def verify_live(root: "Path | str" = "/", source: "Path | str | None" = None) ->
                 if _yaml_scalar(block, "mountPoint") != mountpoint:
                     expected_mount = mountpoint if mountpoint is not None else "no mount point"
                     errors.append(f"Calamares A/B {label} must use {expected_mount}")
-            if required != "32":
-                errors.append("Calamares A/B install must require 32 GB")
+            if required != "28":
+                errors.append("Calamares A/B install must require 28 GiB")
     elif install_mode == "dual_boot_preserve":
         if initial_choice != "none":
             errors.append("Calamares dual-boot mode must require manual partition selection")
@@ -455,8 +455,8 @@ def verify_live(root: "Path | str" = "/", source: "Path | str | None" = None) ->
                     f"Calamares legacy MBR {label} must use "
                     f"{mountpoint if mountpoint is not None else 'no mount point'}"
                 )
-        if _yaml_scalar(partition, "requiredStorage") != "32":
-            errors.append("Calamares legacy MBR install must require 32 GB")
+        if _yaml_scalar(partition, "requiredStorage") != "28":
+            errors.append("Calamares legacy MBR install must require 28 GiB")
         if "MING-ESP" in partition or "MING-BIOSBOOT" in partition:
             errors.append("Calamares legacy MBR layout must not contain ESP or BIOS Boot partitions")
     unpack_source = _yaml_scalar(unpackfs, "source")

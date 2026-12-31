@@ -133,7 +133,7 @@ class InstallerModeTests(unittest.TestCase):
         self.assertIn('mountPoint: "/boot/efi"', partition)
         self.assertIn('name: "MING-ROOT-A"', partition)
         self.assertIn('name: "MING-ROOT-B"', partition)
-        self.assertIn("requiredStorage: 32", partition)
+        self.assertIn("requiredStorage: 28", partition)
         self.assertIn("minSize: 10G", partition)
         self.assertIn("minSize: 6G", partition)
         self.assertIn("allowManualPartitioning: false", partition)
@@ -164,14 +164,14 @@ class InstallerModeTests(unittest.TestCase):
         self.assertIn('name: "MING-ROOT-A"', partition)
         self.assertIn('name: "MING-ROOT-B"', partition)
         self.assertIn('name: "MING-HOME"', partition)
-        self.assertIn("requiredStorage: 32", partition)
+        self.assertIn("requiredStorage: 28", partition)
         self.assertNotIn("MING-BIOSBOOT", partition)
         self.assertNotIn("MING-ESP", partition)
 
-    def test_blank_ab_minimum_partition_budget_fits_32_gib_requirement(self):
+    def test_blank_ab_minimum_partition_budget_fits_28_gib_requirement(self):
         mode = load_mode()
         partition = mode.partition_config("blank_ab", firmware="bios")
-        self.assertIn("requiredStorage: 32", partition)
+        self.assertIn("requiredStorage: 28", partition)
         self.assertEqual(2, partition.count("minSize: 10G"))
         self.assertEqual(1, partition.count("minSize: 6G"))
         self.assertNotIn("minSize: 14G", partition)

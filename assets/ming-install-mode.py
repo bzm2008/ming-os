@@ -115,7 +115,7 @@ BLANK_AB_LAYOUT_TAIL = """
     mountPoint: "/home"
     size: 100%
     minSize: 6G
-requiredStorage: 32
+requiredStorage: 28
 allowManualPartitioning: false
 """
 
@@ -171,7 +171,7 @@ partitionLayout:
     mountPoint: "/home"
     size: 100%
     minSize: 6G
-requiredStorage: 32
+requiredStorage: 28
 allowManualPartitioning: false
 """
 
