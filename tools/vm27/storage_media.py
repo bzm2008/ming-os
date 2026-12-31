@@ -195,9 +195,10 @@ def _extra_parts(work):
     return parts, evidence
 
 
-def create(root, *, diagnostic=None):
+def create(root, *, diagnostic=None, windows_only=False):
     _private_ci(root)
-    sizes = dict(SIZES)
+    check(not windows_only or diagnostic is None)
+    sizes = {"windows": SIZES["windows"]} if windows_only else dict(SIZES)
     if diagnostic is not None:
         check(type(diagnostic) is dict and not diagnostic)
         sizes["legacy"] = EXTENDED_MIB
@@ -205,8 +206,10 @@ def create(root, *, diagnostic=None):
         work = Path(scratch)
         with (work / "Evidence.txt").open("xb") as stream:
             stream.write(TEXT)
-        parts = {fs: _partition(work, fs, size) for fs, size in
-                 (("ntfs", 64), ("vfat", 32), ("exfat", 64))}
+        filesystems = [("ntfs", 64), ("vfat", 32)]
+        if not windows_only:
+            filesystems.append(("exfat", 64))
+        parts = {fs: _partition(work, fs, size) for fs, size in filesystems}
         if diagnostic is not None:
             variants, facts = _extra_parts(work)
             parts.update(variants)
@@ -254,12 +257,14 @@ start=231424, size=16384, type=E75CAF8F-F680-4CEE-AFA3-B001E56EFC2D
                             digest.update(stream.read(MIB))
                         check(digest.hexdigest() == diagnostic[key + "_sha256"])
                 diagnostic["assembled_readback"] = True
-    return digests(root)
+    return digests(root, windows_only=windows_only)
 
 
-def digests(root):
+def digests(root, *, windows_only=False):
     result = {}
     for key, size in SIZES.items():
+        if windows_only and key != "windows":
+            continue
         path = root / (key + ".raw")
         if key == "legacy" and path.lstat().st_size == EXTENDED_MIB * MIB:
             size = EXTENDED_MIB

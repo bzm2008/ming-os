@@ -1,4 +1,4 @@
-"""Two genuine old installs → power cut → health rollback → release → one-shot A → release."""
+"""Independent genuine old installs → power cut → health rollback → release → one-shot A → release."""
 from contextlib import contextmanager
 import hashlib
 import json
@@ -18,6 +18,7 @@ import beta_cut
 import continuity_checks
 import legacy
 import owner_probe
+import preservation2701 as witness
 import preservation_checks as checks
 import preservation_guest as guest
 import preservation_pin as pin
@@ -34,7 +35,7 @@ def guard():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0 and owner_probe.private_network()
             and os.getenv("GITHUB_ACTIONS") == os.getenv("CI") == "true"
             and os.getenv("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-release"
+            and (os.getenv("GITHUB_REF") == "refs/heads/codex/ming-os-27-release" or pin.patch_lab())
             and Path("/dev/kvm").is_char_device() and os.getenv("LIBGUESTFS_BACKEND") == "direct")
 
 
@@ -94,7 +95,8 @@ class Machine(run.VM):
         return raw
 
     def verify_media(self):
-        assert self.proc.poll() == 0 and storage_media.digests(self.preservation_media) == self.original_windows
+        assert self.proc.poll() == 0 and storage_media.digests(
+            self.preservation_media, windows_only=pin.patch_lab()) == self.original_windows
 
     @contextmanager
     def mounted(self, *, write=False):
@@ -108,7 +110,8 @@ class Machine(run.VM):
             yield g, parts
 
     def read_home(self, g, edited):
-        return checks.read_profile(g, edited, xfce=self.baseline == "preview1")
+        return checks.read_profile(g, edited, xfce=self.baseline == "preview1",
+                                   from_release=self.baseline == "release23")
 
     def inspect(self, phase, *, key=None):
         with self.mounted() as (g, parts):
@@ -136,6 +139,8 @@ class Machine(run.VM):
                 assert json.loads(g.read_file(prev.SLOTS)) == self.initial_layout
                 assert g.is_file("/usr/bin/ming-preservation-local") == (slot == "A")
                 g.umount_all()
+            if pin.patch_lab():
+                result["boot_readback"] = witness.verify_boot(g, parts, self)
             result.update(slot_local_deb={"A": True, "B": False}, shared_volume_unchanged=True,
                           original_boot_files_unchanged=True)
             self.record(key or phase, result)
@@ -147,7 +152,9 @@ def audit_settings(vm, g, slot):
     info = g.lstatns(path)
     assert info["st_uid"] == 0 and info["st_mode"] & 0o777 == 0o755
     digest = g.checksum("sha256", path)
-    if slot == "A":
+    if slot == "A" and vm.baseline == "release23":
+        assert digest == "1a268d8006806ef1e6c8a394c03b3ec066e5e7ecec9b88456c50e207dec43256"
+    elif slot == "A":
         # Exact executable from the shipped C04 source, checked after Calamares.
         assert digest == "8c0d88576c1d11998f38787556db1b4df56a751646207e509b3987b9afce21f9"
     vm.record("settings-entry-" + slot, dict(sha256=digest, root_owned=True, mode="0o755"))
@@ -181,10 +188,10 @@ def install(vm, image, target, scratch):
     # Attach only after the single-disk installer has completed. The other
     # storage suite separately covers discovery before installation.
     vm.preservation_media = scratch
-    vm.original_windows = storage_media.create(scratch)
+    vm.original_windows = storage_media.create(scratch, windows_only=pin.patch_lab())
     vm.flags.extend(["-smbios", "type=1,manufacturer=QEMU,product=MingQAPrevious"])
     with vm.mounted(write=True) as (g, parts):
-        if vm.baseline == "c04":
+        if vm.baseline in ("c04", "release23"):
             g.mount_ro(parts["A"], "/")
             audit_settings(vm, g, "A")
             g.umount_all()
@@ -213,7 +220,7 @@ def install(vm, image, target, scratch):
         g.umount_all()
         g.mount_ro(parts["home"], "/")
         assert not g.exists(prev.TRANSACTION)
-        if vm.baseline == "c04":
+        if vm.baseline in ("c04", "release23"):
             vm.enrollment = continuity_checks.first_run_proof(g, vm.old)
         vm.before = vm.read_home(g, False)
         vm.record("installed", dict(home=vm.before, protected_users=len(vm.accounts), boot=vm.boot_files,
@@ -334,6 +341,9 @@ def upgraded_login(vm):
 
 def desktop(vm, phase, slot):
     vm.boot(phase)
+    if phase == "persisted" and vm.baseline == "release23":
+        assert slot == "B" and pin.patch_lab()
+        vm.record("boot-animation-ota-B", witness.observe_qmp(vm))
     xfce = vm.baseline == "preview1" and slot == "A"
     vm.await_label(b"PRESERVE_XFCE_READY" if xfce else b"PREVIOUS_WATCH_READY")
     if xfce:
@@ -393,8 +403,8 @@ def isolated_fault(vm, filename):
 
 
 def incompatible(vm):
-    """Before the first write, C04 must refuse an unsupported personal settings format."""
-    assert vm.disk.name == "preflight-settings.qcow2" and vm.baseline == "c04"
+    """Before the first write, the previous Ming 27 system must refuse an unsupported personal settings format."""
+    assert vm.disk.name == "preflight-settings.qcow2" and vm.baseline in ("c04", "release23")
     arm(vm, "incompatible")
     with vm.mounted(write=True) as (g, parts):
         g.mount(parts["home"], "/")
@@ -526,7 +536,7 @@ def stage(vm, attempt):
 
 
 def rehearse(vm):
-    if vm.baseline == "c04":
+    if vm.baseline in ("c04", "release23"):
         with isolated_fault(vm, "preflight-settings.qcow2"):
             incompatible(vm)
     with vm.mounted() as (g, parts):
@@ -554,12 +564,18 @@ def main(folder):
     if not guard() or folder.resolve() != folder or folder != Path("/home/runner/work/_temp"):
         raise SystemExit("Requires a networkless private release-branch CI runner")
     baseline = os.environ["BASELINE"]
-    assert baseline in pin.SOURCES
+    patch = pin.patch_lab()
+    if patch:
+        requested, scope = pin.selection(pin.PATCH_REQUEST, patch=True)
+        assert baseline in pin.PATCH_SOURCES and scope in ("all", baseline)
+    else:
+        assert baseline in pin.SOURCES
+        requested = pin.request()
     out = folder / "preservation"
     assert out.resolve() == out and out.is_dir()
     report = dict(passed=False, baseline=baseline, workflow=os.environ["GITHUB_RUN_ID"],
                   test_commit=os.environ["GITHUB_SHA"], production_signed_candidate=False,
-                  scope="64 GiB private UEFI/KVM, no NIC, signed old media, direct trusted staging")
+                  scope="64 GiB private UEFI/KVM, no NIC, authenticated archival media, direct trusted staging")
     start = time.monotonic()
 
     def record(name, item):
@@ -573,21 +589,29 @@ def main(folder):
         print("Checkpoint", name, flush=True)
 
     record("started", True)
-    target, new = pin.media(folder / "candidate", pin.request())
-    if baseline == "c04":
+    target, new = pin.media(folder / "candidate", requested, patch_target=patch)
+    if baseline == "release23":
+        old_image, old = pin.media(folder / baseline, pin.R23)
+    elif baseline == "c04":
         old_image, old = pin.media(folder / "c04", pin.C04)
     else:
         old_image = folder / pin.LEGACY_FILE
         assert old_image.resolve() == old_image and old_image.is_file() and legacy.LEGACY_SHA == pin.LEGACY_SHA
         old = dict(version=pin.LEGACY, source_commit=pin.LEGACY_COMMIT, iso_sha256=pin.LEGACY_SHA,
                    iso_size=old_image.stat().st_size)
-    record("media", dict(source=old, candidate=new, source_minisign_checked=True))
+    record("media", dict(source=old, candidate=new, source_minisign_checked=baseline != "release23",
+                         source_pinned_ci_archive=baseline != "preview1"))
+    if patch:
+        expected_boot = witness.candidate_boot(target)
+        record("candidate_boot", expected_boot)
     with tempfile.TemporaryDirectory(prefix="ming-previous-", dir="/tmp") as root, \
             tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as data:
         work = Path(root)
         os.environ["HOME"] = root
         vm = Machine(work, work, "uefi", disk_gib=64)
         vm.old, vm.new, vm.baseline, vm.record, vm.evidence = old, new, baseline, record, out
+        if patch:
+            vm.expected_boot = expected_boot
         try:
             install(vm, old_image, target, Path(data))
             rehearse(vm)

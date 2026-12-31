@@ -135,7 +135,8 @@ class Stopped:
         return hashlib.new(algorithm, self.read_file(key)).hexdigest()
 
 
-def test_c04_to_new_profile_and_reread(qa, tmp_path, monkeypatch):
+@pytest.mark.parametrize("from_release", [False, True], ids=["c04", "release23"])
+def test_c04_to_new_profile_and_reread(qa, tmp_path, monkeypatch, from_release):
     # Offline host test of the shipping Journal, grid, settings and placement
     # readers/writers. Linux process and USB assertions stay in the VM job.
     import ming_storage_routes as routes
@@ -165,24 +166,29 @@ def test_c04_to_new_profile_and_reread(qa, tmp_path, monkeypatch):
     monkeypatch.setattr(oobe_launch, "fresh_install_pending", lambda: False)
     monkeypatch.setattr(user.time, "sleep", lambda *_: None)
     save = module.save_native_appearance
-    monkeypatch.setattr(module, "save_native_appearance",
-                        lambda k, v: module.save_preference(home / user.SETTINGS, "appearance.wallpaper", v))
-    user.native(home, "seed", False)
-    user.native(home, "recovered", False)
-    before = qa.checks.read_profile(view, False, xfce=False)
+    if not from_release:
+        monkeypatch.setattr(module, "save_native_appearance",
+                            lambda k, v: module.save_preference(home / user.SETTINGS, "appearance.wallpaper", v))
+    user.native(home, "seed", False, from_release=from_release)
+    user.native(home, "recovered", False, from_release=from_release)
+    before = qa.checks.read_profile(view, False, xfce=False, from_release=from_release)
     monkeypatch.setattr(module, "save_native_appearance", save)
-    assert module.migrate_previous_wallpaper()
+    if not from_release:
+        assert module.migrate_previous_wallpaper()
+    else:
+        assert not module.migrate_previous_wallpaper()
+        assert any(path.endswith(".png") and "/wallpapers/" in path for path in before["entries"])
     monkeypatch.setattr(disks, "snapshot", lambda: SimpleNamespace(
         disks=[dict(transport="usb", removable=True, size=128*1024**2, path="usb")],
         volumes=[dict(filesystem=fs, disk="usb") for fs in ("ntfs", "vfat")]))
     monkeypatch.setattr(routes, "targets", lambda *_: [])
     user.write(home / user.AFTER, user.DOCUMENTS[1], 0o640)
     (home / user.STATE).write_bytes(b'{"document":"B"}')
-    user.native(home, "upgraded", False)
+    user.native(home, "upgraded", False, from_release=from_release)
     current = qa.checks.read_profile(view, True, xfce=False)
     qa.checks.compare_edits(before, current)
     for phase in ("returned", "persisted"):
-        user.native(home, phase, False)
+        user.native(home, phase, False, from_release=from_release)
         assert qa.checks.read_profile(view, True, xfce=False) == current
     stale = copy.deepcopy(current)
     stale["entries"][user.STATE] = before["entries"][user.STATE]

@@ -148,7 +148,7 @@ def installed_settings():
     return settings
 
 
-def native(home, phase, from_xfce):
+def native(home, phase, from_xfce, *, from_release=False):
     from journal import Journal, data_path
     from ming_shell import desktop_grid, dock_model, dock_settings27, layout27, oobe_launch
 
@@ -164,8 +164,8 @@ def native(home, phase, from_xfce):
         dock_settings27.write_dock_options({"pinned": PINS[0], "layout": "classic"})
         grid = desktop_grid.Layout(DESKTOP[:2], home / GRID)
         assert grid.place(DESKTOP[2], 2)
-    if edited:
-        # The production desktop login, not the observer, must migrate the image.
+    if edited or from_release:
+        # Candidate23 imports on selection. Older systems import at the first B login.
         for _ in range(60):
             current = settings["native_appearance"]()
             path = Path(current.get("wallpaper") or "/")
@@ -251,7 +251,7 @@ def main():
     assert (home / ".config/ming-os/oobe-account-done").read_bytes() == b"configured\n"
     phase, baseline = sys.argv[1:]
     assert phase in ("seed", "recovered", "upgraded", "returned", "persisted")
-    assert baseline in ("preview1", "c04")
+    assert baseline in ("preview1", "c04", "release23")
     os.umask(0o027)
     sys.path[:0] = ["/usr/local/lib/ming-os/ming-tools", "/usr/lib/ming-os", "/usr/local/lib/ming-os", "/usr/local/bin"]
     os.chdir(home)  # The root-owned observer directory is intentionally inaccessible.
@@ -260,7 +260,7 @@ def main():
     if baseline == "preview1" and phase not in ("upgraded", "persisted"):
         legacy(home, phase)
     else:
-        native(home, phase, baseline == "preview1")
+        native(home, phase, baseline == "preview1", from_release=baseline == "release23")
 
 
 if __name__ == "__main__":

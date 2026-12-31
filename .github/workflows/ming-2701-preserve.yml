@@ -1,0 +1,103 @@
+name: Ming 27.0.1 offline same-disk A/B preservation
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/preserve2701/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  plan:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sources: ${{ steps.matrix.outputs.sources }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: matrix
+        run: |
+          sources="$(python3 -B tools/vm27/preservation_pin.py patch matrix)"
+          echo "sources=$sources" >> "$GITHUB_OUTPUT"
+  preservation:
+    needs: plan
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: ${{ fromJSON(needs.plan.outputs.sources) }}
+    timeout-minutes: 66
+    env:
+      BASELINE: ${{ matrix.baseline }}
+      MING_PRESERVE_2701: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch only the requested patch build and its pinned original source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -c /dev/kvm
+          fetch_media() {
+            local pin run commit digest size
+            pin="$(python3 -B tools/vm27/preservation_pin.py patch "$1")"
+            read -r run commit digest size <<< "$pin"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" |
+              jq -e --arg sha "$commit" --arg branch "$2" --arg path ".github/workflows/$3" '
+                .head_repository.full_name=="bzm2008/ming-os" and .event=="push" and
+                .head_sha==$sha and .head_branch==$branch and .path==$path'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" |
+              jq -e --arg role "$1" '[.jobs[]|select(.name=="image" and .conclusion=="success"
+                  and ($role!="release23" or .id==163367455969))]|length==1'
+            gh run download "$run" -n "ming27-$4-$commit" --dir "$RUNNER_TEMP/$1"
+            jq -e --arg sha "$commit" --arg digest "$digest" --argjson size "$size" --arg version "$5" '
+              .version==$version and .source_commit==$sha and .iso_sha256==$digest and .iso_size==$size
+              and .architecture=="amd64" and .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/$1/build.json"
+            jq -e '.ok==true and .rootfs.errors==[]' "$RUNNER_TEMP/$1/audit.json"
+          }
+          fetch_media candidate codex/ming-os-27-0-1 ming-2701-iso.yml release 27.0.1
+          case "$BASELINE" in
+            release23) fetch_media release23 codex/ming-os-27-release ming-27-iso.yml release 27.0.0 ;;
+            c04) fetch_media c04 codex/ming-os-27-rc3 ming-27-iso.yml beta 27.0.0-rc.3 ;;
+            preview1) ;;
+            *) exit 2 ;;
+          esac
+      - name: Verify original media and prepare disposable KVM tools
+        timeout-minutes: 14
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq \
+            qemu-system-x86 qemu-utils ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools gdisk minisign xorriso \
+            python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim python3-guestfs
+          if ! compgen -G "/boot/vmlinuz-*" >/dev/null; then
+            sudo apt-get install -o Acquire::Retries=3 -yqq --no-install-recommends linux-image-virtual
+          fi
+          bash tools/vm27/preservation-source.sh
+      - name: Install A and prove offline recovery and repeated A/B logins
+        timeout-minutes: 44
+        run: |
+          set -Eeuo pipefail
+          sudo timeout --kill-after=15s 2500s unshare --net -- env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_SHA="$GITHUB_SHA" BASELINE="$BASELINE" LIBGUESTFS_BACKEND=direct MING_PRESERVE_2701=1 \
+            /usr/bin/python3 -B tools/vm27/preservation.py "$RUNNER_TEMP"
+          jq -e --arg baseline "$BASELINE" -f tools/qa/preserve2701/gate.jq "$RUNNER_TEMP/preservation/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2701-preservation-${{ matrix.baseline }}
+          path: |
+            ${{ runner.temp }}/preservation/report.json
+            ${{ runner.temp }}/preservation/session-*.png
+            ${{ runner.temp }}/preservation/ota-B-boot-frame-*.png
+          if-no-files-found: warn
+          retention-days: 14

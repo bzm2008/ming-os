@@ -1,13 +1,22 @@
 #!/bin/bash
 # Authenticate the exact old ISO before entering the fully disconnected guest lab.
 set -Eeuo pipefail
-[[ $GITHUB_REPOSITORY == bzm2008/ming-os && $GITHUB_REF == refs/heads/codex/ming-os-27-release ]]
+[[ $GITHUB_REPOSITORY == bzm2008/ming-os ]]
+case "$GITHUB_REF" in
+    refs/heads/codex/ming-os-27-release) [[ $BASELINE == c04 || $BASELINE == preview1 ]] ;;
+    refs/heads/codex/ming-os-27-0-1) [[ $MING_PRESERVE_2701 == 1 && $RUNNER_ENVIRONMENT == github-hosted ]] ;;
+    *) exit 2 ;;
+esac
 [[ $GITHUB_ACTIONS == true && $RUNNER_TEMP == /home/runner/work/_temp ]]
 key="$GITHUB_WORKSPACE/assets/trusted-keys/ota-release.minisign.pub"
 echo "a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a  $key" | sha256sum -c -
 cd "$RUNNER_TEMP"
 mkdir preservation
 case "$BASELINE" in
+    release23)
+        # Private immutable CI artifact. No assertion of public OTA signature.
+        echo '174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4  release23/ming-os-27.0.0-amd64.iso' | sha256sum -c -
+        ;;
     c04)
         # Byte-for-byte public capture from 3b254d1f. No production network request.
         manifest="$GITHUB_WORKSPACE/tools/vm27/preservation-c04.json"

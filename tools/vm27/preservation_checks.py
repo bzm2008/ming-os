@@ -24,7 +24,7 @@ def entry(g, path, uid, gid, mode, *, folder=False):
     return dict(mode=oct(mode), sha256=g.checksum("sha256", path))
 
 
-def read_profile(g, edited, *, xfce):
+def read_profile(g, edited, *, xfce, from_release=False):
     profile = g.lstatns(HOME)
     uid, gid = profile["st_uid"], profile["st_gid"]
     assert 1000 <= uid < 60000 and 1000 <= gid < 60000
@@ -62,16 +62,17 @@ def read_profile(g, edited, *, xfce):
         assert settings["dock"]["pinned"] == sample.PINS[int(edited)]
         appearance = settings["appearance"]
         location = Path(appearance["wallpaper"])
-        if edited:
+        if edited or from_release:
             assert location.parent == Path("/home/mingtester/.local/share/ming/wallpapers")
             assert re.fullmatch(r"[a-f0-9]{64}\.png", location.name)
-            assert appearance["wallpaper_fit"] == "contain"
+            if edited:
+                assert appearance["wallpaper_fit"] == "contain"
             assert g.checksum("sha256", str(location)[5:]) == location.stem
             paths[str(location.relative_to("/home/mingtester"))] = 0o600
         else:
             assert location == Path("/home/mingtester") / sample.SOURCE
     folders = {"Ming QA": 0o750, sample.FOLDER: 0o700}
-    if edited:
+    if edited or from_release:
         folders[".local/share/ming/wallpapers"] = 0o700
     entries = {key: entry(g, HOME + "/" + key, uid, gid, mode, folder=key in folders)
                for key, mode in (paths | folders).items()}

@@ -123,7 +123,17 @@ case "$attempt" in
     *) exit 3 ;;
 esac
 echo PRESERVE_STAGING >/dev/ttyS0
-stage "$dir/next.iso" >diagnostic 2>&1
+if ! stage "$dir/next.iso" >diagnostic 2>&1; then
+    # Never copy stager output or account material into the report.
+    reason=OTHER
+    if grep -Eq 'version is invalid|build id is invalid' diagnostic; then reason=IDENTITY
+    elif grep -Fq '应用数据格式' diagnostic; then reason=SCHEMA
+    elif grep -Fq '个人资料可安全升级' diagnostic; then reason=ACCOUNT
+    elif grep -Eq 'too small|insufficient expanded capacity' diagnostic; then reason=SPACE
+    fi
+    echo "PRESERVE_ERROR_STAGE_$reason" >/dev/ttyS0
+    exit 2
+fi
 jq -e '.status=="pending" and .previous_slot=="A" and .target_slot=="B"' "$tx" >/dev/null
 echo PRESERVE_STAGED >/dev/ttyS0
 """
@@ -214,7 +224,8 @@ exec /usr/bin/python3 -IB continuity.py watch >/dev/ttyS0
 """
 
 
-def cut_script(old):
+def cut_script(old, target="27.0.0"):
+    assert target in ("27.0.0", "27.0.1")
     # Adapt only the QA observer to the shipped direct staging invocation.
     # No production key, identity, helper or GRUB state is touched here.
     text = (QA / "cut_watch.py").read_text()
@@ -226,7 +237,7 @@ def cut_script(old):
             f'parent[3] == "{MEDIA}/next.iso"',
         'parent[5:]': 'parent[4:]',
         '(QA/"armed").read_text() == "first"': '(QA/"cut-boot-started").read_text() == "cut"',
-        '"27.0.0-rc.3"': '"27.0.0"',
+        '"27.0.0-rc.3"': json.dumps(target),
         '"27.0.0-rc.2"': json.dumps(old["version"]),
     }
     for original, replacement in replacements.items():
@@ -279,7 +290,7 @@ def install(g, vm, slot):
     g.write(ROOT + "/continuity.py", (HERE / "continuity_guest.py").read_bytes())
     install_unit(g, "observe", script(OBSERVE), f"After=ming-slot-users.service\nBefore=ming-preserve-stage.service ming-preserve-provision-legacy.service\nConditionPathExists=!{ROOT}/armed\nConditionPathExists=!{ROOT}/provision")
     if slot == "A":
-        g.write(ROOT + "/cut_watch.py", cut_script(info).encode())
+        g.write(ROOT + "/cut_watch.py", cut_script(info, vm.new["version"]).encode())
         g.write(ROOT + "/release.json", json.dumps(dict(version=vm.new["version"], architecture="amd64",
                                                        build_id=vm.new["build_id"], checksum=vm.new["iso_sha256"])).encode())
         install_unit(g, "stage", script(STAGE), f"ConditionPathExists={ROOT}/armed")
