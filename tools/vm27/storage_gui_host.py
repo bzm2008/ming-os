@@ -116,6 +116,7 @@ def prepare(vm, build):
         "/usr/lib/ming-os/storage-gui.py": Path(__file__).with_name("storage_gui.py").read_bytes(),
         "/usr/lib/ming-os/storage-guest.py": initial_owner.bind_fixture(vm, Path(__file__).with_name("storage_guest.py").read_bytes()),
         "/usr/lib/ming-os/ab_guest.py": Path(__file__).with_name("ab_guest.py").read_bytes(),
+        "/usr/lib/ming-os/owner_guest.py": Path(__file__).with_name("owner_guest.py").read_bytes(),
         "/etc/xdg/autostart/ming-storage-gui.desktop": b"""[Desktop Entry]
 Type=Application
 Name=Offline file manager check
@@ -180,6 +181,19 @@ def writer_welcome(image):
         for box,digest in WELCOME.items())
 
 
+def writer_document(image):
+    """Actual 52963572075 pixels of read-only title, warning, sample text and close button."""
+    expected={
+        (0,0,260,26):WELCOME[(0,0,260,26)],
+        (6,92,200,139):WELCOME[(6,92,200,139)],
+        (255,219,782,253):"135ea1293eb9074e8c776479b79eca4624fcaf8c082af2d2a9e2b0117e14e324",
+        (1247,3,1274,26):"3d158ec8d801e3a2f6b463af21ee56ff191d9be1ec21c6300b81a188d01ed831",
+    }
+    return image.size==(1280,800) and all(
+        hashlib.sha256(image.crop(box).convert("RGB").tobytes()).hexdigest()==digest
+        for box,digest in expected.items())
+
+
 def exercise_files(vm, build, secret):
     require(vm.firmware == "bios" and initial_owner.fresh(vm) and build["version"]=="27.0.1"
             and os.environ["MING_STORAGE_2701"]=="files", "wrong Files test scope")
@@ -226,7 +240,7 @@ def exercise_files(vm, build, secret):
                             all(type(n) is int and 0<n<1000 for n in lines),"unexpected diagnostic")
             (vm.out/"storage-gui-failure.json").write_text(json.dumps(dict(seen=seen, guest_lines=lines)))
             raise RuntimeError("guest file manager check failed")
-        if seen and seen[-1]=="vfat" and "editor" not in events and not dismissed:
+        if seen and seen[-1]=="vfat" and not dismissed:
             frame=current_frame(vm)
             watched=(watched+1 if writer_welcome(frame) else 0)
             if watched==3:
@@ -242,7 +256,20 @@ def exercise_files(vm, build, secret):
             name = ORDER[len(seen)]
             seen.append(name)
             (vm.out/"storage-gui-progress.json").write_text(json.dumps(seen))
-            if name in ("detach", "attach"):
+            if name=="editor":
+                # After the guest verifies the launched Writer X client, check
+                # actual content in QMP before the normal title-bar close.
+                until=time.monotonic()+10
+                while time.monotonic()<until:
+                    frame=current_frame(vm)
+                    if writer_document(frame):
+                        break
+                    time.sleep(.2)
+                frame.save(vm.out/"storage-gui-editor.png")
+                require(writer_document(frame) and writer_document(current_frame(vm)),
+                        "test document was not visibly open")
+                vm.click(1262,14)
+            elif name in ("detach", "attach"):
                 hotplug(vm, name == "detach")
             elif name != "done":
                 vm.capture("storage-gui-"+name)

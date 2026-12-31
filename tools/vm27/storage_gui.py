@@ -279,65 +279,64 @@ def open_text(win, sample):
           and item.get_text()=="Evidence.txt" and win.model.current_uri==before)
     ab_guest.run_command("/usr/bin/xdotool","click","--repeat","2","--delay","110","1")
 
-    dismissed=set()
-    def caption(window):
-        prop=window.get_full_property(screen.display.intern_atom("_NET_WM_NAME"),0)
-        if prop:
-            return bytes(prop.value).decode("utf-8", errors="replace").strip()
-        try:
-            return subprocess.check_output(["/usr/bin/xdotool","getwindowname",str(window.id)],
-                                           timeout=3).decode("utf-8",errors="replace").strip()
-        except (OSError,subprocess.SubprocessError):
-            return ""
-    def opened():
-        focus = screen.ids(screen.root, "ACTIVE_WINDOW")
-        if len(focus)!=1 or focus[0] in old or focus[0] not in screen.ids(screen.root, "CLIENT_LIST"):
-            return None
-        current = screen.display.create_resource_object("window", focus[0])
-        prop = current.get_full_property(screen.display.intern_atom("_NET_WM_NAME"), 0)
-        pids = screen.ids(current, "WM_PID")
-        if len(pids)!=1 or not pids[0] or current.get_attributes().map_state != X.IsViewable:
-            return None
-        process = ab_guest.process(pids[0])
-        if not process or Path(process.exe()).name not in HANDLERS[handler]:
-            return None
-        title=caption(current)
-        if "Evidence.txt" in title:
-            return current
-        # The host checks welcome pixels separately. An additional tip may cover the open document.
-        # Close only a reviewed tip dialog of the same authenticated
-        # reader process with the exact test document already present.
-        if (handler!="libreoffice-writer.desktop" or current.id in dismissed
-                or "".join(title.split()).casefold() not in
-                ("每日提示","tipoftheday")
-                or screen.display.intern_atom("WM_DELETE_WINDOW") not in (current.get_wm_protocols() or [])):
-            return None
-        for ident in screen.ids(screen.root,"CLIENT_LIST"):
-            if ident in old or ident==current.id:
+    # Reading a read-only file through the desktop association may leave focus
+    # on a transient that has just closed. Bind the *document* X client to
+    # the real same-user Writer process through XRes, not the modal's focus.
+    from owner_guest import peer_status
+    import psutil
+    from Xlib import error as xerror
+    check(handler=="libreoffice-writer.desktop")
+    def launched():
+        writers = []
+        for process in psutil.process_iter(["pid","uids","name"]):
+            try:
+                if not process.info["uids"] or process.info["uids"].real!=os.getuid():
+                    continue
+                if process.exe() and Path(process.exe()).resolve()==Path("/usr/lib/libreoffice/program/soffice.bin"):
+                    writers.append(process.pid)
+            except (OSError,psutil.Error):
                 continue
-            doc=screen.display.create_resource_object("window",ident)
-            if screen.ids(doc,"WM_PID")!=pids:
+        if not writers:
+            return None
+        matches=subprocess.run(["/usr/bin/xdotool","search","--onlyvisible","--name","Evidence[.]txt"],
+                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3)
+        found=set(screen.ids(screen.root,"CLIENT_LIST"))
+        if matches.returncode==0:
+            found.update(int(v) for v in matches.stdout.splitlines() if v.isdigit())
+        for ident in found:
+            if ident in old:
                 continue
-            name=doc.get_full_property(screen.display.intern_atom("_NET_WM_NAME"),0)
-            if name and b"Evidence.txt" in bytes(name.value) and screen.active(current):
-                dismissed.add(current.id)
-                ab_guest.run_command("/usr/bin/wmctrl","-ic",hex(current.id))
-                break
-        return None
-
-    settle(3)
-    reader = until(opened, 44)
-    # Put the pointer clear of the single line before verifying every word.
+            current=screen.display.create_resource_object("window",ident)
+            try:
+                if current.get_attributes().map_state!=X.IsViewable:
+                    continue
+                prop=current.get_full_property(screen.display.intern_atom("_NET_WM_NAME"),0)
+                title=bytes(prop.value).decode("utf-8",errors="replace") if prop else ""
+                if "Evidence.txt" not in "".join(title.split()):
+                    result=subprocess.run(["/usr/bin/xdotool","getwindowname",str(ident)],
+                                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3)
+                    if result.returncode or b"Evidence.txt" not in b"".join(result.stdout.split()):
+                        continue
+                geometry=current.get_geometry()
+                if geometry.width<900 or geometry.height<560:
+                    continue
+                for pid in writers:
+                    if (peer_status(ident,pid)=="verified" or screen.ids(current,"WM_PID")==[pid]) and ab_guest.process(pid):
+                        return current
+            except (OSError,psutil.Error,xerror.XError):
+                continue
+    reader=until(launched,30)
+    # The first-run overlay is closed on the host only when it has been
+    # positively identified over our test document.
+    settle(4)
     ab_guest.run_command("/usr/bin/xdotool","mousemove","1180","655")
-    settle(2)
-    reader = until(opened, 18)
     settle(.9)
-    check(opened() == reader and ab_guest.painted(screen.pixels(reader)))
+    check(launched()==reader and ab_guest.painted(screen.pixels(reader)))
     signal("editor")
-    check(opened() == reader and screen.display.intern_atom("WM_DELETE_WINDOW") in (reader.get_wm_protocols() or []))
-    ab_guest.run_command("/usr/bin/wmctrl", "-ic", hex(reader.id))
-    until(lambda:reader.id not in screen.ids(screen.root,"CLIENT_LIST") and win.is_active()
-          and screen.ids(screen.root,"ACTIVE_WINDOW")==[xid])
+    until(lambda:reader.id not in screen.ids(screen.root,"CLIENT_LIST"),25)
+    if not win.is_active():
+        win.present()
+    until(lambda:win.is_active() and screen.ids(screen.root,"ACTIVE_WINDOW")==[xid])
     check(before==win.model.current_uri and association()==handler and label() and sample.read_bytes()==TEXT)
     signal("back")
     return handler
