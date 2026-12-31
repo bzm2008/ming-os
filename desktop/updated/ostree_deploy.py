@@ -60,8 +60,10 @@ def parse_bls(text):
         if not line.strip() or line.startswith("#"):
             continue
         key, value = line.split(None, 1)
-        require(key not in fields and key in {"title", "version", "linux", "initrd", "options"},
-                "unexpected or duplicate boot setting")
+        label = key if re.fullmatch("[a-z0-9_-]{1,32}", key) else "malformed"
+        require(key not in fields, "duplicate boot setting: " + label)
+        require(key in {"title", "version", "linux", "initrd", "options", "aboot", "abootcfg"},
+                "unexpected boot setting: " + label)
         fields[key] = value
     require(all(key in fields for key in ("version", "linux", "initrd", "options")), "incomplete BLS")
     require(re.fullmatch(r"[0-9]+", fields["version"]), "non-numeric boot priority")
@@ -72,7 +74,17 @@ def parse_bls(text):
     for key, prefix in (("linux", "vmlinuz-"), ("initrd", "initramfs-")):
         pattern = rf"/(?:boot/)?ostree/ming-{links[0].split('/')[-2]}/{prefix}[a-zA-Z0-9+.\-]+"
         require(re.fullmatch(pattern, fields[key]), "invalid kernel or initrd path")
-    return dict(priority=int(fields["version"]), link=links[0], linux=fields["linux"], initrd=fields["initrd"])
+    # libostree 2025.2 install_deployment_kernel() emits both fallback
+    # Android paths even without an Android boot image. Never execute them.
+    aboot = None
+    if {"aboot", "abootcfg"} & fields.keys():
+        match = re.fullmatch(rf"/ostree/deploy/ming/deploy/({HEX}\.[0-9]+)/usr/lib/ostree-boot/aboot\.img",
+                             fields.get("aboot", ""))
+        require(match and fields.get("abootcfg") == fields["aboot"][:-3] + "cfg",
+                "unexpected Android fallback path")
+        aboot = match[1]
+    return dict(priority=int(fields["version"]), link=links[0], linux=fields["linux"], initrd=fields["initrd"],
+                aboot_deployment=aboot)
 
 
 def require_maintenance_guest(root):
@@ -120,6 +132,7 @@ class OfflineSysroot:
             deployment = (self.root / item["link"][1:]).resolve(strict=True)
             require(deployment.parent == self.root / "ostree/deploy/ming/deploy"
                     and re.fullmatch(HEX + r"\.\d+", deployment.name), "wrong deployment")
+            require(item.pop("aboot_deployment") in (None, deployment.name), "stale Android fallback path")
             item["checksum"] = deployment.name.split(".")[0]
             for key in ("linux", "initrd"):
                 path = self.root / "boot" / item[key].removeprefix("/boot").lstrip("/")

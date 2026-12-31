@@ -54,6 +54,16 @@ class Contracts(unittest.TestCase):
         self.assertEqual(tree.parse_bls(BLS)["link"], LINK)
         self.assertEqual(tree.parse_bls(BLS.replace(" /ostree/", " /boot/ostree/"))["priority"], 2)
 
+    def test_ostree_2025_fallback_paths_are_exact_and_paired(self):
+        stem = f"/ostree/deploy/ming/deploy/{A.checksum}.0/usr/lib/ostree-boot/aboot"
+        pair = f"aboot {stem}.img\nabootcfg {stem}.cfg\n"
+        self.assertEqual(tree.parse_bls(BLS + pair)["aboot_deployment"], A.checksum + ".0")
+        for invalid in (pair.splitlines()[0], pair.replace(A.checksum, B.checksum, 1),
+                        pair.replace("ming/deploy", "other/deploy"), pair.replace(".cfg", ".img"),
+                        pair.replace("/usr/lib", "/usr/../lib"), pair + pair):
+            with self.assertRaises(tree.Refused):
+                tree.parse_bls(BLS + invalid)
+
     def test_reject_extra_arguments_paths_or_boot_keys(self):
         for text in (BLS + "options init=/bin/sh\n", BLS + "extra danger\n", BLS.replace("quiet", "rw"),
                      BLS.replace("quiet", "init=/bin/sh"), BLS.replace("quiet", "ostree=" + LINK),
