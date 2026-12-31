@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets"))
 import ming_storage_disks as disks
+import ming_storage_routes as routes
 sys.path.pop(0)
 
 
@@ -158,6 +159,38 @@ class FileManagerEntry(unittest.TestCase):
         self.w._watchers_stopped = True
         self.workers.pop()()
         self.assertEqual(self.w._disk_snapshot, "current")
+
+
+class PolicyBoundaries(unittest.TestCase):
+    def test_physical_parents_of_system_mounts_are_excluded(self):
+        table = {Path(path): (number, "/", fs, ["rw"]) for path, number, fs in (
+            ("/boot/efi", "259:1", "vfat"), ("/sysroot", "8:1", "ext4"),
+            ("/var", "0:52", "tmpfs"), ("/usr", "8:2", "ext4"), ("/mnt/data", "8:3", "xfs"))}
+        with patch.object(routes.os, "stat", return_value=SimpleNamespace(st_dev=100)), \
+                patch.object(routes, "_number", return_value="8:0"), \
+                patch.object(routes, "drive", side_effect=lambda n: n):
+            self.assertEqual(routes._system_drives(Path("/home/tester"), table),
+                             {"259:1", "8:1", "8:2", "8:0"})
+
+    def test_browser_reserve_does_not_bypass_an_unavailable_pin(self):
+        from dataclasses import replace
+
+        def target(available, fast):
+            folder = routes.storage.Root(Path("/fake"), 9, 3, 2048 * routes.MIB,
+                                         available * routes.MIB, fast, True)
+            return routes.Target("speed" if fast else "space", folder, 7, True)
+
+        small, large = target(620, True), target(1350, False)
+        state = dict(enabled=True, preferred="speed")
+        with patch.object(routes, "authorized", return_value=True):
+            self.assertIsNone(routes.choose(state, [small, large], "browser"))
+            self.assertIs(routes.choose(state, [small, large], "downloads"), small)
+            state["preferred"] = ""
+            self.assertIs(routes.choose(state, [small, large], "browser"), large)
+            self.assertIsNone(routes.choose(state, [replace(large, generation=0)], "browser"))
+            self.assertIsNone(routes.choose(state, [replace(large, healthy=False)], "browser"))
+            self.assertIsNone(routes.choose(state, [replace(large, root=replace(large.root, eligible=False))],
+                                             "downloads"))
 
 
 if __name__ == "__main__":

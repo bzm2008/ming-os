@@ -22,12 +22,17 @@ def state():
     return data, choices
 
 
-def report():
-    data, choices = state()
+def planned_paths(data, choices):
     paths = {}
     for purpose, name in routes.FOLDERS.items():
         target = routes.choose(data, choices, purpose)
         paths[purpose] = str(target.root.path / name) if target else None
+    return paths
+
+
+def report():
+    data, choices = state()
+    paths = planned_paths(data, choices)
     return {"schema": 1, "enabled": data["enabled"], "pinned": bool(data["preferred"]),
             "offline": len(set(data["approved"]) - {t.uuid for t in choices
                             if routes.authorized(data, t)}),
@@ -85,9 +90,10 @@ def window(focus):
                 before = disks.snapshot()
                 try:
                     policy, choices = state()
+                    paths = planned_paths(policy, choices)
                 except (OSError, ValueError, RuntimeError):
-                    policy, choices = None, []
-                return before, policy, choices
+                    policy, choices, paths = None, [], {}
+                return before, policy, choices, paths
             self.task(inspect, self.render)
 
         def action(self, row, text, fn):
@@ -149,11 +155,9 @@ def window(focus):
             if disks.preview_only(volume):
                 self.preview(volume)
                 return
+            before = self.before
             if volume["mountpoint"]:
-                def current():
-                    disks.verify(self.before, volume, disks.snapshot())
-                    return volume["mountpoint"]
-                self.task(current, self.open)
+                self.task(lambda: disks.open_location(before, volume)[0], self.open)
                 return
             dialog = Adw.MessageDialog(transient_for=self, heading="只读打开此分区？",
                                        body=volume["path"] + " · " + volume["reason"] +
@@ -161,8 +165,9 @@ def window(focus):
             dialog.add_response("cancel", "取消")
             dialog.add_response("open", "只读打开")
             dialog.set_close_response("cancel")
+            dialog.set_default_response("cancel")
             dialog.connect("response", lambda _, key: self.task(
-                lambda: disks.read_only_mount(self.before, volume), self.open) if key == "open" else None)
+                lambda: disks.open_location(before, volume, True)[0], self.open) if key == "open" else None)
             dialog.present()
 
         def open(self, point):
@@ -241,7 +246,7 @@ def window(focus):
                 self.task(preview, ready)
             chooser.open(self, None, selected)
 
-        def controls(self, page, data, choices):
+        def controls(self, page, data, choices, paths):
             group = Adw.PreferencesGroup(title="自动保存", description=(
                 "仅使用另行授权的内置 ext4 或 XFS 私有目录。每盘保留至少 10% 和 512 MiB。"
                 "按用途和可用空间选择，授权盘不可用时，暂停自动保存。请手动选择位置或关闭策略。"))
@@ -287,14 +292,20 @@ def window(focus):
                 add(("首选盘" if key == data["preferred"] else "已授权目录") + "暂不可用",
                     "设备离线、健康告警、权限或身份变化。请按原样连接后刷新。标识尾号 " + key[-6:],
                     "撤销", lambda uid=key: self.change("revoke", uid))
+            if data["preferred"] and not paths.get("downloads") and data["enabled"]:
+                add("首选盘不可用或空间不足", "不会自动换盘。可保留授权，改由系统在已授权的内盘之间选择。",
+                    "取消首选", lambda: self.change("unpin"))
             if data["enabled"]:
-                for purpose, name in routes.FOLDERS.items():
-                    target = routes.choose(data, choices, purpose)
-                    if target:
-                        path = target.root.path / name
-                        add({"applications": "受管 AppImage（需要允许执行）", "cache": "软件包缓存", "scratch": "铭录剪辑缓存", "browser": "若蘅下载"}.get(purpose, name), str(path))
+                labels = {"applications": "受管 AppImage 程序文件", "cache": "软件包下载缓存",
+                          "scratch": "铭录剪辑缓存", "browser": "若蘅下载"}
+                for purpose, path in paths.items():
+                    if path:
+                        add(labels.get(purpose, routes.FOLDERS[purpose]), path)
                     elif purpose == "applications":
                         add("受管 AppImage 暂不可用", "需要连接有足够空间且允许执行的授权内盘。不会更改挂载选项。")
+                    elif purpose == "browser":
+                        add("若蘅下载暂不可用", "请另选位置。安全余量之外还需 128 MiB 可用空间。")
+                add("应用安装位置", "受管 AppImage 的程序文件和下载缓存独立选择。系统 DEB 与 A/B 升级文件保留在系统盘。")
                 add("若蘅下载设置", "重启若蘅后生效。下载前确认保存位置，已有手动设置优先。若授权盘离线，请另选目录。")
                 add("转存已有文件", "回读校验成功后发布副本，保留原件。",
                     "选文件", self.migrate)
@@ -310,7 +321,7 @@ def window(focus):
                     "清除记录", lambda: self.change("clear"))
 
         def render(self, result):
-            before, data, choices = result
+            before, data, choices, paths = result
             self.before = before
             matched = next((v for v in before.volumes if self.focus_mount and
                             v["mountpoint"] == self.focus_mount and disks.preview_only(v)), None)
@@ -323,7 +334,7 @@ def window(focus):
             page.append(info)
             if not before.disks:
                 page.append(Adw.StatusPage(title="未发现可识别的磁盘", icon_name="drive-harddisk-symbolic"))
-            self.controls(page, data, choices)
+            self.controls(page, data, choices, paths)
             focused = None
             for disk in before.disks:
                 group = Adw.PreferencesGroup(title=disk["path"], description="  ·  ".join((

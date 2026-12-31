@@ -198,6 +198,8 @@ def _medium(root, protected):
            for node in disk.parents):
         raise ValueError("可移除的总线。")
     seq = int((disk / "diskseq").read_text())
+    if seq <= 0:
+        raise ValueError("设备连接标识不可用。")
     healthy = None
     try:
         import dbus
@@ -242,6 +244,18 @@ class Target:
         return self.uuid, self.root.device, self.root.inode, self.root.path, self.generation, self.mount_id
 
 
+def _system_drives(home, table):
+    # Exclude the physical parents too: a different partition of the drive
+    # holding /usr, EFI or the deployment root is not an independent target.
+    protected = {drive(_number(os.stat(path).st_dev)) for path in ("/", home, "/boot")}
+    for point, (number, _, _, _) in table.items():
+        if (point in (Path("/boot/efi"), Path("/usr"), Path("/var"), Path("/sysroot"),
+                      Path("/recovery"), Path("/run/live/medium"))
+                and not number.startswith("0:")):
+            protected.add(drive(number))
+    return protected
+
+
 def targets(home):
     """No implicit promotion of joined folders, external disks, or /home."""
     inv = storage.discover(home)
@@ -249,7 +263,7 @@ def targets(home):
         return []
     table = storage.mounts()
     try:
-        protected = {drive(_number(os.stat(path).st_dev)) for path in ("/", home, "/boot")}
+        protected = _system_drives(home, table)
         mapped = storage._mounted_data(table)
     except (ValueError, RuntimeError, OSError):
         return []
@@ -390,8 +404,11 @@ def choose(state, choices, purpose, size=0):
         raise ValueError("不支持此保存类型或大小。")
     if not state["enabled"]:
         return None
-    candidates = [t for t in choices if authorized(state, t)
-                  and t.healthy is not False and t.budget >= max(size, MIB)
+    # ESR needs a minimum reservation before exporting its download
+    # directory. The settings preview must agree with the actual launch.
+    minimum = 128 * MIB if purpose == "browser" else MIB
+    candidates = [t for t in choices if t.root.eligible and t.generation > 0
+                  and t.healthy is not False and t.budget >= max(size, minimum) and authorized(state, t)
                   and (purpose != "applications" or _executable_target(t))]
     if state["preferred"]:
         # Never silently substitute a different disk for the user's pin.
