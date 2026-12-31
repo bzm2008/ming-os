@@ -1,11 +1,12 @@
 import { createCipheriv, createHash } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { bencode, inspectTorrent, replaceDiscovery } from './contract.mjs'
 
 const dir=process.argv[2]
 if(!dir||!dir.startsWith('/tmp/ming-hybrid-')||process.argv.length!==3)throw new Error('fixture guard')
-const file='sample.bin', size=32*1024**2, pieceLength=256*1024
+const pairOnly=(await readFile('request','utf8')).trim()==='hybrid-lab-04'
+const file='sample.bin', size=(pairOnly?64:32)*1024**2, pieceLength=256*1024
 const cipher=createCipheriv('aes-256-ctr',Buffer.alloc(32,19),Buffer.alloc(16,23))
 const bytes=Buffer.concat([cipher.update(Buffer.alloc(size)),cipher.final()])
 const pieces=[]

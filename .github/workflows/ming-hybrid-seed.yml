@@ -48,7 +48,7 @@ jobs:
           set -Eeuo pipefail
           test "$RUNNER_TEMP" = /home/runner/work/_temp
           work="$(mktemp -d /tmp/ming-hybrid-XXXXXX)"
-          trap 'for x in identity.json report.json; do if [[ -f "$work/$x" ]]; then cp -f "$work/$x" "$RUNNER_TEMP/$x"; fi; done; for x in seed.log web.log browser-rtc.log browser-webseed.log native-tcp.log native-utp.log qdisc.json tracker-negative.txt; do if [[ -f "$work/$x" ]]; then tail -c 200000 "$work/$x" > "$RUNNER_TEMP/$x"; fi; done' EXIT
+          trap 'for x in identity.json report.json; do if [[ -f "$work/$x" ]]; then cp -f "$work/$x" "$RUNNER_TEMP/$x"; fi; done; for x in seed.log web.log browser-rtc.log browser-webseed.log native-tcp.log native-utp.log qdisc.json qdisc-after.json tx.log tracker-negative.txt; do if [[ -f "$work/$x" ]]; then tail -c 200000 "$work/$x" > "$RUNNER_TEMP/$x"; fi; done' EXIT
           chmod 700 "$work"
           node fixture.mjs "$work"
           openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/fixture.key" -out "$work/fixture.crt" -days 1             -subj /CN=ming-hybrid-fixture -addext 'subjectAltName=IP:10.206.23.1'             -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
@@ -57,7 +57,11 @@ jobs:
           sudo update-ca-certificates >/dev/null
           hostns="$(readlink /proc/self/ns/net)"
           sudo timeout --kill-after=10s 700s unshare --net --mount --propagation private -- env -i             PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME="$HOME" LANG=C.UTF-8 GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY"             GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT"             bash run-isolated.sh "$work" "$(id -u)" "$(id -g)" "$(command -v node)" "$CHROME_BIN" "$hostns"
-          jq -e '.passed and .browser_rtc.udp and .total_limit.overlap_half_second_intervals>=2' "$work/report.json"
+          if grep -qx 'hybrid-lab-04' request; then
+            jq -e '.passed and .browser_rtc.udp and .overlap_actual_receives_ms>=1000' "$work/report.json"
+          else
+            jq -e '.passed and .browser_rtc.udp and .total_limit.overlap_half_second_intervals>=2' "$work/report.json"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -73,5 +77,7 @@ jobs:
             ${{ runner.temp }}/native-tcp.log
             ${{ runner.temp }}/native-utp.log
             ${{ runner.temp }}/qdisc.json
+            ${{ runner.temp }}/qdisc-after.json
+            ${{ runner.temp }}/tx.log
           if-no-files-found: warn
           retention-days: 14

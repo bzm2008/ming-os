@@ -34,6 +34,7 @@ h.resume()
 started=time.monotonic()
 while time.monotonic()-started<120:
     st=h.status()
+    if os.environ.get("MING_HYBRID_PAIR")=="1":print(json.dumps({"event":"progress","ms":time.time_ns()//1000000,"received":st.total_payload_download}),flush=True)
     for alert in s.pop_alerts():
         if isinstance(alert,lt.tracker_error_alert):print(json.dumps({"event":"tracker-error","message":alert.message()[:160]}),flush=True)
     if st.is_seeding:

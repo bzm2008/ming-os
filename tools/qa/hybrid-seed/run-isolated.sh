@@ -35,9 +35,9 @@ wait_ready(){
   done
   tail -30 "$log"; return 1
 }
-seed_pid= web_pid= one= two=
+seed_pid= web_pid= one= two= sampler=
 cleanup(){
-  for pid in "$one" "$two" "$seed_pid" "$web_pid"; do
+  for pid in "$one" "$two" "$seed_pid" "$web_pid" "$sampler"; do
     if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; fi
   done
   wait || true
@@ -48,6 +48,41 @@ setpriv --reuid "$uid" --regid "$gid" --clear-groups "$node" service.mjs --serve
 setpriv --reuid "$uid" --regid "$gid" --clear-groups "$node" fixture-web.mjs "$work" >"$work/web.log" 2>&1 & web_pid=$!
 wait_ready "$work/seed.log" "$seed_pid"
 wait_ready "$work/web.log" "$web_pid"
+# The final supplementary test repeats only the synchronized pair, with the
+# reviewed dedicated-veth all-traffic cap present throughout both transfers.
+if grep -qx 'hybrid-lab-04' request; then
+  export MING_HYBRID_PAIR=1
+  tc qdisc replace dev seed0 root tbf rate 100663296bit burst 256kb latency 150ms
+  tc -j -s qdisc show dev seed0 >"$work/qdisc.json"
+  /usr/bin/python3 -B sample-net.py "$work" >"$work/tx.log" 2>&1 & sampler=$!
+  client "$node" browser-test.mjs rtc-pair "$work" >"$work/browser-rtc.log" 2>&1 & two=$!
+  for _ in $(seq 1 390); do
+    grep -q '"event":"rtc-ready"' "$work/browser-rtc.log" && break
+    kill -0 "$two" 2>/dev/null || { cat "$work/browser-rtc.log"; exit 12; }
+    sleep .25
+  done
+  grep -q '"event":"rtc-ready"' "$work/browser-rtc.log"
+  # Browser has real RTC connection but no selected pieces. Native standard
+  # HTTPS tracker discovery only; release browser as soon as TCP wire exists.
+  client /usr/bin/python3 -B native-test.py "$work" tcp >"$work/native-tcp.log" 2>&1 & one=$!
+  for _ in $(seq 1 600); do
+    grep -q '"event":"wire".*"type":"tcpIncoming"' "$work/seed.log" && break
+    kill -0 "$one" 2>/dev/null || { tail -10 "$work/native-tcp.log"; exit 13; }
+    sleep .02
+  done
+  grep -q '"event":"wire".*"type":"tcpIncoming"' "$work/seed.log"
+  touch "$work/release-browser"
+  status=0; wait "$one" || status=1; one=; wait "$two" || status=1; two=
+  if [[ $status != 0 ]]; then tail -15 "$work/browser-rtc.log"; tail -15 "$work/native-tcp.log"; exit 14; fi
+  sleep .5
+  tc -j -s qdisc show dev seed0 >"$work/qdisc-after.json"
+  touch "$work/stop-sampling"; wait "$sampler"; sampler=
+  kill -TERM "$seed_pid"; wait "$seed_pid"; seed_pid=
+  kill -TERM "$web_pid"; wait "$web_pid"; web_pid=
+  /usr/bin/python3 -B evaluate-pair.py "$work" >"$work/report.json"
+  cat "$work/report.json"
+  exit 0
+fi
 # First wave: no kernel limiter at all. Prove one WebTorrent aggregate
 # application limiter using simultaneous Chromium WebRTC and ordinary TCP.
 ! tc -j qdisc show dev seed0 | grep -q '"kind":"tbf"'
