@@ -27,10 +27,15 @@ FORBIDDEN = (
     'usr/lib/ming-os/metrics27', 'etc/xdg/autostart/ming-qa-metrics.desktop',
     'etc/lightdm/lightdm.conf.d/99-ming-live.conf', 'etc/polkit-1/rules.d/47-ming-live.rules',
     'usr/bin/agent-focus-fixture', 'usr/local/sbin/ming-qa', 'home/minglive',
+    'home/ming', 'etc/ming-update/owner-pending.json', 'etc/ming-update/owner-claimed.json',
     'home/mingtester', 'root/.ssh', 'etc/xdg/autostart/ming-install.desktop',
     'var/lib/systemd/random-seed', 'tmp/ming-build', 'usr/sbin/policy-rc.d',
 )
 MUST_MATCH = {
+    'usr/libexec/ming-owner-install': 'tools/iso27/owner/install',
+    'usr/libexec/ming-owner-init': 'tools/iso27/owner/owner.py',
+    'usr/libexec/ming-owner-view': 'tools/iso27/owner/view.py',
+    'usr/lib/systemd/system/ming-owner-setup.service': 'tools/iso27/owner/ming-owner-setup.service',
     'usr/lib/systemd/system/ming-local-certificate.service': 'tools/iso27/ming-local-certificate.service',
     'usr/lib/tmpfiles.d/ming-beta-scratch.conf': 'tools/iso27/ming-beta-scratch.conf',
     'usr/local/sbin/ming-beta-stage': 'system/ming-ai/ming-beta-stage',
