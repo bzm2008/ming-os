@@ -21,11 +21,18 @@ from update_fixture import require
 
 BASE = ("52780378400", "aea70b2b6331f1e987dbbbea2c61446636e960e2",
         "174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4", 1860247552)
+PREVIEW = ("52245909844","840c035ac465630abb3e45ed395cd2292239c8bb",
+           "83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad",1859053568)
 TARGETS = {"virtio": "/dev/vda", "sata": "/dev/sda", "scsi": "/dev/sda", "ide": "/dev/sda", "nvme": "/dev/nvme0n1"}
 
 
 def pin():
-    value = (HERE/"request").read_text()
+    mode = os.environ.get("MING_MBR_SMALL","")
+    require(mode in ("","base23","preview","patch"),"unknown audit")
+    if mode in ("base23","preview"):
+        require(re.fullmatch(r"audit [0-9]{2}\n",(HERE/"small-request").read_text()),"unknown small-disk request")
+        return BASE if mode=="base23" else PREVIEW
+    value = (HERE/("small-request" if mode=="patch" else "request")).read_text()
     if re.fullmatch(r"base23 [0-9]{2}\n", value):
         return BASE
     result = re.fullmatch(r"patch ([0-9]{7,14}) ([0-9a-f]{40}) ([0-9a-f]{64}) ([1-9]\d{9}) [0-9]{2}\n",value)
@@ -150,8 +157,13 @@ class Probe(run.VM):
                 from PIL import Image
                 with Image.open(self.out/'finished.png') as pic:
                     txt=ocr(pic,(0,0,*pic.size),'eng',11,2).lower()
+                    txt+=' '+ocr(pic,(0,0,*pic.size),'eng',6,2).lower()
+                    cn=ocr(pic,(0,0,*pic.size),'chi_sim+eng',11,2)
+                    if re.search('安装失败|InstallationFailed|InstallationError',cn,re.I) or 'ming-target27' in txt:
+                        pic.save(self.proof/'installer-error.png')
                 self.report['error_dialog']={k:bool(re.search(pattern,txt)) for k,pattern in (
                         ('target',r'ming.target27'),('exit30',r'30'),('four_primary',r'fourprimarypartitions'))}
+                self.report['capacity_gate_seen']=bool(re.search('磁盘容量不足|目标磁盘太小|至少需要32|空间不足',cn))
                 save(self,'installer-stopped')
                 live_observation(self)
             raise
@@ -190,6 +202,13 @@ def readback(vm):
         parts=g.list_partitions()
         fact['filesystems']=[g.vfs_type(p) for p in parts]
         save(vm,vm.report['stage'])
+        if len(parts)>=2 and fact['filesystems'][1]=='ext4':
+            g.mount_ro(parts[1],'/')
+            if g.is_file('/etc/ming-update/install-mode.json'):
+                stamp=json.loads(g.read_file('/etc/ming-update/install-mode.json'))
+                require(stamp['mode']=='legacy_mbr','unexpected installer')
+                fact['policy']=stamp['mode']
+            g.umount_all()
         check_rows(rows,total)
         require(fact['table']=='msdos' and len(parts)==len(fact['enumerated'])==4,'non-MBR partition table')
         for r,device,physical in zip(rows,parts,fact['enumerated']):
@@ -248,14 +267,14 @@ def main():
             and socket.if_nameindex()==[(1,'lo')] and os.environ.get('CI')=='true'
             and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os'
             and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REF')=='refs/heads/codex/ming-os-27-0-1'
-            and Path('/dev/kvm').is_char_device() and bus in TARGETS and capacity in (32,48,64),'host boundary')
+            and Path('/dev/kvm').is_char_device() and bus in TARGETS and capacity in ((20,24) if os.environ.get('MING_MBR_SMALL') else (32,48,64)),'host boundary')
     number,src,digest,size=pin()
     os.environ['CANDIDATE_SHA']=src
     media=folder/'media'
     iso=run.verified_iso(media)
     info=json.loads((media/'build.json').read_bytes())
     require(info['iso_sha256']==digest and info['iso_size']==size and info['source_commit']==src
-            and info['version']==('27.0.0' if pin()==BASE else '27.0.1'),'wrong disk')
+            and info['version']==('27.0.0-rc.3' if pin()==PREVIEW else '27.0.0' if pin()==BASE else '27.0.1'),'wrong disk')
     with tempfile.TemporaryDirectory(prefix="ming27-",dir="/tmp") as directory:
         work=Path(directory)
         private=work/'private'
@@ -291,6 +310,15 @@ def main():
             try:readback(vm)
             except Exception as exc:error("readback_error",exc)
             save(vm,vm.report['stage'])
+        if os.environ.get('MING_MBR_SMALL') in ('base23','preview'):
+            vm.report['diagnostic_only']=True
+            vm.report['reproduced_exit30']=bool(vm.report.get('error_dialog',{}).get('four_primary')
+                and vm.report.get('error_dialog',{}).get('exit30') and
+                len(vm.report.get('disk_readback',{}).get('enumerated',[]))==3)
+            save(vm,vm.report['stage'])
+            require(vm.report.get('whole_disk_selected') and
+                    (vm.report.get('error_dialog') or vm.report.get('disk_only_login')),'missing diagnostic')
+            return
         require(not any(k in vm.report for k in ('installer_error','readback_error')) and
                 vm.report.get('disk_only_login') and vm.report.get('desktop_shutdown') and
                 vm.report['disk_readback'].get('verified'),'incomplete BIOS/MBR evidence')

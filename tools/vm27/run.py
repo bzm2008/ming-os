@@ -38,7 +38,7 @@ AMD_PROFILES = ('amd-k8','amd-k10','amd-bobcat','amd-fx','amd-piledriver','amd-z
 
 class VM:
     def __init__(self, work, evidence, firmware, memory=4096, *, disk_gib=48):
-        if type(disk_gib) is not int or disk_gib not in ((32, 48, 64) if getattr(self, 'mbr_probe', False) else (48, 64)):
+        if type(disk_gib) is not int or disk_gib not in ((20, 24, 32, 48, 64) if getattr(self, 'mbr_probe', False) else (48, 64)):
             raise ValueError('unsupported disposable disk size')
         self.disk_gib = disk_gib
         self.memory = memory
