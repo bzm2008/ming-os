@@ -60,7 +60,12 @@ def request(path):
     require(type(brands) is list and 1 <= len(brands) <= len(LIVE_BRANDS) and all(v in LIVE_BRANDS and v in PINS for v in brands)
             and len(set(brands)) == len(brands) and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
     require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", obj["image"]))
-    if "52533652684" == obj["image"].split()[0] or OLD == obj["image"].split()[1]:
+    run, sha, _, _ = obj["image"].split()
+    if run == "52952548523" or sha == "5669ed59e2f33d0004cc076e3dfb1892e824be9c":
+        require(obj["image"] == "52952548523 5669ed59e2f33d0004cc076e3dfb1892e824be9c 74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a 1860415488"
+                and set(brands) <= {"workbuddy", "feishu", "dingtalk"} and WPS_MODE not in obj,
+                "this image only admits protected WPS or the reviewed non-WPS observation")
+    if "52533652684" == run or OLD == sha:
         require(obj["image"] == IMAGE)
     if "feishu" in brands:
         require(FEISHU_REVIEW and int(obj["image"].split()[0]) > 52546966744,
@@ -201,10 +206,15 @@ def plan(app, folder, sha):
     return obj
 
 
+def request_path():
+    name = "ecology-request.json" if os.environ.get("GITHUB_REF") == "refs/heads/dot/2702-apps-20261231" else "vm-request.json"
+    return HERE / name
+
+
 def main():
     mode = sys.argv[1]
     if mode == "select":
-        row = request(HERE / "vm-request.json")
+        row = request(request_path())
         print("brands=" + json.dumps(row["brands"]))
         print("image=" + row.get("image", ""))
         print("mode=" + row.get("mode", "vm"))

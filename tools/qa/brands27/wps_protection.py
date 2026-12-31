@@ -24,6 +24,12 @@ PIN = dict(image='52710716424 84ad76c9fafe1da13b44617e6963f26f17b89466 d0d65b5b9
            control='16d141ff43bf47e6a31c404a94b32ecad079cc699e8c1cf8298aec7c5da44650',
            store='35caf9746c60effa4b9d89e58b4ec857cc6939ad46b935a647848d21e5a4fb75',
            installer='bd89e2964898d483b97f4e7b950fafea5e221bb9c4ba975b9721ed9f3412f879')
+PATCH_PIN = dict(image='52952548523 5669ed59e2f33d0004cc076e3dfb1892e824be9c 74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a 1860415488',
+                 build='2701-release-5669ed59e2f3-20261231T110035Z',
+                 helper='eaa6c6dc92b05c8d73f44e921d535f309bb95b34c7f066d361e756559ef198c4',
+                 control='f1651fd56082afc7777e00a1a0e265a6faad711e48892986b7ea1fbb0703aa6e',
+                 store='049c3b66f38eb7b655a01608cc1cf8aca50ca05dcab3294b96d46c1f7c1f62f8',
+                 installer='d002d8168cfd7b16aaedb778e0cd3cfb801914edecb76b4b9346a150b9e10fde')
 ROOT = Path("/usr/local/lib/ming-qa-domestic")
 SCRIPT = ROOT / "wps_protection.py"
 ARM = ROOT / "wps-seed-ready"
@@ -76,13 +82,17 @@ def pin():
     need(all(re.fullmatch("[0-9a-f]{64}", PIN[k]) for k in PRODUCT))
     need(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}", PIN["image"]))
     run, sha, digest, size = PIN["image"].split()
+    prefix = "2701-release-" if PIN == PATCH_PIN else "2700-release-"
     need(int(run) > 52677348764 and not sha.startswith(("3f820701a94f", "2c23deb343c7"))
          and digest != "999eb2237b73c409f17ef4736780548b36eb4e1cc178bb255417affc7019a274"
-         and re.fullmatch("2700-release-" + sha[:12] + r"-[0-9]{8}T[0-9]{6}Z", PIN["build"]))
+         and re.fullmatch(prefix + sha[:12] + r"-[0-9]{8}T[0-9]{6}Z", PIN["build"]))
     return run, sha, digest, int(size)
 
 
 def request(row, publisher):
+    global PIN
+    if row.get("image") == PATCH_PIN["image"]:
+        PIN = PATCH_PIN
     pin()
     need(set(row) == {MODE, "brands", "image", "attempt"} and row[MODE] is True
          and row["brands"] == ["wps"] and type(row["attempt"]) is int and 1 <= row["attempt"] <= 99
@@ -93,10 +103,14 @@ def request(row, publisher):
 
 
 def identity(build, plan):
+    global PIN
+    if build.get("build_id") == PATCH_PIN["build"]:
+        PIN = PATCH_PIN
     _, sha, _, _ = pin()
+    version = "27.0.1" if PIN == PATCH_PIN else "27.0.0"
     need(build["source_commit"] == sha and build["build_id"] == PIN["build"]
          and build["architecture"] == "amd64" and build["profile"] == "release-candidate"
-         and build["version"] == "27.0.0" and build["xiahai_included"] is False
+         and build["version"] == version and build["xiahai_included"] is False
          and build["release_eligible"] is True and plan.get(MODE) is True
          and "wps_install_remove_only" not in plan and plan["app"] == "wps"
          and plan["package"] == PACKAGE and plan["legacy"] is False

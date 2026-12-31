@@ -81,12 +81,15 @@ def guarded(build, app):
     phase = (dmi / "product_version").read_text().strip()
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     plan = json.loads((ROOT / "plan.json").read_bytes())
+    patch = (receipt["version"] == "27.0.1" and
+             receipt["source_commit"] == "5669ed59e2f33d0004cc076e3dfb1892e824be9c" and
+             build == "2701-release-5669ed59e2f3-20261231T110035Z")
     require(phase in PHASES and app == plan["app"] and app in ELECTRON | WEBKIT
             and receipt["profile"] == "release-candidate" and receipt["architecture"] == "amd64"
             and receipt["release_eligible"] is True and receipt["xiahai_included"] is False
-            and receipt["version"] == "27.0.0" and receipt["build_id"] == build
-            and re.fullmatch("[a-f0-9]{40}", receipt["source_commit"])
-            and re.fullmatch("2700-release-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
+            and receipt["build_id"] == build and (patch or
+                receipt["version"] == "27.0.0" and re.fullmatch("[a-f0-9]{40}", receipt["source_commit"])
+                and re.fullmatch("2700-release-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build)),
             "identity")
     return phase, plan
 

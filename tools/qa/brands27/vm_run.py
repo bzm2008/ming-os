@@ -620,7 +620,7 @@ def main(folder, app):
     from update_gui import ocr
 
     require(owner_probe.ci_only() and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted", "CI only")
-    request = scope.request(HERE / "vm-request.json")
+    request = scope.request(scope.request_path())
     require(app in request["brands"], "brand selection")
     number, sha, iso_hash, length = request["image"].split()
     media = folder / "media"
@@ -629,6 +629,10 @@ def main(folder, app):
     report = owner_probe.candidate(" ".join((number, sha, iso_hash)), build, os.environ["CANDIDATE_SHA"])
     require(build["iso_size"] == int(length), "image size")
     plan = scope.plan(app, folder / "packet", sha)
+    # Never reuse the historical ordinary WPS launcher with this ISO.
+    if build["version"] == "27.0.1":
+        require(not plan["legacy"] and (app != "wps" or request.get(cycle.guard.MODE) is True),
+                "protected WPS required")
     scope.bind_deployment(request, build, plan)
     if cycle.guard.MODE in request:
         cycle.bind(request, scope.PINS["wps"], plan, build)

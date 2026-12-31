@@ -60,12 +60,17 @@ def fingerprint(packages):
 
 
 def extract(folder):
+    ref = os.environ.get("GITHUB_REF")
+    patch = ref == "refs/heads/dot/2702-apps-20261231"
     require(sys.platform == "linux" and os.geteuid() != 0 and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-release", "not-ci")
+            and (ref == "refs/heads/codex/ming-os-27-release" or patch), "not-ci")
     media = folder / "media"
     build = json.loads((media / "build.json").read_bytes())
-    iso = media / "ming-os-27.0.0-amd64.iso"
+    if patch:
+        require((build["source_commit"], build["iso_sha256"], build["iso_size"], build["version"]) ==
+                ("5669ed59e2f33d0004cc076e3dfb1892e824be9c", "74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a", 1860415488, "27.0.1"), "exact ecology ISO")
+    iso = media / ("ming-os-27.0.1-amd64.iso" if patch else "ming-os-27.0.0-amd64.iso")
     require(iso.is_file() and not iso.is_symlink() and iso.stat().st_size == build["iso_size"]
             and build["profile"] == "release-candidate" and build["architecture"] == "amd64"
             and build["source_commit"] == os.environ["CANDIDATE_SHA"]

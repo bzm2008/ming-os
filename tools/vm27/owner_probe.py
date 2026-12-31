@@ -11,6 +11,8 @@ import time
 
 from PIL import Image
 
+from candidate_identity import ECOLOGY_QA_REF, ECOLOGY_RELEASE_BUILD, ECOLOGY_RELEASE_PIN
+
 import owner_guest as guest
 import run
 from interaction_gui import empty_lock
@@ -53,21 +55,30 @@ def ci_only():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
             and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-release"
+            and (os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-release" or
+                 (os.environ.get("GITHUB_REF") == ECOLOGY_QA_REF
+                  and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+                  and os.environ.get("CANDIDATE_SHA") == ECOLOGY_RELEASE_PIN.split()[1]))
             and Path("/dev/kvm").is_char_device() and private_network())
 
 
 def candidate(pin, build, sha):
     require(re.fullmatch(r"[1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64}\n?", pin), "invalid pin")
     number, commit, digest = pin.split()
+    version, prefix = VERSION, "2700-release-"
+    if os.environ.get("GITHUB_REF") == ECOLOGY_QA_REF:
+        require(pin.strip() + " " + str(build["iso_size"]) == ECOLOGY_RELEASE_PIN
+                and build["build_id"] == ECOLOGY_RELEASE_BUILD
+                and build["xiahai_included"] is False, "exact ecology ISO mismatch")
+        version, prefix = "27.0.1", "2701-release-"
     require(build["source_commit"] == sha == commit and build["iso_sha256"] == digest
             and type(build["iso_size"]) is int and build["iso_size"] > 0
-            and build["version"] == VERSION and build["profile"] == "release-candidate"
+            and build["version"] == version and build["profile"] == "release-candidate"
             and build["architecture"] == "amd64" and build["release_eligible"] is True
-            and re.fullmatch("2700-release-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            and re.fullmatch(prefix + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
             "candidate mismatch")
     return dict(schema=1, iso_run=number, source_commit=sha, iso_sha256=digest, build_id=build["build_id"],
-                version=VERSION, iso_size=build["iso_size"], memory_mib=4096, architecture="amd64",
+                version=version, iso_size=build["iso_size"], memory_mib=4096, architecture="amd64",
                 network="none", disk_gib=48, events=[], passed=False, stage="media")
 
 
