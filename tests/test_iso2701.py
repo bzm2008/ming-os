@@ -128,8 +128,8 @@ def test_local_guest_index_binds_whole_embedded_receipt(monkeypatch):
     assert command[-1] == '/etc/ming-os-build.json'
     for change in ({}, dict(source_commit=COMMIT[:12]+'0'*28), dict(version='27.0.0'),
                    dict(profile='beta-candidate'), dict(release_eligible=False), dict(xiahai_included=True)):
-        result = subprocess.run(command[:-1], input=json.dumps(build | change), text=True,
-                                capture_output=True, timeout=5)
+        result = subprocess.run(command[:-1], input=json.dumps(build | change), universal_newlines=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
         assert result.returncode == (1 if change else 0)
     with pytest.raises(RuntimeError):
         render(dict(build, build_id="malformed'"))
@@ -197,7 +197,7 @@ def test_same_run_vm_binding(tmp_path, ref, workflow, version, ok):
     output = tmp_path/'environment'
     env = dict(GITHUB_REF=ref, GITHUB_WORKFLOW=workflow+' isolated release candidate',
                GITHUB_SHA=COMMIT, RUNNER_TEMP=str(tmp_path), GITHUB_ENV=str(output))
-    result = subprocess.run(['bash', '-c', gate], env=env, capture_output=True, timeout=5)
+    result = subprocess.run(['bash', '-c', gate], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5)
     assert (result.returncode == 0) == ok
     assert output.exists() == ok
     if ok:

@@ -156,7 +156,7 @@ def control(vm, phase):
            "-device", "virtio-blk-pci,drive=installed,serial=MINGQA-INSTALLED",
            "-append", "root=/dev/vda rootfstype=ext4 rw quiet console=ttyS0 panic=1 init=/init "
                       + "ming.phase=" + phase + " ming.ids=" + ",".join(vm.ids.values())]
-    result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=1150)
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=1150)
     rows = result.stdout.decode(errors="replace").splitlines()
     for row in rows:
         if row.startswith("MING_CTRL "):

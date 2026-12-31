@@ -43,7 +43,7 @@ def bls(text, root):
         value = fields[key]
         require(re.fullmatch(rf"/(?:boot/)?ostree/ming-{link.split('/')[-2]}/{kind}[0-9A-Za-z.+-]+",
                              value), "unexpected boot file")
-        paths.append("/boot/" + value.removeprefix("/boot").lstrip("/"))
+        paths.append("/boot/" + re.sub(r"^/boot/", "/", value).lstrip("/"))
     return link, *paths
 
 

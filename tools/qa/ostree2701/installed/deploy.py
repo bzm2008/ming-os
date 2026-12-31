@@ -20,7 +20,7 @@ REF = "ming/amd64/qa-installed"
 
 
 def run(*args, timeout=120):
-    return subprocess.check_output(args, timeout=timeout, text=True, stdin=subprocess.DEVNULL).strip()
+    return subprocess.check_output(args, timeout=timeout, universal_newlines=True, stdin=subprocess.DEVNULL).strip()
 
 
 def digest(*paths):
@@ -73,7 +73,7 @@ def sign_and_check():
         sig, = metadata.unpack()["ostree.gpgsigs"]
         for home in (wrong, good):
             status = subprocess.run(["gpgv", "--keyring", home + "/keyring.gpg", "--status-fd=1", "-", obj],
-                                    input=bytes(sig), capture_output=True, timeout=30)
+                                    input=bytes(sig), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
             if home == wrong:
                 require(status.returncode != 0 and b"NO_PUBKEY" in status.stdout, "wrong key control")
             else:
@@ -213,7 +213,7 @@ def main():
     for path in Path("/sys/block/vdb").glob("vdb[0-9]*"):
         require(re.fullmatch("vdb[0-9]{1,2}", path.name), "bad partition")
         dev = "/dev/" + path.name
-        kind = subprocess.run(["blkid", "-p", "-s", "TYPE", "-o", "value", dev], capture_output=True)
+        kind = subprocess.run(["blkid", "-p", "-s", "TYPE", "-o", "value", dev], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if kind.returncode == 0 and kind.stdout.strip() == b"ext4":
             uid = run("blkid", "-p", "-s", "UUID", "-o", "value", dev)
             require(uid not in parts, "duplicate volume")

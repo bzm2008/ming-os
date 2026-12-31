@@ -22,7 +22,7 @@ def selections(entries, labels):
         require(link in labels, "missing BLS binding")
         raw = parse_bls(labels[link])
         require(raw["link"] == link and raw["priority"] == entry["priority"], "BLS switch")
-        paths = ["/boot/" + raw[key].removeprefix("/boot").lstrip("/") for key in ("linux", "initrd")]
+        paths = ["/boot/" + re.sub(r"^/boot/", "/", raw[key]).lstrip("/") for key in ("linux", "initrd")]
         result.append((digest, link, *paths))
     require(len({item[0] for item in result}) == len(result), "duplicate deployment")
     return result

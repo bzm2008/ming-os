@@ -46,12 +46,15 @@ class Release:
 
 
 def run(*args):
-    return subprocess.check_output(args, timeout=100, stdin=subprocess.DEVNULL, text=True).strip()
+    return subprocess.check_output(args, timeout=100, stdin=subprocess.DEVNULL, universal_newlines=True).strip()
 
 
 def sha256(path):
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+        return digest.hexdigest()
 
 
 def parse_bls(text):
@@ -135,7 +138,7 @@ class OfflineSysroot:
             require(item.pop("aboot_deployment") in (None, deployment.name), "stale Android fallback path")
             item["checksum"] = deployment.name.split(".")[0]
             for key in ("linux", "initrd"):
-                path = self.root / "boot" / item[key].removeprefix("/boot").lstrip("/")
+                path = self.root / "boot" / re.sub(r"^/boot/", "/", item[key]).lstrip("/")
                 require(path.resolve(strict=True) == path and path.is_file(), "unsafe boot asset")
                 item[key] = sha256(path)
             entries.append(item)

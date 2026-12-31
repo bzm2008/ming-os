@@ -98,7 +98,7 @@ class Observer:
         cmd.extend(["-append", " ".join(args)])
         lines, cut = [], False
         with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors="replace") as vm:
+                              universal_newlines=True, errors="replace") as vm:
             timer = threading.Timer(200, vm.kill)
             timer.start()
             try:
@@ -129,7 +129,7 @@ class Observer:
                 return
             for row in lines:
                 if row.startswith("MING_EVENT "):
-                    event = json.loads(row.removeprefix("MING_EVENT "))
+                    event = json.loads(row[len("MING_EVENT "):])
                     self.events[event["kind"]] = event
                     self.data["events"].append(event)
             require("MING_DONE " + name in lines, "maintenance phase failed")
