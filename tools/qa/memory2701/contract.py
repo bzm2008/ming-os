@@ -1,4 +1,5 @@
 """Shared benchmark protocol. All exported process categories are fixed labels."""
+import json
 import math
 from pathlib import Path
 import re
@@ -13,18 +14,30 @@ WIRE = "/run/ming-qa-memory2701/sampler"
 PHASES = ("boot", "warmup", "idle", "launch", "switch", "cooldown", "reopen", "recovery")
 EVENTS = PHASES[1:] + ("done",)
 APPS = ("browser", "papyrus")
+PRELAUNCH = "dom.ipc.processPrelaunch.enabled"
+POLICY_PATHS = ("/etc/firefox-esr/policies/policies.json", "/usr/lib/firefox-esr/distribution/policies.json")
+BROWSER_ROLES = ("parent", "preallocated", "web", "isolated-web", "privileged-web",
+                 "extension", "socket", "gpu", "rdd", "utility", "other-child")
+SHELL_VMA_KEYS = ("readable", "unreadable", "anonymous_vma_private_kib", "inode_vma_private_kib",
+                  "special_vma_private_kib")
 GROUPS = ("qa", "ming-shell", "ming-wm", "ming-session", "ming-power", "ming-update",
           "ming-agent", "ming-settings", "ming-search", "ming-store", "ming-files",
           "ming-recorder", "browser", "papyrus", "libreoffice", "music", "tea",
           "fcitx5", "pipewire", "wireplumber", "x11", "lightdm", "polkit",
-          "systemd", "dbus", "network", "portal", "other-user", "other-service")
+          "systemd", "dbus", "network", "portal", "gvfs", "at-spi", "dconf", "keyring",
+          "ming-notify", "ming-account", "ming-ai", "ming-sentinel", "ming-browser-host",
+          "ming-app-drawer", "ming-oobe", "ming-developer", "ming-clipboard", "ming-ime", "ming-lock",
+          "desktop-helpers", "session-dbus", "udisks", "printing", "bluetooth", "upower",
+          "other-user", "other-service")
 MEM_KEYS = ("MemTotal", "MemAvailable", "MemFree", "Buffers", "Cached", "SReclaimable",
             "SUnreclaim", "Slab", "AnonPages", "Mapped", "Shmem", "KernelStack",
             "PageTables", "SecPageTables", "Percpu", "SwapTotal", "SwapFree", "Dirty",
             "Writeback", "Unevictable")
-GROUP_KEYS = ("processes", "readable", "pss_kib", "uss_kib", "rss_kib", "swap_pss_kib")
+GROUP_KEYS = ("processes", "readable", "pss_kib", "uss_kib", "rss_kib", "swap_pss_kib",
+              "private_clean_kib", "private_dirty_kib", "split_readable",
+              "pss_anon_kib", "pss_file_kib", "pss_shmem_kib")
 ROW_KEYS = {"t_ms", "sample_ms", "phase", "mem_kib", "groups", "unreadable", "no_address_space",
-            "raced", "psi_total_us", "vmstat", "cpu"}
+            "raced", "psi_total_us", "vmstat", "cpu", "browser_roles", "shell_vma"}
 VMSTAT = ("pgmajfault", "pswpin", "pswpout", "oom_kill")
 CPU_KEYS = ("busy_ticks", "total_ticks")
 
@@ -37,11 +50,23 @@ def check(condition, reason="memory QA failed"):
 def request(value):
     if value == "baseline\n":
         return {"baseline": BASE}
+    if value == "prelaunch-01\n":
+        return {"baseline": BASE, "prelaunch-01": BASE}
     match = re.fullmatch(r"compare ([1-9][0-9]{5,15}) ([0-9a-f]{40}) ([0-9a-f]{64}) ([1-9][0-9]{8,9})\n", value)
     check(match, "request must pin an exact candidate")
     run, sha, digest, size = match.groups()
     check(run != BASE[0] and sha != BASE[1] and digest != BASE[2], "candidate must be different")
     return {"baseline": BASE, "candidate": (run, sha, digest, int(size))}
+
+
+def trial_policy(raw):
+    """Exactly one default Preference may change in the synthetic installed root."""
+    original = json.loads(raw)
+    policy = original["policies"]["Preferences"]
+    check(isinstance(policy, dict) and policy.get(PRELAUNCH) in (None, {"Value": True, "Status": "default"}),
+          "unexpected baseline browser preference")
+    policy[PRELAUNCH] = {"Value": False, "Status": "default"}
+    return (json.dumps(original, ensure_ascii=False, indent=2) + "\n").encode()
 
 
 def unsigned(value):
@@ -73,9 +98,20 @@ def validate_rows(rows, memory):
         missing = 0
         for group in row["groups"].values():
             check(numeric_map(group, GROUP_KEYS) and group["readable"] <= group["processes"]
-                  and group["uss_kib"] <= group["pss_kib"] <= group["rss_kib"], "group bounds")
+                  and group["uss_kib"] <= group["pss_kib"] <= group["rss_kib"]
+                  and group["split_readable"] <= group["readable"]
+                  and group["private_clean_kib"] + group["private_dirty_kib"] == group["uss_kib"], "group bounds")
             missing += group["processes"] - group["readable"]
         check(missing == row["unreadable"], "coverage accounting")
+        roles = row["browser_roles"]
+        check(isinstance(roles, dict) and set(roles) <= set(BROWSER_ROLES)
+              and all(numeric_map(value, GROUP_KEYS) for value in roles.values()), "browser role")
+        browser = row["groups"].get("browser", dict.fromkeys(GROUP_KEYS, 0))
+        check(all(sum(value[key] for value in roles.values()) == browser[key] for key in GROUP_KEYS),
+              "browser process accounting")
+        check(numeric_map(row["shell_vma"], SHELL_VMA_KEYS) and
+              row["shell_vma"]["readable"] + row["shell_vma"]["unreadable"] ==
+              row["groups"].get("ming-shell", {}).get("processes", 0), "shell mapping coverage")
     return rows
 
 
@@ -116,9 +152,9 @@ def summarize(rows, user, memory):
     validate_user(user)
     check(user["passed"], "incomplete desktop")
     summary = {}
-    for phase in ("idle", "launch", "switch", "cooldown", "reopen", "recovery"):
+    for phase in ("warmup", "idle", "launch", "switch", "cooldown", "reopen", "recovery"):
         part = [r for r in rows if r["phase"] == phase]
-        check(part and (len(part) >= (12 if phase in ("idle", "cooldown", "recovery") else 24 if phase == "switch" else 1)),
+        check(part and (len(part) >= (12 if phase in ("warmup", "idle", "cooldown", "recovery") else 24 if phase == "switch" else 1)),
               "insufficient observations")
         for first, second in zip(part, part[1:]):
             check(0 < second["t_ms"] - first["t_ms"] <= 6000, "sampling stalled")
@@ -130,13 +166,16 @@ def summarize(rows, user, memory):
             if any(name in r["groups"] for r in part):
                 groups[name] = {key: distribution([r["groups"].get(name, {}).get(key, 0) for r in part])
                                 for key in GROUP_KEYS}
+        roles = {name: {key: distribution([r["browser_roles"].get(name, {}).get(key, 0) for r in part])
+                        for key in GROUP_KEYS} for name in BROWSER_ROLES}
+        shell_vma = {key: distribution([r["shell_vma"][key] for r in part]) for key in SHELL_VMA_KEYS}
         # Proc PSS counts mappings proportionally and does not partition MemAvailable.
         fields = {key: distribution([r["mem_kib"][key] for r in part]) for key in MEM_KEYS}
         used = distribution([r["mem_kib"]["MemTotal"] - r["mem_kib"]["MemAvailable"] for r in part])
         swap = distribution([r["mem_kib"]["SwapTotal"] - r["mem_kib"]["SwapFree"] for r in part])
         summary[phase] = dict(count=len(part), duration_sampled_ms=part[-1]["t_ms"] - part[0]["t_ms"],
                               used_kib=used, swap_used_kib=swap, totals_without_qa=totals, group_kib=groups,
-                              mem_kib=fields, unreadable_processes_max=max(r["unreadable"] for r in part),
+                              mem_kib=fields, browser_roles=roles, shell_vma_private=shell_vma, unreadable_processes_max=max(r["unreadable"] for r in part),
                               sampler_ms=distribution([r["sample_ms"] for r in part]))
     for phase, aggregate in summary.items():
         start, stop = user["events_ms"][phase], user["events_ms"][EVENTS[EVENTS.index(phase) + 1]]
@@ -161,7 +200,7 @@ def compare(base, candidate):
           and base["firmware"] == candidate["firmware"] and base["memory_mib"] == candidate["memory_mib"],
           "unpaired runs")
     result = {}
-    for phase in ("idle", "switch", "recovery"):
+    for phase in ("warmup", "idle", "switch", "cooldown", "recovery"):
         before, after = (r["summary"][phase] for r in (base, candidate))
         result[phase] = {key: {stat: after[key][stat] - before[key][stat] for stat in ("mean", "p95", "max")}
                          for key in ("used_kib", "swap_used_kib")}
@@ -172,4 +211,10 @@ def compare(base, candidate):
             name: after["group_kib"].get(name, {}).get("pss_kib", {}).get("p50", 0) -
             before["group_kib"].get(name, {}).get("pss_kib", {}).get("p50", 0)
             for name in GROUPS}
+        result[phase]["browser_role_pss_p50_delta_kib"] = {
+            name: after["browser_roles"][name]["pss_kib"]["p50"] -
+            before["browser_roles"][name]["pss_kib"]["p50"] for name in BROWSER_ROLES}
+        result[phase]["browser_role_processes_p50_delta"] = {
+            name: after["browser_roles"][name]["processes"]["p50"] -
+            before["browser_roles"][name]["processes"]["p50"] for name in BROWSER_ROLES}
     return result

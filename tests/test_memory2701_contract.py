@@ -1,5 +1,7 @@
 """Host-side rejection checks for the narrowly scoped VM benchmark."""
 import importlib.util
+import json
+import sys
 from pathlib import Path
 
 import unittest
@@ -8,6 +10,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "tools/qa/memory2701"
 spec = importlib.util.spec_from_file_location("memory2701_contract", SCRIPTS / "contract.py")
 contract = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(contract)
+sys.path.insert(0, str(SCRIPTS))
+import sampler
 
 
 def fixture():
@@ -26,8 +30,13 @@ def fixture():
         for elapsed in range(start, end, 2000):
             memory = dict.fromkeys(contract.MEM_KEYS, 0)
             memory.update(MemTotal=1_950_000, MemAvailable=1_420_000)
+            shell = dict.fromkeys(contract.GROUP_KEYS, 0)
+            shell.update(processes=2, readable=1, pss_kib=80_000, uss_kib=70_000, rss_kib=96_000,
+                         private_dirty_kib=70_000, split_readable=1, pss_anon_kib=75_000, pss_file_kib=5_000)
+            vma = dict.fromkeys(contract.SHELL_VMA_KEYS, 0)
+            vma.update(readable=1, unreadable=1, anonymous_vma_private_kib=65_000, inode_vma_private_kib=5_000)
             row = dict(t_ms=elapsed, sample_ms=100, phase=phase, mem_kib=memory,
-                       groups={"ming-shell": dict(zip(contract.GROUP_KEYS, (2, 1, 80_000, 70_000, 96_000, 0)))},
+                       groups={"ming-shell": shell}, browser_roles={}, shell_vma=vma,
                        unreadable=1, no_address_space=20, raced=0,
                        psi_total_us={"some": 0, "full": 0}, vmstat=dict.fromkeys(contract.VMSTAT, 0),
                        cpu={"busy_ticks": elapsed // 10, "total_ticks": elapsed // 2})
@@ -38,6 +47,9 @@ def fixture():
 class MemoryContractTest(unittest.TestCase):
     def test_pins(self):
         assert contract.request("baseline\n")["baseline"] == contract.BASE
+        assert contract.request("prelaunch-01\n") == {"baseline": contract.BASE, "prelaunch-01": contract.BASE}
+        with self.assertRaises(ValueError):
+            contract.request("prelaunch-01 --extra-option\n")
         candidate = contract.request("compare 12345678900 " + "a" * 40 + " " + "b" * 64 + " 1900000000\n")
         assert candidate["candidate"][1] == "a" * 40
         with self.assertRaises(ValueError):
@@ -63,6 +75,38 @@ class MemoryContractTest(unittest.TestCase):
             contract.validate_rows(bad, 2048)
         with self.assertRaises(ValueError):
             contract.summarize([row for row in rows if row["phase"] != "switch"], user, 2048)
+
+
+    def test_policy_changes_one_unlocked_default(self):
+        original = {"policies": {"Preferences": {
+            "dom.ipc.processPrelaunch.fission.number": {"Value": 1, "Status": "default"},
+            "xpinstall.signatures.required": {"Value": True, "Status": "locked"},
+        }, "ExtensionSettings": {"*": {"installation_mode": "allowed"}}}}
+        edited = json.loads(contract.trial_policy(json.dumps(original).encode()))
+        assert edited["policies"]["Preferences"].pop(contract.PRELAUNCH) == {"Value": False, "Status": "default"}
+        assert edited == original
+        original["policies"]["Preferences"][contract.PRELAUNCH] = {"Value": True, "Status": "locked"}
+        with self.assertRaises(ValueError):
+            contract.trial_policy(json.dumps(original).encode())
+
+
+    def test_browser_roles_shell_mapping_and_privacy(self):
+        self.assertEqual(sampler.browser_role("Prealloc Proces", True), "preallocated")
+        self.assertEqual(sampler.browser_role("unknown raw tag", True), "other-child")
+        self.assertEqual(sampler.category(["/usr/libexec/gvfsd-gphoto2"], 1000), "other-user")
+        self.assertEqual(sampler.category(["/usr/libexec/gvfsd-fuse"], 1000), "gvfs")
+        self.assertEqual(sampler.category(["/usr/bin/unknown-private-program"], 1000), "other-user")
+        maps = sampler.shell_private_vmas(
+            "1000-2000 rw-p 00000000 00:00 0 [heap]\nPrivate_Clean: 4 kB\nPrivate_Dirty: 8 kB\n"
+            "2000-3000 r--p 00000000 08:01 123 /private/example\nPrivate_Clean: 5 kB\nPrivate_Dirty: 3 kB\n"
+            "3000-4000 r-xp 00000000 00:00 0 [vdso]\nPrivate_Clean: 2 kB\nPrivate_Dirty: 0 kB\n")
+        assert maps == {"anonymous_vma_private_kib": 12, "inode_vma_private_kib": 8, "special_vma_private_kib": 2}
+        rows, _ = fixture()
+        fake = dict.fromkeys(contract.GROUP_KEYS, 0)
+        fake["processes"] = 1
+        rows[0]["browser_roles"]["preallocated"] = fake
+        with self.assertRaises(ValueError):
+            contract.validate_rows(rows, 2048)
 
 
     def test_same_runner_pair_requires_actual_workload(self):

@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import select
 import socket
 import struct
@@ -10,7 +11,8 @@ import sys
 from time import monotonic
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from contract import (CPU_KEYS, EVENTS, GROUP_KEYS, GROUPS, MEM_KEYS, OUT, ROOT, VMSTAT, WIRE, check)
+from contract import (BROWSER_ROLES, CPU_KEYS, EVENTS, GROUP_KEYS, GROUPS, MEM_KEYS, OUT, ROOT,
+                      SHELL_VMA_KEYS, VMSTAT, WIRE, check)
 
 
 def now_ms():
@@ -37,7 +39,7 @@ def fields(text):
             for line in text.splitlines() if ":" in line) if value.strip().split() and value.split()[0].isdecimal()}
 
 
-def category(args, uid):
+def category(args, uid, owner_uid=1000):
     # Command lines stay in the guest. Only predetermined category labels are returned.
     names = {Path(token).name for token in args}
     first = Path(args[0]).name
@@ -74,17 +76,96 @@ def category(args, uid):
                     "systemd-userwork", "systemd-timesyncd", "systemd-resolved"),
         "dbus": ("dbus-daemon", "dbus-broker", "dbus-broker-launch"),
         "network": ("NetworkManager", "wpa_supplicant"),
+        "gvfs": ("gvfsd", "gvfsd-fuse", "gvfsd-trash", "gvfsd-metadata", "gvfs-udisks2-volume-monitor",
+                 "gvfs-afc-volume-monitor", "gvfs-goa-volume-monitor", "gvfs-gphoto2-volume-monitor",
+                 "gvfs-mtp-volume-monitor", "gvfsd-network", "gvfsd-dnssd", "gvfsd-recent", "gvfsd-http"),
+        "at-spi": ("at-spi-bus-launcher", "at-spi2-registryd"),
+        "dconf": ("dconf-service",),
+        "keyring": ("gnome-keyring-daemon", "gcr-ssh-agent", "gcr-prompter", "gcr-ssh-agent-standalone"),
+        "ming-notify": ("ming-notify", "ming-notify.py", "ming-notificationd", "ming-notifications.py"),
+        "ming-account": ("ming-account", "ming-account.py", "ming-account-control"),
+        "ming-ai": ("ming-ai", "ming_sca.py"),
+        "ming-sentinel": ("ming-sentinel",),
+        "ming-browser-host": ("ming-browser-host", "ming-browserctl"),
+        "ming-app-drawer": ("ming-app-drawer", "ming-app-drawer.py"),
+        "ming-oobe": ("ming-oobe", "ming-oobe.py"),
+        "ming-developer": ("ming-developer-broker",),
+        "ming-clipboard": ("ming-clipboard", "ming-clipboard.py", "ming-clipboardd"),
+        "ming-ime": ("ming-ime", "ming-ime-upgrade", "ming-ime.py"),
+        "ming-lock": ("ming-lock", "ming-lock.py"),
+        "desktop-helpers": ("xdg-user-dirs-update", "xdg-desktop-portal-xapp", "xdg-desktop-menu",
+                            "xdg-open", "gio-launch-desktop", "xdg-user-dirs-gtk-update", "tumblerd",
+                            "im-launch", "xsettingsd", "xinit"),
+        "udisks": ("udisksd",),
+        "printing": ("cupsd", "cups-browsed"),
+        "bluetooth": ("bluetoothd", "obexd"),
+        "upower": ("upowerd",),
         "portal": ("xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-permission-store",
                    "xdg-document-portal"),
     }
+    if first in ("dbus-daemon", "dbus-broker", "dbus-broker-launch") and uid == owner_uid:
+        return "session-dbus"
     for name, known in matches.items():
         if names.intersection(known):
             return name
-    return "other-user" if uid >= 1000 else "other-service"
+    return "other-user" if uid == owner_uid else "other-service"
 
 
-def process_census(proc=Path("/proc")):
+# Linux's task name is limited to 15 bytes. Accept only fixed Gecko names
+# corresponding to known runtime roles. A child with an unrecognized task
+# name remains an unknown browser child rather than being called preallocated.
+GECKO_NAMES = {
+    "Prealloc Process"[:15]: "preallocated", "Web Content": "web",
+    "Isolated Web Content"[:15]: "isolated-web", "Privileged Content"[:15]: "privileged-web",
+    "WebExtensions": "extension", "Socket Process": "socket", "GPU Process": "gpu",
+    "RDD Process": "rdd", "Utility Process": "utility",
+}
+
+
+def browser_role(comm, child):
+    return GECKO_NAMES.get(comm, "other-child" if child else "parent")
+
+
+def shell_private_vmas(text):
+    """Count private pages by VMA backing, without storing any mapped name/path."""
+    result = dict.fromkeys(SHELL_VMA_KEYS[2:], 0)
+    backing = None
+    header = re.compile(r"^[0-9a-f]+-[0-9a-f]+\s+\S+\s+\S+\s+\S+\s+(\d+)(?:\s+(.+))?$")
+    for line in text.splitlines():
+        opened = header.fullmatch(line)
+        if opened:
+            inode, name = opened.groups()
+            if int(inode):
+                backing = "inode_vma_private_kib"
+            elif not name or name in ("[heap]", "[stack]") or name.startswith(("[anon:", "[anon_shmem:")):
+                backing = "anonymous_vma_private_kib"
+            else:
+                backing = "special_vma_private_kib"
+        elif line.startswith(("Private_Dirty:", "Private_Clean:")):
+            check(backing is not None, "missing VMA header")
+            result[backing] += int(line.split()[1])
+    check(backing is not None, "no VMA headers")
+    return result
+
+
+def rollup(path):
+    data = fields(path.read_text())
+    pss, rss = data["Pss"], data["Rss"]
+    uss = data["Private_Clean"] + data["Private_Dirty"]
+    check(uss <= pss <= rss, "inconsistent rollup")
+    result = dict.fromkeys(GROUP_KEYS, 0)
+    result.update(readable=1, pss_kib=pss, uss_kib=uss, rss_kib=rss, swap_pss_kib=data.get("SwapPss", 0),
+                  private_clean_kib=data["Private_Clean"], private_dirty_kib=data["Private_Dirty"])
+    if all(key in data for key in ("Pss_Anon", "Pss_File", "Pss_Shmem")):
+        result.update(split_readable=1, pss_anon_kib=data["Pss_Anon"],
+                      pss_file_kib=data["Pss_File"], pss_shmem_kib=data["Pss_Shmem"])
+    return result
+
+
+def process_census(proc=Path("/proc"), owner_uid=1000):
     groups = {}
+    browser_roles = {}
+    shell_vma = dict.fromkeys(SHELL_VMA_KEYS, 0)
     processes = {}
     unreadable = no_address_space = raced = 0
     for directory in proc.iterdir():
@@ -97,39 +178,51 @@ def process_census(proc=Path("/proc")):
             if args == [""] or "VmRSS" not in vals:
                 no_address_space += 1
                 continue
-            group = category(args, vals["Uid"])
+            group = category(args, vals["Uid"], owner_uid)
             check(group in GROUPS)
-            processes[int(directory.name)] = (directory, vals["PPid"], group)
-        except (OSError, KeyError, ValueError):
+            comm = next(line.split(":", 1)[1].strip() for line in status.splitlines() if line.startswith("Name:"))
+            processes[int(directory.name)] = (directory, vals["PPid"], group, comm, "-contentproc" in args)
+        except (OSError, KeyError, ValueError, StopIteration):
             raced += 1
-    # Browser and Electron descendants may have only a worker command line.
-    # Attribute an unrecognized worker to its recognized ancestor without
-    # exporting parent PID or arguments. Leave user/service fallbacks explicit.
-    for directory, parent, group in processes.values():
-        if group in ("other-user", "other-service"):
+    # Browser/Electron descendants may have only a worker command line.
+    for directory, parent, group, comm, contentproc in processes.values():
+        child = contentproc
+        if group in ("other-user", "other-service", "browser"):
             for _ in range(16):
                 ancestor = processes.get(parent)
                 if not ancestor:
                     break
                 parent = ancestor[1]
                 if ancestor[2] in ("browser", "music", "tea", "papyrus", "libreoffice", "qa"):
+                    if group == "browser" and ancestor[2] != "browser":
+                        break
                     group = ancestor[2]
+                    child = True
                     break
-        row = groups.setdefault(group, dict.fromkeys(GROUP_KEYS, 0))
-        row["processes"] += 1
+        observed = dict.fromkeys(GROUP_KEYS, 0)
         try:
-            data = fields((directory / "smaps_rollup").read_text())
-            pss, rss = data["Pss"], data["Rss"]
-            uss = data["Private_Clean"] + data["Private_Dirty"]
-            check(uss <= pss <= rss, "inconsistent rollup")
-            row["readable"] += 1
-            row["pss_kib"] += pss
-            row["uss_kib"] += uss
-            row["rss_kib"] += rss
-            row["swap_pss_kib"] += data.get("SwapPss", 0)
+            observed = rollup(directory / "smaps_rollup")
         except (OSError, KeyError, ValueError):
             unreadable += 1
-    return groups, unreadable, no_address_space, raced
+        observed["processes"] = 1
+        target = groups.setdefault(group, dict.fromkeys(GROUP_KEYS, 0))
+        for key, value in observed.items():
+            target[key] += value
+        if group == "browser":
+            role = browser_role(comm, child)
+            check(role in BROWSER_ROLES)
+            target = browser_roles.setdefault(role, dict.fromkeys(GROUP_KEYS, 0))
+            for key, value in observed.items():
+                target[key] += value
+        elif group == "ming-shell":
+            try:
+                details = shell_private_vmas((directory / "smaps").read_text())
+                shell_vma["readable"] += 1
+                for key, value in details.items():
+                    shell_vma[key] += value
+            except (OSError, ValueError):
+                shell_vma["unreadable"] += 1
+    return groups, unreadable, no_address_space, raced, browser_roles, shell_vma
 
 
 def collect(phase):
@@ -137,7 +230,8 @@ def collect(phase):
     mem = fields(Path("/proc/meminfo").read_text())
     optional = {"SecPageTables", "Percpu"}
     values = {key: mem.get(key, 0) if key in optional else mem[key] for key in MEM_KEYS}
-    groups, unreadable, no_address_space, raced = process_census()
+    groups, unreadable, no_address_space, raced, roles, shell_vma = process_census(
+        owner_uid=pwd.getpwnam("mingtester").pw_uid)
     psi = {}
     for line in Path("/proc/pressure/memory").read_text().splitlines():
         key, *fields_ = line.split()
@@ -147,6 +241,7 @@ def collect(phase):
     ticks = dict(zip(CPU_KEYS, (sum(cpu[:3]) + sum(cpu[5:]), sum(cpu))))
     return dict(t_ms=start, sample_ms=now_ms()-start, phase=phase, mem_kib=values, groups=groups,
                 unreadable=unreadable, no_address_space=no_address_space, raced=raced, psi_total_us=psi,
+                browser_roles=roles, shell_vma=shell_vma,
                 vmstat={key: int(vmstat[key]) for key in VMSTAT}, cpu=ticks)
 
 
