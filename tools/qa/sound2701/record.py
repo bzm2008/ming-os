@@ -274,9 +274,13 @@ measure('restored',lambda:press('已播放'),'test','ming_b')
 window.close()
 stage('no output')
 stop_clocks(clocks)
-for m in json.loads(ctl('-f','json','list','modules')):
-    if m['name']=='module-pipe-sink':
-        ctl('unload-module',str(m['index']))
+# Module JSON uses different key names across Pulse versions. The
+# first two columns in the short module list are the index and name.
+pipes=[line.split()[:2] for line in ctl('list','short','modules').splitlines()
+       if line.split()[1:2]==['module-pipe-sink']]
+assert len(pipes)==2 and all(row[0].isdigit() for row in pipes)
+for idx,_ in pipes:
+    ctl('unload-module',idx)
 assert not json.loads(ctl('-f','json','list','sinks'))
 t0=time.monotonic()
 once('test','no-output')
