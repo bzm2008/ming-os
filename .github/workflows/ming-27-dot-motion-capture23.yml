@@ -1,0 +1,60 @@
+name: Ming 27 exact candidate23 private motion capture
+on:
+  push:
+    branches: [dot/ming27-motion-capture23]
+    paths: ['.github/workflows/ming-27-dot-motion-capture23.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  record:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/ming27-motion-capture23'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE_SHA: aea70b2b6331f1e987dbbbea2c61446636e960e2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch exact repository CI candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          run=52780378400
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$CANDIDATE_SHA" '.head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .head_branch=="codex/ming-os-27-release" and .path==".github/workflows/ming-27-iso.yml" and .conclusion=="success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e 'any(.jobs[]; .name=="image" and .conclusion=="success")'
+          gh run download "$run" -n "ming27-release-$CANDIDATE_SHA" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$CANDIDATE_SHA" '.source_commit==$sha and .iso_sha256=="174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4" and .iso_size==1860247552 and .profile=="release-candidate"' "$RUNNER_TEMP/media/build.json"
+      - name: Prepare offline recording tools
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 qemu-utils python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng ffmpeg openssl
+      - name: Capture actual guest frames with real timestamps
+        run: |
+          set -Eeuo pipefail
+          sudo env CANDIDATE_SHA="$CANDIDATE_SHA" CI=true GITHUB_ACTIONS=true /usr/bin/python3 -IB tools/qa/motion27/vm_capture23.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/plain-motion"
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/plain-motion"
+          ffprobe -v error -show_entries stream=width,height,codec_name,duration -of json "$RUNNER_TEMP/plain-motion/MingOS27-candidate23-real-live-motion.mp4"
+      - name: Encrypt footage for private delivery before retaining artifact
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/sealed"
+          tar -C "$RUNNER_TEMP/plain-motion" -cf "$RUNNER_TEMP/motion.tar" .
+          openssl rand -hex 32 > "$RUNNER_TEMP/pass"
+          # Only the recipient holds the private key. Public repository gets
+          # encrypted proof, not the video or unciphered screenshots.
+          openssl pkeyutl -encrypt -pubin -inkey tools/qa/motion27/capture23-recipient.pem -in "$RUNNER_TEMP/pass" -out "$RUNNER_TEMP/sealed/pass.rsa" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 -md sha256 -pass "file:$RUNNER_TEMP/pass" -in "$RUNNER_TEMP/motion.tar" -out "$RUNNER_TEMP/sealed/motion.tar.enc"
+          sha256sum "$RUNNER_TEMP/motion.tar" | cut -d' ' -f1 > "$RUNNER_TEMP/sealed/plain-sha256"
+          rm -f "$RUNNER_TEMP/pass" "$RUNNER_TEMP/motion.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: exact23-motion-recipient-encrypted
+          path: ${{ runner.temp }}/sealed/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
