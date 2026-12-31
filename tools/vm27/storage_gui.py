@@ -279,6 +279,7 @@ def open_text(win, sample):
           and item.get_text()=="Evidence.txt" and win.model.current_uri==before)
     ab_guest.run_command("/usr/bin/xdotool","click","--repeat","2","--delay","110","1")
 
+    dismissed=set()
     def opened():
         focus = screen.ids(screen.root, "ACTIVE_WINDOW")
         if len(focus)!=1 or focus[0] in old or focus[0] not in screen.ids(screen.root, "CLIENT_LIST"):
@@ -289,11 +290,38 @@ def open_text(win, sample):
         if not prop or len(pids)!=1 or not pids[0] or current.get_attributes().map_state != X.IsViewable:
             return None
         process = ab_guest.process(pids[0])
-        if process and Path(process.exe()).name in HANDLERS[handler] and b"Evidence.txt" in bytes(prop.value):
+        if not process or Path(process.exe()).name not in HANDLERS[handler]:
+            return None
+        title=bytes(prop.value).decode("utf-8",errors="replace").strip()
+        if "Evidence.txt" in title:
             return current
+        # First launch of the default Writer may cover the open document.
+        # Close only a reviewed welcome/tip dialog of the same authenticated
+        # reader process with the exact test document already present.
+        if (handler!="libreoffice-writer.desktop" or current.id in dismissed
+                or "".join(title.split()).casefold() not in
+                ("欢迎使用libreoffice","welcometolibreoffice","每日提示","tipoftheday")
+                or screen.display.intern_atom("WM_DELETE_WINDOW") not in (current.get_wm_protocols() or [])):
+            return None
+        for ident in screen.ids(screen.root,"CLIENT_LIST"):
+            if ident in old or ident==current.id:
+                continue
+            doc=screen.display.create_resource_object("window",ident)
+            if screen.ids(doc,"WM_PID")!=pids:
+                continue
+            name=doc.get_full_property(screen.display.intern_atom("_NET_WM_NAME"),0)
+            if name and b"Evidence.txt" in bytes(name.value) and screen.active(current):
+                dismissed.add(current.id)
+                ab_guest.run_command("/usr/bin/wmctrl","-ic",hex(current.id))
+                break
+        return None
 
     reader = until(opened, 40)
+    # Put the pointer clear of the single line before verifying every word.
+    ab_guest.run_command("/usr/bin/xdotool","mousemove","1180","655")
     settle(2)
+    reader = until(opened, 18)
+    settle(.9)
     check(opened() == reader and ab_guest.painted(screen.pixels(reader)))
     signal("editor")
     check(opened() == reader and screen.display.intern_atom("WM_DELETE_WINDOW") in (reader.get_wm_protocols() or []))

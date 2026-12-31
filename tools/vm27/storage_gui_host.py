@@ -83,6 +83,11 @@ def read_inventory(vm, g, restarted):
 def witness_text(image, recognize):
     require(image.size==(1280,800), "unexpected editor desktop")
     expected = re.sub("[^a-z]", "", storage_media.TEXT.decode().lower())
+    for box in ((240,210,978,262),(256,227,960,251),(205,153,997,390)):
+        for scale,mode in ((3,7),(4,6)):
+            text=recognize(image,box,lang="eng",mode=mode,scale=scale)
+            if expected in re.sub("[^a-z]", "", text.lower()):
+                return True
     for scale, mode in ((2,11),(2,6),(3,11),(1,3)):
         text = recognize(image, (0,0,*image.size), lang="eng", mode=mode, scale=scale)
         if expected in re.sub("[^a-z]", "", text.lower()):
