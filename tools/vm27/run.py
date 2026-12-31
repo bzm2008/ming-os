@@ -178,7 +178,8 @@ class VM:
             args.extend(['-smbios','type=1,manufacturer=QEMU,product=MingLabBeta'])
         if iso:
             args.extend(['-cdrom',str(iso),'-boot','order=d'])
-        elif probe_disks or name.startswith('storage-'):
+        elif probe_disks or name.startswith('storage-') or (
+                getattr(self, 'mbr_probe', False) and getattr(self, 'bootindex_only', False)):
             args.extend(['-boot','strict=on'])
         else:
             args.extend(['-boot','order=c'])

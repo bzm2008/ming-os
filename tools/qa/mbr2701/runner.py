@@ -33,7 +33,8 @@ def pin():
     if mode in ("base23","preview"):
         require(re.fullmatch(r"audit [0-9]{2}\n",(HERE/"small-request").read_text()),"unknown small-disk request")
         return BASE if mode=="base23" else PREVIEW
-    value = (HERE/("small-request" if mode=="patch" else "request")).read_text()
+    which = "nvme-request" if os.environ.get("MING_MBR_NVME_ONLY")=="1" else ("small-request" if mode=="patch" else "request")
+    value = (HERE/which).read_text()
     if re.fullmatch(r"base23 [0-9]{2}\n", value):
         return BASE
     result = re.fullmatch(r"patch ([0-9]{7,14}) ([0-9a-f]{40}) ([0-9a-f]{64}) ([1-9]\d{9}) [0-9]{2}\n",value)
@@ -159,6 +160,12 @@ class Probe(run.VM):
                 'virtio':['-device','virtio-blk-pci,drive=target,serial=MINGMBR'],
                 'scsi':['-device','virtio-scsi-pci,id=scsi0','-device','scsi-hd,bus=scsi0.0,drive=target,serial=MINGMBR'],
                 'sata':['-device','ide-hd,bus=ide.0,drive=target,serial=MINGMBR']}
+        if os.environ.get("MING_MBR_NVME_ONLY")=="1":
+            require(self.bus=="nvme" and self.disk_gib==64 and pin() not in (BASE,PREVIEW),'unexpected NVMe witness')
+            if iso is None:
+                config['nvme'][-1]+=',bootindex=1'
+                self.bootindex_only=True
+                self.report['explicit_firmware_priority']=True
         args[i:i+2]=['-drive',f'file={self.disk},if=none,format=qcow2,id=target',*config[self.bus]]
         self.mbr_target=TARGETS[self.bus]
 
@@ -183,6 +190,20 @@ class Probe(run.VM):
             else:
                 result=super().wait(name,*args,**kwargs)
         except (RuntimeError,TimeoutError):
+            if name=='greeter' and self.bus=='nvme':
+                # No login has been attempted. Classify only known firmware
+                # or kernel errors; do not export raw console data.
+                from update_gui import ocr
+                from PIL import Image
+                with Image.open(self.out/'greeter.png') as image:
+                    text=' '.join(ocr(image,(0,0,*image.size),'eng',mode,2) for mode in (6,11)).lower()
+                self.report['prelogin']=dict(
+                    geometry=list(self.size), bios='seabios' in text, grub='grub' in text, missing='nosuch' in text,
+                    noboot=bool(re.search('nobootable|bootfailed|notabootable|bootingfromharddisk',text)),
+                    rescue='rescue' in text, initramfs='initramfs' in text, root_missed='alert!' in text or 'rootdevice' in text,
+                    panic='kernelpanic' in text, hardware='nvme' in text, busybox='busybox' in text,
+                    emergency='emergency' in text, locked='locked' in text, grub_prompt='grub>' in text)
+                print('PRELOGIN',self.report['prelogin'],flush=True)
             if name=='finished':
                 from update_gui import ocr
                 from PIL import Image
