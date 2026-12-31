@@ -1,0 +1,22 @@
+{
+  "enabled": false,
+  "fixture": false,
+  "trackerBind": "10.206.24.2",
+  "trackerPort": 18081,
+  "peerPort": 51440,
+  "rtcBind": "10.206.24.2",
+  "rtcPortBegin": 42000,
+  "rtcPortEnd": 42127,
+  "uploadLimit": 12582912,
+  "maxConnections": 32,
+  "trustProxy": true,
+  "proxyAddress": "10.206.24.1",
+  "dataDir": "/var/lib/ming-hybrid/seed",
+  "allowedOrigins": ["https://sca-hub.cn"],
+  "endpoints": {
+    "nativeTracker": "https://downloads.sca-hub.cn/ota/tracker/announce",
+    "webTracker": "wss://downloads.sca-hub.cn/ota/tracker/ws",
+    "webseed": "REPLACE_WITH_EXACT_SIGNED_R2_URL"
+  },
+  "torrents": []
+}

@@ -1,0 +1,48 @@
+# Disabled template only. No [Install], and no arming flag in this file.
+[Unit]
+Description=Ming OS isolated hybrid seed candidate
+ConditionPathExists=/etc/ming-hybrid/approved.armed
+After=network-online.target
+StartLimitBurst=2
+StartLimitIntervalSec=300
+
+[Service]
+Type=simple
+User=mingseed
+Group=mingseed
+WorkingDirectory=/opt/ming-hybrid/app
+# Root-owned 0600 file, separately approved; supplies actual namespace inode
+# values and MING_HYBRID_ARM=reviewed. No environment from other services.
+EnvironmentFile=/etc/ming-hybrid/approved.armed
+NetworkNamespacePath=/run/netns/mingseed
+ExecStartPre=/opt/ming-hybrid/runtime/node22/bin/node /opt/ming-hybrid/app/deploy/preflight.mjs /etc/ming-hybrid/config.json
+ExecStart=/opt/ming-hybrid/runtime/node22/bin/node /opt/ming-hybrid/app/service.mjs --serve /etc/ming-hybrid/config.json
+Restart=no
+TimeoutStartSec=300
+TimeoutStopSec=15
+MemoryHigh=240M
+MemoryMax=300M
+MemorySwapMax=0
+CPUQuota=45%
+CPUWeight=10
+IOWeight=10
+TasksMax=64
+LimitNOFILE=512
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=true
+UMask=0077
+ReadOnlyPaths=/var/lib/ming-hybrid/seed /etc/ming-hybrid /opt/ming-hybrid
+StandardOutput=journal
+StandardError=journal
