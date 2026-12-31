@@ -252,12 +252,16 @@ def root_journal(g):
     return file_identity(g, LOG) if exists(g, LOG) else None
 
 
+def protection_script(vm):
+    return bind_fixture(vm, Path(__file__).with_name("wps_protection.py").read_bytes())
+
+
 def prepare(g, vm, build):
     guard.identity(build, vm.plan)
     product(g, vm)
     need(not g.get_network() and vm.proc.poll() == 0
          and json.loads(g.read_file(str(guard.ROOT / "plan.json"))) == vm.plan)
-    script = bind_fixture(vm, Path(__file__).with_name("wps_protection.py").read_bytes())
+    script = protection_script(vm)
     install_fixture(g, guard.SCRIPT, script)
     need(not any(exists(g, p) for p in (guard.DEPLOY, guard.SAMPLE_BASELINE, guard.INSTALLED,
                                        guard.ARM, guard.CANCEL, guard.proof_path("reopen"),
@@ -321,7 +325,7 @@ def read_proof(g, phase):
 def readback(vm, g, phase, row, sensitive, package_files):
     data = row["guest"]
     product(g, vm)
-    need(file_identity(g, guard.SCRIPT)[3] == guard.digest(Path(__file__).with_name("wps_protection.py").read_bytes()))
+    need(file_identity(g, guard.SCRIPT)[3] == guard.digest(protection_script(vm)))
     row["sensitive_changes"] = {k: value != vm.before_sensitive[k] for k, value in sensitive.items()}
     row["vendor_activity_observed"] = any(data.get(k) for k in
         ("deployment_service", "deployment_process", "unplanned_process", "process_started_early"))

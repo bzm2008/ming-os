@@ -104,6 +104,16 @@ class Guard(unittest.TestCase):
                 with patch.dict(scope.PINS["wps"]["maintainers"][key], sha256="a"*64), self.assertRaises(RuntimeError):
                     cycle.bind(REQUEST, scope.PINS["wps"], plan(), build())
 
+    def test_protection_readback_uses_the_exact_owner_bound_fixture(self):
+        fresh = cycle.protection_script(SimpleNamespace(fresh_owner=True))
+        prior = cycle.protection_script(SimpleNamespace(fresh_owner=False))
+        exact = (HERE / "wps_protection.py").read_bytes()
+        self.assertEqual(prior, exact)
+        self.assertEqual(fresh, exact.replace(b"mingtester", b"ming"))
+        self.assertIn(b'/home/ming', fresh)
+        self.assertNotIn(b'mingtester', fresh)
+        self.assertNotEqual(guard.digest(prior), guard.digest(fresh))
+
     def test_only_fixed_check_command(self):
         props = ("ProtectHome=tmpfs", "PrivatePIDs=yes", "PrivateNetwork=yes", "PrivateMounts=yes",
                  "NoNewPrivileges=yes", "RestrictNamespaces=yes", guard.MASKED, guard.HOME_MASK)
