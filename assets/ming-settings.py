@@ -5311,14 +5311,14 @@ class MingSettings(Adw.ApplicationWindow):
         source.set_valign(Gtk.Align.CENTER)
         source_row.append(source)
         options.append(source_row)
-        hybrid_row = row("network-transmit-receive-symbolic", "种子加速（可选）",
+        hybrid_row = row("view-refresh-symbolic", "种子加速（可选）",
                          "仅大版本下载时连接其他用户，可能公开 IP 并上传已校验分片；"
                          "完毕即停止。不可用时自动转为 HTTPS。")
         self.update_hybrid_switch = Gtk.Switch(active=False, valign=Gtk.Align.CENTER, sensitive=False)
         self.update_hybrid_switch.connect("notify::active", self.on_hybrid_option)
         hybrid_row.append(self.update_hybrid_switch)
         options.append(hybrid_row)
-        hybrid_rate = row("network-transmit-symbolic", "上传限速", "只对此次明确启用的前台种子下载有效。")
+        hybrid_rate = row("network-wireless-symbolic", "上传限速", "只对此次明确启用的前台种子下载有效。")
         self.update_hybrid_limit = Gtk.DropDown.new_from_strings(["64 KiB/s", "128 KiB/s", "256 KiB/s", "512 KiB/s"])
         self.update_hybrid_limit.set_selected(1)
         self.update_hybrid_limit.set_sensitive(False)

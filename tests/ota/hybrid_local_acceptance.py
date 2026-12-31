@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import socket
 import ssl
 import struct
@@ -67,6 +68,7 @@ class Fixture:
         self.peer=True
         self.http=True
         self.slow=False
+        self.only_direct=False
         self.requests=[]
         self.requests_lock=threading.Lock()
         session=lt.session({"listen_interfaces":"127.0.0.1:0","enable_dht":False,
@@ -131,7 +133,7 @@ class Fixture:
                     assert q.get("info_hash")==[bytes.fromhex(HASH).decode("latin-1")]
                     peers=(socket.inet_aton("127.0.0.1")+struct.pack("!H",fixture.port)) if fixture.peer else b""
                     return self.reply(200,ota.bencode({b"interval":1,b"peers":peers}))
-                if path!="/ota/"+DIGEST+".iso" or not fixture.http:
+                if path!="/ota/"+DIGEST+".iso" or (not fixture.http and not (fixture.only_direct and range_header is None)):
                     return self.reply(503)
                 if range_header:
                     match=re.fullmatch(r"bytes=(\d+)-(\d*)",range_header)
@@ -220,6 +222,32 @@ def main():
         result["webseed_ranges"]=sum(p.endswith(".iso") and x is not None for p,x in f.requests)
         print("Verified real aria2 via strict HTTPS webseed gateway",result["webseed_ranges"],flush=True)
 
+        f.peer=True; f.http=True; f.slow=True; f.requests.clear()
+        case=f.fresh("combined")
+        begin=f.handle.status().total_payload_upload
+        r=f.invoke(case)
+        f.slow=False
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"torrent")
+        time.sleep(.3)
+        mixed=f.handle.status().total_payload_upload-begin
+        result["combined_peer_bytes"]=mixed
+        result["combined_webseed_ranges"]=sum(p.endswith(".iso") and x is not None for p,x in f.requests)
+        assert mixed>0 and result["combined_webseed_ranges"]>0,(mixed,f.requests)
+        print("Same transfer used both native peer and webseed",mixed,result["combined_webseed_ranges"],flush=True)
+
+        f.peer=False; f.http=False; f.only_direct=True; f.requests.clear()
+        case=f.fresh("timeout")
+        start=time.monotonic()
+        r=f.invoke(case,timeout=70)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"r2")
+        assert time.monotonic()-start>=25
+        assert any(p.endswith(".iso") and x is not None for p,x in f.requests)
+        assert any(p.endswith(".iso") and x is None for p,x in f.requests)
+        result["stall_to_https"]=True
+        f.http=True; f.only_direct=False
+
         f.requests.clear()
         case=f.fresh("default")
         r=f.invoke(case,hybrid=False)
@@ -272,30 +300,36 @@ def main():
         result["wrong_payload_rejected"]=True
         f.data=DATA;f.descriptor=signed
 
-        # Explicit cancellation of the real helper, then same infohash resume.
-        # The full outer CLI signal path is checked via the shell below; direct
-        # helper cancellation also proves it stops and retains a resumable file.
+        # Explicit cancellation of the actual foreground CLI process group,
+        # then the same infohash is resumed through that same entry point.
         f.slow=True;f.requests.clear()
         case=f.fresh("cancel")
         target=case[2]/(NAME+"."+DIGEST+".tmp")
-        direct=[sys.executable,"-I",str(ROOT/"assets/ming_ota_torrent.py"),
-                str(case[2]/"update_info.json"),str(f.pub),str(target),"128"]
+        direct=["bash",str(case[0]),"download","--p2p-upload-kib","128",
+                "--sha256",hashlib.sha256(f.manifest).hexdigest()]
         log=folder/"cancel.log"
         with log.open("wb") as out:
-            proc=subprocess.Popen(direct,stdout=out,stderr=out)
+            proc=subprocess.Popen(direct,stdout=out,stderr=out,start_new_session=True)
             deadline=time.monotonic()+12
             while time.monotonic()<deadline and not any(p.endswith(".iso") for p,_ in f.requests):
                 assert proc.poll() is None
                 time.sleep(.1)
             assert any(p.endswith(".iso") for p,_ in f.requests)
             time.sleep(.8)
-            proc.terminate()
-            assert proc.wait(timeout=12)==130
+            os.killpg(proc.pid,signal.SIGINT)
+            assert proc.wait(timeout=12) in (130,-signal.SIGINT)
+        assert "使用原有已签名 HTTPS" not in log.read_text(errors="replace")
         workdirs=list(case[2].glob("*.bt"))
         assert len(workdirs)==1 and (workdirs[0]/NAME).exists()
         assert not (case[1]/"state.json").exists() and not target.exists()
-        processes=subprocess.check_output(["ps","-eo","args"],text=True)
-        assert not any("aria2c" in line and str(workdirs[0]) in line for line in processes.splitlines())
+        deadline=time.monotonic()+7
+        while time.monotonic()<deadline:
+            processes=subprocess.check_output(["ps","-eo","args"],text=True)
+            if not any("aria2c" in line and str(workdirs[0]) in line for line in processes.splitlines()):
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError("cancel left an aria2 child running")
         f.slow=False
         r=f.invoke(case)
         assert r.returncode==0,(r.stdout,r.stderr)

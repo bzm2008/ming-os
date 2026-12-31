@@ -60,6 +60,7 @@ jobs:
           MING_UI_EVIDENCE_DIR="$RUNNER_TEMP/hybrid-ui" xvfb-run -a /usr/bin/python3 -B -m unittest -v tests.test_update27_ui
           test -s "$RUNNER_TEMP/hybrid-ui/hybrid-opt-in.png"
       - name: Real signed CLI, aria2 peer, TLS range, fallback and cancellation
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: |
           set -Eeuo pipefail
@@ -77,6 +78,7 @@ jobs:
           exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs             env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/tls.cert" LC_ALL=C.UTF-8             /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key"
           NAMESPACE
           jq -e '.passed and .native_peer_bytes>0 and .webseed_ranges>0 and .default_https_only and
+                 .combined_peer_bytes>0 and .combined_webseed_ranges>0 and .stall_to_https and
                  .bad_descriptor_fallback and .metadata_hash_fallback and .bad_release_no_transport and
                  .wrong_payload_rejected and .cancel_resume_no_background and (.production|not)' "$lab/report.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
