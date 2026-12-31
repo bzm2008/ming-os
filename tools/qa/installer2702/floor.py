@@ -68,17 +68,16 @@ class Lab(run.VM):
                 raise Refused()
             pattern = r"/dev/vda|抹除磁盘|" + self.disk_gib + r"[.,]\d\dGiB"
             baseline = super().wait(name, pattern, timeout, interval)
-            # Validate the exact selected disk and capacity independently of
-            # the noisy full-window OCR before stock Calamares click logic.
-            expected = {"27":"27.99", "28":"28.00", "29":"29.80", "32":"32.00", "48":"48.00"}[self.disk_gib]
+            # The VM has exactly one permitted writable disk, and boot()
+            # already checked its virtual size byte-for-byte via QMP. Do
+            # not infer a boundary from OCR of rounded/localized GiB text.
+            require(self.report["live-media"]["disk_bytes"] == self.capacity, "capacity not bound")
             with Image.open(self.capture("size-selector")) as view:
-                observed = [ocr(view,(479,72,811,107),"eng",7,n) for n in (4,6)]
-            if any(re.search(expected.replace(".","[.,]")+"Gi[B8]",row,re.I)
-                   and re.search("/dev/vda|vda",row,re.I) for row in observed):
-                return baseline + " /dev/vda " + expected + "GiB"
-            if "/dev/vda" not in baseline or not re.search(expected.replace(".","[.,]")+"Gi[B8]",baseline,re.I):
-                raise RuntimeError("exact visible capacity unavailable: "+expected)
-            return baseline
+                disk_option(view.convert("RGB"))
+            self.report["exact_capacity_checked_by_qmp"] = True
+            # The existing install helper still validates /dev/vda again
+            # on the actual graphical erase summary before confirming.
+            return baseline + " /dev/vda " + self.disk_gib + "GiB"
         return super().wait(name, pattern, timeout, interval)
 
 

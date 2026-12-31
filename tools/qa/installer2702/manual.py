@@ -224,21 +224,17 @@ def editor(vm, part):
             "target row was not highlighted")
     if part==3:
         vm.report["existing_root_detected"] = True
-    # The native tree binds double-click to EditExistingPartitionDialog.
-    # Don't depend on OCR of the small translated button beside Delete.
-    # The pointer is still on the identified row and two clicks separated
-    # by 90 ms fit Qt's native double-click threshold.
-    time.sleep(.5)
-    for _ in range(2):
-        for down in (True,False):
-            vm.call("input-send-event",events=[
-                {"type":"btn","data":{"button":"left","down":down}}])
-            time.sleep(.09)
-    vm.wait("existing-root-editor", r"编辑已有分区|编辑现有分区|EditExistingPartition", 20, 1)
+    # The exact Qt table snapshot has Edit at (1017,520) and Delete at
+    # (1103,520). Require visible enabled label pixels in the Edit-only
+    # box after checking the fixture's highlighted row.
+    dark = sum(max(c)<70 for c in selected.crop((996,512,1040,528)).getdata())
+    require(dark>=18, "edit control is not enabled")
+    vm.click(1017,520)
+    vm.wait("existing-root-editor", r"编辑.*分区|EditExistingPartition|格式化|FormatPartition", 20, 1)
     im = image(vm, "existing-root-editor")
-    words = "".join(ocr(im, (370,180,910,600), "chi_sim+eng", psm, 2) for psm in (6,11))
-    require(bool(re.search("挂载点|MountPoint", words)) and ("ext4" if part==3 else "fat32") in words.lower(),
-            "wrong partition editor")
+    words = "".join(ocr(im, (343,150,952,656), "chi_sim+eng", psm, 2) for psm in (6,11))
+    require(re.search("挂载[点點]|MountPoint", words) and re.search("保留|Keep|格式化|Format",words,re.I)
+            and ("ext4" if part==3 else "fat32") in words.lower(), "not the expected existing-partition editor")
     if part==3:
         vm.report["manual_editor_available"] = True
 
