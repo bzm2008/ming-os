@@ -62,7 +62,7 @@ def sign_and_check():
         key(wrong, "other")
         event("commit-start")
         commit = ostree("commit", "--branch=" + REF, "--subject=Installed Ming pilot",
-                        "--tree=dir=/compose", "--gpg-sign=" + fingerprint, "--gpg-homedir=" + good,
+                        "--tree=dir=/compose", "--tree=dir=/vendor-defaults", "--gpg-sign=" + fingerprint, "--gpg-homedir=" + good,
                         "--add-metadata-string=ming.iso=" + PIN[2], "--add-metadata-string=ming.ref=" + REF,
                         "--add-metadata-string=ming.source=" + PIN[1])
         require(re.fullmatch(HASH, commit) and ostree("rev-parse", REF) == commit, "ref mismatch")
@@ -82,6 +82,8 @@ def sign_and_check():
             run("gpgconf", "--homedir", home, "--kill", "all")
         for keyname, value in (("ming.iso", PIN[2]), ("ming.ref", REF), ("ming.source", PIN[1])):
             require(ostree("show", "--print-metadata-key=" + keyname, commit) == repr(value), "identity")
+        require("os-release" in ostree("ls", commit, "/usr/etc/os-release")
+                and "ming-wm" in ostree("ls", commit, "/usr/bin/ming-wm"), "incomplete merged tree")
         event("signature", commit=commit, fingerprint=fingerprint, wrong_key_rejected=True)
         ostree("fsck", "--quiet")
         return commit
@@ -90,7 +92,7 @@ def sign_and_check():
 def root_content():
     # The public tree has only system programs and a minimal vendor identity.
     # Local /etc, secrets, package state, accounts and personal files are excluded.
-    for name in ("usr", "etc", "var", "dev", "proc", "run", "sys", "sysroot", "boot", "tmp",
+    for name in ("usr", "var", "dev", "proc", "run", "sys", "sysroot", "boot", "tmp",
                  "home", "root", "opt", "mnt", "media", "srv"):
         (TREE / name).mkdir()
     (TREE / "tmp").chmod(0o1777)
@@ -107,7 +109,14 @@ def root_content():
         if (A / name).is_dir():
             run("mount", "--bind", A / name, TREE / name)
     require(not (TREE / "usr/etc").exists(), "existing vendor defaults")
-    run("cp", A / "usr/lib/os-release", TREE / "etc/os-release")
+    # /usr is a read-only bind of A. Layer only the vendor default
+    # symlink into the commit, never modify A or import the owner's /etc.
+    defaults = Path("/vendor-defaults")
+    defaults.mkdir(mode=0o755)
+    (defaults / "usr/etc").mkdir(parents=True)
+    require((A / "usr/lib/os-release").is_file(), "missing OS identity")
+    (defaults / "usr/etc/os-release").symlink_to("../lib/os-release")
+    require(not (TREE / "etc").exists(), "local configuration in public root")
     modules, = [p for p in (A / "usr/lib/modules").iterdir() if (p / "modules.dep").is_file()]
     release = modules.name
     require(re.fullmatch(r"[0-9A-Za-z+.\-]+-amd64", release), "unexpected module release")

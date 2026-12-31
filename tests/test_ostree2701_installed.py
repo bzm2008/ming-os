@@ -44,6 +44,15 @@ class InstalledTreeContracts(unittest.TestCase):
         with self.assertRaises(ValueError):
             lab.volumes(layout)
 
+    def test_deployment_defaults_are_separate_from_migrated_local_state(self):
+        script = (QA / "deploy.py").read_text()
+        self.assertIn('"--tree=dir=/compose", "--tree=dir=/vendor-defaults"', script)
+        self.assertIn('defaults / "usr/etc/os-release"', script)
+        self.assertIn('not (TREE / "etc").exists()', script)
+        self.assertNotIn('TREE / "etc/os-release"', script)
+        self.assertIn('"/original/etc/.", deploy / "etc"', script)
+        self.assertLess(script.index('admin("deploy"'), script.index('    configure(deploy, ids)'))
+
     def test_exact_isolation(self):
         workflow = (ROOT / ".github/workflows/ming-2701-ostree-installed.yml").read_text()
         self.assertIn("paths: ['tools/qa/ostree2701/installed-request']", workflow)
