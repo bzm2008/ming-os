@@ -19,7 +19,7 @@ jobs:
             libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
             libxcb-damage0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
             libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
-            python3 python3-xlib python3-pil xauth xvfb xdotool ffmpeg fonts-noto-cjk dbus-x11
+            python3 python3-xlib python3-pil xauth xvfb x11-utils xdotool ffmpeg fonts-noto-cjk dbus-x11
           useradd -m -s /bin/bash motionqa
           install -d -o motionqa -g motionqa -m 700 /home/motionqa/evidence
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

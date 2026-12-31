@@ -1309,17 +1309,17 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
     ax->drawable = true;
 }
 
-/* The only admissible difference for a partial redraw is one popup
- * appearing, disappearing or moving within an otherwise identical stack.
+/* The only admissible difference for a partial redraw is one identified
+ * popup or managed surface in an otherwise identical stack.
  * Compare the actual, filtered root order, not the sequence of events. */
 static bool same_stack_except(const comp_order_entry_t *before, uint32_t old_len,
                               const comp_state_t *st, xcb_window_t popup)
 {
     uint32_t i = 0, j = 0;
     while (i < old_len || j < st->order_len) {
-        if (i < old_len && !before[i].managed && before[i].win == popup) {
+        if (i < old_len && before[i].win == popup) {
             ++i;
-        } else if (j < st->order_len && !st->order[j].managed && st->order[j].win == popup) {
+        } else if (j < st->order_len && st->order[j].win == popup) {
             ++j;
         } else if (i == old_len || j == st->order_len ||
                    before[i].win != st->order[j].win || before[i].managed != st->order[j].managed) {
@@ -1468,16 +1468,19 @@ void composite_note_root_change(void)
 /* OR windows are not managed. The geometry before the event is in
  * the capture cache. The post-event rectangle comes from GetGeometry.
  * Repaint their union in normal stack order, including any cover above.
- * Never use this path for a managed frame, a reparent or an unknown restack. */
+ * A managed surface already has its geometry tracked by update_window.
+ * Unknown restacks and reparents keep their conservative fallback. */
 void composite_note_popup_change(xcb_window_t win)
 {
     comp_state_t *st = &g_comp;
     if (!st->active) { return; }
-    if (win == XCB_NONE || comp_find(st, win) || st->full_redraw ||
+    if (win == XCB_NONE || st->full_redraw ||
         (st->order_dirty && st->popup_change != win)) {
         composite_note_root_change();
         return;
     }
+    comp_client_t *cc = comp_find(st, win);
+    if (cc) { dirty_rect(st, &cc->geom); }
     st->popup_change = win;
     st->order_dirty = true;
 }
@@ -1492,7 +1495,7 @@ void composite_note_configure(xcb_window_t win, xcb_window_t below)
     if (!cc) {
         composite_note_popup_change(win);
     } else if (st->order_dirty || cc->below != below) {
-        composite_note_root_change();
+        composite_note_popup_change(win);
     }
 }
 

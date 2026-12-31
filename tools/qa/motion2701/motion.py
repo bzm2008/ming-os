@@ -383,11 +383,26 @@ def exercise(args):
         request(client, "WM_CHANGE_STATE", 3)
         time.sleep(.025)
         old_id = client.id
+        # python-xlib immediately recycles client resource IDs. Check the
+        # lifecycle via its ordered server notifications, even if the XIDs
+        # are identical. Never require an ID to be both absent and present.
         client.destroy()
         replacement = make_window()
         replacement.map()
         d.flush()
-        wait("replacement after interrupted destroy", lambda: not managed(client) and managed(replacement))
+        events = []
+        def replaced():
+            while d.pending_events():
+                event = d.next_event()
+                xid = getattr(getattr(event, "window", None), "id", None)
+                if event.type == X.DestroyNotify and xid == old_id:
+                    events.append("destroyed")
+                if event.type == X.MapNotify and xid == replacement.id and "destroyed" in events:
+                    events.append("mapped")
+            ids = prop(root, "_NET_CLIENT_LIST")
+            return (events[-2:] == ["destroyed", "mapped"] and ids.count(replacement.id) == 1
+                    and (old_id == replacement.id or old_id not in ids))
+        wait("replacement after interrupted destroy", replaced)
         request(replacement, "_NET_ACTIVE_WINDOW", 2)
         wait("replacement live pixels", lambda: active(replacement) and visible_color())
         time.sleep(.3)
@@ -397,7 +412,7 @@ def exercise(args):
         wait("destroy cleanup", lambda: not managed(replacement) and unchanged(empty))
         time.sleep(.2)
         assert unchanged(empty)
-        results["checks"]["destroy_reopen_no_ghost"] = {"old_xid": old_id, "new_xid": replacement.id}
+        results["checks"]["destroy_reopen_no_ghost"] = {"old_xid": old_id, "new_xid": replacement.id, "sequence": events[-2:]}
         idle_start = len(FRAME.findall(log.read_bytes()))
         time.sleep(.25)
         assert len(FRAME.findall(log.read_bytes())) == idle_start, "continuous redraw while idle"

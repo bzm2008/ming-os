@@ -2225,7 +2225,7 @@ static void raise_window(ming_wm_t *wm, ming_client_t *cl)
     xcb_configure_window(wm->c, top, XCB_CONFIG_WINDOW_STACK_MODE, &mode);
     /* 合成器：root 子窗口栈序变了 → 下一帧重建绘制序列（与 XRaiseWindow
      * 走同一条 Circulate/Configure 路径，这里显式通知更及时）。 */
-    composite_note_root_change();
+    composite_note_popup_change(top);
     publish_client_list(wm);
 }
 
