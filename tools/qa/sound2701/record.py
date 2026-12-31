@@ -215,11 +215,24 @@ for s in SINKS:
     ctl('set-sink-mute',s,'0')
 # FIFO sinks can pause clocking when idle. Run an independent, all-zero
 # baseline stream into each output so a missing reader never passes as silence.
-with open('/dev/zero','rb') as zeros:
-    clocks = [subprocess.Popen(['pacat','--playback','--device='+s,'--raw','--channels=1',
-                                '--format=s16le','--rate=32000','--latency-msec=24'],
-                               stdin=zeros) for s in SINKS]
-pump(3,lambda:all(len(x)>RATE//2 for x in taps.values()))
+def start_clocks():
+    sizes={name:len(stream) for name,stream in taps.items()}
+    with open('/dev/zero','rb') as zeros:
+        streams = [subprocess.Popen(['pacat','--playback','--device='+s,'--raw','--channels=1',
+                                     '--format=s16le','--rate=32000','--latency-msec=24'],
+                                    stdin=zeros) for s in SINKS]
+    pump(3,lambda:all(len(taps[s])-sizes[s]>RATE//2 for s in SINKS))
+    return streams
+
+
+def stop_clocks(streams):
+    for clock in streams:
+        assert clock.poll() is None
+        clock.terminate()
+        clock.wait(timeout=3)
+
+
+clocks=start_clocks()
 measure('login',lambda:once('login'),'login')
 measure('once',lambda:once('login','already-played'))
 daemon=notifications.NotificationDaemon()
@@ -238,7 +251,14 @@ measure('mute',lambda:press('静音'))
 ctl('set-sink-mute','ming_a','0')
 ctl('set-sink-volume','ming_a','0%')
 measure('zero',lambda:press('静音'))
+ctl('set-sink-volume','ming_a','100%')
+# Pulse can move active streams on default change. Restart only the two
+# zero-stream fixtures to avoid migrating either recorder's reference.
+stop_clocks(clocks)
 ctl('set-default-sink','ming_b')
+clocks=start_clocks()
+assert all(int(next(iter(s['volume'].values()))['value'])==65536 and not s['mute']
+           for s in json.loads(ctl('-f','json','list','sinks')))
 measure('switch',lambda:press('已播放'),'test','ming_b')
 toggle(False)
 measure('disabled',lambda:press('已关闭'),lane='ming_b')
@@ -253,10 +273,7 @@ prefs.write_text(json.dumps(data))
 measure('restored',lambda:press('已播放'),'test','ming_b')
 window.close()
 stage('no output')
-for clock in clocks:
-    assert clock.poll() is None
-    clock.terminate()
-    clock.wait(timeout=3)
+stop_clocks(clocks)
 for m in json.loads(ctl('-f','json','list','modules')):
     if m['name']=='module-pipe-sink':
         ctl('unload-module',str(m['index']))
