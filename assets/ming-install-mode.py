@@ -18,7 +18,7 @@ MODES = {
     "dual_boot_preserve": {
         "major_ota": "disabled_dual_boot",
         "message": (
-            "保留双系统需要手动选择空闲空间；仅支持已签名的 patch/minor 更新，"
+            "保留双系统可手动选择空闲空间或已有 ext4 分区；仅支持已签名的 patch/minor 更新，"
             "大版本 A/B OTA 已禁用。"
         ),
     },
@@ -32,6 +32,8 @@ MODES = {
 }
 LEGACY_MESSAGES = {
     "blank_ab": "空白盘自动安装会创建完整 A/B 系统槽，支持 major OTA 和自动回滚。",
+    "dual_boot_preserve": ("保留双系统需要手动选择空闲空间；仅支持已签名的 patch/minor 更新，"
+                           "大版本 A/B OTA 已禁用。"),
 }
 
 

@@ -26,6 +26,9 @@ def run():
         except policy["InsufficientCapacity"]:
             return ("目标磁盘太小", "整盘安装至少需要 28 GiB，才能容纳引导分区、两个系统槽和个人资料。"
                     "请选择更大的磁盘。使用虚拟机时，请先关机并扩容虚拟硬盘。尚未更改磁盘。")
+        except policy["InvalidManualTarget"]:
+            return ("请检查手动分区", "将至少 16 GiB 的 ext4 分区挂载到 /；引导须使用同一块磁盘。"
+                    "UEFI 模式请将 EFI 分区挂载到 /boot/efi，不要格式化现有 EFI 分区。尚未更改磁盘。")
     except Exception:
         return ("无法确认安装磁盘", "系统和引导程序需要安装在同一块磁盘。请检查所选磁盘是否连接、可写，并重新选择。尚未分区。")
     return None

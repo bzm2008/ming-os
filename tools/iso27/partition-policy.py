@@ -51,6 +51,22 @@ def policy(choice, core):
     }
 
 #ifdef DEBUG_PARTITION_UNSAFE''')
+    # The two Ming wizard cards describe different disk safety policies.
+    # Do not surface stock replacement/resize shortcuts in either recipe, or
+    # a disk erase in manual mode, even on a table type mismatch.
+    before = """    if ( m_somethingElseButton->isHidden() && m_alongsideButton->isHidden() && m_replaceButton->isHidden()
+         && m_eraseButton->isHidden() )"""
+    choice = change(choice, before, '''
+    force_uncheck( m_grp, m_replaceButton ); // Ming uses manual only
+    force_uncheck( m_grp, m_alongsideButton ); // Ming uses manual only
+    if ( m_config->allowManualPartitioning() )
+    {
+        force_uncheck( m_grp, m_eraseButton ); // Ming preserve mode
+        m_somethingElseButton->setText( QStringLiteral(
+            "<strong>手动分区</strong><br/>选择空闲空间，或编辑已有 ext4 分区并将挂载点设为 /。" ) );
+    }
+
+''' + before)
     before = "        PartitionActions::Choices::AutoPartitionOptions options {"
     choice = change(choice, before, '''        // Snapshot the kernel device generation at selection, before confirmation.
         const auto mingChoice = selectedDevice() ? selectedDevice()->deviceNode() : QString();
@@ -109,6 +125,22 @@ def policy(choice, core):
     auto* mingStorage = Calamares::JobQueue::instance()->globalStorage();
     mingStorage->insert( "mingWriteDevices", mingWriteDevices.join( QLatin1Char( ',' ) ) );
     mingStorage->insert( "mingPlannedLoader", m_bootLoaderInstallPath );
+    // Manual uses PartitionPage rather than ChoicePage::onLeave. Bind the
+    // actual planned root/ESP from the partition model, not the disk selector.
+    const bool mingManual = config->installChoice() == Config::InstallChoice::Manual;
+    mingStorage->insert( "mingManual", mingManual );
+    if ( mingManual )
+    {
+        const auto* root = findPartitionByMountPoint( QStringLiteral( "/" ) );
+        mingStorage->insert( "mingManualRootDisk", root ? root->devicePath() : QString() );
+        mingStorage->insert( "mingManualRootBytes", root ? QString::number( root->capacity() ) : QString() );
+        mingStorage->insert( "mingManualRootExt4", root && root->fileSystem().type() == FileSystem::Type::Ext4 );
+        const auto* esp = findPartitionByMountPoint( QStringLiteral( "/boot/efi" ) );
+        mingStorage->insert( "mingManualEspDisk", esp ? esp->devicePath() : QString() );
+        mingStorage->insert( "mingManualEspSafe", esp && PartUtils::isEfiFilesystemSuitableType( esp )
+            && PartUtils::isEfiBootable( esp ) && PartUtils::isEfiFilesystemMinimumSize( esp )
+            && ( isPartitionNew( esp ) || !PartitionInfo::format( esp ) ) );
+    }
 ''' + before)
     return choice, core
 
