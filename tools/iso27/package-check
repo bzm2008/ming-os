@@ -4,6 +4,34 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
+# Metadata from the fully extracted, verified guest image. Never load a
+# driver on the CI host. A PCI alias is not evidence of a working radio.
+chroot "$root" /usr/bin/python3 -IB - > /out/wireless-readback.json <<'WIRELESS'
+from pathlib import Path
+import hashlib,json,re,subprocess
+versions=[p.name for p in Path('/usr/lib/modules').iterdir() if (p/'modules.dep').is_file()]
+kernel,=versions
+def field(module,key):
+    return subprocess.check_output(['/usr/sbin/modinfo','-k',kernel,'-F',key,module],timeout=12).decode().splitlines()
+report={'kernel':kernel,'pci':'14e4:4359','card_present':False,'modules_loaded':False,
+        'rf_scan_tested':False,'connection_tested':False,'modules':{}}
+for name in ('bcma','b43'):
+    file,=field(name,'filename')
+    path=Path(file).resolve(strict=True)
+    assert path.is_file() and Path('/usr/lib/modules',kernel) in path.parents
+    aliases=field(name,'alias')
+    report['modules'][name]={'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'file':str(path),
+        'pci_4359':[x for x in aliases if 'v000014E4d00004359' in x],
+        'bcma_aliases':[x for x in aliases if x.startswith('bcma:')],
+        'firmware_requests':field(name,'firmware')}
+report['b43_firmware_files']=len(list(Path('/usr/lib/firmware/b43').glob('*.fw')))
+assert not report['b43_firmware_files']
+catalog=json.loads(Path('/usr/share/ming-os/store/catalog/debian-apt.json').read_bytes())
+item,=[row for row in catalog['applications'] if row.get('app_id')=='firmware-b43-installer']
+assert item['origin']=='debian-contrib' and item['source_package']=='b43-fwcutter' and item['version']=='1:019-14'
+report['optional_installer']={k:item[k] for k in ('app_id','version','origin','source_package')}
+print(json.dumps(report,indent=2))
+WIRELESS
 # A stale/default initramfs would silently give users the wrong boot screen.
 python3 -IB tools/iso27/bootsplash/stage.py "$root" --check
 bash tools/iso27/bootsplash/check-initrd
