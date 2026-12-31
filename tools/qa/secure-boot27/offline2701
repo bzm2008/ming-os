@@ -1,0 +1,27 @@
+#!/bin/bash
+# A fresh, private directory for each test. No writable product media.
+set -Eeuo pipefail
+[[ $GITHUB_REPOSITORY == bzm2008/ming-os && $GITHUB_REF == refs/heads/codex/ming-os-27-0-1 ]]
+[[ $RUNNER_ENVIRONMENT == github-hosted && $RUNNER_TEMP == /home/runner/work/_temp && -c /dev/kvm ]]
+media=()
+case "$1" in
+    negative) limit=3m ;;
+    live|install)
+        limit=8m
+        if [[ $1 == install ]]; then
+            limit=25m
+            test "$(df -B1 --output=avail "$RUNNER_TEMP/private" | tail -n1)" -ge 32212254720
+        fi
+        test -s "$RUNNER_TEMP/verified/authenticated.json"
+        media=(-v "$RUNNER_TEMP/media:/media:ro" -v "$RUNNER_TEMP/verified:/verified:ro"
+               -v "$RUNNER_TEMP/verified/shim-unsigned:/ca:ro" -e CANDIDATE_SHA)
+        ;;
+    *) exit 2 ;;
+esac
+mkdir -m700 "$RUNNER_TEMP/private/$1"
+docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+    --device=/dev/kvm --user "$(id -u):$(id -g)" --group-add "$(stat --format=%g /dev/kvm)" \
+    -e HOME=/tmp -e LC_ALL=C.UTF-8 -e OMP_THREAD_LIMIT=1 \
+    -v "$PWD/tools:/src/tools:ro" -v "$PWD/desktop/shell:/src/desktop/shell:ro" \
+    -v "$RUNNER_TEMP/private/$1:/tmp" -v "$RUNNER_TEMP/report/$1:/report" "${media[@]}" \
+    -w /src ming2701-secure timeout -k 10s "$limit" python3 -IB tools/qa/secure-boot27/secure2701.py "$1"
