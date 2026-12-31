@@ -215,20 +215,70 @@ class Display(unittest.TestCase):
         self.assertEqual(25, self.write(1)["level"])
         self.assertEqual(1, self.write(0)["raw"])
 
-    def test_permission_fallback_uses_explicit_device_and_same_readback(self):
+    def test_permission_fallback_uses_active_logind_session_and_same_readback(self):
         node = self.add("intel_backlight")
         self.add("acpi_video0", kind="firmware")
 
-        def brightnessctl(argv):
-            self.assertEqual(["brightnessctl", "--class=backlight", "--device=intel_backlight",
-                              "set", "60"], argv)
+        def logind(argv):
+            self.assertEqual(["busctl", "--system", "call", "org.freedesktop.login1",
+                              "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+                              "SetBrightness", "ssu", "backlight", "intel_backlight", "60"], argv)
             (node / "brightness").write_text("60")
             return 0, ""
 
-        self.runner.side_effect = brightnessctl
+        self.runner.side_effect = logind
         with patch.object(levels.os, "open", side_effect=PermissionError()):
+            result = self.write(60)
+            self.assertEqual(60, result["level"])
+            self.assertEqual("logind", result["backend"])
             self.assertEqual(60, self.write(60)["level"])
-            self.assertEqual(60, self.write(60)["level"])
+        self.runner.assert_called_once()
+
+    def test_logind_denial_does_not_retry_other_backends_or_change_device(self):
+        node = self.add("intel_backlight")
+        alternative = self.add("acpi_video0", kind="firmware")
+        self.runner.side_effect = None
+        self.runner.return_value = (1, "Session is not in foreground, refusing.")
+        with patch.object(levels.os, "open", side_effect=PermissionError()):
+            result = self.write(60)
+        self.assertFalse(result["ok"])
+        self.assertEqual("logind", result["backend"])
+        self.assertEqual(40, result["level"])
+        self.assertEqual("40", (node / "brightness").read_text())
+        self.assertEqual("40", (alternative / "brightness").read_text())
+        self.runner.assert_called_once()
+
+    def test_missing_busctl_only_falls_back_to_same_brightnessctl_target(self):
+        node = self.add("intel_backlight")
+
+        def command(argv):
+            if argv[0] == "busctl":
+                return 127, ""
+            self.assertEqual(["brightnessctl", "--class=backlight", "--device=intel_backlight", "set", "61"], argv)
+            (node / "brightness").write_text("61")
+            return 0, ""
+
+        self.runner.side_effect = command
+        with patch.object(levels.os, "open", side_effect=PermissionError()):
+            result = self.write(61)
+        self.assertTrue(result["ok"])
+        self.assertEqual("brightnessctl", result["backend"])
+        self.assertEqual(2, self.runner.call_count)
+
+    def test_logind_success_with_unchanged_physical_readback_is_not_reported_successful(self):
+        node = self.add("intel_backlight")
+        (node / "actual_brightness").write_text("40")
+
+        def command(_argv):
+            (node / "brightness").write_text("60")
+            return 0, ""
+
+        self.runner.side_effect = command
+        with patch.object(levels.os, "open", side_effect=PermissionError()):
+            result = self.write(60)
+        self.assertFalse(result["ok"])
+        self.assertEqual(40, result["level"])
+        self.assertEqual(60, result["requested_raw"])
         self.runner.assert_called_once()
 
     def test_ddc_only_on_request_single_bus_with_hotplug_guard(self):

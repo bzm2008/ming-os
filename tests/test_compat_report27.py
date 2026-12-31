@@ -97,6 +97,16 @@ def test_detected_unbound_device_is_not_virtual_absence_or_loaded_driver():
     assert checks["rendering"]["state"] == checks["video"]["state"] == "unknown"
 
 
+def test_dell_bcma_bridge_is_not_reported_as_usable_wireless_driver():
+    pci = ("02:00.0 Network controller [0280]: Broadcom BCM43228 [14e4:4359]\n"
+           "\tSubsystem: Dell [1028:0014]\n\tKernel driver in use: bcma-pci-bridge")
+    service, _ = synthetic({"lspci": pci, "nmcli": "lan:ethernet:connected"}, machine=True)
+    card = service.report()["checks"]["network"]
+    assert card["state"] == "limited"
+    assert "总线桥" in card["driver"]
+    assert "尚未发现无线接口" in card["evidence"]
+
+
 def test_well_scoped_results_and_no_raw_data_in_all_three_commands():
     service, commands = synthetic()
     report = service.report()

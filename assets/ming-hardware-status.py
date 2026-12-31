@@ -298,12 +298,18 @@ class HardwareStatus:
             name = block.partition("\n")[0]
             if "Ethernet controller:" in name:
                 kind = "ethernet"
-            elif "Network controller:" in name and re.search(r"wireless|wi-fi|wifi|wlan", name, re.I):
+            elif re.search(r"Network controller(?: \[[0-9a-f]{4}\])?:", name, re.I) and re.search(
+                    r"wireless|wi-fi|wifi|wlan|\[14e4:4359\]", name, re.I):
                 kind = "network"
             else:
                 continue
             # A second device can have a working driver even if the first does not.
-            found[kind] = found.get(kind, False) or bool(re.search(r"Kernel driver in use:\s*\S+", block))
+            bound = bool(re.search(r"Kernel driver in use:\s*\S+", block))
+            if (kind == "network" and re.search(r"\[14e4:4359\]", name, re.I)
+                    and re.search(r"Kernel driver in use:\s*bcma-pci-bridge\b", block)):
+                bound = "bcma-bridge"
+            if found.get(kind) is not True:
+                found[kind] = bound or found.get(kind, False)
         return found
 
     def network_status(self, virtual=False):
@@ -320,7 +326,10 @@ class HardwareStatus:
                     if kind == "wifi" else "请检查网线及有线网络设置。")
             states = {row[2] for row in rows if len(row) == 3 and row[0] and row[1] == kind}
             if not states and key in pci:
-                if pci[key]:
+                if pci[key] == "bcma-bridge":
+                    card = self.card(model, "BCMA 总线桥", "limited", "BCM43228 PCI 桥已绑定，尚未发现无线接口。",
+                                     "请打开网络设置中的 b43 固件兼容说明。")
+                elif pci[key]:
                     card = self.card(model, "内核驱动", "driver", "控制器已绑定驱动，未确认本地连接。", hint)
                 else:
                     card = self.card(model, "未确认", "detected", "发现控制器，未查到驱动绑定记录。", hint)

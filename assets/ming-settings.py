@@ -3829,10 +3829,6 @@ class MingSettings(Adw.ApplicationWindow):
             if self.wifi_diagnostic.get("firmware_policy") == "unredistributable_b43":
                 if self.wifi_diagnostic.get("state") == "firmware_external_required":
                     self.wifi_diagnostic["action"] = "show_b43_help"
-                self.wifi_diagnostic["title"] = "Broadcom b43 需要兼容说明"
-                self.wifi_diagnostic["detail"] = (
-                    self.wifi_diagnostic.get("detail") or
-                    "检测到 b43 固件缺失；该固件不可内置到公开 ISO。")
                 self.wifi_scan_btn.set_label("查看兼容说明")
             radio = self.wifi_diagnostic.get("radio")
             if radio not in ("enabled", "disabled"):
@@ -3853,7 +3849,10 @@ class MingSettings(Adw.ApplicationWindow):
             self.loading_wifi_state = False
             self.wifi_switch.set_sensitive(present and radio is not None)
             if not present:
-                subtitle = "未检测到无线网卡" if snapshot is not None else "暂时无法确认无线设备"
+                if self.wifi_diagnostic.get("hardware_detected") is True:
+                    subtitle = "已检测到无线硬件，尚无可用无线接口"
+                else:
+                    subtitle = "未检测到无线网卡" if snapshot is not None else "暂时无法确认无线设备"
             elif radio == "enabled" and not available:
                 subtitle = "开关已打开，设备暂不可用"
             else:

@@ -81,6 +81,7 @@ def backlight(root=BACKLIGHT):
         score = (direct, gpu, kind, limit, entry.name)
         value = _state(level=round(100 * raw / limit), label="内置显示屏", description=entry.name,
                        target=str(real), device=entry.name, maximum=limit, raw=raw,
+                       requested_raw=requested,
                        minimum=min(99, max(MIN_LIGHT, round(100 / limit))), backend="sysfs")
         candidates.append((score, value))
     if not candidates:
@@ -91,7 +92,7 @@ def backlight(root=BACKLIGHT):
 def _light_write(before, value, runner, root):
     limit = before["maximum"]
     raw = max(1, (MIN_LIGHT * limit + 99) // 100, round(value * limit / 100))
-    if raw == before["raw"]:
+    if raw == before["raw"] and raw == before["requested_raw"]:
         return before
     # Resolve once. In particular, do not follow a replacement class symlink
     # between discovery and the write when a GPU disappears during resume.
@@ -100,13 +101,29 @@ def _light_write(before, value, runner, root):
     try:
         fd = os.open(path, os.O_WRONLY | os.O_TRUNC)
     except PermissionError:
-        if backlight(root)["target"] != before["target"]:
-            return _failed(backlight(root), _CHANGE)
-        backend = "brightnessctl"
-        rc, _ = runner(["brightnessctl", "--class=backlight",
-                        "--device=" + before["device"], "set", str(raw)])
+        current = backlight(root)
+        if current["target"] != before["target"] or current.get("maximum") != limit:
+            return _failed(current, _CHANGE)
+        # Debian's brightnessctl can require a writable sysfs node. logind's
+        # SetBrightness instead authorizes the caller's active local session
+        # and selected device/seat without changing permissions or groups.
+        backend = "logind"
+        rc, _ = runner(["busctl", "--system", "call", "org.freedesktop.login1",
+                        "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+                        "SetBrightness", "ssu", "backlight", before["device"], str(raw)])
+        if rc == 127:
+            # No busctl binary means no request was issued. Retain support
+            # for an existing explicitly authorized brightnessctl installation.
+            current = backlight(root)
+            if current["target"] != before["target"] or current.get("maximum") != limit:
+                return _failed(current, _CHANGE)
+            backend = "brightnessctl"
+            rc, _ = runner(["brightnessctl", "--class=backlight",
+                            "--device=" + before["device"], "set", str(raw)])
         if rc:
-            return _failed(dict(backlight(root), backend=backend), "背光写入失败，请检查设备权限。")
+            reason = ("活动桌面会话的背光控制请求未成功，请检查设备状态或重新登录后重试。"
+                      if backend == "logind" else "背光写入失败，请检查设备权限。")
+            return _failed(dict(backlight(root), backend=backend), reason)
     except OSError:
         return _failed(backlight(root), "背光接口不可用，请检查内屏连接。")
     else:
@@ -122,7 +139,7 @@ def _light_write(before, value, runner, root):
         after = dict(backlight(root), backend=backend)
         if after["target"] != before["target"] or after["maximum"] != limit:
             return _failed(after, _CHANGE)
-        if after["raw"] == raw:
+        if after["raw"] == raw and after["requested_raw"] == raw:
             return after
     return _failed(after, "背光读回不一致，请求 %d%%，实际 %d%%。" % (value, after["level"]))
 

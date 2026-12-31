@@ -70,6 +70,10 @@ class BinaryRecordingRunner(FakeRunner):
 
 
 class WifiClassificationTests(unittest.TestCase):
+    DELL_BCM43228 = ("02:00.0 Network controller [0280]: Broadcom BCM43228 [14e4:4359]\n"
+                     "\tSubsystem: Dell [1028:0014]\n"
+                     "\tKernel driver in use: bcma-pci-bridge\n"
+                     "\tKernel modules: bcma")
     @classmethod
     def setUpClass(cls):
         cls.device = load_device_control()
@@ -101,6 +105,35 @@ class WifiClassificationTests(unittest.TestCase):
             firmware_output="iwlwifi: failed to load firmware",
         )
         self.assertEqual("firmware_missing", status["state"])
+
+    def test_dell_bcma_binding_is_bridge_only_without_proof_of_missing_firmware(self):
+        status = self.classify(pci_output=self.DELL_BCM43228)
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertTrue(status["hardware_detected"])
+        self.assertFalse(status["present"])
+        self.assertFalse(status["available"])
+        self.assertFalse(status["firmware_missing_confirmed"])
+        self.assertEqual("show_b43_help", status["action"])
+        self.assertIn("firmware-b43-installer", status["detail"])
+
+    def test_dell_b43_firmware_error_is_distinct_from_bridge_detection(self):
+        status = self.classify(pci_output=self.DELL_BCM43228,
+                               firmware_output='b43-phy0 ERROR: Firmware file "b43/n16initvals30.fw" not found')
+        self.assertEqual("firmware_external_required", status["state"])
+        self.assertTrue(status["firmware_missing_confirmed"])
+
+    def test_ready_interface_with_historical_b43_error_remains_usable(self):
+        status = self.classify(pci_output=self.DELL_BCM43228,
+                               wifi_devices=[("wlan0", "disconnected")],
+                               firmware_output='b43-phy0 ERROR: Firmware file "b43/ucode30_mimo.fw" not found')
+        self.assertEqual("ready", status["state"])
+        self.assertEqual("none", status["action"])
+        self.assertTrue(status["available"])
+
+    def test_unrelated_bridge_does_not_offer_b43_installer(self):
+        status = self.classify(pci_output=self.DELL_BCM43228.replace("14e4:4359", "14e4:9999"))
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertEqual("none", status["action"])
 
     def test_b43_missing_ucode_is_compatibility_help_not_installable_firmware(self):
         status = self.classify(

@@ -163,9 +163,15 @@ def classify_wifi(
         r"(?:Soft|Hard) blocked:\s*yes", rfkill_output or "", re.I))
     firmware_policy = "redistributable_or_unknown"
     action = "none"
-    if re.search(r'\bb43(?:-open)?/ucode\d+[^"\s]*\.fw\b', firmware_output or "", re.I):
-        firmware_policy = "unredistributable_b43"
-        action = "show_b43_help"
+    # lspci reports the BCMA PCI transport independently of the b43 radio
+    # core. A Dell BCM43228 behind it can lack a usable NetworkManager
+    # interface even though the PCI device has a driver bound.
+    bcm43228 = re.search(
+        r"^[^\s].*\[14e4:4359\][^\n]*(?:\n[ \t]+[^\n]*)*", pci_output, re.I | re.M)
+    bridge_bound = bcm43228 and re.search(
+        r"Kernel driver in use:\s*bcma-pci-bridge\b", bcm43228.group(), re.I)
+    b43_missing = bool(re.search(
+        r'\bb43(?:-open)?/[^"\s]+\.fw\b', firmware_output or "", re.I))
 
     if not hardware_found:
         if not hardware_probes_ok:
@@ -198,30 +204,49 @@ def classify_wifi(
         state = "firmware_missing"
         title = "无线硬件缺少固件"
         detail = firmware_output.strip()
-        if firmware_policy == "unredistributable_b43":
-            state = "firmware_external_required"
-            title = "Broadcom b43 固件需手动处理"
-            detail = (
-                "%s\n\n检测到 Broadcom b43 固件缺失。该固件不属于 Ming OS "
-                "可随公开 ISO 再分发的固件集合，因此不可内置或伪装为一键修复；"
-                "请查看兼容说明，按硬件型号选择官方固件、有线联网或 USB 网卡等方案。"
-            ) % detail
+    elif bridge_bound:
+        state = "driver_interface_missing"
+        title = "Broadcom 无线桥已绑定，尚无可用无线接口"
+        detail = ("检测到 BCM43228（14e4:4359），bcma-pci-bridge 是 PCI 总线桥；"
+                  "本机尚未建立可用无线接口，可能与 b43 驱动或固件有关。"
+                  "当前日志未确认缺少固件。")
+    elif re.search(r"Kernel driver in use:\s*\S+", pci_output, re.I):
+        state = "driver_interface_missing"
+        title = "无线硬件已绑定 PCI 驱动，尚无可用无线接口"
+        detail = pci_output.strip()
     else:
         state = "driver_missing"
         title = "无线硬件未绑定可用驱动"
         detail = (pci_output.strip() or usb_output.strip())
+
+    # A usable interface or rfkill block takes precedence over historical
+    # boot logs. Do not disable ordinary Wi-Fi for an unrelated old log.
+    if state not in {"ready", "rfkill_blocked", "no_hardware", "diagnostic_unavailable"} and (b43_missing or bcm43228):
+        firmware_policy = "unredistributable_b43"
+        action = "show_b43_help"
+        if b43_missing:
+            state = "firmware_external_required"
+            title = "Broadcom b43 固件缺失"
+            detail = "已发现 b43 固件加载失败：" + firmware_output.strip()
+        elif bcm43228 and not bridge_bound:
+            detail += "\nBCM43228 受 Linux b43 支持，仍需检查当前设备和固件；不能仅凭 PCI 设备确认可用。"
+        detail += ("\n该固件不可内置到公开 ISO。请使用有线网络或 USB 网络共享，"
+                   "通过 Debian contrib 的 firmware-b43-installer 为本机获取，"
+                   "安装后重启、重新检测无线接口。")
 
     if network_error:
         detail = "%s NetworkManager: %s" % (detail, network_error)
     return {
         "state": state,
         "present": state in {"ready", "rfkill_blocked", "interface_unavailable"},
+        "hardware_detected": hardware_found,
         "available": state == "ready",
         "title": title,
         "detail": detail,
         "devices": [name for name, _state in wifi_devices],
         "action": action,
         "firmware_policy": firmware_policy,
+        "firmware_missing_confirmed": b43_missing and state == "firmware_external_required",
         "redistributable_firmware": firmware_policy != "unredistributable_b43",
     }
 
