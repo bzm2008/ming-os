@@ -1348,14 +1348,15 @@ class Taskbar(dock.Dock):
     def _queue_icon_positions(self):
         # Reordering and overflow can change allocations. Wait one layout
         # pass and publish once per batch, never tick while the Dock is idle.
+        # A second app can arrive during the first frame callback. Wait
+        # for allocation of the *replacement* buttons in that case too.
+        self._anchor_needs_layout = True
         if self._anchor_tick is not None:
             return
-        first = True
 
         def after_layout(surface, _clock):
-            nonlocal first
-            if first:
-                first = False
+            if self._anchor_needs_layout:
+                self._anchor_needs_layout = False
                 return True
             self._anchor_tick = None
             self._publish_icon_positions()
@@ -1386,6 +1387,14 @@ class Taskbar(dock.Dock):
                     if not dock.set_cardinal_array(self._display, self._lib, xid, "_NET_WM_ICON_GEOMETRY", rect):
                         current.pop(xid, None)
         self._icon_rects = current
+        self._drain_buffered_updates()
+
+    def _drain_buffered_updates(self):
+        # The XSync in _XErrorTrap can move a second root notification
+        # from the connection fd to Xlib's private queue. A GLib fd watch
+        # alone will not wake again until another unrelated X event.
+        if self._display and self._event_source and self._lib.XPending(self._display):
+            self._on_x_events(None, None)
 
     def place(self):
         self._queue_icon_positions()
@@ -1419,7 +1428,9 @@ class Taskbar(dock.Dock):
         if not self._open_display():
             return []
         with x11._XErrorTrap(self._lib, self._display):
-            return super()._read_windows()
+            result = super()._read_windows()
+        self._drain_buffered_updates()
+        return result
 
     def _check_screen(self):
         monitor = dock.monitor_geometry()

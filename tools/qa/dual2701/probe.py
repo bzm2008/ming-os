@@ -206,7 +206,17 @@ class Harness:
                     matches.append(actual)
                     return True
             return False
-        self.wait("real Dock published anchor did not match its button", observed)
+        try:
+            self.wait("real Dock published anchor did not match its button", observed)
+        except Exception:
+            RESULT["anchor_failure"] = dict(
+                xid=client.id, managed=self.managed(client), pending=self.bar._anchor_tick is not None,
+                published=self.prop(client,"_NET_WM_ICON_GEOMETRY"),
+                cached=self.bar._icon_rects.get(client.id),
+                taskbar_groups=[list(item.xids) for item in self.bar._items],
+                gtk_size=[(widget.get_width(),widget.get_height()) for widget in self.bar._buttons])
+            lab.publish()
+            raise
         return matches[0]
 
     def restore_from_dock(self, client, expected=None):
