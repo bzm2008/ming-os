@@ -1,5 +1,7 @@
 """Ordinary synthetic user in an already installed, private Ming session."""
+import ctypes as ct
 import hashlib
+import threading
 import json
 import os
 from pathlib import Path
@@ -73,9 +75,11 @@ def atomic_write(path, data):
     tmp.replace(path)
 
 
-def proc_metrics():
+def witnesses():
+    # Resolve just once. Reading all processes between successive X11 samples
+    # can consume most of a short transition on the 2 GiB guest.
     import psutil
-    rows = {}
+    found = {}
     for proc in psutil.process_iter(['name']):
         try:
             name = proc.info['name']
@@ -88,17 +92,69 @@ def proc_metrics():
                 label = 'ming-shell'
             else:
                 continue
+            found[label] = proc
+        except (psutil.Error, OSError):
+            continue
+    check('ming-wm' in found and 'ming-shell' in found, 'native process unavailable')
+    return found
+
+
+def proc_metrics(targets):
+    import psutil
+    rows = {}
+    for label, proc in targets.items():
+        try:
+            check(proc.is_running(), 'native witness restarted')
             cpu = proc.cpu_times()
             rss = proc.memory_info().rss // 1024
             try:
                 pss = proc.memory_full_info().pss // 1024
             except (psutil.Error, AttributeError, OSError):
                 pss = None
-            rows[label] = {'cpu_ms': round((cpu.user + cpu.system) * 1000, 3), 'rss_kib': rss, 'pss_kib': pss}
+            rows[label] = {'cpu_ms': round((cpu.user + cpu.system) * 1000, 3),
+                           'rss_kib': rss, 'pss_kib': pss}
         except (psutil.Error, OSError):
-            continue
-    check('ming-wm' in rows and 'ming-shell' in rows, 'native process unavailable')
+            check(label == 'xorg', 'missing native process metrics')
     return rows
+
+
+class FrameReader:
+    # The observation machine is always a little-endian 24-bit Xorg screen.
+    # Keep the raw XImage header private, never retain an Xlib-owned pointer.
+    class Header(ct.Structure):
+        _fields_ = [(key, ct.c_int) for key in ('width', 'height', 'xoffset', 'format')] + [
+            ('data', ct.c_void_p)] + [(key, ct.c_int) for key in
+            ('byte_order', 'bitmap_unit', 'bitmap_bit_order', 'bitmap_pad', 'depth', 'stride', 'bpp')]
+
+    def __init__(self, root_id):
+        self.lib = lib = ct.CDLL('libX11.so.6')
+        lib.XOpenDisplay.argtypes, lib.XOpenDisplay.restype = [ct.c_char_p], ct.c_void_p
+        lib.XCloseDisplay.argtypes = [ct.c_void_p]
+        lib.XGetImage.argtypes = [ct.c_void_p, ct.c_ulong, ct.c_int, ct.c_int, ct.c_uint,
+                                  ct.c_uint, ct.c_ulong, ct.c_int]
+        lib.XGetImage.restype = ct.POINTER(self.Header)
+        lib.XDestroyImage.argtypes = [ct.POINTER(self.Header)]
+        self.dpy = lib.XOpenDisplay(None)
+        check(self.dpy, 'display unavailable')
+        self.root = root_id
+
+    def read(self, rect=ROI):
+        from PIL import Image
+        x, y, right, bottom = rect
+        width, height = right-x, bottom-y
+        raw = self.lib.XGetImage(self.dpy, self.root, x, y, width, height, 0xffffff, 2)
+        check(raw, 'empty capture')
+        try:
+            header = raw.contents
+            check((header.width, header.height, header.stride, header.depth, header.bpp, header.byte_order)
+                  == (width, height, width*4, 24, 32, 0) and header.data, 'unexpected XImage')
+            pixels = ct.string_at(header.data, header.stride*height)
+        finally:
+            self.lib.XDestroyImage(raw)
+        return Image.frombytes('RGB', (width, height), pixels, 'raw', 'BGRX')
+
+    def close(self):
+        self.lib.XCloseDisplay(self.dpy)
 
 
 def run(side):
@@ -154,12 +210,9 @@ def run(side):
             sleep(.01)
         raise RuntimeError(label)
 
-    def capture(rect=ROI):
-        x1, y1, x2, y2 = rect
-        shape = (x2-x1, y2-y1)
-        data = root.get_image(x1, y1, *shape, X.ZPixmap, 0xffffff).data
-        check(len(data) == shape[0]*shape[1]*4)
-        return Image.frombytes('RGB', shape, data, 'raw', 'BGRX')
+    reader = FrameReader(root.id)
+    capture = reader.read
+    targets = witnesses()
 
     def reduce(img):
         return img.resize((img.width//2, img.height//2), Image.Resampling.NEAREST)
@@ -248,16 +301,28 @@ def run(side):
         # button is located using a separate narrow strip immediately before clicking.
         first = capture()
         start_stats = shape(first)
-        previous = proc_metrics()
+        previous = proc_metrics(targets)
         peaks = {name: dict(rss_kib=value['rss_kib'], pss_kib=value['pss_kib']) for name, value in previous.items()}
-        stamps, images, signatures, reduced_images = [], [], [], []
+        stamps, images = [], []
+        stop = threading.Event()
+        metrics_times = []
+        def sample():
+            while not stop.wait(.05):
+                values = proc_metrics(targets)
+                metrics_times.append(round((monotonic() - start) * 1000, 3))
+                for name, value in values.items():
+                    if name in peaks:
+                        for field in ('pss_kib', 'rss_kib'):
+                            if value[field] is not None:
+                                peaks[name][field] = max(peaks[name][field] or 0, value[field])
+        thread = threading.Thread(target=sample, daemon=True)
         focus_ms = key_ms = None
         activated = False
         start = monotonic()
         action()
         d.flush()
         next_sample = start
-        next_metrics = start + .05
+        thread.start()
         while monotonic()-start < .40:
             if focus_ms is None:
                 if activate and managed(focus) and not activated:
@@ -270,27 +335,21 @@ def run(side):
                 key_ms = (monotonic()-start)*1000
             image = capture()
             stamps.append(round((monotonic()-start)*1000, 3))
-            reduced_image = reduce(image)
-            reduced_images.append(reduced_image)
-            signatures.append(occupancy(reduced_image, tolerance=24))
-            if cycle == 0:
-                images.append(image)
-            now = monotonic()
-            if now >= next_metrics:
-                next_metrics += .05
-                for name, value in proc_metrics().items():
-                    if name in peaks:
-                        for field in ('pss_kib', 'rss_kib'):
-                            if value[field] is not None:
-                                peaks[name][field] = max(peaks[name][field] or 0, value[field])
+            images.append(image if cycle == 0 else reduce(image))
             next_sample += .012
             sleep(max(0, next_sample-monotonic()))
         last = capture()
+        last_time = round((monotonic() - start) * 1000, 3)
+        stop.set()
+        thread.join(1)
+        check(not thread.is_alive() and len(metrics_times) >= 2, 'resource samples missing')
+        after = proc_metrics(targets)
+        reduced_images = [reduce(im) for im in images] if cycle == 0 else images
+        signatures = [occupancy(img, tolerance=24) for img in reduced_images]
         expected = shape(last)
         REPORT['checks']['last_measure'] = dict(mode=mode, kind=kind, cycle=cycle, pixels=expected['pixels'],
             key_ms=key_ms, focus_ms=focus_ms, samples=len(stamps))
         wait(end, 'window state')
-        after = proc_metrics()
         check((abs(expected['pixels'] - WW*WH//4) <= WW if kind in ('open', 'restore') else expected['pixels'] < 20), 'final body pixels')
         # Nearest-neighbor sampling can vary one row for an odd height.
         check(start_stats != expected and key_ms is not None and key_ms <= 200, 'focus/input blocked')
@@ -305,7 +364,7 @@ def run(side):
         check(settled is not None and settled <= 380, 'transition did not settle')
         results = {'mode': mode, 'kind': kind, 'cycle': cycle, 'settled_ms': settled,
                    'key_ms': key_ms, 'focus_ms': focus_ms, 'intermediate_frames': len(middle),
-                   'sample_count': len(stamps), 'timestamps_ms': stamps, 'body_samples': signatures,
+                   'sample_count': len(stamps), 'timestamps_ms': stamps, 'body_samples': signatures, 'resource_samples_ms': metrics_times,
                    'changed_from_start_and_final_pixels': color_diffs,
                    'processes': {name: {'cpu_ms': round(after[name]['cpu_ms']-v['cpu_ms'], 3), **peaks[name]}
                                  for name, v in previous.items() if name in after}}
@@ -317,7 +376,7 @@ def run(side):
             frames = [first, *images, last]
             for i, frame in enumerate(frames):
                 frame.save(folder / f'{i:03d}.png')
-            REPORT['clips'][clip] = {'frames': len(frames), 'timestamps_ms': [0, *stamps, max(420, stamps[-1]+12)]}
+            REPORT['clips'][clip] = {'frames': len(frames), 'timestamps_ms': [0, *stamps, last_time]}
         checkpoint()
 
     peer = window(True)
@@ -384,6 +443,7 @@ def run(side):
         REPORT['checks']['default_settings_restored'] = read_pref(json.loads(settings.read_text()), 'appearance.animations') == read_pref(prefs, 'appearance.animations')
         peer.destroy()
         d.flush()
+        reader.close()
         d.close()
 
 
