@@ -59,7 +59,7 @@ rm -f -- '@IMAGE@' "$record"
 echo "MING2800_STAGE_OK ${m[0]} ${m[1]} ${m[2]}" >/dev/ttyS0
 sync
 systemctl poweroff --no-block
-""".replace('record="$(mktemp "/run/ming-qa-stage.XXXXXX")"','record="$(mktemp "/run/ming-qa-stage.XXXXXX")"')
+"""
 
 
 @contextmanager
@@ -186,6 +186,7 @@ def proof(vm, media):
     finished(vm,"floor-deliberate-unhealthy-b",140)
     vm.boot("floor-back-to-a")
     run.signin(vm,vm.test_secret,False)
+    time.sleep(52)  # The production retry interval is 45 seconds.
     run.normal_power(vm,"shutdown")
     with mounted(vm) as (g,p):
         note,tx,_ = home(g,p)
@@ -199,7 +200,7 @@ def proof(vm, media):
     vm.boot("floor-healthy-b")
     run.signin(vm,vm.test_secret,False)
     # Let the normal health marker/transaction be committed; no test script on B.
-    time.sleep(13)
+    time.sleep(53)
     run.normal_power(vm,"shutdown")
     with mounted(vm) as (g,p):
         note,tx,_ = home(g,p)

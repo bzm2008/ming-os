@@ -215,9 +215,9 @@ def show_manual_table(vm):
 
 def editor(vm, part):
     require(part in (1, 3), "fixture may only open the ESP or synthetic destination")
-    root = find(vm, "manual-target", rf"(?:/dev/)?vda{part}", (286,112,1110,550), "eng")
+    root = find(vm, "manual-target", rf"(?:/dev/)?vda{part}", (346,215,448,299), "eng")
     vm.click(*root)
-    edit = find(vm, "manual-edit", r"^编辑(?:\(E\))?$|^Edit$", (315,402,1110,640))
+    edit = find(vm, "manual-edit", r"编辑|Edit", (977,507,1059,533))
     vm.click(*edit)
     vm.wait("existing-root-editor", r"编辑已有分区|编辑现有分区|EditExistingPartition", 20, 1)
     im = image(vm, "existing-root-editor")
