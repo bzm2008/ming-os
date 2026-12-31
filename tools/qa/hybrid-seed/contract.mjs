@@ -182,3 +182,30 @@ export function validateConfig(c){
     Number.isSafeInteger(t.size)&&t.size>0&&t.size<=SIZE_LIMIT&&FILENAME.test(t.filename))
   return c
 }
+
+// The pinned tracker parses HTTP numwant to min(raw||50,82) before the
+// filter; libtorrent 2.0 defaults to 200. 82 is a legal request, not abuse.
+// Mutate only response cardinality on the already parsed HTTP object.
+export function capAnnounceParams(hash,params,allowed,charge){
+  if(!allowed.has(hash)||!charge(params?.ip))return false
+  if(!params||!Number.isSafeInteger(params.numwant)||params.numwant<0)return false
+  if(params.type==='http'){
+    if(params.offers!==undefined||params.numwant>82)return false
+    params.numwant=Math.min(params.numwant,60)
+    return true
+  }
+  if(params.type==='ws'){
+    return params.numwant<=30&&(params.offers===undefined||Array.isArray(params.offers)&&params.offers.length<=30)
+  }
+  return false
+}
+export function nativeQueryShape(url){
+  if(typeof url!=='string'||url.length>4096||!url.startsWith('/announce?')||/%(?![a-f\d]{2})/i.test(url))return false
+  const keys=new Set()
+  for(const [k,v] of new URLSearchParams(url.slice(10))){
+    if(keys.has(k))return false
+    keys.add(k)
+    if(k==='numwant'&&!/^\d{1,10}$/.test(v))return false
+  }
+  return true
+}

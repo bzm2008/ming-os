@@ -6,7 +6,7 @@ import { performance } from 'node:perf_hooks'
 import { readOnlyStore } from './readonly-store.mjs'
 import WebTorrent from 'webtorrent'
 import { Server as Tracker } from 'bittorrent-tracker'
-import { inspectTorrent, validateConfig, verifySeedFile, bencode, SERVICE_UPLOAD_LIMIT } from './contract.mjs'
+import { inspectTorrent, validateConfig, verifySeedFile, bencode, SERVICE_UPLOAD_LIMIT, capAnnounceParams, nativeQueryShape } from './contract.mjs'
 
 const assert=(v,m)=>{if(!v)throw new Error(m)}
 const say=(event,body={})=>process.stdout.write(JSON.stringify({event,ms:Math.round(performance.now()),...body})+'\n')
@@ -35,7 +35,7 @@ async function start(){
   const verified=await verifySeedFile(c.dataDir,meta,spec.sha256)
   say('verified',{sha256:verified.sha256,infohash:meta.infoHash,size:meta.size,pieces:verified.pieces})
   const permitted=new Set([meta.infoHash])
-  const counters={rejected:0,accepted:0}
+  const counters={rejected:0,accepted:0,cappedNativeAnnounces:0}
   // Per-source and global signalling request caps. Never log peer identifiers,
   // IP addresses, query parameters, or SDP. Native peers use non-WS tracker.
   const buckets=new Map()
@@ -55,10 +55,11 @@ async function start(){
   const tracker=new Tracker({http:false,udp:false,ws:{noServer:true,maxPayload:64*1024},stats:false,
     trustProxy:c.trustProxy,peersCacheLength:128,peersCacheTtl:20*60*1000,interval:120000,
     filter:(hash,params,cb)=>{
-      if(!permitted.has(hash)||!limit(params.ip)||typeof params.numwant==='number'&&params.numwant>60||
-        Array.isArray(params.offers)&&params.offers.length>30){
+      const requested=params.numwant
+      if(!capAnnounceParams(hash,params,permitted,limit)){
         counters.rejected++; return cb(new Error('announce rejected'))
       }
+      if(params.type==='http'&&requested!==params.numwant)counters.cappedNativeAnnounces++
       counters.accepted++; cb(null)
     }})
   tracker.on('warning',()=>{})
@@ -66,7 +67,7 @@ async function start(){
   const proxyOK=req=>!c.trustProxy||req.socket.remoteAddress===c.proxyAddress||req.socket.remoteAddress===`::ffff:${c.proxyAddress}`
   const request=(req,res)=>{
     if(!proxyOK(req)||req.method!=='GET'||typeof req.url!=='string'||req.url.length>4096||
-      !req.url.startsWith('/announce?')){res.writeHead(404);res.end();return}
+      !nativeQueryShape(req.url)){res.writeHead(404);res.end();return}
     tracker.onHttpRequest(req,res)
   }
   const server=c.fixture?httpsServer({

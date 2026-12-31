@@ -84,3 +84,23 @@ test('piece store reads only the verified file and refuses writes/deletion',asyn
     assert.deepEqual(await fs.readFile(file),data)
   } finally { await fs.rm(base,{recursive:true,force:true}) }
 })
+
+test('libtorrent default numwant=200 -> tracker parse clamps to 82 -> service bounds response to 60',async()=>{
+  const {capAnnounceParams,nativeQueryShape}=await import('./contract.mjs')
+  const allowed=new Set(['fixture-hash'])
+  const charge=()=>true
+  // Exact arithmetic of bittorrent-tracker 11.2.3 parse-http.js.
+  const p={type:'http',numwant:Math.min(Number('200')||50,82)}
+  assert.equal(p.numwant,82); assert.ok(p.numwant>60) // old filter's rejection
+  assert.equal(capAnnounceParams('fixture-hash',p,allowed,charge),true)
+  assert.equal(p.numwant,60)
+  for(const numwant of [-1,1.2,NaN,83])assert.equal(capAnnounceParams('fixture-hash',{type:'http',numwant},allowed,charge),false)
+  assert.equal(capAnnounceParams('other',{type:'http',numwant:82},allowed,charge),false)
+  assert.equal(capAnnounceParams('fixture-hash',{type:'http',numwant:82},allowed,()=>false),false)
+  assert.equal(capAnnounceParams('fixture-hash',{type:'ws',numwant:31,offers:Array(31)},allowed,charge),false)
+  assert.equal(capAnnounceParams('fixture-hash',{type:'ws',numwant:5,offers:{}},allowed,charge),false)
+  assert.equal(capAnnounceParams('fixture-hash',{type:'ws',numwant:5,offers:Array(5)},allowed,charge),true)
+  assert.equal(nativeQueryShape('/announce?info_hash=%AB%CD&numwant=200'),true)
+  for(const q of ['numwant=200&numwant=600','numwant=200&num%77ant=600','numwant=-1','numwant=foo','info_hash=%GG','peer_id=a&peer_id=b'])
+    assert.equal(nativeQueryShape('/announce?'+q),false)
+})
