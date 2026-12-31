@@ -67,10 +67,23 @@ def setup(user, mark):
     while not part.exists() and time.monotonic() < limit:
         time.sleep(.2)
     mark("nvme")
-    check(part.is_block_device() and part.resolve(strict=True)==part
-          and (disk/"ro").read_text().strip()=="1"
-          and int((disk/"size").read_text())*512==216*1024**2
-          and (disk/"device/serial").read_text().strip()=="ExTest")
+    check(part.is_block_device() and part.resolve(strict=True)==part)
+    check(int((disk/"size").read_text())*512==216*1024**2)
+    check((disk/"device/serial").read_text().strip()=="ExTest")
+    flags=(disk/"ro").read_text().strip()
+    check(flags in ("0","1"))
+    mark("nsro" if flags=="1" else "nsrw")
+    # QEMU's read-only image can still present a writable namespace to
+    # Linux. Accept only a byte-exact, known synthetic image. No host block
+    # device, namespace flag, filesystem or partition is changed here.
+    synthetic=Path("/dev/nvme0n1")
+    check(synthetic.is_block_device() and synthetic.resolve(strict=True)==synthetic)
+    dev=synthetic.stat().st_rdev
+    check(Path("/sys/dev/block",f"{os.major(dev)}:{os.minor(dev)}").resolve(strict=True)==disk.resolve(strict=True))
+    wanted=json.loads((QA/"qa-fixture.json").read_bytes())["legacy_sha256"]
+    with synthetic.open("rb") as fp:
+        check(os.fstat(fp.fileno()).st_rdev==dev and hashlib.file_digest(fp,"sha256").hexdigest()==wanted)
+    mark("hashok")
     actual = os.stat(part).st_rdev
     node = Path("/sys/dev/block", f"{os.major(actual)}:{os.minor(actual)}").resolve(strict=True)
     check(node.parent == disk.resolve(strict=True) and (node/"partition").read_text().strip()=="1"

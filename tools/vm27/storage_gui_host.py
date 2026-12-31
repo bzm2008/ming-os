@@ -104,7 +104,7 @@ def prepare(vm, build):
         [slots[k]["uuid"] for k in ("home","boot")]+[slots["slots"][k]["uuid"] for k in ("A","B")]),
         "ambiguous mounted disk")
     payload = dict(identities, build=build["build_id"], commit=build["source_commit"], version=build["version"],
-                   files=True, extent=item["part_size"])
+                   files=True, extent=item["part_size"], legacy_sha256=vm.original_windows["legacy"])
     files = {
         CONFIG: json.dumps(payload).encode(),
         UNIT: SERVICE.replace(b"Type=oneshot", b"Type=simple\nRuntimeMaxSec=330"),
@@ -162,6 +162,16 @@ def exercise_files(vm, build, secret):
             and os.environ["MING_STORAGE_2701"]=="files", "wrong Files test scope")
     prepare(vm, build)
     vm.boot("storage-returned")
+    # Guest NVMe namespace flags do not prove host-side protection.
+    # Identify every backend at QMP, then independently verify an in-guest
+    # full-drive digest against the synthetic image before mounting exFAT.
+    block=[row["inserted"] for row in vm.call("query-block") if "inserted" in row]
+    for key in ("legacy", "windows", "blank"):
+        path=vm.work/(key+".raw")
+        volume,=[v for v in block if v.get("file")==str(path)]
+        require(volume["ro"] is True and volume["drv"]=="raw" and path.resolve(strict=True)==path
+                and path.is_file() and path.stat().st_size==volume["image"]["virtual-size"],
+                "unexpected non-read-only storage backend")
     serial = vm.work/"storage-returned.serial"
     signin(vm, secret, False)
     seen = []
@@ -174,7 +184,7 @@ def exercise_files(vm, build, secret):
             # Offline synthetic data only. No credential or user payload.
             vm.capture("storage-gui-failure")
             codes = re.findall(rb"MING_DRIVE_ERROR=([0-9,]{1,40})\r?\n", raw)
-            info = dict(seen=seen, markers=[e for e in events if e in ("started","verified","nvme","ready","failed")],
+            info = dict(seen=seen, markers=[e for e in events if e in ("started","verified","nvme","nsrw","nsro","hashok","ready","failed")],
                         helper=[int(i) for i in codes[-1].split(b",")] if codes else [])
             (vm.out/"storage-gui-stages.json").write_text(json.dumps(info))
             vm.call("system_powerdown")
@@ -202,10 +212,16 @@ def exercise_files(vm, build, secret):
     if tuple(seen)!=ORDER:
         vm.capture("storage-gui-timeout")
         (vm.out/"storage-gui-stages.json").write_text(json.dumps(dict(seen=seen,
-            markers=[e for e in events if e in ("started","verified","nvme","ready","failed")])))
+            markers=[e for e in events if e in ("started","verified","nvme","nsrw","nsro","hashok","ready","failed")])))
     require(tuple(seen)==ORDER, "incomplete Files observation")
     normal_power(vm, "shutdown")
     verify_windows(vm, "gui")
+    markers=[e for e in events if e in ("nsro","nsrw")]
+    require(len(markers)==1 and "hashok" in events and "ready" in events, "unverified exFAT input")
+    (vm.out/"storage-nvme-guard.json").write_text(json.dumps(dict(
+        qmp_read_only=True, guest_namespace_ro=markers[0]=="nsro", whole_disk_hash_verified=True,
+        whole_disk_sha256=vm.original_windows["legacy"], exfat_vfs_read_only=True,
+        after_hash_verified=True, physical_media=False)))
     with appliance(vm, True) as (g, current):
         read_inventory(vm, g, True)
         path = "/home/ming/.cache/storage-check/result.json"
