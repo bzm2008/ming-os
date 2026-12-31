@@ -1,0 +1,313 @@
+"""Fresh install of the exact candidate, isolated A→native B→A→B desktop exercise."""
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+
+from contract import FILES, PIN, require, volumes
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "vm27"))
+import ab_probe
+import continuity_checks
+import owner_probe
+import preservation_checks
+import preservation_pin
+import run
+from update_fixture import identity
+
+BASE = Path("/home/runner/work/_temp")
+TOOLS = BASE / "native-tools"
+OUT = BASE / "native-evidence"
+BEFORE = b"Original Ming document\n"
+AFTER = b"New Ming document\n"
+FOLDER = "/mingtester/MingTreeCheck"
+
+
+def save(vm, step):
+    vm.report["stage"] = step
+    temp = OUT / "report.tmp"
+    temp.write_text(json.dumps(vm.report, indent=2) + "\n")
+    temp.replace(OUT / "report.json")
+    print("Native installed desktop:", step, flush=True)
+
+
+def valid_disk(vm):
+    require(identity(vm)["iso_sha256"] == PIN[2] and vm.proc.poll() == 0, "guest not stopped")
+    info = json.loads(subprocess.check_output(["qemu-img", "info", "-f", "qcow2", "--output=json", vm.disk]))
+    require(info["virtual-size"] == 48 * 1024**3 and not info.get("backing-filename")
+            and not info.get("snapshots") and not info["format-specific"]["data"].get("data-file"),
+            "not a single fresh test image")
+
+
+@contextmanager
+def appliance(vm, write=False):
+    import guestfs
+    valid_disk(vm)
+    g = guestfs.GuestFS(python_return_dict=True)
+    g.set_backend("direct")
+    g.set_network(False)
+    g.add_drive_opts(str(vm.disk), format="qcow2", readonly=not write)
+    g.launch()
+    try:
+        device, = g.list_devices()
+        require(g.blockdev_getsize64(device) == 48 * 1024**3, "size changed")
+        found = {}
+        layout = None
+        for dev in g.list_partitions():
+            if g.vfs_type(dev) != "ext4":
+                continue
+            uid = g.vfs_uuid(dev)
+            require(uid and uid not in found, "ambiguous layout")
+            found[uid] = dev
+            g.mount_ro(dev, "/")
+            if g.is_file("/etc/ming-ota-slot") and g.read_file("/etc/ming-ota-slot").strip() == b"A":
+                require(layout is None, "two slot As")
+                layout = volumes(json.loads(g.read_file("/etc/ming-update/slots.json")))
+                require(uid == layout["A"] and json.loads(g.read_file("/etc/ming-os-build.json"))["source_commit"]
+                        == PIN[1], "wrong original")
+            g.umount_all()
+        require(layout and set(layout.values()) == set(found), "unexpected partitions")
+        if write:
+            vm.ids = layout
+        require(vm.ids == layout, "volume identities changed")
+        yield g, {key: found[value] for key, value in layout.items()}
+    finally:
+        g.umount_all()
+        g.shutdown()
+        g.close()
+
+
+def inspect(vm, stage):
+    first = stage == "installed"
+    changed = stage not in ("installed", "fallback")
+    with appliance(vm, write=first) as (g, parts):
+        boot = preservation_checks.boot_guard(g, parts)
+        g.mount_ro(parts["A"], "/")
+        files = {path: g.checksum("sha256", path) for path in FILES}
+        credentials = preservation_checks.account_guard(g)
+        g.umount_all()
+        if first:
+            vm.original = (boot, files, credentials)
+            vm.report.update(boot=boot, files=files)
+        require((boot, files, credentials) == vm.original, "original slot or owner changed")
+        g.mount_ro(parts["B"], "/")
+        if first:
+            require(set(g.ls("/")) <= {"lost+found"}, "standby not empty")
+        else:
+            root = "/ostree/deploy/ming/deploy/" + vm.commit + ".0"
+            require(g.realpath(root) == root and g.is_dir(root)
+                    and all(g.checksum("sha256", root + name) == digest for name, digest in files.items()),
+                    "deployment mismatch")
+            require(b"next_entry=\n" in g.read_file("/boot/grub/grubenv"), "trial not consumed")
+        g.umount_all()
+        (g.mount if first else g.mount_ro)(parts["home"], "/")
+        receipt = continuity_checks.first_run_proof(g, vm.report["media"])
+        if first:
+            vm.first_run = receipt
+        require(receipt == vm.first_run and json.loads(g.read_file("/mingtester/.config/ming/settings.json"))
+                ["oobe"]["completed"] is True, "setup result changed")
+        owner = g.lstatns("/mingtester")
+        uid, gid = owner["st_uid"], owner["st_gid"]
+        if first:
+            require(not g.exists(FOLDER) and not g.is_symlink(FOLDER), "unexpected fixture")
+            g.mkdir_mode(FOLDER, 0o700)
+            g.chown(uid, gid, FOLDER)
+            for filename, data in (("before.txt", BEFORE), ("state.json", b'{"page":1}\n')):
+                path = FOLDER + "/" + filename
+                g.write(path, data)
+                g.chown(uid, gid, path)
+                g.chmod(0o600, path)
+        preservation_checks.entry(g, FOLDER, uid, gid, 0o700, folder=True)
+        expected = {"before.txt": BEFORE, "state.json": b'{"page":1}\n'}
+        if changed:
+            expected.update({"after.txt": AFTER, "state.json": b'{"page":2}\n'})
+        require(set(g.ls(FOLDER)) == set(expected), "unexpected user files")
+        actual = {}
+        for name, data in expected.items():
+            proof = preservation_checks.entry(g, FOLDER + "/" + name, uid, gid, 0o600)
+            require(proof["sha256"] == hashlib.sha256(data).hexdigest(), "lost user state")
+            actual[name] = proof
+        vm.report["reads"][stage] = dict(uid=uid, gid=gid, profile_inode=owner["st_ino"],
+                                          files=actual, first_setup_unchanged=True, boot_unchanged=True)
+    save(vm, stage + "-readback")
+
+
+def control(vm, phase):
+    valid_disk(vm)
+    save(vm, "maintenance-" + phase)
+    cmd = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "4096",
+           "-smp", "4", "-nodefaults", "-no-reboot", "-nic", "none", "-display", "none", "-serial", "stdio",
+           "-smbios", "type=1,manufacturer=QEMU,product=MingTreeInstalled",
+           "-kernel", TOOLS / "kernel", "-initrd", TOOLS / "initrd",
+           "-drive", f"if=none,id=control,file={TOOLS / 'controller.img'},format=raw",
+           "-device", "virtio-blk-pci,drive=control,serial=MINGQA-MAINT",
+           "-drive", f"if=none,id=installed,file={vm.disk},format=qcow2",
+           "-device", "virtio-blk-pci,drive=installed,serial=MINGQA-INSTALLED",
+           "-append", "root=/dev/vda rootfstype=ext4 rw quiet console=ttyS0 panic=1 init=/init "
+                      + "ming.phase=" + phase + " ming.ids=" + ",".join(vm.ids.values())]
+    result = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=1150)
+    rows = result.stdout.decode(errors="replace").splitlines()
+    for row in rows:
+        if row.startswith("MING_CTRL "):
+            detail = json.loads(row[10:])
+            vm.report["events"].append(detail)
+            save(vm, "maintenance-" + detail["stage"])
+    if result.returncode != 0 or "MING_CTRL_DONE" not in rows:
+        for line in rows[-48:]:
+            if line.startswith(("MING_CTRL_FAIL", "ValueError:", "OSError:", "FileNotFoundError:",
+                                "error:", "subprocess.CalledProcessError:", "mount:", "cp:", "  File ",
+                                "mkinitramfs:", "RuntimeError:", "PermissionError:", "E:", "W:")):
+                print(line[:300], flush=True)
+        raise RuntimeError("guest maintenance failed")
+    if phase == "seed":
+        entries = {e["stage"]: e for e in vm.report["events"]}
+        vm.commit = entries["deployed"]["commit"]
+        require(entries["signature"]["commit"] == vm.commit and entries["signature"]["wrong_key_rejected"]
+                and entries["deployed"]["fsck"]
+                and entries["boot-assets"]["linux"] == vm.report["boot"]["/ming-slots/A/vmlinuz"], "identity")
+
+
+def firmware(vm, stage):
+    valid_disk(vm)
+    vm.monitor.unlink(missing_ok=True)
+    vm.terminal_events = []
+    vm.virgl_phase = None
+    serial = vm.work / (stage + ".serial")
+    vm.proc = subprocess.Popen([
+        "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "4096",
+        "-smp", "4", "-vga", "std", "-display", "none", "-nic", "none",
+        "-device", "qemu-xhci", "-device", "usb-tablet", "-qmp", f"unix:{vm.monitor},server=on,wait=off",
+        "-serial", f"file:{serial}", "-smbios", "type=1,manufacturer=QEMU,product=MingTreeInstalled",
+        "-drive", f"if=none,id=target,file={vm.disk},format=qcow2",
+        "-device", "virtio-blk-pci,drive=target,serial=MINGQA-INSTALLED",
+        "-cdrom", TOOLS / "selector.iso", "-boot", "order=d,strict=on"], stdin=subprocess.DEVNULL)
+    for _ in range(150):
+        vm.alive()
+        if vm.monitor.exists():
+            break
+        time.sleep(.1)
+    vm.sock = socket.socket(socket.AF_UNIX)
+    vm.sock.settimeout(15)
+    vm.sock.connect(str(vm.monitor))
+    vm.stream = vm.sock.makefile("rwb")
+    require("QMP" in json.loads(vm.stream.readline()), "missing monitor")
+    vm.call("qmp_capabilities")
+    disks = [d["inserted"] for d in vm.call("query-block") if "inserted" in d]
+    require(vm.call("query-kvm")["enabled"] is True and len(disks) == 2
+            and {(d["file"], d["ro"]) for d in disks} == {(str(vm.disk), False),
+                                                           (str(TOOLS / "selector.iso"), True)}, "wrong media")
+    deadline = time.monotonic() + 125
+    final = "MING_TREE_PICK_A" if stage == "fallback" else "MING_TREE_OK"
+    while time.monotonic() < deadline:
+        vm.alive()
+        text = serial.read_text(errors="replace")
+        if final in text or "MING_TREE_CHECK_FAILED" in text or "MING_TREE_STOP" in text:
+            break
+        time.sleep(.5)
+    labels = re.findall(r"MING_TREE_[A-Z_]+", text)
+    vm.report["firmware"][stage] = labels[:25]
+    save(vm, stage + "-bios")
+    expected = ["MING_TREE_BIOS", "MING_TREE_CONSUMED", "MING_TREE_PICK_B", "MING_TREE_PREPARED",
+                "MING_TREE_ROOT", "MING_TREE_FILE", "MING_TREE_FILE", "MING_TREE_FILE"]
+    expected += ["MING_TREE_REJECT", "MING_TREE_BIOS", "MING_TREE_PICK_A"] if stage == "fallback" else ["MING_TREE_OK"]
+    require(labels == expected and "MING_TREE_ROOT " + vm.commit in text, "firmware did not enter selected tree")
+    records = {path: value for value, path in re.findall(r"MING_TREE_FILE ([0-9a-f]{64}) +(/[^\s]+)", text)}
+    require(records == vm.report["files"], "booted programs differ")
+
+
+def exercise(vm, secret):
+    save(vm, "initial-desktop")
+    run.normal_power(vm, "shutdown")
+    inspect(vm, "installed")
+    free = shutil.disk_usage(vm.work).free
+    vm.report["free_before_deploy"] = free
+    require(free >= 9 * 1024**3, "insufficient disposable runner space")
+    control(vm, "seed")
+    for stage in ("fallback", "trial", "rollback", "return"):
+        if stage in ("trial", "return"):
+            control(vm, stage)
+        save(vm, "boot-" + stage)
+        if stage == "rollback":
+            vm.boot(stage)
+            require(vm.call("query-kvm")["enabled"], "missing KVM")
+        else:
+            firmware(vm, stage)
+        save(vm, "greeter-" + stage)
+        owner_probe.login(vm, secret)
+        visible = vm.wait(stage + "-desktop", r"我的存储|应用商店|若蘅浏览器|铭荼", 65)
+        require(not re.search("欢迎使用MingOS|稍后设置|选择桌面外观", visible), "unexpected setup")
+        time.sleep(3)
+        vm.click(74, 65)
+        vm.wait(stage + "-files", "最近使用|新建文件夹|管理空间|所有文件", 30, 1)
+        shutil.copyfile(vm.out / (stage + "-files.png"), OUT / (stage + "-files.png"))
+        vm.key("alt+f4")
+        time.sleep(2)
+        run.ready_after_close(vm, "files")
+        run.normal_power(vm, "shutdown")
+        events = json.loads((vm.out / "shutdown-events.json").read_bytes())
+        if stage == "fallback":
+            require(any(e["event"] == "RESET" and e["data"].get("guest") for e in events), "no guest reset")
+            vm.report["same_process_fallback"] = True
+        inspect(vm, stage)
+    vm.report["passed"] = True
+    save(vm, "complete")
+
+
+def main():
+    require(__debug__ and sys.platform == "linux" and os.geteuid() == 0 and owner_probe.private_network()
+            and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+            and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1"
+            and os.environ.get("GITHUB_ACTIONS") == "true" and Path("/dev/kvm").is_char_device()
+            and BASE.resolve() == BASE, "requires isolated hosted CI")
+    for name in ("kernel", "initrd", "controller.img", "selector.iso", "versions"):
+        p = TOOLS / name
+        require(p.resolve() == p and p.is_file() and p.stat().st_nlink == 1, "invalid maintenance media")
+    os.environ["CANDIDATE_SHA"] = PIN[1]
+    iso, info = preservation_pin.media(BASE / "installed-source", " ".join(map(str, PIN)))
+    with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as folder:
+        work = Path(folder)
+        private = work / "private"
+        private.mkdir(mode=0o700)
+        shutil.copyfile(iso.parent / "build.json", private / "build.json")
+        vm = run.VM(work, private, "bios", 4096)
+        vm.ab_check = "native-tree"
+        vm.metrics = vm.extended = vm.interaction_check = vm.observe_display = False
+        vm.performance_check = None
+        vm.report = dict(passed=False, qa_run=os.environ["GITHUB_RUN_ID"], qa_source=os.environ["GITHUB_SHA"],
+                         scope="Ming 27 installed pilot, one local tree on disposable B, Debian GRUB optical bootstrap",
+                         media=info, tools=(TOOLS / "versions").read_text(), events=[], reads={}, firmware={},
+                         public_update=False, physically_installed=False, production_grub_replaced=False,
+                         secure_boot=False, network=False)
+        save(vm, "install")
+        try:
+            with patch.object(ab_probe, "exercise_apps", exercise):
+                run.exercise(vm, iso, 1)
+            require(vm.report["passed"], "unfinished")
+        except Exception as exc:
+            vm.report["error"] = type(exc).__name__
+            save(vm, vm.report["stage"])
+            raise
+        finally:
+            vm.stop()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        import traceback
+        print("Stopped:", type(exc).__name__, [(Path(f.filename).name, f.lineno) for f in
+                                             traceback.extract_tb(exc.__traceback__)[-8:]], flush=True)
+        raise SystemExit(1) from None

@@ -1,0 +1,8 @@
+#!/bin/sh
+[ "$1" != prereqs ] || exit 0
+case " $(cat /proc/cmdline) " in
+    *" ostree=/ostree/boot."*)
+        /usr/lib/ostree/ostree-prepare-root "${rootmnt}" || { echo MING_TREE_PREPARE_FAILED >/dev/ttyS0; exit 1; }
+        echo MING_TREE_PREPARED >/dev/ttyS0
+        ;;
+esac

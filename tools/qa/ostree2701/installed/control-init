@@ -1,0 +1,19 @@
+#!/bin/bash
+set -Eeuo pipefail
+[[ $$ == 1 ]]
+export PATH=/usr/bin:/usr/sbin:/bin:/sbin LC_ALL=C.UTF-8 HOME=/root
+exec </dev/console >/dev/console 2>&1
+trap 'sync; /bin/busybox reboot -f' EXIT
+trap 'echo MING_CTRL_FAIL "$LINENO"' ERR
+mountpoint -q /proc || mount -t proc proc /proc
+mountpoint -q /sys || mount -t sysfs sysfs /sys
+mountpoint -q /run || mount -t tmpfs tmpfs /run
+mount -t tmpfs -o mode=1777,size=800m tmpfs /tmp
+[[ $(cat /sys/class/dmi/id/product_name) == MingTreeInstalled && $(ls /sys/class/net) == lo ]]
+[[ $(cat /sys/block/vdb/serial) == MINGQA-INSTALLED && $(cat /sys/block/vda/serial) == MINGQA-MAINT ]]
+[[ $(blockdev --getsize64 /dev/vdb) == 51539607552 && ! -b /dev/vdc ]]
+cd /lab
+python3 -Bu deploy.py
+sync
+umount /target
+echo MING_CTRL_DONE
