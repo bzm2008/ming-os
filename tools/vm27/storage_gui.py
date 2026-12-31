@@ -370,12 +370,32 @@ def files():
         if tag=="ntfs":
             check("检测到休眠文件头" in current["reason"])
             check(current["reason"] in row.get_tooltip_text())
-            # A mouse hover lets the host observe the actual diagnostic.
-            check(row.grab_focus())
-            settle(.4)
-            row = until(lambda:row_for(win,node))
-            ok, rect = row.compute_bounds(win)
-            check(ok and win.is_active() and 0 < rect.get_y()+rect.get_height()/2 < win.get_height())
+            # A completed mount rebuilds and scrolls the sidebar. Move the
+            # actual scroller before taking coordinates; repeatedly resolve
+            # the device row rather than retaining its pre-refresh widget.
+            from gi.repository import Gtk
+            def visible():
+                target = row_for(win,node)
+                if not target or not win.is_active() or not target.get_mapped():
+                    return
+                pane = win.sidebar.get_ancestor(Gtk.ScrolledWindow)
+                ok, rect = target.compute_bounds(win)
+                sized, area = pane.compute_bounds(win)
+                if not ok or not sized or rect.get_height()<10 or area.get_height()<100:
+                    return
+                y = rect.get_y()+rect.get_height()/2
+                middle = area.get_y()+area.get_height()/2
+                if y < area.get_y()+15 or y > area.get_y()+area.get_height()-15:
+                    adj=pane.get_vadjustment()
+                    adj.set_value(max(adj.get_lower(),min(adj.get_upper()-adj.get_page_size(),
+                                                          adj.get_value()+y-middle)))
+                    return
+                picked=win.pick(rect.get_x()+42, y, Gtk.PickFlags.DEFAULT)
+                if picked and (picked==target or picked.is_ancestor(target)):
+                    return target,rect
+            row,rect=until(visible,8)
+            check(row.disk_entry["path"]==node and "检测到休眠文件头" in row.get_tooltip_text()
+                  and win.is_active() and 0<rect.get_y()+rect.get_height()/2<win.get_height())
             subprocess.run(["/usr/bin/xdotool", "mousemove", "--window", str(win.get_surface().get_xid()),
                             str(int(rect.get_x()+42)), str(int(rect.get_y()+rect.get_height()/2))],
                            check=True, timeout=4)
@@ -432,6 +452,9 @@ def main():
         with (WORK/"error.json").open("x") as out:
             json.dump(dict(line=line[-4:]),out)
         (WORK/"failed").touch(mode=0o600,exist_ok=False)
+        # Give the host a bounded chance to capture the last synthetic
+        # file-manager scene before process teardown removes its surfaces.
+        time.sleep(2.0)
         raise SystemExit(1) from None
 
 
