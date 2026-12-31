@@ -162,6 +162,24 @@ def hotplug(vm, remove):
             "reattached source not read only")
 
 
+# Reproducible screenshots from 52960479374 and 52961687351. Require
+# the exact open test document, read-only banner and first-launch dialog.
+WELCOME = {
+    (0,0,260,26): "23ca99f601ad64a9b55b8c93170391b4fc6656628b0a948b2d26a8c60b4644e5",
+    (6,92,200,139): "3a577a1f21e280f68e6098c662ae78e788fc2e3187b439fd98f5851101ad8431",
+    (318,158,959,186): "c3b4e9d64f4d0b59428b16d8602dba9920e0d47f8f91fca501c2c96dd43f4f09",
+    (329,195,951,510): "cd4b7e603bb4248a1cd86634902a99d132e7565305795a015d01f1f5d9f771c8",
+    (698,519,953,558): "2c6f9ead7989184954a5f38aa8cfacdcb7ee455720956ac0eb7efcc96d0610f7",
+}
+
+
+def writer_welcome(image):
+    import hashlib
+    return image.size==(1280,800) and all(
+        hashlib.sha256(image.crop(box).convert("RGB").tobytes()).hexdigest()==digest
+        for box,digest in WELCOME.items())
+
+
 def exercise_files(vm, build, secret):
     require(vm.firmware == "bios" and initial_owner.fresh(vm) and build["version"]=="27.0.1"
             and os.environ["MING_STORAGE_2701"]=="files", "wrong Files test scope")
@@ -180,6 +198,9 @@ def exercise_files(vm, build, secret):
     serial = vm.work/"storage-returned.serial"
     signin(vm, secret, False)
     seen = []
+    from owner_probe import frame as current_frame
+    watched = 0
+    dismissed = False
     deadline = time.monotonic()+255
     while time.monotonic() < deadline and len(seen) < len(ORDER):
         vm.alive()
@@ -205,6 +226,18 @@ def exercise_files(vm, build, secret):
                             all(type(n) is int and 0<n<1000 for n in lines),"unexpected diagnostic")
             (vm.out/"storage-gui-failure.json").write_text(json.dumps(dict(seen=seen, guest_lines=lines)))
             raise RuntimeError("guest file manager check failed")
+        if seen and seen[-1]=="vfat" and "editor" not in events and not dismissed:
+            frame=current_frame(vm)
+            watched=(watched+1 if writer_welcome(frame) else 0)
+            if watched==3:
+                require(vm.call("query-kvm")["enabled"] and vm.sock.getpeername()==str(vm.work/"qmp"),
+                        "wrong VM before dismissing welcome")
+                frame.save(vm.out/"storage-gui-writer-welcome.png")
+                require(writer_welcome(current_frame(vm)), "welcome moved")
+                vm.click(945,172)
+                dismissed=True
+                time.sleep(1.2)
+                vm.capture("storage-gui-writer-after-welcome")
         if ORDER[len(seen)] in events:
             name = ORDER[len(seen)]
             seen.append(name)
