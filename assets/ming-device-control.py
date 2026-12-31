@@ -1844,11 +1844,14 @@ class DeviceController:
             detail_command = [
                 "nmcli", "-t", "-f",
                 "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-                "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+                "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
                 "device", "show", ifname,
             ]
-            _detail_rc, detail_output, _detail_error = self._run_c(detail_command)
-            details = self._nmcli_key_values(detail_output)
+            detail_rc, detail_output, _detail_error = self._run_c(detail_command)
+            # SPEED is not a supported nmcli device-show field; sysfs supplies link speed.
+            # A failed query is not proof that the interface lacks addresses or DNS.
+            detail_read_ok = detail_rc == 0
+            details = self._nmcli_key_values(detail_output) if detail_read_ok else {}
             carrier_text = self._net_sysfs_value(ifname, "carrier")
             if carrier_text in {"0", "1"}:
                 carrier = carrier_text == "1"
@@ -1864,8 +1867,8 @@ class DeviceController:
                 "state": row["state"],
                 "connection": row["connection"],
                 "carrier": carrier,
-                "speed_mbps": parse_integer(self._net_sysfs_value(ifname, "speed") or
-                                            details.get("WIRED-PROPERTIES.SPEED", "")),
+                "speed_mbps": parse_integer(self._net_sysfs_value(ifname, "speed")),
+                "detail_read_ok": detail_read_ok,
                 "driver": self._net_driver(ifname),
                 "ipv4": {"addresses": addresses, "gateway": details.get("IP4.GATEWAY", ""), "dns": dns},
                 "ipv6": {"addresses": ipv6_addresses, "gateway": details.get("IP6.GATEWAY", "")},

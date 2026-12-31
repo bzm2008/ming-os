@@ -1717,13 +1717,83 @@ class EthernetCliTests(unittest.TestCase):
     def setUpClass(cls):
         cls.device = load_device_control()
 
+    def test_ethernet_online_keeps_ip_and_dns_with_real_nmcli_fields(self):
+        # NetworkManager rejects WIRED-PROPERTIES.SPEED as an invalid field;
+        # the whole detail command fails, although routing and internet work.
+        status = c_command("nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION",
+                           "device", "status")
+        invalid = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "device", "show", "enp1s0")
+        valid = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "device", "show", "enp1s0")
+        route = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp1s0")
+        probe = ("curl", "--interface", "enp1s0", "--connect-timeout", "2",
+                 "--max-time", "5", "--silent", "--show-error", "--output",
+                 "/dev/null", "--write-out", "%{http_code}",
+                 "https://connectivitycheck.gstatic.com/generate_204")
+        runner = FakeRunner({
+            status: (0, "enp1s0:ethernet:connected:Wired connection", ""),
+            invalid: (2, "", "Error: invalid field 'WIRED-PROPERTIES.SPEED'"),
+            valid: (0, "WIRED-PROPERTIES.CARRIER:on\nIP4.ADDRESS[1]:192.168.1.8/24\n"
+                       "IP4.GATEWAY:192.168.1.1\nIP4.DNS[1]:192.168.1.1\n"
+                       "IP4.DNS[2]:1.1.1.1", ""),
+            route: (0, "1.1.1.1 via 192.168.1.1 dev enp1s0 src 192.168.1.8", ""),
+            probe: (0, "204", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            sysfs = pathlib.Path(directory) / "net"
+            interface = sysfs / "enp1s0"
+            interface.mkdir(parents=True)
+            (interface / "carrier").write_text("1\n", encoding="utf-8")
+            (interface / "speed").write_text("100\n", encoding="utf-8")
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda name: name == "curl", net_root=sysfs)
+            result = controller.ethernet_status()["devices"][0]
+        self.assertEqual("online", result["internet"]["state"])
+        self.assertEqual(["192.168.1.8/24"], result["ipv4"]["addresses"])
+        self.assertEqual(["192.168.1.1", "1.1.1.1"], result["ipv4"]["dns"])
+        self.assertEqual(100, result["speed_mbps"])
+        self.assertTrue(result["detail_read_ok"])
+
+    def test_ethernet_detail_failure_is_not_misrepresented_as_empty_success(self):
+        status = c_command("nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION",
+                           "device", "status")
+        valid = c_command(
+            "nmcli", "-t", "-f",
+            "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "device", "show", "enp1s0")
+        route = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp1s0")
+        runner = FakeRunner({
+            status: (0, "enp1s0:ethernet:connected:Wired connection", ""),
+            valid: (1, "IP4.ADDRESS[1]:192.168.1.8/24", "temporary error"),
+            route: (0, "1.1.1.1 via 192.168.1.1 dev enp1s0 src 192.168.1.8", ""),
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            sysfs = pathlib.Path(directory) / "net"
+            (sysfs / "enp1s0").mkdir(parents=True)
+            (sysfs / "enp1s0" / "carrier").write_text("1\n", encoding="utf-8")
+            controller = self.device.DeviceController(
+                runner=runner, executable=lambda _name: False, net_root=sysfs)
+            result = controller.ethernet_status(probe_internet=False)["devices"][0]
+        self.assertFalse(result["detail_read_ok"])
+        self.assertEqual([], result["ipv4"]["addresses"])
+        self.assertEqual([], result["ipv4"]["dns"])
+        self.assertTrue(result["internet"]["network_manager"]["route_confirmed"])
+
     def test_ethernet_connectivity_probe_is_bound_to_the_requested_interface(self):
         status_command = c_command(
             "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device", "status")
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
         probe_command = (
@@ -1735,7 +1805,7 @@ class EthernetCliTests(unittest.TestCase):
             status_command: (0, "enp0s25:ethernet:connected:Wired connection 1\\nwlan0:wifi:connected:家庭网络", ""),
             detail_command: (0, "GENERAL.DEVICE:enp0s25\\nGENERAL.STATE:100 (connected)\\n"
                                 "GENERAL.CONNECTION:Wired connection 1\\nWIRED-PROPERTIES.CARRIER:on\\n"
-                                "WIRED-PROPERTIES.SPEED:1000 Mb/s\\nIP4.ADDRESS[1]:192.168.1.8/24\\n"
+                                "IP4.ADDRESS[1]:192.168.1.8/24\\n"
                                 "IP4.GATEWAY:192.168.1.1\\nIP4.DNS[1]:192.168.1.1", ""),
             route_command: (0, "1.1.1.1 via 192.168.1.1 dev enp0s25 src 192.168.1.8", ""),
             probe_command: (0, "204", ""),
@@ -1762,7 +1832,7 @@ class EthernetCliTests(unittest.TestCase):
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
 
@@ -1821,7 +1891,7 @@ class EthernetCliTests(unittest.TestCase):
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
         runner = FakeRunner({

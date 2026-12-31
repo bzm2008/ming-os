@@ -3741,14 +3741,15 @@ class MingSettings(Adw.ApplicationWindow):
             for device in devices:
                 internet = device.get("internet") or {}
                 ipv4 = device.get("ipv4") or {}
+                detail_missing = "读取失败" if device.get("detail_read_ok") is False else "未获取"
                 title = "%s · %s" % (device.get("ifname") or "有线接口",
                                       device.get("state") or "unknown")
                 subtitle = (
                     "网线：%s · 速率：%sMbps · IP：%s · DNS：%s · 联网：%s" % (
                         "已连接" if device.get("carrier") else "未确认",
                         device.get("speed_mbps") or "未知",
-                        ", ".join(ipv4.get("addresses") or []) or "未获取",
-                        ", ".join(ipv4.get("dns") or []) or "未获取",
+                        ", ".join(ipv4.get("addresses") or []) or detail_missing,
+                        ", ".join(ipv4.get("dns") or []) or detail_missing,
                         internet.get("reason_text") or internet.get("state") or "待验证"))
                 row = Adw.ActionRow(title=title, subtitle=subtitle)
                 repair = Gtk.Button(label="重连此接口")
