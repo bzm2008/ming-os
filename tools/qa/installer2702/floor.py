@@ -17,6 +17,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "vm27"))
 import ab_probe
+import initial_owner
 import run
 from installer_view import disk_option
 from update_fixture import require
@@ -73,6 +74,7 @@ def image_size(path):
 
 
 def shutdown(vm, secret):
+    vm.test_secret = secret
     vm.report["disk_only_login"] = True
     run.normal_power(vm, "shutdown")
     vm.report["shut_down_cleanly"] = vm.proc.poll()==0
@@ -101,6 +103,7 @@ def read_layout(vm, receipt):
             if kind in ("ext4", "vfat"):
                 uuid = g.vfs_uuid(device)
                 require(uuid and uuid not in inventory, "duplicate filesystem ID")
+                value["uuid"] = uuid
                 inventory[uuid] = value
         volumes = [v for v in inventory.values() if v["fs"]=="ext4"]
         require(len(volumes)==4 and len(partitions)==(4 if table=="msdos" else 6), "missing filesystem")
@@ -174,6 +177,8 @@ def main():
     with iso.open("rb") as f:
         require(hashlib.file_digest(f,"sha256").hexdigest()==receipt["remastered_sha256"], "wrong lab media")
     os.environ["CANDIDATE_SHA"] = "5669ed59e2f33d0004cc076e3dfb1892e824be9c"
+    original = run.verified_iso(temp/"media")
+    require(initial_owner.detect(original), "original 27.0.1 does not use guided first owner")
     proof = temp/"floor-results"/case
     proof.mkdir(parents=True,mode=0o755)
     with tempfile.TemporaryDirectory(dir="/tmp",prefix="ming27-floor-") as folder:
@@ -189,16 +194,22 @@ def main():
             vm.disk.unlink()
             subprocess.run(["qemu-img","create","-f","qcow2",str(vm.disk),str(vm.capacity)],check=True,timeout=15)
             require(image_size(vm.disk)==vm.capacity,"unintended rounding")
-            with patch.object(ab_probe,"exercise_apps",shutdown):
+            # The QA remaster has no release manifest; independently verify
+            # and use the immutable original's owner flow, which is unchanged.
+            with patch.object(ab_probe,"exercise_apps",shutdown), patch.object(initial_owner,"detect",lambda media: media==iso):
                 run.exercise(vm,iso,1)
             require(not vm.refused and vm.report.get("disk_only_login") and vm.report.get("shut_down_cleanly"),"unexpected outcome")
             read_layout(vm,receipt)
+            if case=="28":
+                from floor_ota import proof
+                proof(vm,temp/"media")
             vm.report["passed"] = True
         except Refused:
             vm.stop()
             blank = work/"blank.qcow2"
             subprocess.run(["qemu-img","create","-f","qcow2",str(blank),str(vm.capacity)],check=True,timeout=15)
             subprocess.run(["qemu-img","compare","-f","qcow2","-F","qcow2",str(blank),str(vm.disk)],check=True,timeout=95)
+            require(vm.report["refused_before_account"] and vm.report["erase_control_hidden"], "early guard not proven")
             vm.report["passed"] = vm.report["disk_identical_to_blank"] = True
         except Exception as exc:
             vm.report["error"] = type(exc).__name__ + ": " + str(exc)

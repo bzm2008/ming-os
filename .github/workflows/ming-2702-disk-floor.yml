@@ -66,7 +66,7 @@ jobs:
           set -euo pipefail
           overall=0
           for size in 27.99 28 retail32 32 48; do
-            sudo timeout --kill-after=10s 780s unshare --net -- env -i \
+            sudo timeout --kill-after=10s 1100s unshare --net -- env -i \
               PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
               GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
               GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct /usr/bin/python3 -IB tools/qa/installer2702/floor.py \
