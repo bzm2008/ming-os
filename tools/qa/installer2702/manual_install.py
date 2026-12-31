@@ -17,7 +17,7 @@ import tempfile
 import time
 from unittest.mock import patch
 
-from manual import Lab, GIB, PINS, editor, find, fixture, host, image, require, run, show_manual_table, guestfs, ocr
+from manual import Lab, GIB, PINS, editor, find, fixture, forward_button, host, image, require, run, show_manual_table, guestfs, ocr
 import ab_probe
 
 OLD = b"MING2702_FRESH_FIXTURE_OLD_LINUX_OK"
@@ -106,7 +106,7 @@ def install(vm,iso):
     show_manual_table(vm)
     assign_mount(vm,1,"/boot/efi")
     assign_mount(vm,3,"/")
-    vm.click(*find(vm,"root-next",r"下一步|Next",(900,600,1055,660)))
+    vm.click(*forward_button(vm,"root-next"))
     form = vm.wait("account",r"姓名|名字|登录名|密码|全名|password",22,1)
     require(re.search("密码|password",form,re.I), "not the account form")
     secret = "".join(secrets.choice("abcdefghjkmnpqrstuvwx23456789") for _ in range(20))
@@ -119,7 +119,7 @@ def install(vm,iso):
     text(vm,secret)
     time.sleep(1)
     # Do not copy user fields or their intermediate frames into evidence.
-    vm.click(*find(vm,"account-next",r"下一步|Next",(900,600,1055,660)))
+    vm.click(*forward_button(vm,"account-next"))
     vm.wait("manual-summary",r"手动设置分区|以下操作|准备安装|安装到|Summary",25,1)
     im = image(vm,"manual-summary")
     readings = [ocr(im,(310,80,1120,600),"chi_sim+eng",p,3) for p in (6,11)]
@@ -127,7 +127,7 @@ def install(vm,iso):
     require(all("/dev/vdb" not in s and not re.search("抹除磁盘|Erasedisk|删除分区|Deletepartition",s,re.I) for s in readings),
             "unexpected destructive summary")
     vm.report["summary_only_explicit_root"] = True
-    vm.click(*find(vm,"install-button",r"^安装$|^Install$",(920,603,1055,661)))
+    vm.click(*forward_button(vm,"install-button", r"安装|Install"))
     vm.wait("finished",r"安装完成|安装完毕|安装成功|一切就绪|安装过程已结束|现在重启|AllDone",320,5)
     vm.ab_check = "manual-qa"
     vm.fresh_owner = False

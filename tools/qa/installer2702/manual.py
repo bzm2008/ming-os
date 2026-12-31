@@ -20,7 +20,7 @@ sys.path.insert(0, str(HERE.parents[1] / "vm27"))
 import run
 from installer_view import location, mode
 from update_fixture import require
-from update_gui import ocr
+from update_gui import color, ocr
 
 PINS = {
     "rc3": ("52245909844", "840c035ac465630abb3e45ed395cd2292239c8bb", "83c3a882c04bce82d7240f577bceb927eeb97e04679dba4ba6710244879ad3ad", 1859053568),
@@ -161,6 +161,20 @@ def find(vm, name, expression, bounds=(325, 110, 1050, 650), lang="chi_sim+eng",
     raise RuntimeError("visible control not identified: " + name)
 
 
+def forward_button(vm, name, expression=r"Next|Nex|下一步", wait=22):
+    deadline = time.monotonic()+wait
+    while time.monotonic()<deadline:
+        img = image(vm,name)
+        bounds, count = color(img,(944,611,1046,656),(8,115,88),4)
+        if 2100 < count < 3100 and 78 <= bounds[2]-bounds[0] <= 87 and 28 <= bounds[3]-bounds[1] <= 35:
+            for lang in ("eng","chi_sim+eng"):
+                label = ocr(img,bounds,lang,7,5)
+                if re.search(expression,label,re.I):
+                    return (bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2
+        time.sleep(.8)
+    raise RuntimeError("enabled forward button not identified: "+name)
+
+
 def go(vm, wanted):
     vm.wait("live-" + wanted, r"选择安装方式|选择安装位置", 120)
     origin = location(image(vm, "live-" + wanted))
@@ -195,13 +209,13 @@ def show_manual_table(vm):
     go(vm, "preserve")
     item = find(vm, "manual-action", r"手动分区|Manualpartitioning", (325,105,1010,555))
     vm.click(*item)
-    button = find(vm, "manual-next", r"下一步|Next", (900,600,1055,660))
+    button = forward_button(vm, "manual-next")
     vm.click(*button)
 
 
 def editor(vm, part):
     require(part in (1, 3), "fixture may only open the ESP or synthetic destination")
-    root = find(vm, "manual-target", rf"/dev/vda{part}", (286,144,1110,570), "eng")
+    root = find(vm, "manual-target", rf"(?:/dev/)?vda{part}", (286,112,1110,550), "eng")
     vm.click(*root)
     edit = find(vm, "manual-edit", r"^编辑(?:\(E\))?$|^Edit$", (315,402,1110,640))
     vm.click(*edit)
