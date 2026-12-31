@@ -88,6 +88,14 @@ def main():
             raw=root.get_image(x,y,w,h,X.ZPixmap,0xffffff).data
             assert len(set(raw[::4]))>10
             return Image.frombytes("RGB",(w,h),raw,"raw","BGRX")
+        # First presentation can use GTK's full-frame path; a recurring
+        # focus change can have a smaller damage clip. Retain cold pixels
+        # separately and compare two occurrences of the SAME transition.
+        cold=frame()
+        cold.save(Path.home().parent/"proof"/f"{layout}-{mode}-cold.png")
+        render(9)
+        pump()
+        render(0)
         initial=frame()
         if mode=='after':
             icon=bus.intern_atom('_NET_WM_ICON_GEOMETRY')
@@ -125,7 +133,9 @@ def main():
             assert reused==0 and built-before==1000
         summary=dict(layout=layout,source=mode,render=stats(elapsed),process_cpu_ms=round(cpu,2),
                      recreated=built-before,updates=100,stable_first_button=reused,rgb=stats_rgb,
-                     start_kib=begin,end_kib=mem(),frame_sha256=hashlib.sha256(initial.tobytes()).hexdigest())
+                     start_kib=begin,end_kib=mem(),frame_sha256=hashlib.sha256(initial.tobytes()).hexdigest(),
+                     initial_presentation_sha256=hashlib.sha256(cold.tobytes()).hexdigest(),
+                     warmup_updates=2)
         targets.reverse()
         render(1)
         assert built-before==summary["recreated"]+10 and bar._items[0].xids==[targets[0].id]

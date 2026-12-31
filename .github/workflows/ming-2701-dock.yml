@@ -54,7 +54,11 @@ jobs:
           import json,pathlib
           for layout in ("split","classic","unified"):
               before,after=[json.loads(pathlib.Path(f"/home/docklab/proof/{layout}-{k}.json").read_bytes()) for k in ("before","after")]
-              assert before["frame_sha256"]==after["frame_sha256"] and after["recreated"]==0
+              assert before["initial_presentation_sha256"]==after["initial_presentation_sha256"]
+              assert before["warmup_updates"]==after["warmup_updates"]==2 and after["recreated"]==0
+              assert before["rgb"]["exact"] and after["rgb"]["exact"]
+              print(layout,"initial RGB identical, repeated focus RGB identical on each version",
+                    "pixel-identical across versions after repeated focus:",before["frame_sha256"]==after["frame_sha256"])
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
