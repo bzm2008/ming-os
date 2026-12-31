@@ -1,16 +1,15 @@
 name: Ming later-version hybrid OTA isolated
 on:
+  workflow_dispatch:
   push:
     branches: [dot/2702-ota-hybrid-torrent-20270101]
     paths:
-      - 'modules/06_ota_update.sh'
       - 'assets/ming_ota_torrent.py'
       - 'assets/ming_ota_import.py'
-      - 'tests/test_update27_ui.py'
-      - 'assets/ming-settings.py'
-      - 'tests/test_ota_hybrid*'
+      - 'tests/test_ota_hybrid_torrent.py'
+      - 'tests/test_ota_hybrid_import.py'
       - 'tests/ota/hybrid_local_acceptance.py'
-      - '.github/workflows/ming-2702-ota-hybrid.yml'
+      - 'tools/qa/hybrid-ota/full-request'
 permissions:
   contents: read
 jobs:
@@ -32,7 +31,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           bash -n modules/06_ota_update.sh
-          /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent tests.test_ota_hybrid_import
+          /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent tests.test_ota_hybrid_import tests.test_ota_hybrid_state
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups             --no-new-privs env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP"             /usr/bin/python3 -B -m pytest -q -p no:cacheprovider tests/test_ota_domain_migration.py               tests/test_ota_mirror_cli.py tests/test_ota_2641_compatibility.py tests/test_update_single_flow.py
       - name: Existing HTTPS range and R2 TLS regressions in a loopback namespace
         run: |
@@ -70,7 +69,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           mkdir "$RUNNER_TEMP/hybrid-ui"
-          MING_UI_EVIDENCE_DIR="$RUNNER_TEMP/hybrid-ui" xvfb-run -a /usr/bin/python3 -B -m unittest -v tests.test_update27_ui
+          MING_UI_EVIDENCE_DIR="$RUNNER_TEMP/hybrid-ui" GTK_A11Y=none xvfb-run -a /usr/bin/python3 -B -m unittest -v tests.test_update27_ui
           test -s "$RUNNER_TEMP/hybrid-ui/hybrid-opt-in.png"
       - name: Real signed CLI, aria2 peer, TLS range, fallback and cancellation
         if: ${{ !cancelled() }}

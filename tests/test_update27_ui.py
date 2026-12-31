@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 import unittest
 from unittest.mock import Mock
 
@@ -98,9 +99,18 @@ class NativeUpdatePage(unittest.TestCase):
             else:
                 errors.append(argv)
 
-        def pump():
+        def pump(until=None):
             loop = ui.GLib.MainLoop()
-            ui.GLib.timeout_add(250, loop.quit)
+            if until is None:
+                ui.GLib.timeout_add(250, loop.quit)
+            else:
+                deadline = time.monotonic() + 6
+                def observe():
+                    if until() or time.monotonic() >= deadline:
+                        loop.quit()
+                        return False
+                    return True
+                ui.GLib.timeout_add(25, observe)
             loop.run()
 
         def widgets(widget):
@@ -127,7 +137,7 @@ class NativeUpdatePage(unittest.TestCase):
         window = ui.MingSettings(app, "update")
         self.addCleanup(window.destroy)
         window.present()
-        pump()
+        pump(lambda: len(reads) >= 2 or bool(errors))
         self.assertEqual([], errors)
         self.assertEqual([["ming-update", "status", "--json"],
                           ["ming-update", "offline-status", "--json"]], reads)
@@ -179,7 +189,10 @@ class NativeUpdatePage(unittest.TestCase):
         self.assertTrue(window.update_hybrid_switch.get_sensitive())
         window.update_hybrid_switch.set_active(True)
         window.update_hybrid_limit.set_selected(1)
+        window.update_hybrid_switch.grab_focus()
         pump()
+        self.assertTrue(window.update_hybrid_switch.get_mapped())
+        self.assertIn("种子加速（可选）", labels())
         if evidence and shutil.which("import"):
             subprocess.run(["import", "-window", "root", str(Path(evidence) / "hybrid-opt-in.png")],
                            check=True, timeout=10)

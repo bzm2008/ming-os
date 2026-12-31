@@ -433,6 +433,20 @@ find_update_state_file() {
     local candidate
     candidate="$(state_file)"
     if [[ -f "${candidate}" ]]; then
+        # A user-mode download imported by the privileged updater retains its
+        # local cached ISO, but the matching root-owned staged state is the
+        # authoritative status for this identical release.
+        if [[ "${candidate}" != "${STATE_FILE}" && -f "${STATE_FILE}" && ! -L "${STATE_FILE}" ]]; then
+            local downloaded_identity staged_identity
+            downloaded_identity="$(jq -c 'select(.status == "downloaded") |
+                [.version, .build_id, .checksum] | select(all(.[]; type=="string" and length>0))' "${candidate}" 2>/dev/null || true)"
+            staged_identity="$(jq -c 'select(.status == "staged") |
+                [.version, .build_id, .checksum] | select(all(.[]; type=="string" and length>0))' "${STATE_FILE}" 2>/dev/null || true)"
+            if [[ -n "${downloaded_identity}" && "${downloaded_identity}" == "${staged_identity}" ]]; then
+                printf '%s\n' "${STATE_FILE}"
+                return 0
+            fi
+        fi
         printf '%s\n' "${candidate}"
         return 0
     fi
