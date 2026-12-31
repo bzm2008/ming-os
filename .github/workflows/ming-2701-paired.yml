@@ -1,4 +1,4 @@
-name: Ming 27.0.1 UEFI browser and Ming Tea exact pair
+name: Ming 27.0.1 exact browser and Ming Tea owner memory pair
 on:
   push:
     branches: [codex/ming-os-27-0-1]
@@ -16,6 +16,7 @@ jobs:
       matrix:
         include:
           - {memory: 4096, firmware: uefi}
+          - {memory: 2048, firmware: bios}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

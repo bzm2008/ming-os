@@ -301,7 +301,33 @@ class Trial:
         self.row["cleared_pixels"] = app.change(region(frame), region(cleared))
         check(self.row["cleared_pixels"] >= 60)
         self.shot("clear", cleared)
-        sleep(4.2)
+        # Measure the actual window owner's process tree independently of
+        # the root census label. Never substitute estimates for unreadable
+        # sandbox processes. No PID or command line is exported.
+        import psutil
+        samples = []
+        until = monotonic() + 4.2
+        while monotonic() < until:
+            self.owned()
+            children = [self.proc, *self.proc.children(recursive=True)]
+            pss = uss = rss = read = 0
+            for proc in children:
+                try:
+                    if proc.uids().real != os.getuid():
+                        continue
+                    mem = proc.memory_full_info()
+                    pss += mem.pss // 1024
+                    uss += mem.uss // 1024
+                    rss += mem.rss // 1024
+                    read += 1
+                except (psutil.Error, OSError, AttributeError):
+                    continue
+            samples.append(dict(t_ms=ms(), processes=len(children), readable=read,
+                                pss_kib=pss, uss_kib=uss, rss_kib=rss))
+            sleep(.59)
+        path=USER_REPORT.parent/("owner-family-"+self.mode+".json")
+        with path.open("x") as stream:
+            json.dump(samples,stream)
 
     def close(self):
         mark("close")

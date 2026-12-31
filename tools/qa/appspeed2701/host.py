@@ -75,9 +75,12 @@ def readback(vm, complete):
                  browser=r["groups"].get("browser"), tea=r["groups"].get("tea"),
                  browser_roles=r["browser_roles"], cpu=r["cpu"], psi_total_us=r["psi_total_us"])
             for r in rows]
+        vm.report["owner_family"] = protocol.owner_family(data, {
+            key: json.loads(lab.read(g, contract.USER_REPORT.parent / ("owner-family-"+key+".json"), 8192))
+            for key in protocol.MODES})
         lab.save(vm, "validated-census")
         try:
-            vm.report["summary"] = protocol.summarize(data, rows)
+            vm.report["summary"] = protocol.summarize(data, rows, vm.report["owner_family"])
         except ValueError as exc:
             if str(exc) != "no complete application memory samples":
                 raise

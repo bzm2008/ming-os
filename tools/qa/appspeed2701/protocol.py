@@ -114,7 +114,27 @@ def validate(data):
     return data
 
 
-def summarize(data, rows):
+def owner_family(data, observations):
+    """Independent, user-side samples tied to an already verified X11 owner."""
+    check(validate(data)["passed"] and set(observations) == set(MODES))
+    result = {}
+    for run in data["runs"]:
+        if run["app"] != "tea":
+            continue
+        seq = observations[run["mode"]]
+        check(type(seq) is list and 1 <= len(seq) <= 10)
+        previous = run["started"]
+        for v in seq:
+            check(type(v) is dict and set(v)=={"t_ms","processes","readable","pss_kib","uss_kib","rss_kib"})
+            check(all(type(a) is int and 0<=a<2**48 for a in v.values()))
+            check(previous < v["t_ms"] < run["ended"] and 0<=v["readable"]<=v["processes"]<=256)
+            check(v["uss_kib"]<=v["pss_kib"]<=v["rss_kib"])
+            previous = v["t_ms"]
+        result[run["mode"]]=seq
+    return result
+
+
+def summarize(data, rows, owner=None):
     check(validate(data)["passed"])
     result = {}
     for app in APPS:
@@ -123,10 +143,13 @@ def summarize(data, rows):
         for run in runs:
             samples = [r for r in rows if run["started"] <= r["t_ms"] < run["ended"]]
             groups = [r["groups"][app] for r in samples if app in r["groups"]]
+            if app == "tea" and owner is not None:
+                groups = owner[run["mode"]]
             complete = [g for g in groups if g["readable"] == g["processes"] > 0]
             check(complete, "no complete application memory samples")
             metrics[run["mode"]] = dict(
                 pss_kib=series([g["pss_kib"] for g in complete]), uss_kib=series([g["uss_kib"] for g in complete]),
+                method="window-owner-psutil" if app=="tea" and owner is not None else "census",
                 partial_samples=len(groups)-len(complete), app_live_family_cpu_ms=run["cpu_ms"],
                 processes=run["family_processes"],
                 preallocated=[r["browser_roles"].get("preallocated", {}).get("processes", 0)

@@ -123,3 +123,17 @@ def test_localized_refusal_needs_both_title_and_body(monkeypatch):
     assert not p.refusal_page("MingLoop-two", image)
     for rgb in p.COLORS.values():
         assert not p.refusal_page(title, Image.new("RGB", image.size, rgb))
+
+
+def test_verified_owner_samples_need_complete_process_accounting():
+    data, rows = observation()
+    family = {run["mode"]: [dict(t_ms=run["started"]+200, processes=5, readable=5,
+              pss_kib=7111, uss_kib=4321, rss_kib=9999)] for run in data["runs"] if run["app"]=="tea"}
+    valid = p.owner_family(data, family)
+    assert p.summarize(data, rows, valid)["tea"]["first"]["pss_kib"]["median"] == 7111
+    family["warm1"][0]["readable"]=4
+    with pytest.raises(ValueError,match="no complete application"):
+        p.summarize(data, rows, p.owner_family(data, family))
+    family["first"][0]["t_ms"]=1
+    with pytest.raises(ValueError):
+        p.owner_family(data, family)
