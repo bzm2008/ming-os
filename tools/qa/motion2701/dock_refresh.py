@@ -17,6 +17,7 @@ import gi
 gi.require_version("Gtk","4.0")
 from gi.repository import Gio,GLib,Gtk,Gdk
 from Xlib import display,X
+from PIL import Image,ImageChops
 src=Path(sys.argv[1]).resolve()
 mode,layout=sys.argv[2:]
 assert mode in ('before','after') and layout in ('split','classic','unified')
@@ -52,7 +53,7 @@ def main():
     bus.sync()
     try:
         bar.present()
-        pump(320)
+        pump(720)
         art=["tea","app-store","app-settings","app-files","app-terminal"]*2
         bar.art={"entry%d"%i:v for i,v in enumerate(art)}
         built=0
@@ -62,6 +63,7 @@ def main():
             built+=1
             return original(*args)
         bar._build_item=count
+        bar.catalog_watch.close()
         def render(index):
             items=[dock_model.DockItem("entry%d"%i,name="测试应用%d"%i,running=True,index=i,
                        active=i==index,count=1,xids=[x.id],icon="accessories-text-editor")
@@ -70,14 +72,14 @@ def main():
             active=[i for i,b in enumerate(bar._buttons) if b.has_css_class("ming-dock-item-active")]
             assert active==[index] and bar._items[index].active and len(bar._buttons)==10
         render(0)
-        pump(220)
+        pump(500)
         assert bar.plan.mode==layout
         def frame():
             Gdk.Display.get_default().sync()
             x,y,w,h=bar.plan.middle
             raw=root.get_image(x,y,w,h,X.ZPixmap,0xffffff).data
             assert len(set(raw[::4]))>10
-            return hashlib.sha256(raw).hexdigest()
+            return Image.frombytes("RGB",(w,h),raw,"raw","BGRX")
         initial=frame()
         if mode=='after':
             icon=bus.intern_atom('_NET_WM_ICON_GEOMETRY')
@@ -103,14 +105,17 @@ def main():
         cpu=(process_time_ns()-start)/1e6
         pump(350)
         final=frame()
-        assert final==initial
+        delta=ImageChops.difference(initial,final)
+        for label,pixels in (("before",initial),("after",final)):
+            pixels.save(Path.home().parent/"proof"/f"{layout}-{mode}-{label}.png")
+        assert delta.getbbox() is None,(layout,mode,delta.getbbox())
         if mode=='after':
             assert reused==100 and built==before
         else:
             assert reused==0 and built-before==1000
         summary=dict(layout=layout,source=mode,render=stats(elapsed),process_cpu_ms=round(cpu,2),
                      recreated=built-before,updates=100,stable_first_button=reused,
-                     start_kib=begin,end_kib=mem(),frame_sha256=initial)
+                     start_kib=begin,end_kib=mem(),frame_sha256=hashlib.sha256(initial.tobytes()).hexdigest())
         targets.reverse()
         render(1)
         assert built-before==summary["recreated"]+10 and bar._items[0].xids==[targets[0].id]
