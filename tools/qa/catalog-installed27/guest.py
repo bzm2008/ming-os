@@ -27,13 +27,13 @@ ORDERS = {'install': ('session', 'detail', 'authorization', 'transaction', 'firs
           'remove': ('session', 'detail', 'cold-reopened', 'authorization', 'transaction', 'done')}
 ERRORS = ('identity', 'fixture', 'catalog', 'candidate', 'cache', 'apt-plan', 'dependency-dialog', 'session-invalid', 'detail-timeout',
           'request', 'agent', 'message', 'focus-lost', 'authorization-timeout', 'transaction-timeout', 'transaction-failed',
-          'readback', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate',
+          'readback', 'package-state', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate',
           'blender-focus', 'blender-setup', 'blender-view-initial', 'blender-view-return', 'blender-binary', 'blender-console',
           'blender-model', 'blender-reopen', 'unexpected')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from selection import (APPS, catalog_entry, dynamic_candidate_matches, exact_cached_preview,
-                       matching_transaction, require, steam_preflight)
+                       exact_package_status, matching_transaction, require, steam_preflight)
 
 
 def result(phase):
@@ -103,7 +103,17 @@ def marker():
 
 
 def state():
-    return check['package_state'](plan['app'])
+    if not plan.get('blender_use_demo'):
+        return check['package_state'](plan['app'])
+    # dpkg can retain an explicit "unknown ok not-installed" row without
+    # version/arch after removing an app with no conffiles. Do not apply
+    # the older installed-only parser or strip away the empty fields.
+    app = plan['app']
+    result = subprocess.run(['/usr/bin/dpkg-query', '-W',
+                             '-f=${Package}\t${Status}\t${Version}\t${Architecture}\n', app],
+                            timeout=8, env=dict(os.environ, LC_ALL='C'), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, universal_newlines=True, check=False)
+    return exact_package_status(app, result.returncode, result.stdout)
 
 
 def desired(installed):
@@ -271,7 +281,8 @@ class Launch:
                         and current[:2] == (pid, wid) and check['run']('xdotool', 'getactivewindow') == str(wid))
 
             try:
-                data['blender_model_saved'] = draw_model(wid, active)
+                data['blender_model_saved'] = draw_model(
+                    wid, active, on_saved=lambda value: data.update(blender_model_saved=value))
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 if not active():
                     self.fail('window')

@@ -369,7 +369,8 @@ def host_readback(vm, phase, completed):
                          and (len(vm.plan['archives']) == 1 or row['guest'].get('dependency_accepted') is True))), 'incomplete installed Store acceptance')
             row['transaction_and_window_cycle_verified'] = True
             row['passed'] = (not vm.plan.get('blender_use_demo')
-                             or (phase == 'install' and 'blender_model_saved' in row)
+                             or (phase == 'install' and 'blender_model_saved' in row
+                                 and 'blender_witness_failure' not in row['guest'])
                              or (phase == 'remove' and row.get('blender_model_retained_after_remove') is True))
 
 

@@ -64,20 +64,41 @@ def viewport_ready(text, named=False):
     return (no_consent(words) and not setup_continue(words)
             and 'python console' not in words
             and all(x in words for x in ('layout', 'object mode', 'collection'))
-            and (not named or re.search(r'\bmingqawitness\b', words) is not None))
+            and (not named or re.search(r'\bmingqa\s*witness\b', words) is not None))
 
 
-def screen():
+def image_text(path, mode):
+    text = subprocess.check_output(['/usr/bin/tesseract', str(path), 'stdout', '--psm', str(mode), 'tsv'],
+                                   timeout=8, stderr=subprocess.DEVNULL, universal_newlines=True)
+    return [r for r in csv.DictReader(io.StringIO(text), delimiter='\t') if r.get('text')]
+
+
+def read_frame(path, named=False):
+    rows = image_text(path, 11)
+    if named and not viewport_ready(' '.join(row['text'] for row in rows), named=True):
+        # Both are visible ordinary Blender fields: upper-left overlay and
+        # the selected object's Properties name. Read the exact same frame
+        # at enlarged scale instead of accepting a truncated outliner name.
+        from PIL import Image
+        with Image.open(path) as snap:
+            need(snap.size == (1280, 800), 'blender-view-return')
+            for index, box in enumerate(((58, 101, 298, 123), (1116, 338, 1263, 360))):
+                region = snap.crop(box).convert('L')
+                crop = path.with_name('label-' + str(index) + '.png')
+                region.resize((region.width * 4, region.height * 4), Image.Resampling.BICUBIC).save(crop)
+                rows.extend(image_text(crop, 7))
+    return rows
+
+
+def screen(named=False):
     with tempfile.TemporaryDirectory(prefix='ming-qa-blender-frame-') as tmp:
         snap = Path(tmp) / 'desktop.png'
         subprocess.run(['/usr/bin/scrot', str(snap)], check=True, timeout=4, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
-        text = subprocess.check_output(['/usr/bin/tesseract', str(snap), 'stdout', '--psm', '11', 'tsv'],
-                                       timeout=8, stderr=subprocess.DEVNULL, universal_newlines=True)
-    return [r for r in csv.DictReader(io.StringIO(text), delimiter='\t') if r.get('text')]
+        return read_frame(snap, named)
 
 
-def draw_model(window, active):
+def draw_model(window, active, on_saved=None):
     # No supplied script, path, content, vendor UI or network. Only operate the
     # exact, focused normal X11 window from this verified installed package.
     need(Path.home() == MODEL.parent and not os.path.lexists(MODEL) and active(), 'blender-focus')
@@ -128,11 +149,13 @@ def draw_model(window, active):
     # console/process/waiting window. No change to the file bytes is made.
     MODEL.chmod(0o600)
     result = blend_file(MODEL, os.getuid())
+    if on_saved is not None:
+        on_saved(result)  # Preserve disk evidence separately from OCR.
     subprocess.run(['/usr/bin/xdotool', 'key', '--clearmodifiers', 'shift+F5'], check=True, timeout=5)
     deadline = time.monotonic() + 9
     while time.monotonic() < deadline:
         need(active(), 'blender-focus')
-        if viewport_ready(' '.join(row['text'] for row in screen()), named=True) and active():
+        if viewport_ready(' '.join(row['text'] for row in screen(named=True)), named=True) and active():
             return result
         time.sleep(.25)
     raise RuntimeError('blender-view-return')

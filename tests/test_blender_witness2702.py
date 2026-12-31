@@ -56,6 +56,7 @@ class BlenderWitnessTests(unittest.TestCase):
         self.assertTrue(callable(verify), "missing bounded viewport witness")
         self.assertTrue(verify("Layout Object Mode Scene Collection MingQAWitness", named=True))
         self.assertTrue(verify("Layout Object Mode Scene Collection mingqawitness", named=True))
+        self.assertTrue(verify("Layout Object Mode Scene Collection MingQA Witness", named=True))
         for text in ("MingQAWitness", "Layout Python Console Collection MingQAWitness",
                      "Layout Object Mode Scene Collection", "Layout Object Mode Collection Login MingQAWitness"):
             self.assertFalse(verify(text, named=True), text)

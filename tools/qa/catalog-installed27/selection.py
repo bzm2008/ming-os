@@ -23,6 +23,25 @@ def require(condition, reason):
         raise RuntimeError(reason)
 
 
+def exact_package_status(package, exit_code, raw):
+    """Decode dpkg's full status, including an explicit not-installed row."""
+    if exit_code == 1 and raw == '':
+        return {'installed': False}
+    require(exit_code == 0 and 0 < len(raw) < 4096 and raw.endswith('\n') and raw.count('\n') == 1,
+            'package-state')
+    fields = raw[:-1].split('\t')
+    require(len(fields) == 4 and fields[0] == package, 'package-state')
+    _, status, version, arch = fields
+    columns = status.split(' ')
+    require(len(columns) == 3 and columns[0] in ('unknown', 'install', 'hold', 'deinstall', 'purge')
+            and columns[1] == 'ok', 'package-state')
+    if columns[2] in ('not-installed', 'config-files'):
+        return {'installed': False}
+    require(columns[2] == 'installed' and re.fullmatch(r'[A-Za-z0-9.+:~-]{1,140}', version)
+            and arch in ('amd64', 'all'), 'package-state')
+    return {'installed': True, 'version': version, 'architecture': arch}
+
+
 def selection(path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size < 2048, 'request')
     data = json.loads(path.read_bytes())

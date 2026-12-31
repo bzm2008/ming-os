@@ -215,3 +215,26 @@ class InstalledCatalogTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ExactDpkgReadback(unittest.TestCase):
+    def test_known_not_installed_beats_legacy_stripped_status_abbrev(self):
+        parse = getattr(select, 'exact_package_status', None)
+        self.assertTrue(callable(parse), 'missing exact terminal dpkg-state parser')
+        self.assertEqual(parse('blender', 0, 'blender\tunknown ok not-installed\t\t\n'), {'installed': False})
+        self.assertEqual(parse('blender', 1, ''), {'installed': False})
+        self.assertEqual(parse('blender', 0, 'blender\tdeinstall ok config-files\t4.3.2+dfsg-2\tamd64\n'),
+                         {'installed': False})
+        self.assertEqual(parse('blender', 0, 'blender\tinstall ok installed\t4.3.2+dfsg-2\tamd64\n'),
+                         {'installed': True, 'version': '4.3.2+dfsg-2', 'architecture': 'amd64'})
+
+    def test_incomplete_or_wrong_dpkg_state_cannot_mean_uninstalled(self):
+        parse = getattr(select, 'exact_package_status', None)
+        self.assertTrue(callable(parse))
+        for code, raw in ((2, ''), (0, ''), (1, 'blender\tunknown ok not-installed\t\t\n'),
+                          (0, 'other\tunknown ok not-installed\t\t\n'),
+                          (0, 'blender\tinstall reinstreq not-installed\t\t\n'),
+                          (0, 'blender\tinstall ok half-configured\t4.3.2+dfsg-2\tamd64\n'),
+                          (0, 'blender\tinstall ok installed\t\t\n')):
+            with self.assertRaises(RuntimeError):
+                parse('blender', code, raw)
