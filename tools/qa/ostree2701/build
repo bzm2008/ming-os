@@ -57,8 +57,15 @@ fi
 printf '%s\n' "$release" >/image/lab/kernel-release
 printf '127.0.0.1 localhost\n' >/image/etc/hosts
 : >/image/etc/resolv.conf
+if [[ ${MING_TREE_CAPACITY:-0} == 1 ]]; then
+    [[ ${MING_TREE_BOOT:-direct} == grub ]]
+    install -m644 /src/capacity.py /image/lab/
+    # Separate mounted target: no disk device is passed to this container.
+    genext2fs -z -m 0 -B 4096 -b 65536 -N 4096 -d /empty /out/target.img
+else
+    genext2fs -z -B 4096 -b 393216 -N 64000 -d /empty /out/target.img
+fi
 genext2fs -z -B 4096 -b 786432 -N 120000 -d /image /out/controller.img
-genext2fs -z -B 4096 -b 393216 -N 64000 -d /empty /out/target.img
 chmod 644 /out/{controller.img,target.img,kernel,initrd}
 dpkg-query -W linux-image-cloud-amd64 ostree gnupg initramfs-tools genext2fs >/out/versions
 dpkg-deb -f /packages/ostree-boot_*.deb Package Version >>/out/versions
