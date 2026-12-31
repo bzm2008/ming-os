@@ -217,6 +217,8 @@ def firmware(vm, stage):
         time.sleep(.5)
     labels = re.findall(r"MING_TREE_[A-Z_]+", text)
     vm.report["firmware"][stage] = labels[:25]
+    vm.report.setdefault("var", {})[stage] = {
+        "bound_by_lab": "QA_VAR_BOUND" in text, "matched_by_inode": "QA_VAR_OK" in text}
     save(vm, stage + "-bios")
     expected = ["MING_TREE_BIOS", "MING_TREE_CONSUMED", "MING_TREE_PICK_B", "MING_TREE_PREPARED",
                 "MING_TREE_ROOT", "MING_TREE_FILE", "MING_TREE_FILE", "MING_TREE_FILE"]
@@ -244,7 +246,15 @@ def exercise(vm, secret):
         else:
             firmware(vm, stage)
         save(vm, "greeter-" + stage)
-        owner_probe.login(vm, secret)
+        try:
+            owner_probe.login(vm, secret)
+        finally:
+            if stage in ("trial", "return"):
+                data = (vm.work / (stage + ".serial")).read_text(errors="replace")
+                vm.report.setdefault("diagnostics", {})[stage] = re.findall(
+                    r"QA_(?:UNIT (?:lightdm|dbus|ming-slot-users|systemd-logind|systemd-user-sessions) "
+                    r"(?:active|inactive|failed|activating|deactivating)|PROCESS (?:Xorg|lightdm)|"
+                    r"FAULT (?:Read-only|Permission|Failed|No)|GREETER_LOG|X11_READY)", data)[:36]
         visible = vm.wait(stage + "-desktop", r"我的存储|应用商店|若蘅浏览器|铭荼", 65)
         require(not re.search("欢迎使用MingOS|稍后设置|选择桌面外观", visible), "unexpected setup")
         time.sleep(3)

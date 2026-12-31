@@ -162,6 +162,44 @@ ExecStart=/etc/ming-tree-check
 TimeoutStartSec=30
 """)
     (units / "multi-user.target.wants/ming-tree-check.service").symlink_to("../" + unit.name)
+    # Only unit states and presence flags are exported. No journal lines,
+    # account material, process arguments or user inputs leave the guest.
+    diag = etc / "ming-tree-diagnostics"
+    with diag.open("x") as stream:
+        stream.write("""#!/bin/bash
+exec >/dev/ttyS0 2>&1
+[[ $(cat /sys/class/dmi/id/product_name) == MingTreeInstalled && $(ls /sys/class/net) == lo ]] || exit 1
+for t in 1 2; do
+    sleep 16
+    for item in lightdm systemd-logind dbus ming-slot-users systemd-user-sessions; do
+        state=$(systemctl show -p ActiveState --value "$item.service")
+        case $state in active|failed|activating|inactive|deactivating) echo "QA_UNIT $item $state";; esac
+    done
+    for kind in Xorg lightdm; do
+        if pgrep -x "$kind" >/dev/null; then echo "QA_PROCESS $kind"; fi
+    done
+    if [[ -S /tmp/.X11-unix/X0 ]]; then echo QA_X11_READY; fi
+    if [[ -s /var/log/lightdm/seat0-greeter.log ]]; then echo QA_GREETER_LOG; fi
+    for tag in 'Read-only file system' 'Permission denied' 'Failed to start' 'No such file or directory'; do
+        if journalctl --no-pager -b -u lightdm.service -u systemd-logind.service | grep -iF "$tag" >/dev/null; then
+            echo "QA_FAULT ${tag%% *}"
+        fi
+    done
+done
+""")
+    diag.chmod(0o755)
+    monitor = units / "ming-tree-diag.service"
+    with monitor.open("x") as stream:
+        stream.write("""[Unit]
+Description=Fixed-state witness for the disposable Ming desktop
+ConditionVirtualization=vm
+After=local-fs.target
+[Service]
+Type=simple
+ExecStart=/etc/ming-tree-diagnostics
+RuntimeMaxSec=60
+""")
+    (units / "multi-user.target.wants/ming-tree-diag.service").symlink_to("../" + monitor.name)
     require(all(digest(A / file[1:]) == digest(deploy / file[1:]) for file in FILES), "content mismatch")
     require((etc / "shadow").read_bytes() == (A / "etc/shadow").read_bytes(), "owner mismatch")
 

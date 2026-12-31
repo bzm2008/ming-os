@@ -13,6 +13,9 @@ deployment=$(readlink -e "/sysroot$link")
 commit=${BASH_REMATCH[1]}
 [[ $(stat -c '%d:%i' "$deployment") == "$(stat -c '%d:%i' /)" ]]
 [[ ,$(findmnt -nro OPTIONS -T /usr), == *,ro,* ]]
+[[ $(stat -c '%d:%i' /var) == "$(stat -c '%d:%i' /sysroot/ostree/deploy/ming/var)" ]]
+[[ -d /var/lib/lightdm && -s /var/lib/dpkg/status && -d /var/log ]]
+echo QA_VAR_OK
 [[ $(findmnt -nro UUID -T /home) == "$(cat /etc/ming-tree-home)" ]]
 [[ $(findmnt -nro UUID -T /) == "$(cat /etc/ming-tree-root)" ]]
 [[ $(cat /home/mingtester/.config/ming-os/oobe-account-done) == configured ]]
