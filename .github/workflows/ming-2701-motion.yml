@@ -1,0 +1,83 @@
+name: Ming 27.0.1 private X11 motion lab
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/motion2701/request']
+permissions:
+  contents: read
+jobs:
+  x11-motion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    container: debian:13
+    steps:
+      - name: Prepare Debian development tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            git ca-certificates build-essential meson ninja-build pkg-config libcmocka-dev \
+            libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
+            libxcb-damage0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
+            libx11-dev libxkbcommon-dev libpam0g-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
+            python3 python3-xlib python3-pil xauth xvfb xdotool ffmpeg fonts-noto-cjk dbus-x11
+          useradd -m -s /bin/bash motionqa
+          install -d -o motionqa -g motionqa -m 700 /home/motionqa/evidence
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile candidate and exact candidate-23 comparison baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline=aea70b2b6331f1e987dbbbea2c61446636e960e2
+          git -c safe.directory="$PWD" fetch --depth=1 origin "$baseline"
+          mkdir /tmp/ming23-desktop
+          git -c safe.directory="$PWD" archive "$baseline" desktop | tar -C /tmp/ming23-desktop --strip-components=1 -xf -
+          meson setup /tmp/wm23-build /tmp/ming23-desktop -Dtests=true
+          ninja -C /tmp/wm23-build wm/ming-wm
+          meson setup /tmp/wm2701-build desktop -Dtests=true
+          ninja -C /tmp/wm2701-build wm/ming-wm
+          meson test -C /tmp/wm2701-build --suite wm --print-errorlogs
+          {
+            echo "baseline_commit=$baseline"
+            echo "candidate_commit=$GITHUB_SHA"
+            sha256sum /tmp/wm23-build/wm/ming-wm /tmp/wm2701-build/wm/ming-wm
+            uname -a
+            Xvfb -version 2>&1 || true
+            dpkg-query -W xvfb libxcb-render0 python3-xlib
+          } > /home/motionqa/evidence/provenance.txt
+      - name: Record same-runner measured baseline and candidate motion
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          for screen in 1280x800 1366x768; do
+            for mode in baseline enabled disabled low-memory lightweight care direct; do
+              binary=/tmp/wm2701-build/wm/ming-wm
+              cycles=12
+              if [[ "$mode" == baseline ]]; then binary=/tmp/wm23-build/wm/ming-wm; fi
+              if [[ "$mode" != baseline && "$mode" != enabled ]]; then cycles=3; fi
+              runuser -u motionqa -- python3 -B tools/qa/motion2701/motion.py --wm "$binary" \
+                --screen "$screen" --mode "$mode" --cycles "$cycles" \
+                --out "/home/motionqa/evidence/$screen-$mode" || failed=1
+            done
+          done
+          exit "$failed"
+      - name: Reuse core real X11 regression on candidate
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary=/tmp/wm2701-build/wm/ming-wm
+          for test in compositor27 focus27; do
+            runuser -u motionqa -- python3 -B "desktop/wm/tests/$test.py" "$binary"
+          done
+          runuser -u motionqa -- python3 -B desktop/wm/tests/fullscreen27.py --wm "$binary"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ming-2701-motion-x11-evidence
+          path: |
+            /home/motionqa/evidence
+            /tmp/wm2701-build/meson-logs/testlog.txt
+          retention-days: 7
