@@ -147,6 +147,7 @@ typedef struct ming_client {
      * 每个 client 做判定，届时再逐窗口 get_property 会产生 N 次 round-trip，
      * 在 2GB 机器上会明显卡顿。 */
     bool showing_desktop_exempt;
+    bool motion_normal;
     struct ming_client *next;
 } ming_client_t;
 
@@ -766,6 +767,7 @@ static bool any_fullscreen_client(const ming_wm_t *wm)
  */
 static void showing_desktop_enter(ming_wm_t *wm)
 {
+    composite_end_motion();
     ming_client_t *ordered[MING_SHOWING_DESKTOP_MAX_HIDDEN];
     ming_client_t *it;
     size_t n = 0u;
@@ -1713,13 +1715,14 @@ static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state, bo
  * 返回 true = 豁免（不隐藏）。读失败/未设置 → false（按 NORMAL 处理）。
  * 在 manage 时调用一次并缓存到 cl->showing_desktop_exempt：进入显示桌面时
  * 要为每个 client 判定，届时再逐窗口 get_property 会产生 N 次 round-trip。 */
-static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win)
+static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win, bool *normal)
 {
     xcb_get_property_cookie_t ck;
     xcb_get_property_reply_t *rep;
     xcb_atom_t *list;
     uint32_t n;
     bool exempt = false;
+    *normal = false;
 
     ck = xcb_get_property(wm->c, 0, win, wm->atoms.v[MING_ATOM_NET_WM_WINDOW_TYPE],
                           XCB_ATOM_ATOM, 0u, 1u);
@@ -1729,6 +1732,8 @@ static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win)
     }
     list = (xcb_atom_t *)xcb_get_property_value(rep);
     n = (uint32_t)xcb_get_property_value_length(rep) / 4u;
+    *normal = rep->type == XCB_ATOM_NONE ||
+        (rep->type == XCB_ATOM_ATOM && rep->format == 32 && n && list[0] == wm->atoms.v[MING_ATOM_NET_WM_WINDOW_TYPE_NORMAL]);
     if (n > 0u) {
         /* 用原子名反查（ewmh_atom_name 是静态表），把 XID 变回契约里的名字，
          * 于是"哪些类型豁免"这条策略只存在于 showing-desktop.c 一处。 */
@@ -1757,6 +1762,31 @@ static bool client_visible_here(const ming_wm_t *wm, const ming_client_t *cl)
 {
     return cl && cl->mapped && !cl->hidden && !cl->showing_desktop_hidden
            && ming_workspace_should_show(cl->desktop, wm->current_desktop, cl->sticky);
+}
+
+static void present_motion(ming_wm_t *wm, ming_client_t *cl, ming_motion_kind_t kind)
+{
+    if (wm->minimal || !composite_is_active() || !cl->motion_normal || cl->agent_map_pending ||
+        cl->fullscreen || cl->showing_desktop_exempt || !client_visible_here(wm, cl)) {
+        return;
+    }
+    ming_rect_t icon = {0};
+    if (kind == MING_MOTION_MINIMIZE || kind == MING_MOTION_RESTORE) {
+        /* Only transitions to/from the taskbar need an icon lookup. Never
+         * query a withdrawn window, nor poll the X server for animation. */
+        xcb_get_property_cookie_t cookie = xcb_get_property(wm->c, 0, cl->win,
+            wm->atoms.v[MING_ATOM_NET_WM_ICON_GEOMETRY], XCB_ATOM_CARDINAL, 0u, 4u);
+        xcb_get_property_reply_t *reply = xcb_get_property_reply(wm->c, cookie, NULL);
+        if (reply && reply->format == 32 && reply->type == XCB_ATOM_CARDINAL &&
+            !reply->bytes_after && xcb_get_property_value_length(reply) == 16) {
+            uint32_t *values = xcb_get_property_value(reply);
+            icon = (ming_rect_t){(int32_t)values[0], (int32_t)values[1],
+                                 (int32_t)values[2], (int32_t)values[3]};
+        }
+        free(reply);
+    }
+    composite_transition(cl->frame ? cl->frame : cl->win, kind, client_monitor(wm, cl),
+                         &icon, wm->settings_path);
 }
 
 static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool iconic, bool initial)
@@ -1820,7 +1850,12 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
     cl->take_focus_supported = client_declares_take_focus(wm, win);
     /* 契约 §2.9：DOCK / DESKTOP 窗口**不受**显示桌面影响（"只留桌面与 dock"）。
      * 与 ping/take_focus 同样在 manage 时读一次并缓存。 */
-    cl->showing_desktop_exempt = client_showing_desktop_exempt(wm, win);
+    xcb_get_property_cookie_t transient = xcb_get_property(
+        wm->c, 0, win, XCB_ATOM_WM_TRANSIENT_FOR, XCB_GET_PROPERTY_TYPE_ANY, 0, 1);
+    cl->showing_desktop_exempt = client_showing_desktop_exempt(wm, win, &cl->motion_normal);
+    xcb_get_property_reply_t *parent = xcb_get_property_reply(wm->c, transient, NULL);
+    cl->motion_normal = cl->motion_normal && parent && parent->type == XCB_ATOM_NONE;
+    free(parent);
 
     /* P1-7 契约 §9：按窗口**中心点**落在哪块屏决定归属（跨屏时以中心为准）；
      * 中心点都不在则取重叠面积最大的那块。必须在 decorate_and_map 之前算，
@@ -1852,6 +1887,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
         composite_track_window(wm->c, top, true);
         composite_update_window(wm->c, top, &tr, cl->mapped, cl->fullscreen);
     }
+    if (initial && map_now && !iconic) { present_motion(wm, cl, MING_MOTION_OPEN); }
     publish_client_list(wm);
     if (iconic) {
         publish_wm_state(wm, cl);
@@ -2794,6 +2830,7 @@ static void configure_client_rect(ming_wm_t *wm, ming_client_t *cl, ming_rect_t 
  * 这正是任务书里"不要让已有的全屏窗口突然跨屏"要防的。 */
 static void monitors_apply_layout_change(ming_wm_t *wm)
 {
+    composite_end_motion();
     ming_client_t *it;
 
     for (it = wm->clients; it != NULL; it = it->next) {
@@ -3272,6 +3309,7 @@ static void minimize_client(ming_wm_t *wm, ming_client_t *cl)
     if (!cl || cl->hidden || !cl->mapped || cl->showing_desktop_exempt) {
         return;
     }
+    present_motion(wm, cl, MING_MOTION_MINIMIZE);
     cl->hidden = true;
     set_client_visible(wm, cl, false);
     publish_icon_state(wm, cl);
@@ -3285,6 +3323,7 @@ static void restore_client(ming_wm_t *wm, ming_client_t *cl)
 {
     cl->hidden = false;
     set_client_visible(wm, cl, true);
+    present_motion(wm, cl, MING_MOTION_RESTORE);
     publish_icon_state(wm, cl);
     publish_wm_state(wm, cl);
 }
@@ -4569,6 +4608,7 @@ static void switch_workspace(ming_wm_t *wm, uint32_t target)
         return;
     }
 
+    composite_end_motion();
     /* 1) 藏掉旧区里不属于新区的窗口。sticky 的留着。 */
     for (it = wm->clients; it != NULL; it = it->next) {
         if (!ming_workspace_should_show(it->desktop, target, it->sticky)) {
@@ -5928,6 +5968,11 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                      * 这才是抖动信号。全局 g_ignore_unmap 会被无关窗口吃掉，不能用。 */
                     bool self_inflicted = cl->ignore_unmap_self;
                     cl->ignore_unmap_self = false;
+                    /* The close request can be refused (e.g. unsaved work).
+                     * Only the real withdrawal may start the visual tail. */
+                    if (!self_inflicted && cl->mapped && !(un->response_type & 0x80u)) {
+                        present_motion(&wm, cl, MING_MOTION_CLOSE);
+                    }
                     cl->mapped = false;
                     /* 合成器：unmap 的窗口释放离屏捕获（不占内存）。 */
                     composite_update_window(wm.c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,

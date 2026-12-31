@@ -571,6 +571,18 @@ typedef struct {
     unsigned focus_level;
     bool focus_gain, focus_running;
     uint64_t focus_last_ms;
+    bool care_mode;
+    /* A single visual transition, never an input window. The outgoing
+     * XComposite image is retained only until the next transition or deadline. */
+    struct {
+        ming_motion_kind_t kind;
+        xcb_window_t win, below;
+        xcb_pixmap_t pixmap;
+        xcb_render_picture_t retained;
+        ming_pose_t source, from, to, last;
+        uint64_t start_ms;
+        unsigned frames;
+    } motion;
 } comp_state_t;
 
 static comp_state_t g_comp;
@@ -599,7 +611,10 @@ static bool focus_animation_enabled(const char *path)
     if (g_comp.low_memory || (reduced && strcmp(reduced, "1") == 0) || !path || !*path) {
         return false;
     }
-    if (stat(path, &info) != 0) { return errno == ENOENT; }
+    if (stat(path, &info) != 0) {
+        g_comp.care_mode = false;
+        return errno == ENOENT;
+    }
     if (!S_ISREG(info.st_mode) || info.st_size <= 0 || info.st_size > 1024 * 1024) {
         return false;
     }
@@ -615,11 +630,145 @@ static bool focus_animation_enabled(const char *path)
     if (text && fread(text, 1, size, f) == size) {
         text[size] = '\0';
         allowed = composite_motion_allowed(text);
+        g_comp.care_mode = composite_config_bool_value(text, "care.enabled", false);
         previous = info;
     }
     free(text);
     fclose(f);
     return allowed;
+}
+
+static void motion_dirty(comp_state_t *st, ming_pose_t p)
+{
+    ming_rect_t bounds = {p.x, p.y, p.w, p.h};
+    dirty_rect(st, &bounds);
+}
+
+static void motion_trace(comp_state_t *st, const char *event)
+{
+    static const char *names[] = {"idle", "open", "minimize", "restore", "close"};
+    if (st->trace) {
+        printf("[ming-wm] transition kind=%s event=%s frames=%u elapsed=%llu\n",
+               names[st->motion.kind], event, st->motion.frames,
+               (unsigned long long)(comp_now_ms() - st->motion.start_ms));
+        fflush(stdout);
+    }
+}
+
+static void motion_stop(comp_state_t *st, const char *event)
+{
+    if (st->motion.kind == MING_MOTION_IDLE) { return; }
+    motion_dirty(st, st->motion.last);
+    if (st->motion.retained) {
+        xcb_render_free_picture(st->c, st->motion.retained);
+        xcb_free_pixmap(st->c, st->motion.pixmap);
+    } else {
+        motion_dirty(st, st->motion.source);
+    }
+    motion_trace(st, event);
+    memset(&st->motion, 0, sizeof(st->motion));
+}
+
+void composite_end_motion(void)
+{
+    motion_stop(&g_comp, "cancel");
+}
+
+static bool motion_env(const char *name)
+{
+    const char *value = getenv(name);
+    return value && strcmp(value, "1") == 0;
+}
+
+void composite_transition(xcb_window_t top, ming_motion_kind_t kind, const ming_rect_t *monitor,
+                          const ming_rect_t *icon, const char *settings_path)
+{
+    comp_state_t *st = &g_comp;
+    if (!st->active || !ming_motion_duration(kind)) { return; }
+    comp_client_t *cc = comp_find(st, top);
+    bool outgoing = kind == MING_MOTION_MINIMIZE || kind == MING_MOTION_CLOSE;
+    bool reverse = st->motion.win == top &&
+        ((kind == MING_MOTION_RESTORE && st->motion.kind == MING_MOTION_MINIMIZE)
+          || (outgoing && st->motion.kind && !st->motion.retained));
+    ming_pose_t current = st->motion.last;
+    composite_end_motion();
+    if (!cc || !cc->pic || !cc->offscreen || !cc->mapped || cc->fullscreen ||
+        cc->showing_desktop_hidden || st->any_fullscreen || !monitor ||
+        !focus_animation_enabled(settings_path) || st->care_mode ||
+        motion_env("MING_LOW_RESOURCE") || motion_env("MING_LIGHTWEIGHT")) { return; }
+
+    ming_rect_t r = cc->geom;
+    if (r.w < 96 || r.h < 56 || r.w > 8192 || r.h > 8192 ||
+        (int64_t)r.w * r.h > 2100000 || monitor->w < 128 || monitor->h < 96 ||
+        !composite_intersects(&r, monitor)) { return; }
+    const char *render = getenv("MING_UI_RENDER_MODE");
+    if ((motion_env("LIBGL_ALWAYS_SOFTWARE") ||
+         (render && (!strcmp(render, "no-render-node") || !strcmp(render, "user") || !strcmp(render, "boot"))))
+        && (int64_t)r.w * r.h > 960000) { return; }
+    ming_pose_t full = {r.x, r.y, r.w, r.h, UINT16_MAX};
+    ming_pose_t target = ming_motion_anchor(
+        (ming_pose_t){monitor->x, monitor->y, monitor->w, monitor->h, 0},
+        (ming_pose_t){icon->x, icon->y, icon->w, icon->h, 0});
+    ming_pose_t small = ming_motion_end(kind, full, target);
+    if (outgoing) {
+        /* Keep the old stacking slot. Never put a fading window on top
+         * of a lock screen, menu, notification or newly mapped client. */
+        uint32_t index = 0;
+        while (index < st->order_len && st->order[index].win != top) { index++; }
+        if (index == st->order_len) { return; }
+        st->motion.below = index ? st->order[index - 1].win : XCB_NONE;
+        st->motion.pixmap = cc->offscreen;
+        st->motion.retained = cc->pic;
+        cc->offscreen = cc->pic = XCB_NONE;
+        st->releases++;
+    }
+    st->motion.win = top;
+    st->motion.kind = kind;
+    st->motion.start_ms = comp_now_ms();
+    st->motion.source = full;
+    st->motion.from = reverse ? current : (outgoing ? full : small);
+    st->motion.to = outgoing ? small : full;
+    st->motion.last = st->motion.from;
+    motion_dirty(st, full);
+    motion_trace(st, "start");
+}
+
+static void motion_step(comp_state_t *st, uint64_t now)
+{
+    if (st->motion.kind == MING_MOTION_IDLE) { return; }
+    unsigned duration = ming_motion_duration(st->motion.kind);
+    uint64_t elapsed = now - st->motion.start_ms;
+    if (elapsed >= duration) {
+        motion_stop(st, "finish");
+        return;
+    }
+    motion_dirty(st, st->motion.last);
+    st->motion.last = ming_motion_sample(st->motion.from, st->motion.to, elapsed, duration);
+    motion_dirty(st, st->motion.last);
+}
+
+static void motion_paint(comp_state_t *st, xcb_render_picture_t pic)
+{
+    ming_pose_t dest = st->motion.last;
+    if (!dest.alpha || !pic) { return; }
+    /* XRender maps destination pixels back to source coordinates. All
+     * operations are queued, with no GetImage, wait or new X window. */
+    xcb_render_transform_t matrix = {
+        (st->motion.source.w * 65536) / dest.w, 0, 0,
+        0, (st->motion.source.h * 65536) / dest.h, 0,
+        0, 0, 65536
+    };
+    xcb_render_transform_t identity = {65536,0,0, 0,65536,0, 0,0,65536};
+    xcb_render_picture_t mask = xcb_generate_id(st->c);
+    xcb_render_color_t alpha = {0, 0, 0, dest.alpha};
+    xcb_render_create_solid_fill(st->c, mask, alpha);
+    xcb_render_set_picture_transform(st->c, pic, matrix);
+    xcb_render_composite(st->c, XCB_RENDER_PICT_OP_OVER, pic, mask, st->backdrop_pic,
+                         0, 0, 0, 0, (int16_t)dest.x, (int16_t)dest.y,
+                         (uint16_t)dest.w, (uint16_t)dest.h);
+    xcb_render_set_picture_transform(st->c, pic, identity);
+    xcb_render_free_picture(st->c, mask);
+    st->motion.frames++;
 }
 
 static void dirty_focus(comp_state_t *st)
@@ -932,7 +1081,12 @@ static void composite_repaint(comp_state_t *st)
     xcb_render_set_picture_clip_rectangles(st->c, st->backdrop_pic, 0, 0, 1u, &clip);
 
     draw_backdrop(st);
-    for (i = 0u; i < st->order_len; i++) {
+    for (i = 0u; i <= st->order_len; i++) {
+        if (st->motion.retained &&
+            st->motion.below == (i ? st->order[i - 1].win : XCB_NONE)) {
+            motion_paint(st, st->motion.retained);
+        }
+        if (i == st->order_len) { break; }
         if (st->order[i].managed) {
             comp_client_t *cc = comp_find(st, st->order[i].win);
             if (cc == NULL || cc->offscreen == 0u || cc->pic == 0u || !cc->mapped) {
@@ -943,6 +1097,10 @@ static void composite_repaint(comp_state_t *st)
              * （IsViewable 但像素不含其内容）与 T-STA-25（不含 HIDDEN）成立。
              * 放在 mapped 判断之后、composite 之前：隐藏窗口的离屏 pixmap 与
              * damage 全部保留，退出时无需重建（2GB 机器上的关键取舍）。 */
+            if (cc->win == st->motion.win && !st->motion.retained && !cc->showing_desktop_hidden) {
+                motion_paint(st, cc->pic);
+                continue;
+            }
             if (cc->showing_desktop_hidden || !composite_intersects(&cc->geom, &area)) {
                 continue;
             }
@@ -986,7 +1144,7 @@ static void composite_repaint(comp_state_t *st)
 
 static bool frame_pending(const comp_state_t *st)
 {
-    return st->active && (st->full_redraw || st->order_dirty || st->focus_running
+    return st->active && (st->full_redraw || st->order_dirty || st->focus_running || st->motion.kind
                           || (st->dirty.w > 0 && st->dirty.h > 0));
 }
 
@@ -1011,6 +1169,7 @@ void composite_poll(void)
         return;             /* 60fps 上限 */
     }
     if (st->focus_running) { focus_tick(st, st->last_commit_ms); }
+    motion_step(st, st->last_commit_ms);
     composite_repaint(st);
     st->dirty.x = st->dirty.y = st->dirty.w = st->dirty.h = 0;
     st->full_redraw = false;
@@ -1348,6 +1507,7 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
         return;
     }
     if (tracked) {
+        if (st->motion.win == win) { composite_end_motion(); }
         if (comp_find(st, win) != NULL) {
             return;
         }
@@ -1364,6 +1524,7 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
     }
     cc = comp_find(st, win);
     if (cc != NULL) {
+        if (st->motion.win == win && !st->motion.retained) { composite_end_motion(); }
         if (st->focus_frame == win) {
             st->focus_frame = XCB_NONE;
             st->focus_running = false;
@@ -1402,6 +1563,14 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
         if (cc == NULL) {
             return;
         }
+    }
+    if (st->motion.win == win && !st->motion.retained &&
+        (!mapped || fullscreen || cc->geom.x != geom->x || cc->geom.y != geom->y ||
+         cc->geom.w != geom->w || cc->geom.h != geom->h)) {
+        composite_end_motion();
+    }
+    if (mapped && st->motion.win == win && st->motion.kind == MING_MOTION_CLOSE) {
+        composite_end_motion();
     }
     /* XComposite 只在重新映射或大小改变时更换 backing pixmap。
      * 移动期间保留原有 Damage 和 Picture，重画旧位置与新位置的并集。 */
@@ -1511,6 +1680,7 @@ void composite_notify_fullscreen(bool any_fullscreen)
     if (!st->active) {
         return;
     }
+    composite_end_motion();
     st->any_fullscreen = any_fullscreen;
     st->full_redraw = true;
     printf("[ming-wm] composite fullscreen path=%s\n",
@@ -1736,6 +1906,7 @@ void composite_shutdown(void)
     if (st->c == NULL) {
         return;
     }
+    composite_end_motion();
     for (cit = st->clients; cit != NULL; ) {
         comp_client_t *next = cit->next;
         release_capture(st, &cit->pic, &cit->offscreen, &cit->damage);

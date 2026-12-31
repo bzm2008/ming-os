@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include <xcb/xcb.h>
+#include "window-motion.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -156,6 +157,7 @@ enum ming_wm_exit_code {
     XN(NET_WM_STRUT_PARTIAL)                                     \
     XN(NET_WM_PID)                                               \
     XN(NET_WM_ICON)                                              \
+    XN(NET_WM_ICON_GEOMETRY)                                     \
     XN(NET_WM_USER_TIME)                                         \
     XN(NET_WM_USER_TIME_WINDOW)                                  \
     XN(NET_WM_OPAQUE_REGION)                                     \
@@ -734,6 +736,9 @@ void composite_poll(void);
 int composite_wait_ms(int idle_ms);
 void composite_note_configure(xcb_window_t win, xcb_window_t below);
 void composite_focus_frame(xcb_window_t frame, const char *settings_path);
+void composite_transition(xcb_window_t top, ming_motion_kind_t kind, const ming_rect_t *monitor,
+                          const ming_rect_t *icon, const char *settings_path);
+void composite_end_motion(void);
 /* 合成器：管理/放弃一个客户端窗口（wm.c 的 manage/unmanage 调用）。 */
 void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked);
 /* 合成器：窗口几何/映射/全屏状态同步（wm.c 在几何变化后调用）。 */

@@ -942,6 +942,8 @@ class Status(panel.TopBar):
 
 class Taskbar(dock.Dock):
     def __init__(self, app, theme, settings):
+        self._anchor_tick = None
+        self._icon_rects = {}
         self.monitor = dock.monitor_geometry()
         self.preview = None
         self.preferences = self._preferences(settings.get("dock"))
@@ -1266,6 +1268,7 @@ class Taskbar(dock.Dock):
             self.box.append(widget)
             self._buttons.append(widget)
         self._fit_to_screen()
+        self._queue_icon_positions()
         if self._xid:
             self.place()
             if self.window.get_visible() and self.plan.surface != previous.surface:
@@ -1318,7 +1321,50 @@ class Taskbar(dock.Dock):
         values = self.plan.strut(self.window.get_scale_factor()) if reserve else [0] * 12
         return x11.write_cardinal_array(self._xid, dock.NET_WM_STRUT_PARTIAL, values)
 
+    def _queue_icon_positions(self):
+        # Reordering and overflow can change allocations. Wait one layout
+        # pass and publish once per batch, never tick while the Dock is idle.
+        if self._anchor_tick is not None:
+            return
+        first = True
+
+        def after_layout(surface, _clock):
+            nonlocal first
+            if first:
+                first = False
+                return True
+            self._anchor_tick = None
+            self._publish_icon_positions()
+            return False
+
+        self._anchor_tick = self.window.add_tick_callback(after_layout)
+
+    def _publish_icon_positions(self):
+        if not self._display or not self._lib or not self.window.get_mapped():
+            return
+        scale = self.window.get_scale_factor()
+        ox, oy = self.plan.surface[:2]
+        current = {}
+        for widget, item in zip(self._buttons, self._items):
+            ok, box = widget.compute_bounds(self.window)
+            if not ok or box.get_width() < 1 or box.get_height() < 1:
+                continue
+            rect = (round((ox + box.get_x()) * scale), round((oy + box.get_y()) * scale),
+                    round(box.get_width() * scale), round(box.get_height() * scale))
+            for app in item.folded if item.overflow else (item,):
+                for xid in app.xids:
+                    if xid:
+                        current[xid] = rect
+        changed = [(xid, rect) for xid, rect in current.items() if self._icon_rects.get(xid) != rect]
+        if changed:
+            with x11._XErrorTrap(self._lib, self._display):
+                for xid, rect in changed:
+                    if not dock.set_cardinal_array(self._display, self._lib, xid, "_NET_WM_ICON_GEOMETRY", rect):
+                        current.pop(xid, None)
+        self._icon_rects = current
+
     def place(self):
+        self._queue_icon_positions()
         return position(self.window, self.plan.surface)
 
     def set_visible(self, visible):
@@ -1519,6 +1565,7 @@ class Taskbar(dock.Dock):
             map_surface(surface, rect)
         self._xid = self.window.ming_xid
         self._scale = self.window.get_scale_factor()
+        self._queue_icon_positions()
         self._override_redirect = True
         self._strut(True)
         self.subscribe()
@@ -1526,6 +1573,9 @@ class Taskbar(dock.Dock):
         return True
 
     def stop(self):
+        if self._anchor_tick is not None:
+            self.window.remove_tick_callback(self._anchor_tick)
+            self._anchor_tick = None
         self.catalog_watch.close()
         if self.preview:
             self.preview.close()

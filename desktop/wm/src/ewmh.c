@@ -145,6 +145,7 @@ size_t ewmh_supported_atoms(const ming_atoms_t *atoms, xcb_atom_t *out, size_t c
         MING_ATOM_NET_WM_STRUT_PARTIAL,
         MING_ATOM_NET_WM_PID,
         MING_ATOM_NET_WM_ICON,
+        MING_ATOM_NET_WM_ICON_GEOMETRY,
         MING_ATOM_NET_WM_USER_TIME,
         MING_ATOM_NET_WM_OPAQUE_REGION,
         /* §4 窗口类型 */
