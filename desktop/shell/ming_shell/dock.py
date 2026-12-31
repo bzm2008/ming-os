@@ -1259,9 +1259,12 @@ class Dock:
             return name
         return "%s（%s）" % (name, "，".join(notes))
 
+    def _item_icon(self, item):
+        return make_icon(item.icon, self.icon_size())
+
     def _build_item_content(self, item):
         overlay = Gtk.Overlay()
-        overlay.set_child(make_icon(item.icon, self.icon_size()))
+        overlay.set_child(self._item_icon(item))
         badge = self._build_badge(item.badge)
         if badge is not None:
             overlay.add_overlay(badge)

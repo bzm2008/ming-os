@@ -1,0 +1,123 @@
+"""Identical GTK taskbar workloads on candidate 23 and 27.0.1. Test directory only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import sys
+from time import perf_counter_ns,process_time_ns
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+if not (__debug__ and sys.flags.isolated and Path('/.dockerenv').is_file()
+        and os.getuid()!=0 and os.environ.get('MING_DISPOSABLE_MOTION')=='1'
+        and os.environ.get('GSK_RENDERER')=='cairo' and os.environ['DISPLAY'].startswith(':')):
+    raise SystemExit("requires isolated software desktop")
+import gi
+gi.require_version("Gtk","4.0")
+from gi.repository import Gio,GLib,Gtk,Gdk
+from Xlib import display,X
+src=Path(sys.argv[1]).resolve()
+mode,layout=sys.argv[2:]
+assert mode in ('before','after') and layout in ('split','classic','unified')
+sys.path.insert(0,str(src/'desktop/shell'))
+from ming_shell import dock_model,taskbar27,notify_model,status_model
+
+def pump(ms=22):
+    loop=GLib.MainLoop()
+    GLib.timeout_add(ms,loop.quit)
+    loop.run()
+
+def mem():
+    data=dict(x.split(':',1) for x in Path('/proc/self/smaps_rollup').read_text().splitlines() if ':' in x)
+    return {k:int(data[k].split()[0]) for k in ('Pss','Rss','Private_Dirty')}
+
+def stats(times):
+    return dict(median_us=round(statistics.median(times),2),p95_us=round(sorted(times)[94],2))
+
+def main():
+    Gtk.init()
+    app=Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app.register(None)
+    app.notifications=SimpleNamespace(model=notify_model.NotificationModel())
+    app.shell_service=None
+    app.apply_toggle_launcher=app.apply_show_launcher=app.apply_show_desktop=lambda:False
+    bar=app.dock=taskbar27.Taskbar(app,None,{"dock":{"layout":layout}})
+    bar.status.collector.dispatch=Mock(return_value=(True,"synthetic"))
+    bar.status.collector.probe_session=lambda:None
+    bar.status.collector._session_raw={"reachable":True,"methods":list(status_model.CONTRACT_SESSION_METHODS)}
+    bus=display.Display()
+    root=bus.screen().root
+    targets=[root.create_window(0,0,24,24,0,X.CopyFromParent) for _ in range(10)]
+    bus.sync()
+    try:
+        bar.present()
+        pump(320)
+        art=["tea","app-store","app-settings","app-files","app-terminal"]*2
+        bar.art={"entry%d"%i:v for i,v in enumerate(art)}
+        built=0
+        original=bar._build_item
+        def count(*args):
+            nonlocal built
+            built+=1
+            return original(*args)
+        bar._build_item=count
+        def render(index):
+            items=[dock_model.DockItem("entry%d"%i,name="测试应用%d"%i,running=True,index=i,
+                       active=i==index,count=1,xids=[x.id],icon="accessories-text-editor")
+                   for i,x in enumerate(targets)]
+            bar._render(items)
+            active=[i for i,b in enumerate(bar._buttons) if b.has_css_class("ming-dock-item-active")]
+            assert active==[index] and bar._items[index].active and len(bar._buttons)==10
+        render(0)
+        pump(220)
+        assert bar.plan.mode==layout
+        def frame():
+            Gdk.Display.get_default().sync()
+            x,y,w,h=bar.plan.middle
+            raw=root.get_image(x,y,w,h,X.ZPixmap,0xffffff).data
+            assert len(set(raw[::4]))>10
+            return hashlib.sha256(raw).hexdigest()
+        initial=frame()
+        if mode=='after':
+            icon=bus.intern_atom('_NET_WM_ICON_GEOMETRY')
+            for w,b in zip(targets,bar._buttons):
+                v=w.get_full_property(icon,X.AnyPropertyType)
+                assert v and len(v.value)==4
+                ok,box=b.compute_bounds(bar.window)
+                x,y=bar.plan.surface[:2]
+                assert ok and list(v.value)==[round(x+box.get_x()), round(y+box.get_y()),
+                                              round(box.get_width()), round(box.get_height())]
+        begin=mem()
+        elapsed=[]
+        reused=0
+        start=process_time_ns()
+        before=built
+        for idx in range(1,101):
+            last=bar._buttons[0]
+            t=perf_counter_ns()
+            render(idx%10)
+            elapsed.append((perf_counter_ns()-t)/1000)
+            reused+=int(last is bar._buttons[0])
+            pump()
+        cpu=(process_time_ns()-start)/1e6
+        pump(350)
+        final=frame()
+        assert final==initial
+        if mode=='after':
+            assert reused==100 and built==before
+        else:
+            assert reused==0 and built-before==1000
+        summary=dict(layout=layout,source=mode,render=stats(elapsed),process_cpu_ms=round(cpu,2),
+                     recreated=built-before,updates=100,stable_first_button=reused,
+                     start_kib=begin,end_kib=mem(),frame_sha256=initial)
+        targets.reverse()
+        render(1)
+        assert built-before==summary["recreated"]+10 and bar._items[0].xids==[targets[0].id]
+        print("MING_DOCK_REPORT "+json.dumps(summary))
+    finally:
+        bar.stop()
+        bus.close()
+
+if __name__=="__main__":
+    main()

@@ -1390,3 +1390,28 @@ def strut_values(position, screen_width, screen_height, thickness,
             ry0, ry1,                  # right 的 y 区间
             tx0, tx1,                  # top 的 x 区间
             bx0, bx1)                  # bottom 的 x 区间
+
+
+def sync_dock_focus(previous, fresh):
+    """Reuse click targets only when all non-focus state is identical.
+
+    GTK holds the original model objects in its signal handlers. Updating
+    those objects in place keeps cycling, right-click actions and folded
+    entries consistent. Never mutate a prefix when a later item changed.
+    """
+    if previous is None or len(previous) != len(fresh):
+        return False
+    pairs = list(zip(previous, fresh))
+    for old, new in pairs:
+        if (type(old) is not DockItem or type(new) is not DockItem
+                or len(old.folded) != len(new.folded)
+                or any(getattr(old, field) != getattr(new, field) for field in _STABLE_FIELDS)):
+            return False
+        if old.folded:
+            pairs.extend(zip(old.folded, new.folded))
+    for old, new in pairs:
+        old.active = new.active
+    return True
+
+
+_STABLE_FIELDS = tuple(name for name in DockItem.__slots__ if name not in ("active", "folded"))

@@ -1114,6 +1114,7 @@ class Taskbar(dock.Dock):
             self._apply_tokens()
 
     def _reflow(self):
+        self._painted_items = None
         for popover in self._popovers():
             popover.popdown()
         if self.status.clipboard_panel:
@@ -1170,6 +1171,7 @@ class Taskbar(dock.Dock):
         self.window.add_controller(target)
 
     def _index_apps(self, entries):
+        self._painted_items = None
         installed = {item.app_id: item for item in entries
                      if item.exec_argv and not item.hidden and item.type == "Application"}
         self.apps = {}
@@ -1243,6 +1245,19 @@ class Taskbar(dock.Dock):
         if self.plan != previous:
             self._arrange()
         self._items = layout27.fold(items, self.plan.capacity)
+        style = (self.settings.get("show_separator"), self.settings.get("indicator_style"))
+        if (self.plan == previous and self._painted_items is not None
+                and self._painted_style == style and len(self._buttons) == len(self._items)
+                and model.sync_dock_focus(self._painted_items, self._items)):
+            # Keep GTK allocation, keyboard focus, popover anchors and icon
+            # paintables across _NET_ACTIVE_WINDOW notifications.
+            self._items = self._painted_items
+            for widget, item in zip(self._buttons, self._items):
+                if widget.has_css_class("ming-dock-item-active") != item.active:
+                    change = widget.add_css_class if item.active else widget.remove_css_class
+                    change("ming-dock-item-active")
+            return
+        self._painted_items = None
         overflow = getattr(self, "_overflow_popover", None)
         if overflow:
             overflow.unparent()
@@ -1267,6 +1282,8 @@ class Taskbar(dock.Dock):
             widget.set_size_request(self.plan.stride, max(self.plan.hit, self.plan.icon + 12))
             self.box.append(widget)
             self._buttons.append(widget)
+        self._painted_items = self._items
+        self._painted_style = style
         self._fit_to_screen()
         self._queue_icon_positions()
         if self._xid:
@@ -1274,10 +1291,13 @@ class Taskbar(dock.Dock):
             if self.window.get_visible() and self.plan.surface != previous.surface:
                 self._strut(True)
 
+    def _item_icon(self, item):
+        if item.key in self.art:
+            return icon(self.art[item.key], self.plan.icon)
+        return super()._item_icon(item)
+
     def _build_item_content(self, item):
         overlay = super()._build_item_content(item)
-        if item.key in self.art:
-            overlay.set_child(icon(self.art[item.key], self.plan.icon))
         overlay.get_child().set_valign(Gtk.Align.CENTER)
         overlay.get_child().set_halign(Gtk.Align.CENTER)
         return overlay
