@@ -216,12 +216,26 @@ def run(side):
             return None
         result = ((bounds[0]+bounds[2])//2, 712+(bounds[1]+bounds[3])//2)
         rect = prop(win, '_NET_WM_ICON_GEOMETRY')
+        REPORT['checks']['last_icon'] = dict(center=result, geometry=rect[:4], count=len(rect))
         if len(rect) == 4:
-            check(rect[2] > 0 and rect[3] > 0 and rect[0] <= result[0] < rect[0]+rect[2]
-                  and rect[1] <= result[1] < rect[1]+rect[3], 'published task button differs from rendered icon')
-        elif side != 'baseline':
+            if not (rect[2] > 0 and rect[3] > 0 and rect[0] <= result[0] < rect[0]+rect[2]
+                    and rect[1] <= result[1] < rect[1]+rect[3]):
+                return None
+        elif side != 'baseline' or rect:
             return None
         return result, bool(rect)
+
+    def confirmed_icon(win, reason):
+        # GTK layout and X11 presentation may occur on separate frames.
+        last = None
+        def settled():
+            nonlocal last
+            point = icon_center(win)
+            ready = point is not None and point == last
+            last = point
+            return ready
+        wait(settled, reason)
+        return last
 
     def click(pos):
         xtest.fake_input(d, X.MotionNotify, x=pos[0], y=pos[1])
@@ -273,6 +287,8 @@ def run(side):
             sleep(max(0, next_sample-monotonic()))
         last = capture()
         expected = shape(last)
+        REPORT['checks']['last_measure'] = dict(mode=mode, kind=kind, cycle=cycle, pixels=expected['pixels'],
+            key_ms=key_ms, focus_ms=focus_ms, samples=len(stamps))
         wait(end, 'window state')
         after = proc_metrics()
         check((abs(expected['pixels'] - WW*WH//4) <= WW if kind in ('open', 'restore') else expected['pixels'] < 20), 'final body pixels')
@@ -322,11 +338,10 @@ def run(side):
             for cycle in range(CYCLES[mode]):
                 client = window()
                 measure(mode, 'open', cycle, client.map, lambda: mapped(client) and active(client), client, activate=True)
-                wait(lambda: icon_center(client), 'real taskbar icon missing')
+                confirmed_icon(client, 'real taskbar icon missing')
                 measure(mode, 'minimize', cycle, lambda: key('comma', 'Super_L'),
                         lambda: managed(client) and not mapped(client) and active(peer), peer)
-                wait(lambda: icon_center(client), 'iconified taskbar icon missing')
-                position, published = icon_center(client)
+                position, published = confirmed_icon(client, 'iconified taskbar icon missing')
                 if cycle == 0:
                     capture((0, 712, SIZE[0], SIZE[1])).save(OUT / f'dock-target-{mode}.png')
                     REPORT['dock_clips'].append(mode)
@@ -384,6 +399,9 @@ if __name__ == '__main__':
     except Exception as exc:
         REPORT['accepted'] = False
         REPORT['error_type'] = type(exc).__name__
+        import traceback
+        REPORT['checks']['failure_lines'] = [entry.lineno for entry in traceback.extract_tb(exc.__traceback__)
+                                             if entry.filename == __file__][-6:]
         # All RuntimeError text in this script is a fixed check label, but avoid
         # exporting even an unexpected external exception message.
         raise SystemExit(1) from None

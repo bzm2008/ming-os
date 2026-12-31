@@ -11,6 +11,7 @@ spec.loader.exec_module(contract)
 class WindowVMContract(unittest.TestCase):
     def test_only_precisely_pinned_media(self):
         self.assertEqual(contract.pin('overlay\n'), {'baseline': contract.BASE, 'overlay': contract.BASE})
+        self.assertEqual(contract.pin('overlay 02\n'),contract.pin('overlay\n'))
         candidate = ('12345678', 'a'*40, 'b'*64, 1700000000)
         self.assertEqual(contract.pin('native ' + ' '.join(map(str, candidate)) + '\n')['native'], candidate)
         for request in ('overlay', 'overlay\nextra\n', 'native 1 ' + 'a'*40 + ' ' + 'b'*64 + ' 9\n'):

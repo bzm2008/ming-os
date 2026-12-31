@@ -27,7 +27,7 @@ def check(condition, label='window VM check failed'):
 
 
 def pin(text):
-    if text == 'overlay\n':
+    if text == 'overlay\n' or re.fullmatch(r'overlay [0-9]{2}\n', text):
         return {'baseline': BASE, 'overlay': BASE}
     match = re.fullmatch(r'native ([1-9][0-9]{5,15}) ([a-f0-9]{40}) ([a-f0-9]{64}) ([1-9][0-9]{8,9})\n', text)
     check(match and match[2] != BASE[1] and match[3] != BASE[2], 'invalid request')

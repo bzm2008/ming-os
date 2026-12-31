@@ -26,8 +26,8 @@ jobs:
           set -euo pipefail
           request=tools/qa/windowvm2701/request
           [[ $(wc -l < "$request") == 1 ]]
-          grep -Exq 'overlay|native [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$request"
-          if grep -Fxq overlay "$request"; then
+          grep -Exq 'overlay( [0-9]{2})?|native [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$request"
+          if grep -Exq 'overlay( [0-9]{2})?' "$request"; then
             echo needed=true >> "$GITHUB_OUTPUT"
           else
             echo needed=false >> "$GITHUB_OUTPUT"
