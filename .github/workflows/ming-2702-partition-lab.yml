@@ -33,7 +33,7 @@ jobs:
           test -c /dev/kvm
           test "$RUNNER_TEMP" = /home/runner/work/_temp
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq 'manual-observation-01' tools/qa/installer2702/request
+          grep -Exq 'manual-observation-[0-9]{2}' tools/qa/installer2702/request
           workflow=ming-27-iso.yml
           if [[ $MEDIA_TYPE == release ]]; then workflow=ming-2701-iso.yml; fi
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$MEDIA_RUN" | jq -e --arg sha "$MEDIA_COMMIT" --arg ref "$MEDIA_REF" --arg file "$workflow" '

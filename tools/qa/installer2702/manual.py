@@ -92,8 +92,10 @@ class Lab(run.VM):
         cmd = ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", str(self.memory),
                "-smp", "4", "-vga", "std", "-display", "none", "-nic", "none", "-no-reboot",
                "-device", "qemu-xhci", "-device", "usb-tablet", "-qmp", f"unix:{self.monitor},server=on,wait=off",
-               "-drive", f"file={disks[0]},if=virtio,format=qcow2,serial=MINGPREPART",
-               "-drive", f"file={disks[1]},if=virtio,format=qcow2,serial=MINGSECOND",
+               "-drive", f"file={disks[0]},if=none,format=qcow2,id=prepart",
+               "-device", "virtio-blk-pci,drive=prepart,serial=MINGPREPART",
+               "-drive", f"file={disks[1]},if=none,format=qcow2,id=secondary",
+               "-device", "virtio-blk-pci,drive=secondary,serial=MINGSECOND",
                "-cdrom", str(iso), "-boot", "order=d", *self.flags]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
         for _ in range(100):
@@ -103,6 +105,7 @@ class Lab(run.VM):
             time.sleep(.1)
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(15)
+        self.alive()
         self.sock.connect(str(self.monitor))
         self.stream = self.sock.makefile("rwb")
         require("QMP" in json.loads(self.stream.readline()), "unexpected monitor")
