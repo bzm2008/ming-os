@@ -213,8 +213,8 @@ def main():
             require(not vm.refused and vm.report.get("disk_only_login") and vm.report.get("shut_down_cleanly"),"unexpected outcome")
             read_layout(vm,receipt)
             if case=="28":
-                from floor_ota import proof
-                proof(vm,temp/"media")
+                from floor_ota import proof as ota_proof
+                ota_proof(vm,temp/"media")
             vm.report["passed"] = True
         except Refused:
             vm.stop()
