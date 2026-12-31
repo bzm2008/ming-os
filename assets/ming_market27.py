@@ -71,7 +71,7 @@ _add((OFFICE,), (
     ("onlyoffice", "文档套件", "ONLY OFFICE ONLYOFFICE Desktop Editors 文档套件 办公套件 办公文档 表格 演示"),
     ("siyuan", "双链笔记与知识库", "思源笔记 思源 双链笔记 笔记管理 Markdown siyuan siyuanbiji sybj"),
     ("typora", "Markdown 编辑器", "Markdown 编辑器 文档编辑 文稿写作 Markdown 写作 typora"),
-    ("wps", "金山办公", "WPS Office 办公 wps办公 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
+    ("wps", "金山办公", "WPS Office 办公 wps办公 金山WPS WPS金山 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
     ("papyrus", "文档工作台", "文档 表格 PDF 演示 文稿"),
     ("libreoffice", "开源办公套件", "文字 文档 表格 幻灯片 演示 Writer Calc Impress"),
     ("foxit", "PDF 阅读与处理", "福昕 阅读器 fuxin fx"),
@@ -98,15 +98,15 @@ _add((CHAT,), (
 ))
 _add((TEAM, CHAT), (
     ("wecom", "企业通讯与协作", "企业微信 企微 企业沟通 qiyeweixin qywx qiwei wxwork"),
-    ("feishu", "团队沟通与协作文档", "飞书 字节跳动 Lark feishu fs"),
-    ("dingtalk", "团队沟通与考勤", "钉钉 阿里 DingTalk dingding dd"),
+    ("feishu", "团队沟通与协作文档", "飞书 飞书Lark 字节跳动 Lark feishu fs"),
+    ("dingtalk", "团队沟通与考勤", "钉钉 钉钉DingTalk 阿里 DingTalk dingding dd"),
 ))
 _add((TEAM,), (
     ("tencent-meeting", "在线会议与屏幕共享", "腾讯会议 腾讯开会 VooV Meeting wemeet tengxunhuiyi txhy"),
     ("zoom", "视频会议", "在线会议 开会"),
 ))
 _add((AI, OFFICE), (
-    ("workbuddy", "腾讯 AI 办公助手", "腾讯 办公 智能助手 work buddy wb tengxun bangongzhushou"),
+    ("workbuddy", "腾讯 AI 办公助手", "腾讯 腾讯WorkBuddy tengxunworkbuddy 办公 智能助手 work buddy wb tengxun bangongzhushou"),
     ("qwenwork", "千问办公", "通义千问 阿里 qwen work qianwenbangong qwbg"),
     ("ima", "腾讯智能知识库", "腾讯 知识库 ima.copilot"),
 ))
@@ -120,7 +120,7 @@ _add((AI,), (
 ))
 _add((REMOTE,), (
     ("uuyc", "网易远程控制", "网易UU远程 UU远控 网易远程 网易UU uuyuancheng wangyiuuyuancheng netease"),
-    ("todesk", "远程桌面", "远程控制 to desk td"),
+    ("todesk", "远程桌面", "远程控制 ToDesk远程 to desk td"),
     ("sunlogin", "远程控制", "贝锐 向日葵 贝锐向日葵 xiangrikui xrk oray"),
     ("remmina", "远程桌面", "RDP VNC SSH"),
     ("x2goclient", "远程桌面", "X2Go Linux 桌面"),
