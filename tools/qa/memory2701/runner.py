@@ -19,7 +19,8 @@ import run
 from owner_probe import login, private_network
 from update_fixture import appliance, identity, require
 from workspace_probe import verify_oobe
-from contract import (BASE, OUT, POLICY_PATHS, PRELAUNCH, ROOT, USER_REPORT, compare, request,
+from contract import (BASE, OUT, POLICY_PATHS, PRELAUNCH, PRELAUNCH_TRIALS,
+                      ROOT, USER_REPORT, compare, inspect_policy, request,
                       summarize, trial_policy, validate_rows, validate_user)
 
 ENTRY = "/etc/xdg/autostart/ming-qa-memory2701.desktop"
@@ -75,22 +76,31 @@ def bound(vm, phase):
 
 
 def browser_policy(vm, g, prepare):
-    """Read or change only the default preference, on the stopped synthetic disk."""
-    original = [read(g, path, 128 * 1024) for path in POLICY_PATHS]
-    require(original[0] == original[1] and all(g.statns(path)["st_uid"] == 0 for path in POLICY_PATHS),
-            "browser policies must be identical and image-owned")
+    """Read or change one unlocked default only, on the stopped synthetic disk."""
+    diagnostic = {"etc-policy": {}, "distribution-policy": {}, "state": "preflight"}
+    vm.report["policy_preflight" if prepare else "policy_postflight"] = diagnostic
+    save(vm, "policy-preflight" if prepare else "policy-postflight")
+    inspected = [inspect_policy(g, path, diagnostic[label]) for path, label in
+                 zip(POLICY_PATHS, ("etc-policy", "distribution-policy"))]
+    paths, original = zip(*inspected)
+    diagnostic["copies_equal"] = original[0] == original[1]
+    diagnostic["state"] = "checking-equality"
+    require(diagnostic["copies_equal"], "browser policy copies differ")
     digest = hashlib.sha256(original[0]).hexdigest()
     if prepare:
+        diagnostic["state"] = "checking-default"
         edited = trial_policy(original[0])
-        enabled = vm.report["side"] != "prelaunch-01"
-        # The baseline untouched file may use Firefox's own compiled default.
-        # The trial installs a default preference rather than a locked one.
+        enabled = vm.report["side"] == "baseline"
         before = json.loads(original[0])["policies"]["Preferences"].get(PRELAUNCH)
         expected = original[0] if enabled else edited
         if not enabled:
-            for path in POLICY_PATHS:
+            diagnostic["state"] = "writing-one-default"
+            for path in paths:
+                original_mode = g.lstatns(path)["st_mode"]
                 g.write(path, expected)
-                require(read(g, path, 128 * 1024) == expected, "policy readback")
+                info = g.lstatns(path)
+                require(info["st_uid"] == 0 and info["st_mode"] == original_mode
+                        and read(g, path, 128 * 1024) == expected, "policy readback")
         vm.report["prelaunch_trial"] = dict(
             mode="untouched" if enabled else "default-false",
             original_policy_sha256=digest, measured_policy_sha256=hashlib.sha256(expected).hexdigest(),
@@ -100,12 +110,13 @@ def browser_policy(vm, g, prepare):
         require(digest == vm.report["prelaunch_trial"]["measured_policy_sha256"],
                 "policy changed during workload")
         vm.report["prelaunch_trial"]["postrun_policy_preserved"] = True
+    diagnostic["state"] = "verified"
 
 
 def prepare(vm):
     with appliance(vm, False) as (g, build):
         verify_oobe(g)
-        if vm.report["experiment"] == "prelaunch-01":
+        if vm.report["experiment"] in PRELAUNCH_TRIALS:
             browser_policy(vm, g, True)
         paths = (str(ROOT), str(OUT), str(USER_REPORT), ENTRY, UNIT, LINK)
         for path in paths:
@@ -154,7 +165,7 @@ def read(g, path, maximum):
 def readback(vm, completed):
     with appliance(vm, True) as (g, _):
         verify_oobe(g)
-        if vm.report["experiment"] == "prelaunch-01":
+        if vm.report["experiment"] in PRELAUNCH_TRIALS:
             browser_policy(vm, g, False)
         if g.is_file(str(OUT / "samples.jsonl")):
             rows = [json.loads(line) for line in read(g, OUT / "samples.jsonl", 4 * 1024**2).splitlines()]
@@ -211,7 +222,7 @@ def exercise(vm, secret):
 def main(folder, memory, firmware):
     require(ci_only() and memory in (2048, 4096) and firmware in ("bios", "uefi"), "isolated KVM only")
     pins = request((HERE / "request").read_text())
-    trial = "prelaunch-01" in pins
+    trial = next((name for name in PRELAUNCH_TRIALS if name in pins), None)
     require(not trial or (memory == 2048 and firmware == "bios"), "prelaunch experiment is BIOS 2 GiB only")
     qa_commit, qa_run = os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"]
     require(re.fullmatch("[a-f0-9]{40}", qa_commit) and re.fullmatch("[1-9][0-9]{5,15}", qa_run), "QA identity")
@@ -237,7 +248,7 @@ def main(folder, memory, firmware):
             vm.evidence = folder / "memory-results" / side
             vm.evidence.mkdir(parents=True)
             vm.report = dict(schema=2, pair=pair, side=side, memory_mib=memory, firmware=firmware,
-                             experiment="prelaunch-01" if trial else "pinned-iso",
+                             experiment=trial if trial else "pinned-iso",
                              vcpus=4, graphics="std VGA", resolution=[1280, 800], network="none",
                              iso_run=number, iso_size=size, source_commit=commit, iso_sha256=digest,
                              build_id=build["build_id"], version=build["version"], qa_commit=qa_commit, qa_run=qa_run,
@@ -260,9 +271,9 @@ def main(folder, memory, firmware):
             finally:
                 vm.stop()
     if len(reports) == 2:
-        result = compare(reports["baseline"], reports["prelaunch-01" if trial else "candidate"])
+        result = compare(reports["baseline"], reports[trial if trial else "candidate"])
         if trial:
-            baseline, treatment = reports["baseline"], reports["prelaunch-01"]
+            baseline, treatment = reports["baseline"], reports[trial]
             left, right = (report["prelaunch_trial"] for report in (baseline, treatment))
             require(baseline["iso_sha256"] == treatment["iso_sha256"] == BASE[2]
                     and left["original_policy_sha256"] == right["original_policy_sha256"]
@@ -270,7 +281,7 @@ def main(folder, memory, firmware):
                     and right["measured_policy_sha256"] != right["original_policy_sha256"]
                     and left["postrun_policy_preserved"] and right["postrun_policy_preserved"],
                     "uncontrolled prelaunch experiment")
-            result["comparison"] = {"kind": "prelaunch-01", "same_iso": True,
+            result["comparison"] = {"kind": trial, "same_iso": True,
                                     "one_default_preference_changed": True,
                                     "browser_runtime_pref_direct_readback": False,
                                     "app_launch_ms": [baseline["desktop"]["launches"], treatment["desktop"]["launches"]],

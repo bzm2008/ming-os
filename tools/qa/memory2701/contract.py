@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 import re
+import stat
 
 BASE = ("52780378400", "aea70b2b6331f1e987dbbbea2c61446636e960e2",
         "174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4", 1860247552)
@@ -16,6 +17,8 @@ EVENTS = PHASES[1:] + ("done",)
 APPS = ("browser", "papyrus")
 PRELAUNCH = "dom.ipc.processPrelaunch.enabled"
 POLICY_PATHS = ("/etc/firefox-esr/policies/policies.json", "/usr/lib/firefox-esr/distribution/policies.json")
+DEBIAN_POLICY_ALIAS = "/usr/share/firefox-esr/distribution/policies.json"
+PRELAUNCH_TRIALS = ("prelaunch-01", "prelaunch-02")
 BROWSER_ROLES = ("parent", "preallocated", "web", "isolated-web", "privileged-web",
                  "extension", "socket", "gpu", "rdd", "utility", "other-child")
 SHELL_VMA_KEYS = ("readable", "unreadable", "anonymous_vma_private_kib", "inode_vma_private_kib",
@@ -50,8 +53,8 @@ def check(condition, reason="memory QA failed"):
 def request(value):
     if value == "baseline\n":
         return {"baseline": BASE}
-    if value == "prelaunch-01\n":
-        return {"baseline": BASE, "prelaunch-01": BASE}
+    if value in tuple(name + "\n" for name in PRELAUNCH_TRIALS):
+        return {"baseline": BASE, value.strip(): BASE}
     match = re.fullmatch(r"compare ([1-9][0-9]{5,15}) ([0-9a-f]{40}) ([0-9a-f]{64}) ([1-9][0-9]{8,9})\n", value)
     check(match, "request must pin an exact candidate")
     run, sha, digest, size = match.groups()
@@ -67,6 +70,51 @@ def trial_policy(raw):
           "unexpected baseline browser preference")
     policy[PRELAUNCH] = {"Value": False, "Status": "default"}
     return (json.dumps(original, ensure_ascii=False, indent=2) + "\n").encode()
+
+
+def inspect_policy(g, path, report):
+    """Only a root-owned direct path or Debian's fixed ESR distribution alias is permitted."""
+    report["state"] = "checking"
+    report["exists"] = g.exists(path)
+    check(report["exists"], "policy path missing")
+    canonical = g.realpath(path)
+    is_alias = path == POLICY_PATHS[1] and canonical == DEBIAN_POLICY_ALIAS
+    report["resolution"] = "direct" if canonical == path else "debian-share" if is_alias else "unexpected"
+    check(canonical == path or is_alias, "policy location not allowlisted")
+    report["state"] = "checking-canonical"
+    check(g.realpath(canonical) == canonical and not g.is_symlink(canonical), "unsafe canonical path")
+    # Check each traversed parent with lstatns so an unexpected link or
+    # unprivileged writer cannot substitute a path in the disposable root.
+    report["state"] = "checking-canonical-parents"
+    for parent in Path(canonical).parents:
+        info = g.lstatns(str(parent))
+        check(stat.S_ISDIR(info["st_mode"]) and info["st_uid"] == 0 and not info["st_mode"] & 0o022,
+                "unsafe canonical parent")
+    if is_alias:
+        report["state"] = "checking-alias"
+        original_dir = str(Path(path).parent)
+        info = g.lstatns(original_dir)
+        check(stat.S_ISLNK(info["st_mode"]) and info["st_uid"] == 0
+                and g.realpath(original_dir) == str(Path(DEBIAN_POLICY_ALIAS).parent),
+                "unexpected alias chain")
+        report["state"] = "checking-alias-parents"
+        for parent in Path(original_dir).parents:
+            info = g.lstatns(str(parent))
+            check(stat.S_ISDIR(info["st_mode"]) and info["st_uid"] == 0 and not info["st_mode"] & 0o022,
+                    "unsafe distribution parent")
+    report["state"] = "checking-file-metadata"
+    info = g.lstatns(canonical)
+    report["regular"] = stat.S_ISREG(info["st_mode"])
+    report["root_owned"] = info["st_uid"] == 0
+    report["protected"] = not bool(info["st_mode"] & 0o022)
+    check(report["regular"] and report["root_owned"] and report["protected"], "unsafe policy file")
+    report["state"] = "checking-size"
+    size = g.filesize(canonical)
+    check(0 < size <= 128 * 1024, "invalid policy size")
+    raw = g.read_file(canonical)
+    check(isinstance(raw, bytes) and len(raw) == size, "invalid policy read")
+    report["state"] = "verified"
+    return canonical, raw
 
 
 def unsigned(value):

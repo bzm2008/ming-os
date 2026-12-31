@@ -22,8 +22,8 @@ jobs:
           set -euo pipefail
           request=tools/qa/memory2701/request
           [[ $(wc -l < "$request") == 1 ]]
-          grep -Exq 'baseline|prelaunch-01|compare [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$request"
-          if grep -Fxq 'prelaunch-01' "$request"; then
+          grep -Exq 'baseline|prelaunch-0[12]|compare [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$request"
+          if grep -Exq 'prelaunch-0[12]' "$request"; then
             echo 'matrix={"include":[{"firmware":"bios","memory":2048}]}' >> "$GITHUB_OUTPUT"
           else
             echo 'matrix={"firmware":["bios","uefi"],"memory":[2048,4096]}' >> "$GITHUB_OUTPUT"
@@ -62,7 +62,7 @@ jobs:
           }
           request=tools/qa/memory2701/request
           [[ $(wc -l < "$request") == 1 ]]
-          grep -Exq 'baseline|prelaunch-01|compare [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$request"
+          grep -Exq 'baseline|prelaunch-0[12]|compare [1-9][0-9]{5,15} [0-9a-f]{40} [0-9a-f]{64} [1-9][0-9]{8,9}' "$request"
           fetch_image baseline codex/ming-os-27-release ming-27-iso.yml 52780378400 \
             aea70b2b6331f1e987dbbbea2c61446636e960e2 \
             174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4 1860247552 27.0.0

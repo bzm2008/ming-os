@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import sys
+import stat
 from pathlib import Path
 
 import unittest
@@ -48,6 +49,7 @@ class MemoryContractTest(unittest.TestCase):
     def test_pins(self):
         assert contract.request("baseline\n")["baseline"] == contract.BASE
         assert contract.request("prelaunch-01\n") == {"baseline": contract.BASE, "prelaunch-01": contract.BASE}
+        assert contract.request("prelaunch-02\n") == {"baseline": contract.BASE, "prelaunch-02": contract.BASE}
         with self.assertRaises(ValueError):
             contract.request("prelaunch-01 --extra-option\n")
         candidate = contract.request("compare 12345678900 " + "a" * 40 + " " + "b" * 64 + " 1900000000\n")
@@ -75,6 +77,62 @@ class MemoryContractTest(unittest.TestCase):
             contract.validate_rows(bad, 2048)
         with self.assertRaises(ValueError):
             contract.summarize([row for row in rows if row["phase"] != "switch"], user, 2048)
+
+
+    def test_distribution_alias_and_rejection_diagnostics(self):
+        policy = b'{"policies":{}}'
+        distribution = contract.POLICY_PATHS[1]
+        alias = contract.DEBIAN_POLICY_ALIAS
+
+        class Guest:
+            target = alias
+            file_owner = 0
+            directory_mode = stat.S_IFDIR | 0o755
+
+            def exists(self, path):
+                return True
+
+            def realpath(self, path):
+                if path == distribution:
+                    return self.target
+                if path == str(Path(distribution).parent):
+                    return str(Path(self.target).parent)
+                return path
+
+            def is_symlink(self, path):
+                return False
+
+            def lstatns(self, path):
+                if path == str(Path(distribution).parent):
+                    return {"st_mode": stat.S_IFLNK | 0o777, "st_uid": 0}
+                if path == self.target:
+                    return {"st_mode": stat.S_IFREG | 0o644, "st_uid": self.file_owner}
+                return {"st_mode": self.directory_mode, "st_uid": 0}
+
+            def filesize(self, path):
+                return len(policy)
+
+            def read_file(self, path):
+                return policy
+
+        guest, diagnostic = Guest(), {}
+        self.assertEqual(contract.inspect_policy(guest, distribution, diagnostic), (alias, policy))
+        self.assertEqual(diagnostic["resolution"], "debian-share")
+        self.assertEqual(diagnostic["state"], "verified")
+        guest.target = "/some/untrusted/private/path"
+        diagnostic = {}
+        with self.assertRaises(ValueError):
+            contract.inspect_policy(guest, distribution, diagnostic)
+        self.assertEqual(diagnostic["resolution"], "unexpected")
+        self.assertNotIn(guest.target, json.dumps(diagnostic))
+        guest.target, guest.file_owner = alias, 1000
+        with self.assertRaises(ValueError):
+            contract.inspect_policy(guest, distribution, diagnostic)
+        self.assertFalse(diagnostic["root_owned"])
+        guest.file_owner, guest.directory_mode = 0, stat.S_IFDIR | 0o777
+        with self.assertRaises(ValueError):
+            contract.inspect_policy(guest, distribution, diagnostic)
+        self.assertEqual(diagnostic["state"], "checking-canonical-parents")
 
 
     def test_policy_changes_one_unlocked_default(self):
