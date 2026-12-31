@@ -33,6 +33,7 @@
 #include <xcb/render.h>
 
 #include "ming-wm.h"
+#include "window-damage.h"
 
 /* ---------------------------------------------------------------------------
  * R4 门禁标记（build gate）：必须以字面量形式存在于 .rodata，且被真实引用。
@@ -489,6 +490,7 @@ typedef struct comp_client {
     bool mapped;
     bool fullscreen;
     bool root_visual;
+    bool local_csd;           /* normal borderless CSD on one unchanged monitor */
     xcb_window_t below;       /* query_tree 中紧邻的下层窗口（含 InputOnly） */
     /* _NET_SHOWING_DESKTOP=1 期间"不绘制"（契约 §2.9）。
      *
@@ -517,12 +519,6 @@ typedef struct comp_aux {
     bool drawable;            /* 本轮重建取到了 pixmap（= 可见且非 InputOnly） */
     struct comp_aux *next;
 } comp_aux_t;
-
-/* 绘制序列条目：按 root 子窗口实际栈序（query_tree 返回 bottom→top）。 */
-typedef struct comp_order_entry {
-    xcb_window_t win;
-    bool managed;             /* true=comp_client 槽位，false=comp_aux 槽位 */
-} comp_order_entry_t;
 
 typedef struct {
     xcb_connection_t *c;
@@ -554,9 +550,10 @@ typedef struct {
     comp_aux_t *aux;                  /* 未 manage 的 root 子窗口（OR 等） */
     comp_order_entry_t *order;        /* 本轮绘制序列（栈序缓存，脏标记重建） */
     uint32_t order_len;
-    /* Only one root popup is eligible for a local stacking change. Bursts
+    /* Only one root surface is eligible for a local stacking change. Bursts
      * involving unrelated windows conservatively rebuild the full frame. */
     xcb_window_t popup_change;
+    bool lifecycle;           /* managed transition, not an arbitrary popup */
     bool order_dirty;                 /* true=下帧重跑 collect_draw_order() */
     xcb_atom_t wm_check_atom;         /* _NET_SUPPORTING_WM_CHECK（跳过辅助窗口） */
     ming_rect_t dirty;                /* 合并的待重绘区域（屏幕坐标） */
@@ -1057,6 +1054,12 @@ static void composite_repaint(comp_state_t *st)
 
     /* 栈序重建本身可能要求全屏重画，必须先重建再决定裁剪范围。 */
     composite_refresh_draw_order(st);
+    if (st->order_dirty) {
+        /* QueryTree or allocation failed. Do not commit an unverified stack.
+         * Retry with a full frame even if the old damage is cleared. */
+        st->popup_change = XCB_NONE;
+        return;
+    }
     area = st->full_redraw
         ? st->screen_rect
         : composite_rect_clip(&st->dirty, st->screen_rect.w, st->screen_rect.h);
@@ -1309,29 +1312,6 @@ static void composite_aux_update(comp_state_t *st, comp_aux_t *ax)
     ax->drawable = true;
 }
 
-/* The only admissible difference for a partial redraw is one identified
- * popup or managed surface in an otherwise identical stack.
- * Compare the actual, filtered root order, not the sequence of events. */
-static bool same_stack_except(const comp_order_entry_t *before, uint32_t old_len,
-                              const comp_state_t *st, xcb_window_t popup)
-{
-    uint32_t i = 0, j = 0;
-    while (i < old_len || j < st->order_len) {
-        if (i < old_len && before[i].win == popup) {
-            ++i;
-        } else if (j < st->order_len && st->order[j].win == popup) {
-            ++j;
-        } else if (i == old_len || j == st->order_len ||
-                   before[i].win != st->order[j].win || before[i].managed != st->order[j].managed) {
-            return false;
-        } else {
-            ++i;
-            ++j;
-        }
-    }
-    return true;
-}
-
 /* Always resolve order from QueryTree, even during popup-only updates. */
 static void composite_refresh_draw_order(comp_state_t *st)
 {
@@ -1391,7 +1371,10 @@ static void composite_refresh_draw_order(comp_state_t *st)
                 continue;
             }
             ax = composite_aux_find(st, w);
-            bool refresh = !local || w == popup || !ax;
+            /* An unmapped auxiliary can become a lock or menu before its
+             * queued MapNotify. Do not carry an invisible slot across an
+             * application lifecycle without checking its current state. */
+            bool refresh = !local || w == popup || !ax || (st->lifecycle && !ax->drawable);
             if (refresh && composite_aux_is_helper(st, w)) {
                 continue;
             }
@@ -1442,11 +1425,13 @@ static void composite_refresh_draw_order(comp_state_t *st)
     }
     free(wins);
 
-    if (!local || !same_stack_except(previous, previous_len, st, popup)) {
+    if (!local || !same_stack_except(previous, previous_len, st->order, st->order_len,
+                                     popup, st->lifecycle)) {
         st->full_redraw = true;
     }
     free(previous);
     st->popup_change = XCB_NONE;
+    st->lifecycle = false;
     st->order_dirty = false;
 }
 
@@ -1488,19 +1473,45 @@ void composite_note_popup_change(xcb_window_t win)
 /* ConfigureNotify.above_sibling 是该窗口紧邻的下层窗口。只有已跟踪的
  * 窗口且前驱未变时才能复用栈序。OR、重排和结构变化仍查真实树，保留
  * 锁屏、输入法与弹出菜单的原有合成顺序。 */
-void composite_note_configure(xcb_window_t win, xcb_window_t below)
+void composite_note_configure(xcb_window_t win, xcb_window_t below, bool unsafe_bounds)
 {
     comp_state_t *st = &g_comp;
     comp_client_t *cc = comp_find(st, win);
     if (!cc) {
         composite_note_popup_change(win);
+    } else if (unsafe_bounds && cc->local_csd) {
+        cc->local_csd = false;
+        composite_note_root_change();
     } else if (st->order_dirty || cc->below != below) {
         composite_note_popup_change(win);
     }
 }
 
+void composite_invalidate_layout(void)
+{
+    for (comp_client_t *cc = g_comp.clients; cc; cc = cc->next) {
+        cc->local_csd = false;
+    }
+    composite_note_root_change();
+}
+
+/* Damage the cached surface before release, including a retained close
+ * picture. Map/restore also adds the verified new footprint after capture.
+ * A different XID in this event batch promotes the whole batch to full. */
+static void note_lifecycle(comp_state_t *st, comp_client_t *cc)
+{
+    ming_rect_t r = cc->geom;
+    if (!cc->local_csd || cc->fullscreen || st->any_fullscreen || cc->showing_desktop_hidden ||
+        (cc->mapped && !ming_local_surface(r.x, r.y, r.w, r.h, st->screen_rect.w, st->screen_rect.h))) {
+        composite_note_root_change();
+        return;
+    }
+    composite_note_popup_change(cc->win);
+    st->lifecycle = true;
+}
+
 /* manage/unmanage 时由 wm.c 调用；tracked=true 建（或复用）捕获槽位。 */
-void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
+void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked, bool local_csd)
 {
     comp_state_t *st = &g_comp;
     comp_client_t *cc;
@@ -1521,8 +1532,9 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
         cc->win = win;
         cc->next = st->clients;
         st->clients = cc;
-        st->full_redraw = true;
-        st->order_dirty = true;     /* 栈序缓存含 managed 槽位，需重建 */
+        comp_aux_t *ax = composite_aux_find(st, win);
+        cc->local_csd = local_csd && (!ax || !ax->drawable);
+        note_lifecycle(st, cc);
         return;
     }
     cc = comp_find(st, win);
@@ -1532,6 +1544,7 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
             st->focus_frame = XCB_NONE;
             st->focus_running = false;
         }
+        note_lifecycle(st, cc);
         release_capture(st, &cc->pic, &cc->offscreen, &cc->damage);
         if (st->clients == cc) {
             st->clients = cc->next;
@@ -1541,8 +1554,6 @@ void composite_track_window(xcb_connection_t *c, xcb_window_t win, bool tracked)
             if (p != NULL) { p->next = cc->next; }
         }
         free(cc);
-        st->full_redraw = true;
-        st->order_dirty = true;
     }
 }
 
@@ -1561,7 +1572,7 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
     }
     cc = comp_find(st, win);
     if (cc == NULL) {
-        composite_track_window(st->c, win, true);
+        composite_track_window(st->c, win, true, false);
         cc = comp_find(st, win);
         if (cc == NULL) {
             return;
@@ -1588,13 +1599,17 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
         }
         return;
     }
+    if ((!mapped || !cc->mapped) && cc->local_csd) {
+        note_lifecycle(st, cc);
+    } else {
+        st->full_redraw = true;  /* unverified client, resize, fullscreen or recovery */
+    }
     if (!mapped && cc->offscreen) { st->releases++; }
     release_capture(st, &cc->pic, &cc->offscreen, &cc->damage);
     cc->mapped = mapped;
     cc->fullscreen = fullscreen;
     cc->geom = *geom;
     if (!mapped) {
-        st->full_redraw = true;
         return;         /* unmap 的窗口不占离屏内存 */
     }
     /* 重建离屏捕获（root redirect 已覆盖全部子窗口，无需再逐窗 redirect）。 */
@@ -1606,24 +1621,48 @@ void composite_update_window(xcb_connection_t *c, xcb_window_t win,
         if (err != NULL) {
             free(err);
             cc->offscreen = 0u;
+            cc->local_csd = false;
             st->full_redraw = true;
             return;     /* 该窗口暂不可捕获，不致命 */
         }
     }
-    xcb_get_window_attributes_reply_t *attrs = xcb_get_window_attributes_reply(
-        st->c, xcb_get_window_attributes(st->c, win), NULL);
-    if (!attrs)
+    /* Pipeline geometry validation with the existing attributes request.
+     * The cached map position alone cannot prove the actual X border. */
+    xcb_get_window_attributes_cookie_t ack = xcb_get_window_attributes(st->c, win);
+    if (cc->local_csd) {
+        xcb_get_geometry_reply_t *actual = xcb_get_geometry_reply(
+            st->c, xcb_get_geometry(st->c, win), NULL);
+        if (!actual || actual->border_width || actual->x != geom->x || actual->y != geom->y ||
+            actual->width != geom->w || actual->height != geom->h) {
+            cc->local_csd = false;
+            st->full_redraw = true;
+        }
+        free(actual);
+    }
+    xcb_get_window_attributes_reply_t *attrs = xcb_get_window_attributes_reply(st->c, ack, NULL);
+    if (!attrs) {
+        cc->local_csd = false;
+        st->full_redraw = true;
         return;
+    }
+    if (attrs->override_redirect || attrs->_class != XCB_WINDOW_CLASS_INPUT_OUTPUT ||
+        attrs->map_state != XCB_MAP_STATE_VIEWABLE) {
+        cc->local_csd = false;
+        st->full_redraw = true;
+    }
     cc->root_visual = attrs->visual == st->screen->root_visual;
     cc->pic = window_picture(st->c, attrs->visual, cc->offscreen);
     free(attrs);
-    if (!cc->pic)
+    if (!cc->pic) {
+        cc->local_csd = false;
+        st->full_redraw = true;
         return;
+    }
     /* DAMAGE：增量重绘的信号源（没有它就只能每帧全屏重画）。 */
     cc->damage = xcb_generate_id(st->c);
     xcb_damage_create(st->c, cc->damage, win, XCB_DAMAGE_REPORT_LEVEL_NON_EMPTY);
     st->captures++;
-    st->full_redraw = true;
+    if (!st->full_redraw) { note_lifecycle(st, cc); }
 }
 
 /* DAMAGE 事件入口：只更新 dirty，绘制推迟到 composite_poll 的帧预算窗口。

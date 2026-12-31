@@ -279,3 +279,10 @@ window_motion_test = executable(
   install: false,
 )
 test('window-motion', window_motion_test, suite: 'wm', timeout: 15)
+
+window_damage_test = executable(
+  'test-window-damage', 'test-window-damage.c',
+  include_directories: include_directories('../include'),
+  install: false,
+)
+test('window-damage', window_damage_test, suite: 'wm', timeout: 15)

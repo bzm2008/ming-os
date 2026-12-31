@@ -1614,8 +1614,8 @@ static void csd_switch_to_client_side(ming_wm_t *wm, ming_client_t *cl)
         g_destroying_frame = old_frame;
         xcb_destroy_window(wm->c, old_frame);
         /* 合成器：捕获对象从 frame 换成客户端本身。 */
-        composite_track_window(wm->c, old_frame, false);
-        composite_track_window(wm->c, cl->win, true);
+        composite_track_window(wm->c, old_frame, false, false);
+        composite_track_window(wm->c, cl->win, true, false);
     }
     /* 3) 客户端重新 map（撤框后它是 root 的直接子窗口，必须显式可见）。 */
     if (cl->mapped) {
@@ -1715,7 +1715,8 @@ static bool should_manage(ming_wm_t *wm, xcb_window_t win, uint8_t map_state, bo
  * 返回 true = 豁免（不隐藏）。读失败/未设置 → false（按 NORMAL 处理）。
  * 在 manage 时调用一次并缓存到 cl->showing_desktop_exempt：进入显示桌面时
  * 要为每个 client 判定，届时再逐窗口 get_property 会产生 N 次 round-trip。 */
-static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win, bool *normal)
+static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win, bool *normal,
+                                           bool *explicit_normal)
 {
     xcb_get_property_cookie_t ck;
     xcb_get_property_reply_t *rep;
@@ -1723,6 +1724,7 @@ static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win, bool 
     uint32_t n;
     bool exempt = false;
     *normal = false;
+    *explicit_normal = false;
 
     ck = xcb_get_property(wm->c, 0, win, wm->atoms.v[MING_ATOM_NET_WM_WINDOW_TYPE],
                           XCB_ATOM_ATOM, 0u, 1u);
@@ -1734,6 +1736,7 @@ static bool client_showing_desktop_exempt(ming_wm_t *wm, xcb_window_t win, bool 
     n = (uint32_t)xcb_get_property_value_length(rep) / 4u;
     *normal = rep->type == XCB_ATOM_NONE ||
         (rep->type == XCB_ATOM_ATOM && rep->format == 32 && n && list[0] == wm->atoms.v[MING_ATOM_NET_WM_WINDOW_TYPE_NORMAL]);
+    *explicit_normal = *normal && n == 1u && !rep->bytes_after;
     if (n > 0u) {
         /* 用原子名反查（ewmh_atom_name 是静态表），把 XID 变回契约里的名字，
          * 于是"哪些类型豁免"这条策略只存在于 showing-desktop.c 一处。 */
@@ -1852,7 +1855,9 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
      * 与 ping/take_focus 同样在 manage 时读一次并缓存。 */
     xcb_get_property_cookie_t transient = xcb_get_property(
         wm->c, 0, win, XCB_ATOM_WM_TRANSIENT_FOR, XCB_GET_PROPERTY_TYPE_ANY, 0, 1);
-    cl->showing_desktop_exempt = client_showing_desktop_exempt(wm, win, &cl->motion_normal);
+    bool explicit_normal;
+    cl->showing_desktop_exempt = client_showing_desktop_exempt(wm, win, &cl->motion_normal,
+                                                               &explicit_normal);
     xcb_get_property_reply_t *parent = xcb_get_property_reply(wm->c, transient, NULL);
     cl->motion_normal = cl->motion_normal && parent && parent->type == XCB_ATOM_NONE;
     free(parent);
@@ -1884,7 +1889,14 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
         xcb_window_t top = tracked ? cl->frame : cl->win;
         ming_rect_t tr;
         client_top_rect(cl, &tr);
-        composite_track_window(wm->c, top, true);
+        /* Only a fresh borderless normal CSD has no reparent or frame
+         * extent to account for. Unknown types keep the original path. */
+        bool local_csd = initial && !tracked && explicit_normal && cl->motion_normal &&
+            !cl->agent_map_pending && !wm->showing_desktop && !wm->fullscreen_refcount &&
+            wm->monitor_count == 1u && wm->randr_available && client_visible_here(wm, cl) &&
+            !wm->monitor.x && !wm->monitor.y && wm->monitor.w == wm->screen->width_in_pixels &&
+            wm->monitor.h == wm->screen->height_in_pixels;
+        composite_track_window(wm->c, top, true, local_csd);
         composite_update_window(wm->c, top, &tr, cl->mapped, cl->fullscreen);
     }
     if (initial && map_now && !iconic) { present_motion(wm, cl, MING_MOTION_OPEN); }
@@ -1940,7 +1952,7 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
         xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
     }
     /* Drop the named pixmap before clearing the frame XID. */
-    composite_track_window(wm->c, cl->frame ? cl->frame : cl->win, false);
+    composite_track_window(wm->c, cl->frame ? cl->frame : cl->win, false, false);
     if (cl->frame != XCB_WINDOW_NONE) {
         /* 先置 NONE 再销毁：destroy 产生 DestroyNotify，不置 NONE 会二次 unmanage */
         xcb_window_t frame = cl->frame;
@@ -2782,6 +2794,7 @@ static bool monitors_refresh(ming_wm_t *wm)
             }
         }
     }
+    if (changed) { composite_invalidate_layout(); }
     memcpy(wm->monitors, fresh, n * sizeof(fresh[0]));
     wm->monitor_count = n;
     wm->monitor = wm->monitors[0];   /* EWMH 属性仍只看主显示器（ADR-04） */
@@ -6043,7 +6056,8 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     placement_trace(&wm, client->win, "actual", actual, client->fullscreen);
                     composite_update_window(wm.c, client->win, &actual, true, client->fullscreen);
                 }
-                composite_note_configure(cn->window, cn->above_sibling);
+                composite_note_configure(cn->window, cn->above_sibling,
+                                         cn->border_width || (cn->response_type & 0x80u));
             }
             break;
         }
