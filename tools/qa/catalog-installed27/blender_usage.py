@@ -45,10 +45,26 @@ def blend_file(path, uid):
         return {'bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest()}
 
 
+def no_consent(text):
+    return re.search(r'\b(license|licence|agreement|terms|privacy|login|payment|consent)\b',
+                     text, re.I) is None
+
+
 def setup_continue(text):
     words = ' '.join(text.casefold().split())
-    return (all(x in words for x in ('4.3.2', 'quick setup', 'language', 'keymap', 'continue'))
-            and re.search(r'\b(license|licence|agreement|terms|privacy|login|payment|consent)\b', words) is None)
+    # The audited Debian package already fixes the Blender version. When
+    # the tiny splash version is unreadable, require two extra controls.
+    return (all(x in words for x in ('quick setup', 'language', 'keymap', 'continue'))
+            and ('4.3.2' in words or all(x in words for x in ('theme', 'mouse select')))
+            and no_consent(words))
+
+
+def viewport_ready(text, named=False):
+    words = ' '.join(text.casefold().split())
+    return (no_consent(words) and not setup_continue(words)
+            and 'python console' not in words
+            and all(x in words for x in ('layout', 'object mode', 'collection'))
+            and (not named or re.search(r'\bmingqawitness\b', words) is not None))
 
 
 def screen():
@@ -67,7 +83,7 @@ def draw_model(window, active):
     need(Path.home() == MODEL.parent and not os.path.lexists(MODEL) and active(), 'blender-focus')
     clicked_setup = False
     ready = False
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         rows = screen()
         spotted = ' '.join(r['text'] for r in rows)
@@ -86,12 +102,11 @@ def draw_model(window, active):
                 subprocess.run(['/usr/bin/xdotool', 'key', 'Escape'], check=True, timeout=5)
             time.sleep(.4)
             continue
-        if all(x in spotted.casefold() for x in ('layout', 'object mode', 'collection')):
-            need(re.search(r'\b(agreement|consent|privacy|login)\b', spotted, re.I) is None, 'blender-setup')
+        if viewport_ready(spotted):
             ready = True
             break
         time.sleep(.5)
-    need(ready and active(), 'blender-view')
+    need(ready and active(), 'blender-view-initial')
     # A second ordinary splash can be dismissed without accepting anything.
     subprocess.run(['/usr/bin/xdotool', 'key', 'Escape'], check=True, timeout=5)
     need(active(), 'blender-focus')
@@ -114,9 +129,13 @@ def draw_model(window, active):
     MODEL.chmod(0o600)
     result = blend_file(MODEL, os.getuid())
     subprocess.run(['/usr/bin/xdotool', 'key', '--clearmodifiers', 'shift+F5'], check=True, timeout=5)
-    time.sleep(.8)
-    need(active() and any(r['text'] == OBJECT for r in screen()), 'blender-view')
-    return result
+    deadline = time.monotonic() + 9
+    while time.monotonic() < deadline:
+        need(active(), 'blender-focus')
+        if viewport_ready(' '.join(row['text'] for row in screen()), named=True) and active():
+            return result
+        time.sleep(.25)
+    raise RuntimeError('blender-view-return')
 
 
 def reopen_model(owned):

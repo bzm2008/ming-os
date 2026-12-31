@@ -1,14 +1,14 @@
 name: Ming 27.0.1 Blender offline model store lifecycle
 on:
   push:
-    branches: [dot/2702-apps-20261231]
+    branches: [dot/2702-apps-20261231, dot/2702-apps-accept-20270101]
     paths: ['tools/qa/catalog-installed27/ecology-blender-request.json']
 permissions:
   contents: read
   actions: read
 jobs:
   scope:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-20261231'
+    if: github.repository == 'bzm2008/ming-os' && (github.ref == 'refs/heads/dot/2702-apps-20261231' || github.ref == 'refs/heads/dot/2702-apps-accept-20270101')
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -25,7 +25,7 @@ jobs:
           python3 -IB tools/qa/catalog-installed27/selection.py >> "$GITHUB_OUTPUT"
   installed:
     needs: scope
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-20261231'
+    if: github.repository == 'bzm2008/ming-os' && (github.ref == 'refs/heads/dot/2702-apps-20261231' || github.ref == 'refs/heads/dot/2702-apps-accept-20270101')
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:

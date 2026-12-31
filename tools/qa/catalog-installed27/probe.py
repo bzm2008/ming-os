@@ -274,6 +274,15 @@ def host_readback(vm, phase, completed):
                     'RuntimeError', 'OSError', 'AttributeError', 'TypeError', 'ValueError',
                     'JSONDecodeError', 'CalledProcessError', 'TimeoutExpired', 'Error', 'KeyError') else 'other'
             if vm.plan.get('blender_use_demo'):
+                if 'blender_witness_failure' in data:
+                    what = data['blender_witness_failure']
+                    require(what in guest.ERRORS and (what.startswith('blender-') or what == 'unexpected'),
+                            'Blender witness failure code')
+                    row['guest']['blender_witness_failure'] = what
+                    if phase == 'install':
+                        require(type(data.get('blender_witness_failure_image')) is str
+                                and dep.SHA.fullmatch(data['blender_witness_failure_image']), 'Blender failure frame')
+                        read_screenshot(vm, g, 'blender-witness-failure', data['blender_witness_failure_image'])
                 key = 'blender_model_saved' if phase == 'install' else 'blender_model_reopened'
                 if key in data:
                     result = data[key]
@@ -358,11 +367,10 @@ def host_readback(vm, phase, completed):
                          and row['guest'].get('cache_count') == len(vm.plan['archives'])
                          and row['guest'].get('dependency_count') == len(vm.plan['archives']) - 1
                          and (len(vm.plan['archives']) == 1 or row['guest'].get('dependency_accepted') is True))), 'incomplete installed Store acceptance')
-            if vm.plan.get('blender_use_demo'):
-                require((phase == 'install' and 'blender_model_saved' in row) or
-                        (phase == 'remove' and row.get('blender_model_retained_after_remove') is True),
-                        'Blender actual local model workflow incomplete')
-            row['passed'] = True
+            row['transaction_and_window_cycle_verified'] = True
+            row['passed'] = (not vm.plan.get('blender_use_demo')
+                             or (phase == 'install' and 'blender_model_saved' in row)
+                             or (phase == 'remove' and row.get('blender_model_retained_after_remove') is True))
 
 
 def exercise(vm, secret):
@@ -395,7 +403,7 @@ def exercise_bound(vm, secret):
         if not completed:
             return
     vm.report['passed'] = all(vm.report[phase]['passed'] is True for phase in guest.PHASES)
-    vm.report['installed_by_actual_store_ui'] = vm.report['install']['passed'] is True
+    vm.report['uninstalled_by_actual_store_ui'] = vm.report['remove'].get('transaction_and_window_cycle_verified') is True
     save(vm, 'verified' if vm.report['passed'] else 'incomplete')
 
 

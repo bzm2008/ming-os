@@ -42,3 +42,20 @@ class BlenderWitnessTests(unittest.TestCase):
         for mutated in (valid + " Terms", valid + " Privacy Policy", valid + " License Agreement",
                         valid.replace("Quick Setup", "Login"), valid.replace("Continue", "Agree")):
             self.assertFalse(permit(mutated), mutated)
+
+    def test_pinned_setup_uses_distinctive_controls_not_tiny_version_glyphs(self):
+        permit = self.witness["setup_continue"]
+        self.assertTrue(permit("Quick Setup Language Theme Keymap Mouse Select Continue"))
+        for text in ("Quick Setup Language Keymap Continue",
+                     "Quick Setup Language Theme Keymap Mouse Select Continue Terms",
+                     "Quick Setup Language Theme Keymap Mouse Select Cancel"):
+            self.assertFalse(permit(text), text)
+
+    def test_view_requires_real_layout_and_object_mode_not_only_a_label(self):
+        verify = self.witness.get("viewport_ready")
+        self.assertTrue(callable(verify), "missing bounded viewport witness")
+        self.assertTrue(verify("Layout Object Mode Scene Collection MingQAWitness", named=True))
+        self.assertTrue(verify("Layout Object Mode Scene Collection mingqawitness", named=True))
+        for text in ("MingQAWitness", "Layout Python Console Collection MingQAWitness",
+                     "Layout Object Mode Scene Collection", "Layout Object Mode Collection Login MingQAWitness"):
+            self.assertFalse(verify(text, named=True), text)

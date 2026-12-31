@@ -28,7 +28,7 @@ ORDERS = {'install': ('session', 'detail', 'authorization', 'transaction', 'firs
 ERRORS = ('identity', 'fixture', 'catalog', 'candidate', 'cache', 'apt-plan', 'dependency-dialog', 'session-invalid', 'detail-timeout',
           'request', 'agent', 'message', 'focus-lost', 'authorization-timeout', 'transaction-timeout', 'transaction-failed',
           'readback', 'entry', 'window', 'normal-exit', 'capture', 'apt-origin', 'no-candidate',
-          'blender-focus', 'blender-setup', 'blender-view', 'blender-binary', 'blender-console',
+          'blender-focus', 'blender-setup', 'blender-view-initial', 'blender-view-return', 'blender-binary', 'blender-console',
           'blender-model', 'blender-reopen', 'unexpected')
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -206,7 +206,21 @@ class Launch:
         self.probe = WindowProbe(owned)
         if plan.get('blender_use_demo') and label == 'cold-reopened':
             from blender_usage import reopen_model
-            data['blender_model_reopened'] = reopen_model(owned)
+            # A failed viewport witness must not prevent the independent
+            # uninstall trial. Read only the same closed, owner-only QA
+            # receipt and never infer a model save from path existence.
+            first = result('install')
+            require(first.is_file() and first.resolve() == first and first.stat().st_uid == os.getuid()
+                    and 0 < first.stat().st_size < 16384, 'fixture')
+            before = json.loads(first.read_bytes())
+            if (before.get('phase'), before.get('app'), before.get('outcome')) == ('install', 'blender', 'done'):
+                if 'blender_model_saved' in before:
+                    try:
+                        model = reopen_model(owned)
+                        require(model == before['blender_model_saved'], 'blender-reopen')
+                        data['blender_model_reopened'] = model
+                    except (RuntimeError, OSError, subprocess.SubprocessError):
+                        data['blender_witness_failure'] = 'blender-reopen'
         require(not self.probe.processes(), 'entry')
         self.label, self.started = label, time.monotonic()
         self.stable = None
@@ -256,7 +270,14 @@ class Launch:
                 return (not owner['focused_agent']() and current is not None
                         and current[:2] == (pid, wid) and check['run']('xdotool', 'getactivewindow') == str(wid))
 
-            data['blender_model_saved'] = draw_model(wid, active)
+            try:
+                data['blender_model_saved'] = draw_model(wid, active)
+            except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                if not active():
+                    self.fail('window')
+                reason = str(exc)
+                data['blender_witness_failure'] = reason if reason in ERRORS and reason.startswith('blender-') else 'unexpected'
+                data['blender_witness_failure_image'] = capture('blender-witness-failure')
         self.window_record = dict(visible=True, size=list(size), window_ms=int((self.stable_since-self.started)*1000),
                                   attribution=method, screenshot_sha256=capture(self.label))
         check['run']('wmctrl', '-ic', hex(wid))

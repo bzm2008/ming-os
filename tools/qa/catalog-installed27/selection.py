@@ -183,7 +183,7 @@ def matching_transaction(payload, plan, action, uid, request_id):
 
 def selected_request():
     from_ref = os.environ.get('GITHUB_REF')
-    if from_ref != 'refs/heads/dot/2702-apps-20261231':
+    if from_ref not in ('refs/heads/dot/2702-apps-20261231', 'refs/heads/dot/2702-apps-accept-20270101'):
         return selection(Path(__file__).with_name('request.json'))
     selected = selection(Path(__file__).with_name('ecology-blender-request.json'))
     require(selected['apps'] == ['blender'] and selected['image'] == (
