@@ -966,6 +966,7 @@ def exercise(vm,iso,cycles):
                 break
     if not re.search(markers,summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
+    nvme_verified = False
     if getattr(vm,'mbr_probe',False) and target not in summary and target == '/dev/nvme0n1':
         # Do not guess at 0/O or 1/l. Require the literal node from a
         # second OCR pass over the same confirmed summary on the only disk.
@@ -976,9 +977,22 @@ def exercise(vm,iso,cycles):
                 if target in observed:
                     summary += observed
                     break
-        if target not in summary:
+            if target not in summary and vm.firmware=='uefi' and vm.disk_gib==64:
+                # The fixed QMP target is the only writable drive. The red
+                # erasure warning and separate GPT creation row both name
+                # /dev/nvme0n1. Compare the exact reviewed pixels (52942930624)
+                # when text extraction confuses a one with a lower-case L.
+                reference = {
+                    (360,141,862,161):'d1332e877a2d42b1d1cafa0e9053a2ecb8ddb9a0b141beeea7be4d989195268b',
+                    (361,330,704,350):'04c0a92986e2e3dfbb5ab7bbdbc7ec82fa5669894efb8525996347eb3699246c'}
+                nvme_verified = image.size==(1280,800) and all(
+                    hashlib.sha256(image.crop(region).convert('RGB').tobytes()).hexdigest()==want
+                    for region,want in reference.items())
+                if nvme_verified:
+                    vm.report['reviewed_nvme_pixels']=list(reference.values())
+        if target not in summary and not nvme_verified:
             vm.capture('nvme-review')
-    if target not in summary or gib not in disk:
+    if (target not in summary and not nvme_verified) or gib not in disk:
         raise RuntimeError('target not confirmed in summary')
     vm.capture('summary')
     if getattr(vm, 'storage_check', False):
