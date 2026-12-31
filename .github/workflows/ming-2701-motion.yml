@@ -18,22 +18,26 @@ jobs:
             git ca-certificates build-essential meson ninja-build pkg-config libcmocka-dev \
             libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev \
             libxcb-damage0-dev libfreetype-dev libfontconfig-dev libsystemd-dev \
-            libx11-dev libxkbcommon-dev libpam0g-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
+            libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev \
             python3 python3-xlib python3-pil xauth xvfb xdotool ffmpeg fonts-noto-cjk dbus-x11
           useradd -m -s /bin/bash motionqa
           install -d -o motionqa -g motionqa -m 700 /home/motionqa/evidence
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: aea70b2b6331f1e987dbbbea2c61446636e960e2
+          path: comparison-src
+          sparse-checkout: desktop
       - name: Compile candidate and exact candidate-23 comparison baseline
         shell: bash
         run: |
           set -euo pipefail
           baseline=aea70b2b6331f1e987dbbbea2c61446636e960e2
-          git -c safe.directory="$PWD" fetch --depth=1 origin "$baseline"
-          mkdir /tmp/ming23-desktop
-          git -c safe.directory="$PWD" archive "$baseline" desktop | tar -C /tmp/ming23-desktop --strip-components=1 -xf -
-          meson setup /tmp/wm23-build /tmp/ming23-desktop -Dtests=true
+          test "$(git -C comparison-src -c safe.directory="$PWD/comparison-src" rev-parse HEAD)" = "$baseline"
+          meson setup /tmp/wm23-build comparison-src/desktop -Dtests=true
           ninja -C /tmp/wm23-build wm/ming-wm
           meson setup /tmp/wm2701-build desktop -Dtests=true
           ninja -C /tmp/wm2701-build wm/ming-wm
@@ -73,7 +77,7 @@ jobs:
             runuser -u motionqa -- python3 -B "desktop/wm/tests/$test.py" "$binary"
           done
           runuser -u motionqa -- python3 -B desktop/wm/tests/fullscreen27.py --wm "$binary"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: ming-2701-motion-x11-evidence
