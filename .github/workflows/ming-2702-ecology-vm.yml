@@ -25,7 +25,6 @@ jobs:
           python3 -B -m unittest discover -s tests -p test_brand_vm27.py
           python3 -IB -m unittest discover -s tests -p test_brand_vm27_wps_deployment.py
           python3 -IB -m unittest discover -s tests -p test_brand_vm27_wps_protected.py
-          python3 -IB -m unittest discover -s tests -p test_ecology2702_pin.py
           python3 -IB tools/qa/brands27/vm_scope.py select >> "$GITHUB_OUTPUT"
   offline:
     needs: scope
@@ -102,6 +101,13 @@ jobs:
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
           sparse-checkout-cone-mode: false
+      - name: Verify installed control and protection pins against exact original source
+        env:
+          PINNED_ECOLOGY_SOURCE: ${{ github.workspace }}/pinned-brand-source
+        run: |
+          set -euo pipefail
+          test "$(git -C "$PINNED_ECOLOGY_SOURCE" rev-parse HEAD)" = "5669ed59e2f33d0004cc076e3dfb1892e824be9c"
+          python3 -IB -m unittest discover -s tests -p test_ecology2702_pin.py
       - name: Install disposable QA tools on the hosted runner
         if: needs.scope.outputs.mode == 'vm'
         run: |

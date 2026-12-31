@@ -1,5 +1,6 @@
 """Exact-release guards for app QA; no network, KVM, or publisher code."""
 import hashlib
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -51,9 +52,10 @@ class EcologyPinTests(unittest.TestCase):
         except RuntimeError:
             self.fail("protected runtime has not bound the exact installed 27.0.1 receipt")
         pinned = guard["pin"].__globals__["PIN"]
+        source_repo = Path(os.environ.get("PINNED_ECOLOGY_SOURCE", str(ROOT)))
         for key, path in guard["PRODUCT"].items():
             name = path.name if key == "helper" else path.name + ".py"
-            source = subprocess.check_output(["git", "show", f"{COMMIT}:assets/{name}"], cwd=ROOT)
+            source = subprocess.check_output(["git", "show", f"{COMMIT}:assets/{name}"], cwd=source_repo)
             self.assertEqual(hashlib.sha256(source).hexdigest(), pinned[key])
         for key in RECEIPT:
             with self.assertRaises(RuntimeError):
