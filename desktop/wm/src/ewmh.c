@@ -119,6 +119,7 @@ size_t ewmh_supported_atoms(const ming_atoms_t *atoms, xcb_atom_t *out, size_t c
         MING_ATOM_NET_DESKTOP_VIEWPORT,
         MING_ATOM_NET_CLOSE_WINDOW,
         MING_ATOM_NET_MOVERESIZE_WINDOW,
+        MING_ATOM_NET_WM_MOVERESIZE,
         MING_ATOM_NET_RESTACK_WINDOW,
         MING_ATOM_NET_REQUEST_FRAME_EXTENTS,
         MING_ATOM_NET_WM_NAME,

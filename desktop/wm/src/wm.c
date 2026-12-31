@@ -28,6 +28,7 @@
 
 #include "ming-wm.h"
 #include "jade.h"
+#include "pointer-drag.h"
 #include "agent-focus.h"
 /* M7：窗口循环（Alt+Tab）与工作区切换的纯逻辑。见 cycle.h 的契约引用。 */
 #include "cm_selection.h"
@@ -103,20 +104,14 @@ typedef struct ming_client {
      * drag_dx/drag_dy 是"指针根坐标 − frame 根坐标"的**固定偏移**，按下时
      * 算一次；之后每步用 指针绝对位置 − 偏移 求新位置（绝不增量累加，
      * 否则 MotionNotify 被合并时窗口会永久落后于指针，见 interact.c）。 */
-    bool dragging;
+    bool dragging, drag_moved;
+    unsigned drag_direction;
+    int32_t drag_x, drag_y;
+    ming_rect_t drag_origin;
+    int32_t drag_hints[8];
     int32_t drag_dx;
     int32_t drag_dy;
-    /* M7：当前吸附区域（MING_SNAP_NONE = 未吸附）。
-     *
-     * 为什么必须单独存一份、不能靠 maximized_v/h 推断：
-     * 吸附与"用户主动最大化"在**拖动语义**上完全不同 ——
-     *   · 用户主动最大化：拖动被拒（ming_drag_allowed，见其注释：不让窗口
-     *     突然跳变，用户想移动就先还原）。
-     *   · 吸附的半屏：拖动必须**先还原再跟随指针**。否则用户没有任何办法
-     *     把吸附的窗口弄走 —— 这比"最大化拖不动"严重得多：最大化至少还有
-     *     还原按钮，半屏没有任何按钮。
-     * 两者都会同时置 maximized_* 位（契约 §2.6 要求发 EWMH 状态），
-     * 所以那两位区分不出来，必须单独记。 */
+    /* Tiling and explicit maximization have distinct restore snapshots. */
     ming_snap_zone_t snap_zone;
     /* 吸附前的 frame 几何快照。退出吸附时恢复到**这里**，而不是恢复到
      * "居中"（ming_snap_geometry(NONE) 的默认落点）—— 用户吸附前把窗口
@@ -181,6 +176,9 @@ typedef struct {
     bool new_window_primary;
     uint32_t snap_threshold;
     char workspace_switch_animation[16];
+    xcb_timestamp_t click_time;
+    xcb_window_t press_client;
+    int32_t press_x, press_y;
     bool keyboard_interaction_active;
     bool keyboard_interaction_resize;
     xcb_window_t keyboard_interaction_window;
@@ -548,6 +546,22 @@ static void client_top_rect(const ming_client_t *cl, ming_rect_t *out)
     }
 }
 
+static void keyboard_interaction_end(ming_wm_t *wm, ming_client_t *cl, bool cancel);
+static void configure_client_rect(ming_wm_t *wm, ming_client_t *cl, ming_rect_t rect);
+
+static void finish_client_input(ming_wm_t *wm, ming_client_t *cl)
+{
+    if (!cl) { return; }
+    if (wm->press_client == cl->win) { wm->press_client = XCB_WINDOW_NONE; }
+    if (cl->dragging) {
+        cl->dragging = false;
+        xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
+    }
+    if (wm->keyboard_interaction_active && wm->keyboard_interaction_window == cl->win) {
+        keyboard_interaction_end(wm, cl, false);
+    }
+}
+
 static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *why);
 /* P1-7：manage_window 里就要定归属（加框前），实现放在显示器一节。 */
 static void client_update_monitor(ming_wm_t *wm, ming_client_t *cl);
@@ -832,6 +846,7 @@ static void showing_desktop_enter(ming_wm_t *wm)
                                                    MING_SHOWING_DESKTOP_MAX_HIDDEN);
         for (i = 0u; i < npick; i++) {
             ming_client_t *cl = ordered[picked[i]];
+            finish_client_input(wm, cl);
             cl->showing_desktop_hidden = true;
             (void)ming_showing_desktop_set_add(&wm->showing_desktop_wins, cl->win);
             /* 通知合成器跳过绘制（契约 §2.9 的效果落地点）。传顶层窗口：
@@ -1944,13 +1959,8 @@ static void unmanage_window_from(ming_wm_t *wm, xcb_window_t win, const char *wh
         (void)ming_showing_desktop_set_remove(&wm->showing_desktop_wins, cl->win);
         cl->showing_desktop_hidden = false;
     }
-    /* 拖动中被销毁（应用崩溃 / 用户从别处关掉）：必须补一次 ungrab_pointer，
-     * 否则那个 grab 会挂到连接结束为止，整个桌面指针都点不动。
-     * 这种"漏 ungrab"是经典 WM 的死机级 bug，宁可多放一次。 */
-    if (cl->dragging) {
-        cl->dragging = false;
-        xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME);
-    }
+    /* A lost window cannot deliver the release or finish a keyboard move. */
+    finish_client_input(wm, cl);
     /* Drop the named pixmap before clearing the frame XID. */
     composite_track_window(wm->c, cl->frame ? cl->frame : cl->win, false, false);
     if (cl->frame != XCB_WINDOW_NONE) {
@@ -2271,6 +2281,7 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
             publish_wm_state(wm, it);
         }
     }
+    if (ft.changed) { finish_client_input(wm, find_client(wm, previous)); }
     wm->active = ft.active;
     publish_active(wm);
 
@@ -2281,7 +2292,7 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
                             XCB_INPUT_FOCUS_POINTER_ROOT, XCB_CURRENT_TIME);
     } else if (ft.mode == MING_FOCUS_SEND_TAKE_FOCUS) {
         /* ICCCM 4.1.7：客户端声明了 WM_TAKE_FOCUS → 由它自己决定焦点落点。
-         * 时间戳用 XCB_CURRENT_TIME（无真实事件时间可用时 ICCCM 允许）。 */
+         * Forward the actual server timestamp for click-to-focus. */
         xcb_client_message_event_t tf;
 
         memset(&tf, 0, sizeof(tf));
@@ -2290,7 +2301,7 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
         tf.window = cl->win;
         tf.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
         tf.data.data32[0] = wm->atoms.v[MING_ATOM_WM_TAKE_FOCUS];
-        tf.data.data32[1] = XCB_CURRENT_TIME;
+        tf.data.data32[1] = wm->click_time;
         xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&tf);
     } else {
         xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win,
@@ -2309,78 +2320,68 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
     xcb_flush(wm->c);
 }
 
-/* 拖动状态的起点。返回 false = 该窗口不允许拖动（最大化/全屏，见
- * ming_drag_allowed 的选择说明：禁止拖动，而不是先取消最大化）。
- *
- * ── 吸附的窗口是例外：先还原，再拖 ──────────────────────────────────
- * 见 ming_client_t.snap_zone 的注释。用户半屏吸附后想把它弄走，唯一的手势
- * 就是拖标题栏；而半屏会置 maximized_h 位（契约 §2.6 要求），
- * 使 ming_drag_allowed 返回 false → **窗口永远拖不动**。
- * 最大化还有"还原"按钮兜底，半屏没有任何按钮，所以这里必须特判：
- * 若 snap_zone != NONE，先 apply_snap(NONE) 恢复到吸附前的几何与尺寸，
- * 再用**恢复后**的 frame 重算拖动偏移 —— 这样指针仍抓在标题栏上，
- * 窗口尺寸变回原样后跟着指针走（与 Windows/GNOME 的手感一致）。 */
-static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
-                       int32_t pointer_root_y)
+/* Snapshot the ICCCM size constraints once, never query them per motion. */
+static void drag_size_hints(ming_wm_t *wm, ming_client_t *cl)
 {
-    ming_rect_t frame;
+    int32_t *h = cl->drag_hints;
+    memset(h, 0, sizeof(cl->drag_hints));
+    xcb_get_property_reply_t *r = xcb_get_property_reply(wm->c,
+        xcb_get_property(wm->c, 0, cl->win, XCB_ATOM_WM_NORMAL_HINTS,
+                         XCB_ATOM_WM_SIZE_HINTS, 0, 18), NULL);
+    if (r && r->format == 32 && r->type == XCB_ATOM_WM_SIZE_HINTS &&
+        xcb_get_property_value_length(r) >= 18 * 4) {
+        uint32_t *v = xcb_get_property_value(r);
+        const unsigned offsets[] = {5, 7, 15, 9};
+        const unsigned flags[] = {16, 32, 256, 64};
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned value = v[offsets[i / 2] + i % 2];
+            if ((v[0] & flags[i / 2]) && value <= INT16_MAX) { h[i] = (int32_t)value; }
+        }
+    }
+    free(r);
+}
 
-    if (cl == NULL || cl->frame == XCB_WINDOW_NONE) {
-        return false;       /* CSD 窗口没有我们画的标题栏，无从拖起 */
-    }
-    if (cl->snap_zone != MING_SNAP_NONE) {
-        apply_snap(wm, cl, MING_SNAP_NONE);
-        /* apply_snap 已把 client_geom 恢复成快照；frame 会在下面重新算。 */
-    }
-    if (!ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen)) {
-        printf("[ming-wm] drag refused 0x%08x (maximized=%d/%d fullscreen=%d)\n",
-               cl->win, cl->maximized_h ? 1 : 0, cl->maximized_v ? 1 : 0,
-               cl->fullscreen ? 1 : 0);
-        fflush(stdout);
+static bool drag_begin(ming_wm_t *wm, ming_client_t *cl, int32_t x, int32_t y,
+                       unsigned direction)
+{
+    if (!client_visible_here(wm, cl) || cl->dragging || cl->fullscreen ||
+        cl->showing_desktop_exempt || wm->keyboard_interaction_active ||
+        direction > MING_POINTER_MOVE || (direction != MING_POINTER_MOVE &&
+        (cl->frame || cl->maximized_h || cl->maximized_v || cl->snap_zone != MING_SNAP_NONE))) {
         return false;
     }
-    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                ming_frame_height, MING_FRAME_BOTTOM);
-    /* M7：把"用户原来的摆放位置"记成吸附的还原点。
-     *
-     * **必须在拖动开始前记**。真 X 实测踩过：第一版是在 apply_snap 里记的，
-     * 那时 frame 已经被 ming_drag_target 钳过 —— 拖到左边缘时 x 变成
-     * `0 - 201 + 48 = -153`，快照存成 `201x137+-98+288`，还原后窗口在屏幕外。
-     * 在这里记，拿到的一定是用户松手前自己摆的位置。 */
-    if (cl->snap_zone == MING_SNAP_NONE) {
-        cl->snap_saved_geom = frame;
-        cl->snap_saved_valid = true;
-    }
-    if (!ming_drag_begin(&frame, pointer_root_x, pointer_root_y,
-                         &cl->drag_dx, &cl->drag_dy)) {
+    ming_rect_t frame;
+    client_top_rect(cl, &frame);
+    if (!ming_drag_begin(&frame, x, y, &cl->drag_dx, &cl->drag_dy)) { return false; }
+    xcb_window_t top = cl->frame ? cl->frame : cl->win;
+    xcb_grab_pointer_cookie_t cookie = xcb_grab_pointer(wm->c, 0, top,
+        XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_1_MOTION,
+        XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC, XCB_WINDOW_NONE, XCB_CURSOR_NONE, XCB_CURRENT_TIME);
+    /* A release can precede the handoff from GTK. Check the live button
+     * after the grab, so even that race cannot freeze the entire desktop. */
+    xcb_query_pointer_cookie_t query = xcb_query_pointer(wm->c, wm->root);
+    xcb_grab_pointer_reply_t *grab = xcb_grab_pointer_reply(wm->c, cookie, NULL);
+    xcb_query_pointer_reply_t *pointer = xcb_query_pointer_reply(wm->c, query, NULL);
+    bool acquired = grab && grab->status == XCB_GRAB_STATUS_SUCCESS;
+    free(grab);
+    if (!acquired || !pointer || !pointer->same_screen || !(pointer->mask & XCB_BUTTON_MASK_1) ||
+        (!cl->frame && pointer->child != top)) {
+        if (acquired) { xcb_ungrab_pointer(wm->c, XCB_CURRENT_TIME); }
+        free(pointer);
         return false;
     }
-    /* 主动指针 grab：拖动期间**必须**独占指针，否则指针一旦跑出 frame
-     * （用户快速拖动时窗口总比指针慢半拍），MotionNotify 就投给指针底下那个
-     * 窗口而不是我们 —— 拖动会在中途"卡住"，直到指针又回到窗口上。
-     * 经典 WM 全都这么做。这里用 Async 模式 + 只订 Motion/Button 事件：
-     * 不订 Pointer/Enter 事件（省流量），Async 保证不会因为我们处理慢而冻结指针。
-     * 失败（BadAccess，极少见）不致命：退化成"指针在窗口内才跟手"。 */
-    {
-        xcb_grab_pointer_cookie_t gck = xcb_grab_pointer(
-            wm->c, 0, cl->frame,
-            XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_BUTTON_1_MOTION,
-            XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC,
-            XCB_WINDOW_NONE, XCB_CURSOR_NONE, XCB_CURRENT_TIME);
-        xcb_grab_pointer_reply_t *grep = xcb_grab_pointer_reply(wm->c, gck, NULL);
-        free(grep);     /* status 为 0（失败）时也照常进入拖动：退化行为可接受 */
-    }
+    cl->drag_x = x;
+    cl->drag_y = y;
+    cl->drag_origin = cl->client_geom;
+    cl->drag_direction = direction;
+    cl->drag_moved = false;
     cl->dragging = true;
+    if (direction != MING_POINTER_MOVE) { drag_size_hints(wm, cl); }
+    drag_motion(wm, cl, pointer->root_x, pointer->root_y);
+    free(pointer);
     return true;
 }
 
-/* 一次指针移动：把 frame 挪到"指针当前位置 − 固定偏移"，并同步 client_geom。
- *
- * 三条硬约束：
- *   ① 绝不做增量累加（X 会合并 MotionNotify，累加会永久丢失位移）；
- *   ② client_geom 必须一起更新 —— 它是 unmanage 时把客户端搬回 root 的落点、
- *      也是下一次 frame 矩形的输入；只改 frame 会让两套几何漂开；
- *   ③ 只发 X 请求，不在这里重画标题栏（位置变了但尺寸没变，内容无需重绘）。 */
 static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x,
                         int32_t pointer_root_y)
 {
@@ -2388,11 +2389,62 @@ static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x
     const ming_rect_t *mon;
     uint32_t pos[2];
 
-    if (cl == NULL || !cl->dragging || cl->frame == XCB_WINDOW_NONE) {
+    if (!cl || !cl->dragging) { return; }
+    int32_t dx = pointer_root_x - cl->drag_x, dy = pointer_root_y - cl->drag_y;
+    if (!cl->drag_moved && !ming_drag_threshold(dx, dy)) { return; }
+    if (cl->fullscreen || !client_visible_here(wm, cl) ||
+        (cl->drag_moved && (cl->maximized_v || cl->maximized_h))) {
+        cl->drag_moved = false;
+        finish_client_input(wm, cl);
         return;
     }
-    frame = geometry_frame_rect(&cl->client_geom, MING_FRAME_LEFT, MING_FRAME_RIGHT,
-                                ming_frame_height, MING_FRAME_BOTTOM);
+    if (!cl->drag_moved) {
+        composite_end_motion();
+        cl->drag_moved = true;
+        client_top_rect(cl, &frame);
+        int32_t old_width = frame.w;
+        if (cl->snap_zone != MING_SNAP_NONE) {
+            apply_snap(wm, cl, MING_SNAP_NONE);
+        } else if (cl->maximized_h || cl->maximized_v) {
+            if (cl->maximized_saved_geom.w <= 0 || cl->maximized_saved_geom.h <= 0) {
+                cl->drag_moved = false;
+                finish_client_input(wm, cl);
+                return;
+            }
+            cl->maximized_h = cl->maximized_v = false;
+            configure_client_rect(wm, cl, cl->maximized_saved_geom);
+            titlebar_redraw(wm, cl);
+            publish_wm_state(wm, cl);
+            publish_allowed_actions(wm, cl);
+        }
+        client_top_rect(cl, &frame);
+        cl->drag_dx = ming_restore_anchor(cl->drag_dx, old_width, frame.w);
+        if (cl->drag_dy >= frame.h) { cl->drag_dy = frame.h - 1; }
+        if (cl->drag_direction == MING_POINTER_MOVE) {
+            cl->snap_saved_geom = frame;
+            cl->snap_saved_valid = true;
+        }
+    }
+    if (cl->drag_direction != MING_POINTER_MOVE) {
+        int x = ming_resize_axis(cl->drag_direction, true);
+        int y = ming_resize_axis(cl->drag_direction, false);
+        ming_rect_t original = cl->drag_origin, next = original;
+        int32_t *h = cl->drag_hints;
+        next.w += x * dx;
+        next.h += y * dy;
+        geometry_apply_size_hints(&next.w, &next.h, h[0], h[1], h[2], h[3],
+                                  h[4], h[5], h[6], h[7], 0, 0, 0, 0);
+        if (!x) { next.w = original.w; }
+        if (!y) { next.h = original.h; }
+        if (next.w < 1 || next.h < 1 || next.w > INT16_MAX || next.h > INT16_MAX) { return; }
+        if (x < 0) { next.x += original.w - next.w; }
+        if (y < 0) { next.y += original.h - next.h; }
+        if (next.x < INT16_MIN || next.x > INT16_MAX || next.y < 0 || next.y > INT16_MAX) { return; }
+        configure_client_rect(wm, cl, next);
+        client_update_monitor(wm, cl);
+        return;
+    }
+    client_top_rect(cl, &frame);
     /* Follow the pointer across a vertical seam too. Clamping to the old
      * monitor permanently trapped the titlebar above/below the boundary. */
     mon = client_monitor(wm, cl);
@@ -2406,22 +2458,16 @@ static void drag_motion(ming_wm_t *wm, ming_client_t *cl, int32_t pointer_root_x
     ming_drag_target(frame.w, frame.h, cl->drag_dx, cl->drag_dy,
                      pointer_root_x, pointer_root_y, mon, &frame);
 
-    if (cl->client_geom.x == frame.x + (int32_t)MING_FRAME_LEFT
-        && cl->client_geom.y == frame.y + (int32_t)ming_frame_height) {
-        return;   /* 指针已到边缘，钳制后的坐标没有变化 */
-    }
-    cl->client_geom.x = frame.x + (int32_t)MING_FRAME_LEFT;
-    cl->client_geom.y = frame.y + (int32_t)ming_frame_height;
+    int32_t left = cl->frame ? (int32_t)MING_FRAME_LEFT : 0;
+    int32_t top = cl->frame ? (int32_t)ming_frame_height : 0;
+    if (cl->client_geom.x == frame.x + left && cl->client_geom.y == frame.y + top) { return; }
+    cl->client_geom.x = frame.x + left;
+    cl->client_geom.y = frame.y + top;
     pos[0] = (uint32_t)frame.x;
     pos[1] = (uint32_t)frame.y;
-    xcb_configure_window(wm->c, cl->frame,
-                         XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
-    {
-        ming_rect_t tr;
-
-        client_top_rect(cl, &tr);
-        composite_update_window(wm->c, cl->frame, &tr, cl->mapped, cl->fullscreen);
-    }
+    xcb_window_t surface = cl->frame ? cl->frame : cl->win;
+    xcb_configure_window(wm->c, surface, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
+    composite_update_window(wm->c, surface, &frame, cl->mapped, cl->fullscreen);
     client_update_monitor(wm, cl);      /* 可能被拖到另一块屏 */
 }
 
@@ -2453,13 +2499,11 @@ static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_cli
     } else {
         hit = button == JADE_CLOSE ? MING_HIT_CLOSE : ming_hit_test(frame.w, frame.h, NULL, px, py);
     }
-    /* 吸附的窗口**必须允许拖动**：drag_begin 会先 apply_snap(NONE) 还原，
-     * 再按恢复后的尺寸跟随指针（见 drag_begin 的说明）。
-     * 不加这一个条件，半屏窗口会永久拖不动 —— 而半屏没有"还原"按钮，
-     * 用户就再也拿不回来了。（真 X 实测发现的：第一版这里只调
-     * ming_drag_allowed，于是吸附后第二次拖动完全没触发。） */
-    can_drag = ming_drag_allowed(cl->maximized_v, cl->maximized_h, cl->fullscreen)
-               || (cl->snap_zone != MING_SNAP_NONE);
+    /* A click must not restore. Only crossing the drag threshold may
+     * leave a tiled or maximized state with a valid restore snapshot. */
+    can_drag = !cl->fullscreen && (ming_drag_allowed(cl->maximized_v, cl->maximized_h, false)
+               || cl->snap_zone != MING_SNAP_NONE || (cl->maximized_saved_geom.w > 0 &&
+                                                      cl->maximized_saved_geom.h > 0));
     ming_press_plan(hit, can_drag, &plan);
 
     /* ① raise（任何命中都要）—— 含客户区，这是"点哪都能把窗口提到前面"。 */
@@ -2477,7 +2521,7 @@ static bool handle_pointer_press(ming_wm_t *wm, ming_client_t *cl, bool from_cli
         return false;
     }
     if (plan.begin_drag) {
-        (void)drag_begin(wm, cl, root_x, root_y);
+        (void)drag_begin(wm, cl, root_x, root_y, MING_POINTER_MOVE);
     }
     return plan.forward;
 }
@@ -3311,6 +3355,7 @@ static void set_client_visible(ming_wm_t *wm, ming_client_t *cl, bool visible)
         }
         xcb_map_window(wm->c, top);
     } else {
+        finish_client_input(wm, cl);
         cl->pressed = cl->hover = JADE_NONE;
         cl->ignore_unmap_self = true;
         xcb_unmap_window(wm->c, top);
@@ -3737,6 +3782,22 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
             raise_window(wm, cl);
             focus_window(wm, cl);
         }
+    } else if (ev->type == wm->atoms.v[MING_ATOM_NET_WM_MOVERESIZE]) {
+        /* A toolkit chooses its draggable header/resize grips. Never infer
+         * a titlebar from client pixels or take a grab from a message alone. */
+        ming_client_t *cl = find_client(wm, ev->window);
+        if (!cl || cl->frame || ev->format != 32 || cl->win != ev->window) { return; }
+        unsigned direction = ev->data.data32[2];
+        if (direction == MING_POINTER_CANCEL) {
+            if (cl->dragging) { finish_client_input(wm, cl); }
+            return;
+        }
+        if (wm->press_client != cl->win || wm->active != cl->win || cl->agent_map_pending ||
+            ev->data.data32[3] != 1 || ev->data.data32[4] > 2 || direction > MING_POINTER_MOVE) {
+            return;
+        }
+        wm->press_client = XCB_WINDOW_NONE;
+        (void)drag_begin(wm, cl, wm->press_x, wm->press_y, direction);
     } else if (ev->type == wm->atoms.v[MING_ATOM_NET_MOVERESIZE_WINDOW]) {
         ming_client_t *cl = find_client(wm, ev->window);
         if (cl != NULL && !cl->fullscreen && !cl->maximized_v && !cl->maximized_h) {
@@ -5815,20 +5876,28 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 也是"点击切换焦点"的全部实现。 */
             xcb_button_press_event_t *bp = (xcb_button_press_event_t *)ev;
             ming_client_t *cl = find_client(&wm, bp->event);
+            if (bp->response_type & 0x80u) { break; }
+            wm.press_client = XCB_WINDOW_NONE;
+            wm.click_time = bp->time;
             if (cl != NULL && bp->event == cl->frame && bp->detail == 1) {
                 (void)handle_pointer_press(&wm, cl, false, bp->event_x, bp->event_y,
                                            bp->root_x, bp->root_y);
             } else if (cl != NULL && bp->event == cl->win) {
                 bool forward = handle_pointer_press(&wm, cl, true, bp->event_x, bp->event_y,
                                                     bp->root_x, bp->root_y);
-                xcb_allow_events(wm.c, forward ? XCB_ALLOW_REPLAY_POINTER : XCB_ALLOW_ASYNC_POINTER,
-                                 bp->time);
+                if (forward && !cl->frame && bp->detail == 1 && client_visible_here(&wm, cl)) {
+                    wm.press_client = cl->win;
+                    wm.press_x = bp->root_x;
+                    wm.press_y = bp->root_y;
+                }
+                xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
             } else {
                 /* 不属于任何客户端的按下（root / 桌面 / OR 窗口）：被动 grab 已经
                  * 冻结了指针，这里必须放行，否则整块桌面会"点不动"（连桌面菜单
                  * 都打不开）。没有这一条，grab 就是全局的指针黑洞。 */
                 xcb_allow_events(wm.c, XCB_ALLOW_REPLAY_POINTER, bp->time);
             }
+            wm.click_time = XCB_CURRENT_TIME;
             break;
         }
         case XCB_BUTTON_RELEASE: {
@@ -5837,6 +5906,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 这里不校验 detail：拖动是左键开始的，但用户可能在按住左键时
              * 同时按右键再松开；任何松开都应当结束拖动（宁可早停，不可粘住）。 */
             xcb_button_release_event_t *br = (xcb_button_release_event_t *)ev;
+            if (br->response_type & 0x80u) { break; }
             ming_client_t *cl = find_client(&wm, br->event);
             if (cl && br->detail == 1 && br->event == cl->frame && cl->pressed != JADE_NONE) {
                 jade_button start = cl->pressed;
@@ -5850,11 +5920,13 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                 break;
             }
             if (cl != NULL && cl->dragging) {
+                if (br->detail == 1) { drag_motion(&wm, cl, br->root_x, br->root_y); }
                 cl->dragging = false;
                 /* 与 drag_begin 的 grab_pointer 成对：不 ungrab 会把整个桌面的
                  * 指针永久锁在这个 frame 上（连点别的窗口都没反应）。
                  * 无论这次 release 是哪个键，都无条件释放（宁可早放，不可锁死）。 */
                 xcb_ungrab_pointer(wm.c, XCB_CURRENT_TIME);
+                if (!cl->drag_moved || cl->drag_direction != MING_POINTER_MOVE) { break; }
                 printf("[ming-wm] drag end 0x%08x -> %dx%d+%d+%d (pointer %d,%d)\n",
                        cl->win, cl->client_geom.w, cl->client_geom.h,
                        cl->client_geom.x, cl->client_geom.y,
@@ -5905,6 +5977,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
              * 减固定偏移求新位置，不做增量累加 —— X 会合并 MotionNotify，
              * 累加会把丢掉的位移永久丢失（见 interact.c 的说明）。 */
             xcb_motion_notify_event_t *mo = (xcb_motion_notify_event_t *)ev;
+            if (mo->response_type & 0x80u) { break; }
             ming_client_t *cl = find_client(&wm, mo->event);
             if (cl != NULL && cl->dragging) {
                 drag_motion(&wm, cl, mo->root_x, mo->root_y);
@@ -5993,6 +6066,7 @@ int wm_run(xcb_connection_t *c, const ming_atoms_t *atoms, bool replace,
                     if (!self_inflicted && cl->mapped && !(un->response_type & 0x80u)) {
                         present_motion(&wm, cl, MING_MOTION_CLOSE);
                     }
+                    finish_client_input(&wm, cl);
                     cl->mapped = false;
                     /* 合成器：unmap 的窗口释放离屏捕获（不占内存）。 */
                     composite_update_window(wm.c, cl->frame != XCB_WINDOW_NONE ? cl->frame : cl->win,

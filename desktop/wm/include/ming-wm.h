@@ -105,6 +105,7 @@ enum ming_wm_exit_code {
     XN(NET_DESKTOP_GEOMETRY)                                     \
     XN(NET_DESKTOP_VIEWPORT)                                     \
     XN(NET_CLOSE_WINDOW)                                         \
+    XN(NET_WM_MOVERESIZE)                                       \
     XN(NET_MOVERESIZE_WINDOW)                                    \
     XN(NET_RESTACK_WINDOW)                                       \
     XN(NET_REQUEST_FRAME_EXTENTS)                                \

@@ -286,3 +286,10 @@ window_damage_test = executable(
   install: false,
 )
 test('window-damage', window_damage_test, suite: 'wm', timeout: 15)
+
+pointer_drag_test = executable(
+  'test-pointer-drag', 'test-pointer-drag.c',
+  include_directories: include_directories('../include'),
+  install: false,
+)
+test('pointer-drag', pointer_drag_test, suite: 'wm', timeout: 15)
