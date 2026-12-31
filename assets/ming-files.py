@@ -49,6 +49,10 @@ def _load_module(filename):
 MODEL = _load_module("ming-files-model.py")
 STORAGE = _load_module("ming-storage27.py")
 try:
+    DISKS = _load_module("ming_storage_disks.py")
+except (ImportError, OSError, RuntimeError):
+    DISKS = None  # Older partial updates still have the GIO sidebar.
+try:
     OFFICE = _load_module("ming-office-templates.py")
 except (RuntimeError, OSError, ImportError):
     OFFICE = None  # A partially updated image must still browse and create ordinary files.
@@ -163,6 +167,11 @@ if GTK_AVAILABLE:
             self.current_popover = None
             self.volume_monitor = Gio.VolumeMonitor.get()
             self.volume_signal_ids = []
+            self._disk_snapshot = None
+            self._disk_loading = self._disk_again = False
+            self._disk_guards = {}
+            self._readonly_points = set()
+            self._disk_signals = []
             self._volume_source = None
             self._volume_reload = False
             self._watchers_stopped = False
@@ -170,6 +179,7 @@ if GTK_AVAILABLE:
             self.user_media_monitor = None
             self._build_ui()
             self._watch_volumes()
+            self._watch_block_devices()
             self._watch_user_media()
             self.refresh_sidebar()
             self.connect("close-request", self._stop_watchers)
@@ -189,6 +199,9 @@ if GTK_AVAILABLE:
             for signal in self.volume_signal_ids:
                 self.volume_monitor.disconnect(signal)
             self.volume_signal_ids.clear()
+            for connection, signal in getattr(self, "_disk_signals", ()):
+                connection.signal_unsubscribe(signal)
+            self._disk_signals = []
             for monitor in (self.media_root_monitor, self.user_media_monitor):
                 if monitor:
                     monitor.cancel()
@@ -474,7 +487,7 @@ if GTK_AVAILABLE:
             self.empty_button = empty_button
             box.append(empty_button)
             refresh = Gtk.Button(label="刷新")
-            refresh.connect("clicked", lambda *_: (popover.popdown(), self.reload()))
+            refresh.connect("clicked", lambda *_: (popover.popdown(), self.refresh_sidebar(), self.reload()))
             box.append(refresh)
             popover.set_child(box)
             menu_button.set_popover(popover)
@@ -622,7 +635,99 @@ if GTK_AVAILABLE:
                 picked = picked.get_parent()
             return True
 
-        def refresh_sidebar(self):
+        def _watch_block_devices(self):
+            # GVfs intentionally omits some fixed disks. UDisks supplies
+            # hotplug and mount changes without polling or starting a daemon.
+            if DISKS is None:
+                return
+
+            def connected(_source, result):
+                try:
+                    bus = Gio.bus_get_finish(result)
+                except GLib.Error:
+                    return
+                if self._watchers_stopped:
+                    return
+
+                def changed(_bus, _sender, path, _interface, member, _parameters, *_):
+                    if member != "PropertiesChanged" or path.startswith("/org/freedesktop/UDisks2/block_devices/"):
+                        self._queue_volume_refresh()
+
+                for interface, name in (("ObjectManager", "InterfacesAdded"),
+                                        ("ObjectManager", "InterfacesRemoved"),
+                                        ("Properties", "PropertiesChanged")):
+                    signal = bus.signal_subscribe("org.freedesktop.UDisks2",
+                        "org.freedesktop.DBus." + interface, name, None, None,
+                        Gio.DBusSignalFlags.NONE, changed)
+                    self._disk_signals.append((bus, signal))
+            Gio.bus_get(Gio.BusType.SYSTEM, None, connected)
+
+        def _scan_disks(self):
+            if DISKS is None or self._watchers_stopped:
+                return
+            if self._disk_loading:
+                self._disk_again = True
+                return
+            self._disk_loading = True
+
+            def finish(snapshot):
+                self._disk_loading = False
+                if self._watchers_stopped:
+                    return False
+                if self._disk_again:
+                    self._disk_again = False
+                    self._scan_disks()
+                    return False
+                self._disk_snapshot = snapshot
+                self.refresh_sidebar(probe=False)
+                if not self.pending_query and self.has_location and not self._live_location(self.model.current_uri):
+                    self.navigate(STORAGE.HOME)
+                return False
+
+            def inspect():
+                try:
+                    snapshot = DISKS.snapshot()
+                except Exception:
+                    snapshot = None
+                GLib.idle_add(finish, snapshot)
+            threading.Thread(target=inspect, daemon=True).start()
+
+        def _live_location(self, uri):
+            if not self._disk_guards or not uri:
+                return True
+            try:
+                DISKS.guard_location(STORAGE.local_path(uri), self._disk_guards)
+                return True
+            except (OSError, ValueError):
+                self.toast("分区已离线或重新挂载。请在侧栏重新选择。")
+                return False
+
+        def _volume_row(self, item, mount):
+            title = DISKS.sidebar_title(item)
+            uri = Path(item["mountpoint"]).as_uri() if item["mountpoint"] else None
+            row = self._sidebar_row(title, DISKS.VOLUME_ICONS[item["state"]], uri, mount)
+            row.disk_entry = item
+            row.disk_snapshot = self._disk_snapshot
+            row.update_property([Gtk.AccessibleProperty.LABEL], [title])
+            row.set_tooltip_text(item["path"] + " · " + item["reason"])
+            status = {"available": "只读打开", "readonly": "只读", "mounted": "已挂载",
+                      "system": "系统保留", "recovery": "恢复分区", "pool": "存储池",
+                      "encrypted": "已加密", "blocked": "受限", "unknown": "未识别"}[item["state"]]
+            if DISKS.preview_only(item):
+                status = "只读预览"
+            box = row.get_child()
+            label = box.get_first_child().get_next_sibling()
+            box.remove(label)
+            details = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+            details.append(label)
+            details.append(Gtk.Label(label=status + " · " + GLib.format_size(item["size"]),
+                                     xalign=0, ellipsize=3, css_classes=["caption", "dim-label"]))
+            box.insert_child_after(details, box.get_first_child())
+            return row
+
+        def refresh_sidebar(self, probe=True):
+            if probe:
+                self._scan_disks()
             focus = self.get_focus()
             previous = None
             if focus and focus.is_ancestor(self.sidebar):
@@ -647,17 +752,34 @@ if GTK_AVAILABLE:
             if Path("/usr/local/bin/ming-storage-plan").is_file():
                 self.sidebar.append(self._sidebar_row("磁盘与保存位置", "drive-harddisk-symbolic",
                                                       uri="ming:///storage-plan"))
+            mounts = self.volume_monitor.get_mounts()
+            by_point = {mount.get_root().get_path(): mount for mount in mounts}
+            physical = DISKS.sidebar_volumes(self._disk_snapshot) if self._disk_snapshot else []
+            if DISKS and not self._disk_loading and self._disk_snapshot is None:
+                self._section("磁盘清单不可用 · F5 重试")
+            devices = {item["path"] for _, item in physical}
+            points = {item["mountpoint"] for _, item in physical if item["mountpoint"]}
+            if any(not external for external, _ in physical):
+                self._section("内置磁盘")
+                for external, item in physical:
+                    if not external:
+                        self.sidebar.append(self._volume_row(item, by_point.get(item["mountpoint"])))
             separator = self._section("外接设备")
+            for external, item in physical:
+                if external:
+                    self.sidebar.append(self._volume_row(item, by_point.get(item["mountpoint"])))
             mounted_volumes = set()
             mounted_uris = set()
             independent = []
-            for mount in self.volume_monitor.get_mounts():
+            for mount in mounts:
                 volume = mount.get_volume()
                 if volume:
                     mounted_volumes.add(volume)
                 mount_uri = mount.get_root().get_uri()
                 mounted_uris.add(mount_uri)
                 local = mount.get_root().get_path()
+                if local in points or (volume and volume.get_identifier("unix-device") in devices):
+                    continue
                 if local and (local in ("/", "/home", str(home), "/boot", "/boot/efi")
                               or local.startswith("/mnt/ming-storage/")):
                     continue
@@ -675,6 +797,8 @@ if GTK_AVAILABLE:
                     )
                 )
             for volume in self.volume_monitor.get_volumes():
+                if volume.get_identifier("unix-device") in devices:
+                    continue
                 if volume not in mounted_volumes and volume.get_mount() is None:
                     if self._external_volume(volume):
                         self.sidebar.append(self._sidebar_row(
@@ -686,10 +810,21 @@ if GTK_AVAILABLE:
                 no_devices.set_child(label)
                 self.sidebar.append(no_devices)
             self._watch_user_media_directory()
-            media_locations = [
-                location for location in user_media_locations(home)
-                if Gio.File.new_for_path(str(location)).get_uri() not in mounted_uris
-            ]
+            # Legacy live-media aliases must still point at a real mount.
+            # A leftover /media directory is not evidence that a disk is online.
+            media_locations = []
+            try:
+                table = STORAGE.mounts()
+            except OSError:
+                table = {}
+            for location in user_media_locations(home):
+                try:
+                    actual = location.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    continue
+                if (actual in table and actual != Path("/") and str(actual) not in points
+                        and actual.as_uri() not in mounted_uris and location.as_uri() not in mounted_uris):
+                    media_locations.append(location)
             if media_locations or independent:
                 self._section("已挂载数据")
                 for entry in independent:
@@ -707,9 +842,11 @@ if GTK_AVAILABLE:
             if previous:
                 uri = getattr(previous, "location_uri", None)
                 volume = getattr(previous, "volume_object", None)
+                device = getattr(previous, "disk_entry", {}).get("path")
                 row = self.sidebar.get_first_child()
                 while row:
-                    if ((uri and getattr(row, "location_uri", None) == uri)
+                    if ((device and getattr(row, "disk_entry", {}).get("path") == device)
+                            or (uri and getattr(row, "location_uri", None) == uri)
                             or (volume and getattr(row, "volume_object", None) == volume)):
                         end = row.get_child().get_last_child()
                         if isinstance(focus, Gtk.Button) and isinstance(end, Gtk.Button):
@@ -831,7 +968,63 @@ if GTK_AVAILABLE:
             except GLib.Error:
                 self.user_media_monitor = None
 
+        def _open_volume(self, before, item):
+            if not item["mountpoint"] and not item["can_mount"]:
+                self.toast(item["reason"])
+                return
+            if DISKS.preview_only(item):
+                def preview(token, _progress):
+                    DISKS.verify(before, item, DISKS.snapshot())
+                    token.raise_if_cancelled()
+                    return item["mountpoint"]
+
+                def launch(point):
+                    try:
+                        Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan", "--focus", point],
+                                           Gio.SubprocessFlags.NONE)
+                    except GLib.Error:
+                        self.toast("只读预览组件不可用，请检查磁盘管理组件。")
+                self._storage_task("正在核对分区", preview, launch)
+                return
+
+            def open_checked(confirmed):
+                previous = self.model.current_uri
+
+                def check(token, _progress):
+                    point, mount = DISKS.open_location(before, item, confirmed)
+                    token.raise_if_cancelled()
+                    return Path(point), mount
+
+                def show(result):
+                    point, mount = result
+                    if previous != self.model.current_uri:
+                        return
+                    self._disk_guards[point] = mount
+                    if confirmed or item["state"] == "readonly":
+                        self._readonly_points.add(point)
+                    else:
+                        self._readonly_points.discard(point)
+                    self.navigate(point.as_uri())
+                    self._scan_disks()
+                self._storage_task("正在核对分区", check, show)
+
+            if not item["can_mount"]:
+                open_checked(False)
+                return
+            dialog = Adw.MessageDialog(transient_for=self, heading="只读打开此分区？",
+                                       body=item["path"] + " · " + item["reason"] +
+                                       "\n不解锁、不修复，也不授权自动保存。")
+            dialog.add_response("cancel", "取消")
+            dialog.add_response("open", "只读打开")
+            dialog.set_default_response("cancel")
+            dialog.set_close_response("cancel")
+            dialog.connect("response", lambda _, key: open_checked(True) if key == "open" else None)
+            dialog.present()
+
         def _on_sidebar_activated(self, _listbox, row):
+            if getattr(row, "disk_entry", None):
+                self._open_volume(row.disk_snapshot, row.disk_entry)
+                return
             if getattr(row, "location_uri", None) == "ming:///storage-plan":
                 Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan"], Gio.SubprocessFlags.NONE)
                 return
@@ -854,9 +1047,12 @@ if GTK_AVAILABLE:
             volume = getattr(row, "volume_object", None)
             if volume:
                 device = volume.get_identifier("unix-device")
-                if device and Path("/usr/local/bin/ming-storage-plan").is_file():
-                    Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan", "--focus", device],
-                                       Gio.SubprocessFlags.NONE)
+                if device:
+                    if Path("/usr/local/bin/ming-storage-plan").is_file():
+                        Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan", "--focus", device],
+                                           Gio.SubprocessFlags.NONE)
+                    else:
+                        self.toast("磁盘管理组件不可用，未请求挂载。")
                     return
                 operation = Gtk.MountOperation(parent=self)
 
@@ -924,7 +1120,10 @@ if GTK_AVAILABLE:
             shortcuts = Gdk.ModifierType.CONTROL_MASK
             modifiers = state & (shortcuts | Gdk.ModifierType.SHIFT_MASK |
                                  Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK)
-            if modifiers == shortcuts and keyval == Gdk.KEY_f:
+            if not modifiers and keyval == Gdk.KEY_F5:
+                self.refresh_sidebar()
+                self.reload()
+            elif modifiers == shortcuts and keyval == Gdk.KEY_f:
                 self.search.grab_focus()
             elif modifiers == shortcuts and keyval == Gdk.KEY_l:
                 self._show_location_dialog()
@@ -1001,6 +1200,8 @@ if GTK_AVAILABLE:
 
             def worker():
                 try:
+                    if DISKS and self._disk_guards:
+                        DISKS.guard_location(STORAGE.local_path(query.uri), self._disk_guards)
                     result = self.model.execute_query(query, token)
                     error = None
                 except Exception as caught:
@@ -1222,7 +1423,7 @@ if GTK_AVAILABLE:
 
         def _manage_space(self, snapshot):
             inv = snapshot.inventory
-            text = ["复制到“我的存储”时，小文件优先使用固态盘，512 MiB 及以上优先选择剩余空间充足的磁盘。每个空间至少保留 5% 或 256 MiB。"]
+            text = ["手动选择“复制到我的存储”时，小文件优先使用固态盘，512 MiB 及以上优先选择剩余空间充足的磁盘。每个空间保留 5% 和 256 MiB 中较大者。"]
             for root in inv.eligible:
                 text.append("%s  ·  %s  ·  可分配 %s" % (root.path.name, "SSD" if root.fast else "HDD",
                                                          GLib.format_size(root.budget)))
@@ -1230,8 +1431,13 @@ if GTK_AVAILABLE:
                 text.append("当前没有可自动分配的空间，可使用主文件夹。")
             if inv.offline or inv.invalid:
                 text.append("存在离线空间或配置异常，自动分配已暂停。")
+            manager = Path("/usr/local/bin/ming-storage-plan").is_file()
+            if manager:
+                text.append("应用自动保存需另行授权。可按用途查看实际目录、设置首选盘或关闭分配。")
             dialog = Adw.MessageDialog(transient_for=self, heading="管理空间", body="\n\n".join(text))
             dialog.add_response("close", "关闭")
+            if manager:
+                dialog.add_response("policy", "自动保存")
             dialog.add_response("large", "大文件")
             dialog.add_response("join", "加入文件夹")
             dialog.set_response_enabled("join", not inv.invalid and not inv.offline)
@@ -1240,7 +1446,9 @@ if GTK_AVAILABLE:
             dialog.set_close_response("close")
 
             def selected(_dialog, key):
-                if key == "large":
+                if key == "policy":
+                    Gio.Subprocess.new(["/usr/local/bin/ming-storage-plan"], Gio.SubprocessFlags.NONE)
+                elif key == "large":
                     self.navigate(STORAGE.LARGE)
                 elif key == "join":
                     self._choose_storage()
@@ -1265,7 +1473,7 @@ if GTK_AVAILABLE:
                     return
                 path = Path(file.get_path())
                 self._confirm_storage("加入我的存储", str(path) +
-                    "\n\n此文件夹会加入搜索和自动分配。不会移动现有文件或修改磁盘分区。"
+                    "\n\n此文件夹会加入搜索和手动复制。应用自动保存需另行授权，不会移动已有文件或修改分区。"
                     "外接设备、系统盘和只读空间不支持加入。",
                     lambda: STORAGE.join_folder(Path.home(), path))
 
@@ -1464,6 +1672,8 @@ if GTK_AVAILABLE:
                 self.open_item(file_object.item)
 
         def open_item(self, item):
+            if not self._live_location(item.uri):
+                return
             if item.is_directory:
                 self.navigate(item.uri)
                 return
@@ -1703,6 +1913,9 @@ if GTK_AVAILABLE:
                 return Path.home().as_uri()
             if uri in STORAGE.TITLES or uri == MODEL.TRASH_URI:
                 return None
+            local = STORAGE.local_path(uri)
+            if local and any(point == local or point in local.parents for point in self._readonly_points):
+                return None
             return uri
 
         def _show_background_menu(self, widget, x, y):
@@ -1752,7 +1965,7 @@ if GTK_AVAILABLE:
             def response(chooser, response_id):
                 if response_id == Gtk.ResponseType.OK:
                     app_info = chooser.get_app_info()
-                    if app_info:
+                    if app_info and self._live_location(item.uri):
                         try:
                             app_info.launch([file], None)
                         except GLib.Error as error:
@@ -1802,6 +2015,8 @@ if GTK_AVAILABLE:
             dialog.present()
 
         def _new_office_file(self, kind):
+            if not self._live_location(self._write_uri()):
+                return
             directory = STORAGE.local_path(self._write_uri())
             if directory is None or OFFICE is None:
                 self.toast("请选择本地文件夹，并确认系统办公模板已安装。")
@@ -1919,6 +2134,9 @@ if GTK_AVAILABLE:
             dialog.present()
 
         def perform_operation(self, name, *args):
+            if any(isinstance(arg, str) and arg.startswith("file:") and not self._live_location(arg)
+                   for arg in args):
+                return
             if self.operation_token:
                 self.toast("正在处理其他文件，请稍后再试或先取消。")
                 return

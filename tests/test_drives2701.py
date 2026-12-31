@@ -1,9 +1,10 @@
 """Only fake block descriptions and private directories, never scan the host."""
+import ast
 import os
 from pathlib import Path
 from types import SimpleNamespace
 import sys
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "assets"))
@@ -91,6 +92,72 @@ class PhysicalDrives(unittest.TestCase):
                     disks.guard_location(point / "existing", guards)
                 with self.assertRaisesRegex(ValueError, "分区已改变"):
                     disks.open_location(fake, item)
+
+
+class FileManagerEntry(unittest.TestCase):
+    """Use the actual GTK callbacks with deterministic test dialogs and workers."""
+    def setUp(self):
+        source = Path(__file__).resolve().parents[1] / "assets/ming-files.py"
+        tree = ast.parse(source.read_bytes())
+        cls = next(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "MingFiles")
+        cls.body = [n for n in cls.body if getattr(n, "name", None) in
+                    {"_scan_disks", "_open_volume", "_on_sidebar_activated", "_write_uri"}]
+        cls.bases = []
+        self.dialog = Mock()
+        self.workers = []
+        self.disks = Mock()
+        self.disks.preview_only.return_value = False
+        context = dict(DISKS=self.disks, Path=Path, Adw=SimpleNamespace(MessageDialog=self.dialog),
+                       threading=SimpleNamespace(Thread=lambda target, daemon:
+                                                 SimpleNamespace(start=lambda: self.workers.append(target))),
+                       GLib=SimpleNamespace(idle_add=lambda fn, value: fn(value)))
+        exec(compile(ast.Module(body=[cls], type_ignores=[]), str(source), "exec"), context)
+        self.w = w = context["MingFiles"]()
+        w._disk_loading = w._disk_again = w._watchers_stopped = w.has_location = w.pending_query = False
+        w._disk_guards, w._readonly_points = {}, set()
+        w.refresh_sidebar, w.toast, w.navigate = Mock(), Mock(), Mock()
+        w.model = SimpleNamespace(current_uri="ming:///home")
+        w._storage_task = lambda title, action, callback: callback(action(Mock(), None))
+        self.before = disks.parse(fixture(), lambda _: 36)
+
+    def test_cancellation_does_not_mount_and_confirmation_opens_same_window(self):
+        item = self.before.volumes[0]
+        self.w._on_sidebar_activated(None, SimpleNamespace(disk_entry=item, disk_snapshot=self.before))
+        dialog = self.dialog.return_value
+        dialog.set_default_response.assert_called_once_with("cancel")
+        dialog.add_response.assert_any_call("open", "只读打开")
+        respond = dialog.connect.call_args.args[1]
+        respond(dialog, "cancel")
+        self.disks.open_location.assert_not_called()
+        self.disks.open_location.return_value = ("/media/test/资料", 77)
+        respond(dialog, "open")
+        self.disks.open_location.assert_called_once_with(self.before, item, True)
+        self.w.navigate.assert_called_once_with(Path("/media/test/资料").as_uri())
+        self.assertEqual(self.w._disk_guards, {Path("/media/test/资料"): 77})
+        self.assertEqual(self.w._readonly_points, {Path("/media/test/资料")})
+
+    def test_locked_device_never_offers_mount(self):
+        item = next(item for item in self.before.volumes if item["state"] == "encrypted")
+        self.w._open_volume(self.before, item)
+        self.w.toast.assert_called_once_with(item["reason"])
+        self.disks.open_location.assert_not_called()
+        self.dialog.assert_not_called()
+
+    def test_refresh_drops_stale_probe_and_never_publishes_after_close(self):
+        self.disks.snapshot.side_effect = ["old", "current", "late"]
+        self.w._scan_disks()
+        for _ in range(5):
+            self.w._scan_disks()
+        self.assertEqual(len(self.workers), 1)
+        self.workers.pop()()
+        self.w.refresh_sidebar.assert_not_called()
+        self.workers.pop()()
+        self.w.refresh_sidebar.assert_called_once_with(probe=False)
+        self.assertEqual(self.w._disk_snapshot, "current")
+        self.w._scan_disks()
+        self.w._watchers_stopped = True
+        self.workers.pop()()
+        self.assertEqual(self.w._disk_snapshot, "current")
 
 
 if __name__ == "__main__":
