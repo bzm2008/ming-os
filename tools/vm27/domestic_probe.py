@@ -10,6 +10,7 @@ import tempfile
 import time
 
 import domestic_guest as guest
+from initial_owner import bind_fixture, username
 from update_fixture import appliance, identity, require
 
 
@@ -140,7 +141,7 @@ def prepare(vm):
         payload["plan.json"] = json.dumps(vm.plan).encode()
         for name, value in payload.items():
             target = str(guest.ROOT / name)
-            g.write(target, value)
+            g.write(target, bind_fixture(vm, value) if name.endswith(".py") else value)
             g.chmod(0o644, target)
         command = f'/usr/bin/python3 -IB {guest.PROBE} {build["build_id"]} {vm.plan["app"]}'
         g.write(guest.ENTRY, ("[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\n"
@@ -163,7 +164,7 @@ After=local-fs.target {MOUNT}
 Before=display-manager.service
 [Service]
 Type=simple
-User=mingtester
+User={username(vm)}
 RuntimeDirectory=ming-qa-domestic
 RuntimeDirectoryMode=0700
 ExecStart={command} relay

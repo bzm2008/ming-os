@@ -20,6 +20,7 @@ import install_diagnosis as wps_diag
 import vm_evidence as evidence
 import vm_scope as scope
 import wps_cycle as cycle
+from initial_owner import bind_fixture, fixture_paths
 from update_fixture import appliance, require
 
 guest = lab.guest
@@ -226,8 +227,8 @@ def sensitive_inventory(g):
         "keyrings": ("/usr/share/keyrings", "/etc/apt/keyrings", "/etc/apt/trusted.gpg.d", "/etc/apt/trusted.gpg"),
         "policy": ("/etc/sudoers", "/etc/sudoers.d", "/etc/polkit-1", "/usr/share/polkit-1", "/etc/pam.d"),
         "startup": ("/etc/xdg/autostart", "/etc/cron.d", "/usr/lib/systemd/system", "/usr/lib/systemd/user",
-                    "/etc/systemd/system", "/etc/systemd/user", "/home/mingtester/.config/autostart",
-                    "/home/mingtester/.config/systemd/user")}
+                    "/etc/systemd/system", "/etc/systemd/user", str(guest.HOME / ".config/autostart"),
+                    str(guest.HOME / ".config/systemd/user"))}
     result = {}
     for label, roots in groups.items():
         snapshot = {}
@@ -289,13 +290,13 @@ def prepare(vm):
     with appliance(vm, False) as (g, _):
         path = str(vm_guest.ENTRY_SCRIPT)
         require(not g.exists(path) and not g.is_symlink(path) and g.realpath(str(guest.ROOT)) == str(guest.ROOT), "fixture")
-        body = (HERE / "vm_guest.py").read_bytes()
+        body = bind_fixture(vm, (HERE / "vm_guest.py").read_bytes())
         g.write(path, body)
         g.chmod(0o644, path)
         require(g.read_file(path) == body and g.statns(path)["st_uid"] == 0, "fixture readback")
         picker = str(guest.ROOT / "picker.py")
         require(not g.exists(picker) and not g.is_symlink(picker), "picker target")
-        source = (HERE.parent / "wps27/picker.py").read_bytes()
+        source = bind_fixture(vm, (HERE.parent / "wps27/picker.py").read_bytes())
         g.write(picker, source)
         g.chmod(0o644, picker)
         require(g.read_file(picker) == source and g.statns(picker)["st_uid"] == 0, "picker readback")
@@ -510,6 +511,15 @@ def no_session(vm, phase):
 
 
 def exercise(vm, secret):
+    require(bool(vm.fresh_owner) == (vm.report["version"] == "27.0.1"), "installed account profile")
+    with fixture_paths(vm, (guest, ("HOME", "MARKER", "JOURNAL")),
+                        (vm_guest, ("CACHE",)), (cycle.guard, ("USER_HOME",)),
+                        (cycle, ("BOOT_MARKER",)), (evidence, ("QA_HOME",))):
+        with patch.dict(evidence.LOGS, journal=str(guest.JOURNAL)):
+            exercise_bound(vm, secret)
+
+
+def exercise_bound(vm, secret):
     import run
     import owner_probe
     owner_probe.bound(vm, "installed")
@@ -604,6 +614,8 @@ def reviewed_failure(error):
     # filename, traceback string, guest-provided value or exception message.
     locations = {str(HERE / name): role for name, role in (
         ("vm_run.py", "host"), ("wps_cycle.py", "disk"), ("wps_protection.py", "guard"))}
+    locations.update({str(ROOT / "tools/vm27" / name): role for name, role in (
+        ("domestic_probe.py", "fixture"), ("update_fixture.py", "appliance"), ("vendor_probe.py", "product"))})
     result = []
     frame = error.__traceback__
     while frame is not None:
@@ -707,6 +719,8 @@ def main(folder, app):
         except Exception as exc:
             if plan.get(cycle.guard.MODE):
                 vm.report["protected_failure_locations"] = reviewed_failure(exc)
+            elif report["version"] == "27.0.1":
+                vm.report["offline_fixture_failure_locations"] = reviewed_failure(exc)
             raise
         finally:
             vm.stop()

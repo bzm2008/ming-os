@@ -22,6 +22,7 @@ import owner_probe
 import run
 from update_fixture import appliance, identity
 from workspace_probe import verify_oobe
+from initial_owner import bind_fixture, fixture_paths
 from domestic_probe import verify_indexes
 from selection import APPS, selected_request, catalog_entry, admission_allowed, require, steam_preflight_valid
 import guest
@@ -78,7 +79,7 @@ def verified_payload(vm, g):
         require(g.is_file(path) and g.realpath(path) == path and g.statns(path)['st_uid'] == 0
                 and g.read_file(path) == expected, 'product payload differs')
     require(g.is_file('/usr/bin/lxpolkit') and not g.exists('/etc/polkit-1/rules.d/47-ming-live.rules'), 'authorization policy')
-    verify_oobe(g)
+    verify_oobe(g, vm)
     return {path: g.checksum('sha256', path) for path in IMMUTABLE}
 
 
@@ -133,14 +134,14 @@ def prepare(vm):
                    ('fixture_user.py', 'check_session.py')]
         for source in sources:
             path = str(guest.ROOT / source.name)
-            g.write(path, source.read_bytes())
+            g.write(path, bind_fixture(vm, source.read_bytes()))
             g.chmod(0o644, path)
         path = str(guest.ROOT / 'plan.json')
         g.write(path, json.dumps(plan).encode())
         g.chmod(0o644, path)
         command = '/usr/bin/python3 -IB %s %s %s' % (guest.PROBE, build['build_id'], vm.package)
         g.write(ENTRY, ('[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\nName=Catalog test session\nExec=' + command + '\n').encode())
-        g.write(UNIT, ('''[Unit]
+        g.write(UNIT, bind_fixture(vm, ('''[Unit]
 Description=Disposable catalog progress relay
 ConditionVirtualization=vm
 After=local-fs.target
@@ -156,7 +157,7 @@ NoNewPrivileges=yes
 StandardInput=null
 StandardOutput=file:/dev/ttyS0
 StandardError=null
-''').encode())
+''').encode()))
         for path in (ENTRY, UNIT):
             g.chmod(0o644, path)
         g.ln_s('../' + Path(UNIT).name, LINK)
@@ -365,6 +366,12 @@ def host_readback(vm, phase, completed):
 
 
 def exercise(vm, secret):
+    require(bool(vm.fresh_owner) == (vm.report['version'] == '27.0.1'), 'isolated initial account profile')
+    with fixture_paths(vm, (guest, ('HOME', 'JOURNAL', 'MARKER')), (blender_usage, ('MODEL',))):
+        exercise_bound(vm, secret)
+
+
+def exercise_bound(vm, secret):
     owner_probe.bound(vm, 'installed')
     run.normal_power(vm, 'shutdown')
     prepare(vm)

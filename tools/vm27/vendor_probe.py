@@ -179,8 +179,12 @@ def verify_payload(vm, g):
                 ("/usr/local/lib/ming-os/ming_portal27.py","ming_portal27.py")):
             require(g.is_file(dest) and dest==g.realpath(dest) and g.statns(dest)["st_uid"]==0
                     and g.read_file(dest)==(vm.source/"assets"/source).read_bytes(),"privacy code mismatch")
+    account_home = guest.HOME
+    if getattr(vm, "fresh_owner", False):
+        from initial_owner import path_for
+        account_home = path_for(vm, account_home)
     require(g.is_file("/usr/bin/lxpolkit") and not g.exists("/etc/polkit-1/rules.d/47-ming-live.rules")
-            and json.loads(g.read_file(str(guest.HOME / ".config/ming/settings.json")))["oobe"]["completed"] is True,
+            and json.loads(g.read_file(str(account_home / ".config/ming/settings.json")))["oobe"]["completed"] is True,
             "account or authorization policy")
 
 

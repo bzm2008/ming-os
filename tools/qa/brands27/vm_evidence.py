@@ -10,6 +10,7 @@ import subprocess
 import tarfile
 
 
+QA_HOME = Path("/home/mingtester")
 LOGS = {"installer": "/var/log/ming-package-installer.log", "apt": "/var/log/apt/term.log",
         "dpkg": "/var/log/dpkg.log", "journal": "/home/mingtester/.local/state/ming-os/store/transactions.jsonl"}
 STATES = ("configuration_pending", "application_running", "installed", "installed_without_launcher", "installed_with_refresh_warning", "package_busy",
@@ -93,7 +94,7 @@ def private_read(g, key):
     path = LOGS[key]
     if not g.is_file(path):
         return b""
-    owner = g.statns("/home/mingtester")["st_uid"] if key == "journal" else 0
+    owner = g.statns(str(QA_HOME))["st_uid"] if key == "journal" else 0
     info = g.statns(path)
     if (g.realpath(path) != path or info["st_uid"] != owner or info["st_nlink"] != 1
             or not stat.S_ISREG(info["st_mode"]) or not 0 <= info["st_size"] < 16*1024**2):

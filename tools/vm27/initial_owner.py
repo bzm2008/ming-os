@@ -1,4 +1,5 @@
 """Closed, disposable owner and image binding for the no-form installation flow."""
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -60,6 +61,19 @@ def bind_fixture(vm, payload):
     # inputs. A fresh login must never rewrite the preserved upgrade user.
     require(isinstance(payload, bytes), 'fixture bytes')
     return payload.replace(PRIOR.encode(),FRESH.encode()) if fresh(vm) else payload
+
+
+@contextmanager
+def fixture_paths(vm, *groups):
+    """Bind declared QA paths for one disposable guest; restore even on failure."""
+    with ExitStack() as cleanup:
+        for module, keys in groups:
+            for field in keys:
+                original = getattr(module, field)
+                mapped = path_for(vm, original)
+                cleanup.callback(setattr, module, field, original)
+                setattr(module, field, str(mapped) if isinstance(original, str) else mapped)
+        yield
 
 
 def valid_setup(text):

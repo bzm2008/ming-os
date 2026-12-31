@@ -7,6 +7,7 @@ import stat
 
 import wps_protection as guard
 from wps_protection import need
+from initial_owner import bind_fixture
 
 
 UNIT_DIR = Path("/etc/systemd/system")
@@ -251,7 +252,7 @@ def prepare(g, vm, build):
     product(g, vm)
     need(not g.get_network() and vm.proc.poll() == 0
          and json.loads(g.read_file(str(guard.ROOT / "plan.json"))) == vm.plan)
-    script = Path(__file__).with_name("wps_protection.py").read_bytes()
+    script = bind_fixture(vm, Path(__file__).with_name("wps_protection.py").read_bytes())
     install_fixture(g, guard.SCRIPT, script)
     need(not any(exists(g, p) for p in (guard.DEPLOY, guard.SAMPLE_BASELINE, guard.INSTALLED,
                                        guard.ARM, guard.CANCEL, guard.proof_path("reopen"),
@@ -271,7 +272,7 @@ def prepare(g, vm, build):
     install_fixture(g, guard.ARM, home_id.encode())
     for name in (guard.SEED, guard.SERVICE):
         path = UNIT_DIR / name
-        install_fixture(g, path, guard.unit(name == guard.SEED))
+        install_fixture(g, path, bind_fixture(vm, guard.unit(name == guard.SEED)))
         link = UNIT_DIR / "multi-user.target.wants" / name
         need(not exists(g, link) and g.realpath(str(link.parent)) == str(link.parent))
         g.ln_s("../" + name, str(link))
