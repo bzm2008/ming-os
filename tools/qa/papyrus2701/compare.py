@@ -22,6 +22,7 @@ for view, case in pairs:
     values = {"home_widget_count_delta": candidate["home_widget_count"] - baseline["home_widget_count"],
               "home_frame_same_pixels": baseline["home_frame_sha256"] == candidate["home_frame_sha256"],
               "editor_frame_same_pixels": baseline["editor_frame_sha256"] == candidate["editor_frame_sha256"]}
+    assert values["home_frame_same_pixels"] and values["editor_frame_same_pixels"], (view, case, values)
     for name in ("construct_ms", "first_draw_ms", "first_editor_visible_ms"):
         values[name] = {"baseline": baseline[name], "candidate": candidate[name],
                         "delta": round(candidate[name] - baseline[name], 3)}

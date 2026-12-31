@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           test "$(git -C papyrus-baseline rev-parse HEAD)" = aea70b2b6331f1e987dbbbea2c61446636e960e2
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq 'lazy-editor-01' tools/qa/papyrus2701/request
+          grep -Fxq 'lazy-editor-02' tools/qa/papyrus2701/request
           docker build --build-arg QA_UID="$(id -u)" -t papyrus2701-lab - <tools/qa/lists27/Dockerfile
           mkdir -m700 "$RUNNER_TEMP/papyrus2701"
           {

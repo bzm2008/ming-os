@@ -84,7 +84,10 @@ library = Library()
 seed = library.create("docx", "合成验收 Memo", {"blocks": [{"style": "paragraph", "text": "本地测试"}]})
 library.create("xlsx", "合成表格", blank("xlsx"))
 with closing(library.connect()) as connection, connection:
-    connection.execute("UPDATE docs SET updated=?", ("2024-01-02T03:04:05+00:00",))
+    # Library sorts timestamp ties by random document UUID. Reproduce the
+    # same user-visible order across independent data directories.
+    connection.execute("UPDATE docs SET updated=CASE kind WHEN 'docx' THEN ? ELSE ? END",
+                       ("2024-01-02T03:04:05+00:00", "2024-01-02T03:03:05+00:00"))
 assert stat.S_IMODE(library.db.stat().st_mode) == 0o600
 
 
