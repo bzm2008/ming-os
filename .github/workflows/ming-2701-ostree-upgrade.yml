@@ -1,0 +1,87 @@
+name: Ming 27.0.1 offline cross-release native tree boot
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/ostree2701/upgrade-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  native-upgrade:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check contracts
+        run: |
+          python3 -B tests/test_ostree2701_installed.py
+          python3 -B tests/test_ostree_upgrade2701.py
+      - name: Pull only the pinned image jobs from this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+          for side in old new; do
+            read -r run sha digest size <<< "$(python3 -B tools/qa/ostree2701/upgrade/identity.py "$side")"
+            [[ "$run" =~ ^[1-9][0-9]{5,15}$ && "$sha" =~ ^[a-f0-9]{40}$ ]]
+            if [[ "$side" == old ]]; then
+              dest=installed-source
+              branch=codex/ming-os-27-release
+              workflow=.github/workflows/ming-27-iso.yml
+            else
+              dest=native-patch
+              branch=codex/ming-os-27-0-1
+              workflow=.github/workflows/ming-2701-iso.yml
+            fi
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg ref "$branch" --arg path "$workflow" '
+              .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .event=="push" and
+              .head_branch==$ref and .path==$path'
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e '
+              any(.jobs[]; .name=="image" and .conclusion=="success")'
+            gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/$dest"
+            jq -e --arg sha "$sha" --arg digest "$digest" --argjson size "$size" '
+              .source_commit==$sha and .iso_sha256==$digest and .iso_size==$size and
+              .profile=="release-candidate" and .release_eligible==true and .architecture=="amd64"' \
+              "$RUNNER_TEMP/$dest/build.json"
+          done
+      - name: Prepare the separate maintenance guest without access to either candidate
+        timeout-minutes: 12
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          mkdir -m700 "$RUNNER_TEMP"/{native-tools,native-evidence}
+          sudo apt-get -qq update
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils \
+            seabios xorriso fdisk e2fsprogs python3-guestfs python3-pil tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -yqq install --no-install-recommends linux-image-virtual
+          fi
+          docker run --rm --security-opt=no-new-privileges \
+            -v "$PWD/tools/qa/ostree2701/installed:/src:ro" -v "$PWD/tools/qa/ostree2701/upgrade:/upgrade:ro" \
+            -v "$RUNNER_TEMP/native-tools:/out" \
+            debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash /src/build
+          df -h "$RUNNER_TEMP"
+      - name: Install C23, update to C04 on B, reject once, roll back and remove the boot addon
+        timeout-minutes: 48
+        run: |
+          set -Eeuo pipefail
+          sudo unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            GITHUB_RUN_ID="$GITHUB_RUN_ID" GITHUB_SHA="$GITHUB_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            LIBGUESTFS_BACKEND=direct /usr/bin/python3 -B tools/qa/ostree2701/upgrade/pilot.py
+          jq -e '.passed and .same_process_fallback and .original_boot_restored and .addon_removed
+                 and (.reads|length==7) and (.session|length==6) and (.disk_only|length==6)
+                 and (.native_checks|length==3) and .repo_growth_bytes>0 and .optical_bootstrap==false' \
+            "$RUNNER_TEMP/native-evidence/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2701-ostree-upgrade
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/native-evidence/report.json
+            ${{ runner.temp }}/native-evidence/*-files.png

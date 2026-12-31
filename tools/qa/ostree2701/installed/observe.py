@@ -90,7 +90,8 @@ def appliance(vm, write=False):
 
 def inspect(vm, stage):
     first = stage == "installed"
-    changed = stage not in ("installed", "fallback")
+    upgrade = getattr(vm, "upgrade", None)
+    changed = stage not in ("installed", "baseline", "fallback")
     with appliance(vm, write=first) as (g, parts):
         boot = preservation_checks.boot_guard(g, parts)
         g.mount_ro(parts["A"], "/")
@@ -102,14 +103,18 @@ def inspect(vm, stage):
             vm.report.update(boot=boot, files=files)
         require((boot, files, credentials) == vm.original, "original slot or owner changed")
         g.mount_ro(parts["B"], "/")
-        if first:
+        if first or stage == "baseline":
             require(set(g.ls("/")) <= {"lost+found"}, "standby not empty")
         else:
             root = "/ostree/deploy/ming/deploy/" + vm.commit + ".0"
+            if upgrade:
+                upgrade.verify_tree(vm, g, root)
+                files = vm.patch_files
             require(g.realpath(root) == root and g.is_dir(root)
                     and all(g.checksum("sha256", root + name) == digest for name, digest in files.items()),
                     "deployment mismatch")
-            require(b"next_entry=\n" in g.read_file("/boot/grub/grubenv"), "trial not consumed")
+            token = b"qa_next=\n" if upgrade else b"next_entry=\n"
+            require(token in g.read_file("/boot/grub/grubenv"), "trial not consumed")
         g.umount_all()
         (g.mount if first else g.mount_ro)(parts["home"], "/")
         receipt = continuity_checks.first_run_proof(g, vm.report["media"])
@@ -140,6 +145,8 @@ def inspect(vm, stage):
             actual[name] = proof
         vm.report["reads"][stage] = dict(uid=uid, gid=gid, profile_inode=owner["st_ino"],
                                           files=actual, first_setup_unchanged=True, boot_unchanged=True)
+        if upgrade:
+            upgrade.profile(vm, g, stage, uid, gid)
     save(vm, stage + "-readback")
 
 
@@ -156,6 +163,9 @@ def control(vm, phase):
            "-device", "virtio-blk-pci,drive=installed,serial=MINGQA-INSTALLED",
            "-append", "root=/dev/vda rootfstype=ext4 rw quiet console=ttyS0 panic=1 init=/init "
                       + "ming.phase=" + phase + " ming.ids=" + ",".join(vm.ids.values())]
+    upgrade = getattr(vm, "upgrade", None)
+    if upgrade:
+        upgrade.controller_args(vm, phase, cmd)
     result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=1150)
     rows = result.stdout.decode(errors="replace").splitlines()
     for row in rows:
@@ -173,9 +183,12 @@ def control(vm, phase):
     if phase == "seed":
         entries = {e["stage"]: e for e in vm.report["events"]}
         vm.commit = entries["deployed"]["commit"]
+        kernel = vm.report["boot"]["/ming-slots/A/vmlinuz"]
+        if upgrade:
+            kernel = upgrade.deployed(vm, entries)
         require(entries["signature"]["commit"] == vm.commit and entries["signature"]["wrong_key_rejected"]
                 and entries["deployed"]["fsck"]
-                and entries["boot-assets"]["linux"] == vm.report["boot"]["/ming-slots/A/vmlinuz"], "identity")
+                and entries["boot-assets"]["linux"] == kernel, "identity")
 
 
 def firmware(vm, stage):
@@ -184,6 +197,9 @@ def firmware(vm, stage):
     vm.terminal_events = []
     vm.virgl_phase = None
     serial = vm.work / (stage + ".serial")
+    upgrade = getattr(vm, "upgrade", None)
+    media_args = ["-boot", "order=c,strict=on"] if upgrade else [
+        "-cdrom", TOOLS / "selector.iso", "-boot", "order=d,strict=on"]
     vm.proc = subprocess.Popen([
         "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "4096",
         "-smp", "4", "-vga", "std", "-display", "none", "-nic", "none",
@@ -191,7 +207,7 @@ def firmware(vm, stage):
         "-serial", f"file:{serial}", "-smbios", "type=1,manufacturer=QEMU,product=MingTreeInstalled",
         "-drive", f"if=none,id=target,file={vm.disk},format=qcow2",
         "-device", "virtio-blk-pci,drive=target,serial=MINGQA-INSTALLED",
-        "-cdrom", TOOLS / "selector.iso", "-boot", "order=d,strict=on"], stdin=subprocess.DEVNULL)
+        *media_args], stdin=subprocess.DEVNULL)
     for _ in range(150):
         vm.alive()
         if vm.monitor.exists():
@@ -204,9 +220,11 @@ def firmware(vm, stage):
     require("QMP" in json.loads(vm.stream.readline()), "missing monitor")
     vm.call("qmp_capabilities")
     disks = [d["inserted"] for d in vm.call("query-block") if "inserted" in d]
-    require(vm.call("query-kvm")["enabled"] is True and len(disks) == 2
-            and {(d["file"], d["ro"]) for d in disks} == {(str(vm.disk), False),
-                                                           (str(TOOLS / "selector.iso"), True)}, "wrong media")
+    expected_media = {(str(vm.disk), False)}
+    if not upgrade:
+        expected_media.add((str(TOOLS / "selector.iso"), True))
+    require(vm.call("query-kvm")["enabled"] is True and len(disks) == len(expected_media)
+            and {(d["file"], d["ro"]) for d in disks} == expected_media, "wrong media")
     deadline = time.monotonic() + 125
     final = "MING_TREE_PICK_A" if stage == "fallback" else "MING_TREE_OK"
     while time.monotonic() < deadline:
@@ -225,7 +243,10 @@ def firmware(vm, stage):
     expected += ["MING_TREE_REJECT", "MING_TREE_BIOS", "MING_TREE_PICK_A"] if stage == "fallback" else ["MING_TREE_OK"]
     require(labels == expected and "MING_TREE_ROOT " + vm.commit in text, "firmware did not enter selected tree")
     records = {path: value for value, path in re.findall(r"MING_TREE_FILE ([0-9a-f]{64}) +(/[^\s]+)", text)}
-    require(records == vm.report["files"], "booted programs differ")
+    if upgrade:
+        upgrade.live(vm, stage, records, text)
+    else:
+        require(records == vm.report["files"], "booted programs differ")
 
 
 def exercise(vm, secret):
@@ -235,14 +256,25 @@ def exercise(vm, secret):
     free = shutil.disk_usage(vm.work).free
     vm.report["free_before_deploy"] = free
     require(free >= 9 * 1024**3, "insufficient disposable runner space")
-    control(vm, "seed")
-    for stage in ("fallback", "trial", "rollback", "return"):
+    upgrade = getattr(vm, "upgrade", None)
+    stages = ("fallback", "trial", "rollback", "return")
+    if upgrade:
+        stages = ("baseline", *stages, "restored")
+    for stage in stages:
+        if stage == "fallback":
+            control(vm, "seed")
+            if upgrade:
+                upgrade.addon(vm, remove=False)
+        if stage == "restored":
+            upgrade.addon(vm, remove=True)
         if stage in ("trial", "return"):
             control(vm, stage)
         save(vm, "boot-" + stage)
-        if stage == "rollback":
+        if stage in ("baseline", "rollback", "restored"):
             vm.boot(stage)
             require(vm.call("query-kvm")["enabled"], "missing KVM")
+            if upgrade:
+                upgrade.plain_boot(vm, stage)
         else:
             firmware(vm, stage)
         save(vm, "greeter-" + stage)
@@ -270,11 +302,13 @@ def exercise(vm, secret):
             require(any(e["event"] == "RESET" and e["data"].get("guest") for e in events), "no guest reset")
             vm.report["same_process_fallback"] = True
         inspect(vm, stage)
+    if upgrade:
+        upgrade.finish(vm)
     vm.report["passed"] = True
     save(vm, "complete")
 
 
-def main():
+def main(upgrade=None):
     require(__debug__ and sys.platform == "linux" and os.geteuid() == 0 and owner_probe.private_network()
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
@@ -300,6 +334,9 @@ def main():
                          media=info, tools=(TOOLS / "versions").read_text(), events=[], reads={}, firmware={},
                          public_update=False, physically_installed=False, production_grub_replaced=False,
                          secure_boot=False, network=False)
+        if upgrade:
+            vm.upgrade = upgrade
+            upgrade.prepare(vm)
         save(vm, "install")
         try:
             with patch.object(ab_probe, "exercise_apps", exercise):
