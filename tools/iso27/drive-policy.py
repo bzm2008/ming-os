@@ -67,9 +67,14 @@ def fingerprint(device):
 # The guided installer declares requiredStorage: 28. The partition
 # module alone can truncate the last volume when the device is too small.
 GUIDED_MIN_BYTES = 28 * 1024**3
+MANUAL_ROOT_MIN_BYTES = 16 * 1024**3
 
 
 class InsufficientCapacity(ValueError):
+    pass
+
+
+class InvalidManualTarget(ValueError):
     pass
 
 
@@ -91,10 +96,19 @@ def planned(storage, policy, identify=fingerprint):
         else:
             expect(value("mingPlannedLoader") in ("", None))
     else:
-        # Preserving other partitions must never silently take the erase path.
-        expect(value("mingErase") is not True)
-        if not Path("/sys/firmware/efi").is_dir():
-            expect(value("mingPlannedLoader") in (device, "", None))
+        # Format only a user-confirmed plan. A valid-looking disk alone does
+        # not prove which partition was selected as / or which ESP is reused.
+        raw_bytes = value("mingManualRootBytes")
+        if not (value("mingErase") is not True and value("mingManual") is True
+                and value("mingManualRootDisk") == device and value("mingManualRootExt4") is True
+                and type(raw_bytes) is str and re.fullmatch(r"[1-9][0-9]{0,19}", raw_bytes)
+                and MANUAL_ROOT_MIN_BYTES <= int(raw_bytes) <= info["sectors"] * 512):
+            raise InvalidManualTarget("manual ext4 root is not bound to the selected disk")
+        if Path("/sys/firmware/efi").is_dir():
+            if value("mingManualEspDisk") != device or value("mingManualEspSafe") is not True:
+                raise InvalidManualTarget("manual EFI mount is unsafe")
+        elif value("mingPlannedLoader") != device:
+            raise InvalidManualTarget("manual BIOS loader must target the root disk")
     return dict(info, policy=policy)
 
 
@@ -150,8 +164,7 @@ def verify_mounted(storage, info, parent=mount_parent):
         paths += [root/"boot/efi"]
     else:
         loader = storage.value("bootLoader")
-        if info["policy"] == "legacy_mbr" or loader:
-            expect(type(loader) is dict and loader.get("installPath") == info["device"])
+        expect(type(loader) is dict and loader.get("installPath") == info["device"])
     expect(all(parent(path) == info["node"] for path in paths))
 
 

@@ -141,7 +141,7 @@ def _help():
     body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, width_request=290,
                    margin_start=10, margin_end=10, margin_top=8, margin_bottom=8)
     for title, detail in (
-            ("想保留原有系统", "选择手动分区，使用空闲空间。请勿删除或格式化需要保留的分区。"),
+            ("想保留原有系统", "选择手动分区，编辑已有 ext4 分区（至少 16 GiB），将挂载点设为 /，或从空闲空间新建分区。安装会写入所选根分区；不要格式化需要保留的分区。UEFI 下将同一磁盘的 EFI 分区挂载到 /boot/efi，不要格式化 EFI 分区。"),
             ("准备全新安装", "只在确认目标磁盘上的所有数据都不再需要时选择清空。请先备份文件。"),
             ("还没准备好", "点击“继续试用”返回桌面，可稍后重新打开安装向导。")):
         body.append(_label(title, "strong"))
@@ -235,7 +235,7 @@ def build_page(window, compact, uefi, graphics_hint):
         boot.append(_label(graphics_hint, "hint", wrap=True))
     body.append(boot)
 
-    preserve = _choice("保留现有系统，手动分区", "自行选择空闲空间。此方式不提供大版本双槽升级。",
+    preserve = _choice("保留现有系统，手动分区", "可选空闲空间或已有 ext4 分区（至少 16 GiB），不支持大版本双槽升级。",
                        "view-grid-symbolic", compact)
     erase = _choice("清空所选磁盘，安装 Ming OS", "删除所选盘全部数据。自动建号，首次开机设置密码。",
                     "drive-harddisk-symbolic", compact, destructive=True)

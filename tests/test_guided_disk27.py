@@ -49,8 +49,9 @@ def test_preflight_capacity_before_partition_and_no_minimum_for_manual(mode, loa
     for invalid in (None, True, 0, "67108864", -1):
         with pytest.raises(ValueError):
             policy["planned"](requested, mode, lambda disk: dict(fixture(disk), sectors=invalid))
-    assert policy["planned"](state(mingErase=False), "dual_boot_preserve",
-                             lambda disk: dict(fixture(disk), sectors=2000))["sectors"]==2000
+    old_layout_size = 20 * 1024**3 // 512
+    assert policy["planned"](manual_state(), "dual_boot_preserve", lambda disk:
+                             dict(fixture(disk), sectors=old_layout_size))["sectors"] == old_layout_size
 
 
 def test_insufficient_disk_shows_actionable_message_before_partition(monkeypatch):
@@ -118,3 +119,46 @@ def test_candidate_capacity_label_and_compiled_precheck_use_same_binary_units():
     assert f"{policy['GUIDED_MIN_BYTES']//1024**3}ULL * 1024 * 1024 * 1024 / 512" in partition
     for text in (partition, wizard):
         assert f"整盘安装至少需要 {policy['GUIDED_MIN_BYTES']//1024**3} GiB" in text
+
+
+
+def manual_state(**kwargs):
+    inputs = dict(mingErase=False, mingManual=True, mingManualRootDisk=DEVICE,
+                  mingManualRootExt4=True, mingManualRootBytes=str(16*1024**3),
+                  mingManualEspDisk=DEVICE, mingManualEspSafe=True)
+    return state(**(inputs | kwargs))
+
+
+@pytest.mark.parametrize("edit", [
+    {"mingManual": False}, {"mingManual": None}, {"mingErase": True},
+    {"mingManualRootDisk": "/dev/vdb"}, {"mingManualRootExt4": False},
+    {"mingManualRootBytes": str(16*1024**3-1)}, {"mingManualRootBytes": True},
+    {"mingManualRootBytes": str(32*1024**3)}, {"mingPlannedLoader": "/dev/vdb"},
+    {"mingPlannedLoader": ""}, {"mingPlannedLoader": None},
+])
+def test_manual_bios_requires_explicit_ext4_root_and_same_disk_loader(edit):
+    with pytest.raises(ValueError):
+        policy["planned"](manual_state(**edit), "dual_boot_preserve", fixture)
+
+
+def test_manual_uefi_binds_unformatted_esp_before_writes(monkeypatch):
+    plan = policy["planned"]
+    monkeypatch.setitem(plan.__globals__, "Path", lambda _: SimpleNamespace(is_dir=lambda: True))
+    assert plan(manual_state(mingPlannedLoader=""), "dual_boot_preserve", fixture)["device"] == DEVICE
+    for edit in ({"mingManualEspDisk": "/dev/vdb"}, {"mingManualEspSafe": False},
+                 {"mingManualEspDisk": ""}, {"mingManualEspSafe": None}):
+        with pytest.raises(ValueError):
+            plan(manual_state(mingPlannedLoader="", **edit), "dual_boot_preserve", fixture)
+
+
+def test_keep_or_erase_cannot_select_automatic_replacement_or_alongside():
+    text = (ROOT/"tools/iso27/partition-policy.py").read_text()
+    assert "force_uncheck( m_grp, m_eraseButton ); // Ming preserve mode" in text
+    assert "force_uncheck( m_grp, m_replaceButton ); // Ming uses manual only" in text
+    assert "force_uncheck( m_grp, m_alongsideButton ); // Ming uses manual only" in text
+
+
+def test_installer_explains_existing_root_selection_without_suggesting_erasing_esp():
+    wizard = (ROOT/"assets/ming_install27.py").read_text()
+    assert "已有 ext4 分区" in wizard and "挂载点设为 /" in wizard
+    assert "/boot/efi" in wizard and "不要格式化 EFI" in wizard
