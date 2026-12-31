@@ -1,0 +1,95 @@
+{
+  "schema": "ming.ecology2701.desktop-research-projects.v1",
+  "projects": [
+    {
+      "id": "markflowy", "name": "MarkFlowy（Markdown 编辑器）", "repo": "drl990114/MarkFlowy", "category": "办公文档",
+      "aliases": ["MarkFlowy", "mark-flowy"], "search": ["Markdown", "写作", "笔记", "文本编辑"],
+      "asset_pattern": "^MarkFlowy_.*_amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "离线编辑并保存中文 Markdown；重开文档、升级、卸载后资料保留。两版有 detached .sig，签名公钥与实际验签另验。"
+    },
+    {
+      "id": "thoughts", "name": "思绪思维导图（Thoughts）", "repo": "wanglin2/mind-map", "category": "办公文档",
+      "aliases": ["思绪", "thoughts", "wanglin2/mind-map"], "search": ["思维导图", "脑图", "流程图", "sixu"],
+      "asset_pattern": "^thoughts_.*_amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "在无网 VM 创建中文节点、保存并重开，同一合成文件跨版本保真，检查自动更新与安装维护脚本。"
+    },
+    {
+      "id": "nextai-translator", "name": "NextAI Translator（划词翻译）", "repo": "openai-translator/openai-translator", "category": "学习教育",
+      "aliases": ["NextAI Translator", "OpenAI Translator", "openai-translator", "nextai-translator"], "search": ["翻译", "划词", "AI 翻译", "fanyi"],
+      "asset_pattern": "^NextAI[.]Translator_.*_amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "测试无密钥离线 UI、设置及错误信息；外发选中文本、电费/API 使用和全局键盘/剪贴板权限须另经授权，不实际连接 AI。"
+    },
+    {
+      "id": "folo", "name": "Folo（资讯订阅与阅读）", "repo": "RSSNext/Folo", "category": "学习教育",
+      "aliases": ["Folo", "Follow", "RSSNext/Folo", "rssnext"], "search": ["RSS", "新闻", "订阅", "阅读器"],
+      "asset_pattern": "^Folo-.*-linux-x64[.]deb$", "format": "deb", "arch_explicit": true, "tag_pattern": "^desktop/",
+      "test_boundary": "先确认许可及账户要求，隔离环境测试合成订阅及中文显示。登录墙或空窗不计正常使用，不接真实账号。"
+    },
+    {
+      "id": "appflowy", "name": "AppFlowy（知识库与项目笔记）", "repo": "AppFlowy-IO/AppFlowy", "category": "办公文档",
+      "aliases": ["AppFlowy", "App Flowy", "app-flowy"], "search": ["文档", "知识库", "团队协作", "项目管理"],
+      "asset_pattern": "^AppFlowy-.*-linux-x86_64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "本地模式建立中文文档/待办并重开；不绑定云账户，不启用付费 AI；版本升级保本地文档。"
+    },
+    {
+      "id": "noi", "name": "Noi（AI 工作台）", "repo": "lencx/Noi", "category": "AI效率",
+      "aliases": ["Noi", "lencx/Noi"], "search": ["AI", "工作台", "多模型", "网页工作区"],
+      "asset_pattern": "^noi_.*_amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "不接真实外部 AI，使用无网络或合成站点检查本地工作台、清除站点数据及跨版本本地设置。普通网页快捷方式不算原生使用。"
+    },
+    {
+      "id": "deepchat", "name": "DeepChat（多模型 AI 助手）", "repo": "ThinkInAIXYZ/deepchat", "category": "AI效率",
+      "aliases": ["DeepChat", "ThinkInAIXYZ/deepchat"], "search": ["AI", "聊天", "助手", "多模型"],
+      "asset_pattern": "^DeepChat-.*-linux-amd64[.]deb$", "format": "deb", "arch_explicit": true, "release_limit": 30,
+      "test_boundary": "两版 DEB 体积大于 300MB，2GiB 包空间与内存须实测；隔离模拟 API，仅合成材料，无真实上传、凭据或计费。"
+    },
+    {
+      "id": "logseq", "name": "Logseq（双向链接知识库）", "repo": "logseq/logseq", "category": "办公文档",
+      "aliases": ["Logseq", "Log Seq"], "search": ["双链笔记", "知识图谱", "大纲", "日记"],
+      "asset_pattern": "^Logseq-linux-x86_64-.*[.]AppImage$", "format": "appimage", "arch_explicit": true,
+      "test_boundary": "同一个合成图谱 A/B 迁移及重开，确认数据格式可回滚；不登录或打开同步。"
+    },
+    {
+      "id": "vnote", "name": "VNote（知识管理笔记）", "repo": "vnotex/vnote", "category": "办公文档",
+      "aliases": ["VNote", "vnotex/vnote"], "search": ["Markdown", "笔记", "知识库", "代码笔记"],
+      "asset_pattern": "^VNote-.*-linux-x64[.]AppImage$", "format": "appimage", "arch_explicit": true,
+      "test_boundary": "本地中文编辑、资源附件、跨版保存重开，在已有安全 AppImage 运行入口测试。"
+    },
+    {
+      "id": "readest", "name": "Readest（电子书阅读器）", "repo": "readest/readest", "category": "学习教育",
+      "aliases": ["Readest", "com.readest.spark"], "search": ["电子书", "阅读", "阅读器"],
+      "asset_pattern": "^Readest_.*_amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "已存在 Spark 同品牌，仅评估官方可替代渠道；打开合成电子书、进度保存及升级，禁联网同步。"
+    },
+    {
+      "id": "koodo-reader", "name": "Koodo Reader（电子书阅读器）", "repo": "koodo-reader/koodo-reader", "category": "学习教育",
+      "aliases": ["Koodo Reader", "koodo-reader"], "search": ["电子书", "阅读", "阅读器"],
+      "asset_pattern": "^Koodo-Reader-.*-amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "已存在 Spark 同品牌，仅评估官方可替代渠道；合成电子书和书签，不接真实云账户。"
+    },
+    {
+      "id": "fluent-reader", "name": "Fluent Reader（RSS 阅读器）", "repo": "yang991178/fluent-reader", "category": "学习教育",
+      "aliases": ["Fluent Reader", "Fluent 阅读器", "fluent-reader"], "search": ["资讯", "订阅", "RSS"],
+      "asset_pattern": "^Fluent[.]Reader[.].*[.]AppImage$", "format": "appimage", "arch_explicit": false,
+      "test_boundary": "已存在 Spark 同品牌；文件名没有架构标志，须用包实际内容验证。合成 RSS，不接真实账号。"
+    },
+    {
+      "id": "pot", "name": "Pot（划词翻译与识别）", "repo": "pot-app/pot-desktop", "category": "学习教育",
+      "aliases": ["Pot 划词翻译", "pot-desktop", "pot-app", "pot 翻译"], "search": ["划词翻译", "OCR", "识别文字", "翻译"],
+      "asset_pattern": "^pot_.*_amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "旧两个版本 GitHub 元数据无 SHA256；待原厂强摘要及安全沙盒核验。"
+    },
+    {
+      "id": "paperlib", "name": "Paperlib（论文文献管理）", "repo": "Future-Scholars/paperlib", "category": "学习教育",
+      "aliases": ["Paperlib", "paper-lib"], "search": ["文献管理", "论文", "学术", "PDF"],
+      "asset_pattern": "^Paperlib_.*[.]AppImage$", "format": "appimage", "arch_explicit": false,
+      "test_boundary": "Dot 已核线索；旧版元数据无 SHA256，文件名无架构标记，不计新验收。无真实 PDF/账户。"
+    },
+    {
+      "id": "nextchat", "name": "NextChat（多模型 AI 助手）", "repo": "ChatGPTNextWeb/NextChat", "category": "AI效率",
+      "aliases": ["NextChat", "next-chat", "ChatGPTNextWeb"], "search": ["AI", "聊天", "助手", "多模型"],
+      "asset_pattern": "^next-chat_.*_amd64[.]deb$", "format": "deb", "arch_explicit": true,
+      "test_boundary": "旧版 GitHub 元数据未提供发布者 SHA256，暂缓；后续仅合成服务连接，禁真实密钥/收费。"
+    }
+  ]
+}

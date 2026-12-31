@@ -1,0 +1,1523 @@
+{
+  "schema": "ming.ecology2701.publisher-desktop-release-metadata.v1",
+  "queried_at_utc": "2026-12-31T13:55:29.245177+00:00",
+  "baseline_catalog_commit": "304dbd84295adf5af11b0bb65bed297e5f0f5e5a",
+  "baseline_catalog_files": [
+    {
+      "path": "assets/ming-store-catalog/debian-apt.json",
+      "sha256": "192b6e9d756a63db2e5d8f1788db29f611f0c03d6fa788e17c6e5aa53b24793e"
+    },
+    {
+      "path": "assets/ming-store-catalog/featured.json",
+      "sha256": "c325776c21e56a087335bd58bbae8945d8e067cac15e79a47648fad685d8c1e0"
+    },
+    {
+      "path": "assets/ming-store-catalog/ming-official.json",
+      "sha256": "4566410c8bc92b2568d4242d76d187d38da4b4e03ca5cc741b9a47ca547ddd5f"
+    },
+    {
+      "path": "assets/ming-store-catalog/spark-public.json",
+      "sha256": "3729fec8d0a8be8165a078de08733b37f407f253ccf5d0a22ecdf5da939235d2"
+    },
+    {
+      "path": "assets/ming-store-catalog/vendor-official.json",
+      "sha256": "e8b7872c5141e2e23151a0a1b9328591ec94897f64544547bc6c0750cb6d2434"
+    },
+    {
+      "path": "assets/ming-store-catalog/wine-official.json",
+      "sha256": "b49d94ae718a8914b49b7d38bf078883739e0cab6b87e9979539fe4a53835fc3"
+    }
+  ],
+  "spark_listings": [
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/chat/applist.json",
+      "count": 32,
+      "sha256": "0a635b637145da5e32b495d3bc20dae64faabd9c8fbd617a3168b30b4c0fdfa0"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/development/applist.json",
+      "count": 116,
+      "sha256": "4ddf3ee43fcc66a94302d0bf421f0d837172d9dddad2e213f7e75c808a7055d1"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/games/applist.json",
+      "count": 110,
+      "sha256": "6863ac18932b50671cb1acb0d288105932c94ce26f4d06f5830fd50838ca3fee"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/image_graphics/applist.json",
+      "count": 45,
+      "sha256": "b6be607645708f57bedc354f90dd729c41a41568268750abb4be335ad3a1f20d"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/music/applist.json",
+      "count": 45,
+      "sha256": "f90efd278ab7d810f78f45e3cfd454bee5ce4ddfd0e5587ae9925f903c013ca8"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/network/applist.json",
+      "count": 122,
+      "sha256": "12b191f47374a3f2ba52f80136bfafedd498ff08f2dbd2944ea464f8a1c04ef6"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/office/applist.json",
+      "count": 143,
+      "sha256": "ee612e42289469d93b62c0a44d45305f9b1c9d34d6351137689527d47729dc10"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/others/applist.json",
+      "count": 24,
+      "sha256": "1217a53a8216d41a380b56f00d45e11df26a6da30f83028df68e3b0d70394187"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+      "count": 35,
+      "sha256": "d1ce3be5ed480130b10ca6ecaa59c0b4d0839f5c2d55c13f3d8cdd7546870c2d"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/themes/applist.json",
+      "count": 50,
+      "sha256": "e8997559973d0ee86a6e3ed22bd2aca2db2448ae6ef8a8dbb2e8d3d3fd945cfd"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/tools/applist.json",
+      "count": 220,
+      "sha256": "1c6f38c7061bcb192b5986e9600f42eb61259c3f4eb0d825bf6a9e3544252105"
+    },
+    {
+      "url": "https://cdn.d.store.deepinos.org.cn/store/video/applist.json",
+      "count": 59,
+      "sha256": "f44d7fa6c05c3c74843a22288f75f5ee06236d2e69958529eabd6e249bb4a591"
+    }
+  ],
+  "spark_catalog_complete": true,
+  "notes": [
+    "Only public first-party release metadata and existing presentation listings were fetched.",
+    "Publisher repository asset digests are not independent signatures; filenames are not binary-architecture evidence.",
+    "Source license discovery alone does not authorize every bundled dependency or distribution.",
+    "Global GitHub popularity and Spark counters are not verified China usage rankings.",
+    "No brand in this report is counted as a newly verified installation/update lifecycle."
+  ],
+  "candidates": [
+    {
+      "id": "markflowy",
+      "name": "MarkFlowy（Markdown 编辑器）",
+      "repo": "drl990114/MarkFlowy",
+      "category": "办公文档",
+      "aliases": [
+        "MarkFlowy",
+        "mark-flowy"
+      ],
+      "search": [
+        "Markdown",
+        "写作",
+        "笔记",
+        "文本编辑"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "离线编辑并保存中文 Markdown；重开文档、升级、卸载后资料保留。两版有 detached .sig，签名公钥与实际验签另验。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "v1.6.0",
+          "release_id": 500552676,
+          "release_url": "https://github.com/drl990114/MarkFlowy/releases/tag/v1.6.0",
+          "published_at": "2026-12-28T08:21:43Z",
+          "immutable": false,
+          "asset": {
+            "id": 957161682,
+            "name": "MarkFlowy_v1.6.0_amd64.deb",
+            "bytes": 35074580,
+            "sha256": "8dcf78105658b69b21b32e0e3582415dc46fed0982cc6ba7428cc0da680a66fd",
+            "url": "https://github.com/drl990114/MarkFlowy/releases/download/v1.6.0/MarkFlowy_v1.6.0_amd64.deb",
+            "created_at": "2026-12-28T08:21:47Z",
+            "updated_at": "2026-12-28T08:21:50Z",
+            "download_count": 90
+          },
+          "detached_signature_assets": [
+            {
+              "id": 957161734,
+              "name": "MarkFlowy_v1.6.0_amd64.deb.sig",
+              "bytes": 432,
+              "sha256": "fd2ab02b4d8a5d6a12631072c9cfd403446fba7fbeff41ba21df099c42a673dd",
+              "url": "https://github.com/drl990114/MarkFlowy/releases/download/v1.6.0/MarkFlowy_v1.6.0_amd64.deb.sig",
+              "created_at": "2026-12-28T08:21:47Z",
+              "updated_at": "2026-12-28T08:21:48Z",
+              "download_count": 4
+            }
+          ],
+          "source_commit": "0b2932ec6c16dcc2a4ab4b8ca940ae8f6ed00d9c",
+          "source_url": "https://github.com/drl990114/MarkFlowy/tree/0b2932ec6c16dcc2a4ab4b8ca940ae8f6ed00d9c",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/drl990114/MarkFlowy/blob/0b2932ec6c16dcc2a4ab4b8ca940ae8f6ed00d9c/LICENSE",
+            "file_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          }
+        },
+        {
+          "tag": "v1.5.2",
+          "release_id": 492123526,
+          "release_url": "https://github.com/drl990114/MarkFlowy/releases/tag/v1.5.2",
+          "published_at": "2026-12-22T01:49:02Z",
+          "immutable": false,
+          "asset": {
+            "id": 918947449,
+            "name": "MarkFlowy_v1.5.2_amd64.deb",
+            "bytes": 34316456,
+            "sha256": "6a98950d6a130707e992738c91f968617b02908416a60b85ec107ed29c8a91de",
+            "url": "https://github.com/drl990114/MarkFlowy/releases/download/v1.5.2/MarkFlowy_v1.5.2_amd64.deb",
+            "created_at": "2026-12-22T01:49:04Z",
+            "updated_at": "2026-12-22T01:49:06Z",
+            "download_count": 132
+          },
+          "detached_signature_assets": [
+            {
+              "id": 918947431,
+              "name": "MarkFlowy_v1.5.2_amd64.deb.sig",
+              "bytes": 432,
+              "sha256": "4be6d3870798cca4a0f0a12c39564d81ebd46aea17541af1d694d7a26da7d771",
+              "url": "https://github.com/drl990114/MarkFlowy/releases/download/v1.5.2/MarkFlowy_v1.5.2_amd64.deb.sig",
+              "created_at": "2026-12-22T01:49:04Z",
+              "updated_at": "2026-12-22T01:49:04Z",
+              "download_count": 4
+            }
+          ],
+          "source_commit": "75d0e3662e5bab0e7df23d8b79654fe3b0b816d1",
+          "source_url": "https://github.com/drl990114/MarkFlowy/tree/75d0e3662e5bab0e7df23d8b79654fe3b0b816d1",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/drl990114/MarkFlowy/blob/75d0e3662e5bab0e7df23d8b79654fe3b0b816d1/LICENSE",
+            "file_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/drl990114/MarkFlowy",
+        "canonical_slug": "drl990114/MarkFlowy",
+        "official_homepage_as_reported": "https://www.markflowy.cc",
+        "description": "A high-performance, local-first Markdown editor and general-purpose text editor for Windows, macOS, and Linux, with WYSIWYG and Markdown source editing.",
+        "archived": false,
+        "repository_source_license": "AGPL-3.0",
+        "stars_global": 2499
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "thoughts",
+      "name": "思绪思维导图（Thoughts）",
+      "repo": "wanglin2/mind-map",
+      "category": "办公文档",
+      "aliases": [
+        "思绪",
+        "thoughts",
+        "wanglin2/mind-map"
+      ],
+      "search": [
+        "思维导图",
+        "脑图",
+        "流程图",
+        "sixu"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "在无网 VM 创建中文节点、保存并重开，同一合成文件跨版本保真，检查自动更新与安装维护脚本。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "0.21.1",
+          "release_id": 458036488,
+          "release_url": "https://github.com/wanglin2/mind-map/releases/tag/0.21.1",
+          "published_at": "2026-11-25T11:51:34Z",
+          "immutable": false,
+          "asset": {
+            "id": 791339098,
+            "name": "thoughts_0.21.1_amd64.deb",
+            "bytes": 73444666,
+            "sha256": "b6a6c067dc4a97848041328a100c2dfbd2b440d51751a341df36017ab98b57fd",
+            "url": "https://github.com/wanglin2/mind-map/releases/download/0.21.1/thoughts_0.21.1_amd64.deb",
+            "created_at": "2026-11-25T11:48:40Z",
+            "updated_at": "2026-11-25T11:48:52Z",
+            "download_count": 151
+          },
+          "detached_signature_assets": [],
+          "source_commit": "5ee941de4aa135057383af47f08b4e1b7e172c26",
+          "source_url": "https://github.com/wanglin2/mind-map/tree/5ee941de4aa135057383af47f08b4e1b7e172c26",
+          "source_license": {
+            "spdx_id": "MIT",
+            "path": "LICENSE",
+            "url": "https://github.com/wanglin2/mind-map/blob/5ee941de4aa135057383af47f08b4e1b7e172c26/LICENSE",
+            "file_sha256": "8a19b651678a6a644640524d984ed89d0b9a78c662545715218a05130c7329c7"
+          }
+        },
+        {
+          "tag": "0.21.0",
+          "release_id": 455424546,
+          "release_url": "https://github.com/wanglin2/mind-map/releases/tag/0.21.0",
+          "published_at": "2026-11-24T00:58:36Z",
+          "immutable": false,
+          "asset": {
+            "id": 782997336,
+            "name": "thoughts_0.21.0_amd64.deb",
+            "bytes": 73445018,
+            "sha256": "72c63deb040bbe208a77b92c6ee28ff860b884b6fe663520a4ac92b3d38aa068",
+            "url": "https://github.com/wanglin2/mind-map/releases/download/0.21.0/thoughts_0.21.0_amd64.deb",
+            "created_at": "2026-11-23T13:09:59Z",
+            "updated_at": "2026-11-23T13:10:11Z",
+            "download_count": 34
+          },
+          "detached_signature_assets": [],
+          "source_commit": "e8e5ef9c41bc13ca7b13084e078123adff002242",
+          "source_url": "https://github.com/wanglin2/mind-map/tree/e8e5ef9c41bc13ca7b13084e078123adff002242",
+          "source_license": {
+            "spdx_id": "MIT",
+            "path": "LICENSE",
+            "url": "https://github.com/wanglin2/mind-map/blob/e8e5ef9c41bc13ca7b13084e078123adff002242/LICENSE",
+            "file_sha256": "8a19b651678a6a644640524d984ed89d0b9a78c662545715218a05130c7329c7"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/wanglin2/mind-map",
+        "canonical_slug": "wanglin2/mind-map",
+        "official_homepage_as_reported": "https://sxmind.cn",
+        "description": "SimpleMindMap（思绪思维导图）：一个强大的思维导图。A powerful mind map.",
+        "archived": false,
+        "repository_source_license": "MIT",
+        "stars_global": 13364
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "nextai-translator",
+      "name": "NextAI Translator（划词翻译）",
+      "repo": "openai-translator/openai-translator",
+      "category": "学习教育",
+      "aliases": [
+        "NextAI Translator",
+        "OpenAI Translator",
+        "openai-translator",
+        "nextai-translator"
+      ],
+      "search": [
+        "翻译",
+        "划词",
+        "AI 翻译",
+        "fanyi"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "测试无密钥离线 UI、设置及错误信息；外发选中文本、电费/API 使用和全局键盘/剪贴板权限须另经授权，不实际连接 AI。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "v0.6.87",
+          "release_id": 499992904,
+          "release_url": "https://github.com/nextai-translator/nextai-translator/releases/tag/v0.6.87",
+          "published_at": "2026-12-27T21:12:47Z",
+          "immutable": false,
+          "asset": {
+            "id": 954436304,
+            "name": "NextAI.Translator_0.6.87_amd64.deb",
+            "bytes": 28611402,
+            "sha256": "fe8f07818334583e6cc7f4ac4985628178534cf89d667b9403a7acbb4eb4a651",
+            "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.87/NextAI.Translator_0.6.87_amd64.deb",
+            "created_at": "2026-12-27T21:05:25Z",
+            "updated_at": "2026-12-27T21:05:27Z",
+            "download_count": 51
+          },
+          "detached_signature_assets": [
+            {
+              "id": 954436429,
+              "name": "NextAI.Translator_0.6.87_amd64.deb.sig",
+              "bytes": 448,
+              "sha256": "6367e220ade2ca84e5bc148496e98c806f313ace580b3975f0bece4d5a362d57",
+              "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.87/NextAI.Translator_0.6.87_amd64.deb.sig",
+              "created_at": "2026-12-27T21:05:27Z",
+              "updated_at": "2026-12-27T21:05:27Z",
+              "download_count": 9
+            }
+          ],
+          "source_commit": "bced32a5937fed6d5b3d21c32c595e4b14c1d996",
+          "source_url": "https://github.com/nextai-translator/nextai-translator/tree/bced32a5937fed6d5b3d21c32c595e4b14c1d996",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/nextai-translator/nextai-translator/blob/bced32a5937fed6d5b3d21c32c595e4b14c1d996/LICENSE",
+            "file_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          }
+        },
+        {
+          "tag": "v0.6.86",
+          "release_id": 494092938,
+          "release_url": "https://github.com/nextai-translator/nextai-translator/releases/tag/v0.6.86",
+          "published_at": "2026-12-23T06:28:35Z",
+          "immutable": false,
+          "asset": {
+            "id": 926223845,
+            "name": "NextAI.Translator_0.6.86_amd64.deb",
+            "bytes": 28607694,
+            "sha256": "271ee246144a16e87a1c9981ad71cf913c24034e87c437babdae03005e17d0ce",
+            "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.86/NextAI.Translator_0.6.86_amd64.deb",
+            "created_at": "2026-12-23T06:24:44Z",
+            "updated_at": "2026-12-23T06:24:45Z",
+            "download_count": 99
+          },
+          "detached_signature_assets": [
+            {
+              "id": 926224017,
+              "name": "NextAI.Translator_0.6.86_amd64.deb.sig",
+              "bytes": 448,
+              "sha256": "3b0b5fda481248a79a2cf25d7b1e5cf709b41d0a755db1401d5401f76e4d8ee6",
+              "url": "https://github.com/nextai-translator/nextai-translator/releases/download/v0.6.86/NextAI.Translator_0.6.86_amd64.deb.sig",
+              "created_at": "2026-12-23T06:24:46Z",
+              "updated_at": "2026-12-23T06:24:46Z",
+              "download_count": 8
+            }
+          ],
+          "source_commit": "e32aac78044f29e09af984e325632cd85e7a28b7",
+          "source_url": "https://github.com/nextai-translator/nextai-translator/tree/e32aac78044f29e09af984e325632cd85e7a28b7",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/nextai-translator/nextai-translator/blob/e32aac78044f29e09af984e325632cd85e7a28b7/LICENSE",
+            "file_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/nextai-translator/nextai-translator",
+        "canonical_slug": "nextai-translator/nextai-translator",
+        "official_homepage_as_reported": "",
+        "description": "基于 ChatGPT API 的划词翻译浏览器插件和跨平台桌面端应用    -    Browser extension and cross-platform desktop application for translation based on ChatGPT API.",
+        "archived": false,
+        "repository_source_license": "AGPL-3.0",
+        "stars_global": 25153
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "folo",
+      "name": "Folo（资讯订阅与阅读）",
+      "repo": "RSSNext/Folo",
+      "category": "学习教育",
+      "aliases": [
+        "Folo",
+        "Follow",
+        "RSSNext/Folo",
+        "rssnext"
+      ],
+      "search": [
+        "RSS",
+        "新闻",
+        "订阅",
+        "阅读器"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "先确认许可及账户要求，隔离环境测试合成订阅及中文显示。登录墙或空窗不计正常使用，不接真实账号。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "desktop/v1.20.0",
+          "release_id": 499706550,
+          "release_url": "https://github.com/RSSNext/Folo/releases/tag/desktop/v1.20.0",
+          "published_at": "2026-12-27T15:37:16Z",
+          "immutable": false,
+          "asset": {
+            "id": 952991936,
+            "name": "Folo-1.20.0-linux-x64.deb",
+            "bytes": 106745620,
+            "sha256": "33fbd742281c644c60bcc378eb1b417b9fcd11dd5c1ad04636686f9f59b089cb",
+            "url": "https://github.com/RSSNext/Folo/releases/download/desktop/v1.20.0/Folo-1.20.0-linux-x64.deb",
+            "created_at": "2026-12-27T15:37:18Z",
+            "updated_at": "2026-12-27T15:37:22Z",
+            "download_count": 184
+          },
+          "detached_signature_assets": [],
+          "source_commit": "cac81b593268352e35d76996bd4b4cdc59c7318f",
+          "source_url": "https://github.com/RSSNext/Folo/tree/cac81b593268352e35d76996bd4b4cdc59c7318f",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/RSSNext/Folo/blob/cac81b593268352e35d76996bd4b4cdc59c7318f/LICENSE",
+            "file_sha256": "d4d9a9105552e3db12fa1ac3c9304757da4e7da48277a8eab7d226601a685886"
+          }
+        },
+        {
+          "tag": "desktop/v1.19.0",
+          "release_id": 477725195,
+          "release_url": "https://github.com/RSSNext/Folo/releases/tag/desktop/v1.19.0",
+          "published_at": "2026-12-11T05:40:57Z",
+          "immutable": false,
+          "asset": {
+            "id": 863910858,
+            "name": "Folo-1.19.0-linux-x64.deb",
+            "bytes": 106743078,
+            "sha256": "ea1f1ec58f25b97148638ee7af7c9b16ff85fab005da04be50cd08a2cad0ce34",
+            "url": "https://github.com/RSSNext/Folo/releases/download/desktop/v1.19.0/Folo-1.19.0-linux-x64.deb",
+            "created_at": "2026-12-11T05:40:59Z",
+            "updated_at": "2026-12-11T05:41:03Z",
+            "download_count": 274
+          },
+          "detached_signature_assets": [],
+          "source_commit": "0c9a9c387afcc35e1f6c4a7ecc816d8ad4993ec9",
+          "source_url": "https://github.com/RSSNext/Folo/tree/0c9a9c387afcc35e1f6c4a7ecc816d8ad4993ec9",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/RSSNext/Folo/blob/0c9a9c387afcc35e1f6c4a7ecc816d8ad4993ec9/LICENSE",
+            "file_sha256": "d4d9a9105552e3db12fa1ac3c9304757da4e7da48277a8eab7d226601a685886"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/RSSNext/Folo",
+        "canonical_slug": "RSSNext/Folo",
+        "official_homepage_as_reported": "https://app.folo.is",
+        "description": "🧡 Folo is the AI RSS Reader",
+        "archived": false,
+        "repository_source_license": "AGPL-3.0",
+        "stars_global": 39599
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "appflowy",
+      "name": "AppFlowy（知识库与项目笔记）",
+      "repo": "AppFlowy-IO/AppFlowy",
+      "category": "办公文档",
+      "aliases": [
+        "AppFlowy",
+        "App Flowy",
+        "app-flowy"
+      ],
+      "search": [
+        "文档",
+        "知识库",
+        "团队协作",
+        "项目管理"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "本地模式建立中文文档/待办并重开；不绑定云账户，不启用付费 AI；版本升级保本地文档。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "0.16.0",
+          "release_id": 482575173,
+          "release_url": "https://github.com/AppFlowy-IO/AppFlowy/releases/tag/0.16.0",
+          "published_at": "2026-12-23T00:41:54Z",
+          "immutable": false,
+          "asset": {
+            "id": 921433782,
+            "name": "AppFlowy-0.16.0-linux-x86_64.deb",
+            "bytes": 150426220,
+            "sha256": "763caf557d417de57e4bae73dc85b074affc2ee87ae91dac06042ecc26307fc2",
+            "url": "https://github.com/AppFlowy-IO/AppFlowy/releases/download/0.16.0/AppFlowy-0.16.0-linux-x86_64.deb",
+            "created_at": "2026-12-22T12:13:12Z",
+            "updated_at": "2026-12-22T12:13:46Z",
+            "download_count": 1159
+          },
+          "detached_signature_assets": [],
+          "source_commit": "8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93",
+          "source_url": "https://github.com/AppFlowy-IO/AppFlowy/tree/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/AppFlowy-IO/AppFlowy/blob/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93/LICENSE",
+            "file_sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+          }
+        },
+        {
+          "tag": "0.15.3",
+          "release_id": 476037740,
+          "release_url": "https://github.com/AppFlowy-IO/AppFlowy/releases/tag/0.15.3",
+          "published_at": "2026-12-11T08:25:23Z",
+          "immutable": false,
+          "asset": {
+            "id": 863719445,
+            "name": "AppFlowy-0.15.3-linux-x86_64.deb",
+            "bytes": 152047476,
+            "sha256": "c0507d8d5d9c3000a2095fc5118a836959fba8fb67ae7c108c1afb685a5c864e",
+            "url": "https://github.com/AppFlowy-IO/AppFlowy/releases/download/0.15.3/AppFlowy-0.15.3-linux-x86_64.deb",
+            "created_at": "2026-12-11T04:32:32Z",
+            "updated_at": "2026-12-11T04:32:49Z",
+            "download_count": 1474
+          },
+          "detached_signature_assets": [],
+          "source_commit": "8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93",
+          "source_url": "https://github.com/AppFlowy-IO/AppFlowy/tree/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/AppFlowy-IO/AppFlowy/blob/8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93/LICENSE",
+            "file_sha256": "8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/AppFlowy-IO/AppFlowy",
+        "canonical_slug": "AppFlowy-IO/AppFlowy",
+        "official_homepage_as_reported": "https://appflowy.com",
+        "description": "Bring projects, wikis, and teams together with AI. AppFlowy is the AI collaborative workspace where you achieve more without losing control of your data. The leading open source Notion alternative.",
+        "archived": false,
+        "repository_source_license": "AGPL-3.0",
+        "stars_global": 81130
+      },
+      "metadata_status": "hold-shared-source-commit",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed",
+      "source_ref_confirmation": [
+        {
+          "url": "https://api.github.com/repos/AppFlowy-IO/AppFlowy/git/ref/tags/0.16.0",
+          "ref_object_type": "commit",
+          "ref_object_sha": "8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93"
+        },
+        {
+          "url": "https://api.github.com/repos/AppFlowy-IO/AppFlowy/git/ref/tags/0.15.3",
+          "ref_object_type": "commit",
+          "ref_object_sha": "8fcee27d9bd93aad4ee0191d5d8d915d6a9a4e93"
+        }
+      ]
+    },
+    {
+      "id": "noi",
+      "name": "Noi（AI 工作台）",
+      "repo": "lencx/Noi",
+      "category": "AI效率",
+      "aliases": [
+        "Noi",
+        "lencx/Noi"
+      ],
+      "search": [
+        "AI",
+        "工作台",
+        "多模型",
+        "网页工作区"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "不接真实外部 AI，使用无网络或合成站点检查本地工作台、清除站点数据及跨版本本地设置。普通网页快捷方式不算原生使用。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [
+        {
+          "listing": "https://cdn.d.store.deepinos.org.cn/store/network/applist.json",
+          "package": "noi",
+          "name": "Noi",
+          "website": "https://github.com/lencx/Noi",
+          "published_download_counter": 29
+        }
+      ],
+      "identity_status": "existing-brand",
+      "versions": [
+        {
+          "tag": "v1.1.0",
+          "release_id": 276947906,
+          "release_url": "https://github.com/lencx/Noi/releases/tag/v1.1.0",
+          "published_at": "2026-01-15T06:02:24Z",
+          "immutable": false,
+          "asset": {
+            "id": 340816645,
+            "name": "noi_1.1.0_amd64.deb",
+            "bytes": 117247542,
+            "sha256": "44af0932caab3f3462c154afd16fbd093f80bc48536f984cbf29971102846def",
+            "url": "https://github.com/lencx/Noi/releases/download/v1.1.0/noi_1.1.0_amd64.deb",
+            "created_at": "2026-01-15T06:03:58Z",
+            "updated_at": "2026-01-15T06:04:04Z",
+            "download_count": 2888
+          },
+          "detached_signature_assets": [],
+          "source_commit": "7590dcdd90bc338c1183c230d21aa96883fd41fb",
+          "source_url": "https://github.com/lencx/Noi/tree/7590dcdd90bc338c1183c230d21aa96883fd41fb",
+          "source_license": null
+        },
+        {
+          "tag": "v1.0.0",
+          "release_id": 274402495,
+          "release_url": "https://github.com/lencx/Noi/releases/tag/v1.0.0",
+          "published_at": "2026-01-06T03:37:03Z",
+          "immutable": false,
+          "asset": {
+            "id": 336829130,
+            "name": "noi_1.0.0_amd64.deb",
+            "bytes": 116670362,
+            "sha256": "9d5c3b64d699ea1e22b410ffda01be2d650e9121c0a24abf6df4a3bad09928c4",
+            "url": "https://github.com/lencx/Noi/releases/download/v1.0.0/noi_1.0.0_amd64.deb",
+            "created_at": "2026-01-06T03:37:42Z",
+            "updated_at": "2026-01-06T03:37:47Z",
+            "download_count": 283
+          },
+          "detached_signature_assets": [],
+          "source_commit": "83d7f6e7f00e0537affcbcd95387a9b99ecc0c6f",
+          "source_url": "https://github.com/lencx/Noi/tree/83d7f6e7f00e0537affcbcd95387a9b99ecc0c6f",
+          "source_license": null
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/lencx/Noi",
+        "canonical_slug": "lencx/Noi",
+        "official_homepage_as_reported": "https://noib.app",
+        "description": "🚀 Less chaos. More flow.",
+        "archived": false,
+        "repository_source_license": null,
+        "stars_global": 9098
+      },
+      "metadata_status": "hold-source-license-unconfirmed",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "deepchat",
+      "name": "DeepChat（多模型 AI 助手）",
+      "repo": "ThinkInAIXYZ/deepchat",
+      "category": "AI效率",
+      "aliases": [
+        "DeepChat",
+        "ThinkInAIXYZ/deepchat"
+      ],
+      "search": [
+        "AI",
+        "聊天",
+        "助手",
+        "多模型"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "两版 DEB 体积大于 300MB，2GiB 包空间与内存须实测；隔离模拟 API，仅合成材料，无真实上传、凭据或计费。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "v1.2.1",
+          "release_id": 503465058,
+          "release_url": "https://github.com/ThinkInAIXYZ/deepchat/releases/tag/v1.2.1",
+          "published_at": "2026-12-30T05:24:02Z",
+          "immutable": false,
+          "asset": {
+            "id": 969604324,
+            "name": "DeepChat-1.2.1-linux-amd64.deb",
+            "bytes": 387807792,
+            "sha256": "46b0d47ffbc68106a32a20f70d02be340882ed6fe67095dae96467a22ef245e4",
+            "url": "https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.1/DeepChat-1.2.1-linux-amd64.deb",
+            "created_at": "2026-12-30T05:22:00Z",
+            "updated_at": "2026-12-30T05:22:38Z",
+            "download_count": 41
+          },
+          "detached_signature_assets": [],
+          "source_commit": "33e1cf496b96bc61633fd1a5ab323c2b06fabd31",
+          "source_url": "https://github.com/ThinkInAIXYZ/deepchat/tree/33e1cf496b96bc61633fd1a5ab323c2b06fabd31",
+          "source_license": {
+            "spdx_id": "Apache-2.0",
+            "path": "LICENSE",
+            "url": "https://github.com/ThinkInAIXYZ/deepchat/blob/33e1cf496b96bc61633fd1a5ab323c2b06fabd31/LICENSE",
+            "file_sha256": "41a834a2284d75aac7cbc210961c2d74f939957508f6b2dc259378a1ba03d5bb"
+          }
+        },
+        {
+          "tag": "v1.2.0",
+          "release_id": 483233582,
+          "release_url": "https://github.com/ThinkInAIXYZ/deepchat/releases/tag/v1.2.0",
+          "published_at": "2026-12-18T10:48:17Z",
+          "immutable": false,
+          "asset": {
+            "id": 885143306,
+            "name": "DeepChat-1.2.0-linux-amd64.deb",
+            "bytes": 387420732,
+            "sha256": "6cf042f70e41ff575d9744de45463873f7b1e637dcfe1726f0bbdd6b9d55eb0d",
+            "url": "https://github.com/ThinkInAIXYZ/deepchat/releases/download/v1.2.0/DeepChat-1.2.0-linux-amd64.deb",
+            "created_at": "2026-12-15T13:00:24Z",
+            "updated_at": "2026-12-15T13:00:47Z",
+            "download_count": 98
+          },
+          "detached_signature_assets": [],
+          "source_commit": "902a53187644ec6d135bd5d6f986cf3d7719cfdf",
+          "source_url": "https://github.com/ThinkInAIXYZ/deepchat/tree/902a53187644ec6d135bd5d6f986cf3d7719cfdf",
+          "source_license": {
+            "spdx_id": "Apache-2.0",
+            "path": "LICENSE",
+            "url": "https://github.com/ThinkInAIXYZ/deepchat/blob/902a53187644ec6d135bd5d6f986cf3d7719cfdf/LICENSE",
+            "file_sha256": "41a834a2284d75aac7cbc210961c2d74f939957508f6b2dc259378a1ba03d5bb"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/ThinkInAIXYZ/deepchat",
+        "canonical_slug": "ThinkInAIXYZ/deepchat",
+        "official_homepage_as_reported": "https://deepchat.thinkinai.xyz/",
+        "description": "🐬DeepChat - A smart assistant that connects powerful AI to your personal world",
+        "archived": false,
+        "repository_source_license": "Apache-2.0",
+        "stars_global": 6468
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "logseq",
+      "name": "Logseq（双向链接知识库）",
+      "repo": "logseq/logseq",
+      "category": "办公文档",
+      "aliases": [
+        "Logseq",
+        "Log Seq"
+      ],
+      "search": [
+        "双链笔记",
+        "知识图谱",
+        "大纲",
+        "日记"
+      ],
+      "format": "appimage",
+      "arch_explicit": true,
+      "test_boundary": "同一个合成图谱 A/B 迁移及重开，确认数据格式可回滚；不登录或打开同步。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "2.0.4",
+          "release_id": 467878739,
+          "release_url": "https://github.com/logseq/logseq/releases/tag/2.0.4",
+          "published_at": "2026-12-04T15:04:03Z",
+          "immutable": false,
+          "asset": {
+            "id": 832600811,
+            "name": "Logseq-linux-x86_64-2.0.4.AppImage",
+            "bytes": 182306797,
+            "sha256": "3d470c2b8b765bcbc3632b0b8801f3f7b2a41511283aaa434cd92a9a95748c7b",
+            "url": "https://github.com/logseq/logseq/releases/download/2.0.4/Logseq-linux-x86_64-2.0.4.AppImage",
+            "created_at": "2026-12-04T14:50:22Z",
+            "updated_at": "2026-12-04T14:50:27Z",
+            "download_count": 4085
+          },
+          "detached_signature_assets": [],
+          "source_commit": "4b57ff485d5beb1157aa8b86e702240057430c5c",
+          "source_url": "https://github.com/logseq/logseq/tree/4b57ff485d5beb1157aa8b86e702240057430c5c",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE.md",
+            "url": "https://github.com/logseq/logseq/blob/4b57ff485d5beb1157aa8b86e702240057430c5c/LICENSE.md",
+            "file_sha256": "2467b8901ba62f7708c479944468a677897472a39ecbda1d23818ecf9538620b"
+          }
+        },
+        {
+          "tag": "2.0.3",
+          "release_id": 460478481,
+          "release_url": "https://github.com/logseq/logseq/releases/tag/2.0.3",
+          "published_at": "2026-12-03T12:39:10Z",
+          "immutable": false,
+          "asset": {
+            "id": 800105589,
+            "name": "Logseq-linux-x86_64-2.0.3.AppImage",
+            "bytes": 182213887,
+            "sha256": "d01f5dfc0c0eda998e4b9ce3affc12495735c52f26611dee5b530ca8c5b8d4ac",
+            "url": "https://github.com/logseq/logseq/releases/download/2.0.3/Logseq-linux-x86_64-2.0.3.AppImage",
+            "created_at": "2026-11-27T10:51:29Z",
+            "updated_at": "2026-11-27T10:51:38Z",
+            "download_count": 630
+          },
+          "detached_signature_assets": [],
+          "source_commit": "948163bf2c105e76c128c84988cf2106b716a26a",
+          "source_url": "https://github.com/logseq/logseq/tree/948163bf2c105e76c128c84988cf2106b716a26a",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE.md",
+            "url": "https://github.com/logseq/logseq/blob/948163bf2c105e76c128c84988cf2106b716a26a/LICENSE.md",
+            "file_sha256": "2467b8901ba62f7708c479944468a677897472a39ecbda1d23818ecf9538620b"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/logseq/logseq",
+        "canonical_slug": "logseq/logseq",
+        "official_homepage_as_reported": "https://logseq.com",
+        "description": "A privacy-first, open-source platform for knowledge management and collaboration. Download link:  http://github.com/logseq/logseq/releases. roadmap: https://logseq.io/p/NX4mc_ggEV",
+        "archived": false,
+        "repository_source_license": "AGPL-3.0",
+        "stars_global": 46118
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "vnote",
+      "name": "VNote（知识管理笔记）",
+      "repo": "vnotex/vnote",
+      "category": "办公文档",
+      "aliases": [
+        "VNote",
+        "vnotex/vnote"
+      ],
+      "search": [
+        "Markdown",
+        "笔记",
+        "知识库",
+        "代码笔记"
+      ],
+      "format": "appimage",
+      "arch_explicit": true,
+      "test_boundary": "本地中文编辑、资源附件、跨版保存重开，在已有安全 AppImage 运行入口测试。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "v4.22.0",
+          "release_id": 499597577,
+          "release_url": "https://github.com/vnotex/vnote/releases/tag/v4.22.0",
+          "published_at": "2026-12-27T14:20:06Z",
+          "immutable": false,
+          "asset": {
+            "id": 952500242,
+            "name": "VNote-4.22.0-linux-x64.AppImage",
+            "bytes": 247339512,
+            "sha256": "9cc8e689493dc01e52acf9b459d974bd7cbb72a46e23068f82419b9c8f577fcf",
+            "url": "https://github.com/vnotex/vnote/releases/download/v4.22.0/VNote-4.22.0-linux-x64.AppImage",
+            "created_at": "2026-12-27T13:51:38Z",
+            "updated_at": "2026-12-27T13:51:55Z",
+            "download_count": 118
+          },
+          "detached_signature_assets": [],
+          "source_commit": "420497103ca97b69c8f653c0fca015d423fd8847",
+          "source_url": "https://github.com/vnotex/vnote/tree/420497103ca97b69c8f653c0fca015d423fd8847",
+          "source_license": {
+            "spdx_id": "LGPL-3.0",
+            "path": "COPYING.LESSER",
+            "url": "https://github.com/vnotex/vnote/blob/420497103ca97b69c8f653c0fca015d423fd8847/COPYING.LESSER",
+            "file_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+          }
+        },
+        {
+          "tag": "v4.21.0",
+          "release_id": 495494625,
+          "release_url": "https://github.com/vnotex/vnote/releases/tag/v4.21.0",
+          "published_at": "2026-12-24T02:12:51Z",
+          "immutable": false,
+          "asset": {
+            "id": 931697215,
+            "name": "VNote-4.21.0-linux-x64.AppImage",
+            "bytes": 247069176,
+            "sha256": "072f93f95a94bbe3b16544efa469f8934ff6906c25676ddf7bbfb6deddb35546",
+            "url": "https://github.com/vnotex/vnote/releases/download/v4.21.0/VNote-4.21.0-linux-x64.AppImage",
+            "created_at": "2026-12-24T01:53:36Z",
+            "updated_at": "2026-12-24T01:53:44Z",
+            "download_count": 160
+          },
+          "detached_signature_assets": [],
+          "source_commit": "3bd81ff7c97171f1414df25737b2d9a99ddaec11",
+          "source_url": "https://github.com/vnotex/vnote/tree/3bd81ff7c97171f1414df25737b2d9a99ddaec11",
+          "source_license": {
+            "spdx_id": "LGPL-3.0",
+            "path": "COPYING.LESSER",
+            "url": "https://github.com/vnotex/vnote/blob/3bd81ff7c97171f1414df25737b2d9a99ddaec11/COPYING.LESSER",
+            "file_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/vnotex/vnote",
+        "canonical_slug": "vnotex/vnote",
+        "official_homepage_as_reported": "https://docs.vnote.fun",
+        "description": "A pleasant note-taking platform with native speed, majoring in Markdown, MindMap, AsciiDoc, Typst, rich text, and plain text.",
+        "archived": false,
+        "repository_source_license": "LGPL-3.0",
+        "stars_global": 13131
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "readest",
+      "name": "Readest（电子书阅读器）",
+      "repo": "readest/readest",
+      "category": "学习教育",
+      "aliases": [
+        "Readest",
+        "com.readest.spark"
+      ],
+      "search": [
+        "电子书",
+        "阅读",
+        "阅读器"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "已存在 Spark 同品牌，仅评估官方可替代渠道；打开合成电子书、进度保存及升级，禁联网同步。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [
+        {
+          "listing": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+          "package": "com.readest.spark",
+          "name": "Readest",
+          "website": "https://readest.com/",
+          "published_download_counter": 382
+        }
+      ],
+      "identity_status": "existing-brand",
+      "versions": [
+        {
+          "tag": "v0.12.36",
+          "release_id": 504489617,
+          "release_url": "https://github.com/readest/readest/releases/tag/v0.12.36",
+          "published_at": "2026-12-30T20:36:51Z",
+          "immutable": false,
+          "asset": {
+            "id": 974083816,
+            "name": "Readest_0.12.36_amd64.deb",
+            "bytes": 185494190,
+            "sha256": "4a27f43a08a1af29b1f9d127e820299b6029aed2610c775eb6763fd9b1b68ad6",
+            "url": "https://github.com/readest/readest/releases/download/v0.12.36/Readest_0.12.36_amd64.deb",
+            "created_at": "2026-12-30T21:07:09Z",
+            "updated_at": "2026-12-30T21:07:31Z",
+            "download_count": 53
+          },
+          "detached_signature_assets": [
+            {
+              "id": 974085630,
+              "name": "Readest_0.12.36_amd64.deb.sig",
+              "bytes": 416,
+              "sha256": "415e4a4be2f8f4f6e2232a802862dcb8d04bd4adc9673a781f33cdd0b7e13aef",
+              "url": "https://github.com/readest/readest/releases/download/v0.12.36/Readest_0.12.36_amd64.deb.sig",
+              "created_at": "2026-12-30T21:07:32Z",
+              "updated_at": "2026-12-30T21:07:32Z",
+              "download_count": 6
+            }
+          ],
+          "source_commit": "33eb61a47b48441ddd3e34603cf370f256b0e09a",
+          "source_url": "https://github.com/readest/readest/tree/33eb61a47b48441ddd3e34603cf370f256b0e09a",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/readest/readest/blob/33eb61a47b48441ddd3e34603cf370f256b0e09a/LICENSE",
+            "file_sha256": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
+          }
+        },
+        {
+          "tag": "v0.12.26",
+          "release_id": 459779263,
+          "release_url": "https://github.com/readest/readest/releases/tag/v0.12.26",
+          "published_at": "2026-11-26T18:33:38Z",
+          "immutable": false,
+          "asset": {
+            "id": 797271802,
+            "name": "Readest_0.12.26_amd64.deb",
+            "bytes": 180399550,
+            "sha256": "467d8ff87115dd9b5385da7818e3a3dbaa04c2fd29d8bfc5c2e98cad258fa464",
+            "url": "https://github.com/readest/readest/releases/download/v0.12.26/Readest_0.12.26_amd64.deb",
+            "created_at": "2026-11-26T18:52:41Z",
+            "updated_at": "2026-11-26T18:52:48Z",
+            "download_count": 957
+          },
+          "detached_signature_assets": [
+            {
+              "id": 797272267,
+              "name": "Readest_0.12.26_amd64.deb.sig",
+              "bytes": 416,
+              "sha256": "0d2080e69a9bc1583065fda8b6b19c47de64caf52282a3e95dda2e5f479d78c2",
+              "url": "https://github.com/readest/readest/releases/download/v0.12.26/Readest_0.12.26_amd64.deb.sig",
+              "created_at": "2026-11-26T18:52:49Z",
+              "updated_at": "2026-11-26T18:52:49Z",
+              "download_count": 54
+            }
+          ],
+          "source_commit": "cefdc9eddc68f7d47cb32d0dd6df387fe5f6e2ca",
+          "source_url": "https://github.com/readest/readest/tree/cefdc9eddc68f7d47cb32d0dd6df387fe5f6e2ca",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/readest/readest/blob/cefdc9eddc68f7d47cb32d0dd6df387fe5f6e2ca/LICENSE",
+            "file_sha256": "57c8ff33c9c0cfc3ef00e650a1cc910d7ee479a8bc509f6c9209a7c2a11399d6"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/readest/readest",
+        "canonical_slug": "readest/readest",
+        "official_homepage_as_reported": "https://readest.com",
+        "description": "Readest is a modern, feature-rich ebook reader designed for avid readers offering seamless cross-platform access, powerful tools, and an intuitive interface to elevate your reading experience.",
+        "archived": false,
+        "repository_source_license": "AGPL-3.0",
+        "stars_global": 27987
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "koodo-reader",
+      "name": "Koodo Reader（电子书阅读器）",
+      "repo": "koodo-reader/koodo-reader",
+      "category": "学习教育",
+      "aliases": [
+        "Koodo Reader",
+        "koodo-reader"
+      ],
+      "search": [
+        "电子书",
+        "阅读",
+        "阅读器"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "已存在 Spark 同品牌，仅评估官方可替代渠道；合成电子书和书签，不接真实云账户。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [
+        {
+          "listing": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+          "package": "koodo-reader",
+          "name": "Koodo Reader",
+          "website": "https://koodoreader.com/zh",
+          "published_download_counter": 3281
+        }
+      ],
+      "identity_status": "existing-brand",
+      "versions": [
+        {
+          "tag": "v2.5.1",
+          "release_id": 487286361,
+          "release_url": "https://github.com/koodo-reader/koodo-reader/releases/tag/v2.5.1",
+          "published_at": "2026-12-23T06:10:32Z",
+          "immutable": false,
+          "asset": {
+            "id": 925047050,
+            "name": "Koodo-Reader-2.5.1-amd64.deb",
+            "bytes": 114599920,
+            "sha256": "3a0930460eb24ac633fc0bd124ec604549c264fe8080d565fad3f4905a27ffce",
+            "url": "https://github.com/koodo-reader/koodo-reader/releases/download/v2.5.1/Koodo-Reader-2.5.1-amd64.deb",
+            "created_at": "2026-12-23T01:34:15Z",
+            "updated_at": "2026-12-23T01:34:20Z",
+            "download_count": 690
+          },
+          "detached_signature_assets": [],
+          "source_commit": "14011fb37626f96a184bb35a9a672e881bacf3e0",
+          "source_url": "https://github.com/koodo-reader/koodo-reader/tree/14011fb37626f96a184bb35a9a672e881bacf3e0",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/koodo-reader/koodo-reader/blob/14011fb37626f96a184bb35a9a672e881bacf3e0/LICENSE",
+            "file_sha256": "5537d2d539c94627446bf7eb30d30fda28d1de8aa9a41c25b83012db52ff6f8b"
+          }
+        },
+        {
+          "tag": "v2.4.9",
+          "release_id": 456215535,
+          "release_url": "https://github.com/koodo-reader/koodo-reader/releases/tag/v2.4.9",
+          "published_at": "2026-11-28T03:18:13Z",
+          "immutable": false,
+          "asset": {
+            "id": 802815008,
+            "name": "Koodo-Reader-2.4.9-amd64.deb",
+            "bytes": 114491752,
+            "sha256": "491f79c541ff8344945b2225ed2fc0ac5559fe52982e44b64658c53ba591e4c9",
+            "url": "https://github.com/koodo-reader/koodo-reader/releases/download/v2.4.9/Koodo-Reader-2.4.9-amd64.deb",
+            "created_at": "2026-11-28T01:55:24Z",
+            "updated_at": "2026-11-28T01:55:28Z",
+            "download_count": 1362
+          },
+          "detached_signature_assets": [],
+          "source_commit": "abb02960d8c3974e26727715f577ef3695dcc0a5",
+          "source_url": "https://github.com/koodo-reader/koodo-reader/tree/abb02960d8c3974e26727715f577ef3695dcc0a5",
+          "source_license": {
+            "spdx_id": "AGPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/koodo-reader/koodo-reader/blob/abb02960d8c3974e26727715f577ef3695dcc0a5/LICENSE",
+            "file_sha256": "5537d2d539c94627446bf7eb30d30fda28d1de8aa9a41c25b83012db52ff6f8b"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/koodo-reader/koodo-reader",
+        "canonical_slug": "koodo-reader/koodo-reader",
+        "official_homepage_as_reported": "https://koodoreader.com",
+        "description": "A modern ebook manager and reader with sync and backup capacities for Windows, macOS, Linux, Android, iOS and Web",
+        "archived": false,
+        "repository_source_license": "AGPL-3.0",
+        "stars_global": 29346
+      },
+      "metadata_status": "two-version-metadata-complete",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "fluent-reader",
+      "name": "Fluent Reader（RSS 阅读器）",
+      "repo": "yang991178/fluent-reader",
+      "category": "学习教育",
+      "aliases": [
+        "Fluent Reader",
+        "Fluent 阅读器",
+        "fluent-reader"
+      ],
+      "search": [
+        "资讯",
+        "订阅",
+        "RSS"
+      ],
+      "format": "appimage",
+      "arch_explicit": false,
+      "test_boundary": "已存在 Spark 同品牌；文件名没有架构标志，须用包实际内容验证。合成 RSS，不接真实账号。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [
+        {
+          "listing": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+          "package": "fluent-reader",
+          "name": "Fluent 阅读器",
+          "website": "https://github.com/yang991178/fluent-reader/releases/",
+          "published_download_counter": 140
+        }
+      ],
+      "identity_status": "existing-brand",
+      "versions": [
+        {
+          "tag": "v1.3.2",
+          "release_id": 428414000,
+          "release_url": "https://github.com/yang991178/fluent-reader/releases/tag/v1.3.2",
+          "published_at": "2026-10-29T21:29:19Z",
+          "immutable": false,
+          "asset": {
+            "id": 689970643,
+            "name": "Fluent.Reader.1.3.2.AppImage",
+            "bytes": 138216800,
+            "sha256": "555bd609f4131f5f99e89207eaf65ee93683916acade50320835783f7db4eb4a",
+            "url": "https://github.com/yang991178/fluent-reader/releases/download/v1.3.2/Fluent.Reader.1.3.2.AppImage",
+            "created_at": "2026-10-29T21:31:33Z",
+            "updated_at": "2026-10-29T21:31:38Z",
+            "download_count": 1525
+          },
+          "detached_signature_assets": [],
+          "source_commit": "5912070309759eff37204a5046caba3c780fa4c0",
+          "source_url": "https://github.com/yang991178/fluent-reader/tree/5912070309759eff37204a5046caba3c780fa4c0",
+          "source_license": {
+            "spdx_id": "BSD-3-Clause",
+            "path": "LICENSE",
+            "url": "https://github.com/yang991178/fluent-reader/blob/5912070309759eff37204a5046caba3c780fa4c0/LICENSE",
+            "file_sha256": "f3fc28705671a44a2a8293d101a51107f9ca2884da1e29fb92e0f8899490fa6c"
+          }
+        },
+        {
+          "tag": "v1.3.1",
+          "release_id": 414247461,
+          "release_url": "https://github.com/yang991178/fluent-reader/releases/tag/v1.3.1",
+          "published_at": "2026-10-15T20:37:37Z",
+          "immutable": false,
+          "asset": {
+            "id": 645118518,
+            "name": "Fluent.Reader.1.3.1.AppImage",
+            "bytes": 137492260,
+            "sha256": "110b7c37611a3eaca92ce7e174990376c5aa924f77c1ad0ea817ea674a922f0b",
+            "url": "https://github.com/yang991178/fluent-reader/releases/download/v1.3.1/Fluent.Reader.1.3.1.AppImage",
+            "created_at": "2026-10-15T20:44:19Z",
+            "updated_at": "2026-10-15T20:44:23Z",
+            "download_count": 839
+          },
+          "detached_signature_assets": [],
+          "source_commit": "c47eeaf51aced0d2383879571454030ab50bc805",
+          "source_url": "https://github.com/yang991178/fluent-reader/tree/c47eeaf51aced0d2383879571454030ab50bc805",
+          "source_license": {
+            "spdx_id": "BSD-3-Clause",
+            "path": "LICENSE",
+            "url": "https://github.com/yang991178/fluent-reader/blob/c47eeaf51aced0d2383879571454030ab50bc805/LICENSE",
+            "file_sha256": "f3fc28705671a44a2a8293d101a51107f9ca2884da1e29fb92e0f8899490fa6c"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/yang991178/fluent-reader",
+        "canonical_slug": "yang991178/fluent-reader",
+        "official_homepage_as_reported": "https://hyliu.me/fluent-reader/",
+        "description": "Modern desktop RSS reader built with Electron, React, and Fluent UI",
+        "archived": false,
+        "repository_source_license": "BSD-3-Clause",
+        "stars_global": 9853
+      },
+      "metadata_status": "hold-architecture-unconfirmed",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "pot",
+      "name": "Pot（划词翻译与识别）",
+      "repo": "pot-app/pot-desktop",
+      "category": "学习教育",
+      "aliases": [
+        "Pot 划词翻译",
+        "pot-desktop",
+        "pot-app",
+        "pot 翻译"
+      ],
+      "search": [
+        "划词翻译",
+        "OCR",
+        "识别文字",
+        "翻译"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "旧两个版本 GitHub 元数据无 SHA256；待原厂强摘要及安全沙盒核验。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [
+        {
+          "listing": "https://cdn.d.store.deepinos.org.cn/store/reading/applist.json",
+          "package": "pot",
+          "name": "Pot (派了个萌的翻译器)",
+          "website": "https://pot-app.com",
+          "published_download_counter": 3903
+        }
+      ],
+      "identity_status": "existing-brand",
+      "versions": [
+        {
+          "tag": "3.0.7",
+          "release_id": 217742763,
+          "release_url": "https://github.com/pot-app/pot-desktop/releases/tag/3.0.7",
+          "published_at": "2025-05-10T01:14:01Z",
+          "immutable": false,
+          "asset": {
+            "id": 253359435,
+            "name": "pot_3.0.7_amd64.deb",
+            "bytes": 42750674,
+            "sha256": null,
+            "url": "https://github.com/pot-app/pot-desktop/releases/download/3.0.7/pot_3.0.7_amd64.deb",
+            "created_at": "2025-05-10T01:25:08Z",
+            "updated_at": "2025-05-10T01:25:09Z",
+            "download_count": 16535
+          },
+          "detached_signature_assets": [],
+          "source_commit": "d05a436c9f426a94c38e176f096aeca04c3bf06a",
+          "source_url": "https://github.com/pot-app/pot-desktop/tree/d05a436c9f426a94c38e176f096aeca04c3bf06a",
+          "source_license": {
+            "spdx_id": "GPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/pot-app/pot-desktop/blob/d05a436c9f426a94c38e176f096aeca04c3bf06a/LICENSE",
+            "file_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        },
+        {
+          "tag": "3.0.6",
+          "release_id": 182433577,
+          "release_url": "https://github.com/pot-app/pot-desktop/releases/tag/3.0.6",
+          "published_at": "2024-10-29T10:26:48Z",
+          "immutable": false,
+          "asset": {
+            "id": 202560447,
+            "name": "pot_3.0.6_amd64.deb",
+            "bytes": 42685514,
+            "sha256": null,
+            "url": "https://github.com/pot-app/pot-desktop/releases/download/3.0.6/pot_3.0.6_amd64.deb",
+            "created_at": "2024-10-29T10:39:46Z",
+            "updated_at": "2024-10-29T10:39:47Z",
+            "download_count": 5340
+          },
+          "detached_signature_assets": [],
+          "source_commit": "e78c9635d991b885b1bb543252249a20a062e8ff",
+          "source_url": "https://github.com/pot-app/pot-desktop/tree/e78c9635d991b885b1bb543252249a20a062e8ff",
+          "source_license": {
+            "spdx_id": "GPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/pot-app/pot-desktop/blob/e78c9635d991b885b1bb543252249a20a062e8ff/LICENSE",
+            "file_sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/pot-app/pot-desktop",
+        "canonical_slug": "pot-app/pot-desktop",
+        "official_homepage_as_reported": "https://pot-app.com",
+        "description": "🌈一个跨平台的划词翻译和OCR软件 | A cross-platform software for text translation and recognition.",
+        "archived": true,
+        "repository_source_license": "GPL-3.0",
+        "stars_global": 19256
+      },
+      "metadata_status": "hold-missing-publisher-sha256",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "paperlib",
+      "name": "Paperlib（论文文献管理）",
+      "repo": "Future-Scholars/paperlib",
+      "category": "学习教育",
+      "aliases": [
+        "Paperlib",
+        "paper-lib"
+      ],
+      "search": [
+        "文献管理",
+        "论文",
+        "学术",
+        "PDF"
+      ],
+      "format": "appimage",
+      "arch_explicit": false,
+      "test_boundary": "Dot 已核线索；旧版元数据无 SHA256，文件名无架构标记，不计新验收。无真实 PDF/账户。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "release-electron-3.1.12",
+          "release_id": 250565198,
+          "release_url": "https://github.com/Future-Scholars/paperlib/releases/tag/release-electron-3.1.12",
+          "published_at": "2025-09-28T09:57:37Z",
+          "immutable": false,
+          "asset": {
+            "id": 298127530,
+            "name": "Paperlib_3.1.12.AppImage",
+            "bytes": 116596435,
+            "sha256": "eed913d05960b0aab66ad08a0b014c575b8e2eb1cb9b89edae57798c07c8b113",
+            "url": "https://github.com/Future-Scholars/paperlib/releases/download/release-electron-3.1.12/Paperlib_3.1.12.AppImage",
+            "created_at": "2025-09-28T09:59:11Z",
+            "updated_at": "2025-09-28T09:59:16Z",
+            "download_count": 529
+          },
+          "detached_signature_assets": [],
+          "source_commit": "f0ce8d899046056abbce68ecc2622c40c698aea1",
+          "source_url": "https://github.com/Future-Scholars/paperlib/tree/f0ce8d899046056abbce68ecc2622c40c698aea1",
+          "source_license": {
+            "spdx_id": "GPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/Future-Scholars/paperlib/blob/f0ce8d899046056abbce68ecc2622c40c698aea1/LICENSE",
+            "file_sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
+          }
+        },
+        {
+          "tag": "release-electron-3.1.10",
+          "release_id": 191988923,
+          "release_url": "https://github.com/Future-Scholars/paperlib/releases/tag/release-electron-3.1.10",
+          "published_at": "2024-12-22T00:08:22Z",
+          "immutable": false,
+          "asset": {
+            "id": 215013582,
+            "name": "Paperlib_3.1.10.AppImage",
+            "bytes": 116608248,
+            "sha256": null,
+            "url": "https://github.com/Future-Scholars/paperlib/releases/download/release-electron-3.1.10/Paperlib_3.1.10.AppImage",
+            "created_at": "2024-12-22T00:09:53Z",
+            "updated_at": "2024-12-22T00:09:56Z",
+            "download_count": 176
+          },
+          "detached_signature_assets": [],
+          "source_commit": "537d482fbc2da0b7829be18e54b9a7ea6e8e336e",
+          "source_url": "https://github.com/Future-Scholars/paperlib/tree/537d482fbc2da0b7829be18e54b9a7ea6e8e336e",
+          "source_license": {
+            "spdx_id": "GPL-3.0",
+            "path": "LICENSE",
+            "url": "https://github.com/Future-Scholars/paperlib/blob/537d482fbc2da0b7829be18e54b9a7ea6e8e336e/LICENSE",
+            "file_sha256": "8b1ba204bb69a0ade2bfcf65ef294a920f6bb361b317dba43c7ef29d96332b9b"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/Future-Scholars/paperlib",
+        "canonical_slug": "Future-Scholars/paperlib",
+        "official_homepage_as_reported": "https://paperlib.app",
+        "description": "An open-source academic paper management tool.",
+        "archived": false,
+        "repository_source_license": "GPL-3.0",
+        "stars_global": 2356
+      },
+      "metadata_status": "hold-missing-publisher-sha256",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    },
+    {
+      "id": "nextchat",
+      "name": "NextChat（多模型 AI 助手）",
+      "repo": "ChatGPTNextWeb/NextChat",
+      "category": "AI效率",
+      "aliases": [
+        "NextChat",
+        "next-chat",
+        "ChatGPTNextWeb"
+      ],
+      "search": [
+        "AI",
+        "聊天",
+        "助手",
+        "多模型"
+      ],
+      "format": "deb",
+      "arch_explicit": true,
+      "test_boundary": "旧版 GitHub 元数据未提供发布者 SHA256，暂缓；后续仅合成服务连接，禁真实密钥/收费。",
+      "static_identity_matches": [],
+      "spark_identity_matches": [],
+      "identity_status": "no-match-in-reviewed-catalogs",
+      "versions": [
+        {
+          "tag": "v2.15.8",
+          "release_id": 184608100,
+          "release_url": "https://github.com/ChatGPTNextWeb/NextChat/releases/tag/v2.15.8",
+          "published_at": "2024-11-11T05:27:07Z",
+          "immutable": false,
+          "asset": {
+            "id": 205604438,
+            "name": "next-chat_2.15.8_amd64.deb",
+            "bytes": 8279310,
+            "sha256": null,
+            "url": "https://github.com/ChatGPTNextWeb/NextChat/releases/download/v2.15.8/next-chat_2.15.8_amd64.deb",
+            "created_at": "2024-11-11T05:35:52Z",
+            "updated_at": "2024-11-11T05:35:53Z",
+            "download_count": 3980
+          },
+          "detached_signature_assets": [],
+          "source_commit": "38fa3056df5fd9db915a9d4d1c5e11477de22ff6",
+          "source_url": "https://github.com/ChatGPTNextWeb/NextChat/tree/38fa3056df5fd9db915a9d4d1c5e11477de22ff6",
+          "source_license": {
+            "spdx_id": "MIT",
+            "path": "LICENSE",
+            "url": "https://github.com/ChatGPTNextWeb/NextChat/blob/38fa3056df5fd9db915a9d4d1c5e11477de22ff6/LICENSE",
+            "file_sha256": "edc5ddb0ceb70e4c76021ddb6d17bb8f1bc59b03228bb17a7acfcf8a1b4afd99"
+          }
+        },
+        {
+          "tag": "v2.15.7",
+          "release_id": 183547411,
+          "release_url": "https://github.com/ChatGPTNextWeb/NextChat/releases/tag/v2.15.7",
+          "published_at": "2024-11-05T09:43:42Z",
+          "immutable": false,
+          "asset": {
+            "id": 204237430,
+            "name": "next-chat_2.15.7_amd64.deb",
+            "bytes": 8270492,
+            "sha256": null,
+            "url": "https://github.com/ChatGPTNextWeb/NextChat/releases/download/v2.15.7/next-chat_2.15.7_amd64.deb",
+            "created_at": "2024-11-05T09:52:14Z",
+            "updated_at": "2024-11-05T09:52:14Z",
+            "download_count": 183
+          },
+          "detached_signature_assets": [],
+          "source_commit": "00d6cb27f719caffd24518db3dd656b7380a9062",
+          "source_url": "https://github.com/ChatGPTNextWeb/NextChat/tree/00d6cb27f719caffd24518db3dd656b7380a9062",
+          "source_license": {
+            "spdx_id": "MIT",
+            "path": "LICENSE",
+            "url": "https://github.com/ChatGPTNextWeb/NextChat/blob/00d6cb27f719caffd24518db3dd656b7380a9062/LICENSE",
+            "file_sha256": "edc5ddb0ceb70e4c76021ddb6d17bb8f1bc59b03228bb17a7acfcf8a1b4afd99"
+          }
+        }
+      ],
+      "upstream": {
+        "repository": "https://github.com/ChatGPTNextWeb/NextChat",
+        "canonical_slug": "ChatGPTNextWeb/NextChat",
+        "official_homepage_as_reported": "https://nextchat.club",
+        "description": "✨ Zero-config AI chat assistant. No API key needed — sign up and instantly chat with GPT-5, Claude 4, Gemini 2.5, DeepSeek & 100+ top models. Pay-as-you-go saves you more. Available on Web, iOS, macOS, Android, Linux, Windows.",
+        "archived": false,
+        "repository_source_license": "MIT",
+        "stars_global": 88961
+      },
+      "metadata_status": "hold-missing-publisher-sha256",
+      "lifecycle_status": "unverified-no-asset-downloaded-or-executed"
+    }
+  ]
+}
