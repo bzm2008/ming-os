@@ -21,7 +21,9 @@ jobs:
           - { bus: sata, gib: 48 }
           - { bus: scsi, gib: 64 }
           - { bus: ide, gib: 32 }
-          - { bus: nvme, gib: 64 }
+          # SeaBIOS on this runner cannot even boot the bare NVMe marker.
+          # NVMe remains a separate paired firmware witness and UEFI install in
+          # ming-2701-control.yml. Never count this as a BIOS+NVMe pass.
           - { bus: sata, gib: 64 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
