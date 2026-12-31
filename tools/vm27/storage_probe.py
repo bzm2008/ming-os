@@ -341,6 +341,9 @@ def verify_mounted_app(vm, row):
 
 def exercise(vm, secret):
     check = checked(vm,'setup')
+    if os.environ.get("MING_STORAGE_2701") == "files":
+        from storage_gui_host import first_discovery
+        first_discovery(vm)
     normal_power(vm,'shutdown')
     if hasattr(vm, 'original_windows'):
         verify_windows(vm, 'after-install')

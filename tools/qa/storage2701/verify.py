@@ -64,6 +64,12 @@ def gate(rows, mode, firmware):
         check(rows("storage-application-mount")["device"] == returned["app_disk_dev"])
     else:
         files = rows("storage-gui")
+        first, second = rows("storage-discovery-first"), rows("storage-discovery-restart")
+        check(first["disks"]==4 and second["disks"]==5 and second["sata_ext4"] is True and first["sata_ext4"] is False)
+        for stage in (first,second):
+            check(stage["usb_gpt_parts"]==5 and stage["internal_nvme_mbr_parts"]==4 and stage["ntfs_count"]==3)
+            require_flags(stage,"fat exfat encrypted_signature recovery_and_pool empty_disk")
+        require_flags(files, "row_double_click association_unchanged returned_to_files text_verified_by_ocr")
         require_flags(files, "passed files_desktop ntfs vfat exfat ext4 hotplug sata bitlocker hibernation "
                       "dirty_unmounted_unknown nvme_exfat_premounted_readonly")
         check(files["readonly_mount_dialogs"] == 2 and files["content_sha256"] ==

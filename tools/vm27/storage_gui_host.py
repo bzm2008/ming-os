@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import time
 
 import initial_owner
@@ -12,12 +13,87 @@ from run import normal_power, signin
 from storage_probe import CONFIG, SERVICE, UNIT, WANT, checked, templates, verify_windows
 from update_fixture import appliance, require
 
-ORDER = ("desktop", "detach", "attach", "rejoined", "locked", "dirty", "ntfs", "vfat", "exfat", "sata", "done")
+ORDER = ("desktop", "detach", "attach", "rejoined", "locked", "dirty", "ntfs", "vfat", "editor", "back", "exfat", "sata", "done")
+
+
+def first_discovery(vm):
+    # Before any guest fixture exists, use the existing independently
+    # recognized blank terminal, never an unverified key-input surface.
+    require(checked(vm, "setup")["version"]=="27.0.1" and initial_owner.fresh(vm)
+            and vm.firmware=="bios" and vm.proc.poll() is None and vm.call("query-kvm")["enabled"]
+            and (vm.out/"owner-handoff.json").is_file(), "unexpected first login")
+    info = json.loads((vm.out/"installed-media.json").read_bytes())
+    require(info["network"]=="none" and len(info["drives"])==4 and
+            {r["name"] for r in info["drives"] if r["readonly"]} == {"windows.raw","blank.raw","legacy.raw"},
+            "unexpected first disk list")
+    terminal = runpy.run_path(str(Path(__file__).resolve().parents[1]/"qa/secure-boot27/terminal_view.py"))
+    def record(name, values):
+        require(name=="terminal-status", "unknown terminal record")
+        (vm.out/"storage-terminal-status.json").write_text(json.dumps(values))
+    guard = terminal["open_terminal"](vm,"ming",record)
+    for command in ("/usr/local/bin/ming-storage-plan inventory > /home/ming/qastoragefirst", "exit"):
+        terminal["guard"](vm,*guard)
+        for char in command:
+            vm.key(terminal["keycode"](char))
+        vm.key("ret")
+        time.sleep(4)
+
+
+def inventory(data, restarted):
+    require(data["schema"]==1 and not data.get("error"),"missing installed inventory")
+    disks = data["disks"]
+    volumes = data["volumes"]
+    require(len(disks)==4+int(restarted) and len({d["path"] for d in disks})==len(disks),
+            "wrong installed disk count")
+    windows, = [d for d in disks if d["transport"]=="usb" and d["size"]==128*1024**2]
+    nvme, = [d for d in disks if d["transport"]=="nvme" and d["size"]==216*1024**2]
+    blank, = [d for d in disks if d["size"]==48*1024**2]
+    system, = [d for d in disks if d["size"]==48*1024**3]
+    require(windows["partition_table"]=="gpt" and windows["removable"] and nvme["partition_table"]=="mbr",
+            "disk bus or table mismatch")
+    def parts(disk):
+        return [item for item in volumes if item["disk"]==disk["path"]]
+    require(len(parts(windows))==5 and len(parts(nvme))==4
+            and {v["filesystem"] for v in parts(windows)} >= {"ntfs","vfat"}
+            and {v["state"] for v in parts(windows) if not v["can_mount"]} == {"system","recovery","pool"}
+            and sorted(v["filesystem"] for v in parts(nvme))==["bitlocker","exfat","ntfs","ntfs"]
+            and any(v["state"]=="encrypted" and not v["can_mount"] for v in parts(nvme))
+            and any(v["state"]=="unknown" for v in parts(blank))
+            and len(parts(system))==4 and all(v["state"]=="system" for v in parts(system)),
+            "incomplete installed drive evidence")
+    if restarted:
+        sata, = [d for d in disks if d["transport"] in ("sata", "ata")]
+        require(any(v["filesystem"]=="ext4" and v["mountpoint"]=="/mnt/rejoined" for v in parts(sata)),
+                "missing SATA data")
+    return dict(disks=len(disks), volumes=len(volumes), usb_gpt_parts=5, internal_nvme_mbr_parts=4,
+                ntfs_count=3, fat=True, exfat=True, encrypted_signature=True, recovery_and_pool=True,
+                empty_disk=True, sata_ext4=restarted, source="installed-user-inventory")
+
+
+def read_inventory(vm, g, restarted):
+    path = "/home/ming/.cache/storage-check/inventory.json" if restarted else "/home/ming/qastoragefirst"
+    require(g.is_file(path) and g.realpath(path)==path and 0<g.filesize(path)<=65536
+            and g.statns(path)["st_uid"]==1000 and g.statns(path)["st_nlink"]==1,
+            "missing inventory readback")
+    item = inventory(json.loads(g.read_file(path)), restarted)
+    name = "storage-discovery-restart.json" if restarted else "storage-discovery-first.json"
+    (vm.out/name).write_text(json.dumps(item,indent=2))
+
+
+def witness_text(image, recognize):
+    require(image.size==(1280,800), "unexpected editor desktop")
+    expected = re.sub("[^a-z]", "", storage_media.TEXT.decode().lower())
+    for scale, mode in ((2,11),(2,6),(3,11),(1,3)):
+        text = recognize(image, (0,0,*image.size), lang="eng", mode=mode, scale=scale)
+        if expected in re.sub("[^a-z]", "", text.lower()):
+            return True
+    return False
 
 
 def prepare(vm, build):
     with appliance(vm, True) as (g, original):
         require(build == original, "unexpected installed media")
+        read_inventory(vm, g, False)
         slots = json.loads(g.read_file("/etc/ming-update/slots.json"))
         disk, = g.list_devices()
         part, = [v for v in g.list_partitions() if g.vfs_type(v)=="ext4"
@@ -121,14 +197,23 @@ def exercise_files(vm, build, secret):
     normal_power(vm, "shutdown")
     verify_windows(vm, "gui")
     with appliance(vm, True) as (g, current):
+        read_inventory(vm, g, True)
         path = "/home/ming/.cache/storage-check/result.json"
         require(current == build and g.is_file(path) and g.realpath(path)==path and 0 < g.filesize(path) <= 2048
                 and g.statns(path)["st_uid"] == 1000, "unsafe Files evidence")
         doc = json.loads(g.read_file(path))
-    require(doc == dict(passed=True, files_desktop=True, ntfs=True, vfat=True, exfat=True, ext4=True,
+    from PIL import Image
+    from update_gui import ocr
+    from storage_gui import HANDLERS
+    with Image.open(vm.out/"storage-gui-editor.png") as frame:
+        displayed = witness_text(frame, ocr)
+    require(displayed and doc.get("handler") in HANDLERS, "controlled document was not visible in default handler")
+    require(doc == dict(passed=True, files_desktop=True, handler=doc["handler"], row_double_click=True,
+                        association_unchanged=True, returned_to_files=True, ntfs=True, vfat=True, exfat=True, ext4=True,
                         hotplug=True, sata=True, bitlocker=True, hibernation=True, dirty_unmounted_unknown=True,
                         readonly_mount_dialogs=2, nvme_exfat_premounted_readonly=True,
                         content_sha256=hashlib.sha256(storage_media.TEXT).hexdigest()),
             "invalid Files result")
+    doc.update(text_verified_by_ocr=True)
     (vm.out/"storage-gui.json").write_text(json.dumps(doc, indent=2))
     (vm.out/"passed.txt").write_text("Installed Ming Files, physical sidebar actions, hotplug and volume content\n")

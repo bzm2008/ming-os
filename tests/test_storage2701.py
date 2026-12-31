@@ -128,7 +128,12 @@ def test_gui_gate_requires_real_side_effects(gate):
     data = base()
     data["storage-gui"] = dict(passed=True,files_desktop=True, ntfs=True, vfat=True, exfat=True, ext4=True,
                                hotplug=True, sata=True, bitlocker=True, hibernation=True)
-    data["storage-gui"].update(dirty_unmounted_unknown=True,nvme_exfat_premounted_readonly=True,
+    for label, restarted in (("first",False),("restart",True)):
+        data["storage-discovery-"+label] = dict(disks=4+int(restarted), sata_ext4=restarted, usb_gpt_parts=5,
+            internal_nvme_mbr_parts=4, ntfs_count=3, fat=True, exfat=True, encrypted_signature=True,
+            recovery_and_pool=True, empty_disk=True)
+    data["storage-gui"].update(row_double_click=True, association_unchanged=True, returned_to_files=True,
+                               text_verified_by_ocr=True, dirty_unmounted_unknown=True,nvme_exfat_premounted_readonly=True,
                                readonly_mount_dialogs=2,content_sha256=hashlib.sha256(
                                    b"Ming storage synthetic data - original content\r\n").hexdigest())
     assert gate(data.__getitem__, "files", "bios")=="/dev/vdb"
@@ -199,3 +204,55 @@ def test_drive_list_waits_for_complete_snapshot(monkeypatch):
     win._disk_loading=False
     assert guest.row_for(win,"/dev/vdb")==disk
     assert not guest.row_for(win,"/dev/sda")
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_actual_inventory_proof_rejects_missing_volumes(monkeypatch, restarted):
+    monkeypatch.syspath_prepend(str(VM))
+    import storage_gui_host as h
+    disks, volumes = [], []
+
+    def add(path, size, bus, table, kinds):
+        disks.append(dict(path=path, size=size*1024**2, transport=bus, removable=bus=="usb", partition_table=table))
+        for fs,state in kinds:
+            volumes.append(dict(disk=path,filesystem=fs,state=state,can_mount=state=="available",
+                                mountpoint="/mnt/rejoined" if bus=="sata" else ""))
+    add("/dev/vda",48*1024,"virtio","mbr",[("ext4","system")]*4)
+    add("/dev/vdb",48,"virtio","unknown",[("","unknown")])
+    add("/dev/sda",128,"usb","gpt",[("ntfs","available"),("vfat","available"),
+                                     ("","system"),("","recovery"),("","pool")])
+    add("/dev/nvme0n1",216,"nvme","mbr",[("ntfs","available"),("ntfs","available"),
+                                            ("bitlocker","encrypted"),("exfat","readonly")])
+    if restarted:
+        add("/dev/sdb",10000,"sata","unknown",[("ext4","mounted")])
+    snapshot=dict(schema=1, disks=disks,volumes=volumes)
+    assert h.inventory(snapshot,restarted)["disks"]==len(disks)
+    for index in range(len(volumes)):
+        damaged=copy.deepcopy(snapshot)
+        del damaged["volumes"][index]
+        with pytest.raises((ValueError,RuntimeError)):
+            h.inventory(damaged,restarted)
+
+
+def test_editor_needs_visible_synthetic_content_not_a_filename(monkeypatch):
+    monkeypatch.syspath_prepend(str(VM))
+    import storage_gui_host as h
+    frame=SimpleNamespace(size=(1280,800))
+    for label in ("", "Evidence.txt", "Ming storage synthetic data", "original content"):
+        assert not h.witness_text(frame,lambda *_,**kw:label)
+    assert h.witness_text(frame,lambda *_,**kw:"Evidence.txt\nMing storage synthetic data - original content")
+    assert h.witness_text(frame,lambda *_,**kw:"Mingstoragesyntheticdataoriginalcontent")
+    source=(VM/"storage_gui.py").read_text()
+    assert "file.query_default_handler(None)" in source
+    assert '"click","--repeat","2"' in source
+    assert "association()==handler" in source and "sample.read_bytes()==TEXT" in source
+    assert not any(word in source for word in ("set_as_default", "xdg-mime", "gsettings", "mimeapps.list"))
+
+
+def test_first_census_uses_only_the_verified_terminal_surface():
+    code=runpy.run_path(str(ROOT/"tools/qa/secure-boot27/terminal_view.py"))
+    command="/usr/local/bin/ming-storage-plan inventory > /home/ming/qastoragefirst"
+    assert all(code["keycode"](key) for key in command)
+    source=(VM/"storage_gui_host.py").read_text()
+    assert command in source
+    assert source.index('terminal["open_terminal"](vm,"ming",record)') < source.index('terminal["guard"](vm,*guard)') < source.index('vm.key(terminal["keycode"](char))')

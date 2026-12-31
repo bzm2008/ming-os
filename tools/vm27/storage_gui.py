@@ -16,7 +16,7 @@ QA = Path("/usr/lib/ming-os")
 READY = Path("/run/ming-gui-storage")
 FILES = Path("/usr/local/bin/ming-files")
 TEXT = b"Ming storage synthetic data - original content\r\n"
-EVENTS = ("desktop", "detach", "attach", "rejoined", "locked", "dirty", "ntfs", "vfat", "exfat", "sata", "done")
+EVENTS = ("desktop", "detach", "attach", "rejoined", "locked", "dirty", "ntfs", "vfat", "editor", "back", "exfat", "sata", "done")
 
 
 def check(condition):
@@ -208,6 +208,80 @@ def activate(win, name, disks):
     return item
 
 
+HANDLERS = {
+    "org.gnome.TextEditor.desktop": ("gnome-text-editor",),
+    "libreoffice-writer.desktop": ("soffice.bin",),
+    "firefox-esr.desktop": ("firefox-esr",),
+    "ming-browser.desktop": ("firefox-esr",),
+}
+
+
+def open_text(win, sample):
+    """Double-click the actual displayed file label. Never launch a chosen reader ourselves."""
+    from gi.repository import Gio
+    import ab_guest
+    from Xlib import X
+
+    file = Gio.File.new_for_path(str(sample))
+    def association():
+        app = file.query_default_handler(None)
+        check(app and app.get_id() in HANDLERS)
+        desktop = Path(app.get_filename())
+        check(desktop.parent == Path("/usr/share/applications") and desktop.name == app.get_id()
+              and desktop.resolve(strict=True).stat().st_uid == 0)
+        return app.get_id()
+
+    handler = association()
+    check(os.statvfs(sample).f_flag & os.ST_RDONLY and sample.read_bytes() == TEXT)
+    before = win.model.current_uri
+    def label():
+        rows = [widget for widget in descendants(win) if widget.get_mapped()
+                and getattr(widget,"file_object",None) and getattr(widget,"name_label",None)
+                and widget.file_object.item.uri == sample.as_uri() and not widget.file_object.item.is_directory
+                and widget.name_label.get_text() == "Evidence.txt"]
+        if len(rows) == 1 and not win.pending_query and win.is_active():
+            return rows[0].name_label
+    item = until(label)
+    ok, box = item.compute_bounds(win)
+    screen = ab_guest.Screen()
+    old = screen.ids(screen.root,"CLIENT_LIST")
+    xid = win.get_surface().get_xid()
+    check(ok and screen.ids(screen.root,"ACTIVE_WINDOW")==[xid] and xid in old)
+    left = box.get_x()+min(32,box.get_width()/2)
+    top = box.get_y()+box.get_height()/2
+    check(195 < left < win.get_width() and 55 < top < win.get_height())
+    ab_guest.run_command("/usr/bin/xdotool","mousemove","--window",str(xid),str(int(left)),str(int(top)))
+    settle(.35)
+    check(screen.ids(screen.root,"ACTIVE_WINDOW")==[xid] and item.get_mapped()
+          and item.get_text()=="Evidence.txt" and win.model.current_uri==before)
+    ab_guest.run_command("/usr/bin/xdotool","click","--repeat","2","--delay","110","1")
+
+    def opened():
+        focus = screen.ids(screen.root, "ACTIVE_WINDOW")
+        if len(focus)!=1 or focus[0] in old or focus[0] not in screen.ids(screen.root, "CLIENT_LIST"):
+            return None
+        current = screen.display.create_resource_object("window", focus[0])
+        prop = current.get_full_property(screen.display.intern_atom("_NET_WM_NAME"), 0)
+        pids = screen.ids(current, "WM_PID")
+        if not prop or len(pids)!=1 or not pids[0] or current.get_attributes().map_state != X.IsViewable:
+            return None
+        process = ab_guest.process(pids[0])
+        if process and Path(process.exe()).name in HANDLERS[handler] and b"Evidence.txt" in bytes(prop.value):
+            return current
+
+    reader = until(opened, 40)
+    settle(2)
+    check(opened() == reader and ab_guest.painted(screen.pixels(reader)))
+    signal("editor")
+    check(opened() == reader and screen.display.intern_atom("WM_DELETE_WINDOW") in (reader.get_wm_protocols() or []))
+    ab_guest.run_command("/usr/bin/wmctrl", "-ic", hex(reader.id))
+    until(lambda:reader.id not in screen.ids(screen.root,"CLIENT_LIST") and win.is_active()
+          and screen.ids(screen.root,"ACTIVE_WINDOW")==[xid])
+    check(before==win.model.current_uri and association()==handler and label() and sample.read_bytes()==TEXT)
+    signal("back")
+    return handler
+
+
 def files():
     # Second launch uses the shipped application itself in this GI process,
     # without altering any application callbacks, drives, styles or policies.
@@ -289,9 +363,12 @@ def files():
         if tag=="vfat":
             check((point/"Documents/Evidence.txt").read_bytes()==TEXT)
         signal(tag)
+        if tag=="vfat":
+            handler = open_text(win, sample)
     win.close()
     until(lambda:not win.get_mapped())
-    return dict(passed=True, files_desktop=True, ntfs=True, vfat=True, exfat=True, ext4=True, hotplug=True,
+    return dict(passed=True, files_desktop=True, handler=handler, row_double_click=True,
+                association_unchanged=True, returned_to_files=True, ntfs=True, vfat=True, exfat=True, ext4=True, hotplug=True,
                 sata=True, bitlocker=True, hibernation=True, dirty_unmounted_unknown=True,
                 readonly_mount_dialogs=2, nvme_exfat_premounted_readonly=True,
                 content_sha256=hashlib.sha256(TEXT).hexdigest())
@@ -313,6 +390,10 @@ def main():
         Adw.init()
         until(lambda:READY.is_file() and not READY.stat().st_uid)
         settle(8)
+        census = subprocess.check_output(["/usr/local/bin/ming-storage-plan","inventory"], timeout=15)
+        check(0 < len(census) <= 65536)
+        with (WORK/"inventory.json").open("xb") as output:
+            output.write(census)
         desktop()
         report = files()
         with (WORK/"result.json").open("x") as stream:
