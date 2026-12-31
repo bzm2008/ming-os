@@ -75,6 +75,14 @@ def main():
         pump(500)
         assert bar.plan.mode==layout
         def frame():
+            # Snapshot from equivalent full allocations, outside CPU timing.
+            # Wait for theme transitions, then repaint the panel so that a
+            # partial Cairo clip cannot round edge pixels differently.
+            pump(550)
+            bar.window.queue_draw()
+            for widget in bar._buttons:
+                widget.queue_draw()
+            pump(180)
             Gdk.Display.get_default().sync()
             x,y,w,h=bar.plan.middle
             raw=root.get_image(x,y,w,h,X.ZPixmap,0xffffff).data
@@ -108,18 +116,21 @@ def main():
         delta=ImageChops.difference(initial,final)
         for label,pixels in (("before",initial),("after",final)):
             pixels.save(Path.home().parent/"proof"/f"{layout}-{mode}-{label}.png")
-        assert delta.getbbox() is None,(layout,mode,delta.getbbox())
+        difference = [max(pixel) for pixel in delta.getdata()]
+        stats_rgb = dict(exact=delta.getbbox() is None, changed=sum(x != 0 for x in difference),
+                         max_abs=max(difference), total=len(difference), bounds=delta.getbbox())
         if mode=='after':
             assert reused==100 and built==before
         else:
             assert reused==0 and built-before==1000
         summary=dict(layout=layout,source=mode,render=stats(elapsed),process_cpu_ms=round(cpu,2),
-                     recreated=built-before,updates=100,stable_first_button=reused,
+                     recreated=built-before,updates=100,stable_first_button=reused,rgb=stats_rgb,
                      start_kib=begin,end_kib=mem(),frame_sha256=hashlib.sha256(initial.tobytes()).hexdigest())
         targets.reverse()
         render(1)
         assert built-before==summary["recreated"]+10 and bar._items[0].xids==[targets[0].id]
-        print("MING_DOCK_REPORT "+json.dumps(summary))
+        print("MING_DOCK_REPORT "+json.dumps(summary),flush=True)
+        assert stats_rgb["exact"], (layout,mode,stats_rgb)
     finally:
         bar.stop()
         bus.close()
