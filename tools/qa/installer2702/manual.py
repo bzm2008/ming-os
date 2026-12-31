@@ -217,15 +217,30 @@ def editor(vm, part):
     require(part in (1, 3), "fixture may only open the ESP or synthetic destination")
     root = find(vm, "manual-target", rf"(?:/dev/)?vda{part}", (346,215,448,299), "eng")
     vm.click(*root)
-    edit = find(vm, "manual-edit", r"编辑|Edit", (977,507,1059,533))
-    vm.click(*edit)
+    selected = image(vm, "manual-edit")
+    y = {1:225,3:265}[part]
+    require(all(r < 100 and 95 < g < 175 and b > 155
+                for r,g,b in (selected.getpixel((480,y)),selected.getpixel((760,y)))),
+            "target row was not highlighted")
+    if part==3:
+        vm.report["existing_root_detected"] = True
+    # The native tree binds double-click to EditExistingPartitionDialog.
+    # Don't depend on OCR of the small translated button beside Delete.
+    # The pointer is still on the identified row and two clicks separated
+    # by 90 ms fit Qt's native double-click threshold.
+    time.sleep(.5)
+    for _ in range(2):
+        for down in (True,False):
+            vm.call("input-send-event",events=[
+                {"type":"btn","data":{"button":"left","down":down}}])
+            time.sleep(.09)
     vm.wait("existing-root-editor", r"编辑已有分区|编辑现有分区|EditExistingPartition", 20, 1)
     im = image(vm, "existing-root-editor")
     words = "".join(ocr(im, (370,180,910,600), "chi_sim+eng", psm, 2) for psm in (6,11))
     require(bool(re.search("挂载点|MountPoint", words)) and ("ext4" if part==3 else "fat32") in words.lower(),
             "wrong partition editor")
     if part==3:
-        vm.report["existing_root_detected"] = vm.report["manual_editor_available"] = True
+        vm.report["manual_editor_available"] = True
 
 
 def manual(vm):
