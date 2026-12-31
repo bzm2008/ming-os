@@ -1,0 +1,72 @@
+{
+  "markflowy": {
+    "repository": "drl990114/MarkFlowy",
+    "old": {
+      "tag": "v1.5.2",
+      "version": "1.5.2",
+      "published_at": "2026-12-22T01:49:02Z",
+      "release_id": 492123526,
+      "asset_id": 918947449,
+      "url": "https://github.com/drl990114/MarkFlowy/releases/download/v1.5.2/MarkFlowy_v1.5.2_amd64.deb",
+      "name": "MarkFlowy_v1.5.2_amd64.deb",
+      "bytes": 34316456,
+      "sha256": "6a98950d6a130707e992738c91f968617b02908416a60b85ec107ed29c8a91de",
+      "commit": "75d0e3662e5bab0e7df23d8b79654fe3b0b816d1",
+      "license_name": "LICENSE",
+      "license_spdx": "AGPL-3.0",
+      "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+      "license_bytes": 34523
+    },
+    "new": {
+      "tag": "v1.6.0",
+      "version": "1.6.0",
+      "published_at": "2026-12-28T08:21:43Z",
+      "release_id": 500552676,
+      "asset_id": 957161682,
+      "url": "https://github.com/drl990114/MarkFlowy/releases/download/v1.6.0/MarkFlowy_v1.6.0_amd64.deb",
+      "name": "MarkFlowy_v1.6.0_amd64.deb",
+      "bytes": 35074580,
+      "sha256": "8dcf78105658b69b21b32e0e3582415dc46fed0982cc6ba7428cc0da680a66fd",
+      "commit": "0b2932ec6c16dcc2a4ab4b8ca940ae8f6ed00d9c",
+      "license_name": "LICENSE",
+      "license_spdx": "AGPL-3.0",
+      "license_sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+      "license_bytes": 34523
+    }
+  },
+  "thoughts": {
+    "repository": "wanglin2/mind-map",
+    "old": {
+      "tag": "0.21.0",
+      "version": "0.21.0",
+      "published_at": "2026-11-24T00:58:36Z",
+      "release_id": 455424546,
+      "asset_id": 782997336,
+      "url": "https://github.com/wanglin2/mind-map/releases/download/0.21.0/thoughts_0.21.0_amd64.deb",
+      "name": "thoughts_0.21.0_amd64.deb",
+      "bytes": 73445018,
+      "sha256": "72c63deb040bbe208a77b92c6ee28ff860b884b6fe663520a4ac92b3d38aa068",
+      "commit": "e8e5ef9c41bc13ca7b13084e078123adff002242",
+      "license_name": "LICENSE",
+      "license_spdx": "MIT",
+      "license_sha256": "8a19b651678a6a644640524d984ed89d0b9a78c662545715218a05130c7329c7",
+      "license_bytes": 1088
+    },
+    "new": {
+      "tag": "0.21.1",
+      "version": "0.21.1",
+      "published_at": "2026-11-25T11:51:34Z",
+      "release_id": 458036488,
+      "asset_id": 791339098,
+      "url": "https://github.com/wanglin2/mind-map/releases/download/0.21.1/thoughts_0.21.1_amd64.deb",
+      "name": "thoughts_0.21.1_amd64.deb",
+      "bytes": 73444666,
+      "sha256": "b6a6c067dc4a97848041328a100c2dfbd2b440d51751a341df36017ab98b57fd",
+      "commit": "5ee941de4aa135057383af47f08b4e1b7e172c26",
+      "license_name": "LICENSE",
+      "license_spdx": "MIT",
+      "license_sha256": "8a19b651678a6a644640524d984ed89d0b9a78c662545715218a05130c7329c7",
+      "license_bytes": 1088
+    }
+  }
+}
