@@ -38,7 +38,7 @@ AMD_PROFILES = ('amd-k8','amd-k10','amd-bobcat','amd-fx','amd-piledriver','amd-z
 
 class VM:
     def __init__(self, work, evidence, firmware, memory=4096, *, disk_gib=48):
-        if type(disk_gib) is not int or disk_gib not in (48, 64):
+        if type(disk_gib) is not int or disk_gib not in ((32, 48, 64) if getattr(self, 'mbr_probe', False) else (48, 64)):
             raise ValueError('unsupported disposable disk size')
         self.disk_gib = disk_gib
         self.memory = memory
@@ -80,6 +80,8 @@ class VM:
         if (getattr(self,'resume_check',False) and self.firmware=='bios'
                 and os.environ.get('SLEEP_VARIANT')=='legacy_pc'):
             args[args.index('-machine')+1]='pc,accel=kvm'
+        if getattr(self, 'mbr_probe', False):
+            self.configure_mbr(name, iso, args)
         if name == "vendor-session":
             from vendor_probe import configure as vendor_machine
             vendor_machine(self, iso, args)
@@ -871,8 +873,8 @@ def exercise(vm,iso,cycles):
         from live_startup_observer import observe
         observe(vm)
     gib = str(vm.disk_gib)
-    disk=vm.wait('partition',rf'/dev/vda|{gib}[.,]00GiB|引导加载程序|抹除磁盘',30)
-    target = "/dev/vda"
+    target = vm.mbr_target if getattr(vm, "mbr_probe", False) else "/dev/vda"
+    disk=vm.wait('partition',rf'{target}|{gib}[.,]00GiB|引导加载程序|抹除磁盘',30)
     if getattr(vm, "storage_check", False):
         from installer_view import select_disposable_storage
         disk, target = select_disposable_storage(vm)

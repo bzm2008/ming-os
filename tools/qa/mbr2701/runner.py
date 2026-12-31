@@ -1,0 +1,289 @@
+"""Fresh disk through the real installer. No physical devices, overlays, or pre-filled image."""
+from pathlib import Path
+from unittest.mock import patch
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import struct
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]/"vm27"))
+import run
+import ab_probe
+from update_fixture import require
+
+BASE = ("52780378400", "aea70b2b6331f1e987dbbbea2c61446636e960e2",
+        "174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4", 1860247552)
+TARGETS = {"virtio": "/dev/vda", "sata": "/dev/sda", "scsi": "/dev/sda"}
+
+
+def pin():
+    value = (HERE/"request").read_text()
+    if re.fullmatch(r"base23 [0-9]{2}\n", value):
+        return BASE
+    result = re.fullmatch(r"patch ([0-9]{7,14}) ([0-9a-f]{40}) ([0-9a-f]{64}) ([1-9]\d{9}) [0-9]{2}\n",value)
+    require(result and result[1]!=BASE[0] and result[2]!=BASE[1] and result[3]!=BASE[2], 'pin')
+    return (*result.groups()[:3],int(result[4]))
+
+
+def decode_mbr(data):
+    require(len(data)==512 and data[510:]==b'\x55\xaa', 'boot record')
+    rows=[]
+    for index in range(4):
+        entry=data[446+16*index:462+16*index]
+        lba, sectors=struct.unpack_from('<II',entry,8)
+        rows.append(dict(number=index+1,boot=entry[0],kind=hex(entry[4]),lba=lba,sectors=sectors))
+    return rows
+
+
+def check_rows(rows, total):
+    end=1
+    require(len(rows)==4, 'not four entries')
+    for i,row in enumerate(rows,1):
+        require(row['number']==i and row['kind']=='0x83' and row['boot'] in (0,128)
+                and row['sectors']>0 and row['lba']>=end,'primary identity')
+        end=row['lba']+row['sectors']
+    require(end*512 <= total,'partition bounds')
+
+
+def save(vm,stage):
+    vm.report['stage']=stage
+    pending = vm.proof/'pending'
+    pending.write_text(json.dumps(vm.report,indent=2)+'\n')
+    pending.replace(vm.proof/'report.json')
+    print("BIOS / MBR",vm.bus,vm.disk_gib,stage,flush=True)
+
+
+def live_observation(vm):
+    # Only issue fixed read-only commands in the Live user's own terminal.
+    # Never submit an elevation request or export raw logs or terminal frames.
+    from performance_beta2 import frame
+    from update_gui import ocr
+    report=vm.report['live_observation']={'terminal_prompt':False}
+    if not vm.report.get('whole_disk_selected') or vm.proc.poll() is not None:
+        return
+    initial=frame(vm)
+    if initial.size!=(1280,800):
+        return
+    vm.click(734,754)
+    def visible():
+        return ocr(frame(vm),(24,34,1256,695),'eng',11,2).lower()
+    for _ in range(6):
+        time.sleep(1.2)
+        txt=visible()
+        if 'minglive' in txt and 'password' not in txt and 'passphrase' not in txt:
+            break
+    else:
+        return
+    report['terminal_prompt']=True
+    names={'/':'slash',' ':'spc','-':'minus','.':'dot',',':'comma'}
+    def send(cmd):
+        for ch in cmd:vm.key(names.get(ch,ch))
+        vm.key('ret')
+        time.sleep(.55)
+    send('lsblk -nrpo name,type,partn,parttype '+vm.mbr_target)
+    send('grep -ic primary /run/ming-installer/target.log')
+    send('grep -ic ming-target27 /run/ming-installer/calamares.log')
+    readout=visible()
+    report.update(
+        lsblk_device=vm.mbr_target in readout,
+        type83_hits=len(re.findall('0x83',readout)),
+        part_hits=len(re.findall('part[1-4]',readout)),
+        log_access_denied='permissiondenied' in readout,
+        log_missing='nosuchfile' in readout)
+    if 'minglive' in readout and 'password' not in readout:
+        vm.key('alt+f4')
+        time.sleep(1.5)
+
+
+class Probe(run.VM):
+    mbr_probe=True
+    ab_check="mbr-qa"
+    def configure_mbr(self,name,iso,args):
+        require(self.firmware=='bios' and not self.flags and self.work.parent==Path('/tmp')
+                and self.disk==self.work/'disposable.qcow2' and self.disk.is_file()
+                and self.disk.resolve()==self.disk and self.disk.stat().st_nlink==1
+                and name==('live' if iso else 'installed') and args[args.index('-nic')+1]=='none'
+                and args[args.index('-machine')+1]=='q35,accel=kvm','bad guest')
+        i=args.index('-drive')
+        require(args[i+1]==f'file={self.disk},if=virtio,format=qcow2','unexpected disk')
+        config={'virtio':['-device','virtio-blk-pci,drive=target,serial=MINGMBR'],
+                'scsi':['-device','virtio-scsi-pci,id=scsi0','-device','scsi-hd,bus=scsi0.0,drive=target,serial=MINGMBR'],
+                'sata':['-device','ide-hd,bus=ide.0,drive=target,serial=MINGMBR']}
+        args[i:i+2]=['-drive',f'file={self.disk},if=none,format=qcow2,id=target',*config[self.bus]]
+        self.mbr_target=TARGETS[self.bus]
+
+    def boot(self,name,iso=None):
+        save(self,'boot-'+name)
+        super().boot(name,iso)
+        media=[x['inserted'] for x in self.call('query-block') if 'inserted' in x]
+        require(self.call('query-kvm')['enabled'] and len(media)==1+int(bool(iso)) and
+                [(d['file'],d['image']['virtual-size']) for d in media if not d['ro']]==[(str(self.disk),self.disk_gib*1024**3)]
+                and [d['file'] for d in media if d['ro']]==([str(iso)] if iso else []),'untrusted disk')
+        self.report[name+'_media']=json.loads((self.out/(name+'-media.json')).read_bytes())
+        save(self,name+'-qmp')
+
+    def wait(self,name,*args,**kwargs):
+        if name=='finished':
+            require(json.loads((self.out/'wizard.json').read_bytes())['chosen']=='clean','wrong policy')
+            self.report['whole_disk_selected']=True
+            save(self,'installer-running')
+        try:
+            result=super().wait(name,*args,**kwargs)
+        except (RuntimeError,TimeoutError):
+            if name=='finished':
+                from update_gui import ocr
+                from PIL import Image
+                with Image.open(self.out/'finished.png') as pic:
+                    txt=ocr(pic,(0,0,*pic.size),'eng',11,2).lower()
+                self.report['error_dialog']={k:bool(re.search(pattern,txt)) for k,pattern in (
+                        ('target',r'ming.target27'),('exit30',r'30'),('four_primary',r'fourprimarypartitions'))}
+                save(self,'installer-stopped')
+                live_observation(self)
+            raise
+        if name=='finished':
+            self.report['finished_screen']=True
+            save(self,'installer-finished')
+            live_observation(self)
+        return result
+
+
+def readback(vm):
+    import guestfs
+    require(vm.proc is not None and vm.proc.poll() is not None, 'still running')
+    g=guestfs.GuestFS(python_return_dict=True)
+    try:
+        g.add_drive_opts(str(vm.disk),readonly=1,format='qcow2')
+        g.launch()
+        disk,=g.list_devices()
+        total=g.blockdev_getsize64(disk)
+        require(total==vm.disk_gib*1024**3,'bad capacity')
+        raw=g.pread_device(disk,512,0)
+        fact=vm.report['disk_readback']=dict(total=total,sector_sha256=hashlib.sha256(raw).hexdigest(),
+            grub=b'GRUB' in raw[:446],signature=raw[510:].hex(),origin='read-only guestfs after shutdown')
+        save(vm,vm.report['stage'])
+        fact['table']=g.part_get_parttype(disk)
+        rows=fact['primary']=decode_mbr(raw)
+        fact['enumerated']=g.part_list(disk)
+        # The helper has a separate device namespace. Do not label these as
+        # Live lsblk names or assume every appliance contains util-linux.
+        try:
+            ls=g.debug('sh',['lsblk -bnrpo NAME,TYPE,PARTN,PARTTYPE,SIZE '+disk])
+            fact['appliance_lsblk']=[line for line in ls.splitlines() if
+                  re.fullmatch(r'/dev/[sv]d[a-z][0-9]* +(disk|part) +[0-9xa-f ]+',line)]
+        except RuntimeError:
+            fact['appliance_lsblk']=None
+        parts=g.list_partitions()
+        fact['filesystems']=[g.vfs_type(p) for p in parts]
+        save(vm,vm.report['stage'])
+        check_rows(rows,total)
+        require(fact['table']=='msdos' and len(parts)==len(fact['enumerated'])==4,'non-MBR partition table')
+        for r,device,physical in zip(rows,parts,fact['enumerated']):
+            n=r['number']
+            require(g.part_to_partnum(device)==physical['part_num']==n and g.part_get_mbr_id(disk,n)==0x83
+                    and physical['part_start']==r['lba']*512 and physical['part_size']==r['sectors']*512,'table mismatch')
+        require(fact['filesystems']==['ext4']*4,'wrong filesystems')
+        uuids=[g.vfs_uuid(p) for p in parts]
+        require(all(uuids) and len(set(uuids))==4,'filesystem identity')
+        g.mount_ro(parts[1],'/')
+        policy=json.loads(g.read_file('/etc/ming-update/install-mode.json'))
+        fact['policy']=policy['mode']
+        fact['installer_logs']={}
+        for path in ('/var/log/Calamares.log','/var/log/calamares.log','/var/log/installer/calamares.log',
+                     '/var/log/ming-installer.log','/var/log/installer/target.log'):
+            if g.is_file(path) and g.realpath(path)==path and g.filesize(path)<16777216:
+                data=g.read_file(path)
+                fact['installer_logs'][path]=dict(sha256=hashlib.sha256(data).hexdigest(),
+                    target_mentions=data.count(b'ming-target27'),
+                    partition_error=b'MBR A/B target must contain exactly four primary partitions' in data)
+        require(policy['mode']=='legacy_mbr' and policy['major_ota']=='ab_slot','unexpected policy')
+        ident=json.loads(g.read_file('/etc/ming-os-build.json'))
+        require(ident['source_commit']==vm.report['source_commit'] and ident['version']==vm.report['version'],'wrong build')
+        slots=json.loads(g.read_file('/etc/ming-update/slots.json'))
+        require([v['uuid'] for v in (slots['boot'],slots['slots']['A'],slots['slots']['B'],slots['home'])]==uuids,'wrong slot order')
+        fact['slot_order']=['boot','A','B','home']
+        g.mount_ro(parts[0],'/boot')
+        cfg=g.read_file('/boot/grub/grub.cfg')
+        require(fact['grub'] and b'boot=live' not in cfg and all(uuid.encode() in cfg for uuid in uuids[1:3]),'wrong boot')
+        fact['grub_sha256']=hashlib.sha256(cfg).hexdigest()
+        for name in ('vmlinuz','initrd.img'):
+            left,right=[g.checksum('sha256','/boot/ming-slots/'+slot+'/'+name) for slot in ('A','B')]
+            require(left==right,'boot payload differs')
+            fact[name]=left
+        fact['verified']=True
+    finally:
+        g.close()
+
+
+def session(vm,secret):
+    require(vm.report['finished_screen'] and vm.report['installed_media']['drives']==[
+        dict(name='disposable.qcow2',type='qcow2',readonly=False)],'install media remained attached')
+    vm.report['disk_only_login']=True
+    save(vm,'desktop')
+    run.normal_power(vm,'shutdown')
+    vm.report['desktop_shutdown']=True
+    save(vm,'shutdown')
+
+
+def main():
+    folder=Path(sys.argv[1]); bus=sys.argv[2]; capacity=int(sys.argv[3])
+    require(__debug__ and sys.platform=='linux' and os.geteuid()==0 and sys.flags.isolated
+            and folder==Path('/home/runner/work/_temp') and folder.resolve()==folder
+            and socket.if_nameindex()==[(1,'lo')] and os.environ.get('CI')=='true'
+            and os.environ.get('GITHUB_ACTIONS')=='true' and os.environ.get('GITHUB_REPOSITORY')=='bzm2008/ming-os'
+            and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted' and os.environ.get('GITHUB_REF')=='refs/heads/codex/ming-os-27-0-1'
+            and Path('/dev/kvm').is_char_device() and bus in TARGETS and capacity in (32,48,64),'host boundary')
+    number,src,digest,size=pin()
+    os.environ['CANDIDATE_SHA']=src
+    media=folder/'media'
+    iso=run.verified_iso(media)
+    info=json.loads((media/'build.json').read_bytes())
+    require(info['iso_sha256']==digest and info['iso_size']==size and info['source_commit']==src
+            and info['version']==('27.0.0' if pin()==BASE else '27.0.1'),'wrong disk')
+    with tempfile.TemporaryDirectory(prefix="ming27-",dir="/tmp") as directory:
+        work=Path(directory)
+        private=work/'private'
+        private.mkdir(mode=0o700)
+        shutil.copyfile(media/'build.json',private/'build.json')
+        vm=Probe(work,private,'bios',4096,disk_gib=capacity)
+        vm.bus=bus
+        vm.proof=folder/'mbr-results'
+        vm.proof.mkdir(mode=0o700)
+        vm.report=dict(passed=False,firmware='SeaBIOS',controller=bus,expected_device=TARGETS[bus],
+                       gib=capacity,iso_run=number,**info,qa_commit=os.environ['GITHUB_SHA'],
+                       physical=False,qa_run=os.environ['GITHUB_RUN_ID'],guest_network=False)
+        vm.metrics=vm.extended=vm.interaction_check=vm.observe_display=False
+        vm.performance_check=None
+        save(vm,'verified')
+        def error(where,err):
+            vm.report[where]=dict(type=type(err).__name__,lines=[(Path(f.filename).name,f.lineno)
+                for f in traceback.extract_tb(err.__traceback__)[-6:]])
+        try:
+            with patch.object(ab_probe,'exercise_apps',session):
+                run.exercise(vm,iso,1)
+        except Exception as exc:
+            error("installer_error",exc)
+        finally:
+            vm.stop()
+            for name in ('live','mode-0','partition','layout','summary','finished','desktop'):
+                if (private/(name+'.png')).is_file() and (name!='finished' or vm.report.get('finished_screen')):
+                    shutil.copyfile(private/(name+'.png'),vm.proof/(name+'.png'))
+            try:readback(vm)
+            except Exception as exc:error("readback_error",exc)
+            save(vm,vm.report['stage'])
+        require(not any(k in vm.report for k in ('installer_error','readback_error')) and
+                vm.report.get('disk_only_login') and vm.report.get('desktop_shutdown') and
+                vm.report['disk_readback'].get('verified'),'incomplete BIOS/MBR evidence')
+        vm.report['passed']=True
+        save(vm,'complete')
+
+
+if __name__=='__main__':
+    main()
