@@ -1,0 +1,98 @@
+"""No network or keys here; signed/transport fixtures live in Linux CI."""
+from hashlib import sha1, sha256
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+from assets import ming_ota_torrent as torrent
+
+NAME = "ming-os-test-amd64.iso"
+DATA = bytes(range(251)) * 660
+SHA = sha256(DATA).hexdigest()
+URL = "https://downloads.sca-hub.cn/ota/" + SHA + ".iso"
+PIECE = 16384
+INFO = {b"name": NAME.encode(), b"length": len(DATA), b"piece length": PIECE,
+        b"pieces": b"".join(sha1(DATA[i:i+PIECE]).digest() for i in range(0,len(DATA),PIECE))}
+TRACKERS = [torrent.NATIVE_TRACKER, torrent.WEB_TRACKER]
+
+
+def fixture(info=INFO, *, url=URL, trackers=TRACKERS, extra=None):
+    body = {b"info": info, b"announce": trackers[0].encode(),
+            b"announce-list": [[t.encode()] for t in trackers], b"url-list": [url.encode()]}
+    body.update(extra or {})
+    raw = torrent.bencode(body)
+    return raw, {"schema_version": 1, "iso_sha256":SHA, "filename":NAME, "size":len(DATA),
+                 "infohash":sha1(torrent.bencode(info)).hexdigest(), "torrent_sha256":sha256(raw).hexdigest(),
+                 "torrent_url": "https://downloads.sca-hub.cn/ota/" + SHA + ".torrent",
+                 "trusted_comment": torrent.COMMENT, "signature":"fixture"}
+
+
+class MetainfoContracts(unittest.TestCase):
+    def test_exact_info_and_canonical_webseed(self):
+        raw, desc = fixture()
+        target = torrent.Release(NAME, len(DATA), SHA, URL)
+        checked = torrent.validate_metainfo(raw, desc, target)
+        self.assertEqual(checked.infohash, desc["infohash"])
+        self.assertEqual(checked.native_trackers, [torrent.NATIVE_TRACKER])
+        self.assertEqual(checked.piece_size, PIECE)
+        self.assertEqual(checked.pieces, INFO[b"pieces"])
+
+    def test_rejects_wrong_metadata_and_dangerous_paths(self):
+        target = torrent.Release(NAME, len(DATA), SHA, URL)
+        variants = [
+            fixture({**INFO, b"name":b"../disk.iso"}),
+            fixture({**INFO, b"files":[]}),
+            fixture({**INFO, b"length":len(DATA)+1}),
+            fixture({**INFO, b"pieces":b"x"*20}),
+            fixture({**INFO, b"piece length":12345}),
+            fixture({**INFO, b"meta version":2}),
+            fixture(url="https://unknown.invalid/iso"),
+            fixture(trackers=["http://127.0.0.1:9999/announce", torrent.WEB_TRACKER]),
+            fixture(extra={b"httpseeds":[b"https://unknown.invalid"]}),
+        ]
+        for raw, desc in variants:
+            with self.subTest(desc=desc), self.assertRaises(torrent.Refused):
+                torrent.validate_metainfo(raw, desc, target)
+
+    def test_binding_tamper_and_duplicate_bencode(self):
+        raw, desc = fixture()
+        target = torrent.Release(NAME,len(DATA),SHA,URL)
+        for field, value in (("infohash","1"*40),("torrent_sha256","2"*64),
+                             ("iso_sha256","3"*64),("size",0),("filename","other.iso"),
+                             ("torrent_url","https://outside.invalid/test.torrent")):
+            with self.subTest(field=field), self.assertRaises(torrent.Refused):
+                torrent.validate_metainfo(raw, {**desc,field:value}, target)
+        with self.assertRaises(torrent.Refused):
+            torrent.bdecode(b"d1:ai1e1:ai2ee")
+        with self.assertRaises(torrent.Refused):
+            torrent.bdecode(b"l" * 80 + b"e" * 80)
+
+    def test_resume_exports_only_contiguous_verified_pieces(self):
+        raw, desc = fixture()
+        target = torrent.Release(NAME,len(DATA),SHA,URL)
+        checked = torrent.validate_metainfo(raw,desc,target)
+        with tempfile.TemporaryDirectory() as tmp:
+            src=Path(tmp)/"sparse"
+            dest=Path(tmp)/"old-prefix"
+            src.write_bytes(DATA[:PIECE*2]+b"x"*PIECE+DATA[PIECE*3:])
+            dest.write_bytes(DATA[:100])
+            self.assertEqual(torrent.salvage_prefix(src,dest,checked,target),PIECE*2)
+            self.assertEqual(dest.read_bytes(),DATA[:PIECE*2])
+            src.write_bytes(DATA[:PIECE]+b"x"*(PIECE*2))
+            self.assertEqual(torrent.salvage_prefix(src,dest,checked,target),0)
+            self.assertEqual(dest.read_bytes(),DATA[:PIECE*2])
+
+    def test_whole_sha_remains_mandatory_even_if_piece_hashes_are_valid(self):
+        raw, desc = fixture()
+        target = torrent.Release(NAME,len(DATA),SHA,URL)
+        checked = torrent.validate_metainfo(raw,desc,target)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"wrong"; p.write_bytes(DATA)
+            wrong=torrent.Release(NAME,len(DATA),"0"*64,URL)
+            self.assertFalse(torrent.complete(p,wrong))
+            self.assertTrue(torrent.complete(p,target))
+
+
+if __name__=="__main__":
+    unittest.main()

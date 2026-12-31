@@ -15,7 +15,7 @@ install_ota_dependencies() {
     echo "Installing OTA update dependencies..."
     apt install -y --no-install-recommends \
         curl wget jq rsync python3 squashfs-tools zenity yad libnotify-bin \
-        pkexec polkitd lxpolkit minisign
+        pkexec polkitd lxpolkit minisign aria2
 }
 
 deploy_ota_release_trust() {
@@ -74,7 +74,9 @@ deploy_ota_bundle_engine() {
     install -o root -g root -m 0755 "${source}" /usr/lib/ming-os/ming-ota-bundle.py
     install -o root -g root -m 0644 /tmp/ming-build/assets/ming_ota_mirrors.py \
         /usr/lib/ming-os/ming_ota_mirrors.py || return 1
-    python3 -m py_compile /usr/lib/ming-os/ming_ota_mirrors.py || return 1
+    install -o root -g root -m 0644 /tmp/ming-build/assets/ming_ota_torrent.py \
+        /usr/lib/ming-os/ming_ota_torrent.py || return 1
+    python3 -m py_compile /usr/lib/ming-os/ming_ota_mirrors.py /usr/lib/ming-os/ming_ota_torrent.py || return 1
     python3 -m py_compile /usr/lib/ming-os/ming-ota-bundle.py
 }
 
@@ -1381,9 +1383,37 @@ download_ota_iso_preserving_cache() (
 )
 
 download_manifest_iso() {
-    local manifest_path="$1" target="$2" size="$3" digest="$4" tries="$5"
+    local manifest_path="$1" target="$2" size="$3" digest="$4" tries="$5" hybrid_limit="${6:-0}"
     local candidates entry label helper_result
     candidates="$(ota_download_candidates "${manifest_path}")" || return 1
+    # Explicit per-download consent only. Not enabled by a manifest, background
+    # check, auto-update, a persisted flag or the presence of a .torrent file.
+    if [[ "${hybrid_limit}" != 0 && "${EUID:-$(id -u)}" -ne 0 ]]; then
+        if ota_iso_is_complete "${target}" "${size}" "${digest}"; then
+            downloaded_source=cache
+            downloaded_url=''
+            return 0
+        fi
+        local signed_r2="" hybrid_status=0
+        while IFS= read -r entry; do
+            if [[ "${entry}" == "${DOWNLOAD_SERVER}/"* ]]; then
+                signed_r2="${entry}"
+                break
+            fi
+        done <<< "${candidates}"
+        if [[ -n "${signed_r2}" ]]; then
+            log_info "正在尝试前台种子加速；下载期间可能上传已校验的分片，限速 ${hybrid_limit} KiB/s。"
+            python3 -I /usr/lib/ming-os/ming_ota_torrent.py "${manifest_path}" \
+                "${OTA_RELEASE_PUBLIC_KEY}" "${target}" "${hybrid_limit}" || hybrid_status=$?
+            [[ "${hybrid_status}" != 130 && "${hybrid_status}" != 143 ]] || return 130
+            if [[ "${hybrid_status}" == 0 ]] && ota_iso_is_complete "${target}" "${size}" "${digest}"; then
+                downloaded_source=torrent
+                downloaded_url="${signed_r2}"
+                return 0
+            fi
+            log_info "种子加速不可用；使用原有已签名 HTTPS/分片下载路径。"
+        fi
+    fi
     while IFS= read -r entry; do
         # A previous attempt may have finished writing before reporting an
         # error. Revalidate before attributing any bytes to the next mirror.
@@ -1484,10 +1514,22 @@ download_update() (
     log_step "下载更新"
     init_config
 
-    local cdir manifest sfile source expected_digest="${1:-}" snapshot
+    local cdir manifest sfile source expected_digest="${1:-}" hybrid_limit="${2:-0}" snapshot
     cdir=$(cache_dir)
     manifest="$(find_cached_manifest 2>/dev/null || true)"
     sfile=$(state_file)
+
+    # Linux util-linux flock serializes the ordinary and hybrid routes using
+    # this user cache. No second writer may race the checksum-bound prefix.
+    if command -v flock >/dev/null 2>&1; then
+        local download_lock_fd
+        [[ ! -L "${cdir}/.download.lock" ]] || return 1
+        exec {download_lock_fd}>>"${cdir}/.download.lock" || return 1
+        flock -n "${download_lock_fd}" || {
+            log_error "另一个更新下载正在进行。"
+            return 1
+        }
+    fi
 
     if [[ -z "${manifest}" || ! -f "${manifest}" || -L "${manifest}" ]]; then
         log_error "没有缓存的更新信息。请先运行：ming-update check"
@@ -1575,7 +1617,10 @@ download_update() (
     local identity sources candidate_source candidate_manifest_url downloaded_url downloaded_source candidate downloaded=false
     log_info "正在下载 ${version}"
     rm -f -- "${iso_file}"
-    if ! download_manifest_iso "${manifest}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}"; then
+    local download_status=0
+    download_manifest_iso "${manifest}" "${tmp_file}" "${expected_size}" "${checksum}" "${retries}" "${hybrid_limit}" || download_status=$?
+    [[ "${download_status}" != 130 ]] || return 130
+    if [[ "${download_status}" != 0 ]]; then
         identity="$(manifest_apply_identity "${manifest}")" || return 1
         sources="$(ota_sources)" || return 1
         candidate="$(mktemp)" || return 1
@@ -1635,6 +1680,33 @@ download_update() (
     mv -f -- "${state_tmp}" "${sfile}"
     log_info "更新已下载：${iso_file}"
 )
+
+download_command() {
+    local limit=0 digest=""
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --p2p-upload-kib)
+                [[ $# -ge 2 && "${limit}" == 0 && "$2" =~ ^[1-9][0-9]{0,3}$ && "$2" -le 1024 ]] || {
+                    log_error "提供 1–1024 KiB/s 的上传限速值。"
+                    return 1
+                }
+                limit="$2"
+                shift 2
+                ;;
+            --sha256)
+                [[ $# -ge 2 && -z "${digest}" && "$2" =~ ^[a-f0-9]{64}$ ]] || return 1
+                digest="$2"
+                shift 2
+                ;;
+            *) log_error "未知 download 参数：$1"; return 1 ;;
+        esac
+    done
+    if [[ "${limit}" != 0 && "${EUID:-$(id -u)}" -eq 0 ]]; then
+        log_error "种子加速请以普通用户运行；管理员或自动更新仍使用 HTTPS。"
+        return 1
+    fi
+    download_update "${digest}" "${limit}"
+}
 
 install_update() {
     log_step "安装更新"
@@ -2113,7 +2185,10 @@ Commands:
   check             检查是否有可用更新（含分级：patch/minor/major）。
   apply             按已确认更新的类型自动完成 patch/minor 或 major OTA 流程。
   patch             执行 patch 级小修复（apt 补丁 + 配置脚本，无需重启）。
-  download          下载并校验 major ISO 更新包。
+  download          下载并校验 major ISO 更新包（默认 HTTPS）。
+  download --p2p-upload-kib 128
+                    前台可选种子加速，下载中上传已校验分片，限速 128 KiB/s；
+                    完成后不做种，Ctrl-C 取消，随后可正常续传。
   install           将已下载的 ISO 暂存为 GRUB 启动项（major 升级，保留用户文件）。
   auto-restart      自动完成「检查→下载→安装→重启」全流程（适合一键更新）。
   auto-shutdown     兼容别名；行为与 auto-restart 相同，完成后重启而不是关机。
@@ -2774,7 +2849,7 @@ case "${1:-help}" in
         apply_update "$@"
         ;;
     patch) patch_update ;;
-    download) download_update ;;
+    download) shift; download_command "$@" ;;
     install) major_install_with_home_backup ;;
     auto-restart) auto_restart_update ;;
     # Backward-compatible command name.  Major OTA must reboot to continue.

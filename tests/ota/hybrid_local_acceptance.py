@@ -1,0 +1,315 @@
+"""Real aria2 + libtorrent + TLS, only in a private Linux loopback namespace."""
+import hashlib
+import http.server
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from urllib.parse import urlsplit, parse_qs
+
+import libtorrent as lt
+
+ROOT=Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT))
+from assets import ming_ota_torrent as ota
+
+assert sys.platform=="linux" and os.geteuid()!=0 and socket.if_nameindex()==[(1,"lo")]
+assert socket.gethostbyname("downloads.sca-hub.cn")=="127.0.0.1"
+
+DATA=hashlib.shake_256(b"Ming isolated hybrid fixture").digest(4*1024*1024)
+DIGEST=hashlib.sha256(DATA).hexdigest()
+NAME="ming-os-27.0.1-amd64.iso"
+URL=ota.BASE+DIGEST+".iso"
+TURL=ota.BASE+DIGEST+".torrent"
+PIECE=65536
+INFO={b"name":NAME.encode(),b"length":len(DATA),b"piece length":PIECE,
+      b"pieces":b"".join(hashlib.sha1(DATA[i:i+PIECE]).digest() for i in range(0,len(DATA),PIECE))}
+HASH=hashlib.sha1(ota.bencode(INFO)).hexdigest()
+RAW=ota.bencode({b"announce":ota.NATIVE_TRACKER.encode(),b"announce-list":[[ota.NATIVE_TRACKER.encode()],
+                       [ota.WEB_TRACKER.encode()]],b"url-list":[URL.encode()],b"info":INFO})
+MANIFEST={"schema":"ming.update.discovery.v1","channel":"stable","available":True,"has_update":True,
+          "ready":True,"delivery":"iso","capability":"transactional-slot-v1","version":"27.0.1",
+          "build_id":"2701-release-5669ed59e2f3-20261231T110035Z","update_type":"major",
+          "filename":NAME,"size":len(DATA),"checksum":DIGEST,"download_url":URL,"trusted_comment":"Ming OS OTA fixture"}
+DESC={"schema_version":1,"iso_sha256":DIGEST,"size":len(DATA),"filename":NAME,
+      "torrent_sha256":hashlib.sha256(RAW).hexdigest(),"infohash":HASH,"torrent_url":TURL,
+      "trusted_comment":ota.COMMENT}
+
+
+def sign(raw, key, folder):
+    manifest,sig=folder/"sign-body",folder/"sign-body.sig"
+    sig.unlink(missing_ok=True)
+    manifest.write_bytes(subprocess.check_output(["jq","del(.signature,.minisign_signature)"],input=json.dumps(raw).encode()))
+    subprocess.run(["minisign","-S","-s",key,"-m",manifest,"-x",sig,"-t",raw["trusted_comment"]],
+                   check=True,capture_output=True)
+    return json.dumps({**raw,"signature":sig.read_text()}).encode()
+
+
+class Fixture:
+    def __init__(self, directory, cert, cert_key):
+        self.directory=directory
+        self.key=directory/"test.sec"
+        self.pub=directory/"test.pub"
+        subprocess.run(["minisign","-G","-W","-s",self.key,"-p",self.pub],check=True,capture_output=True)
+        self.manifest=sign(MANIFEST,self.key,directory)
+        self.descriptor=sign(DESC,self.key,directory)
+        self.raw=RAW
+        self.data=DATA
+        self.peer=True
+        self.http=True
+        self.slow=False
+        self.requests=[]
+        self.requests_lock=threading.Lock()
+        session=lt.session({"listen_interfaces":"127.0.0.1:0","enable_dht":False,
+                            "enable_lsd":False,"enable_upnp":False,"enable_natpmp":False})
+        seed_dir=directory/"seed"
+        seed_dir.mkdir()
+        (seed_dir/NAME).write_bytes(DATA)
+        # The seeder only needs the authorized v1 info. Do not give it the
+        # private web seed or announce URLs; the fixture tracker advertises it.
+        ti=lt.torrent_info(lt.bdecode(ota.bencode({b"info":INFO})))
+        self.handle=session.add_torrent({"ti":ti,"save_path":str(seed_dir)})
+        self.handle.set_upload_limit(512*1024)
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline and not self.handle.status().is_seeding:
+            time.sleep(.1)
+        assert self.handle.status().is_seeding
+        self.session=session
+        self.port=session.listen_port()
+        assert self.port>0
+        fixture=self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version="HTTP/1.1"
+
+            def log_message(self,*_):
+                pass
+
+            def reply(self,code,body=b"",headers={}):
+                self.send_response(code)
+                self.send_header("Content-Length",str(len(body)))
+                self.send_header("Connection","close")
+                for k,v in headers.items():
+                    self.send_header(k,v)
+                self.end_headers()
+                self.close_connection=True
+                try:
+                    if self.command!="HEAD":
+                        if fixture.slow and self.path.startswith("/ota/"+DIGEST+".iso"):
+                            for offset in range(0,len(body),16384):
+                                self.wfile.write(body[offset:offset+16384])
+                                self.wfile.flush()
+                                time.sleep(.06)
+                        else:
+                            self.wfile.write(body)
+                except (OSError,ssl.SSLError):
+                    pass
+
+            def do_HEAD(self):
+                self.do_GET()
+
+            def do_GET(self):
+                path=urlsplit(self.path).path
+                range_header=self.headers.get("Range")
+                with fixture.requests_lock:
+                    fixture.requests.append((path,range_header))
+                if path=="/ota/"+DIGEST+".torrent.json":
+                    return self.reply(200,fixture.descriptor)
+                if path=="/ota/"+DIGEST+".torrent":
+                    return self.reply(200,fixture.raw)
+                if path=="/ota/tracker/announce":
+                    q=parse_qs(urlsplit(self.path).query,encoding="latin-1")
+                    assert q.get("info_hash")==[bytes.fromhex(HASH).decode("latin-1")]
+                    peers=(socket.inet_aton("127.0.0.1")+struct.pack("!H",fixture.port)) if fixture.peer else b""
+                    return self.reply(200,ota.bencode({b"interval":1,b"peers":peers}))
+                if path!="/ota/"+DIGEST+".iso" or not fixture.http:
+                    return self.reply(503)
+                if range_header:
+                    match=re.fullmatch(r"bytes=(\d+)-(\d*)",range_header)
+                    assert match
+                    start=int(match[1]); end=int(match[2]) if match[2] else len(fixture.data)-1
+                    if not 0<=start<=end<len(fixture.data):
+                        return self.reply(416)
+                    return self.reply(206,fixture.data[start:end+1],{"Content-Range":f"bytes {start}-{end}/{len(fixture.data)}"})
+                return self.reply(200,fixture.data)
+
+        self.server=http.server.ThreadingHTTPServer(("127.0.0.1",443),Handler)
+        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert,cert_key)
+        self.server.socket=ctx.wrap_socket(self.server.socket,server_side=True)
+        self.worker=threading.Thread(target=self.server.serve_forever,daemon=True)
+        self.worker.start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.worker.join(3)
+        self.session.pause()
+
+    def fresh(self, label):
+        work=self.directory/label
+        work.mkdir(mode=0o700)
+        user=work/"user"
+        user.mkdir(mode=0o700)
+        cfg,cache=user/"config",user/"cache"
+        cfg.mkdir(mode=0o700)
+        cache.mkdir(mode=0o700)
+        (cache/"update_info.json").write_bytes(self.manifest)
+        script=work/"ming-update"
+        text=(ROOT/"modules/06_ota_update.sh").read_text().split(
+            "cat > /usr/local/bin/ming-update << 'OTACLI'\n",1)[1].split("\nOTACLI\n",1)[0]
+        # Only sandbox directory paths and installed version are substituted.
+        # Discovery snapshot, Minisign, helper, download/lock/state are real.
+        text=text.replace("/usr/lib/ming-os/ming_ota_mirrors.py",str(ROOT/"assets/ming_ota_mirrors.py"))
+        text=text.replace("/usr/lib/ming-os/ming_ota_torrent.py",str(ROOT/"assets/ming_ota_torrent.py"))
+        text=text.replace("/etc/ming-update",str(work/"absent-system-config"))
+        text=text.replace("/var/cache/ming-update",str(work/"absent-system-cache"))
+        text=text.replace("${HOME}/.config/ming-update",str(cfg)).replace("${HOME}/.cache/ming-update",str(cache))
+        text=re.sub(r'^readonly OTA_RELEASE_PUBLIC_KEY=.*$',"readonly OTA_RELEASE_PUBLIC_KEY="+repr(str(self.pub)),text,flags=re.M)
+        text=text.replace('case "${1:-help}" in','current_version() { echo 27.0.0; }\ncurrent_build_id() { echo old; }\ncase "${1:-help}" in',1)
+        script.write_text(text)
+        return script,cfg,cache
+
+    def invoke(self, paths, *, hybrid=True, timeout=50):
+        argv=["bash",str(paths[0]),"download"]
+        if hybrid:
+            argv+=["--p2p-upload-kib","128","--sha256",hashlib.sha256(self.manifest).hexdigest()]
+        return subprocess.run(argv,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=timeout)
+
+    def state(self,paths,source=None):
+        _,cfg,cache=paths
+        doc=json.loads((cfg/"state.json").read_text())
+        assert doc["status"]=="downloaded" and doc["checksum"]==DIGEST
+        assert hashlib.sha256((cache/NAME).read_bytes()).hexdigest()==DIGEST
+        if source:
+            assert doc["download_source"]==source,doc
+        return doc
+
+
+def main():
+    folder=Path(sys.argv[1])
+    f=Fixture(folder,Path(sys.argv[2]),Path(sys.argv[3]))
+    result={}
+    try:
+        f.http=False
+        case=f.fresh("native")
+        begin=f.handle.status().total_payload_upload
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"torrent")
+        uploaded=f.handle.status().total_payload_upload-begin
+        assert uploaded>0 and any(p.endswith("/tracker/announce") for p,_ in f.requests)
+        result["native_peer_bytes"]=uploaded
+        print("Verified actual native BitTorrent peer payload",uploaded,flush=True)
+
+        f.peer=False; f.http=True; f.requests.clear()
+        case=f.fresh("webseed")
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"torrent")
+        assert any(p.endswith(".iso") and x for p,x in f.requests)
+        result["webseed_ranges"]=sum(p.endswith(".iso") and x is not None for p,x in f.requests)
+        print("Verified real aria2 via strict HTTPS webseed gateway",result["webseed_ranges"],flush=True)
+
+        f.requests.clear()
+        case=f.fresh("default")
+        r=f.invoke(case,hybrid=False)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"r2")
+        assert not any(".torrent" in p or "tracker" in p for p,_ in f.requests)
+        result["default_https_only"]=True
+
+        signed=f.descriptor
+        f.descriptor=json.dumps({**json.loads(signed),"size":1}).encode()
+        f.requests.clear()
+        case=f.fresh("invalid-descriptor")
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"r2")
+        assert any(p.endswith(".torrent.json") for p,_ in f.requests)
+        assert not any(p.endswith(".torrent") or "tracker" in p for p,_ in f.requests)
+        result["bad_descriptor_fallback"]=True
+        f.descriptor=signed
+
+        original=f.raw
+        f.raw=b"x"+original[1:]
+        f.requests.clear()
+        case=f.fresh("bad-torrent")
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"r2")
+        assert not any("tracker" in p for p,_ in f.requests)
+        result["metadata_hash_fallback"]=True
+        f.raw=original
+
+        f.requests.clear()
+        case=f.fresh("invalid-release")
+        bad={**json.loads(f.manifest),"checksum":"0"*64}
+        (case[2]/"update_info.json").write_text(json.dumps(bad))
+        r=f.invoke(case)
+        assert r.returncode!=0 and not f.requests and not (case[1]/"state.json").exists()
+        result["bad_release_no_transport"]=True
+
+        # A valid descriptor whose pieces match a different ISO, but whose
+        # signed SHA256 still binds the original release: neither torrent nor
+        # fallback can make the substituted data installable.
+        f.data=b"X"*len(DATA)
+        case=f.fresh("bad-data")
+        # Decline metainfo quickly: the real HTTPS fallback must also reject.
+        f.descriptor=b"{}"
+        r=f.invoke(case)
+        assert r.returncode!=0,(r.stdout,r.stderr)
+        assert not (case[1]/"state.json").exists() and not (case[2]/NAME).exists()
+        result["wrong_payload_rejected"]=True
+        f.data=DATA;f.descriptor=signed
+
+        # Explicit cancellation of the real helper, then same infohash resume.
+        # The full outer CLI signal path is checked via the shell below; direct
+        # helper cancellation also proves it stops and retains a resumable file.
+        f.slow=True;f.requests.clear()
+        case=f.fresh("cancel")
+        target=case[2]/(NAME+"."+DIGEST+".tmp")
+        direct=[sys.executable,"-I",str(ROOT/"assets/ming_ota_torrent.py"),
+                str(case[2]/"update_info.json"),str(f.pub),str(target),"128"]
+        log=folder/"cancel.log"
+        with log.open("wb") as out:
+            proc=subprocess.Popen(direct,stdout=out,stderr=out)
+            deadline=time.monotonic()+12
+            while time.monotonic()<deadline and not any(p.endswith(".iso") for p,_ in f.requests):
+                assert proc.poll() is None
+                time.sleep(.1)
+            assert any(p.endswith(".iso") for p,_ in f.requests)
+            time.sleep(.8)
+            proc.terminate()
+            assert proc.wait(timeout=12)==130
+        workdirs=list(case[2].glob("*.bt"))
+        assert len(workdirs)==1 and (workdirs[0]/NAME).exists()
+        assert not (case[1]/"state.json").exists() and not target.exists()
+        processes=subprocess.check_output(["ps","-eo","args"],text=True)
+        assert not any("aria2c" in line and str(workdirs[0]) in line for line in processes.splitlines())
+        f.slow=False
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"torrent")
+        assert not list(case[2].glob("*.bt"))
+        result["cancel_resume_no_background"]=True
+        print("Verified cancellation, stopped child, clean resumed ISO",flush=True)
+
+        result.update(passed=True,infohash=HASH,fixture_bytes=len(DATA),fixture_sha256=DIGEST,
+                      production=False,tracker_network="loopback",native_and_webseed_separate_checks=True)
+        (folder/"report.json").write_text(json.dumps(result,indent=2)+"\n")
+        print(json.dumps(result),flush=True)
+    finally:
+        f.close()
+
+if __name__=="__main__":
+    main()

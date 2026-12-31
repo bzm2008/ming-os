@@ -1,0 +1,56 @@
+name: Ming later-version hybrid OTA isolated
+on:
+  push:
+    branches: [dot/2702-ota-hybrid-torrent-20270101]
+    paths:
+      - 'modules/06_ota_update.sh'
+      - 'assets/ming_ota_torrent.py'
+      - 'assets/ming-settings.py'
+      - 'tests/test_ota_hybrid*'
+      - 'tests/ota/hybrid_local_acceptance.py'
+      - '.github/workflows/ming-2702-ota-hybrid.yml'
+permissions:
+  contents: read
+jobs:
+  hybrid:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-ota-hybrid-torrent-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get -yqq install --no-install-recommends aria2 python3-libtorrent minisign jq python3-pytest wget openssl iproute2
+      - name: Existing signed OTA regression and strict metainfo contracts
+        run: |
+          set -Eeuo pipefail
+          bash -n modules/06_ota_update.sh
+          /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups             --no-new-privs env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP"             /usr/bin/python3 -B -m pytest -q -p no:cacheprovider tests/test_ota_domain_migration.py               tests/test_ota_mirror_cli.py tests/test_ota_2641_compatibility.py tests/test_update_single_flow.py
+      - name: Real signed CLI, aria2 peer, TLS range, fallback and cancellation
+        timeout-minutes: 10
+        run: |
+          set -Eeuo pipefail
+          lab="$RUNNER_TEMP/hybrid-ota"
+          mkdir -m700 "$lab"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$lab/tls.key" -out "$lab/tls.cert"             -subj '/CN=downloads.sca-hub.cn' -addext 'subjectAltName=DNS:downloads.sca-hub.cn'             -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          printf '127.0.0.1 localhost downloads.sca-hub.cn\n' > "$lab/hosts"
+          sudo unshare --net --mount --propagation private bash -s "$PWD" "$lab" "$(id -u)" "$(id -g)" <<'NAMESPACE'
+          set -Eeuo pipefail
+          root="$1"; lab="$2"; uid="$3"; gid="$4"
+          ip link set lo up
+          sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
+          mount --bind "$lab/hosts" /etc/hosts
+          mount --bind "$lab/tls.cert" /etc/ssl/certs/ca-certificates.crt
+          exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs             env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/tls.cert" LC_ALL=C.UTF-8             /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key"
+          NAMESPACE
+          jq -e '.passed and .native_peer_bytes>0 and .webseed_ranges>0 and .default_https_only and
+                 .bad_descriptor_fallback and .metadata_hash_fallback and .bad_release_no_transport and
+                 .wrong_payload_rejected and .cancel_resume_no_background and (.production|not)' "$lab/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2702-hybrid-client
+          path: ${{ runner.temp }}/hybrid-ota/report.json
+          retention-days: 14
+          if-no-files-found: warn
