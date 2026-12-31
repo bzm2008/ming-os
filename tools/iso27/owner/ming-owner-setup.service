@@ -1,0 +1,29 @@
+[Unit]
+Description=Set the first local Ming owner password on the physical console
+After=local-fs.target systemd-logind.service systemd-user-sessions.service
+RequiresMountsFor=/home /boot
+Before=display-manager.service lightdm.service
+ConditionKernelCommandLine=!boot=live
+ConditionPathExists=/etc/ming-update/owner-pending.json
+ConditionPathExists=!/etc/ming-update/owner-claimed.json
+ConditionPathExists=!/home/.ming-ota/ab-transaction.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/ming-owner-init claim
+RuntimeDirectory=ming-owner
+RuntimeDirectoryMode=0711
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LimitCORE=0
+StandardInput=null
+StandardOutput=null
+StandardError=null
+TimeoutStartSec=20min
+TimeoutStopSec=10
+KillMode=control-group

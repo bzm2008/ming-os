@@ -40,7 +40,14 @@ mapfile -t users < <(awk -F: '$3>=1000 && $3<60000 && $6=="/home/"$1 {print $1}'
 admin=${users[0]}
 [[ "$admin" =~ ^[a-z_][a-z0-9_-]*$ ]]
 chroot "$target" id -nG "$admin" | tr ' ' '\n' | grep -Fx sudo
-chroot "$target" passwd -S "$admin" | awk '$2=="P"{ok=1}END{exit !ok}'
+first_owner=false
+if [[ $install_mode != dual_boot_preserve && $(cat /etc/ming-version) == 27.0.1 ]]; then
+    [[ $admin == ming ]]
+    chroot "$target" passwd -S ming | awk '$2=="L"{ok=1}END{exit !ok}'
+    first_owner=true
+else
+    chroot "$target" passwd -S "$admin" | awk '$2=="P"{ok=1}END{exit !ok}'
+fi
 if chroot "$target" id -nG "$admin" | tr ' ' '\n' | grep -Ex '(autologin|nopasswdlogin)' ||
    grep -Eq '^[[:blank:]]*autologin-user[[:blank:]]*=[[:blank:]]*[^[:space:]#;]' \
       "$target"/etc/lightdm/lightdm.conf.d/*.conf "$target"/etc/lightdm/lightdm.conf; then
@@ -74,4 +81,7 @@ chroot "$target" update-grub
 chroot "$target" grub-script-check /boot/grub/grub.cfg
 grep -Fq "root=UUID=$root_uuid" "$target/boot/grub/grub.cfg"
 if grep -q 'boot=live' "$target/boot/grub/grub.cfg"; then exit 24; fi
+if $first_owner; then
+    chroot "$target" /usr/libexec/ming-owner-init arm
+fi
 echo "MING27_TARGET_VERIFIED $install_mode"

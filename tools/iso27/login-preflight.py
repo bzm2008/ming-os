@@ -11,10 +11,16 @@ def allowed(storage):
 
 def run():
     import libcalamares
-    if not allowed(libcalamares.globalstorage):
-        return ("请确认本机账户", "请设置有效的个人账户并关闭自动登录。磁盘分区操作尚未开始。")
+    storage = libcalamares.globalstorage
     try:
         policy = runpy.run_path("/usr/lib/ming-os/drive-policy.py", run_name="ming_disk_policy")
+        # The guided recipe has no UsersViewStep. Expose the public local
+        # name to networkcfg only, never an auto-login directive or secret.
+        if (storage.value("username") is None and storage.value("autoLoginUser") is None
+                and storage.value("mingErase") is True and policy["mode"]() in ("blank_ab", "legacy_mbr")):
+            storage.insert("username", "ming")
+        if not allowed(storage):
+            return ("请确认本机账户", "请设置有效的个人账户并关闭自动登录。磁盘分区操作尚未开始。")
         try:
             policy["record"](libcalamares.globalstorage)
         except policy["InsufficientCapacity"]:

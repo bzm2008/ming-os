@@ -551,7 +551,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
                 self._next_title.set_text("继续")
             elif protection == "password":
                 self._content.append(label(
-                    "登录和解锁使用安装时设置的本机密码，和云账户相互独立。", "oobe-body"))
+                    "登录和解锁使用你设置的本机密码，与云账户相互独立。", "oobe-body"))
             else:
                 self._content.append(label(
                     "可在「设置 · Ming 账户」确认本机登录和锁屏保护。", "oobe-body"))

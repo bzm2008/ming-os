@@ -135,6 +135,19 @@ cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
 # after packaging, including both Deb and session-owned copies.
 cmp assets/ming-settings.py "$root/usr/local/bin/ming-settings"
 cmp tools/iso27/ming-install "$root/usr/local/bin/ming-install"
+cmp tools/iso27/owner/install "$root/usr/libexec/ming-owner-install"
+cmp tools/iso27/owner/owner.py "$root/usr/libexec/ming-owner-init"
+cmp tools/iso27/owner/view.py "$root/usr/libexec/ming-owner-view"
+cmp tools/iso27/owner/ming-owner-setup.service "$root/usr/lib/systemd/system/ming-owner-setup.service"
+for path in /etc/ming-update/owner-{pending,claimed}.json /etc/systemd/system/graphical.target.wants/ming-owner-setup.service; do
+    [[ ! -e $root$path && ! -L $root$path ]]
+done
+for path in /usr/lib/xorg/Xorg /usr/bin/{setpriv,xdpyinfo,xauth,loginctl} /usr/sbin/{useradd,chpasswd}; do
+    test -x "$root$path"
+done
+cmp "$root/usr/lib/ming-os/calamares-manual.conf" "$root/etc/calamares/settings.conf"
+grep -Fxq '  - shellprocess@ming-owner' "$root/usr/lib/ming-os/calamares-guided.conf"
+! grep -Fxq '  - users' "$root/usr/lib/ming-os/calamares-guided.conf" || exit 1
 cmp assets/ming_install27.py "$root/usr/local/lib/ming-os/ming_install27.py"
 grep -Fq 'GLib.set_prgname("ming-install")' "$root/usr/local/bin/ming-install"
 cmp assets/ming-hardware-status.py "$root/usr/local/bin/ming-hardware-status"

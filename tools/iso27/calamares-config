@@ -101,6 +101,9 @@ instances:
 - id: ming-first
   module: shellprocess
   config: ming-first.conf
+- id: ming-owner
+  module: shellprocess
+  config: ming-owner.conf
 - id: ming-target
   module: shellprocess
   config: ming-target.conf
@@ -138,6 +141,15 @@ sequence:
 - show:
   - finished
 EOF
+# Keep the manual installer intact. A fresh erase uses its own locked
+# account job after the existing empty-home witness, with no users page.
+install -m644 settings.conf /usr/lib/ming-os/calamares-manual.conf
+awk '
+  /^  - users$/ { if (++count == 2) print "  - shellprocess@ming-owner"; next }
+  { print }
+  END { if (count != 2) exit 1 }
+' settings.conf > /usr/lib/ming-os/calamares-guided.conf
+printf '%s\n' '---' 'dontChroot: true' 'timeout: 60' 'script:' '  - "/usr/libexec/ming-owner-install"' > modules/ming-owner.conf
 cat > modules/displaymanager.conf <<'DM'
 ---
 displaymanagers: [ lightdm ]

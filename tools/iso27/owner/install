@@ -1,0 +1,24 @@
+#!/bin/bash
+# Executed by the guided Calamares job, never by a login or OTA service.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+[[ $EUID == 0 && $# == 0 && $(cat /etc/ming-version) == 27.0.1 ]]
+grep -qw boot=live /proc/cmdline
+test -s /run/live/medium/live/filesystem.squashfs
+target=$(/usr/local/sbin/ming-installer-verify receipt --field target)
+[[ $target == /* && $target != / && $(realpath "$target") == "$target" ]]
+python3 -IB - "$target" <<'PY'
+from pathlib import Path
+import runpy
+import sys
+policy = runpy.run_path("/usr/lib/ming-os/drive-policy.py", run_name="ming_owner_disk")
+state = policy["recheck"]()
+if state["policy"] not in ("blank_ab", "legacy_mbr"):
+    raise SystemExit(1)
+root = Path(sys.argv[1])
+if not all(policy["mount_parent"](path) == state["node"] for path in (root, root/"home", root/"boot")):
+    raise SystemExit(1)
+PY
+cmp /etc/ming-os-build.json "$target/etc/ming-os-build.json"
+cmp /usr/libexec/ming-owner-init "$target/usr/libexec/ming-owner-init"
+chroot "$target" /usr/libexec/ming-owner-init create

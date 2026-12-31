@@ -88,6 +88,11 @@ install -m755 iso27/ming-install /usr/local/bin/
 install -m644 assets/ming_install27.py /usr/local/lib/ming-os/
 install -m755 iso27/target /usr/local/sbin/ming-target27
 install -Dm755 assets/ming-first-run.py /usr/libexec/ming-first-run
+install -Dm755 iso27/owner/install /usr/libexec/ming-owner-install
+install -Dm755 iso27/owner/owner.py /usr/libexec/ming-owner-init
+install -Dm755 iso27/owner/view.py /usr/libexec/ming-owner-view
+# Only the completed guided installation enables this unit on its own A root.
+install -Dm644 iso27/owner/ming-owner-setup.service /usr/lib/systemd/system/ming-owner-setup.service
 cat >/usr/share/polkit-1/actions/os.ming.live.policy <<'POL'
 <?xml version="1.0" encoding="UTF-8"?>
 <policyconfig><vendor>Ming OS</vendor>

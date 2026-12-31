@@ -191,7 +191,7 @@ class Login:
     def login_help(self):
         if not self._page("登录帮助"):
             return
-        for message in ("无需联网。请使用安装时设置的本机密码，Scallion 账户与本机登录分开。",
+        for message in ("无需联网。请使用你设置的本机密码，Scallion 账户与本机登录分开。",
                         "忘记密码时可使用其他已授权的本机账户恢复，或使用可信恢复介质。请先保护个人资料。"):
             self.chooser.append(Gtk.Label(label=message, wrap=True, xalign=0, max_width_chars=23))
         if self.manual_allowed:

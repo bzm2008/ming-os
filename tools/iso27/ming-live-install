@@ -12,6 +12,12 @@ esac
 install -d -m755 /run/ming-installer
 exec 9>/run/ming-installer/lock
 flock -n 9
+recipe=manual
+if [[ $1 != dual_boot_preserve && $(cat /etc/ming-version) == 27.0.1 ]]; then
+    recipe=guided
+fi
+# Reset on every invocation, including a return from a cancelled run.
+install -m644 "/usr/lib/ming-os/calamares-$recipe.conf" /etc/calamares/settings.conf
 /usr/local/sbin/ming-install-mode write --mode "$1"
 /usr/local/sbin/ming-installer-verify receipt --begin-attempt
 export LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh QT_QPA_PLATFORM=xcb

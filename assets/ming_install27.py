@@ -120,7 +120,7 @@ def _sidebar():
     name.append(_label(f"{MEDIA_VERSION}  安装向导", "brand-note"))
     brand.append(name)
     steps.append(brand)
-    for index, title in enumerate(("安装方式", "选择磁盘", "创建账户", "确认安装", "安装系统", "安装完成"), 1):
+    for index, title in enumerate(("安装方式", "选择磁盘", "确认安装", "安装系统", "安装完成", "首次登录"), 1):
         row = Gtk.Box(spacing=13, height_request=51)
         row.add_css_class("step")
         if index == 1:
@@ -237,7 +237,7 @@ def build_page(window, compact, uefi, graphics_hint):
 
     preserve = _choice("保留现有系统，手动分区", "自行选择空闲空间。此方式不提供大版本双槽升级。",
                        "view-grid-symbolic", compact)
-    erase = _choice("清空所选磁盘，安装 Ming OS", "删除所选盘上全部文件和系统。自动建立系统双槽及独立用户目录。",
+    erase = _choice("清空所选磁盘，安装 Ming OS", "删除所选盘全部数据。自动建号，首次开机设置密码。",
                     "drive-harddisk-symbolic", compact, destructive=True)
     erase.set_group(preserve)
     preserve.set_margin_top(6 if compact else 18)
@@ -250,7 +250,7 @@ def build_page(window, compact, uefi, graphics_hint):
     warning.append(_icon("security-high-symbolic", 19))
     notice = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER)
     notice.append(_label("请先备份重要文件", "strong"))
-    notice.append(_label("下一步仍需选择目标磁盘并确认，当前不会写入磁盘。", "hint", wrap=True))
+    notice.append(_label("下一步选盘并确认。首次设置密码前，请保管好设备。", "hint", wrap=True))
     warning.append(notice)
     body.append(warning)
     msg = _label("", "danger", wrap=True)
