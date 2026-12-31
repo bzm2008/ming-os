@@ -63,6 +63,16 @@ def fingerprint(device):
     return dict(device=device, seq=seq, sectors=int(blocks), dev=statdev.st_rdev, node=str(node))
 
 
+# sysfs block/size is always in units of 512 bytes, including 4Kn.
+# The guided installer declares requiredStorage: 32. The partition
+# module alone can truncate the last volume when the device is too small.
+GUIDED_MIN_BYTES = 32 * 1024**3
+
+
+class InsufficientCapacity(ValueError):
+    pass
+
+
 def planned(storage, policy, identify=fingerprint):
     value = storage.value
     # Joining multiple devices with commas can never be a valid disk path.
@@ -73,6 +83,9 @@ def planned(storage, policy, identify=fingerprint):
         expect(value("mingErase") is True
                and value("mingChoice") == value("mingSelected") == device
                and value("mingDiskSeq") == info["seq"])
+        expect(type(info.get("sectors")) is int and info["sectors"] > 0)
+        if info["sectors"] * 512 < GUIDED_MIN_BYTES:
+            raise InsufficientCapacity("guided A/B installation requires 32 GiB")
         if policy == "legacy_mbr":
             expect(value("mingPlannedLoader") == device)
         else:

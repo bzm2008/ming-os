@@ -20,7 +20,7 @@ def state(**values):
 
 
 def fixture(device):
-    return dict(device=device, seq="33", dev=123, sectors=5000, node=SYSFS)
+    return dict(device=device, seq="33", dev=123, sectors=32 * 1024**3 // 512, node=SYSFS)
 
 
 @pytest.mark.parametrize("overrides", [
@@ -33,6 +33,35 @@ def fixture(device):
 def test_reject_before_any_write(overrides):
     with pytest.raises(ValueError):
         policy["planned"](state(**overrides), "legacy_mbr", fixture)
+
+
+@pytest.mark.parametrize("mode,loader", [("legacy_mbr", DEVICE), ("blank_ab", "")])
+def test_preflight_capacity_before_partition_and_no_minimum_for_manual(mode, loader):
+    minimum = 32 * 1024**3 // 512
+    requested = state(mingPlannedLoader=loader)
+    for count in (20 * 1024**3 // 512, 24 * 1024**3 // 512, minimum - 1):
+        identified = lambda disk: dict(fixture(disk), sectors=count)
+        with pytest.raises(policy["InsufficientCapacity"]):
+            policy["planned"](requested, mode, identified)
+    for count in (minimum, minimum+1, 64 * 1024**3 // 512):
+        identified = lambda disk: dict(fixture(disk), sectors=count)
+        assert policy["planned"](requested, mode, identified)["sectors"] == count
+    for invalid in (None, True, 0, "67108864", -1):
+        with pytest.raises(ValueError):
+            policy["planned"](requested, mode, lambda disk: dict(fixture(disk), sectors=invalid))
+    assert policy["planned"](state(mingErase=False), "dual_boot_preserve",
+                             lambda disk: dict(fixture(disk), sectors=2000))["sectors"]==2000
+
+
+def test_insufficient_disk_shows_actionable_message_before_partition(monkeypatch):
+    import sys
+    gate = runpy.run_path(str(ROOT/"tools/iso27/login-preflight.py"))["run"]
+    monkeypatch.setitem(sys.modules, "libcalamares", SimpleNamespace(globalstorage=state(username="fixture")))
+    def reject(storage):
+        raise policy["InsufficientCapacity"]()
+    monkeypatch.setattr(runpy, "run_path", lambda *a, **kw: dict(policy, record=reject))
+    title, hint = gate()
+    assert "目标磁盘太小" in title and "32 GiB" in hint and "尚未更改磁盘" in hint
 
 
 def test_disk_of_boot_and_efi_must_still_match():

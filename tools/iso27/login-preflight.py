@@ -15,7 +15,11 @@ def run():
         return ("请确认本机账户", "请设置有效的个人账户并关闭自动登录。磁盘分区操作尚未开始。")
     try:
         policy = runpy.run_path("/usr/lib/ming-os/drive-policy.py", run_name="ming_disk_policy")
-        policy["record"](libcalamares.globalstorage)
+        try:
+            policy["record"](libcalamares.globalstorage)
+        except policy["InsufficientCapacity"]:
+            return ("目标磁盘太小", "整盘安装至少需要 32 GiB，才能容纳引导分区、两个系统槽和个人资料。"
+                    "请选择更大的磁盘。使用虚拟机时，请先关机并扩容虚拟硬盘。尚未更改磁盘。")
     except Exception:
         return ("无法确认安装磁盘", "系统和引导程序需要安装在同一块磁盘。请检查所选磁盘是否连接、可写，并重新选择。尚未分区。")
     return None
