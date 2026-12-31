@@ -118,7 +118,7 @@ class Lab(run.VM):
         self.call("qmp_capabilities")
         attached = [v["inserted"] for v in self.call("query-block") if "inserted" in v]
         writable = {Path(d["file"]): d["image"]["virtual-size"] for d in attached if not d["ro"] and d["drv"]=="qcow2"}
-        require(len(attached)==4+int(iso is not None) and writable == {disks[0]:48*GIB, disks[1]:64*MIB}
+        require(len(attached)==4+int(iso is not None) and writable == {disks[0]:48*GIB, disks[1]:getattr(self, 'secondary_bytes', 64*MIB)}
                 and (iso is None or any(d["file"] == str(iso) and d["ro"] for d in attached))
                 and self.call("query-kvm")["enabled"], "unexpected attachment")
         self.report[name + "_media"] = dict(primary_bytes=writable[self.disk], secondary_bytes=writable[self.disposable_other],

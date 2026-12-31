@@ -179,7 +179,8 @@ def main():
             and temp==Path("/home/runner/work/_temp") and os.environ.get("CI")=="true"
             and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted"
             and os.environ.get("GITHUB_REPOSITORY")=="bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF")=="refs/heads/dot/2702-installer-20261231"
+            and os.environ.get("GITHUB_REF") in ("refs/heads/dot/2702-installer-20261231",
+                                               "refs/heads/dot/2702-installer-accept-20270101")
             and firmware in ("bios","uefi") and case in CASES, "host boundary")
     source = temp/"floor-remaster"
     iso = source/"ming-os-27.0.1-amd64.iso"

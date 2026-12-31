@@ -2,7 +2,8 @@
 # Closed CI test image. No release build, signing or test ISO export.
 set -euo pipefail
 [[ $EUID == 0 && $GITHUB_ACTIONS == true && $RUNNER_ENVIRONMENT == github-hosted &&
-   $GITHUB_REPOSITORY == bzm2008/ming-os && $GITHUB_REF == refs/heads/dot/2702-installer-20261231 &&
+   $GITHUB_REPOSITORY == bzm2008/ming-os &&
+   ( $GITHUB_REF == refs/heads/dot/2702-installer-20261231 || $GITHUB_REF == refs/heads/dot/2702-installer-accept-20270101 ) &&
    $# == 1 && $1 == /home/runner/work/_temp && $GITHUB_SHA =~ ^[a-f0-9]{40}$ &&
    $ISO_HASH == 74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a ]]
 tmp=$1

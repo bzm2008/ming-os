@@ -1,0 +1,91 @@
+name: Ming 27.0.2 isolated existing Linux installation acceptance
+on:
+  push:
+    branches: [dot/2702-installer-accept-20270101]
+    paths: ['tools/qa/installer2702/accept-request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  preserve:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-installer-accept-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    env:
+      BASE: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+      ISO_RUN: '52952548523'
+      ISO_COMMIT: '5669ed59e2f33d0004cc076e3dfb1892e824be9c'
+      ISO_HASH: '74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch the exact released base; not the website or OTA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -c /dev/kvm
+          grep -Exq 'manual-accept-[0-9]{2}' tools/qa/installer2702/accept-request
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ISO_RUN" |
+            jq -e --arg src "$ISO_COMMIT" '.head_repository.full_name=="bzm2008/ming-os" and .event=="push"
+                and .head_sha==$src and .head_branch=="codex/ming-os-27-0-1" and .path==".github/workflows/ming-2701-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ISO_RUN/jobs" |
+            jq -e '[.jobs[]|select(.name=="image" and .conclusion=="success")]|length==1'
+          gh run download "$ISO_RUN" -n "ming27-release-$ISO_COMMIT" --dir "$RUNNER_TEMP/media"
+          printf '%s  %s\n' "$ISO_HASH" "$RUNNER_TEMP/media/ming-os-27.0.1-amd64.iso" | sha256sum -c -
+      - name: Compile the branch-native partition module against pinned Debian source
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git show -s --format=%ct HEAD)"
+          mkdir "$RUNNER_TEMP/module"
+          docker run --rm --security-opt=no-new-privileges -w /src -e SOURCE_DATE_EPOCH \
+            -v "$PWD/tools/iso27:/src/tools/iso27:ro" -v "$RUNNER_TEMP/module:/out" "$BASE" \
+            bash tools/iso27/build-partition-module
+      - name: Make a non-deliverable remaster carrying only the reviewed installer patch
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq -o Acquire::Retries=3 update
+          sudo apt-get -yqq install --no-install-recommends -o Acquire::Retries=3 \
+            xorriso squashfs-tools grub-pc-bin grub-common grub-efi-amd64-bin busybox-static zstd kmod qemu-system-x86 qemu-utils ovmf python3-guestfs python3-pil \
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -yqq install --no-install-recommends linux-image-virtual
+          fi
+          sudo env GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" ISO_HASH="$ISO_HASH" \
+            /bin/bash tools/qa/installer2702/remaster.sh "$RUNNER_TEMP"
+      - name: Verify two old Linux boots and perform the real selected-partition installation
+        run: |
+          set -euo pipefail
+          sudo timeout --kill-after=10s 1350s unshare --net -- env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct /usr/bin/python3 -IB tools/qa/installer2702/manual_accept.py \
+            "$RUNNER_TEMP"
+          jq -e '.passed and .new_linux_disk_only_login and .summary_only_explicit_root and .deliberate_changes_correct
+              and .independent_disk_bytewise_identical and
+              ([."primary-before", ."secondary-before", ."primary-after", ."secondary-after"] |
+               all(.intended_root and .single_disk_only and .disk_readonly and .clean_exit))' \
+            "$RUNNER_TEMP/manual-install/report.json"
+      - name: Try the exact retail 32 GB drive in the full UEFI entry point
+        run: |
+          set -euo pipefail
+          sudo timeout --kill-after=10s 520s unshare --net -- env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct /usr/bin/python3 -IB tools/qa/installer2702/floor.py \
+            "$RUNNER_TEMP" uefi retail32
+          jq -e '.passed and .disk_only_login and .capacity_bytes==32000000000' "$RUNNER_TEMP/floor-results/retail32/report.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2702-installer-preservation
+          path: |
+            ${{ runner.temp }}/manual-install/
+            ${{ runner.temp }}/floor-results/retail32/
+            ${{ runner.temp }}/floor-remaster/receipt.json
+          if-no-files-found: warn
+          retention-days: 14
