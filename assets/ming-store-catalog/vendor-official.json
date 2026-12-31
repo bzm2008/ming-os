@@ -105,7 +105,63 @@
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网盘网页版，未确认原生 Linux 发行包。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器中登录夸克网盘；官方桌面客户端页面未列出 Linux。"
+    },
+    {
+      "app_id": "quark-browser", "name": "夸克浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://www.quark.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网桌面版列出 Windows 和 macOS，未列出 Linux。"
+    },
+    {
+      "app_id": "qq-browser", "name": "QQ浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://browser.qq.com/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网桌面版列出 Windows 和 macOS，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "360-secure-browser", "name": "360安全浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://browser.360.cn/se/linux/", "link_role": "publisher",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商提供麒麟、统信等信创版本。通用 Linux 兼容性、签名与使用许可待核实。"
+    },
+    {
+      "app_id": "uc-browser", "name": "UC浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://www.uc.cn/zh-cn/browser/pc.html", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供 UC 浏览器官网，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "uc-drive", "name": "UC网盘", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://drive.uc.cn/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器中登录 UC 网盘，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "weiyun", "name": "腾讯微云", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://www.weiyun.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器中登录腾讯微云，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "115life", "name": "115生活", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://115.com/115/T988755.html", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商提供 amd64 DEB。尚未完成在铭 OS 上的测试，暂不提供商店安装。"
     },
     {
       "app_id": "alipan", "name": "阿里云盘", "categories": ["网盘与下载"],
@@ -149,7 +205,7 @@
     },
     {
       "app_id": "thunder", "name": "迅雷", "categories": ["网盘与下载"],
-      "vendor_homepage": "https://www.xunlei.com/download/linux.html", "link_role": "download",
+      "vendor_homepage": "https://www.xunlei.com/", "link_role": "publisher",
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},

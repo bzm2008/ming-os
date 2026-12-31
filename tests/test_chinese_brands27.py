@@ -160,6 +160,79 @@ class DailyBrands(unittest.TestCase):
                     if query == "WorkBuddy Code":
                         self.assertNotIn("workbuddy", ids)
 
+    def test_consumer_browsers_and_drives_keep_distinct_official_routes(self):
+        routes = {
+            "quark-browser": ("夸克浏览器", "https://www.quark.cn/", "访问官网", "仅提供官网"),
+            "quark": ("夸克网盘", "https://pan.quark.cn/", "打开网页版", "官方网页版"),
+            "qq-browser": ("QQ浏览器", "https://browser.qq.com/", "访问官网", "仅提供官网"),
+            "uc-browser": ("UC浏览器", "https://www.uc.cn/zh-cn/browser/pc.html", "访问官网", "仅提供官网"),
+            "uc-drive": ("UC网盘", "https://drive.uc.cn/", "打开网页版", "官方网页版"),
+            "weiyun": ("腾讯微云", "https://www.weiyun.com/", "打开网页版", "官方网页版"),
+            "360-secure-browser": ("360安全浏览器", "https://browser.360.cn/se/linux/",
+                                   "访问官网", "厂商安装方式 · 待验证"),
+            "115life": ("115生活", "https://115.com/115/T988755.html",
+                        "前往官方下载页", "厂商 Linux 安装包 · 待验证"),
+            "thunder": ("迅雷", "https://www.xunlei.com/", "访问官网", "仅提供官网"),
+        }
+        for key, (name, url, action, caption) in routes.items():
+            with self.subTest(key=key):
+                item = self.items[key]
+                self.assertEqual(store.MARKET.title(item), name)
+                self.assertEqual((store.official_link(item), store.website_label(item),
+                                  store.channel_caption(item)), (url, action, caption))
+                group = store.MARKET.BROWSER if key.endswith("browser") else store.MARKET.CLOUD
+                self.assertIn(group, store.MARKET.groups(item))
+                self.assertFalse(item["enabled"])
+                self.assertFalse(self.vendor.installed_state(key)["installed"])
+                self.assertNotIn(key, self.core.BRAND_DEB_PINS)
+                with self.assertRaises(self.core.ProviderUnavailable):
+                    self.vendor.resolve(key)
+                featured = [row for row in self.controller.featured_apps()
+                            if ["vendor-official", key] in row["sources"]]
+                self.assertEqual(len(featured), 1)
+                self.assertEqual(featured[0]["sources"], [["vendor-official", key]])
+        # Even closely related product pages must not be interchangeable.
+        for key, wrong in (("quark-browser", routes["quark"][1]), ("uc-drive", routes["uc-browser"][1])):
+            with self.subTest(key=key, wrong=wrong), self.assertRaises(self.core.InvalidCatalog):
+                self.vendor._validate_item(dict(self.raw[key], vendor_homepage=wrong))
+
+    def test_chinese_cloud_and_browser_queries_in_the_real_store(self):
+        with mock.patch.object(store, "_store_packages", return_value={}), \
+             mock.patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("no network")):
+            samples = {
+                "夸克浏览器": ("quark-browser", "quark"),
+                "kuakeliulanqi": ("quark-browser", "quark"),
+                "夸克网盘": ("quark", "quark-browser"),
+                "Quark Drive": ("quark", "quark-browser"),
+                "ＱＱ浏览器": ("qq-browser", "qq"),
+                "QQ": ("qq", None),
+                "UC浏览器": ("uc-browser", "uc-drive"),
+                "UC网盘": ("uc-drive", "uc-browser"),
+                "腾讯微云": ("weiyun", None),
+                "tengxunweiyun": ("weiyun", None),
+                "360 安全浏览器": ("360-secure-browser", None),
+                "115网盘": ("115life", None),
+                "阿里云盘": ("alipan", None),
+                "百度网盘": ("baidunetdisk", None),
+            }
+            for query, (first, excluded) in samples.items():
+                with self.subTest(query=query):
+                    payload = store._store_inventory(self.controller, query, "vendor-official")
+                    self.assertFalse(payload["statuses"])
+                    ids = [item["app_id"] for item in payload["items"]]
+                    self.assertEqual(len(ids), len(set(ids)))
+                    self.assertEqual(ids[:1], [first], ids)
+                    self.assertNotIn(excluded, ids)
+            for query, expected in (
+                ("夸克", {"quark", "quark-browser"}),
+                ("网盘", {"baidunetdisk", "alipan", "quark", "uc-drive", "weiyun", "115life"}),
+                ("浏览器", {"quark-browser", "qq-browser", "uc-browser", "360-secure-browser"}),
+            ):
+                with self.subTest(query=query):
+                    payload = store._store_inventory(self.controller, query, "vendor-official")
+                    ids = {item["app_id"] for item in payload["items"]}
+                    self.assertTrue(expected.issubset(ids), ids)
+
     def test_featured_brands_link_real_variants_once(self):
         featured = self.controller.featured_apps()
         linked = [key for row in featured for provider, key in row["sources"]

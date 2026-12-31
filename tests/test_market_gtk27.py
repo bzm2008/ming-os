@@ -40,7 +40,16 @@ QUERIES = (
     ("钉钉DingTalk", ("dingtalk",)),
     ("ToDesk远程", ("todesk",)),
     ("百度网盘", ("baidunetdisk",)),
-    ("网盘", ("baidunetdisk", "quark", "alipan")),
+    ("网盘", ("baidunetdisk", "quark", "alipan", "weiyun", "115life", "uc-drive")),
+    ("夸克", ("quark", "quark-browser")),
+    ("夸克浏览器", ("quark-browser",)),
+    ("Quark Drive", ("quark",)),
+    ("ＱＱ浏览器", ("qq-browser",)),
+    ("360 安全浏览器", ("360-secure-browser",)),
+    ("UC网盘", ("uc-drive",)),
+    ("UC浏览器", ("uc-browser",)),
+    ("腾讯微云", ("weiyun",)),
+    ("115网盘", ("115life",)),
     ("jsbg", ("wps",)),
     ("uuyuancheng", ("uuyc",)),
     ("腾讯文档", ("tencent-docs",)),
@@ -58,6 +67,7 @@ CATEGORIES = (
     ("远程控制", "uuyc"),
     ("AI效率", "workbuddy"),
     ("网盘与下载", "baidunetdisk"),
+    ("浏览器", "quark-browser"),
     ("影音娱乐", "netease-cloud-music"),
 )
 # Independent expected reviewed URI values. Validate the actual click handoff,
@@ -68,7 +78,14 @@ DETAILS = (
     ("wps", "WPS", "https://linux.wps.cn/"),
     ("tencent-docs", "腾讯文档", "https://docs.qq.com/"),
     ("netease-cloud-music", "网易云音乐", "https://music.163.com/"),
-    ("quark", "夸克", "https://pan.quark.cn/"),
+    ("quark", "夸克网盘", "https://pan.quark.cn/"),
+    ("quark-browser", "夸克浏览器", "https://www.quark.cn/"),
+    ("qq-browser", "QQ浏览器", "https://browser.qq.com/"),
+    ("uc-browser", "UC浏览器", "https://www.uc.cn/zh-cn/browser/pc.html"),
+    ("uc-drive", "UC网盘", "https://drive.uc.cn/"),
+    ("weiyun", "腾讯微云", "https://www.weiyun.com/"),
+    ("360-secure-browser", "360安全浏览器", "https://browser.360.cn/se/linux/"),
+    ("115life", "115网盘", "https://115.com/115/T988755.html"),
     ("kimi", "Kimi", "https://www.kimi.com/"),
     ("wechat", "微信", "https://linux.weixin.qq.com/"),
     ("qq", "QQ", "https://im.qq.com/linuxqq/index.shtml"),
@@ -76,6 +93,17 @@ DETAILS = (
     ("feishu", "飞书", "https://www.feishu.cn/download"),
     ("dingtalk", "钉钉", "https://www.dingtalk.com/download"),
 )
+# Independent expectations for the new publisher-page-only records.
+DETAIL_DISPOSITIONS = {
+    "quark": ("官方网页版", "打开网页版"),
+    "quark-browser": ("仅提供官网", "访问官网"),
+    "qq-browser": ("仅提供官网", "访问官网"),
+    "uc-browser": ("仅提供官网", "访问官网"),
+    "uc-drive": ("官方网页版", "打开网页版"),
+    "weiyun": ("官方网页版", "打开网页版"),
+    "360-secure-browser": ("厂商安装方式 · 待验证", "访问官网"),
+    "115life": ("厂商 Linux 安装包 · 待验证", "前往官方下载页"),
+}
 HAN = re.compile(r"[\u3400-\u9fff]")
 
 
@@ -638,12 +666,16 @@ class MarketGTK(unittest.TestCase):
                           and w.get_title() == "软件介绍", self.page)
         self.assertRegex(intro.get_subtitle(), HAN)
         expected_caption = self.store.channel_caption(item)
+        action_label = self.store.website_label(item)
+        if key in DETAIL_DISPOSITIONS:
+            self.assertEqual(mode, "website")
+            self.assertEqual((expected_caption, action_label), DETAIL_DISPOSITIONS[key])
         source = self.wait(lambda w: isinstance(w, self.Adw.ActionRow)
                            and expected_caption in w.get_subtitle(), self.page)
         self.reveal(intro)
         actions = self.button_labels(self.page)
         wps = key == "wps" and mode == "user-provided"
-        website = self.button(intro, "获取 WPS" if wps else self.store.website_label(item))
+        website = self.button(intro, "获取 WPS" if wps else action_label)
         if not wps:
             self.assertIn("软件不会自动安装", website.get_tooltip_text())
         self.assertEqual(self.store.official_link(item), expected_url)
@@ -720,7 +752,8 @@ class MarketGTK(unittest.TestCase):
                                              for w in self.Gtk.Window.list_toplevels()),
             "detail_labels": detail_labels,
         }
-        if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat", "feishu", "dingtalk"}:
+        if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat", "feishu", "dingtalk",
+                   "quark", "quark-browser", "115life"}:
             self.capture(f"detail-{index:02d}")
         for metrics in readings:
             self.check_detail(metrics)

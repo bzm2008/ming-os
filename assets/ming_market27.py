@@ -30,6 +30,7 @@ DAILY = (
     "qwenwork", "kimi", "doubao", "deepseek", "qianwen", "ima", "youku", "iqiyi",
     "tencent-video", "douyin", "steam-installer", "blender", "meitu", "pixso", "zwcad", "vscode",
     "seewo", "chaoxing", "zhihuishu", "jianying",
+    "quark-browser", "qq-browser", "360-secure-browser", "uc-browser", "uc-drive", "weiyun", "115life",
 )
 _PRIORITY = {key: n for n, key in enumerate(DAILY)}
 
@@ -133,7 +134,10 @@ _add((CLOUD, CHAT), (
 _add((CLOUD,), (
     ("baidunetdisk", "网盘存储与分享", "百度网盘 百度云 百度云盘 baiduwangpan bdwp baiduyun baidu netdisk"),
     ("alipan", "网盘存储与分享", "阿里云盘 阿里网盘 aliyundrive aliyunpan alyp 阿里巴巴"),
-    ("quark", "网盘存储与分享", "夸克网盘 夸克云盘 kuake kuakewangpan kkwp kk"),
+    ("quark", "网盘存储与分享", "夸克网盘 夸克云盘 kuake kuakewangpan quark drive quarkdrive kkwp kk"),
+    ("uc-drive", "网盘存储与分享", "UC网盘 UC云盘 uc drive ucdrive ucwangpan ucwp"),
+    ("weiyun", "网盘存储与分享", "腾讯微云 微云 腾讯网盘 微云网盘 weiyun tengxunweiyun txwy"),
+    ("115life", "网盘存储与分享", "115生活 115网盘 115云盘 115life 115wangpan"),
     ("nutstore", "网盘同步", "坚果云 坚果网盘 jianguoyun jgy"),
     ("tianyi-cloud", "网盘存储与分享", "中国电信 天翼云盘 tianyiyunpan tyyp cloud189"),
     ("thunder", "下载管理", "迅雷 xunlei xl"),
@@ -170,6 +174,10 @@ _add((BROWSER,), (
     ("microsoft-edge", "微软浏览器", "微软 Microsoft Edge weiruan"),
     ("firefox-esr", "火狐浏览器", "Firefox 火狐 huohu hh"),
     ("ming-browser", "网页浏览", "若蘅 若衡 若恒 ruoheng rh"),
+    ("quark-browser", "网页浏览", "夸克 夸克AI浏览器 kuake kuakeliulanqi quark quarkbrowser kuakebrowser"),
+    ("qq-browser", "网页浏览", "QQ浏览器 腾讯浏览器 qqbrowser qqliulanqi"),
+    ("360-secure-browser", "网页浏览", "360安全浏览器 360浏览器 360liulanqi 360anquanliulanqi"),
+    ("uc-browser", "网页浏览", "UC浏览器 uc browser ucbrowser ucliulanqi"),
 ))
 _add((TOOLS,), (
     ("sogou-pinyin", "拼音输入法", "搜狗输入法 搜狗拼音 sougou sougoushurufa sogoupinyin sogoushurufa sg sgsrf"),
@@ -410,6 +418,13 @@ _DESCRIPTIONS = {
     "alipan": "管理、下载与分享云端文件",
     "nutstore": "在多台设备间同步文件夹",
     "quark": "存储、浏览与下载云端文件",
+    "uc-drive": "管理云端文件与分享链接",
+    "weiyun": "存储、预览和分享云端文件",
+    "115life": "管理网盘文件与下载任务",
+    "quark-browser": "浏览网页与搜索内容",
+    "qq-browser": "浏览网页与管理标签页",
+    "360-secure-browser": "面向办公和信创环境的浏览器",
+    "uc-browser": "搜索内容与阅读网页",
     "xmind": "绘制思维导图，整理思路",
     "youdao-dict": "查词、翻译与语言学习",
     "cocomusic": "管理和播放本地音乐",

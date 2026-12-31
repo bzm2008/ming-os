@@ -31,8 +31,10 @@
       {"name": "Chrome", "aliases": ["谷歌浏览器", "Google Chrome"], "sources": [["vendor-official", "google-chrome"]]},
       {"name": "Edge", "aliases": ["Microsoft Edge"], "sources": [["vendor-official", "microsoft-edge"]]},
       {"name": "Firefox", "aliases": ["火狐", "Firefox ESR"], "sources": [["debian-apt", "firefox-esr"]]},
-      {"name": "360 安全浏览器"},
-      {"name": "QQ 浏览器"}
+      {"name": "360安全浏览器", "sources": [["vendor-official", "360-secure-browser"]]},
+      {"name": "QQ浏览器", "sources": [["vendor-official", "qq-browser"]]},
+      {"name": "夸克浏览器", "sources": [["vendor-official", "quark-browser"]]},
+      {"name": "UC浏览器", "sources": [["vendor-official", "uc-browser"]]}
     ],
     "开发": [
       {"name": "Python 3", "aliases": ["Python", "Python3"], "sources": [["debian-apt", "python3"]]},
@@ -104,6 +106,9 @@
     ],
     "网盘与下载": [
       {"name": "夸克网盘", "sources": [["vendor-official", "quark"]]},
+      {"name": "UC网盘", "sources": [["vendor-official", "uc-drive"]]},
+      {"name": "腾讯微云", "sources": [["vendor-official", "weiyun"]]},
+      {"name": "115生活", "aliases": ["115网盘"], "sources": [["vendor-official", "115life"]]},
       {"name": "天翼云盘", "sources": [["vendor-official", "tianyi-cloud"]]}
     ],
     "输入法与系统工具": [
