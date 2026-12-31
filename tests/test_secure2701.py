@@ -128,7 +128,7 @@ def test_independent_scope_no_writes_or_credential_exports():
     assert "/install/desktop.png" in upload and "/negative/control-result.json" in upload
     subprocess.run(["bash", "-n", QA/"offline2701"], check=True)
     for block in workflow.split("run: |\n")[1:]:
-        subprocess.run(["bash", "-n"], input=textwrap.dedent(block.split("\n      - ",1)[0]), text=True, check=True)
+        subprocess.run(["bash", "-n"], input=textwrap.dedent(block.split("\n      - ",1)[0]), universal_newlines=True, check=True)
 
 
 @pytest.mark.skipif(not shutil.which("jq"), reason="jq required")
@@ -152,7 +152,7 @@ def test_job_gate_requires_consistent_observations(tmp_path):
         dest.parent.mkdir(exist_ok=True)
         dest.write_text(json.dumps(item))
     def gate():
-        return max(subprocess.run(command, cwd=tmp_path, capture_output=True, timeout=5).returncode
+        return max(subprocess.run(command, cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5).returncode
                    for command in commands)
     assert gate() == 0
     for name, wrong in (("negative/control-result.json",dict(ordinary_marker=False)),

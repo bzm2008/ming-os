@@ -18,6 +18,7 @@ COPY desktop desktop
 COPY tools/qa/dual27/probe_dual.py tools/qa/dual27/
 COPY tools/qa/scaling27/probe.py tools/qa/scaling27/
 COPY tools/qa/motion2701/motion.py tools/qa/motion2701/
+COPY tools/qa/windowvm2701/guest.py tools/qa/windowvm2701/contract.py tools/qa/windowvm2701/
 COPY tools/qa/dual2701/probe.py tools/qa/dual2701/pixels.py tools/qa/dual2701/
 RUN meson setup /opt/ming-build desktop -Dtests=true && \
     ninja -C /opt/ming-build wm/ming-wm && \

@@ -12,6 +12,8 @@ from unittest.mock import Mock, patch
 HERE = Path(__file__).resolve()
 ROOT = HERE.parents[3]
 sys.path[:0] = [str(HERE.parent), str(ROOT / "tools/qa/dual27"), str(ROOT / "tools/qa/motion2701")]
+import runpy
+FrameReader = runpy.run_path(str(ROOT / "tools/qa/windowvm2701/guest.py"))["FrameReader"]
 import probe_dual as lab
 import motion
 from pixels import anchor, contains, evidence
@@ -28,7 +30,7 @@ LEFT, RIGHT = (0, 0, 1280, 800), (1280, 0, 1024, 768)
 WM = Path("/usr/local/bin/ming-wm")
 COLOR = 0xEC28C4
 PEER = 0x247D4E
-SAMPLE_MS = 15
+SAMPLE_MS = 10
 
 
 class Harness:
@@ -39,6 +41,7 @@ class Harness:
         self.X, self.XK, self.protocol, self.xtest = X, XK, protocol, xtest
         self.d = display.Display()
         self.root = self.d.screen().root
+        self.reader = FrameReader(self.root.id)
         self.ctx = GLib.MainContext.default()
         self.bar, self.wm = bar, wm
         self.controls, self.deletes, self.keys, self.control_events = {}, {}, {}, []
@@ -145,10 +148,7 @@ class Harness:
     def capture(self):
         geom = self.root.get_geometry()
         width, height = geom.width, geom.height
-        from PIL import Image
-        data = self.root.get_image(0, 0, width, height, self.X.ZPixmap, 0xffffff).data
-        lab.require(len(data) == width*height*4, "root RGB layout")
-        return Image.frombytes("RGB", (width, height), data, "raw", "BGRX")
+        return self.reader.read((0,0,width,height))
 
     def shot(self, name):
         image = self.capture()
@@ -256,7 +256,7 @@ class Harness:
                 key_ms = round((time.monotonic()-started)*1000, 3)
             image = self.capture()
             frames.append((round((time.monotonic()-started)*1000, 3), image))
-            time.sleep(SAMPLE_MS/1000)
+            time.sleep(max(0, started + len(frames)*SAMPLE_MS/1000 - time.monotonic()))
         self.wait("transition endpoint " + name, final)
         self.settle(.12)
         after = self.capture()
@@ -470,6 +470,7 @@ def exercise():
         if bar:
             bar.stop()
         if harness:
+            harness.reader.close()
             harness.d.close()
         wm.terminate()
         try:

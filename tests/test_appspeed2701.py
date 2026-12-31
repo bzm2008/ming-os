@@ -93,7 +93,7 @@ def test_exact_workflow_scopes_and_no_product_launch_options():
     assert "sudo unshare --net -- env -i" in flow and "persist-credentials: false" in flow
     assert all(word not in flow for word in ("needs.profiles", "secrets.", "contents: write", "workflow_dispatch"))
     for block in flow.split("run: |\n")[1:]:
-        subprocess.run(["bash", "-n"], input=textwrap.dedent(block.split("\n      - ",1)[0]), text=True, check=True)
+        subprocess.run(["bash", "-n"], input=textwrap.dedent(block.split("\n      - ",1)[0]), universal_newlines=True, check=True)
     desktop = (HERE/"desktop.py").read_text()
     assert 'Gio.DesktopAppInfo.new' in desktop and 'entry.launch([], None)' in desktop
     assert 'ThreadingHTTPServer(("127.0.0.1", 0)' in desktop and 'socket.if_nameindex() == [(1, "lo")]' in desktop

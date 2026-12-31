@@ -21,6 +21,36 @@ def policy(choice, core):
             or hashlib.sha256(core.encode()).hexdigest() != "b3c9c78baab417cbdfd6e431219e06bbe9f5496864b5c4eda611a3bedfbe59c0"):
         raise ValueError("unreviewed Calamares version")
     choice = change(choice, "#include <QDir>", "#include <QDir>\n#include <QFile>\n#include <QFileInfo>")
+    # This image has no upstream Welcome module to enforce requiredStorage.
+    # Check the actual selected disk before offering Erase. The root job
+    # independently repeats this check after binding device identity.
+    before = '''    updateActionDescriptionsTr();
+
+#ifdef DEBUG_PARTITION_UNSAFE'''
+    choice = change(choice, before, '''    updateActionDescriptionsTr();
+    if ( !m_config->allowManualPartitioning() )
+    {
+        const QString mingDisk = QFileInfo( currentDevice->deviceNode() ).fileName();
+        QFile mingSize( QStringLiteral( "/sys/class/block/" ) + mingDisk + QStringLiteral( "/size" ) );
+        bool validSize = false;
+        const auto mingSectors = mingSize.open( QIODevice::ReadOnly )
+            ? mingSize.readAll().trimmed().toULongLong( &validSize ) : 0ULL;
+        if ( !validSize || mingSectors < 32ULL * 1024 * 1024 * 1024 / 512 )
+        {
+            m_config->setInstallChoice( InstallChoice::NoChoice );
+            checkInstallChoiceRadioButton( InstallChoice::NoChoice );
+            hideButtons();
+            m_messageLabel->setText( validSize
+                ? QStringLiteral( "目标磁盘太小。整盘安装至少需要 32 GiB。请选择更大的磁盘，或关机后扩容虚拟硬盘。尚未更改磁盘。" )
+                : QStringLiteral( "无法读取磁盘容量。请检查设备连接并重新选择。尚未更改磁盘。" ) );
+            m_messageLabel->show();
+            updateNextEnabled();
+            return;
+        }
+        m_messageLabel->hide();
+    }
+
+#ifdef DEBUG_PARTITION_UNSAFE''')
     before = "        PartitionActions::Choices::AutoPartitionOptions options {"
     choice = change(choice, before, '''        // Snapshot the kernel device generation at selection, before confirmation.
         const auto mingChoice = selectedDevice() ? selectedDevice()->deviceNode() : QString();

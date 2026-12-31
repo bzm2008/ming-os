@@ -147,7 +147,7 @@ def unsigned_image(work):
     binary = work/"control.efi"
     signed_live.run("grub-mkstandalone", "-O", "x86_64-efi", "--locales=", "--fonts=", "--themes=",
                     "-o", binary, "boot/grub/grub.cfg=" + str(config))
-    probe = subprocess.run(["sbverify", "--list", binary], capture_output=True, timeout=10)
+    probe = subprocess.run(["sbverify", "--list", binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
     output = probe.stdout + probe.stderr
     require(b"No signature table present" in output and b"signature 1" not in output, "not unsigned")
     disc = work/"disc"
