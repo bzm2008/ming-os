@@ -24,7 +24,7 @@ assert (__debug__ and sys.flags.isolated and os.getuid() != 0 and Path('/.docker
 sys.path.insert(0, '/source/desktop/shell')
 from ming_shell import sounds27, levels27, notifications
 
-ui = runpy.run_path('/source/assets/ming-settings.py')
+ui = runpy.run_path('/source/assets/ming-settings.py',run_name='ming_audio_settings')
 Gtk, GLib, Adw = (ui[k] for k in ('Gtk','GLib','Adw'))
 Adw.init()
 ROOT = Path('/proof')
@@ -58,7 +58,7 @@ def pump(duration, ready=None):
 
 
 def ctl(*args):
-    return subprocess.check_output(['pactl',*args], timeout=3, text=True).strip()
+    return subprocess.check_output(['pactl',*args], timeout=3, universal_newlines=True).strip()
 
 
 def record(name):
@@ -104,7 +104,7 @@ def compare(wanted, captured):
 
 def once(event, expected='played'):
     proc = subprocess.run([sys.executable,'-IB',sounds27.__file__,event],timeout=7,
-                          check=True,capture_output=True)
+                          check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     data = json.loads(proc.stdout)
     assert data['status']==expected, data
     return data
