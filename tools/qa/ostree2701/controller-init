@@ -14,7 +14,11 @@ ip link set lo up
 mount -t ext4 -o nodev,nosuid /dev/vdb /target
 cd /lab
 stage=$(sed -n 's/.*ming.phase=\([a-z]*\).*/\1/p' /proc/cmdline)
-python3 -Bu controller.py "$stage"
+if [[ -f /lab/grub_controller.py ]]; then
+    python3 -Bu grub_controller.py "$stage"
+else
+    python3 -Bu controller.py "$stage"
+fi
 sync
 umount /target
 echo "MING_DONE $stage"

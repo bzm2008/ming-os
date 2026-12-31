@@ -1,0 +1,31 @@
+# Sourced by the signed deployment's PID 1 only. Observe the phase on disk;
+# neither the firmware ISO nor the host sends a phase or a deployment ID.
+progress=/var/lib/ming/grub-step
+receipt=/var/lib/ming/grub-health
+last=none
+if test -f "$progress"; then last=$(busybox cat "$progress"); fi
+case "$last" in
+    none) phase=first ;;
+    first) phase=recover ;;
+    recover) phase=failed ;;
+    failed) phase=fallback ;;
+    fallback) phase=trial ;;
+    trial) phase=rollback ;;
+    rollback) phase=return ;;
+    *) echo MING_BAD_STEP; busybox poweroff -f; exit 1 ;;
+esac
+# The only two resets are a rejected first B and a one-shot rollback to A.
+# Every other exit stops this VM. Failed checks cannot advance the sequence.
+trap 'busybox sync; busybox poweroff -f' EXIT
+record_grub_result() {
+    echo "$phase" > "$progress.new"
+    busybox mv "$progress.new" "$progress"
+    if test "$phase" != failed; then
+        echo "$phase ${commit%%.*}" > "$receipt.new"
+        busybox mv "$receipt.new" "$receipt"
+    fi
+    busybox sync
+    case "$phase" in
+        failed|rollback) trap 'busybox sync; busybox reboot -f' EXIT ;;
+    esac
+}

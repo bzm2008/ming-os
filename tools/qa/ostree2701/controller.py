@@ -45,6 +45,8 @@ def fixture():
                          ("ostree", "sysroot/ostree"), ("usr/bin/sh", "busybox")):
         (TREE / link).symlink_to(target)
     shutil.copy("/bin/busybox", TREE / "usr/bin/busybox")
+    if (LAB / "grub-probe").is_file():
+        shutil.copy(LAB / "grub-probe", TREE / "usr/lib/grub-probe")
     shutil.copy(LAB / "guest-init", TREE / "usr/sbin/init")
     (TREE / "usr/sbin/init").chmod(0o755)
     (TREE / "usr/etc/passwd").write_text("owner:x:1000:1000::/home/owner:/bin/sh\n")

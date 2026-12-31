@@ -17,6 +17,8 @@ if ! busybox grep -q ' /var ' /proc/mounts; then
     busybox mount --bind /sysroot/ostree/deploy/ming/var /var
 fi
 phase=$(busybox sed -n 's/.*ming.phase=\([a-z]*\).*/\1/p' /proc/cmdline)
+record_grub_result() { :; }
+if test "$phase" = grub; then . /usr/lib/grub-probe; fi
 link=$(busybox sed -n 's/.*ostree=\([^ ]*\).*/\1/p' /proc/cmdline)
 deployment=$(busybox readlink -f "/sysroot$link")
 test "$(busybox stat -c '%d:%i' "$deployment")" = "$(busybox stat -c '%d:%i' /)"
@@ -48,6 +50,7 @@ case "$phase:$version" in
         ;;
     recover:1|fallback:1|rollback:1|return:2) ;;
     failed:2)
+        record_grub_result
         echo "MING_UNHEALTHY $phase"
         exit 0
         ;;
@@ -65,5 +68,6 @@ case "$phase" in
     first|recover|fallback) check state.json '{"dock":"three"}' ;;
     *) check after.txt 'owner-after'; check state.json '{"dock":"unified"}' ;;
 esac
+record_grub_result
 busybox sync
 echo "MING_HEALTHY $phase"

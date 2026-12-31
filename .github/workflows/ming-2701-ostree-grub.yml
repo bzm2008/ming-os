@@ -1,0 +1,49 @@
+name: Ming 27.0.1 OSTree Debian GRUB disposable KVM
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/ostree2701/grub-request']
+permissions:
+  contents: read
+jobs:
+  grub-tree:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the deployment and receipt contracts
+        run: python3 -B tests/test_ostree2701.py && python3 -B tests/test_ostree2701_grub.py
+      - name: Assemble fresh Debian maintenance and empty target files
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && -c /dev/kvm ]]
+          mkdir -m700 "$RUNNER_TEMP"/{tree2701,tree2701-report}
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 seabios
+          docker run --rm -e MING_TREE_BOOT=grub --security-opt=no-new-privileges \
+            -v "$PWD/tools/qa/ostree2701:/src:ro" -v "$PWD/desktop/updated:/module:ro" \
+            -v "$RUNNER_TEMP/tree2701:/out" \
+            debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash /src/build
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/tree2701/"{controller,target}.img
+      - name: Pull and verify, deploy, interrupt, boot, roll back and reenter on the same virtual disk
+        timeout-minutes: 13
+        run: |
+          set -Eeuo pipefail
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" \
+            --groups="$(stat -c %g /dev/kvm)" --no-new-privs env -i PATH=/usr/bin:/bin \
+            LC_ALL=C.UTF-8 HOME="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            PYTHONPATH="$PWD/desktop/updated" /usr/bin/python3 -B tools/qa/ostree2701/grub_run.py
+          jq -e '.passed and .grub and (.firmware_sessions|length==5) and .killed_mid_object and (.boots|length==7)' "$RUNNER_TEMP/tree2701-report/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2701-grub-tree
+          path: ${{ runner.temp }}/tree2701-report/report.json
+          retention-days: 14
+          if-no-files-found: warn

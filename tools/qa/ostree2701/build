@@ -6,6 +6,15 @@ apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
 DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
     linux-image-cloud-amd64 initramfs-tools kmod busybox-static cpio gzip iproute2 python3 \
     genext2fs ostree gnupg gpgv
+if [[ ${MING_TREE_BOOT:-direct} == grub ]]; then
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
+        grub-common grub-pc-bin xorriso mtools
+    test ! -e /out/selector.iso
+    install -Dm644 /src/grub-iso.cfg /selector/boot/grub/grub.cfg
+    grub-script-check /selector/boot/grub/grub.cfg
+    grub-mkrescue -o /out/selector.iso /selector
+    chmod 644 /out/selector.iso
+fi
 # Only extract prepare-root. Never register the package's GRUB/dracut hooks on the runner.
 mkdir /packages
 (cd /packages && apt-get -o Acquire::Retries=3 download ostree-boot && dpkg-deb -x ostree-boot_*.deb /)
@@ -42,6 +51,9 @@ cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /image/
 cp /out/{kernel,initrd} /image/lab/
 install -m644 /src/{controller.py,guest-init} /module/ostree_deploy.py /image/lab/
 install -m755 /src/controller-init /image/init
+if [[ ${MING_TREE_BOOT:-direct} == grub ]]; then
+    install -m644 /src/{grub_controller.py,grub-probe} /image/lab/
+fi
 printf '%s\n' "$release" >/image/lab/kernel-release
 printf '127.0.0.1 localhost\n' >/image/etc/hosts
 : >/image/etc/resolv.conf
@@ -50,3 +62,6 @@ genext2fs -z -B 4096 -b 393216 -N 64000 -d /empty /out/target.img
 chmod 644 /out/{controller.img,target.img,kernel,initrd}
 dpkg-query -W linux-image-cloud-amd64 ostree gnupg initramfs-tools genext2fs >/out/versions
 dpkg-deb -f /packages/ostree-boot_*.deb Package Version >>/out/versions
+if [[ ${MING_TREE_BOOT:-direct} == grub ]]; then
+    dpkg-query -W grub-common grub-pc-bin xorriso >>/out/versions
+fi
