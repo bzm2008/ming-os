@@ -832,7 +832,11 @@ class Status(panel.TopBar):
         (tile.add_css_class if active else tile.remove_css_class)("on")
         image, glyph = self.tile_icons[name]
         path = ART / (glyph + ("-light" if active else "") + ".svg")
-        image.set_from_file(str(path))
+        # This is a bundled glyph and only two variants exist. Frequent
+        # status polls must not parse it again while its state is unchanged.
+        if getattr(image, "_ming_tile_source", None) != path or image.get_paintable() is None:
+            image.set_from_file(str(path))
+            image._ming_tile_source = path
 
     def _update_dnd(self):
         service = self.owner.application.notifications

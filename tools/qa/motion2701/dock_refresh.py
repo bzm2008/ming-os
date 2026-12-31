@@ -22,7 +22,7 @@ src=Path(sys.argv[1]).resolve()
 mode,layout=sys.argv[2:]
 assert mode in ('before','after') and layout in ('split','classic','unified')
 sys.path.insert(0,str(src/'desktop/shell'))
-from ming_shell import dock_model,taskbar27,notify_model,status_model
+from ming_shell import dock_model,taskbar27,notify_model,status_model,desktop
 
 def pump(ms=22):
     loop=GLib.MainLoop()
@@ -94,7 +94,7 @@ def main():
         cold=frame()
         cold.save(Path.home().parent/"proof"/f"{layout}-{mode}-cold.png")
         render(9)
-        pump()
+        pump(350)
         render(0)
         initial=frame()
         if mode=='after':
@@ -117,7 +117,7 @@ def main():
             render(idx%10)
             elapsed.append((perf_counter_ns()-t)/1000)
             reused+=int(last is bar._buttons[0])
-            pump()
+            pump(350 if idx==99 else 22)
         cpu=(process_time_ns()-start)/1e6
         pump(350)
         final=frame()
@@ -136,6 +136,26 @@ def main():
                      start_kib=begin,end_kib=mem(),frame_sha256=hashlib.sha256(initial.tobytes()).hexdigest(),
                      initial_presentation_sha256=hashlib.sha256(cold.tobytes()).hexdigest(),
                      warmup_updates=2)
+        # This probe starts after the timed focus loop. Keep images alive
+        # simultaneously as they would be on an open launcher and desktop.
+        icons = [desktop.icon("tea", n) for n in (21,32,44,55)]
+        paints = [item.get_paintable() for item in icons]
+        assert all(isinstance(tex,Gdk.Texture) and tex.get_width()==tex.get_height()==512 for tex in paints)
+        assert [item.get_pixel_size() for item in icons] == [21,32,44,55]
+        unique = len({id(p) for p in paints})
+        summary["tea_textures"] = unique
+        tile = bar.status.tile_icons['network'][0]
+        for active_tile in (True, False):
+            bar.status._mark_tile('network',active_tile)
+            loaded = tile.get_paintable()
+            assert loaded is not None
+            for _ in range(20):
+                bar.status._mark_tile('network',active_tile)
+                if mode=='after':
+                    assert loaded is tile.get_paintable()
+            assert bar.status.tiles['network'].has_css_class("on")==active_tile
+        if mode=='after':
+            assert unique==1
         targets.reverse()
         render(1)
         assert built-before==summary["recreated"]+10 and bar._items[0].xids==[targets[0].id]

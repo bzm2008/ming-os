@@ -17,10 +17,37 @@ ART = Path(__file__).with_name("art27")
 WALLPAPER = "/usr/share/backgrounds/ming/terrace.png"
 
 
+# Only the single immutable bundled raster is shared. The weak reference
+# does not keep a hidden texture alive after the last view has gone away.
+_tea_ref = None
+_tea_stamp = None
+
+
+def _tea_image(path, size):
+    global _tea_ref, _tea_stamp
+    try:
+        info = path.stat()
+    except OSError:
+        return dock.make_icon(str(path), size)
+    stamp = (str(path), info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
+    if _tea_ref is not None and stamp == _tea_stamp:
+        texture = _tea_ref()
+        if texture is not None:
+            image = Gtk.Image.new_from_paintable(texture)
+            image.set_pixel_size(max(1, int(size or 0)))
+            return image
+    image = dock.make_icon(str(path), size)
+    texture = image.get_paintable()
+    if isinstance(texture, Gdk.Texture) and texture.get_width() == texture.get_height() == 512:
+        _tea_ref, _tea_stamp = texture.weak_ref(), stamp
+    return image
+
+
 def icon(name, size):
-    filename = "tea.png" if name == "tea" else name + ".svg"
-    # Gtk.Image 从文件加载时会把图像铺满父分配区。点击热区可以比图标大。
-    image = dock.make_icon(str(ART / filename), size)
+    # Separate image widgets keep their own allocation and hit area. SVG
+    # and theme icons still use GTK's per-display, scale-aware loader.
+    image = (_tea_image(ART / "tea.png", size) if name == "tea"
+             else dock.make_icon(str(ART / (name + ".svg")), size))
     image.set_halign(Gtk.Align.CENTER)
     image.set_valign(Gtk.Align.CENTER)
     return image
