@@ -16,7 +16,10 @@ cat >/etc/initramfs-tools/hooks/ming-qa <<'HOOK'
 . /usr/share/initramfs-tools/hook-functions
 copy_exec /usr/lib/ostree/ostree-prepare-root
 HOOK
-cat >/etc/initramfs-tools/scripts/init-bottom/ming-qa <<'HOOK'
+# Run before init-bottom/udev moves /dev into the physical root; otherwise
+# run-init would have no console in the selected deployment.
+mkdir -p /etc/initramfs-tools/scripts/local-bottom
+cat >/etc/initramfs-tools/scripts/local-bottom/ming-qa <<'HOOK'
 #!/bin/sh
 [ "$1" != prereqs ] || exit 0
 case " $(cat /proc/cmdline) " in
@@ -26,7 +29,7 @@ case " $(cat /proc/cmdline) " in
         ;;
 esac
 HOOK
-chmod +x /etc/initramfs-tools/{hooks,scripts/init-bottom}/ming-qa
+chmod +x /etc/initramfs-tools/{hooks,scripts/local-bottom}/ming-qa
 kernel=(/boot/vmlinuz-*)
 [[ ${#kernel[@]} == 1 ]]
 release=${kernel[0]#/boot/vmlinuz-}
