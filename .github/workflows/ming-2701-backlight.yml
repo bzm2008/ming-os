@@ -1,0 +1,42 @@
+name: Ming 27.0.1 private GTK and backlight bus
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/backlight2701/request']
+permissions:
+  contents: read
+jobs:
+  backlight:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare a Debian 13 test image
+        run: |
+          set -euo pipefail
+          file=tools/qa/backlight2701/request
+          [[ -f "$file" && ! -L "$file" && $(awk 'END {print NR}' "$file") == 1 ]]
+          grep -Eq '^([0-9]{2,4})$' "$file"
+          mkdir -m700 "$RUNNER_TEMP/backlight"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/backlight/commit.txt"
+          docker build -t ming-light-qa --build-arg QA_UID="$(id -u)" tools/qa/backlight2701
+      - name: Exercise GTK settings, media actions and the real busctl against a private responder
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=300m --tmpfs /run:rw,nosuid,nodev,noexec,size=32m \
+            -v "$PWD/tools/qa/backlight2701:/qa:ro" -v "$PWD/assets:/source/assets:ro" \
+            -v "$PWD/desktop/shell:/source/desktop/shell:ro" -v "$RUNNER_TEMP/backlight:/proof" ming-light-qa
+          jq -e '.passed and .virtual and .physical==false and .host_bus==false and
+                 .real_logind==false and .private_responder and (.calls|length==4)
+                 and (.cases|length==6)' "$RUNNER_TEMP/backlight/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2701-backlight
+          path: ${{ runner.temp }}/backlight/
+          retention-days: 14
+          if-no-files-found: warn

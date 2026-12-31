@@ -1,0 +1,25 @@
+#!/bin/bash
+set -Eeuo pipefail
+umask 077
+[[ -f /.dockerenv && "$EUID" != 0 && $(id -un) == lightqa && -O /proof ]]
+[[ -z ${DISPLAY:-}${WAYLAND_DISPLAY:-}${DBUS_SESSION_BUS_ADDRESS:-}${DBUS_SYSTEM_BUS_ADDRESS:-} ]]
+[[ ! -e /run/dbus/system_bus_socket && ! -e /run/systemd/private && ! -e /dev/dri && ! -e /dev/snd ]]
+[[ $(ls /sys/class/net) == lo ]]
+export PATH=/usr/bin:/bin HOME=/tmp/fixture XDG_RUNTIME_DIR=/tmp/private-runtime
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+export GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LC_ALL=C.UTF-8
+mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR"
+mkdir -p "$XDG_CONFIG_HOME/ming" "$XDG_RUNTIME_DIR/ming"
+dpkg-query -W systemd dbus-daemon xvfb gir1.2-adw-1 > /proof/versions.txt
+sha256sum /usr/bin/busctl /source/desktop/shell/ming_shell/{levels27,hotkeys27}.py \
+    /source/assets/{ming-settings,ming_levels27}.py > /proof/components.sha256
+# Use a fresh session daemon with one exact private pathname for both bus
+# types. Never mount a host bus, create a system service or run systemd.
+addr=unix:path=$XDG_RUNTIME_DIR/test-bus
+dbus-daemon --session --address="$addr" --nofork --nopidfile &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+for _ in $(seq 1 60); do [[ ! -S "$XDG_RUNTIME_DIR/test-bus" ]] || break; sleep .05; done
+test -S "$XDG_RUNTIME_DIR/test-bus"
+export DBUS_SYSTEM_BUS_ADDRESS="$addr" DBUS_SESSION_BUS_ADDRESS="$addr"
+timeout -k 3s 45s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' python3 -IB /qa/probe.py
