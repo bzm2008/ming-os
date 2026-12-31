@@ -16,6 +16,10 @@ import domestic_guest as base
 if HERE != base.ROOT:
     sys.path.insert(0, str(HERE.parent / "wps27"))
 import picker
+if (HERE / "ecology_tray_exit.py").is_file():
+    import ecology_tray_exit as tray
+else:
+    tray = None
 
 require = base.require
 ENTRY_SCRIPT = base.ROOT / "vm_guest.py"
@@ -108,6 +112,9 @@ def configure():
                     "descendants_without_exe", "descendants_unreadable", "hidden_renderers", "hidden_nnp",
                     "hidden_filtered", "hidden_comm", "hidden_unknown", "auto_process_count", "remaining_at_nine",
                     "webkit_count", "webkit_filtered", "webkit_nnp", "close_remaining")
+    if tray is not None:
+        base.FLAGS += tray.FLAGS
+        base.COUNTS += tray.COUNTS
     base.ELECTRON = {"workbuddy"}
     base.WEBKIT = BRANDS - base.ELECTRON
 
@@ -490,6 +497,14 @@ def launch(data, plan):
         data.update(owner_executable=True, window_stable=True, width=size[0], height=size[1], sandbox_disabled=False)
         renderer(data, pids)
         require(base.check["run"]("xdotool", "getwindowpid", wid) == pid, "process")
+        quit_check = None
+        if plan.get("ecology_tray_quit") is True:
+            require(tray is not None, "identity")
+            try:
+                quit_check = tray.Quit(base, plan, owned, int(pid), pids)
+            except Exception:
+                data["tray_quit_requested"] = True
+                data["tray_quit_reason"] = tray.FAILURES.index("identity")
         # WM_DELETE_WINDOW only. Never click a login, agreement or confirmation.
         base.check["run"]("wmctrl", "-i", "-c", wid)
         data["exited_after_close"] = bool(base.driver["wait_for"](lambda: not base.check["vendor_processes"](app), 9))
@@ -499,6 +514,10 @@ def launch(data, plan):
                 lambda: not base.check["vendor_processes"](app), 11))
         data["window_closed"] = base.driver["window"](app, owned) is None
         data["close_remaining"] = len(base.check["vendor_processes"](app))
+        if quit_check is not None:
+            # Keep ordinary close and renderer results unchanged. Only an
+            # audited, package-owned, same-brand Quit may follow WM close.
+            quit_check.run()
         base.mark("launched")
         return
     raise RuntimeError("no-window")
@@ -965,6 +984,9 @@ def guarded(build, app):
                 and not source.stat().st_mode & 0o022, "identity")
     phase, plan = base.guarded(build, app)
     deployment_guard(plan, build, phase)
+    if "ecology_tray_quit" in plan:
+        require(tray is not None, "identity")
+        tray.scope(plan, build, phase)
     return phase, plan
 
 

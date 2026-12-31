@@ -19,6 +19,7 @@ import vm_guest
 import install_diagnosis as wps_diag
 import vm_evidence as evidence
 import vm_scope as scope
+import ecology_tray_exit as tray
 import wps_cycle as cycle
 from initial_owner import bind_fixture, fixture_paths
 from update_fixture import appliance, require
@@ -279,6 +280,13 @@ def protected(vm, g):
             path = "/usr/local/lib/ming-os/" + name
             require(g.is_file(path) and g.realpath(path) == path and g.statns(path)["st_uid"] == 0
                     and g.read_file(path) == (vm.source / "assets" / name).read_bytes(), "preview identity")
+    if vm.plan.get(tray.FIELD) is True:
+        for path, origin in tray.SHELL.items():
+            source = vm.source / origin
+            require(source.is_file() and not source.is_symlink() and g.is_file(path) and g.realpath(path) == path
+                    and g.statns(path)["st_uid"] == 0 and not g.statns(path)["st_mode"] & 0o022
+                    and g.read_file(path) == source.read_bytes(), "exact release shell sources")
+            files[path] = g.checksum("sha256", path)
     return files
 
 
@@ -300,6 +308,14 @@ def prepare(vm):
         g.write(picker, source)
         g.chmod(0o644, picker)
         require(g.read_file(picker) == source and g.statns(picker)["st_uid"] == 0, "picker readback")
+        if vm.plan.get(tray.FIELD) is True:
+            for name in tray.TOOLS:
+                target = str(guest.ROOT / name)
+                require(not g.exists(target) and not g.is_symlink(target), "tray proof fixture already present")
+                payload = (HERE / name).read_bytes()
+                g.write(target, payload)
+                g.chmod(0o644, target)
+                require(g.read_file(target) == payload and g.statns(target)["st_uid"] == 0, "tray proof fixture")
         if vm.plan.get(cycle.guard.MODE):
             require(json.loads(g.read_file(str(guest.ROOT / "plan.json"))) == vm.plan, "protected plan")
             cycle.prepare(g, vm, json.loads((vm.out / "build.json").read_bytes()))
@@ -476,6 +492,12 @@ def inspect(vm, phase, complete):
         row["renderer_verified"] = renderer_evidence(data)
         row["normal_exit_verified"] = (row["window_verified"] and data.get("window_closed") is True
                                        and data.get("exited_after_close") is True and data.get("close_remaining") == 0)
+        if plan.get(tray.FIELD) is True:
+            code = data.get("tray_quit_reason")
+            if type(code) is int and 0 <= code < len(tray.FAILURES):
+                row["tray_exit_observation"] = tray.FAILURES[code]
+            row["tray_exit_verified"] = bool(row["window_verified"] and row["policy_unchanged"]
+                                             and tray.verified(data))
 
 
 def boot_status(path):
@@ -604,6 +626,8 @@ def exercise_bound(vm, secret):
                      normal_exit_verified=all(p["normal_exit_verified"] for p in phases),
                      renderer_verified=all(p["renderer_verified"] for p in phases),
                      uninstall_verified=vm.report["remove"]["verified"])
+    if vm.plan.get(tray.FIELD) is True:
+        vm.report["tray_exit_verified"] = all(p.get("tray_exit_verified") is True for p in phases)
     vm.report["passed"] = install == "old" and not vm.report.get("release_hold") and all(vm.report[k] for k in (
         "installation_verified", "reopened_after_cold_boot", "normal_exit_verified", "renderer_verified", "uninstall_verified"))
     save(vm, "verified" if vm.report["passed"] else "partial")
@@ -646,6 +670,13 @@ def main(folder, app):
         require(not plan["legacy"] and (app != "wps" or request.get(cycle.guard.MODE) is True),
                 "protected WPS required")
     scope.bind_deployment(request, build, plan)
+    if tray.FIELD in request:
+        require(request[tray.FIELD] is True and vm_guest.BRANDS >= set(tray.PIN)
+                and os.environ.get("GITHUB_REF") == scope.ACCEPT_REF and request["image"] == tray.IMAGE
+                and build["build_id"] == tray.BUILD and build["source_commit"] == tray.COMMIT, "tray acceptance scope")
+        plan[tray.FIELD] = True
+        tray.scope(plan, build["build_id"], "old")
+        report.update(release_hold=True, tray_exit_verified=False, tray_acceptance_only=True, release_approved=False)
     if cycle.guard.MODE in request:
         cycle.bind(request, scope.PINS["wps"], plan, build)
     medium = folder / "brand.iso"
@@ -663,7 +694,8 @@ def main(folder, app):
                   install_entry="ming-store --local-deb", updates_verified=False, installation_verified=False,
                   uninstall_verified=False, reopened_after_cold_boot=False, real_accounts=False, agreement_accepted=False,
                   online_store_verified=False, vendor_functionality_verified=False, publisher_signature_verified=False,
-                  scope="offline local DEB only; distinct cold boots, no vendor interaction")
+                  scope=("offline local DEB; separate cold boots and same-brand desktop Quit only"
+                         if plan.get(tray.FIELD) else "offline local DEB only; distinct cold boots, no vendor interaction"))
 
     if plan.get(cycle.guard.MODE):
         report.update(cycle.report())
@@ -714,6 +746,11 @@ def main(folder, app):
                 require(vm.report["deployment_preflight_verified"] and not vm.report["passed"]
                         and not vm.report["deployment_cycle_verified"] and vm.report["release_hold"],
                         "incomplete deployment")
+            elif plan.get(tray.FIELD):
+                require(vm.report["release_hold"] and not vm.report["passed"]
+                        and vm.report["tray_exit_verified"] and vm.report["installation_verified"]
+                        and vm.report["reopened_after_cold_boot"] and vm.report["uninstall_verified"],
+                        "active tray exit acceptance incomplete")
             else:
                 require(vm.report["passed"], "incomplete")
         except Exception as exc:

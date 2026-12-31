@@ -11,6 +11,8 @@ import tarfile
 
 HERE = Path(__file__).resolve().parent
 PINS = json.loads((HERE / "vm-pins.json").read_text())
+ACCEPT_REF = "refs/heads/dot/2702-apps-accept-20270101"
+
 TARGETS = {"wps": ("libglu1-mesa",),
            "uuyc": ("apparmor", "libxres1", "qttranslations5-l10n", "libwebkit2gtk-4.1-0")}
 LIVE_BRANDS = {"workbuddy", "wps", "dingtalk", "feishu"}
@@ -48,6 +50,12 @@ def request(path):
                 and type(obj["attempt"]) is int and 1 <= obj["attempt"] <= 99)
         return obj
     keys = {"brands", "image", "attempt"}
+    if type(obj) is dict and "ecology_tray_quit" in obj:
+        probe = runpy.run_path(str(HERE / "ecology_tray_exit.py"))
+        require(os.environ.get("GITHUB_REF") == ACCEPT_REF and obj["ecology_tray_quit"] is True
+                and obj.get("brands") == ["workbuddy", "feishu"] and obj.get("image") == probe["IMAGE"],
+                "closed ecology acceptance scope")
+        keys.add("ecology_tray_quit")
     if type(obj) is dict and WPS_MODE in obj:
         pin = PINS["wps"]
         require(obj[WPS_MODE] is True and obj.get("brands") == ["wps"] and obj.get("image") == WPS_IMAGE
@@ -207,6 +215,8 @@ def plan(app, folder, sha):
 
 
 def request_path():
+    if os.environ.get("GITHUB_REF") == ACCEPT_REF:
+        return HERE / "ecology-acceptance-request.json"
     name = "ecology-request.json" if os.environ.get("GITHUB_REF") == "refs/heads/dot/2702-apps-20261231" else "vm-request.json"
     return HERE / name
 

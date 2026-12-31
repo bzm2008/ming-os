@@ -1,14 +1,14 @@
-name: Ming 27.0.1 exact-image domestic app observations
+name: Ming 27.0.1 exact-image isolated tray acceptance
 on:
   push:
-    branches: [dot/2702-apps-20261231]
-    paths: ['tools/qa/brands27/ecology-request.json']
+    branches: [dot/2702-apps-accept-20270101]
+    paths: ['tools/qa/brands27/ecology-acceptance-request.json']
 permissions:
   contents: read
   actions: read
 jobs:
   scope:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-20261231'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-accept-20270101'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -25,10 +25,11 @@ jobs:
           python3 -B -m unittest discover -s tests -p test_brand_vm27.py
           python3 -IB -m unittest discover -s tests -p test_brand_vm27_wps_deployment.py
           python3 -IB -m unittest discover -s tests -p test_brand_vm27_wps_protected.py
+          python3 -IB -m unittest discover -s tests -p test_ecology_tray_exit2702.py
           python3 -IB tools/qa/brands27/vm_scope.py select >> "$GITHUB_OUTPUT"
   offline:
     needs: scope
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-20261231'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-accept-20270101'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -74,7 +75,7 @@ jobs:
             .release_eligible==true and .xiahai_included==false' "$RUNNER_TEMP/media/build.json"
           jq -e '.ok == true and .rootfs.errors == []' "$RUNNER_TEMP/media/audit.json"
           jq -e '.ship_authorized==false and .production_signed==false' "$RUNNER_TEMP/media/profile.json"
-          if jq -e '.wps_protected_remove == true' tools/qa/brands27/ecology-request.json >/dev/null; then
+          if jq -e '.wps_protected_remove == true' tools/qa/brands27/ecology-acceptance-request.json >/dev/null; then
             test "$BRAND" = wps
             jq -e --argjson run "$run" '.run==$run and .run_attempt==1' "$RUNNER_TEMP/media/profile.json"
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" | jq -e --arg sha "$sha" --argjson run "$run" '
@@ -100,6 +101,12 @@ jobs:
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
+            desktop/shell/ming-shell
+            desktop/shell/ming_shell/__init__.py
+            desktop/shell/ming_shell/taskbar27.py
+            desktop/shell/ming_shell/tray27.py
+            desktop/shell/ming_shell/tray27_bus.py
+            desktop/shell/ming_shell/tray27_gtk.py
           sparse-checkout-cone-mode: false
       - name: Verify installed control and protection pins against exact original source
         env:
@@ -193,7 +200,7 @@ jobs:
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" \
             /usr/bin/python3 -B tools/qa/brands27/vm_run.py "$RUNNER_TEMP" "$BRAND"
-          if jq -e '.wps_protected_remove == true' tools/qa/brands27/ecology-request.json >/dev/null; then
+          if jq -e '.wps_protected_remove == true' tools/qa/brands27/ecology-acceptance-request.json >/dev/null; then
             jq -e '.wps_protected_remove==true and .protected_remove_verified==true and .passed==false
                     and .stage=="protected-removal-verified" and .launch_attempted==false
                     and .cancel_disk_verified==true and .installation_verified==true and .release_hold==true
@@ -201,7 +208,7 @@ jobs:
                     and .remove.root_journal_confirmed==true and .remove.remove_not_purge==true
                     and .remove.user_samples_retained==true and .remove.root_samples_retained==true
                     and .deployment_cycle_verified==false and .vendor_functionality_verified==false' "$RUNNER_TEMP/brand-report.json"
-          elif jq -e '.wps_install_remove_only == true' tools/qa/brands27/ecology-request.json >/dev/null; then
+          elif jq -e '.wps_install_remove_only == true' tools/qa/brands27/ecology-acceptance-request.json >/dev/null; then
             jq -e '.wps_install_remove_only==true and .deployment_preflight_verified==true
                     and .installation_verified==true and .cold_installation_verified==true
                     and .stage=="deployment-removal-held" and .remove.submitted==false
@@ -211,9 +218,9 @@ jobs:
                     and .online_store_verified==false and .vendor_functionality_verified==false' "$RUNNER_TEMP/brand-report.json"
             echo "::notice::WPS installation and cold preflight only. No launch. Removal held. No cycle or release pass."
           else
-            jq -e '.passed and .installation_verified and .reopened_after_cold_boot and .normal_exit_verified
-                    and .renderer_verified and .uninstall_verified and .online_store_verified == false
-                    and .vendor_functionality_verified == false' "$RUNNER_TEMP/brand-report.json"
+            jq -e '.passed == false and .release_hold and .tray_acceptance_only and .tray_exit_verified
+                    and .installation_verified and .reopened_after_cold_boot and .uninstall_verified
+                    and .online_store_verified == false and .vendor_functionality_verified == false' "$RUNNER_TEMP/brand-report.json"
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
