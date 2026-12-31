@@ -29,9 +29,14 @@ def guard():
     check(sys.flags.isolated and sys.dont_write_bytecode
           and (dmi/"sys_vendor").read_text().strip()=="QEMU"
           and (dmi/"product_name").read_text().strip()=="MingQAStorage"
-          and (dmi/"product_serial").read_text().strip()=="returned"
           and os.listdir("/sys/class/net")==["lo"] and not Path("/run/live/medium").exists()
           and Path("/etc/ming-ota-slot").read_text().strip()=="A")
+    # Only the root helper may read the DMI serial. The desktop waits for
+    # its private, root-owned /run witness before interacting with any GUI.
+    if os.geteuid()==0:
+        check((dmi/"product_serial").read_text().strip()=="returned")
+    else:
+        check(os.geteuid()==1000)
     config = QA/"qa-fixture.json"
     for path in (config, FILES, QA/"storage-gui.py"):
         check(path.resolve(strict=True)==path and path.is_file() and path.stat().st_uid == 0
@@ -61,7 +66,9 @@ def setup(user, mark):
     limit = time.monotonic()+25
     while not part.exists() and time.monotonic() < limit:
         time.sleep(.2)
-    check(part.is_block_device() and part.resolve(strict=True)==part and (disk/"ro").read_text().strip()=="1"
+    mark("nvme")
+    check(part.is_block_device() and part.resolve(strict=True)==part
+          and (disk/"ro").read_text().strip()=="1"
           and int((disk/"size").read_text())*512==216*1024**2
           and (disk/"device/serial").read_text().strip()=="ExTest")
     actual = os.stat(part).st_rdev
@@ -75,7 +82,10 @@ def setup(user, mark):
     subprocess.run(["mount","-t","exfat","-o",opts,part,point],check=True,timeout=15)
     check(point.stat().st_dev == actual and os.statvfs(point).f_flag & os.ST_RDONLY)
     check((point/"Evidence.txt").read_bytes()==TEXT)
-    READY.touch(mode=0o644, exist_ok=False)
+    with READY.open("xb") as receipt:
+        receipt.write(b"returned\n")
+        os.fchmod(receipt.fileno(),0o644)
+    mark("ready")
     # This root relay never reads a guest-supplied command, path or message.
     # It only reports the existence of fixed, empty progress markers.
     deadline = time.monotonic()+295
@@ -388,7 +398,9 @@ def main():
         gi.require_version("GdkX11", "4.0")
         from gi.repository import Adw, GdkX11
         Adw.init()
-        until(lambda:READY.is_file() and not READY.stat().st_uid)
+        until(lambda:READY.is_file() and not READY.stat().st_uid, 45)
+        check(READY.resolve(strict=True)==READY and READY.stat().st_nlink==1 and
+              READY.stat().st_mode & 0o777 == 0o644 and READY.read_bytes()==b"returned\n")
         settle(8)
         census = subprocess.check_output(["/usr/local/bin/ming-storage-plan","inventory"], timeout=15)
         check(0 < len(census) <= 65536)

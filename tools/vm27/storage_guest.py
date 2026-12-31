@@ -153,6 +153,11 @@ def exercise():
         emit(result)
     except Exception as exc:
         import traceback
+        if fixed.get("files") is True:
+            locations = [fr.lineno for fr in traceback.extract_tb(exc.__traceback__)
+                         if Path(fr.filename).name in ("storage-guest.py","storage-gui.py")]
+            with open("/dev/ttyS0","w") as port:
+                port.write("MING_DRIVE_ERROR=" + ",".join(map(str,locations[-6:]))+"\n")
         emit({'phase':phase, 'passed':False, 'step':step, 'type':type(exc).__name__,
               'lines':[f.lineno for f in traceback.extract_tb(exc.__traceback__) if f.filename == __file__]})
         raise SystemExit(1) from None

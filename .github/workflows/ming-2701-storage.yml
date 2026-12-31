@@ -85,6 +85,15 @@ jobs:
             CI=true GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct GITHUB_REF="$GITHUB_REF" \
             GITHUB_REPOSITORY="$GITHUB_REPOSITORY" CANDIDATE_SHA="$CANDIDATE_SHA" MING_STORAGE_2701="$PROBE" \
             /usr/bin/python3 -B tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "$FIRMWARE" "$option"
+          # The offline root runner creates this new, per-job directory.
+          # Keep all raw files unchanged. Return only its directory entry
+          # to the runner so the unprivileged verifier can create its report.
+          proof="$RUNNER_TEMP/frames"
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          test -d "$proof" && test ! -L "$proof" && test "$(realpath "$proof")" = "$proof"
+          test "$(stat -c %u "$proof")" = 0
+          test -f "$proof/passed.txt" && test ! -e "$proof/storage-verdict.json"
+          sudo -n chown --no-dereference "$(id -u):$(id -g)" "$proof"
           python3 -IB tools/qa/storage2701/verify.py "$RUNNER_TEMP/frames" "$PROBE" "$FIRMWARE"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

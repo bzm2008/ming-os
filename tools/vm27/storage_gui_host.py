@@ -171,6 +171,12 @@ def exercise_files(vm, build, secret):
         raw = serial.read_bytes()
         events = [item.decode() for item in re.findall(rb"MING_DRIVE_STAGE=([a-z]{1,12})\r?\n", raw)]
         if "failed" in events or b'MING_STORAGE:{"phase":"returned","passed":false' in raw:
+            # Offline synthetic data only. No credential or user payload.
+            vm.capture("storage-gui-failure")
+            codes = re.findall(rb"MING_DRIVE_ERROR=([0-9,]{1,40})\r?\n", raw)
+            info = dict(seen=seen, markers=[e for e in events if e in ("started","verified","nvme","ready","failed")],
+                        helper=[int(i) for i in codes[-1].split(b",")] if codes else [])
+            (vm.out/"storage-gui-stages.json").write_text(json.dumps(info))
             vm.call("system_powerdown")
             require(vm.proc.wait(timeout=100)==0, "GUI failure shutdown")
             vm.stream.close()
@@ -193,6 +199,10 @@ def exercise_files(vm, build, secret):
             elif name != "done":
                 vm.capture("storage-gui-"+name)
         time.sleep(.15)
+    if tuple(seen)!=ORDER:
+        vm.capture("storage-gui-timeout")
+        (vm.out/"storage-gui-stages.json").write_text(json.dumps(dict(seen=seen,
+            markers=[e for e in events if e in ("started","verified","nvme","ready","failed")])))
     require(tuple(seen)==ORDER, "incomplete Files observation")
     normal_power(vm, "shutdown")
     verify_windows(vm, "gui")
