@@ -51,7 +51,9 @@ def category(args, uid, owner_uid=1000):
         return "libreoffice"
     if "/usr/share/ming-music" in args:
         return "music"
-    if "/usr/lib/ming-tea/app-chat" in args:
+    if "/usr/lib/ming-tea/app-chat" in args or any(
+            entry.startswith("--app-path=") and entry.split("=", 1)[1] == "/usr/lib/ming-tea/app-chat"
+            for entry in args):
         return "tea"
     if first in ("firefox", "firefox-esr") or "ming-browser" in args:
         return "browser"

@@ -9,6 +9,7 @@ import secrets
 import shutil
 import sys
 import tempfile
+import traceback
 from unittest.mock import patch
 
 from PIL import Image
@@ -62,15 +63,31 @@ def readback(vm, complete):
         evidence(vm, g, complete)
         lab.save(vm, "frames")
         check(complete and vm.report["desktop"]["passed"], "incomplete workload")
+        vm.report["ui_complete"] = True
+        vm.report["oobe_preserved"] = True
         samples = lab.read(g, contract.OUT/"samples.jsonl", 6*1024**2)
-        rows = contract.validate_rows([json.loads(line) for line in samples.splitlines()], vm.memory)
-        vm.report["summary"] = protocol.summarize(data, rows)
+        raw = [json.loads(line) for line in samples.splitlines()]
+        vm.report["sample_count"] = len(raw)
+        lab.save(vm, "validate-census")
+        rows = contract.validate_rows(raw, vm.memory)
         vm.report["samples"] = [
             dict(t_ms=r["t_ms"], duration_ms=r["sample_ms"], available_kib=r["mem_kib"]["MemAvailable"],
                  browser=r["groups"].get("browser"), tea=r["groups"].get("tea"),
                  browser_roles=r["browser_roles"], cpu=r["cpu"], psi_total_us=r["psi_total_us"])
             for r in rows]
-        vm.report.update(oobe_preserved=True, passed=True)
+        lab.save(vm, "validated-census")
+        try:
+            vm.report["summary"] = protocol.summarize(data, rows)
+        except ValueError as exc:
+            if str(exc) != "no complete application memory samples":
+                raise
+            # Never treat a partial PSS as the entire browser or Electron
+            # process family. Preserve the verified UI result and collect
+            # the other pinned installation before failing the pair.
+            vm.report["coverage_gap"] = True
+            lab.save(vm, "family-coverage")
+            return
+        vm.report.update(passed=True)
         lab.save(vm, "finished")
 
 
@@ -116,10 +133,11 @@ def measure(folder, side, pin, memory, firmware, pair, retry):
             with patch.object(lab, "HERE", payload), patch.object(lab, "LOCAL", [*lab.LOCAL, "protocol.py"]), \
                     patch.object(lab, "readback", readback), patch.object(lab.ab_probe, "exercise_apps", lab.exercise):
                 lab.run.exercise(vm, iso, 1)
-            check(vm.report["passed"])
+            check(vm.report["passed"] or (vm.report.get("coverage_gap") and vm.report.get("ui_complete")))
             return vm.report
         except Exception as exc:
-            vm.report.update(failure=type(exc).__name__, passed=False)
+            vm.report.update(failure=type(exc).__name__, passed=False,
+                  failure_lines=[(Path(f.filename).name, f.lineno) for f in traceback.extract_tb(exc.__traceback__)[-6:]])
             lab.save(vm, vm.report["stage"])
             raise
         finally:
@@ -140,6 +158,7 @@ def main(folder, memory, firmware):
     result = {}
     for side, pin in pins.items():
         result[side] = measure(folder, side, pin, memory, firmware, pair, retry)
+    check(all(report["passed"] for report in result.values()), "incomplete family coverage")
     candidate = result["candidate"]
     if candidate["prelaunch_policy"] != {"Value": False, "Status": "default"}:
         trial = result["trial"] = measure(folder, "trial", pins["candidate"], memory, firmware, pair, retry)
