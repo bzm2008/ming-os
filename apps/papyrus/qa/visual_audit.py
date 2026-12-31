@@ -61,7 +61,10 @@ def click(win, title):
 def check_size(w, width, height):
     assert w.get_allocated_width() <= width, (w.get_allocated_width(), width)
     assert w.get_allocated_height() <= height, (w.get_allocated_height(), height)
-    for item in [w.send_button, w.chat, w.editor_title, w.query, *w.new_buttons.values()]:
+    items = [w.send_button, w.chat, w.query, *w.new_buttons.values()]
+    if w.content.get_child_by_name("edit") is not None:
+        items.append(w.editor_title)
+    for item in items:
         if item.get_mapped():
             x, y = item.translate_coordinates(w, 0, 0)
             assert 0 <= x < x + item.get_allocated_width() <= width, (item, x)

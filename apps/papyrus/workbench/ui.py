@@ -119,7 +119,6 @@ class Workbench(Gtk.ApplicationWindow):
         self._history_shown = []
         self._history_filter = None
         self.build_library()
-        self.build_editor()
         self.build_assistant()
         self.content.show_all()
         self.reload_history()
@@ -615,6 +614,12 @@ class Workbench(Gtk.ApplicationWindow):
                 self.reload_history()
 
     def show_record(self, record, editing=False):
+        # Home has its own complete assistant and navigation. Build the editor
+        # only when a local or generated draft is first opened, then retain its
+        # objects across home/edit navigation as before.
+        if self.content.get_child_by_name("edit") is None:
+            self.build_editor()
+            self.content.get_child_by_name("edit").show_all()
         self.record = record
         self.template_button.set_tooltip_text("在空白草稿中填入" + SAMPLES[record["kind"]] + "模板")
         self.editor_title.set_text(record["title"])
