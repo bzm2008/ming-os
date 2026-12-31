@@ -34,6 +34,8 @@ def pin():
         require(re.fullmatch(r"audit [0-9]{2}\n",(HERE/"small-request").read_text()),"unknown small-disk request")
         return BASE if mode=="base23" else PREVIEW
     which = "nvme-request" if os.environ.get("MING_MBR_NVME_ONLY")=="1" else ("small-request" if mode=="patch" else "request")
+    if os.environ.get('MING_UEFI_NVME')=='1':
+        which='control-request'
     value = (HERE/which).read_text()
     if re.fullmatch(r"base23 [0-9]{2}\n", value):
         return BASE
@@ -146,12 +148,15 @@ class Probe(run.VM):
     mbr_probe=True
     ab_check="mbr-qa"
     def configure_mbr(self,name,iso,args):
-        require(self.firmware=='bios' and not self.flags and self.work.parent==Path('/tmp')
+        uefi=os.environ.get('MING_UEFI_NVME')=='1'
+        if uefi:
+            require(self.bus=='nvme' and self.disk_gib==64 and self.firmware=='uefi' and self.flags and pin() not in (BASE,PREVIEW),'not the UEFI control')
+        require((uefi or (self.firmware=='bios' and not self.flags)) and self.work.parent==Path('/tmp')
                 and self.disk==self.work/'disposable.qcow2' and self.disk.is_file()
                 and self.disk.resolve()==self.disk and self.disk.stat().st_nlink==1
                 and name==('live' if iso else 'installed') and args[args.index('-nic')+1]=='none'
                 and args[args.index('-machine')+1]=='q35,accel=kvm','bad guest')
-        i=args.index('-drive')
+        i=args.index(f'file={self.disk},if=virtio,format=qcow2')-1
         require(args[i+1]==f'file={self.disk},if=virtio,format=qcow2','unexpected disk')
         if self.bus=='ide':
             args[args.index('-machine')+1]='pc,accel=kvm'
@@ -173,6 +178,10 @@ class Probe(run.VM):
         save(self,'boot-'+name)
         super().boot(name,iso)
         media=[x['inserted'] for x in self.call('query-block') if 'inserted' in x]
+        if self.firmware=='uefi':
+            firmware=[x for x in media if x['file'].endswith('.fd')]
+            require(len(firmware)==2 and [d['file'] for d in firmware if not d['ro']]==[str(self.work/'nvram.fd')],'firmware')
+            media=[x for x in media if not x['file'].endswith('.fd')]
         require(self.call('query-kvm')['enabled'] and len(media)==1+int(bool(iso)) and
                 [(d['file'],d['image']['virtual-size']) for d in media if not d['ro']]==[(str(self.disk),self.disk_gib*1024**3)]
                 and [d['file'] for d in media if d['ro']]==([str(iso)] if iso else []),'untrusted disk')
@@ -276,6 +285,31 @@ def readback(vm):
             grub=b'GRUB' in raw[:446],signature=raw[510:].hex(),origin='read-only guestfs after shutdown')
         save(vm,vm.report['stage'])
         fact['table']=g.part_get_parttype(disk)
+        if vm.firmware=='uefi':
+            require(fact['table']=='gpt' and raw[510:]==b'\x55\xaa','not GPT')
+            parts=g.list_partitions()
+            bindings={g.vfs_uuid(p):p for p in parts if g.vfs_type(p)=='ext4'}
+            require(len(bindings)==4 and all(bindings),'unexpected filesystem layout')
+            roots=[]
+            for vol in bindings.values():
+                g.mount_ro(vol,'/')
+                if g.is_file('/etc/ming-update/slots.json'):roots.append(vol)
+                g.umount_all()
+            main,=roots
+            g.mount_ro(main,'/')
+            require(json.loads(g.read_file('/etc/ming-update/install-mode.json'))['mode']=='blank_ab','unexpected mode')
+            require(json.loads(g.read_file('/etc/ming-os-build.json'))['source_commit']==vm.report['source_commit'],'build')
+            layout=json.loads(g.read_file('/etc/ming-update/slots.json'))
+            ids=[e['uuid'] for e in (layout['boot'],layout['slots']['A'],layout['slots']['B'],layout['home'])]
+            require(set(ids)==set(bindings) and bindings[ids[1]]==main,'slot layout')
+            g.mount_ro(bindings[ids[0]],'/boot')
+            esp,=[p for p in parts if g.vfs_type(p)=='vfat']
+            g.mount_ro(esp,'/boot/efi')
+            paths=g.find('/boot/efi/EFI')
+            names=[name.lower() for name in paths]
+            require(any(name.endswith('/bootx64.efi') for name in names) and any(name.endswith('/grubx64.efi') for name in names),'UEFI files')
+            fact.update(verified=True,efi=True,policy='blank_ab',system_volumes=4)
+            return
         rows=fact['primary']=decode_mbr(raw)
         fact['enumerated']=g.part_list(disk)
         # The helper has a separate device namespace. Do not label these as
@@ -367,14 +401,14 @@ def main():
         private=work/'private'
         private.mkdir(mode=0o700)
         shutil.copyfile(media/'build.json',private/'build.json')
-        vm=Probe(work,private,'bios',4096,disk_gib=capacity)
+        vm=Probe(work,private,'uefi' if os.environ.get('MING_UEFI_NVME')=='1' else 'bios',4096,disk_gib=capacity)
         vm.bus=bus
         vm.proof=folder/'mbr-results'
         # A root-run offline lab exports only fixed public fields and
         # allowlisted screenshots. The separate private folder stays 0700.
         vm.proof.mkdir(mode=0o755)
         vm.proof.chmod(0o755)
-        vm.report=dict(passed=False,firmware='SeaBIOS',controller=bus,expected_device=TARGETS[bus],
+        vm.report=dict(passed=False,firmware='OVMF' if vm.firmware=='uefi' else 'SeaBIOS',controller=bus,expected_device=TARGETS[bus],
                        gib=capacity,iso_run=number,**info,qa_commit=os.environ['GITHUB_SHA'],
                        physical=False,qa_run=os.environ['GITHUB_RUN_ID'],guest_network=False)
         vm.metrics=vm.extended=vm.interaction_check=vm.observe_display=False
