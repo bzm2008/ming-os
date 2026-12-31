@@ -24,6 +24,8 @@ UI = "ming-setup"
 GROUPS = ("users", "sudo", "audio", "video", "render", "plugdev", "netdev", "lp")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8", "HOME": "/root"}
 SYSTEM_UID = 0
+# Only this fixed status code reaches the caller on error. See QA.md.
+FAILURE = 80
 
 
 def require(ok):
@@ -115,7 +117,39 @@ def creation(root):
     return proof
 
 
+def hosts(hostname):
+    return "127.0.0.1 localhost\n127.0.1.1 "+hostname+"\n::1 localhost ip6-localhost ip6-loopback\n"
+
+
+def write_hostname(root):
+    directory(root/"etc")
+    hostname = "ming-" + secrets.token_hex(4)
+    files = ((root/"etc/hostname", hostname+"\n"), (root/"etc/hosts", hosts(hostname)))
+    for path, _ in files:
+        read(path)
+    for path, value in files:
+        fd = os.open(str(path), os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "wb") as stream:
+            info = os.fstat(fd)
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == SYSTEM_UID)
+            stream.truncate()
+            stream.write(value.encode("ascii"))
+            stream.flush()
+            os.fchmod(fd, 0o644)
+            os.fsync(fd)
+    require(hostname_from(root) == hostname)
+
+
+def hostname_from(root):
+    hostname = read(root/"etc/hostname", mode=0o644).decode("ascii").strip()
+    require(re.fullmatch("ming-[a-f0-9]{8}", hostname))
+    require(read(root/"etc/hosts", mode=0o644) == hosts(hostname).encode("ascii"))
+    return hostname
+
+
 def create():
+    global FAILURE
+    FAILURE = 81
     proof = creation(ROOT)
     home = ROOT/"home"
     require(not people(ROOT) and proof["device"] == home.stat().st_dev and home.stat().st_dev != ROOT.stat().st_dev)
@@ -127,18 +161,14 @@ def create():
         require(not any(path.iterdir()))
     # A non-login, no-home UID owns the isolated first-boot UI. It is never
     # an administrator, a password target or an interactive login account.
+    FAILURE = 82
     command(["/usr/sbin/useradd", "--system", "-U", "-M", "-d", "/nonexistent", "-s", "/usr/sbin/nologin", UI])
     command(["/usr/sbin/useradd", "-U", "-u", "1000", "-m", "-d", "/home/ming",
              "-c", "设备拥有者", "-s", "/bin/bash", "-K", "HOME_MODE=0700",
              "-G", ",".join(GROUPS), USER])
     require(identity(ROOT)[2][1] == "!")
-    hostname = "ming-" + secrets.token_hex(4)
-    for name, value in (("hostname", hostname+"\n"),
-                        ("hosts", "127.0.0.1 localhost\n127.0.1.1 "+hostname+"\n::1 localhost ip6-localhost ip6-loopback\n")):
-        path = ROOT/"etc"/name
-        read(path)
-        path.write_text(value, encoding="ascii")
-        sync(path)
+    FAILURE = 83
+    write_hostname(ROOT)
 
 
 def profile_fingerprint(home, uid, gid):
@@ -193,8 +223,7 @@ def current(root):
     mode = json.loads(read(root/STATE/"install-mode.json"))
     require(mode["schema"] == "ming-install-mode/v1" and mode["mode"] in ("blank_ab", "legacy_mbr")
             and mode["major_ota"] == "ab_slot")
-    hostname = read(root/"etc/hostname").decode().strip()
-    require(re.fullmatch("ming-[a-f0-9]{8}", hostname))
+    hostname = hostname_from(root)
     slots = read(root/STATE/"slots.json", mode=0o600)
     return dict(schema=1, installation=record, slot="A", mode=mode["mode"], hostname=hostname,
                 user=user, setup=setup, slots_sha256=hashlib.sha256(slots).hexdigest(),
@@ -202,6 +231,8 @@ def current(root):
 
 
 def arm():
+    global FAILURE
+    FAILURE = 84
     state, shadow = current(ROOT)
     require(shadow[1] == "!")
     require(not os.path.lexists(ROOT/PENDING))
@@ -286,6 +317,8 @@ def ui_reply(state):
             time.sleep(.25)
         else:
             raise RuntimeError("local display unavailable")
+        global FAILURE
+        FAILURE = 87
         with subprocess.Popen(drop+["/usr/libexec/ming-owner-view"], cwd=str(home), env=env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as ui:
             result = ui.stdout.read(1027)
@@ -303,19 +336,25 @@ def ui_reply(state):
 
 
 def claim():
+    global FAILURE
+    FAILURE = 85
     directory(RUNTIME)
     fd = os.open(str(RUNTIME/"lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = local_state()
         if state is not None:
+            FAILURE = 86
             password = ui_reply(state)
+            FAILURE = 88
             require(local_state() == state)
+            FAILURE = 89
             command(["/usr/sbin/chpasswd"], b"ming:"+password+b"\n")
             del password
             require(local_state() is None)
-        sync(Path("/etc/shadow"))
-        sync(Path("/etc"))
+        FAILURE = 90
+        sync(ROOT/"etc/shadow")
+        sync(ROOT/"etc")
         require(not os.path.lexists(ROOT/CLAIMED))
         os.rename(str(ROOT/PENDING), str(ROOT/CLAIMED))
         sync(ROOT/STATE)
@@ -343,4 +382,4 @@ if __name__ == "__main__":
         main(sys.argv[1:])
     except Exception:
         # Do not put subprocess arguments, private records or input in logs.
-        raise SystemExit(1) from None
+        raise SystemExit(FAILURE) from None

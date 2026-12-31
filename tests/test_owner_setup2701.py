@@ -66,6 +66,7 @@ def ready(owner):
     put(root/"etc/ming-os-build.json", build)
     put(root/"etc/ming-version", "27.0.1\n")
     put(root/"etc/hostname", "ming-0123abef\n")
+    put(root/"etc/hosts", owner.hosts("ming-0123abef"))
     put(root/"etc/ming-ota-slot", "A\n")
     put(root/owner.STATE/"ota-ready", "ming-ab-v1\n")
     put(root/owner.STATE/"slots.json", {"fixture": True}, 0o600)
@@ -102,6 +103,7 @@ def test_exact_identity_only(owner, bad):
     ("etc/ming-ota-slot", "B\n", 0o644),
     ("etc/ming-version", "27.0.0\n", 0o644),
     ("etc/hostname", "another-host\n", 0o644),
+    ("etc/hosts", "127.0.1.1 other\n", 0o644),
     ("etc/ming-update/account-migration.json", "{}", 0o600),
     ("etc/ming-update/owner-claimed.json", "{}", 0o600),
     ("etc/ming-update/slots.json", '{"stale":true}', 0o600),
@@ -223,3 +225,21 @@ def test_only_guided_uses_owner_and_service_cannot_autologin():
     for path in (ISO/"ming-live-install", ISO/"target", ISO/"configure", ISO/"calamares-config",
                  ISO/"package-check", SOURCE/"install"):
         subprocess.run(["bash","-n",str(path)],check=True)
+
+
+def test_hostname_and_hosts_have_same_public_name_and_safe_mode(owner):
+    path = owner.ROOT/"etc/hosts"
+    name = owner.ROOT/"etc/hostname"
+    put(path, "127.0.0.1 localhost\n", 0o600)
+    put(name, "initial\n", 0o600)
+    owner.write_hostname(owner.ROOT)
+    hostname = owner.hostname_from(owner.ROOT)
+    assert re.fullmatch(r"ming-[a-f0-9]{8}", hostname)
+    assert path.read_text().splitlines()[1] == "127.0.1.1 "+hostname
+    assert name.read_text() == hostname+"\n"
+    assert stat.S_IMODE(name.stat().st_mode) == stat.S_IMODE(path.stat().st_mode) == 0o644
+    path.rename(owner.ROOT/"prior")
+    path.symlink_to(owner.ROOT/"prior")
+    with pytest.raises(ValueError):
+        owner.write_hostname(owner.ROOT)
+    assert name.read_text() == hostname+"\n"
