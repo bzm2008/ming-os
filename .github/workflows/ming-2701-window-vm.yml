@@ -17,7 +17,7 @@ jobs:
     steps:
       - name: Check request prerequisite
         run: apt-get update -qq && apt-get install -yqq --no-install-recommends git ca-certificates
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - id: request
@@ -40,7 +40,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
             build-essential meson ninja-build pkg-config libxcb1-dev libxcb-res0-dev libxcb-randr0-dev \
             libxcb-render0-dev libxcb-composite0-dev libxcb-damage0-dev libfreetype-dev libfontconfig-dev \
-            libsystemd-dev libx11-dev libxkbcommon-dev libpam0g-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev
+            libsystemd-dev libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev
           meson setup /tmp/window-build desktop
           ninja -C /tmp/window-build wm/ming-wm
           mkdir /tmp/overlay
@@ -53,7 +53,7 @@ jobs:
           data = {'source_commit': os.environ['GITHUB_SHA'], 'sha256': {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(folder.iterdir())}}
           (folder / 'manifest.json').write_text(json.dumps(data))
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.request.outputs.needed == 'true'
         with:
           name: ming-2701-window-overlay
@@ -69,7 +69,7 @@ jobs:
         firmware: [bios, uefi]
         memory: [2048, 4096]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -125,7 +125,7 @@ jobs:
             jq -e '.passed and .clean_shutdown and .oobe_preserved and .desktop.checks.default_settings_restored and
                    .desktop.checks.close_cancel_verified and (.desktop.checks.real_dock_clicks|length)==13' "$report"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: ming-2701-window-vm-${{ matrix.firmware }}-${{ matrix.memory }}
