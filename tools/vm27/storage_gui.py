@@ -1,0 +1,333 @@
+"""Native Ming Files actions in a single, marked, offline installed guest."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import runpy
+import stat
+import subprocess
+import sys
+import time
+
+HOME = Path("/home/ming")
+WORK = HOME/".cache/storage-check"
+QA = Path("/usr/lib/ming-os")
+READY = Path("/run/ming-gui-storage")
+FILES = Path("/usr/local/bin/ming-files")
+TEXT = b"Ming storage synthetic data - original content\r\n"
+EVENTS = ("desktop", "detach", "attach", "rejoined", "locked", "dirty", "ntfs", "vfat", "exfat", "sata", "done")
+
+
+def check(condition):
+    if not condition:
+        raise RuntimeError("storage GUI assertion")
+
+
+def guard():
+    dmi = Path("/sys/class/dmi/id")
+    check(sys.flags.isolated and sys.dont_write_bytecode
+          and (dmi/"sys_vendor").read_text().strip()=="QEMU"
+          and (dmi/"product_name").read_text().strip()=="MingQAStorage"
+          and (dmi/"product_serial").read_text().strip()=="returned"
+          and os.listdir("/sys/class/net")==["lo"] and not Path("/run/live/medium").exists()
+          and Path("/etc/ming-ota-slot").read_text().strip()=="A")
+    config = QA/"qa-fixture.json"
+    for path in (config, FILES, QA/"storage-gui.py"):
+        check(path.resolve(strict=True)==path and path.is_file() and path.stat().st_uid == 0
+              and not path.stat().st_mode & 0o022)
+    build = json.loads(Path("/etc/ming-os-build.json").read_bytes())
+    fixture = json.loads(config.read_bytes())
+    check(build["version"] == fixture["version"] == "27.0.1" and build["profile"] == "release-candidate"
+          and build["build_id"] == fixture["build"] and build["source_commit"] == fixture["commit"]
+          and fixture["files"] is True)
+
+
+def setup(user, mark):
+    """Only a synthetic SATA sample and read-only NVMe pre-mount. No authorization policy change."""
+    guard()
+    check(os.getuid() == os.geteuid() == 0 and user.pw_uid == 1000 and user.pw_name == "ming")
+    sata = Path("/mnt/rejoined")
+    check(sata.is_mount() and set(os.listdir(sata)) <= {"lost+found"})
+    with (sata/"Evidence.txt").open("xb") as stream:
+        stream.write(TEXT)
+        os.fchmod(stream.fileno(), 0o444)
+        stream.flush()
+        os.fsync(stream.fileno())
+    # The NVMe is entirely read-only at QEMU level. Never mount an unknown
+    # partition or request authentication for a system-disk UDisks action.
+    disk = Path("/sys/class/block/nvme0n1")
+    part = Path("/dev/nvme0n1p1")
+    limit = time.monotonic()+25
+    while not part.exists() and time.monotonic() < limit:
+        time.sleep(.2)
+    check(part.is_block_device() and part.resolve(strict=True)==part and (disk/"ro").read_text().strip()=="1"
+          and int((disk/"size").read_text())*512==216*1024**2
+          and (disk/"device/serial").read_text().strip()=="ExTest")
+    actual = os.stat(part).st_rdev
+    node = Path("/sys/dev/block", f"{os.major(actual)}:{os.minor(actual)}").resolve(strict=True)
+    check(node.parent == disk.resolve(strict=True) and (node/"partition").read_text().strip()=="1"
+          and int((node/"size").read_text())*512==64*1024**2 and int((node/"start").read_text())==2048)
+    check(subprocess.check_output(["blkid","-p","-s","TYPE","-o","value",part],timeout=5).strip()==b"exfat")
+    point = Path("/mnt/QAArchive")
+    point.mkdir()
+    opts = f"ro,nodev,nosuid,noexec,nosymfollow,uid={user.pw_uid},gid={user.pw_gid},fmask=0177,dmask=0077"
+    subprocess.run(["mount","-t","exfat","-o",opts,part,point],check=True,timeout=15)
+    check(point.stat().st_dev == actual and os.statvfs(point).f_flag & os.ST_RDONLY)
+    check((point/"Evidence.txt").read_bytes()==TEXT)
+    READY.touch(mode=0o644, exist_ok=False)
+    # This root relay never reads a guest-supplied command, path or message.
+    # It only reports the existence of fixed, empty progress markers.
+    deadline = time.monotonic()+295
+    for event in EVENTS:
+        while time.monotonic() < deadline:
+            for key in (event, "failed"):
+                marker = WORK/key
+                if not os.path.lexists(marker):
+                    continue
+                info = marker.lstat()
+                check(marker.resolve(strict=True)==marker and info.st_uid==user.pw_uid
+                      and stat.S_ISREG(info.st_mode) and not info.st_size and info.st_nlink==1)
+                mark(key)
+                if key=="failed":
+                    return
+                break
+            else:
+                time.sleep(.12)
+                continue
+            break
+        else:
+            mark("failed")
+            return
+
+
+def until(predicate, seconds=20):
+    from gi.repository import GLib
+    end = time.monotonic()+seconds
+    context = GLib.MainContext.default()
+    while time.monotonic() < end:
+        for _ in range(20):
+            if not context.pending():
+                break
+            context.iteration(False)
+        result = predicate()
+        if result:
+            return result
+        time.sleep(.03)
+    raise TimeoutError("missing GUI observation")
+
+
+def settle(delay):
+    end = time.monotonic()+delay
+    until(lambda: time.monotonic() >= end, delay+4)
+
+
+def signal(name):
+    check(name in (*EVENTS, "failed"))
+    (WORK/name).touch(mode=0o600, exist_ok=False)
+    settle(1.7)
+
+
+def desktop():
+    from gi.repository import Gio
+    import ab_guest
+    screen = ab_guest.Screen()
+    entry = Gio.DesktopAppInfo.new("ming-files.desktop")
+    check(entry and entry.get_filename()=="/usr/share/applications/ming-files.desktop"
+          and entry.get_executable() in ("ming-files", str(FILES)))
+    prior = screen.ids(screen.root, "CLIENT_LIST")
+    check(entry.launch([], None))
+    win, proc = until(lambda:screen.find("files", prior))
+    until(lambda:screen.active(win) and ab_guest.painted(screen.pixels(win)))
+    check(proc.is_running() and ab_guest.owns("files", proc.cmdline()))
+    signal("desktop")
+    check(screen.active(win) and screen.display.intern_atom("WM_DELETE_WINDOW") in (win.get_wm_protocols() or []))
+    ab_guest.run_command("/usr/bin/wmctrl", "-ic", hex(win.id))
+    until(lambda:win.id not in screen.ids(screen.root, "CLIENT_LIST"))
+
+
+def descendants(widget):
+    yield widget
+    child = widget.get_first_child()
+    while child:
+        yield from descendants(child)
+        child = child.get_next_sibling()
+
+
+def labels(widget):
+    from gi.repository import Gtk
+    return [child.get_text() for child in descendants(widget) if isinstance(child, Gtk.Label) and child.get_mapped()]
+
+
+def dialog(win, volume, accept):
+    from gi.repository import Adw, Gtk
+    def find():
+        for item in Gtk.Window.list_toplevels():
+            if isinstance(item, Adw.MessageDialog) and item.get_transient_for()==win and item.get_mapped():
+                return item
+    prompt = until(find)
+    check(prompt.get_heading()=="只读打开此分区？" and volume["path"] in prompt.get_body()
+          and volume["reason"] in prompt.get_body() and prompt.get_response_label("open")=="只读打开"
+          and prompt.get_default_response()=="cancel")
+    if not accept:
+        check("未确认" in prompt.get_body())
+        signal("dirty")
+    key = "open" if accept else "cancel"
+    label = prompt.get_response_label(key)
+    button, = [child for child in descendants(prompt) if isinstance(child, Gtk.Button) and
+               child.get_mapped() and (child.get_label()==label or label in labels(child))]
+    check(button.get_sensitive())
+    button.emit("clicked")
+    until(lambda:not prompt.get_mapped())
+
+
+def row_for(win, name):
+    if win._disk_loading or win._disk_again or not win._disk_snapshot:
+        return None
+    row = win.sidebar.get_first_child()
+    while row:
+        item = getattr(row, "disk_entry", None)
+        if item and item["path"]==name:
+            return row
+        row = row.get_next_sibling()
+    return None
+
+
+def activate(win, name, disks):
+    def selected():
+        row = row_for(win,name)
+        if row and not win.pending_query and win.operation_token is None and win.is_active():
+            return row
+    row = until(selected)
+    check(row.get_activatable() and row.grab_focus())
+    settle(.35)
+    row = until(selected)
+    item = row.disk_entry
+    check(disks.sidebar_title(item) in labels(row) and item["reason"] in row.get_tooltip_text())
+    row.emit("activate")
+    return item
+
+
+def files():
+    # Second launch uses the shipped application itself in this GI process,
+    # without altering any application callbacks, drives, styles or policies.
+    ns = runpy.run_path(str(FILES), run_name="ming_qa_storage_files")
+    disks = ns["DISKS"]
+    instance = ns["MingFilesApplication"](new_window=True)
+    check(instance.register(None) and not instance.get_is_remote())
+    instance.activate()
+    win = until(instance.get_active_window)
+    until(lambda:win.get_mapped() and win._disk_snapshot and not win._disk_loading)
+    def usb():
+        snap = win._disk_snapshot
+        if not snap or win._disk_loading:
+            return []
+        return [disk for disk in snap.disks if disk["size"]==128*1024**2 and disk["transport"]=="usb"]
+    old, = until(usb)
+    until(lambda:row_for(win, old["path"]+"1") and row_for(win,old["path"]+"2"))
+    old_seq = win._disk_snapshot.identity[old["path"]+"1"][0]
+    check(old["removable"] and old_seq)
+    signal("detach")
+    until(lambda:win._disk_snapshot and not win._disk_loading and not usb() and
+          row_for(win,old["path"]+"1") is None)
+    signal("attach")
+    disk, = until(usb)
+    path = disk["path"]
+    until(lambda:row_for(win,path+"1") and row_for(win,path+"2"))
+    check(win._disk_snapshot.identity[path+"1"][0] != old_seq and disk["removable"])
+    check((Path("/sys/class/block")/Path(path).name/"ro").read_text().strip()=="1")
+    signal("rejoined")
+    lock = activate(win,"/dev/nvme0n1p4",disks)
+    check(lock["state"]=="encrypted" and lock["filesystem"]=="bitlocker" and not lock["can_mount"])
+    until(lambda:any("加密卷" in text for text in labels(win)), 3)
+    signal("locked")
+    for part in ("2", "3"):
+        item = until(lambda:row_for(win,"/dev/nvme0n1p"+part)).disk_entry
+        check(item["filesystem"]=="ntfs" and item["state"]=="available" and not item["mountpoint"]
+              and "未确认" in item["reason"])
+    dirty = activate(win,"/dev/nvme0n1p3",disks)
+    dialog(win, dirty, False)
+    mount, = [v for v in win._disk_snapshot.volumes if v["mountpoint"]=="/mnt/rejoined"]
+    check(mount["filesystem"]=="ext4" and any(d["path"] == mount["disk"] and
+          d["transport"] in ("ata","sata") for d in win._disk_snapshot.disks))
+    for tag, node in (("ntfs", path+"1"), ("vfat", path+"2"), ("exfat","/dev/nvme0n1p1"), ("sata",mount["path"])):
+        item = activate(win, node, disks)
+        if tag in ("ntfs", "vfat"):
+            check(item["can_mount"] and not item["mountpoint"])
+            dialog(win, item, True)
+        def opened():
+            row = row_for(win, node)
+            if not row or win.pending_query or win.operation_token:
+                return
+            location = row.disk_entry["mountpoint"]
+            if (location and win.model.current_uri==Path(location).as_uri() and
+                    "Evidence.txt" in labels(win) and Path(location) in win._disk_guards):
+                return row
+        row = until(opened, 36)
+        current = row.disk_entry
+        point = Path(current["mountpoint"])
+        check(current["filesystem"]==("ext4" if tag=="sata" else tag))
+        if tag!="sata":
+            check(current["state"]=="readonly" and point in win._readonly_points
+                  and os.statvfs(point).f_flag & os.ST_RDONLY)
+        if tag=="ntfs":
+            check("检测到休眠文件头" in current["reason"])
+            check(current["reason"] in row.get_tooltip_text())
+            # A mouse hover lets the host observe the actual diagnostic.
+            check(row.grab_focus())
+            settle(.4)
+            row = until(lambda:row_for(win,node))
+            ok, rect = row.compute_bounds(win)
+            check(ok and win.is_active() and 0 < rect.get_y()+rect.get_height()/2 < win.get_height())
+            subprocess.run(["/usr/bin/xdotool", "mousemove", "--window", str(win.get_surface().get_xid()),
+                            str(int(rect.get_x()+42)), str(int(rect.get_y()+rect.get_height()/2))],
+                           check=True, timeout=4)
+            settle(1.2)
+        sample = point/"Evidence.txt"
+        check(sample.resolve(strict=True)==sample and sample.is_file() and sample.stat().st_dev==point.stat().st_dev
+              and sample.read_bytes()==TEXT)
+        if tag=="vfat":
+            check((point/"Documents/Evidence.txt").read_bytes()==TEXT)
+        signal(tag)
+    win.close()
+    until(lambda:not win.get_mapped())
+    return dict(passed=True, files_desktop=True, ntfs=True, vfat=True, exfat=True, ext4=True, hotplug=True,
+                sata=True, bitlocker=True, hibernation=True, dirty_unmounted_unknown=True,
+                readonly_mount_dialogs=2, nvme_exfat_premounted_readonly=True,
+                content_sha256=hashlib.sha256(TEXT).hexdigest())
+
+
+def main():
+    guard()
+    check(os.getuid()==os.geteuid()==1000 and pwd.getpwuid(1000).pw_name=="ming"
+          and HOME==Path.home()==HOME.resolve(strict=True) and WORK.parent.resolve()==WORK.parent)
+    os.umask(0o077)
+    WORK.mkdir(mode=0o700)
+    try:
+        sys.path.insert(0, str(QA))
+        import gi
+        gi.require_version("Gtk", "4.0")
+        gi.require_version("Adw", "1")
+        gi.require_version("GdkX11", "4.0")
+        from gi.repository import Adw, GdkX11
+        Adw.init()
+        until(lambda:READY.is_file() and not READY.stat().st_uid)
+        settle(8)
+        desktop()
+        report = files()
+        with (WORK/"result.json").open("x") as stream:
+            json.dump(report, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        signal("done")
+    except Exception as error:
+        import traceback
+        line = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename==__file__]
+        with (WORK/"error.json").open("x") as out:
+            json.dump(dict(line=line[-4:]),out)
+        (WORK/"failed").touch(mode=0o600,exist_ok=False)
+        raise SystemExit(1) from None
+
+
+if __name__ == "__main__":
+    main()

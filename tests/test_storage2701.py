@@ -98,7 +98,7 @@ def test_routes_do_not_accept_a_download_instead_of_installed_payload(gate):
         "storage-absent":dict(passed=True,no_naked_mount_writes=True,app_offline_refused=True,offline_rejected=True,
             pending_preserved=True),
         "storage-returned":dict(passed=True,package_copy_rejoined=True,sata=True,crash_recovered=True,
-            uuid_rejoined=True,app_confirmed=True,app_watermark_refused=True,app_upgraded=True,app_reconnected=True,
+            uuid_rejoined=True,app_confirmed=True,app_watermark_refused=True,app_enospc_observed=True,app_upgraded=True,app_reconnected=True,
             app_rollback=True,app_uninstall=True,app_preferences_preserved=True,app_no_home_copy=True,
             app_v1_sha256="a"*64,app_v2_sha256="b"*64,app_free_delta=8192,app_bytes_allocated=8192,
             app_bytes_released=8192,app_disk_dev=12),
@@ -122,3 +122,80 @@ def test_workflow_only_runs_an_exact_disconnected_guest():
     for block in text.split("run: |\n")[1:]:
         subprocess.run(["bash", "-n"], input=textwrap.dedent(block.split("\n      - ",1)[0]).encode(), check=True)
     assert not any(x in text for x in ("secrets.", "mkfs", "dd if=", "contents: write", "workflow_dispatch"))
+
+
+def test_gui_gate_requires_real_side_effects(gate):
+    data = base()
+    data["storage-gui"] = dict(passed=True,files_desktop=True, ntfs=True, vfat=True, exfat=True, ext4=True,
+                               hotplug=True, sata=True, bitlocker=True, hibernation=True)
+    data["storage-gui"].update(dirty_unmounted_unknown=True,nvme_exfat_premounted_readonly=True,
+                               readonly_mount_dialogs=2,content_sha256=hashlib.sha256(
+                                   b"Ming storage synthetic data - original content\r\n").hexdigest())
+    assert gate(data.__getitem__, "files", "bios")=="/dev/vdb"
+    for key in data["storage-gui"]:
+        wrong=copy.deepcopy(data)
+        wrong["storage-gui"][key]=False
+        with pytest.raises(ValueError):
+            gate(wrong.__getitem__, "files", "bios")
+
+
+def test_gui_only_attaches_the_approved_readonly_usb_backend(monkeypatch):
+    monkeypatch.syspath_prepend(str(VM))
+    import storage_gui_host as control
+    import storage_gui as guest
+    assert control.ORDER == guest.EVENTS
+    monkeypatch.setattr(control, "checked", lambda *_: {"version":"27.0.1"})
+    monkeypatch.setattr(control, "verify_windows", lambda *_: None)
+    disk = Path("/tmp/ming27-abc12345")
+    devices = {"qa-old"}
+    writable = False
+    calls = []
+    def query(command, **opts):
+        calls.append((command, opts))
+        if command == "query-kvm":
+            return dict(enabled=True)
+        if command == "qom-list":
+            return [dict(name=n) for n in devices]
+        if command == "query-block":
+            return [dict(inserted=dict(file=str(disk/"windows.raw"),drv="raw",ro=not writable))]
+        if command == "device_del":
+            devices.remove(opts["id"])
+        if command == "device_add":
+            devices.add(opts["id"])
+    vm = SimpleNamespace(firmware="bios", fresh_owner=True, work=disk, call=query,
+                         sock=SimpleNamespace(getpeername=lambda:str(disk/"qmp")),
+                         proc=SimpleNamespace(poll=lambda:None))
+    writable=True
+    with pytest.raises(RuntimeError):
+        control.hotplug(vm,True)
+    assert not any(name=="device_del" for name,opts in calls)
+    writable=False
+    control.hotplug(vm,True)
+    control.hotplug(vm,False)
+    assert devices=={"qa-new"}
+    raw, = [opts for name,opts in calls if name=="blockdev-add"]
+    assert raw["read-only"] and raw["file"]["read-only"] and raw["file"]["filename"]==str(disk/"windows.raw")
+    assert not any(name=="device_del" and opts["id"]!="qa-old" for name,opts in calls)
+
+
+def test_guest_rejects_real_environment_and_unknown_marker(tmp_path,monkeypatch):
+    monkeypatch.syspath_prepend(str(VM))
+    import storage_gui as guest
+    monkeypatch.setattr(guest,"WORK",tmp_path)
+    with pytest.raises(RuntimeError):
+        guest.guard()
+    with pytest.raises(RuntimeError):
+        guest.signal("../forbidden")
+    assert not list(tmp_path.iterdir())
+
+
+def test_drive_list_waits_for_complete_snapshot(monkeypatch):
+    monkeypatch.syspath_prepend(str(VM))
+    import storage_gui as guest
+    disk = SimpleNamespace(disk_entry={"path":"/dev/vdb"},get_next_sibling=lambda:None)
+    win = SimpleNamespace(_disk_loading=True,_disk_again=False,_disk_snapshot=object(),
+                          sidebar=SimpleNamespace(get_first_child=lambda:disk))
+    assert not guest.row_for(win,"/dev/vdb")
+    win._disk_loading=False
+    assert guest.row_for(win,"/dev/vdb")==disk
+    assert not guest.row_for(win,"/dev/sda")

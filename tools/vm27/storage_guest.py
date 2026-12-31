@@ -104,6 +104,15 @@ def exercise():
             step = 'data'
             mount_extra(fixed['data'], {'joined':'extra', 'cut':'cut', 'returned':'rejoined'}[phase],
                         user, phase, False, fixed['extent'])
+        if fixed.get("files") is True:
+            require(phase == "returned" and receipt["version"] == "27.0.1" and user.pw_name == "ming")
+            import runpy
+            step = 'files'
+            helper = Path("/usr/lib/ming-os/storage-gui.py")
+            require(helper.resolve(strict=True) == helper and helper.stat().st_uid == 0
+                    and not helper.stat().st_mode & 0o022)
+            runpy.run_path(str(helper), run_name="ming_drive_gui")["setup"](user, mark)
+            return
         if phase == 'joined':
             step = 'usb'
             mount_extra(fixed['usb'], 'portable', user, phase, True, fixed['extent'])

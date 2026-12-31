@@ -60,6 +60,35 @@ def _run(command, stdin=b""):
                           stdout=subprocess.PIPE).stdout
 
 
+def _seed_exfat(path):
+    """Only the new standalone exFAT blob in a private, offline appliance."""
+    import guestfs
+    _private_ci(path.parent.parent)
+    _regular(path, 64*MIB)
+    check(path.name == "exfat.part" and os.environ.get("MING_STORAGE_2701") == "files"
+          and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1"
+          and os.environ.get("LIBGUESTFS_BACKEND") == "direct")
+    g = guestfs.GuestFS(python_return_dict=True)
+    try:
+        g.set_backend("direct")
+        g.set_network(False)
+        g.add_drive_opts(str(path), format="raw", readonly=False)
+        g.launch()
+        device, = g.list_devices()
+        check(not g.list_partitions() and g.blockdev_getsize64(device) == 64*MIB
+              and g.vfs_type(device) == "exfat")
+        g.mount_options("nodev,nosuid,noexec", device, "/")
+        check(not g.ls("/"))
+        g.write("/Evidence.txt", TEXT)
+        g.sync()
+        check(g.read_file("/Evidence.txt") == TEXT)
+        g.umount_all()
+        g.shutdown()
+    finally:
+        g.close()
+    _regular(path, 64*MIB)
+
+
 def _partition(work, fs, size):
     path = work / (fs + ".part")
     _new(path, size*MIB)
@@ -86,6 +115,8 @@ def _partition(work, fs, size):
         check(_run(["mtype", "-i", str(path), "::Documents/Evidence.txt"]) == TEXT)
     elif fs == "exfat":
         _run(["mkfs.exfat", "-L", "Legacy", str(path)])
+        if os.environ.get("MING_STORAGE_2701") == "files":
+            _seed_exfat(path)
     else:
         raise ValueError("bad fixture type")
     _regular(path, size*MIB)

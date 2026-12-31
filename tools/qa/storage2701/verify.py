@@ -54,7 +54,7 @@ def gate(rows, mode, firmware):
         require_flags(rows("storage-cut"), "midwrite qemu_terminated")
         require_flags(absent, "passed no_naked_mount_writes app_offline_refused offline_rejected pending_preserved")
         require_flags(returned, "passed package_copy_rejoined sata crash_recovered uuid_rejoined app_confirmed "
-                      "app_watermark_refused app_upgraded app_reconnected app_rollback app_uninstall "
+                      "app_watermark_refused app_enospc_observed app_upgraded app_reconnected app_rollback app_uninstall "
                       "app_preferences_preserved app_no_home_copy")
         require_flags(rows("storage-readonly"), "passed existing_directory synthetic_hibr_header signature_locked")
         require_flags(rows("storage-firefox"), "tested loopback firefox_get secondary_device")
@@ -63,7 +63,11 @@ def gate(rows, mode, firmware):
               returned["app_bytes_released"] >= returned["app_bytes_allocated"])
         check(rows("storage-application-mount")["device"] == returned["app_disk_dev"])
     else:
-        require_flags(rows("storage-gui"), "passed files_desktop ntfs vfat exfat ext4 hotplug sata bitlocker hibernation")
+        files = rows("storage-gui")
+        require_flags(files, "passed files_desktop ntfs vfat exfat ext4 hotplug sata bitlocker hibernation "
+                      "dirty_unmounted_unknown nvme_exfat_premounted_readonly")
+        check(files["readonly_mount_dialogs"] == 2 and files["content_sha256"] ==
+              hashlib.sha256(b"Ming storage synthetic data - original content\r\n").hexdigest())
     return target
 
 

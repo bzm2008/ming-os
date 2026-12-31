@@ -154,6 +154,16 @@ def watermark_probe(root, preview, app_id):
             import ming_storage_routes as routes
             for purpose in ("cache", "packages", "applications", "downloads"):
                 check(routes.route(HOME, purpose) is None)
+            # A failed allocation is measured separately from policy refusal.
+            # Request more than the entire guest filesystem's free space;
+            # never write zeroes, use a real device, or persist a filler.
+            stats = os.fstatvfs(fd)
+            check(os.fstat(fd).st_dev == root.stat().st_dev and os.fstat(fd).st_nlink == 0)
+            unavailable = length + (stats.f_bfree + 1024) * block
+            refused = subprocess.run(["/usr/bin/fallocate", "--length", str(unavailable), f"/proc/self/fd/{fd}"],
+                                     timeout=18, pass_fds=(fd,), stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.PIPE, env={"LC_ALL":"C"})
+            check(refused.returncode != 0 and b"No space left on device" in refused.stderr)
         result = call("upgrade", "--sha256", preview.digest, "--placement", preview.placement,
                       "--", app_id, preview.file)
         check(result["state"] == "storage_unavailable")
@@ -204,6 +214,8 @@ def installed(pkg, root, uuid, source, app_id):
                   app_no_home_copy=True, app_bytes_allocated=payload_blocks,
                   app_free_delta=growth, app_watermark_refused=True, app_confirmed=True,
                   app_v1_sha256=app_id, app_v2_sha256=digest(replacement), app_upgraded=True)
+    if HOME.name == "ming":
+        result["app_enospc_observed"] = True
     with STATE.open("x") as stream:
         json.dump(result, stream)
         stream.flush()

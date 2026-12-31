@@ -117,6 +117,11 @@ def templates(vm, offset, size):
         # filesystem creation, disk formatting or host mounting takes place.
         subprocess.run(['tune2fs','-U','random',str(path)],check=True,timeout=65,
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL)
+        if os.environ.get("MING_STORAGE_2701") == "files":
+            # Do not identify this private B filesystem copy as a system
+            # volume merely because an old filesystem label was inherited.
+            subprocess.run(["tune2fs", "-L", "DataFixture", str(path)], check=True, timeout=25,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         label=subprocess.check_output(['blkid','-p','-o','value','-s','UUID',str(path)],timeout=8)
         labels[name]=label.decode().strip()
     require(len(set(labels.values()))==2 and all(re.fullmatch('[a-f0-9-]{36}',v)
@@ -190,7 +195,13 @@ def arguments(vm, phase):
                    '-device','usb-storage,drive=portable,serial=MingPortable,removable=on']
         else:
             args+=['-device','ide-hd,drive=dataset,bus=ide.0,serial=MingData']
-        args+=windows_arguments(vm)
+        windows = windows_arguments(vm)
+        if os.environ.get("MING_STORAGE_2701") == "files":
+            require(phase == "returned" and initial_owner.fresh(vm), "unexpected GUI boot")
+            selector = "usb-storage,drive=windows,serial=WinTest,removable=on"
+            require(windows.count(selector) == 1, "ambiguous read-only USB fixture")
+            windows[windows.index(selector)] = selector + ",id=qa-old"
+        args += windows
     return args
 
 
@@ -333,6 +344,10 @@ def exercise(vm, secret):
     normal_power(vm,'shutdown')
     if hasattr(vm, 'original_windows'):
         verify_windows(vm, 'after-install')
+    if os.environ.get("MING_STORAGE_2701") == "files":
+        from storage_gui_host import exercise_files
+        exercise_files(vm, check, secret)
+        return
     prepare(vm)
     results = {}
     saved_from_browser = False
