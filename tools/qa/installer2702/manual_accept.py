@@ -140,7 +140,8 @@ def inspect(primary, secondary, installed):
             primary_partitions=g.part_list(main_disk), root_uuid=g.vfs_uuid(root), esp_uuid=g.vfs_uuid(esp),
         )
         g.mount_ro(esp, "/")
-        names = ("/EFI/BOOT/BOOTX64.EFI", "/EFI/Old_Linux/Old.efi", "/never-touch-firmware")
+        names = ("/EFI/BOOT/BOOTX64.EFI", "/EFI/Old_Linux/Old.efi", "/EFI/Old_Linux/vmlinuz",
+                 "/EFI/Old_Linux/initrd.img", "/never-touch-firmware")
         saved["old_efi_files"] = {f: g.checksum("sha256", f) for f in names}
         saved["ming_efi_loader"] = g.is_file("/EFI/Ming_OS/grubx64.efi") or g.is_file("/EFI/MingOS/grubx64.efi")
         g.umount_all()
@@ -171,15 +172,19 @@ def main():
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os" and os.environ.get("GITHUB_REF") == BRANCH
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and socket.if_nameindex() == [(1, "lo")]
             and Path("/dev/kvm").is_char_device(), "isolated runner host required")
-    src = temp / "floor-remaster"
-    iso = src / "ming-os-27.0.1-amd64.iso"
-    receipt = json.loads((src / "receipt.json").read_bytes())
-    require(iso.is_file() and not iso.is_symlink() and receipt["qa_only"] and not receipt["release_authorized"]
-            and receipt["base_iso_sha256"] == PINS["release"][2] and receipt["qa_source"] == os.environ.get("GITHUB_SHA")
-            and receipt["original_efi_kernel_initrd_readback"], "untethered test media")
-    with iso.open("rb") as src_file:
-        require(hashlib.file_digest(src_file, "sha256").hexdigest() == receipt["remastered_sha256"], "wrong media hash")
-    proof = temp / "manual-install"
+    require(sys.argv[2:] in ([], ["--old-controls-only"]), "unknown lab mode")
+    baseline_only = sys.argv[2:] == ["--old-controls-only"]
+    iso = receipt = None
+    if not baseline_only:
+        src = temp / "floor-remaster"
+        iso = src / "ming-os-27.0.1-amd64.iso"
+        receipt = json.loads((src / "receipt.json").read_bytes())
+        require(iso.is_file() and not iso.is_symlink() and receipt["qa_only"] and not receipt["release_authorized"]
+                and receipt["base_iso_sha256"] == PINS["release"][2] and receipt["qa_source"] == os.environ.get("GITHUB_SHA")
+                and receipt["original_efi_kernel_initrd_readback"], "untethered test media")
+        with iso.open("rb") as src_file:
+            require(hashlib.file_digest(src_file, "sha256").hexdigest() == receipt["remastered_sha256"], "wrong media hash")
+    proof = temp / ("manual-control-preflight" if baseline_only else "manual-install")
     proof.mkdir(mode=0o755)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="ming27-manual-accept-") as scratch:
         work = Path(scratch)
@@ -187,12 +192,15 @@ def main():
         private.mkdir(mode=0o700)
         vm = Lab(work, private, "uefi")
         vm.report = dict(passed=False, qa_only=True, physical_hardware=False, source=receipt,
-                         summary_only_explicit_root=False)
+                         summary_only_explicit_root=False, old_controls_only=baseline_only)
         vm.interaction_check = False
         try:
             _, original_secondary = make_fixture(vm)
             boot_control(vm, "primary-before", vm.disk, PRIMARY)
             boot_control(vm, "secondary-before", vm.disposable_other, SECONDARY)
+            if baseline_only:
+                vm.report["passed"] = True
+                return
             before = vm.report["before"] = inspect(vm.disk, vm.disposable_other, False)
             install(vm, iso)
             after = vm.report["after"] = inspect(vm.disk, vm.disposable_other, True)

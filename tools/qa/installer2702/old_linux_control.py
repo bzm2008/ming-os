@@ -118,11 +118,12 @@ def install_control(g, esp, root, work, payload, secondary=False):
     config = work / (key + ".cfg")
     config.write_text(
         "serial --unit=0 --speed=115200\n"
-        "terminal_output console serial\n"
+        "terminal_output serial\n"
         f"echo {GRUB.decode()}\n"
-        f"search --no-floppy --fs-uuid --set=root {root_uuid}\n"
-        "linux /boot/vmlinuz console=ttyS0,115200n8 loglevel=4\n"
-        "initrd /boot/initrd.img\nboot\n", encoding="ascii"
+        "insmod part_gpt\ninsmod fat\n"
+        "set root='hd0,gpt1'\n"
+        "linux /EFI/Old_Linux/vmlinuz console=ttyS0,115200n8 loglevel=4\n"
+        "initrd /EFI/Old_Linux/initrd.img\nboot\n", encoding="ascii"
     )
     boot = work / (key + ".efi")
     host(["grub-mkstandalone", "-O", "x86_64-efi", "-o", str(boot), f"boot/grub/grub.cfg={config}"], 60)
@@ -137,12 +138,15 @@ def install_control(g, esp, root, work, payload, secondary=False):
         + b"echo " + marker + b"\nexec /bin/busybox poweroff -f\n"
     ))
     g.chmod(0o755, "/sbin/init")
-    g.upload(str(kernel), "/boot/vmlinuz")
-    g.upload(str(initrd), "/boot/initrd.img")
     g.umount_all()
     g.mount(esp, "/")
     g.mkdir_p("/EFI/BOOT")
     g.mkdir_p("/EFI/Old_Linux")
     g.upload(str(boot), "/EFI/BOOT/BOOTX64.EFI")
     g.upload(str(boot), "/EFI/Old_Linux/Old.efi")
+    # In the one-disk controller the same partition which supplied the
+    # EFI entry can supply kernel/initrd. The old Linux root still has to
+    # be found and mounted by the actual Linux kernel, never by GRUB.
+    g.upload(str(kernel), "/EFI/Old_Linux/vmlinuz")
+    g.upload(str(initrd), "/EFI/Old_Linux/initrd.img")
     g.umount_all()
