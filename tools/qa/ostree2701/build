@@ -10,7 +10,12 @@ if [[ ${MING_TREE_BOOT:-direct} == grub ]]; then
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
         grub-common grub-pc-bin xorriso mtools
     test ! -e /out/selector.iso
-    install -Dm644 /src/grub-iso.cfg /selector/boot/grub/grub.cfg
+    if [[ ${MING_TREE_BOOTFAULT:-0} == 1 ]]; then
+        sed 's|(hd0)/boot/grub/ming.cfg|(hd1)/grub/ming.cfg|' /src/grub-iso.cfg > /tmp/grub.cfg
+        install -Dm644 /tmp/grub.cfg /selector/boot/grub/grub.cfg
+    else
+        install -Dm644 /src/grub-iso.cfg /selector/boot/grub/grub.cfg
+    fi
     grub-script-check /selector/boot/grub/grub.cfg
     grub-mkrescue -o /out/selector.iso /selector
     chmod 644 /out/selector.iso
@@ -64,6 +69,15 @@ if [[ ${MING_TREE_CAPACITY:-0} == 1 ]]; then
     genext2fs -z -m 0 -B 4096 -b 65536 -N 4096 -d /empty /out/target.img
 else
     genext2fs -z -B 4096 -b 393216 -N 64000 -d /empty /out/target.img
+fi
+if [[ ${MING_TREE_BOOTFAULT:-0} == 1 ]]; then
+    [[ ${MING_TREE_BOOT:-direct} == grub && ${MING_TREE_CAPACITY:-0} == 0 && ! -e /out/boot.img ]]
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends gcc libc6-dev e2fsprogs
+    gcc -Wall -Wextra -Werror -O2 -shared -fPIC /src/bootfault-intercept.c -o /image/lab/bootfault-intercept.so -ldl
+    install -m644 /src/bootfault.py /image/lab/
+    truncate -s 192M /out/boot.img
+    mkfs.ext4 -q -F -m 0 /out/boot.img
+    chmod 644 /out/boot.img
 fi
 genext2fs -z -B 4096 -b 786432 -N 120000 -d /image /out/controller.img
 chmod 644 /out/{controller.img,target.img,kernel,initrd}

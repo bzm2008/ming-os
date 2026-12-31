@@ -149,13 +149,15 @@ def deployment(sysroot, item):
     return (sysroot.root / item["link"][1:]).resolve(strict=True)
 
 
-def prepare():
+def prepare(*, separate_boot=False):
     run("ostree", "admin", "init-fs", ROOT)
     run("ostree", "--repo=" + str(ROOT / "ostree/repo"), "config", "set", "sysroot.bootloader", "none")
     sysroot = OfflineSysroot(ROOT)
     sysroot.admin("os-init", "ming")
     source("init", "--mode=archive")
     fixture()
+    if separate_boot:
+        (TREE / "usr/lib/ming-qa-split-boot").touch()
     with tempfile.TemporaryDirectory() as good, tempfile.TemporaryDirectory() as wrong:
         signing = key(good, "trusted")
         other = key(wrong, "untrusted")
@@ -178,6 +180,12 @@ def prepare():
         reject(sysroot, "wrong-key", bad, a, entries)
         # Ensure the valid commit cannot collide with the rejected one even within one second.
         (TREE / "usr/lib/reviewed").write_text("signed-release\n")
+        if separate_boot:
+            # Give B a distinct but valid initramfs to require a real boot
+            # asset write, not just a tiny BLS update that may fit a tail block.
+            module_dir, = (TREE / "usr/lib/modules").iterdir()
+            with (module_dir / "initramfs.img").open("ab") as stream:
+                stream.write(bytes(4096))
         b = publish(2, a.checksum, signing, signing)
         for home in (good, wrong):
             run("gpgconf", "--homedir", home, "--kill", "all")

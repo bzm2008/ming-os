@@ -1,0 +1,65 @@
+name: Ming OSTree separate boot disk and transaction cut
+on:
+  push:
+    branches: [dot/2702-ostree-bootfault-20270101]
+    paths:
+      - '.github/workflows/ming-2702-ostree-bootfault.yml'
+      - 'tools/qa/ostree2701/**'
+      - 'tests/test_ostree2702_bootfault.py'
+permissions:
+  contents: read
+concurrency:
+  group: ming-dot-ostree-bootfault
+  cancel-in-progress: true
+jobs:
+  bootfault:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-ostree-bootfault-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prove QA boundaries
+        run: |
+          python3 -B tests/test_ostree2701.py
+          python3 -B tests/test_ostree2701_grub.py
+          python3 -B tests/test_ostree2702_preflight.py
+          python3 -B tests/test_ostree2702_bootfault.py
+      - name: Assemble only disposable image files
+        timeout-minutes: 10
+        run: |
+          set -Eeuo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && -c /dev/kvm ]]
+          mkdir -m700 "$RUNNER_TEMP"/{tree2701,tree2701-report}
+          sudo apt-get -o Acquire::Retries=3 -qq update
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 qemu-utils seabios
+          docker run --rm -e MING_TREE_BOOT=grub -e MING_TREE_BOOTFAULT=1 --security-opt=no-new-privileges \
+            -v "$PWD/tools/qa/ostree2701:/src:ro" -v "$PWD/desktop/updated:/module:ro" \
+            -v "$RUNNER_TEMP/tree2701:/out" \
+            debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash /src/build
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/tree2701/"{controller,target,boot}.img
+      - name: Cold-boot A after real boot ENOSPC and BLS transaction cuts
+        timeout-minutes: 14
+        run: |
+          set -Eeuo pipefail
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" \
+            --groups="$(stat -c %g /dev/kvm)" --no-new-privs env -i PATH=/usr/bin:/bin \
+            LC_ALL=C.UTF-8 HOME="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+            GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            PYTHONPATH="$PWD/desktop/updated" /usr/bin/python3 -B tools/qa/ostree2701/bootfault_run.py
+          jq -e '.passed and .ext4_boot_separate and (.production|not) and (.secure_boot|not)
+            and (.boots | length==4) and ([.boots[].commit] | all(. == $a))
+            and .trials.pressure.fault.pressure.actual_deploy
+            and .trials.pressure.fault.pressure.kernel_enospc
+            and .trials.pre.interrupted and .trials.post.interrupted' \
+            --arg a "$(jq -r .pins.a "$RUNNER_TEMP/tree2701-report/report.json")" \
+            "$RUNNER_TEMP/tree2701-report/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2702-ostree-bootfault
+          path: ${{ runner.temp }}/tree2701-report/report.json
+          retention-days: 14
+          if-no-files-found: warn
