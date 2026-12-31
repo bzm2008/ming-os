@@ -97,6 +97,9 @@ jobs:
             ${{ runner.temp }}/frames/owner-handoff.json
             ${{ runner.temp }}/frames/storage-*.json
             ${{ runner.temp }}/frames/storage-*.png
+            ${{ runner.temp }}/frames/wizard.json
+            ${{ runner.temp }}/frames/after-mode.png
+            ${{ runner.temp }}/frames/partition.png
             ${{ runner.temp }}/frames/layout.png
             ${{ runner.temp }}/frames/summary.png
             ${{ runner.temp }}/frames/finished.png

@@ -885,7 +885,13 @@ def exercise(vm,iso,cycles):
         observe(vm)
     gib = str(vm.disk_gib)
     target = vm.mbr_target if getattr(vm, "mbr_probe", False) else "/dev/vda"
-    disk=vm.wait('partition',rf'{target}|{gib}[.,]00GiB|引导加载程序|抹除磁盘',30)
+    partitions=rf'{target}|{gib}[.,]00GiB|引导加载程序|抹除磁盘'
+    if getattr(vm,'storage_check',False) and vm.fresh_owner:
+        # A 48 MiB decoy may be the initial selection. The capacity guard
+        # hides the erase and loader controls. Recognize that page, then
+        # still require the full 48 GiB target and independent loader match.
+        partitions += r'|选择存储器|目标磁盘太小|尚未更改磁盘|扩容虚拟硬盘|选择存储设备'
+    disk=vm.wait('partition',partitions,50 if getattr(vm,'storage_check',False) else 30)
     if getattr(vm, "storage_check", False):
         from installer_view import select_disposable_storage
         disk, target = select_disposable_storage(vm)
