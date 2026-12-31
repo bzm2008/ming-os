@@ -7,7 +7,7 @@ import time
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import dock, dock_model as model, jade27, layout27, panel, tokens, topbar_model, x11
+from . import dock, dock_model as model, jade27, layout27, panel, tokens, topbar_model, x11, sounds27
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
 from . import catalog27, dock_updates27, launcher_model, shell_model, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
@@ -635,6 +635,10 @@ class Status(panel.TopBar):
         self.targets.pop(name, None)
         self._apply_reading(name, result)
         self._message("" if result.get("ok") else result.get("reason") or "调节失败，请检查设备。")
+        if name == "volume" and sounds27.cue_for_volume(result):
+            sounds27.play_async("volume")
+        elif not result.get("ok"):
+            sounds27.play_async("warning")
         return False
 
     def stop_controls(self):

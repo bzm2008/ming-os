@@ -28,8 +28,21 @@ def test_selection_scroll_uses_visible_coordinates_and_preserves_gutters(tmp_pat
 def _mock_modules(module, monkeypatch):
     # No actual shell collectors are imported or called, even in the GTK tests.
     monkeypatch.setattr(sys, "path", list(sys.path))
-    monkeypatch.setitem(sys.modules, "ming_shell", SimpleNamespace(levels27=SimpleNamespace()))
+    monkeypatch.setitem(sys.modules, "ming_shell", SimpleNamespace(
+        levels27=SimpleNamespace(), sounds27=SimpleNamespace(cue_for_volume=Mock(), play_async=Mock())))
     return module.native_page_module("ming_levels27")
+
+
+def test_system_sound_switch_preserves_other_native_settings(tmp_path, monkeypatch):
+    import json
+    module = load_module(tmp_path, monkeypatch)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"audio": {"output": "synthetic"}, "notifications": {"dnd": True}}))
+    assert module.save_preference(path, "audio.system_sounds", False) is False
+    assert json.loads(path.read_text()) == {
+        "audio": {"output": "synthetic", "system_sounds": False}, "notifications": {"dnd": True}}
+    with pytest.raises(ValueError):
+        module.save_preference(path, "audio.system_sounds", "false")
 
 
 def _level(name):

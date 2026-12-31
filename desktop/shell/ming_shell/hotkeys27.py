@@ -3,7 +3,7 @@ from collections import deque
 import os
 import threading
 
-from . import osd_model, status_collect
+from . import osd_model, status_collect, sounds27
 
 
 class MediaKeys:
@@ -59,6 +59,11 @@ class MediaKeys:
         self.busy = False
         if not self.closed:
             self.report(name, result)
+            if not any(action.startswith(name + "-") for action, _count in self.pending):
+                if name == "volume" and sounds27.cue_for_volume(result):
+                    sounds27.play_async("volume")
+                elif not result.get("ok"):
+                    sounds27.play_async("warning")
             self._start()
         return False
 

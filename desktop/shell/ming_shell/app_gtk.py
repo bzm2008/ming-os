@@ -40,6 +40,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
 from . import dock_settings27
+from . import sounds27
 from .hotkeys27 import MediaKeys
 from .levels27 import AudioRoutes
 from . import shell_model as shell_model_mod   # noqa: E402
@@ -284,6 +285,7 @@ class ShellApplication(Gtk.Application):
             GLib.idle_add(self._restore_upgraded_wallpaper)
         self.startup_done = True
         self._refresh_ready()
+        sounds27.play_async("login")
 
     def _restore_upgraded_wallpaper(self):
         # Never decode, wait on a detached disk, or import GTK/Pillow workers

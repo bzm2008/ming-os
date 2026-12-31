@@ -15,7 +15,7 @@ for _base in (Path(__file__).resolve().parents[1] / "desktop" / "shell",
         sys.path.insert(0, str(_base))
         break
 
-from ming_shell import levels27
+from ming_shell import levels27, sounds27
 
 
 def _async(task, deliver):
@@ -142,9 +142,9 @@ class LevelRow:
                 return levels27.write_control(self.name, value, expected=target, toggle=toggle)
             return levels27.read_control(self.name)
 
-        _async(task, self._show)
+        _async(task, lambda result: self._show(result, bool(target)))
 
-    def _show(self, result):
+    def _show(self, result, user_write=False):
         self.busy = False
         if self.closed:
             return False
@@ -153,6 +153,11 @@ class LevelRow:
                 self.flush()
             return False
         self.pending = None
+        if user_write:
+            if self.name == "volume" and sounds27.cue_for_volume(result):
+                sounds27.play_async("volume")
+            elif not result or not result.get("ok"):
+                sounds27.play_async("warning")
         ready = bool(result and result["available"])
         self.target = result["target"] if ready else None
         self.scale.set_sensitive(ready)

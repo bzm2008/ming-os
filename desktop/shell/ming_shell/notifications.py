@@ -46,6 +46,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import notify_contract as contract      # noqa: E402
 from . import notify_model as model            # noqa: E402
+from . import sounds27
 from .dbus_util import get_bus_name_owner_flags  # noqa: E402
 from .session27 import NativeSessionClient    # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
@@ -559,6 +560,9 @@ class NotificationDaemon:
             if item in self.model.history:
                 self.model.history.remove(item)
         self._apply(decision)
+        cue = sounds27.cue_for_notification(decision, hints)
+        if cue and not self.model.is_dnd_active(now):
+            sounds27.play_async(cue)
         return decision.id
 
     def close_notification(self, ident, reason=contract.REASON_CLOSED_BY_CALL,

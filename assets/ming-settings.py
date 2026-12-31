@@ -162,6 +162,8 @@ def save_preference(path, key, value, *, wallpaper_fit=None, expected_settings=N
         raise ValueError("无效的壁纸布局。")
     if key == "appearance.developer_visible" and type(value) is not bool:
         raise ValueError("无法保存开发者工具的显示偏好。")
+    if key == "audio.system_sounds" and type(value) is not bool:
+        raise ValueError("系统音效开关需要布尔值。")
     if key == "appearance.cursor_size" and (type(value) is not int or not 8 <= value <= 256):
         raise ValueError("不支持的指针大小。")
     if key in PRESENTATION and value not in PRESENTATION[key]:
@@ -477,6 +479,17 @@ def native_page_module(name):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def native_sound_module():
+    for base in (Path(__file__).resolve().parents[1] / "desktop" / "shell",
+                 Path("/usr/lib/ming-os"), Path("/usr/local/lib/ming-os")):
+        if (base / "ming_shell" / "sounds27.py").is_file():
+            if str(base) not in sys.path:
+                sys.path.insert(0, str(base))
+            from ming_shell import sounds27
+            return sounds27
+    return None
 
 
 def settings_glyph(name, size=20, color="#286458"):
@@ -2317,6 +2330,13 @@ class MingSettings(Adw.ApplicationWindow):
         dlg.add_css_class("feedback-%s" % severity)
         dlg.add_response("ok", "好的")
         dlg.present()
+        if severity in {"warning", "error"} and getattr(self, "native_shell", False):
+            try:
+                module = native_sound_module()
+                if module:
+                    module.play_async("warning")
+            except Exception:
+                pass
 
     def backend_get(self, key, default=None):
         rc, output, _error = run([SETTINGS_BACKEND, "get", key], timeout=6)
@@ -2329,7 +2349,7 @@ class MingSettings(Adw.ApplicationWindow):
         return result.get("value", default) if result.get("ok") else default
 
     def backend_get_async(self, key, default, callback):
-        if self.native_shell and key.startswith(("care.", "appearance.", "dock.")):
+        if self.native_shell and (key.startswith(("care.", "appearance.", "dock.")) or key == "audio.system_sounds"):
             def read():
                 section, name = key.split(".")
                 data = read_preferences(native_config("settings.json"))
@@ -2379,7 +2399,7 @@ class MingSettings(Adw.ApplicationWindow):
             if on_complete:
                 on_complete(success, result)
 
-        if self.native_shell and key.startswith(("care.", "appearance.", "dock.")):
+        if self.native_shell and (key.startswith(("care.", "appearance.", "dock.")) or key == "audio.system_sounds"):
             def saved(actual, error):
                 done(1 if error else 0, json.dumps({"ok": not error, "value": actual}), error)
             run_task_async(lambda: save_preference(native_config("settings.json"), key, value), saved)
@@ -4579,6 +4599,38 @@ class MingSettings(Adw.ApplicationWindow):
         box.add_css_class("ming-detail-page")
         module = native_page_module("ming_levels27")
         self.level_controls = module.add_level_controls(box)
+        sounds = Adw.PreferencesGroup(title="系统音效", description="使用当前声音输出、音量、静音和勿扰设置。")
+        sounds.add(self.backend_switch_row("系统音效", "登录、通知、警告和音量调节时播放简短提示音。",
+                                           "audio.system_sounds", True))
+        test_row = Adw.ActionRow(title="试听提示音", subtitle="使用当前默认声音输出设备。")
+        test_button = Gtk.Button(label="试听", valign=Gtk.Align.CENTER)
+
+        def test_sound(_button):
+            test_button.set_sensitive(False)
+
+            def task():
+                engine = native_sound_module()
+                return engine.SoundEngine().play("test") if engine else {"status": "asset-unavailable"}
+
+            def finished(result, error):
+                messages = {
+                    "played": "提示音已播放。", "disabled": "系统音效已关闭。", "dnd": "勿扰模式已开启。",
+                    "muted": "当前输出已静音或音量为零。", "no-output": "暂未检测到可用声音输出。",
+                    "busy": "其他提示音正在播放，请稍后重试。", "asset-unavailable": "提示音资源不可用。",
+                    "runtime-unavailable": "当前桌面会话的音效服务不可用。",
+                    "settings-unavailable": "无法读取当前音效设置。",
+                }
+                status = result.get("status") if result and not error else None
+                test_row.set_subtitle(messages.get(status, "提示音播放未成功，请检查声音输出。"))
+                test_button.set_sensitive(True)
+                return False
+
+            run_task_async(task, finished)
+
+        test_button.connect("clicked", test_sound)
+        test_row.add_suffix(test_button)
+        sounds.add(test_row)
+        box.append(sounds)
         group = Adw.PreferencesGroup(title="设备与修复")
         route = Gtk.Button(label="选择设备", valign=Gtk.Align.CENTER)
         route.connect("clicked", lambda _button: self.launch_first_available(
