@@ -142,7 +142,7 @@ def readback(vm, complete):
         if g.is_file(str(OUT / 'report.json')):
             data = json.loads(read(g, OUT / 'report.json', 2*1024**2))
             require(set(data) <= {'accepted', 'rows', 'checks', 'clips', 'wm_binary_sha256', 'default_preferences',
-                                  'summary', 'error_type'} and len(data['rows']) <= sum(CYCLES.values())*len(KINDS), 'report shape')
+                                  'summary', 'error_type', 'dock_clips'} and len(data['rows']) <= sum(CYCLES.values())*len(KINDS), 'report shape')
             for row in data['rows']:
                 require(row['mode'] in MODES and row['kind'] in KINDS and type(row['cycle']) is int
                         and 0 <= row['cycle'] < CYCLES[row['mode']] and 1 <= row['sample_count'] <= 60, 'motion row')
@@ -159,6 +159,12 @@ def readback(vm, complete):
                     clean = Image.frombytes('RGB', image.size, image.convert('RGB').tobytes())
                     clean.save(folder / f'{index:03d}.png')
                 (folder / 'timestamps-ms.json').write_text(json.dumps(clip['timestamps_ms']))
+            for mode in data['dock_clips']:
+                require(mode in MODES, 'dock clip identity')
+                raw = read(g, OUT / f'dock-target-{mode}.png', 2*1024**2)
+                image = Image.open(io.BytesIO(raw))
+                require(image.size == (SIZE[0], SIZE[1]-712), 'dock crop dimensions')
+                Image.frombytes('RGB', image.size, image.convert('RGB').tobytes()).save(vm.evidence / f'dock-target-{mode}.png')
             save(vm, 'readback')
             require(complete and data['accepted'] and data['checks']['default_settings_restored']
                     and data['wm_binary_sha256'] == vm.report['installed_wm_sha256']

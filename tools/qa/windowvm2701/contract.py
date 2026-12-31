@@ -53,6 +53,14 @@ def occupancy(image, color=BODY, tolerance=6):
     return {'pixels': selected.histogram()[255], 'bbox': selected.getbbox()}
 
 
+def changed_pixels(a, b, tolerance=8):
+    from PIL import ImageChops
+    channels = ImageChops.difference(a, b).split()
+    largest = ImageChops.lighter(ImageChops.lighter(channels[0], channels[1]), channels[2])
+    hist = largest.histogram()
+    return sum(hist[tolerance+1:])
+
+
 def summarize(rows):
     result = {}
     for mode in MODES:

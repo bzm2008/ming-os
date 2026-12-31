@@ -9,11 +9,11 @@ import sys
 from time import monotonic, sleep
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from contract import BODY, CYCLES, HOME, ICON, KINDS, MODES, OUT, OVERLAY, ROOT, ROI, SIZE, check, occupancy, summarize
+from contract import BODY, CYCLES, HOME, ICON, KINDS, MODES, OUT, OVERLAY, ROOT, ROI, SIZE, changed_pixels, check, occupancy, summarize
 
 WX, WY, WW, WH = 210, 165, 310, 205
 BODY_PIXEL = (BODY[0] << 16) | (BODY[1] << 8) | BODY[2]
-REPORT = {'accepted': False, 'rows': [], 'checks': {}, 'clips': {}}
+REPORT = {'accepted': False, 'rows': [], 'checks': {}, 'clips': {}, 'dock_clips': []}
 
 
 def guard(sha):
@@ -161,8 +161,11 @@ def run(side):
         check(len(data) == shape[0]*shape[1]*4)
         return Image.frombytes('RGB', shape, data, 'raw', 'BGRX')
 
+    def reduce(img):
+        return img.resize((img.width//2, img.height//2), Image.Resampling.NEAREST)
+
     def shape(img):
-        return occupancy(img.resize((img.width//2, img.height//2), Image.Resampling.NEAREST), tolerance=24)
+        return occupancy(reduce(img), tolerance=24)
 
     def request(win, name, *values):
         event = protocol.event.ClientMessage(window=win, client_type=atom(name),
@@ -233,7 +236,7 @@ def run(side):
         start_stats = shape(first)
         previous = proc_metrics()
         peaks = {name: dict(rss_kib=value['rss_kib'], pss_kib=value['pss_kib']) for name, value in previous.items()}
-        stamps, images, signatures = [], [], []
+        stamps, images, signatures, reduced_images = [], [], [], []
         focus_ms = key_ms = None
         activated = False
         start = monotonic()
@@ -253,7 +256,9 @@ def run(side):
                 key_ms = (monotonic()-start)*1000
             image = capture()
             stamps.append(round((monotonic()-start)*1000, 3))
-            signatures.append(shape(image))
+            reduced_image = reduce(image)
+            reduced_images.append(reduced_image)
+            signatures.append(occupancy(reduced_image, tolerance=24))
             if cycle == 0:
                 images.append(image)
             now = monotonic()
@@ -273,14 +278,19 @@ def run(side):
         check((abs(expected['pixels'] - WW*WH//4) <= WW if kind in ('open', 'restore') else expected['pixels'] < 20), 'final body pixels')
         # Nearest-neighbor sampling can vary one row for an odd height.
         check(start_stats != expected and key_ms is not None and key_ms <= 200, 'focus/input blocked')
-        sig = lambda row: (row['pixels'], tuple(row['bbox'] or ()))
-        middle = {sig(row) for row in signatures if sig(row) not in (sig(start_stats), sig(expected)) and row['pixels'] > 20}
-        last_other = max([t for t, row in zip(stamps, signatures) if sig(row) != sig(expected)] or [0])
+        reduced_first, reduced_last = reduce(first), reduce(last)
+        # Compare actual RGB images as well as the synthetic-color silhouette:
+        # a translucent frame remains evidence even below the exact color cut.
+        color_diffs = [(changed_pixels(im, reduced_first), changed_pixels(im, reduced_last)) for im in reduced_images]
+        middle = {hashlib.sha256(im.tobytes()).digest() for im, (a, b) in zip(reduced_images, color_diffs)
+                  if a > 64 and b > 64}
+        last_other = max([t for t, (_, delta) in zip(stamps, color_diffs) if delta > 16] or [0])
         settled = next((t for t in stamps if t > last_other), None)
         check(settled is not None and settled <= 380, 'transition did not settle')
         results = {'mode': mode, 'kind': kind, 'cycle': cycle, 'settled_ms': settled,
                    'key_ms': key_ms, 'focus_ms': focus_ms, 'intermediate_frames': len(middle),
                    'sample_count': len(stamps), 'timestamps_ms': stamps, 'body_samples': signatures,
+                   'changed_from_start_and_final_pixels': color_diffs,
                    'processes': {name: {'cpu_ms': round(after[name]['cpu_ms']-v['cpu_ms'], 3), **peaks[name]}
                                  for name, v in previous.items() if name in after}}
         REPORT['rows'].append(results)
@@ -317,6 +327,9 @@ def run(side):
                         lambda: managed(client) and not mapped(client) and active(peer), peer)
                 wait(lambda: icon_center(client), 'iconified taskbar icon missing')
                 position, published = icon_center(client)
+                if cycle == 0:
+                    capture((0, 712, SIZE[0], SIZE[1])).save(OUT / f'dock-target-{mode}.png')
+                    REPORT['dock_clips'].append(mode)
                 measure(mode, 'restore', cycle, lambda: click(position), lambda: mapped(client) and active(client), client)
                 REPORT['checks'].setdefault('real_dock_clicks', []).append({'mode': mode, 'cycle': cycle, 'published': published,
                                                                           'position': position})

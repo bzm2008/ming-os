@@ -23,6 +23,9 @@ class WindowVMContract(unittest.TestCase):
         ImageDraw.Draw(image).rectangle((22, 42, 39, 59), fill=contract.ICON)
         self.assertEqual(contract.occupancy(image, contract.ICON), {'pixels': 324, 'bbox': (22, 42, 40, 60)})
         self.assertEqual(contract.occupancy(image, contract.BODY)['pixels'], 0)
+        original = Image.new('RGB', (100, 100), '#174952')
+        self.assertEqual(contract.changed_pixels(image, original), 324)
+        self.assertEqual(contract.changed_pixels(image, image), 0)
 
     def test_p95_uses_observed_samples_and_missing_rows_fail(self):
         self.assertEqual(contract.quantiles(list(range(1, 21))), {'p50': 10.5, 'p95': 19, 'max': 20})
