@@ -59,9 +59,10 @@ def identify():
           and fixture.stat().st_uid == 0 and not fixture.stat().st_mode & 0o022)
     fixed = json.loads(fixture.read_bytes())
     check(build["build_id"] == fixed["build"] and build["profile"] == "release-candidate" and build["release_eligible"] is True
-          and build["version"] == "27.0.0" and build["architecture"] == "amd64"
+          and build["version"] == fixed["version"] == ("27.0.1" if HOME.name == "ming" else "27.0.0")
+          and build["source_commit"] == fixed["commit"] and build["architecture"] == "amd64"
           and re.fullmatch("[0-9a-f]{40}",build["source_commit"])
-          and re.fullmatch("2700-release-"+build["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",build["build_id"]))
+          and re.fullmatch(build["version"].replace(".", "")+"-release-"+build["source_commit"][:12]+r"-[0-9]{8}T[0-9]{6}Z",build["build_id"]))
     for folder in (HOME / ".config/ming-os", DATA):
         check(folder.resolve() == folder)
     os.umask(0o077)
@@ -258,6 +259,18 @@ def automatic(routes):
         write_new(cache.pinned/"cache.bin", PAYLOAD)
         verified(cache.path/"cache.bin")
     media_checks = {}
+    if HOME.name == "ming":
+        package, = Path("/usr/share/ming-os/packages").glob("ming-checksum_*_all.deb")
+        check(package.is_file() and not package.is_symlink() and package.stat().st_uid == 0
+              and 0 < package.stat().st_size < 8*1024**2)
+        payload = package.read_bytes()
+        with routes.lease(HOME, "packages", len(payload), target) as directory:
+            write_new(directory.pinned/package.name, payload)
+            cached = directory.path/package.name
+            check(cached.stat().st_dev == EXTRA.stat().st_dev != package.stat().st_dev
+                  and cached.read_bytes() == payload and cached.stat().st_blocks > 0)
+            media_checks.update(package_copy_sha256=hashlib.sha256(payload).hexdigest(),
+                                package_copy_blocks=cached.stat().st_blocks*512, system_package_unchanged=True)
     if hasattr(routes, "authorized"):
         check(routes.authorized(routes.policy(HOME), target))
         marker = EXTRA / routes.MARKER
@@ -355,6 +368,16 @@ def joined(storage, backup):
 
 
 def absent(storage, backup):
+    if HOME.name == "ming":
+        import ming_storage_routes as routes
+        for purpose in ("cache", "packages", "applications", "downloads"):
+            try:
+                with routes.lease(HOME, purpose, 1):
+                    raise AssertionError("unexpected lease without media")
+            except ValueError as exc:
+                check(str(exc) == routes.UNAVAILABLE)
+        for folder in (EXTRA, CUT, RETURNED):
+            check(not os.path.lexists(folder))
     result = cli("status")
     check(result["pinned"] and result["pending"] and result["offline"] == 1)
     check(not any(result["paths"].values()))
@@ -382,6 +405,11 @@ def returned(storage, backup):
         check(download.resolve(strict=True) == download and download.stat().st_dev == RETURNED.stat().st_dev)
         check(download.read_bytes() == b"Ming OS 27, disposable Firefox storage fixture.\n" * 16384)
     verified(RETURNED / routes.FOLDERS["cache"] / "cache.bin")
+    if HOME.name == "ming":
+        source, = Path("/usr/share/ming-os/packages").glob("ming-checksum_*_all.deb")
+        cached = RETURNED / routes.FOLDERS["packages"] / source.name
+        check(cached.is_file() and not cached.is_symlink() and cached.read_bytes() == source.read_bytes()
+              and source.stat().st_dev != cached.stat().st_dev == RETURNED.stat().st_dev)
     check((RETURNED / routes.FOLDERS["videos"] / "clip.mp4").stat().st_size > 0)
     routes.configure(HOME, "clear")
     actual = routes.migrate(HOME, CRASH, "downloads", target, lambda *_: None)
@@ -449,6 +477,11 @@ def main():
         application = check_user_app(phase) if phase != "joined" else {}
         current, fields = phases[phase](storage, backup)
         fields.update(application)
+        if HOME.name == "ming":
+            if phase == "absent":
+                fields.update(no_naked_mount_writes=True)
+            if phase == "returned":
+                fields.update(package_copy_rejoined=True)
         result = dict(phase=phase, passed=True, eligible=len(current.eligible),
                       offline=current.offline, capacity_unique=True, **devices, **fields)
     except Exception as exc:

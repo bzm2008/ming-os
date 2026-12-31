@@ -15,6 +15,7 @@ import time
 
 from run import normal_power, signin
 import storage_media
+import initial_owner
 from update_fixture import appliance, identity, require
 
 
@@ -39,6 +40,13 @@ PHASES = ('joined','cut','absent','returned')
 
 def checked(vm, phase):
     build = identity(vm)
+    if build["version"] == "27.0.1":
+        require(initial_owner.fresh(vm) and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1"
+                and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+                and os.environ.get("LIBGUESTFS_BACKEND") == "direct" and vm.disk_gib == 48
+                and not getattr(vm, "storage_recovery_only", False), "unexpected patch storage context")
+    else:
+        require(not initial_owner.fresh(vm), "old media cannot adopt a new owner")
     firmware_ok = ((vm.firmware == 'bios' and not vm.flags) or
                    (vm.firmware == 'uefi' and vm.flags == [
                        '-drive', 'if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd',
@@ -131,7 +139,8 @@ def prepare(vm):
     require(originals.isdisjoint(identities.values()), 'duplicate UUID')
     with appliance(vm,False) as (g,orig):
         require(build==orig, 'image changed')
-        paths={UNIT:SERVICE,CONFIG:json.dumps(dict(identities,build=build['build_id'],extent=size)).encode()}
+        paths={UNIT:SERVICE,CONFIG:json.dumps(dict(identities,build=build['build_id'],extent=size,
+                                              version=build['version'],commit=build['source_commit'])).encode()}
         paths['/etc/xdg/autostart/ming-qa-readonly.desktop'] = b'''[Desktop Entry]
 Type=Application
 Name=Ming storage QA
@@ -162,6 +171,8 @@ OnlyShowIn=Ming;
             paths[path]=Path(__file__).with_name('storage_'+role+'.py').read_bytes()
         for path,data in paths.items():
             require(not g.exists(path),'fixture already exists')
+            if path.endswith(".py"):
+                data = initial_owner.bind_fixture(vm, data)
             g.write(path,data)
             g.chmod(0o644,path)
         require(not g.exists(WANT),'service already present')
@@ -254,11 +265,11 @@ def browser_download(vm):
 
 def browser_diagnostics(vm, g):
     from storage_browser import DIAGNOSTIC, safe_json
-    name = str(DIAGNOSTIC)
+    name = str(initial_owner.path_for(vm, DIAGNOSTIC))
     require(g.is_file(name) and not g.is_symlink(name) and g.realpath(name)==name
             and 0 < g.filesize(name) < 1024, 'missing isolated browser diagnostics')
     info = g.statns(name)
-    user = g.statns('/home/mingtester')
+    user = g.statns(str(initial_owner.path_for(vm, '/home/mingtester')))
     require(info['st_nlink']==1 and info['st_uid']==user['st_uid'] and info['st_uid']>=1000
             and not info['st_mode'] & 0o077, 'invalid diagnostic ownership')
     report = json.loads(g.read_file(name))
@@ -270,7 +281,7 @@ def browser_diagnostics(vm, g):
 def browser_evidence(vm, g):
     from storage_browser import CONTENT
 
-    path = '/home/mingtester/.qa-storage-browser.json'
+    path = str(initial_owner.path_for(vm, '/home/mingtester/.qa-storage-browser.json'))
     require(g.is_file(path) and not g.is_symlink(path) and g.filesize(path) < 1024,
             'missing Firefox storage result')
     report = json.loads(g.read_file(path))
@@ -298,7 +309,7 @@ def verify_mounted_app(vm, row):
     """Export only validated synthetic data from the offline test owner."""
     with appliance(vm, True) as (g, build):
         require(build == identity(vm), 'media changed after reconnect')
-        path = '/home/mingtester/.ming-qa-storage/appimage-mount.json'
+        path = str(initial_owner.path_for(vm, '/home/mingtester/.ming-qa-storage/appimage-mount.json'))
         require(g.is_file(path) and g.realpath(path) == path and 0 < g.filesize(path) < 1200,
                 'missing synthetic mount evidence')
         observed = json.loads(g.read_file(path))
@@ -396,7 +407,7 @@ def exercise(vm, secret):
             normal_power(vm, 'shutdown')
             with appliance(vm, True) as (g, current):
                 require(current == check, 'identity changed')
-                evidence = '/home/mingtester/.qa-storage-readonly.json'
+                evidence = str(initial_owner.path_for(vm, '/home/mingtester/.qa-storage-readonly.json'))
                 require(g.is_file(evidence) and not g.is_symlink(evidence) and g.filesize(evidence) < 1024,
                         'missing active account result')
                 result = json.loads(g.read_file(evidence))
@@ -431,7 +442,7 @@ def exercise(vm, secret):
             require(result == wanted,
                     'active user could not verify synthetic Windows files read-only')
         else:
-            vm.wait('storage-'+phase+'-ready','欢迎回来|mingtester|切换用户|输入登录密码',95,2)
+            vm.wait('storage-'+phase+'-ready','欢迎回来|设备拥有者|mingtester|切换用户|输入登录密码',95,2)
             vm.call('system_powerdown')
             require(vm.proc.wait(timeout=100)==0, 'guest did not shut down')
             vm.stream.close()

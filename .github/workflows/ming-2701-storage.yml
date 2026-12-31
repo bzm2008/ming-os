@@ -1,0 +1,105 @@
+name: Ming 27.0.1 isolated multi-drive installation and storage
+on:
+  push:
+    branches: [codex/ming-os-27-0-1]
+    paths: ['tools/qa/storage2701/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-1'
+    timeout-minutes: 4
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      image_run: ${{ steps.select.outputs.image_run }}
+      commit: ${{ steps.select.outputs.commit }}
+      digest: ${{ steps.select.outputs.digest }}
+      size: ${{ steps.select.outputs.size }}
+      retry: ${{ steps.select.outputs.retry }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: select
+        run: python3 -IB tools/qa/storage2701/plan.py >> "$GITHUB_OUTPUT"
+  storage:
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      CANDIDATE_SHA: ${{ needs.plan.outputs.commit }}
+      IMAGE_RUN: ${{ needs.plan.outputs.image_run }}
+      FIRMWARE: ${{ matrix.firmware }}
+      PROBE: ${{ matrix.probe }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Authenticate a fresh-owner patch image and its successful build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIGEST: ${{ needs.plan.outputs.digest }}
+          BYTES: ${{ needs.plan.outputs.size }}
+        run: |
+          set -Eeuo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -c /dev/kvm
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$IMAGE_RUN" | jq -e --arg sha "$CANDIDATE_SHA" '
+            .head_repository.full_name=="bzm2008/ming-os" and .head_sha==$sha and .event=="push"
+            and .head_branch=="codex/ming-os-27-0-1" and .path==".github/workflows/ming-2701-iso.yml"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$IMAGE_RUN/jobs" | jq -e '
+            [.jobs[]|select(.name=="image" and .conclusion=="success")]|length==1'
+          gh run download "$IMAGE_RUN" -n "ming27-release-$CANDIDATE_SHA" --dir "$RUNNER_TEMP/media"
+          jq -e --arg sha "$CANDIDATE_SHA" --arg hash "$DIGEST" --argjson bytes "$BYTES" '
+            .source_commit==$sha and .iso_sha256==$hash and .iso_size==$bytes and .version=="27.0.1" and
+            .architecture=="amd64" and .release_eligible==true and .profile=="release-candidate"' "$RUNNER_TEMP/media/build.json"
+          jq -e --argjson run "$IMAGE_RUN" '
+            .run==$run and .production_signed==false and .ship_authorized==false and
+            .compressed_readback==true and .verified_installed["usr/libexec/ming-owner-init"] != null' "$RUNNER_TEMP/media/profile.json"
+      - name: Prepare isolated KVM and fixture tools
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends qemu-system-x86 qemu-utils ovmf \
+            gcc libc6-dev squashfs-tools fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk \
+            python3-pil tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng python3-guestfs
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
+            sudo apt-get -yqq install --no-install-recommends linux-image-virtual
+          fi
+      - name: Install and observe only synthetic volumes without networking
+        timeout-minutes: 35
+        run: |
+          set -Eeuo pipefail
+          case "$PROBE:$FIRMWARE" in
+            cow:bios|cow:uefi) option=--cow-check ;;
+            storage:uefi|files:bios) option=--storage-check ;;
+            *) exit 2 ;;
+          esac
+          sudo timeout --kill-after=15s 1950s unshare --net -- env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+            CI=true GITHUB_ACTIONS=true LIBGUESTFS_BACKEND=direct GITHUB_REF="$GITHUB_REF" \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" CANDIDATE_SHA="$CANDIDATE_SHA" MING_STORAGE_2701="$PROBE" \
+            /usr/bin/python3 -B tools/vm27/run.py "$RUNNER_TEMP/media" "$RUNNER_TEMP/frames" "$FIRMWARE" "$option"
+          python3 -IB tools/qa/storage2701/verify.py "$RUNNER_TEMP/frames" "$PROBE" "$FIRMWARE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2701-storage-${{ matrix.probe }}-${{ matrix.firmware }}-${{ needs.plan.outputs.retry }}
+          path: |
+            ${{ runner.temp }}/frames/build.json
+            ${{ runner.temp }}/frames/live-media.json
+            ${{ runner.temp }}/frames/installed-media.json
+            ${{ runner.temp }}/frames/owner-handoff.json
+            ${{ runner.temp }}/frames/storage-*.json
+            ${{ runner.temp }}/frames/storage-*.png
+            ${{ runner.temp }}/frames/layout.png
+            ${{ runner.temp }}/frames/summary.png
+            ${{ runner.temp }}/frames/finished.png
+            ${{ runner.temp }}/frames/passed.txt
+          if-no-files-found: warn
+          retention-days: 14

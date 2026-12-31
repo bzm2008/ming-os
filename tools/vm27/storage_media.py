@@ -24,7 +24,7 @@ INTEGRATION_01 = "49a7523fac54e09456107caeb4c2c6de1ddf2771"
 
 
 def extended_diagnostics(build):
-    return (build.get("profile") == "release-candidate" and build.get("version") == "27.0.0"
+    return (build.get("profile") == "release-candidate" and build.get("version") in ("27.0.0", "27.0.1")
             and build["source_commit"] != INTEGRATION_01)
 
 

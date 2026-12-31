@@ -28,7 +28,8 @@ def bounds(vm):
     require(vm.cow_check and vm.disk_gib==48 and vm.memory==4096
             and build["profile"]=="release-candidate" and storage_media.extended_diagnostics(build)
             and os.environ.get("GITHUB_REPOSITORY")=="bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF")=="refs/heads/codex/ming-os-27-release"
+            and os.environ.get("GITHUB_REF")==("refs/heads/codex/ming-os-27-0-1" if build["version"]=="27.0.1"
+                                                 else "refs/heads/codex/ming-os-27-release")
             and not vm.c04_layout_only and not getattr(vm, "compat_check", None),
             "writable exercise requires exact offline release lab")
     return build

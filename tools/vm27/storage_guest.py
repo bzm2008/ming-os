@@ -87,13 +87,15 @@ def exercise():
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     fixed = json.loads(DATA.read_bytes())
     require(receipt['profile'] == 'release-candidate' and receipt['release_eligible'] is True
-            and receipt['version'] == '27.0.0' and receipt['architecture'] == 'amd64'
+            and receipt['version'] == fixed['version'] and receipt['version'] in ('27.0.0', '27.0.1')
+            and receipt['source_commit'] == fixed['commit'] and receipt['architecture'] == 'amd64'
             and re.fullmatch('[0-9a-f]{40}',receipt['source_commit'])
-            and re.fullmatch('2700-release-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
+            and re.fullmatch(receipt['version'].replace('.', '')+'-release-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
             and receipt['build_id'] == fixed['build'] and not Path('/run/live/medium').exists()
             and Path('/etc/ming-ota-slot').read_text().strip() == 'A')
     user = pwd.getpwnam('mingtester')
-    require(user.pw_uid >= 1000 and user.pw_dir == '/home/mingtester')
+    require(user.pw_uid >= 1000 and user.pw_dir == '/home/mingtester'
+            and (user.pw_name == 'ming') == (receipt['version'] == '27.0.1'))
     step = 'prepare'
     try:
         mark('verified')

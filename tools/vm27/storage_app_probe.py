@@ -102,7 +102,8 @@ def guard(phase):
     fixture = json.loads((QA / "qa-fixture.json").read_bytes())
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     check(receipt["build_id"] == fixture["build"] and receipt["profile"] == "release-candidate"
-          and receipt["version"] == "27.0.0" and receipt["architecture"] == "amd64")
+          and receipt["version"] == fixture["version"] == ("27.0.1" if HOME.name == "ming" else "27.0.0")
+          and receipt["source_commit"] == fixture["commit"] and receipt["architecture"] == "amd64")
     uuid = fixture["data"]
     check(re.fullmatch("[a-f0-9-]{36}", uuid))
     link = Path("/dev/disk/by-uuid") / uuid
@@ -149,6 +150,10 @@ def watermark_probe(root, preview, app_id):
         subprocess.run(["/usr/bin/fallocate", "--length", str(length), f"/proc/self/fd/{fd}"],
                        check=True, timeout=18, pass_fds=(fd,), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         check(available(root) <= reserve)
+        if HOME.name == "ming":
+            import ming_storage_routes as routes
+            for purpose in ("cache", "packages", "applications", "downloads"):
+                check(routes.route(HOME, purpose) is None)
         result = call("upgrade", "--sha256", preview.digest, "--placement", preview.placement,
                       "--", app_id, preview.file)
         check(result["state"] == "storage_unavailable")
