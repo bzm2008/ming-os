@@ -174,7 +174,7 @@ def test_files_background_actions_create_real_file_in_open_directory(generated, 
     window = next(node for node in ast.walk(tree)
                   if isinstance(node, ast.ClassDef) and node.name == "MingFiles")
     methods = [node for node in window.body if getattr(node, "name", None)
-               in ("_write_uri", "_show_background_menu", "_new_office_file")]
+               in ("_live_location", "_write_uri", "_show_background_menu", "_new_office_file")]
     menu, reloads, notices = {}, [], []
 
     class Widget:
@@ -196,7 +196,8 @@ def test_files_background_actions_create_real_file_in_open_directory(generated, 
     scope = {"Gtk": SimpleNamespace(Popover=Widget, Box=Widget, Button=Widget,
                                     Orientation=SimpleNamespace(VERTICAL=0)),
              "Gdk": SimpleNamespace(Rectangle=SimpleNamespace), "STORAGE": storage,
-             "MODEL": SimpleNamespace(TRASH_URI="trash"), "OFFICE": office, "Path": Path}
+             "MODEL": SimpleNamespace(TRASH_URI="trash"), "OFFICE": office, "Path": Path,
+             "DISKS": load(ROOT / "assets/ming_storage_disks.py")}
     exec(compile(ast.Module(body=methods, type_ignores=[]), str(source), "exec"), scope)
     window = SimpleNamespace(has_location=True, pending_query=False, clipboard_uri=None,
                              toast=notices.append, reload=lambda: reloads.append(True),
@@ -207,6 +208,9 @@ def test_files_background_actions_create_real_file_in_open_directory(generated, 
         done(job(SimpleNamespace(raise_if_cancelled=lambda: None), None))
 
     window._storage_task = run_task
+    window._disk_guards = {}
+    window._readonly_points = set()
+    window._live_location = partial(scope["_live_location"], window)
     window._write_uri = partial(scope["_write_uri"], window)
     window._new_office_file = partial(scope["_new_office_file"], window)
     scope["_show_background_menu"](window, object(), 21, 12)
@@ -217,7 +221,20 @@ def test_files_background_actions_create_real_file_in_open_directory(generated, 
     assert filename.stat().st_mode & 0o777 == 0o600
     assert "新建表格.xlsx" in notices[-1] and reloads == [True]
 
+    # The action may remain visible while an authorized mount disappears.
+    # A stale mount ID must be rejected before invoking the template writer.
+    window._disk_guards[dest] = -1
+    menu["新建 Excel 表格"]()
+    assert "分区已离线" in notices[-1] and reloads == [True]
+    assert list(dest.glob("*.xlsx")) == [filename]
+    window._disk_guards.clear()
+
     menu.clear()
+    window._readonly_points.add(dest.parent)
+    scope["_show_background_menu"](window, object(), 3, 4)
+    assert "新建 Excel 表格" not in menu
+    assert list(dest.glob("*.xlsx")) == [filename]
+    window._readonly_points.clear()
     window.model.current_uri = "smb://not-a-local-path/"
     scope["_show_background_menu"](window, object(), 3, 4)
     assert "新建 Excel 表格" not in menu
