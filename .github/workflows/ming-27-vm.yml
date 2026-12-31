@@ -24,15 +24,24 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        if: github.workflow == 'Ming 27 isolated release candidate'
+        if: github.workflow == 'Ming 27 isolated release candidate' || github.workflow == 'Ming 27.0.1 isolated release candidate'
         with:
           name: ming27-release-${{ github.sha }}
           path: ${{ runner.temp }}/media
       - name: Bind media to the current ISO build
-        if: github.workflow == 'Ming 27 isolated release candidate'
-        run: echo "CANDIDATE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
+        if: github.workflow == 'Ming 27 isolated release candidate' || github.workflow == 'Ming 27.0.1 isolated release candidate'
+        run: |
+          set -Eeuo pipefail
+          case "$GITHUB_WORKFLOW:$GITHUB_REF" in
+            "Ming 27 isolated release candidate:refs/heads/codex/ming-os-27-release") version=27.0.0 ;;
+            "Ming 27.0.1 isolated release candidate:refs/heads/codex/ming-os-27-0-1") version=27.0.1 ;;
+            *) exit 1 ;;
+          esac
+          jq -e --arg v "$version" --arg sha "$GITHUB_SHA" \
+            '.version==$v and .source_commit==$sha and .profile=="release-candidate"' "$RUNNER_TEMP/media/build.json"
+          echo "CANDIDATE_SHA=$GITHUB_SHA" >> "$GITHUB_ENV"
       - name: Fetch exact verified test build
-        if: github.workflow != 'Ming 27 isolated release candidate'
+        if: github.workflow != 'Ming 27 isolated release candidate' && github.workflow != 'Ming 27.0.1 isolated release candidate'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -44,7 +53,7 @@ jobs:
             'any(.jobs[]; .name=="image" and .conclusion=="success")'
           gh run download "$run" -n "ming27-release-$sha" --dir "$RUNNER_TEMP/media"
           [[ $digest =~ ^[a-f0-9]{64}$ ]]
-          jq -e --arg hash "$digest" '.iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
+          jq -e --arg hash "$digest" '.iso_sha256==$hash and .version=="27.0.0"' "$RUNNER_TEMP/media/build.json"
           echo "CANDIDATE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Offline installation on a new 48 GiB virtual disk
         run: |

@@ -6,6 +6,7 @@ from pathlib import Path
 import time
 
 from PIL import Image
+from candidate_identity import INSTALLER_ISOS
 from coordinates import box
 from update_fixture import require
 from update_gui import color,ocr
@@ -188,12 +189,7 @@ def historical_loader(vm, target):
 
 def select(vm,iso):
     require(vm.disk==vm.work/'disposable.qcow2' and vm.proc.poll() is None
-            and vm.work.parent==Path('/tmp') and iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
-                              'ming-os-27.0.0-beta.3-amd64.iso',
-                              'ming-os-27.0.0-rc.1-amd64.iso',
-                              'ming-os-27.0.0-rc.2-amd64.iso',
-                              'ming-os-27.0.0-rc.3-amd64.iso',
-                              'ming-os-27.0.0-amd64.iso'),
+            and vm.work.parent==Path('/tmp') and iso.name in INSTALLER_ISOS,
             'new Ming 27 installer test outside its disposable disk')
     media=json.loads((vm.out/'live-media.json').read_bytes())
     drive_count = 2

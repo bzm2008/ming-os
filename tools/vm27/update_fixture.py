@@ -51,7 +51,7 @@ trap 'echo "MING_QA_UPDATE:$step" >/dev/ttyS0' EXIT
 [[ ! -e /run/live/medium && $(cat /etc/ming-ota-slot) == A ]]
 [[ $(findmnt -nro SOURCE -T /) == /dev/vda* && $(findmnt -nro SOURCE -T /home) == /dev/vda* ]]
 [[ -d /home/mingtester && $(id -u mingtester) -ge 1000 ]]
-jq -e '.profile=="beta-candidate" and .release_eligible==true and .version=="27.0.0-rc.3" and .architecture=="amd64"  and .build_id=="@BUILD@"' /etc/ming-os-build.json
+jq -e '. == @RECEIPT@' /etc/ming-os-build.json
 mv pending started
 step=index
 apt-get -o Dir::Etc::sourcelist=sources.list.d/ming-qa-update.list \
@@ -257,6 +257,18 @@ WantedBy=multi-user.target
 """
 
 
+def index_script(build):
+    # Interpolate only the reviewed scalar fields from a matched candidate. No
+    # archive-controlled extra keys or strings may reach the guest shell.
+    from candidate_identity import match, PROFILES
+    require(match(build, os.environ.get('CANDIDATE_SHA')) and build['version'] in PROFILES,
+            'not an eligible update fixture candidate')
+    fields = ('profile', 'release_eligible', 'version', 'architecture', 'build_id',
+              'source_commit', 'xiahai_included')
+    receipt = json.dumps({key: build[key] for key in fields}, sort_keys=True).encode()
+    return INDEX.replace(b'@RECEIPT@', receipt)
+
+
 def prepare(vm):
     with appliance(vm, False) as (g, build), tempfile.TemporaryDirectory(dir=vm.work) as temp:
         require(version(g) == OLD and not any(g.exists(p) or g.is_symlink(p)
@@ -276,7 +288,7 @@ def prepare(vm):
         write(LAB+'/public.gpg', (Path(temp)/'public.gpg').read_bytes())
         write(LIST, SOURCE)
         write(LAB+'/pending', b'once\n')
-        write(LAB+'/index', INDEX.replace(b'@BUILD@', build['build_id'].encode()))
+        write(LAB+'/index', index_script(build))
         write(UNIT, UNIT_TEXT)
         write(LAB+'/observe',OBSERVE)
         write('/etc/systemd/system/ming-qa-observe.service',OBSERVER_UNIT)

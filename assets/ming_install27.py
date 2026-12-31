@@ -63,6 +63,20 @@ window.ming-install { background: white; border-radius: 21px; }
 """
 
 
+def _media_version():
+    try:
+        version = Path("/etc/ming-version").read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        # The uninstalled GTK preview has no media or version file.
+        return "27.0.0"
+    except (OSError, UnicodeError):
+        return "27"
+    return version if version in ("27.0.0", "27.0.1") else "27"
+
+
+MEDIA_VERSION = _media_version()
+
+
 def _label(value, style="", *, wrap=False):
     label = Gtk.Label(label=value, xalign=0, wrap=wrap)
     if style:
@@ -103,7 +117,7 @@ def _sidebar():
     brand.append(_icon("computer-symbolic", 41, "app-mark.svg"))
     name = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
     name.append(_label("Ming OS", "brand"))
-    name.append(_label("27.0.0  安装向导", "brand-note"))
+    name.append(_label(f"{MEDIA_VERSION}  安装向导", "brand-note"))
     brand.append(name)
     steps.append(brand)
     for index, title in enumerate(("安装方式", "选择磁盘", "创建账户", "确认安装", "安装系统", "安装完成"), 1):
@@ -335,7 +349,7 @@ def activate(app, dispatch=None):
     if app.get_active_window():
         app.get_active_window().present()
         return
-    w = Adw.ApplicationWindow(application=app, title="安装 Ming OS 27.0.0 · 青岚流光")
+    w = Adw.ApplicationWindow(application=app, title=f"安装 Ming OS {MEDIA_VERSION} · 青岚流光")
     monitor = Gdk.Display.get_default().get_monitors().get_item(0)
     area = monitor.get_geometry() if monitor else None
     compact = bool(area and (area.width < 980 or area.height < 704))

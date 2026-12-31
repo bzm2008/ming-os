@@ -41,6 +41,11 @@ cmp tools/iso27/live-init "$root/usr/local/sbin/ming-live-init"
 cmp tools/iso27/drive-policy.py "$root/usr/lib/ming-os/drive-policy.py"
 test -s "$root/usr/lib/x86_64-linux-gnu/calamares/modules/ming-boot-preflight/main.py"
 if [[ ${MING_ISO_PROFILE:-vm-test} == release-candidate ]]; then
+    version=$(cat tools/iso27/version)
+    grep -Fxq "VERSION_ID=\"$version\"" "$root/etc/os-release"
+    for key in version shortVersion; do
+        grep -Fxq "    $key: \"$version\"" "$root/etc/calamares/branding/ming/branding.desc"
+    done
     cmp tools/iso27/signed_install.py "$root/usr/lib/ming-os/signed_install.py"
     dir="$root/etc/calamares/modules"
     grep -Fxq 'installEFIFallback: false' "$dir/bootloader.conf"

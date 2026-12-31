@@ -12,6 +12,7 @@ import tempfile
 import time
 from PIL import Image
 from coordinates import layout, power_tiles
+from candidate_identity import INSTALLER_ISOS, PROFILES
 
 # QEMU and OCR share a small runner. Do not let Tesseract starve the VM.
 os.environ['OMP_THREAD_LIMIT'] = '1'
@@ -19,7 +20,7 @@ os.environ['OMP_THREAD_LIMIT'] = '1'
 
 def verified_iso(folder):
     receipt = json.loads((folder/'build.json').read_text())
-    iso, = folder.glob('ming-os-27.0.0*-amd64.iso')
+    iso, = folder.glob('*.iso')
     from candidate_identity import match, verify_profile
     if (not iso.is_file() or iso.is_symlink() or receipt['iso_size'] != iso.stat().st_size or
             not match(receipt, os.environ['CANDIDATE_SHA']) or
@@ -794,7 +795,7 @@ def cold_boot(vm,secret,cycles):
         time.sleep(70)
     # Later cycles exercise power during the first supervision interval.
     normal_power(vm,'shutdown')
-    if vm.metrics and vm.extended and json.loads((vm.out/'build.json').read_bytes())['version'] in ('27.0.0-rc.3', '27.0.0'):
+    if vm.metrics and vm.extended and json.loads((vm.out/'build.json').read_bytes())['version'] in PROFILES:
         from metrics_probe import read_cleanup_control
         read_cleanup_control(vm)
     from slot_check import check
@@ -835,12 +836,7 @@ def exercise(vm,iso,cycles):
         raise RuntimeError('unexpected Live display size')
     # The immutable previous media uses a different installer layout.
     earlier = {'aa069a3a652acc5d463b9c81f6e3cc7a6b2cd52c','1b86ff53f6cb8b0d342b9064e197e452a8614bc0'}
-    if iso.name in ('ming-os-27.0.0-beta.2-amd64.iso',
-                              'ming-os-27.0.0-beta.3-amd64.iso',
-                              'ming-os-27.0.0-rc.1-amd64.iso',
-                              'ming-os-27.0.0-rc.2-amd64.iso',
-                              'ming-os-27.0.0-rc.3-amd64.iso',
-                              'ming-os-27.0.0-amd64.iso') and os.environ.get('CANDIDATE_SHA') not in earlier:
+    if iso.name in INSTALLER_ISOS and os.environ.get('CANDIDATE_SHA') not in earlier:
         from installer_view import select
         select(vm,iso)
     else:

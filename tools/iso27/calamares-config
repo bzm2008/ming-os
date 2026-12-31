@@ -16,7 +16,7 @@ strings:
     productName: "Ming OS"
     shortProductName: "Ming OS"
     version: "__MING_DISPLAY_VERSION__"
-    shortVersion: "27.0.0"
+    shortVersion: "__MING_SHORT_VERSION__"
     versionedName: "Ming OS __MING_DISPLAY_VERSION__ · 青岚流光"
     shortVersionedName: "Ming OS 27 · 青岚流光"
     bootloaderEntryName: "Ming OS"
@@ -38,14 +38,14 @@ style:
     SidebarTextCurrent: "#ffffff"
     SidebarBackgroundCurrent: "#087358"
 EOF
-display_version=27.0.0
+display_version=${MING_OS_VERSION%%-*}
 if [[ $MING_OS_VERSION != "$display_version" ]]; then
     channel=${MING_OS_VERSION#27.0.0-}
     channel=${channel/./ }
     channel=${channel/rc /RC }
     display_version+=" ${channel^}"
 fi
-sed -i "s|__MING_DISPLAY_VERSION__|$display_version|g" branding/ming/branding.desc
+sed -i "s|__MING_SHORT_VERSION__|${MING_OS_VERSION%%-*}|g;s|__MING_DISPLAY_VERSION__|$display_version|g" branding/ming/branding.desc
 cat >branding/ming/stylesheet.qss <<'QSS'
 #sidebarApp {background:#e2f3ec; color:#193b32}
 /* Debian's 3.3.14 users widget only reads doAutologin. Make its static

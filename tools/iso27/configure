@@ -7,7 +7,11 @@ export DEBIAN_FRONTEND=noninteractive
 cd /tmp/ming-build
 MING_OS_VERSION=$(cat iso27/version)
 case "$MING_ISO_PROFILE" in
-    release-candidate) [[ $MING_OS_VERSION == 27.0.0 ]] ;;
+    release-candidate)
+        case "$MING_BUILD_REF:$MING_OS_VERSION" in
+            refs/heads/codex/ming-os-27-release:27.0.0|refs/heads/codex/ming-os-27-0-1:27.0.1) ;;
+            *) exit 64 ;;
+        esac ;;
     beta-candidate) [[ $MING_OS_VERSION == 27.0.0-rc.3 ]] ;;
     vm-test) [[ $MING_OS_VERSION =~ ^27[.]0[.]0-(alpha|beta|rc)[.][0-9]{1,2}$ ]] ;;
     *) exit 64 ;;

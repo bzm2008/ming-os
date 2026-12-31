@@ -79,8 +79,8 @@ ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
 version=$(cat tools/iso27/version)
 if [[ $MING_ISO_PROFILE == release-candidate ]]; then
-    [[ $version == 27.0.0 ]]
-    title="Ming OS 27.0.0"
+    [[ $version == 27.0.0 || $version == 27.0.1 ]]
+    title="Ming OS $version"
 else
     [[ $version =~ ^27[.]0[.]0-(alpha|beta|rc)[.]([0-9]{1,2})$ ]]
     channel=${BASH_REMATCH[1]}
@@ -126,7 +126,7 @@ iso=ming-os-${version}-amd64.iso
 if [[ $MING_ISO_PROFILE == release-candidate ]]; then
     # Preserve the existing BIOS generator. Never use its unsigned EFI image here.
     grub-mkrescue -d /usr/lib/grub/i386-pc -o "/out/$iso" /disc --efi-boot efi.img \
-        -efi-boot-part --efi-boot-image -- -volid MING_OS_2700
+        -efi-boot-part --efi-boot-image -- -volid "MING_OS_${version//./}"
 else
     grub-mkrescue -o "/out/$iso" /disc -- -volid MING_OS_2700
 fi

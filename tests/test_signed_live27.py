@@ -127,7 +127,8 @@ def test_prepare_binds_original_packages_only(tmp_path, monkeypatch, bad):
 
 
 @pytest.mark.parametrize('changed', ['', 'wrong-sector', 'profile', 'squash', 'kernel', 'bootx64'])
-def test_product_readback_must_match_virtual_firmware_and_root(tmp_path, monkeypatch, changed):
+@pytest.mark.parametrize('version', ['27.0.0', '27.0.1'])
+def test_product_readback_must_match_virtual_firmware_and_root(tmp_path, monkeypatch, changed, version):
     # File bytes and all extraction calls are simulated, no bootable image.
     import hashlib
     def sha(data):
@@ -140,7 +141,7 @@ def test_product_readback_must_match_virtual_firmware_and_root(tmp_path, monkeyp
     monkeypatch.setattr(live, 'KERNEL', out/'kernel')
     monkeypatch.setattr(live, 'SECTORS', 1)
     (out/'boot.txt').write_text(CATALOG.replace('16384', '1').replace('51\n', '0\n'))
-    (out/'ming-os-27.0.0-amd64.iso').write_bytes(b'x' if changed == 'wrong-sector' else b'fat')
+    (out/f'ming-os-{version}-amd64.iso').write_bytes(b'x' if changed == 'wrong-sector' else b'fat')
     (out/'boot/grub').mkdir(parents=True)
     (out/'boot/grub/grub.cfg').write_bytes(b'menu')
     (out/'kernel').write_bytes(b'bad' if changed == 'kernel' else b'kernel')
@@ -156,6 +157,7 @@ def test_product_readback_must_match_virtual_firmware_and_root(tmp_path, monkeyp
     receipt = out/'live-efi.json'
     receipt.write_text(json.dumps(proof))
     (out/'profile.json').write_text(json.dumps(dict(boot_payloads_sha256='a'*64,
+        embedded=dict(source_commit=COMMIT, profile='release-candidate', version=version),
         live_efi_sha256='b'*64 if changed == 'profile' else live.digest(receipt))))
     def simulate(command, *args):
         if command == 'xorriso':

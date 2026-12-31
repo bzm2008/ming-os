@@ -169,7 +169,10 @@ def readback(work, commit):
     proof = json.loads(receipt.read_bytes())
     require(proof['commit'] == commit and digest(receipt) == profile['live_efi_sha256']
             and proof['boot_payloads_sha256'] == profile['boot_payloads_sha256'], 'unbound EFI inventory')
-    iso = OUT/'ming-os-27.0.0-amd64.iso'
+    embedded = profile['embedded']
+    require(embedded['source_commit'] == commit and embedded['profile'] == 'release-candidate'
+            and embedded['version'] in ('27.0.0', '27.0.1'), 'wrong optical candidate')
+    iso = OUT / f"ming-os-{embedded['version']}-amd64.iso"
     offset = check_catalog((OUT/'boot.txt').read_text())
     with iso.open('rb') as stream:
         stream.seek(offset)
