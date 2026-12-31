@@ -34,7 +34,7 @@ def host(args, timeout=120):
     return subprocess.run(args, check=True, stdin=subprocess.DEVNULL, timeout=timeout)
 
 
-def fixture(vm):
+def fixture(vm, populate=None):
     # Deactivate all guestfs mounts before launch. Only files in our own
     # freshly created 0700 lab directory can be opened as block devices.
     base, other = vm.work / "base.qcow2", vm.work / "other-base.qcow2"
@@ -72,6 +72,8 @@ def fixture(vm):
                 g.mkdir("/etc")
                 g.write("/etc/os-release", b'NAME="Fixture Linux"\nID=fixture\nPRETTY_NAME="Fixture Linux 1"\n')
             g.umount_all()
+        if populate is not None:
+            populate(g,volumes,vm.work)
     finally:
         g.close()
     vm.disposable_other = vm.work/"other.qcow2"
@@ -82,7 +84,7 @@ def fixture(vm):
 
 
 class Lab(run.VM):
-    def boot(self, name, iso):
+    def boot(self, name, iso=None):
         require(self.proc is None or self.proc.poll() is not None, "already running")
         self.monitor.unlink(missing_ok=True)
         self.terminal_events = []
@@ -95,8 +97,12 @@ class Lab(run.VM):
                "-drive", f"file={disks[0]},if=none,format=qcow2,id=prepart",
                "-device", "virtio-blk-pci,drive=prepart,serial=MINGPREPART",
                "-drive", f"file={disks[1]},if=none,format=qcow2,id=secondary",
-               "-device", "virtio-blk-pci,drive=secondary,serial=MINGSECOND",
-               "-cdrom", str(iso), "-boot", "order=d", *self.flags]
+               "-device", "virtio-blk-pci,drive=secondary,serial=MINGSECOND", *self.flags,
+               "-serial", f"file:{self.work}/{name}.serial"]
+        if iso is not None:
+            cmd.extend(["-cdrom",str(iso),"-boot","order=d"])
+        else:
+            cmd.extend(["-boot","order=c"])
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL)
         for _ in range(100):
             if self.monitor.exists():
@@ -112,11 +118,11 @@ class Lab(run.VM):
         self.call("qmp_capabilities")
         attached = [v["inserted"] for v in self.call("query-block") if "inserted" in v]
         writable = {Path(d["file"]): d["image"]["virtual-size"] for d in attached if not d["ro"] and d["drv"]=="qcow2"}
-        require(len(attached)==5 and writable == {disks[0]:48*GIB, disks[1]:64*MIB}
-                and any(d["file"] == str(iso) and d["ro"] for d in attached)
+        require(len(attached)==4+int(iso is not None) and writable == {disks[0]:48*GIB, disks[1]:64*MIB}
+                and (iso is None or any(d["file"] == str(iso) and d["ro"] for d in attached))
                 and self.call("query-kvm")["enabled"], "unexpected attachment")
         self.report[name + "_media"] = dict(primary_bytes=writable[self.disk], secondary_bytes=writable[self.disposable_other],
-                                            writable_secondary=True, kvm=True, firmware=self.firmware, nic="none")
+                                            writable_secondary=True, kvm=True, firmware=self.firmware, nic="none", live_iso=iso is not None)
 
 
 def image(vm, name):
@@ -185,22 +191,32 @@ def guided(vm):
     require(not vm.report["guided_manual_option_visible"], "guided mode unexpectedly exposed manual partitioning")
 
 
-def manual(vm):
+def show_manual_table(vm):
     go(vm, "preserve")
     item = find(vm, "manual-action", r"手动分区|Manualpartitioning", (325,105,1010,555))
     vm.click(*item)
     button = find(vm, "manual-next", r"下一步|Next", (900,600,1055,660))
     vm.click(*button)
-    root = find(vm, "manual-target", r"/dev/vda3", (286,144,1110,570), "eng")
-    vm.report["existing_root_detected"] = True
+
+
+def editor(vm, part):
+    require(part in (1, 3), "fixture may only open the ESP or synthetic destination")
+    root = find(vm, "manual-target", rf"/dev/vda{part}", (286,144,1110,570), "eng")
     vm.click(*root)
     edit = find(vm, "manual-edit", r"^编辑(?:\(E\))?$|^Edit$", (315,402,1110,640))
     vm.click(*edit)
     vm.wait("existing-root-editor", r"编辑已有分区|编辑现有分区|EditExistingPartition", 20, 1)
     im = image(vm, "existing-root-editor")
     words = "".join(ocr(im, (370,180,910,600), "chi_sim+eng", psm, 2) for psm in (6,11))
-    require(bool(re.search("挂载点|MountPoint", words)) and "ext4" in words.lower(), "not the ext4 editor")
-    vm.report["manual_editor_available"] = True
+    require(bool(re.search("挂载点|MountPoint", words)) and ("ext4" if part==3 else "fat32") in words.lower(),
+            "wrong partition editor")
+    if part==3:
+        vm.report["existing_root_detected"] = vm.report["manual_editor_available"] = True
+
+
+def manual(vm):
+    show_manual_table(vm)
+    editor(vm, 3)
     vm.key("esc")
 
 

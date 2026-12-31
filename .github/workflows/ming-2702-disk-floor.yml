@@ -53,7 +53,7 @@ jobs:
           set -euo pipefail
           sudo apt-get -qq -o Acquire::Retries=3 update
           sudo apt-get -yqq install --no-install-recommends -o Acquire::Retries=3 \
-            xorriso squashfs-tools grub-pc-bin grub-common qemu-system-x86 qemu-utils ovmf python3-guestfs python3-pil \
+            xorriso squashfs-tools grub-pc-bin grub-common grub-efi-amd64-bin busybox-static qemu-system-x86 qemu-utils ovmf python3-guestfs python3-pil \
             tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
           if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
             sudo apt-get -yqq install --no-install-recommends linux-image-virtual
@@ -73,12 +73,24 @@ jobs:
               "$RUNNER_TEMP" '${{ matrix.firmware }}' "$size" || overall=1
           done
           test "$overall" = 0
+      - name: Preserve a working old EFI/Linux system and format only the explicitly selected ext4 root
+        if: matrix.firmware == 'uefi' && !cancelled()
+        run: |
+          set -euo pipefail
+          sudo timeout --kill-after=10s 1060s unshare --net -- env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            GITHUB_SHA="$GITHUB_SHA" LIBGUESTFS_BACKEND=direct /usr/bin/python3 -IB tools/qa/installer2702/manual_install.py \
+            "$RUNNER_TEMP"
+          jq -e '.passed and .new_linux_disk_only_login and .data_protection and
+                  .["old-before_root_started"] and .["old-after_root_started"]' "$RUNNER_TEMP/manual-install/report.json"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ming2702-disk-floor-${{ matrix.firmware }}
           path: |
             ${{ runner.temp }}/floor-results/
+            ${{ runner.temp }}/manual-install/
             ${{ runner.temp }}/floor-remaster/receipt.json
             ${{ runner.temp }}/floor-remaster/boot.txt
           if-no-files-found: warn
