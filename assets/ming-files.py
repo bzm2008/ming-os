@@ -757,6 +757,8 @@ if GTK_AVAILABLE:
             physical = DISKS.sidebar_volumes(self._disk_snapshot) if self._disk_snapshot else []
             if DISKS and not self._disk_loading and self._disk_snapshot is None:
                 self._section("磁盘清单不可用 · F5 重试")
+            # Small screens must show data before EFI, recovery and slot rows.
+            physical.sort(key=lambda row: row[1]["state"] in ("system", "recovery", "pool"))
             devices = {item["path"] for _, item in physical}
             points = {item["mountpoint"] for _, item in physical if item["mountpoint"]}
             if any(not external for external, _ in physical):
@@ -778,7 +780,8 @@ if GTK_AVAILABLE:
                 mount_uri = mount.get_root().get_uri()
                 mounted_uris.add(mount_uri)
                 local = mount.get_root().get_path()
-                if local in points or (volume and volume.get_identifier("unix-device") in devices):
+                device = volume.get_identifier("unix-device") if volume else None
+                if local in points or device in devices or (device and self._disk_loading):
                     continue
                 if local and (local in ("/", "/home", str(home), "/boot", "/boot/efi")
                               or local.startswith("/mnt/ming-storage/")):
@@ -797,7 +800,8 @@ if GTK_AVAILABLE:
                     )
                 )
             for volume in self.volume_monitor.get_volumes():
-                if volume.get_identifier("unix-device") in devices:
+                device = volume.get_identifier("unix-device")
+                if device in devices or (device and self._disk_loading):
                     continue
                 if volume not in mounted_volumes and volume.get_mount() is None:
                     if self._external_volume(volume):
@@ -817,12 +821,13 @@ if GTK_AVAILABLE:
                 table = STORAGE.mounts()
             except OSError:
                 table = {}
-            for location in user_media_locations(home):
+            for location in (() if self._disk_loading else user_media_locations(home)):
                 try:
                     actual = location.resolve(strict=True)
                 except (OSError, RuntimeError):
                     continue
-                if (actual in table and actual != Path("/") and str(actual) not in points
+                if (actual in table and (location == actual or actual == Path("/run/live/medium"))
+                        and str(actual) not in points
                         and actual.as_uri() not in mounted_uris and location.as_uri() not in mounted_uris):
                     media_locations.append(location)
             if media_locations or independent:
@@ -1033,9 +1038,16 @@ if GTK_AVAILABLE:
                 if (local and str(local).startswith(("/mnt/", "/media/", "/run/media/"))
                         and Path("/usr/local/bin/ming-storage-plan").is_file()):
                     try:
-                        entry = STORAGE.mounts().get(local)
-                    except OSError:
+                        actual = local.resolve(strict=True)
+                        if local != actual and actual != Path("/run/live/medium"):
+                            self.toast("挂载路径已改变，请按 F5 重新检测。")
+                            return
+                        entry = STORAGE.mounts().get(actual)
+                    except (OSError, RuntimeError):
                         self.toast("挂载信息不可用，请刷新后再试。")
+                        return
+                    if not entry:
+                        self.toast("挂载已失效，请按 F5 重新检测。")
                         return
                     if (entry and entry[2] in {"ntfs", "ntfs3", "fuseblk", "exfat", "vfat"}
                             and "rw" in entry[3]):

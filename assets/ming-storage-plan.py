@@ -292,8 +292,8 @@ def window(focus):
                 add(("首选盘" if key == data["preferred"] else "已授权目录") + "暂不可用",
                     "设备离线、健康告警、权限或身份变化。请按原样连接后刷新。标识尾号 " + key[-6:],
                     "撤销", lambda uid=key: self.change("revoke", uid))
-            if data["preferred"] and not paths.get("downloads") and data["enabled"]:
-                add("首选盘不可用或空间不足", "不会自动换盘。可保留授权，改由系统在已授权的内盘之间选择。",
+            if data["preferred"] in approved:
+                add("首选盘暂不可用", "不会自动换盘。可保留授权，改由系统在已授权的内盘之间选择。",
                     "取消首选", lambda: self.change("unpin"))
             if data["enabled"]:
                 labels = {"applications": "受管 AppImage 程序文件", "cache": "软件包下载缓存",
