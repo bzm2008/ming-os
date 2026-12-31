@@ -965,6 +965,18 @@ def exercise(vm,iso,cycles):
                 break
     if not re.search(markers,summary,re.I):
         raise RuntimeError('summary not reached; review the unfilled form')
+    if getattr(vm,'mbr_probe',False) and target not in summary and target == '/dev/nvme0n1':
+        # Do not guess at 0/O or 1/l. Require the literal node from a
+        # second OCR pass over the same confirmed summary on the only disk.
+        from update_gui import ocr
+        with Image.open(p) as image:
+            for mode in (6,11):
+                observed = ocr(image, (285,50,1148,581), 'eng',mode,3)
+                if target in observed:
+                    summary += observed
+                    break
+        if target not in summary:
+            vm.capture('nvme-review')
     if target not in summary or gib not in disk:
         raise RuntimeError('target not confirmed in summary')
     vm.capture('summary')

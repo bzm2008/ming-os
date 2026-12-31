@@ -8,6 +8,7 @@ import re
 import shutil
 import socket
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -80,7 +81,17 @@ def live_observation(vm):
     initial=frame(vm)
     if initial.size!=(1280,800):
         return
-    vm.click(734,754)
+    # Confirm the terminal icon's dark top and cyan prompt. Some earlier
+    # layouts put it at x=734 instead. Leave unknown layouts untouched.
+    candidates = []
+    for x in (708,734):
+        a = initial.getpixel((x-8,746))[:3]
+        b = initial.getpixel((x+8,761))[:3]
+        if max(abs(i-j) for i,j in zip(a,(45,71,92)))<9 and max(abs(i-j) for i,j in zip(b,(114,225,194)))<14:
+            candidates.append(x)
+    if len(candidates)!=1:
+        return
+    vm.click(candidates[0],754)
     def visible():
         return ocr(frame(vm),(24,34,1256,695),'eng',11,2).lower()
     for _ in range(6):
@@ -111,6 +122,23 @@ def live_observation(vm):
     if 'minglive' in readout and 'password' not in readout:
         vm.key('alt+f4')
         time.sleep(1.5)
+
+
+class CapacityRefusal(Exception):
+    """Stop before sending any disk-selection click or account input."""
+
+
+def unchanged(vm):
+    # Compare logical blocks, including unused space and sector zero.
+    require(vm.proc.poll() is not None and vm.disk.resolve()==vm.disk and vm.disk.is_file()
+            and vm.disk.parent==vm.work and vm.work.parent==Path("/tmp"),'unsafe disk')
+    pristine=vm.work/'empty.qcow2'
+    require(not pristine.exists(),'duplicate control')
+    subprocess.run(['qemu-img','create','-f','qcow2',str(pristine),str(vm.disk_gib)+'G'],
+                   stdin=subprocess.DEVNULL,check=True,timeout=30)
+    subprocess.run(['qemu-img','compare','-f','qcow2','-F','qcow2',str(pristine),str(vm.disk)],
+                   stdin=subprocess.DEVNULL,check=True,timeout=110)
+    vm.report['disk_identical_to_blank']=True
 
 
 class Probe(run.VM):
@@ -150,7 +178,10 @@ class Probe(run.VM):
             self.report['whole_disk_selected']=True
             save(self,'installer-running')
         try:
-            result=super().wait(name,*args,**kwargs)
+            if name=="partition" and os.environ.get("MING_MBR_SMALL")=="patch":
+                result=super().wait(name,r'目标磁盘太小|整盘安装至少需要|扩容虚拟硬盘|尚未更改磁盘|32Gi[B8]|/dev/[vs]da|抹除磁盘',45)
+            else:
+                result=super().wait(name,*args,**kwargs)
         except (RuntimeError,TimeoutError):
             if name=='finished':
                 from update_gui import ocr
@@ -167,6 +198,41 @@ class Probe(run.VM):
                 save(self,'installer-stopped')
                 live_observation(self)
             raise
+        if name=='partition' and os.environ.get('MING_MBR_SMALL')=='patch':
+            require(json.loads((self.out/'wizard.json').read_bytes())['chosen']=='clean','wrong policy')
+            self.report['whole_disk_selected']=True
+            self.report['rejected_before_account']=False
+            from update_gui import ocr
+            from PIL import Image
+            from installer_view import disk_option
+            time.sleep(2)
+            with Image.open(self.capture('partition')) as pic:
+                im=pic.convert('RGB')
+                text=' '.join(ocr(im,(260,58,1150,580),'chi_sim+eng',psm,2) for psm in (11,6))
+                text+=' '+ocr(im,(260,58,1150,580),'eng',11,3)
+                self.report['capacity_gate_seen']=bool(re.search('目标磁盘太小|整盘安装至少需要|扩容虚拟硬盘|尚未更改磁盘',text))
+                self.report['minimum_label_seen']=bool(re.search(r'32Gi[B8]',text,re.I))
+                try:
+                    disk_option(im)
+                    self.report['erase_control_hidden']=False
+                except RuntimeError:
+                    self.report['erase_control_hidden']=True
+            save(self,'before-capacity-gate')
+            require(self.report['capacity_gate_seen'] and self.report['minimum_label_seen']
+                    and self.report['erase_control_hidden'],'missing early warning')
+            self.report['rejected_before_account']=not (self.out/'account.png').exists()
+            require(self.report['rejected_before_account'],'unexpected account screen')
+            self.call('system_powerdown')
+            for _ in range(10):
+                try:
+                    require(self.proc.wait(timeout=10)==0,'shutdown')
+                    break
+                except subprocess.TimeoutExpired:
+                    self.key('ret')
+            require(self.proc.poll()==0,'no shutdown')
+            self.stream.close()
+            self.sock.close()
+            raise CapacityRefusal()
         if name=='finished':
             self.report['finished_screen']=True
             save(self,'installer-finished')
@@ -299,17 +365,30 @@ def main():
         try:
             with patch.object(ab_probe,'exercise_apps',session):
                 run.exercise(vm,iso,1)
+        except CapacityRefusal:
+            vm.report['blocked']=True
         except Exception as exc:
             error("installer_error",exc)
         finally:
             vm.stop()
-            for name in ('live','mode-0','partition','layout','summary','finished','desktop'):
+            for name in ('live','mode-0','partition','layout','summary','finished','desktop','nvme-review'):
                 if (private/(name+'.png')).is_file() and (name!='finished' or vm.report.get('finished_screen')):
                     shutil.copyfile(private/(name+'.png'),vm.proof/(name+'.png'))
                     (vm.proof/(name+'.png')).chmod(0o644)
-            try:readback(vm)
+            try:
+                if os.environ.get('MING_MBR_SMALL')=='patch':
+                    unchanged(vm)
+                else:
+                    readback(vm)
             except Exception as exc:error("readback_error",exc)
             save(vm,vm.report['stage'])
+        if os.environ.get('MING_MBR_SMALL')=='patch':
+            require(vm.report.get('blocked') and vm.report.get('disk_identical_to_blank')
+                    and vm.report['rejected_before_account'] and vm.report['capacity_gate_seen']
+                    and vm.report['minimum_label_seen'] and vm.report['erase_control_hidden'],'invalid protection')
+            vm.report['passed']=True
+            save(vm,'small-disk-rejected-before-write')
+            return
         if os.environ.get('MING_MBR_SMALL') in ('base23','preview'):
             vm.report['diagnostic_only']=True
             vm.report['reproduced_exit30']=bool(vm.report.get('error_dialog',{}).get('four_primary')
