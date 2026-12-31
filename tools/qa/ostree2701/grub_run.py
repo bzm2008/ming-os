@@ -70,7 +70,13 @@ class GrubObserver(Observer):
             from capacity import validate_capacity
             self.phase("capacity")
             pressure, audit = validate_capacity(self.data["events"], a.checksum)
-            self.data["capacity"] = {"pressure": pressure, "audit": audit}
+            preflight = self.events["preflight"]
+            require([event["preflight"] for event in pressure] == ["blocks", "inodes"]
+                    and preflight["separate_budget_refused"] is True
+                    and preflight["mount_replacement_refused"] is True
+                    and len(preflight["shared"]) == len(audit["recovered_preflight"]) == 1
+                    and len(preflight["separate"]) == 2, "unverified native preflight")
+            self.data["capacity"] = {"pressure": pressure, "audit": audit, "preflight": preflight}
         else:
             self.phase("cut")
         self.firmware(("recover", a, "default"))

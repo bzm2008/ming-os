@@ -7,8 +7,11 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from dataclasses import replace
 
-from ostree_deploy import HEX, REF, REMOTE, OfflineSysroot, require, require_maintenance_guest, sha256
+from ostree_deploy import (HEX, REF, REMOTE, OfflineSysroot, Refused, require,
+                           require_maintenance_guest, run, sha256)
+from preflight import Need, inspect_and_account, inspect_dir
 
 MIB = 1024**2
 TARGET_BYTES = 256*MIB
@@ -114,6 +117,53 @@ def snapshot(sysroot, original):
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest(), files
 
 
+def must_refuse(action, reason):
+    try:
+        action()
+    except Refused as exc:
+        require(reason in str(exc), "capacity preflight rejected for an unexpected reason")
+        return
+    raise RuntimeError("capacity preflight accepted " + reason)
+
+
+def capacity_entry(sysroot, emit):
+    """Use the read-only future planner on real Linux mount descriptors in this guest."""
+    root = sysroot.root
+    running = Path("/")
+    active, inactive = [(path, inspect_dir(path).volume) for path in (running, root)]
+    paths = {"repo": sysroot.repo, "deploy": root / "ostree/deploy", "boot": root / "boot"}
+    pins = {role: inspect_dir(path).volume for role, path in paths.items()}
+    needs = {"repo": Need(8*MIB, 16, 4*MIB, 4), "deploy": Need(12*MIB, 32, 2*MIB, 4),
+             "boot": Need(6*MIB, 8, MIB, 4)}
+
+    def plan():
+        return inspect_and_account(active, inactive, paths, pins, needs)
+
+    shared = plan()
+    require(len(shared) == 1, "expected boot and standby to share this fixture's disk")
+    # This is an independent small Linux filesystem, not a bootable /boot
+    # image. Never mount it over the real readback or the guest's disk.
+    with tempfile.TemporaryDirectory(dir="/lab", prefix=".ming-plan-boot-") as tmp:
+        boot = Path(tmp)
+        run("mount", "-t", "tmpfs", "-o", "size=4m,nr_inodes=64,mode=0700,nodev,nosuid,noexec",
+            "ming-qa-plan", boot)
+        try:
+            other = inspect_dir(boot).volume
+            split_paths = {**paths, "boot": boot}
+            split_pins = {**pins, "boot": other}
+            split_needs = {**needs, "boot": replace(needs["boot"], bytes=MIB)}
+            split = inspect_and_account(active, inactive, split_paths, split_pins, split_needs)
+            require(len(split) == 2 and other.device != inactive[1].device, "independent mount missing")
+            must_refuse(lambda: inspect_and_account(active, inactive, split_paths, split_pins, needs),
+                        "insufficient free blocks")
+        finally:
+            run("umount", boot)
+        must_refuse(lambda: inspect_and_account(active, inactive, split_paths, split_pins, split_needs),
+                    "unexpected or read-only mount")
+    emit("preflight", shared=shared, separate=split, boot_probe="bounded-tmpfs",
+         separate_budget_refused=True, mount_replacement_refused=True)
+    return plan
+
 def exercise(root, previous, target, origin, emit):
     require_maintenance_guest(root)
     stat = os.statvfs(root)
@@ -122,6 +172,7 @@ def exercise(root, previous, target, origin, emit):
     sysroot = ObservableSysroot(root)
     baseline, files = snapshot(sysroot, previous.checksum)
     config_sha = sha256(sysroot.repo / "config")
+    preflight = capacity_entry(sysroot, emit)
     for mode, fill, diagnostic in (
             ("blocks", fill_blocks, r"min-free-space-(?:percent|size)"),
             ("inodes", fill_inodes, r"No space left on device")):
@@ -129,6 +180,8 @@ def exercise(root, previous, target, origin, emit):
         with tempfile.TemporaryDirectory(dir=root, prefix=".ming-capacity-") as tmp:
             kernel_enospc = fill(Path(tmp))
             free = space(root)
+            problem = "blocks" if mode == "blocks" else "inodes"
+            must_refuse(preflight, "insufficient free " + problem)
             try:
                 with origin("capacity"):
                     sysroot.stage(target, previous)
@@ -143,9 +196,9 @@ def exercise(root, previous, target, origin, emit):
         after, _ = snapshot(sysroot, previous.checksum)
         require(baseline == under_pressure == after, "did not preserve healthy A")
         emit("capacity-pressure", mode=mode, free=free, kernel_enospc=kernel_enospc,
-             exit_code=code, outcome="reserve" if mode == "blocks" else "enospc",
+             exit_code=code, preflight=problem, outcome="reserve" if mode == "blocks" else "enospc",
              original=previous.checksum, preserved=[baseline, under_pressure, after])
     sysroot.command("fsck", "--quiet")
     require(sha256(sysroot.repo / "config") == config_sha, "repository reserve reconfigured")
     emit("capacity-audit", original=previous.checksum, repo_fsck=True, reserve_unchanged=True,
-         free=space(root), files=files)
+         free=space(root), files=files, recovered_preflight=preflight())

@@ -59,7 +59,7 @@ printf '127.0.0.1 localhost\n' >/image/etc/hosts
 : >/image/etc/resolv.conf
 if [[ ${MING_TREE_CAPACITY:-0} == 1 ]]; then
     [[ ${MING_TREE_BOOT:-direct} == grub ]]
-    install -m644 /src/capacity.py /image/lab/
+    install -m644 /src/{capacity.py,preflight.py} /image/lab/
     # Separate mounted target: no disk device is passed to this container.
     genext2fs -z -m 0 -B 4096 -b 65536 -N 4096 -d /empty /out/target.img
 else

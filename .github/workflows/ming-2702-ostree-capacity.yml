@@ -6,8 +6,10 @@ on:
       - '.github/workflows/ming-2702-ostree-capacity.yml'
       - 'tools/qa/ostree2701/build'
       - 'tools/qa/ostree2701/capacity.py'
+      - 'tools/qa/ostree2701/preflight.py'
       - 'tools/qa/ostree2701/grub_*.py'
       - 'tests/test_ostree2702_capacity.py'
+      - 'tests/test_ostree2702_preflight.py'
 permissions:
   contents: read
 jobs:
@@ -24,6 +26,7 @@ jobs:
           python3 -B tests/test_ostree2701.py
           python3 -B tests/test_ostree2701_grub.py
           python3 -B tests/test_ostree2702_capacity.py
+          python3 -B tests/test_ostree2702_preflight.py
       - name: Assemble disposable capacity fixture
         timeout-minutes: 9
         run: |
@@ -42,6 +45,10 @@ jobs:
           jq -e '.passed and .grub and (.production | not) and (.boots|length==7)
             and (.capacity.pressure | map(.outcome)==["reserve","enospc"])
             and .capacity.audit.repo_fsck and .capacity.audit.reserve_unchanged
+            and (.capacity.pressure | map(.preflight)==["blocks","inodes"])
+            and (.capacity.preflight.shared|length==1) and (.capacity.preflight.separate|length==2)
+            and .capacity.preflight.separate_budget_refused and .capacity.preflight.mount_replacement_refused
+            and (.capacity.audit.recovered_preflight|length==1)
             and .capacity.reboot.selector=="default"
             and .capacity.reboot.files==.capacity.audit.files
             and .measurement.saved_body_bytes>0' "$RUNNER_TEMP/tree2701-report/report.json"
