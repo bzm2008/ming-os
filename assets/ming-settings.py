@@ -8,6 +8,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Gtk, Adw, GLib, Gio, Gdk, Pango
 import subprocess
 import os
+import signal
 import json
 import hashlib
 import getpass
@@ -554,6 +555,47 @@ def run_async(cmd, on_line=None, on_done=None):
         if on_done:
             GLib.idle_add(on_done, rc)
     threading.Thread(target=worker, daemon=True).start()
+
+
+def run_hybrid_async(cmd, on_line, on_done):
+    """Foreground download with a real process-group cancel handle."""
+    lock = threading.Lock()
+    cancelled = threading.Event()
+    state = {"process": None}
+
+    def interrupt():
+        cancelled.set()
+        with lock:
+            process = state["process"]
+            if process is not None and process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGINT)
+                except ProcessLookupError:
+                    pass
+
+    def worker():
+        rc = 1
+        process = None
+        try:
+            with lock:
+                if not cancelled.is_set():
+                    process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                               text=True, bufsize=1, start_new_session=True)
+                    state["process"] = process
+            if process is not None:
+                for line in process.stdout:
+                    if not cancelled.is_set():
+                        GLib.idle_add(on_line, line.rstrip())
+                rc = process.wait()
+        except OSError:
+            GLib.idle_add(on_line, "无法启动下载。")
+        finally:
+            if process is not None and process.poll() is None:
+                interrupt()
+                process.wait()
+            GLib.idle_add(on_done, 130 if cancelled.is_set() else rc)
+    threading.Thread(target=worker, daemon=True).start()
+    return interrupt
 
 
 def run_capture_async(cmd, timeout=20, on_done=None):
@@ -2258,6 +2300,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.on_nav_selected(self.nav_list, row)
 
     def on_close_request(self, _window):
+        hybrid_cancel = getattr(self, "update_hybrid_cancel", None)
+        if hybrid_cancel is not None:
+            hybrid_cancel()
         developer = getattr(self, "developer_panel", None)
         if developer is not None:
             developer.shutdown()
@@ -5227,6 +5272,11 @@ class MingSettings(Adw.ApplicationWindow):
         box.append(self.update_status)
         self.update_bar = Gtk.ProgressBar(show_text=True, visible=False)
         box.append(self.update_bar)
+        self.update_hybrid_cancel = None
+        self.update_hybrid_prepared_sha = ""
+        self.update_hybrid_cancel_button = Gtk.Button(label="取消下载", visible=False, halign=Gtk.Align.START)
+        self.update_hybrid_cancel_button.connect("clicked", self.cancel_hybrid_download)
+        box.append(self.update_hybrid_cancel_button)
 
         notes_heading = section("本次更新")
         box.append(notes_heading)
@@ -5261,6 +5311,19 @@ class MingSettings(Adw.ApplicationWindow):
         source.set_valign(Gtk.Align.CENTER)
         source_row.append(source)
         options.append(source_row)
+        hybrid_row = row("network-transmit-receive-symbolic", "种子加速（可选）",
+                         "仅大版本下载时连接其他用户，可能公开 IP 并上传已校验分片；"
+                         "完毕即停止。不可用时自动转为 HTTPS。")
+        self.update_hybrid_switch = Gtk.Switch(active=False, valign=Gtk.Align.CENTER, sensitive=False)
+        self.update_hybrid_switch.connect("notify::active", self.on_hybrid_option)
+        hybrid_row.append(self.update_hybrid_switch)
+        options.append(hybrid_row)
+        hybrid_rate = row("network-transmit-symbolic", "上传限速", "只对此次明确启用的前台种子下载有效。")
+        self.update_hybrid_limit = Gtk.DropDown.new_from_strings(["64 KiB/s", "128 KiB/s", "256 KiB/s", "512 KiB/s"])
+        self.update_hybrid_limit.set_selected(1)
+        self.update_hybrid_limit.set_sensitive(False)
+        hybrid_rate.append(self.update_hybrid_limit)
+        options.append(hybrid_rate)
         if os.access("/usr/local/bin/ming-updates", os.X_OK):
             center = row("software-update-available-symbolic", "应用更新与提醒", "单独更新应用，管理定时检查和桌面通知。")
             open_center = Gtk.Button(label="打开更新中心", valign=Gtk.Align.CENTER)
@@ -5282,6 +5345,13 @@ class MingSettings(Adw.ApplicationWindow):
             current = str(status.get("current_version") or cur)
             target = str(status.get("new_version") or "")
             ready = self.update_action_state == "apply"
+            hybrid_ready = ready and status.get("update_type") == "major"
+            if self.update_hybrid_prepared_sha != self.update_manifest_sha256:
+                self.update_hybrid_prepared_sha = ""
+            self.update_hybrid_switch.set_sensitive(hybrid_ready and self.update_hybrid_cancel is None)
+            if not hybrid_ready:
+                self.update_hybrid_switch.set_active(False)
+            self.on_hybrid_option()
             staged = self.update_action_state == "reboot"
             source_name = {"production": "生产服务器", "github": "GitHub", "gitee": "Gitee"}.get(
                 status.get("source"), "")
@@ -5627,11 +5697,77 @@ class MingSettings(Adw.ApplicationWindow):
                    if os.access("/usr/local/bin/ming-updates", os.X_OK) else ["ming-update", "check"])
         run_async(command, on_line=line, on_done=done)
 
+    def on_hybrid_option(self, *_):
+        ready = (getattr(self, "update_action_state", "") == "apply"
+                 and getattr(self, "update_pending_type", "") == "major"
+                 and self.update_hybrid_cancel is None)
+        active = ready and self.update_hybrid_switch.get_active()
+        self.update_hybrid_limit.set_sensitive(active)
+        if ready:
+            if active:
+                already = self.update_hybrid_prepared_sha == self.update_manifest_sha256
+                self.update_action_button.set_label("安装已下载更新" if already else "种子加速下载")
+            else:
+                self.update_action_button.set_label("立即更新")
+
+    def cancel_hybrid_download(self, _button):
+        callback = self.update_hybrid_cancel
+        if callback is not None:
+            self.update_hybrid_cancel_button.set_sensitive(False)
+            self.update_status.set_label("正在停止下载与上传…")
+            callback()
+
+    def on_hybrid_download(self):
+        digest = self.update_manifest_sha256
+        cap = (64, 128, 256, 512)[min(3, self.update_hybrid_limit.get_selected())]
+        self.update_hybrid_prepared_sha = ""
+        self.update_action_button.set_sensitive(False)
+        self.update_hybrid_switch.set_sensitive(False)
+        self.update_hybrid_limit.set_sensitive(False)
+        self.update_hybrid_cancel_button.set_sensitive(True)
+        self.update_hybrid_cancel_button.set_visible(True)
+        self.update_bar.set_visible(True)
+        self.update_bar.pulse()
+        self.update_bar.set_text("正在下载并校验…")
+        self.update_status.set_label("正在前台种子下载，不会自动安装或重启。")
+
+        def line(message):
+            if message:
+                self.update_status.set_label(message)
+                self.update_bar.pulse()
+
+        def done(rc):
+            self.update_hybrid_cancel = None
+            self.update_hybrid_cancel_button.set_visible(False)
+            self.update_hybrid_switch.set_sensitive(True)
+            self.update_action_button.set_sensitive(True)
+            self.update_hybrid_limit.set_sensitive(True)
+            if rc == 0 and self.update_manifest_sha256 == digest:
+                self.update_hybrid_prepared_sha = digest
+                self.update_bar.set_fraction(1.0)
+                self.update_bar.set_text("镜像校验完成")
+                self.update_status.set_label("已下载并校验。请点击安装已下载更新并授权；不会自动安装。")
+            else:
+                self.update_hybrid_prepared_sha = ""
+                self.update_bar.set_visible(False)
+                self.update_status.set_label("已取消下载，保留可续传进度。" if rc in (130, 143)
+                                             else "下载未完成，请重试。不会开始安装。")
+            self.on_hybrid_option()
+
+        self.update_hybrid_cancel = run_hybrid_async(
+            ["ming-update", "download", "--p2p-upload-kib", str(cap), "--sha256", digest],
+            on_line=line, on_done=done)
+
     def on_update_apply(self):
         if not self.update_manifest_path or not self.update_manifest_sha256:
             self.update_action_state = "check"
             self.update_action_button.set_label("检查更新")
             self.update_status.set_label("更新清单已过期，请先重新检查更新。")
+            return
+        hybrid = (getattr(self, "update_pending_type", "") == "major"
+                  and self.update_hybrid_switch.get_active())
+        if hybrid and self.update_hybrid_prepared_sha != self.update_manifest_sha256:
+            self.on_hybrid_download()
             return
         self.update_action_button.set_sensitive(False)
         self.update_bar.set_visible(True)
@@ -5670,11 +5806,14 @@ class MingSettings(Adw.ApplicationWindow):
                 self.update_status.set_label("更新未完成：%s" % detail)
                 self.update_action_button.set_sensitive(True)
 
-        run_async([
+        command = [
             "pkexec", "ming-update", "apply",
             "--manifest", self.update_manifest_path,
             "--sha256", self.update_manifest_sha256,
-        ], on_line=line, on_done=done)
+        ]
+        if hybrid:
+            command.append("--reuse-user-download")
+        run_async(command, on_line=line, on_done=done)
 
     # ---- 5. 显示与无障碍（真实 xrandr 模式 + 独立界面大小） ----
     def build_display(self):

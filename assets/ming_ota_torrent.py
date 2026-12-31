@@ -382,7 +382,7 @@ def aria_args(exe,torrent,folder,limit,*,stall=30):
             "--bt-tracker-timeout=15","--max-tries=2","--retry-wait=1","--timeout=20","--connect-timeout=12",
             "--max-overall-upload-limit="+str(limit)+"K","--max-upload-limit="+str(limit)+"K",
             "--bt-max-peers=16","--max-connection-per-server=4","--split=4","--min-split-size=1M",
-            "--enable-rpc=false","--summary-interval=5","--console-log-level=warn","--check-certificate=true",
+            "--enable-rpc=false","--async-dns=false","--summary-interval=5","--console-log-level=warn","--check-certificate=true",
             "--auto-save-interval=1","--dir="+str(folder),"--torrent-file="+str(torrent)]
 
 

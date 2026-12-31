@@ -76,7 +76,9 @@ deploy_ota_bundle_engine() {
         /usr/lib/ming-os/ming_ota_mirrors.py || return 1
     install -o root -g root -m 0644 /tmp/ming-build/assets/ming_ota_torrent.py \
         /usr/lib/ming-os/ming_ota_torrent.py || return 1
-    python3 -m py_compile /usr/lib/ming-os/ming_ota_mirrors.py /usr/lib/ming-os/ming_ota_torrent.py || return 1
+    install -o root -g root -m 0644 /tmp/ming-build/assets/ming_ota_import.py \
+        /usr/lib/ming-os/ming_ota_import.py || return 1
+    python3 -m py_compile /usr/lib/ming-os/ming_ota_mirrors.py /usr/lib/ming-os/ming_ota_torrent.py /usr/lib/ming-os/ming_ota_import.py || return 1
     python3 -m py_compile /usr/lib/ming-os/ming-ota-bundle.py
 }
 
@@ -1514,7 +1516,7 @@ download_update() (
     log_step "下载更新"
     init_config
 
-    local cdir manifest sfile source expected_digest="${1:-}" hybrid_limit="${2:-0}" snapshot
+    local cdir manifest sfile source expected_digest="${1:-}" hybrid_limit="${2:-0}" reuse_uid="${3:-0}" snapshot
     cdir=$(cache_dir)
     manifest="$(find_cached_manifest 2>/dev/null || true)"
     sfile=$(state_file)
@@ -1615,6 +1617,15 @@ download_update() (
     [[ "${retries}" =~ ^[1-5]$ ]] || retries=3
 
     local identity sources candidate_source candidate_manifest_url downloaded_url downloaded_source candidate downloaded=false
+    if [[ "${reuse_uid}" != 0 ]]; then
+        # The privileged path never launches the peer parser. A separate
+        # no-network importer opens only the invoking user's signed basename
+        # and verifies all bytes before replacing the root cache prefix.
+        [[ "${EUID:-$(id -u)}" -eq 0 && "${expected_size}" =~ ^[1-9][0-9]*$ ]] || return 1
+        log_info "导入已下载并校验的普通用户镜像。"
+        python3 -I /usr/lib/ming-os/ming_ota_import.py "${reuse_uid}" "${iso_name}" \
+            "${expected_size}" "${checksum,,}" "${cdir}" || return 1
+    fi
     log_info "正在下载 ${version}"
     rm -f -- "${iso_file}"
     local download_status=0
@@ -2669,7 +2680,7 @@ apply_update() {
     # applies that exact displayed manifest (or refuses if it has changed).
     init_config
     local manifest manifest_sha256 update_type available ready target_version target_build_id already_checked=false restart_after_stage=false
-    local selected_manifest="" selected_sha256="" selected_root_digest=""
+    local selected_manifest="" selected_sha256="" selected_root_digest="" reuse_user_download=false reuse_uid=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --checked)
@@ -2678,6 +2689,11 @@ apply_update() {
                 ;;
             --restart-after-stage)
                 restart_after_stage=true
+                shift
+                ;;
+            --reuse-user-download)
+                [[ "${reuse_user_download}" == false ]] || return 1
+                reuse_user_download=true
                 shift
                 ;;
             --manifest)
@@ -2710,6 +2726,16 @@ apply_update() {
     if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
         log_error "应用更新需要管理员权限。请使用：pkexec ming-update apply"
         return 1
+    fi
+    if [[ "${reuse_user_download}" == true ]]; then
+        # pkexec identifies the authorized ordinary caller. Require the
+        # displayed manifest pin and never turn this into unattended staging.
+        [[ "${PKEXEC_UID:-}" =~ ^[1-9][0-9]{0,9}$ && -n "${selected_manifest}" &&
+           -n "${selected_sha256}" && "${already_checked}" == false && "${restart_after_stage}" == false ]] || {
+            log_error "已下载镜像必须由当前用户明确确认安装。"
+            return 1
+        }
+        reuse_uid="${PKEXEC_UID}"
     fi
     if [[ "${already_checked}" != "true" ]]; then
         log_info "重新确认更新信息，避免使用过期缓存。"
@@ -2761,6 +2787,7 @@ apply_update() {
     fi
     validate_update_route "$(current_version)" "${target_version}" "$(current_build_id)" "${target_build_id}" || return 1
 
+    [[ "${reuse_user_download}" != true || "${update_type}" == major ]] || return 1
     case "${update_type}" in
         patch|minor)
             if apply_manifest_apt_update "${manifest}" "${manifest_sha256}"; then
@@ -2775,7 +2802,7 @@ apply_update() {
             ;;
         major)
             major_ota_allowed || return 1
-            if download_update "${manifest_sha256}" && major_install_with_home_backup; then
+            if download_update "${manifest_sha256}" 0 "${reuse_uid}" && major_install_with_home_backup; then
                 clear_applied_update_cache "${selected_manifest}"
                 if [[ "${restart_after_stage}" == "true" ]] && ! schedule_update_restart; then
                     log_error "更新已准备完成，但自动重启未成功。请手动重启系统。"

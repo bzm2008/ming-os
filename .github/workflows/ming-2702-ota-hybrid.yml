@@ -5,6 +5,8 @@ on:
     paths:
       - 'modules/06_ota_update.sh'
       - 'assets/ming_ota_torrent.py'
+      - 'assets/ming_ota_import.py'
+      - 'tests/test_update27_ui.py'
       - 'assets/ming-settings.py'
       - 'tests/test_ota_hybrid*'
       - 'tests/ota/hybrid_local_acceptance.py'
@@ -20,13 +22,43 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: sudo apt-get update -qq && sudo apt-get -yqq install --no-install-recommends aria2 python3-libtorrent minisign jq python3-pytest wget openssl iproute2
+      - run: sudo apt-get update -qq && sudo apt-get -yqq install --no-install-recommends aria2 python3-libtorrent minisign jq python3-pytest wget openssl iproute2 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth imagemagick fonts-noto-cjk
       - name: Existing signed OTA regression and strict metainfo contracts
         run: |
           set -Eeuo pipefail
           bash -n modules/06_ota_update.sh
-          /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent
+          /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent tests.test_ota_hybrid_import
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups             --no-new-privs env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP"             /usr/bin/python3 -B -m pytest -q -p no:cacheprovider tests/test_ota_domain_migration.py               tests/test_ota_mirror_cli.py tests/test_ota_2641_compatibility.py tests/test_update_single_flow.py
+      - name: Verify the actual ordinary-to-root ISO import without mounting or installing
+        run: |
+          set -Eeuo pipefail
+          uid="$(id -u)"
+          home="$(getent passwd "$uid" | cut -d: -f6)"
+          [[ "$home" == /home/* && ! -e "$home/.cache/ming-update" && ! -L "$home/.cache/ming-update" ]]
+          mkdir -p "$home/.cache"
+          mkdir -m700 "$home/.cache/ming-update"
+          file="$home/.cache/ming-update/ming-os-hybrid-fixture.iso"
+          printf 'isolated signed release bytes' > "$file"
+          chmod 600 "$file"
+          size="$(stat -c %s "$file")"; digest="$(sha256sum "$file" | cut -d' ' -f1)"
+          dest="$RUNNER_TEMP/root-import"
+          sudo install -d -o root -g root -m 0700 "$dest"
+          sudo unshare --net -- /usr/bin/python3 -I assets/ming_ota_import.py "$uid" "$(basename "$file")" "$size" "$digest" "$dest"
+          target="$dest/$(basename "$file").$digest.tmp"
+          [[ "$(sudo sha256sum "$target" | cut -d' ' -f1)" == "$digest" && "$(sudo stat -c '%u:%a' "$target")" == 0:600 ]]
+          printf 'isolated changed release bytes' > "$file"
+          if sudo unshare --net -- /usr/bin/python3 -I assets/ming_ota_import.py "$uid" "$(basename "$file")" "$size" "$digest" "$dest"; then
+            exit 1
+          fi
+          [[ "$(sudo sha256sum "$target" | cut -d' ' -f1)" == "$digest" ]]
+          rm -f -- "$file"
+          rmdir "$home/.cache/ming-update"
+      - name: Real GTK consent button, cancellation, separate authorization
+        run: |
+          set -Eeuo pipefail
+          mkdir "$RUNNER_TEMP/hybrid-ui"
+          MING_UI_EVIDENCE_DIR="$RUNNER_TEMP/hybrid-ui" xvfb-run -a /usr/bin/python3 -B -m unittest -v tests.test_update27_ui
+          test -s "$RUNNER_TEMP/hybrid-ui/hybrid-opt-in.png"
       - name: Real signed CLI, aria2 peer, TLS range, fallback and cancellation
         timeout-minutes: 10
         run: |
@@ -51,6 +83,8 @@ jobs:
         if: always()
         with:
           name: ming-2702-hybrid-client
-          path: ${{ runner.temp }}/hybrid-ota/report.json
+          path: |
+            ${{ runner.temp }}/hybrid-ota/report.json
+            ${{ runner.temp }}/hybrid-ui/hybrid-opt-in.png
           retention-days: 14
           if-no-files-found: warn
