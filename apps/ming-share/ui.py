@@ -4,6 +4,7 @@ import subprocess
 import sys
 import threading
 
+import importlib.util
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -80,6 +81,14 @@ class Window(Adw.ApplicationWindow):
         self.overlay = Adw.ToastOverlay()
         self.set_content(self.overlay)
         header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header)
+        except (ImportError, OSError, AttributeError):
+            pass
         header.set_title_widget(box(image("ming-share.svg", 28), label("手机互传", "brand"),
                                     label("铭传", "sub"), gap=8))
         self.timer = label("", "timer")

@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -IB
 """Ming 软件安装. This process runs as the desktop user; never a privileged loader."""
+import importlib.util
 import argparse
 import concurrent.futures
 import json
@@ -92,6 +93,14 @@ def show(filename, selection=None):
             main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.set_content(main)
             top = Adw.HeaderBar()
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+                csd = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(csd)
+                csd.attach(self, top)
+            except (ImportError, OSError, AttributeError):
+                pass
             top.set_title_widget(Adw.WindowTitle(title="软件安装"))
             top.add_css_class("flat")
             main.append(top)

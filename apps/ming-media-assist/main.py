@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Native local SRT editor and explicit, one-shot Ming account actions."""
+import importlib.util
 import argparse
 import json
 from pathlib import Path
@@ -111,6 +112,14 @@ class Window(Adw.ApplicationWindow):
         Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                                   Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="字幕与摘要", subtitle="媒体助手"))
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header)
+        except (ImportError, OSError, AttributeError):
+            pass
         self.open_button = button("打开文件…", lambda: self.chooser(False))
         header.pack_start(self.open_button)
         self.user = label("Ming 账户", max_width_chars=12, ellipsize=Pango.EllipsizeMode.END)

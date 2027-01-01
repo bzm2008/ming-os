@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Ming Yan preferences and one-shot migration for the native desktop."""
+import importlib.util
 import argparse
 import json
 from pathlib import Path
@@ -77,6 +78,14 @@ def run_window(settings):
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             self.overlay.set_child(body)
             bar = Adw.HeaderBar()
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+                csd = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(csd)
+                csd.attach(self, bar)
+            except (ImportError, OSError, AttributeError):
+                pass
             bar.set_title_widget(Adw.WindowTitle(title="铭言输入法"))
             self.save = Gtk.Button(label="应用", sensitive=False, css_classes=["suggested-action"])
             self.save.connect("clicked", lambda *_: self.apply())

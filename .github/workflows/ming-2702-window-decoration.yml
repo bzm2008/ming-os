@@ -1,0 +1,103 @@
+name: Ming 27 actual native CSD application decorations
+on:
+  push:
+    branches: [dot/2702-window-decoration-20270101]
+    paths: ['tools/qa/windows27/native-csd-apps.py', '.github/workflows/ming-2702-window-decoration.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-window-decoration-20270101'
+    runs-on: ubuntu-24.04
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    timeout-minutes: 12
+    steps:
+      - name: Native Debian toolkit and X11 dependencies on disposable host only
+        run: |
+          set -eu
+          test -f /.dockerenv
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends             ca-certificates git build-essential meson ninja-build pkg-config libcmocka-dev             libxcb1-dev libxcb-res0-dev libxcb-randr0-dev libxcb-render0-dev libxcb-composite0-dev             libxcb-damage0-dev libxcb-xfixes0-dev libfreetype-dev libfontconfig-dev libsystemd-dev             libx11-dev libxkbcommon-dev libpam0g-dev libaudit-dev libcap-ng-dev libselinux1-dev             libcairo2-dev libpango1.0-dev libgtk-4-dev libadwaita-1-dev python3-gi python3-gi-cairo             python3-pil python3-xlib python3-pytest xauth xvfb x11-utils dbus-x11 xdotool             fonts-noto-cjk desktop-file-utils procps adwaita-icon-theme librsvg2-common             python3-pyqt6 gir1.2-gtk-3.0 gir1.2-gstreamer-1.0 gir1.2-poppler-0.18 gir1.2-vte-3.91             gir1.2-flatpak-1.0 python3-jsonschema iproute2 qrencode
+          useradd -m -s /bin/bash mingci
+          install -d -m755 -o mingci -g mingci /home/mingci/evidence
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+          sparse-checkout: |
+            desktop
+            assets/ming-cursors27
+            assets/ming_permissions27.py
+            apps/ming-backup
+            apps/ming-calculator
+            apps/ming-care
+            apps/ming-reader
+            apps/ming-recorder
+            apps/ming-share
+            apps/ming-tools
+            apps/ming-media-assist
+            apps/ming-compat
+            apps/ming-mirrors
+            assets/ming-ime27/main.py
+            assets/ming-permissions.py
+            assets/ming-storage-plan.py
+            assets/ming-toolbox.py
+            tests/test_window_controls27.py
+            tests/test_window_controls27_extended.py
+            tools/qa/windows27
+          sparse-checkout-cone-mode: false
+      - name: Unit regressions and unchanged native Ming WM build
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -m pytest -q -p no:cacheprovider tests/test_window_controls27.py tests/test_window_controls27_extended.py
+          meson setup /tmp/wm-csd-apps desktop --prefix=/usr --libdir=lib -Dtests=true
+          ninja -C /tmp/wm-csd-apps wm/ming-wm
+          cmp <(git -c safe.directory="$PWD" show 5669ed59:desktop/wm/src/wm.c) desktop/wm/src/wm.c
+      - name: Stage only exact product app sources, baseline sample and existing shared helper
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -f /.dockerenv
+          install -Dm755 desktop/shell/ming-shell /usr/bin/ming-shell
+          install -Dm755 desktop/terminal/ming-term /usr/bin/ming-term
+          install -Dm644 desktop/terminal/ming_terminal.py /usr/lib/ming-os/ming_terminal.py
+          cp -a desktop/shell/ming_shell /usr/lib/ming-os/
+          for component in window-controls.css window_controls.py; do
+            install -Dm644 "assets/ming-cursors27/$component" "/usr/local/lib/ming-os/ming-cursors27/$component"
+          done
+          for app in ming-calculator ming-care ming-backup ming-reader ming-recorder ming-share ming-tools ming-media-assist ming-compat;do
+            cp -a "apps/$app" "/usr/local/lib/ming-os/$app"
+          done
+          for app in ming-recorder ming-share;do
+            install -m644 assets/ming_permissions27.py "/usr/local/lib/ming-os/$app/"
+          done
+          install -d -m755 /tmp/ming-csd-baseline
+          cp -a apps/ming-calculator /tmp/ming-csd-baseline/
+          git -c safe.directory="$PWD" show 5669ed59:apps/ming-calculator/main.py >/tmp/ming-csd-baseline/ming-calculator/main.py
+      - name: Real application entrypoints, actual pixel colors and mouse/keyboard controls
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          failed=0
+          for scene in normal large contrast; do
+            scale=1; dim=1280x900; theme=Adwaita
+            if [[ $scene == large ]];then scale=2;dim=2560x1800;fi
+            if [[ $scene == contrast ]];then theme=HighContrast;fi
+            home=$(mktemp -d /tmp/ming-csd-apps-${scene}-XXXXXX);chown mingci:mingci "$home"
+            install -d -m700 -o mingci -g mingci "$home/runtime"
+            mkdir -p "/home/mingci/evidence/$scene";chown mingci:mingci "/home/mingci/evidence/$scene"
+            if ! timeout -k 5s 180s runuser -u mingci -- env -i PATH=/usr/bin:/bin HOME="$home"                 XDG_CONFIG_HOME="$home/.config" XDG_RUNTIME_DIR="$home/runtime" XDG_SESSION_TYPE=x11                 MING_DISPOSABLE_X11=1 GDK_BACKEND=x11 GDK_SCALE="$scale" GSK_RENDERER=cairo                 GTK_THEME="$theme" GTK_A11Y=none LANG=C.UTF-8 SHELL=/bin/bash PYTHONDONTWRITEBYTECODE=1                 xvfb-run -a -s "-screen 0 ${dim}x24 -nolisten tcp -noreset" dbus-run-session --                 python3 -B tools/qa/windows27/native-csd-apps.py /tmp/wm-csd-apps/wm/ming-wm                   "/home/mingci/evidence/$scene" "$scene" /tmp/ming-csd-baseline;then
+              failed=1
+              find "/home/mingci/evidence/$scene" -name '*.log' -type f -exec tail -8 {} \; || true
+            fi
+          done
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-csd-windows
+          path: /home/mingci/evidence/
+          retention-days: 5
+          if-no-files-found: warn

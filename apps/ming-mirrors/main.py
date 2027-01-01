@@ -1,4 +1,5 @@
 #!/usr/bin/python3 -I
+import importlib.util
 from pathlib import Path
 import sys
 import subprocess
@@ -19,7 +20,16 @@ def ui():
             return
         window=Adw.ApplicationWindow(application=app,title='软件源',default_width=690,default_height=580)
         view=Adw.ToolbarView()
-        view.add_top_bar(Adw.HeaderBar())
+        header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(window, header)
+        except (ImportError, OSError, AttributeError):
+            pass
+        view.add_top_bar(header)
         window.set_content(view)
         scroll=Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         view.set_content(scroll)

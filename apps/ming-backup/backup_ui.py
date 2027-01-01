@@ -4,6 +4,7 @@ from pathlib import Path
 import threading
 import time
 
+import importlib.util
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -95,6 +96,14 @@ class Window(Adw.ApplicationWindow):
         self.theme_id = self.theme.connect("notify::dark", self.theme_changed)
         self.theme_changed()
         header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header)
+        except (ImportError, OSError, AttributeError):
+            pass
         self.logo = Gtk.Image(pixel_size=31)
         header.pack_start(box(self.logo, label("铭备", "brand"), gap=4))
         self.nav = box(css="nav", gap=0, valign=Gtk.Align.CENTER)

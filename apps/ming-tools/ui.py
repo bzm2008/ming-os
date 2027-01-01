@@ -1,4 +1,5 @@
 """Single-session GTK4 shell with lazy page construction."""
+import importlib.util
 from pathlib import Path
 import os
 import sqlite3
@@ -146,6 +147,14 @@ class Window(Adw.ApplicationWindow):
         self.rail.append(Gtk.Box(vexpand=True))
         self.rail.append(mountains)
         self.header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, self.header)
+        except (ImportError, OSError, AttributeError):
+            pass
         self.heading = label("", "heading")
         self.header.set_title_widget(self.heading)
         self.stack = Gtk.Stack(hhomogeneous=False, vhomogeneous=False, vexpand=True, hexpand=True,
