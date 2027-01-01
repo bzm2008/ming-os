@@ -6,6 +6,14 @@ set -Eeuo pipefail
    $(uname -m) == x86_64 && -d /src && -d /out && ! -e /opt/ming-hybrid ]]
 [[ "$(getconf GNU_LIBC_VERSION)" == "glibc 2.31" ]]
 export DEBIAN_FRONTEND=noninteractive
+# Bullseye is archived. Use official signed archive metadata only for
+# glibc compatibility build container; no archived OS package is deployed.
+mkdir -p /etc/apt/sources.list.d
+find /etc/apt/sources.list.d -maxdepth 1 -type f -name '*.sources' -delete
+cat >/etc/apt/sources.list <<'APT'
+deb [check-valid-until=no] http://archive.debian.org/debian bullseye main
+deb [check-valid-until=no] http://archive.debian.org/debian-security bullseye-security main
+APT
 apt-get -qq -o Acquire::Retries=3 update
 apt-get -yqq --no-install-recommends install -o Acquire::Retries=3 ca-certificates curl xz-utils gnupg binutils file python3 libstdc++6 build-essential pkg-config
 mkdir -p /tmp/ming-runtime-check/bundle/{runtime,app,meta}
