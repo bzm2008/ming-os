@@ -103,11 +103,11 @@ def creation(root):
     for folder in ("etc", STATE, "home"):
         directory(root/folder)
     build = json.loads(read(root/"etc/ming-os-build.json"))
-    require(build["version"] == "27.0.1" and build["profile"] == "release-candidate" and
+    require(build["version"] == "27.0.2" and build["profile"] == "release-candidate" and
             build["release_eligible"] is True and build["architecture"] == "amd64" and
             re.fullmatch("[a-f0-9]{40}", build["source_commit"]) and
-            re.fullmatch("2701-release-" + build["source_commit"][:12] + "-[0-9]{8}T[0-9]{6}Z", build["build_id"]))
-    require(read(root/"etc/ming-version").strip() == b"27.0.1")
+            re.fullmatch("2702-release-" + build["source_commit"][:12] + "-[0-9]{8}T[0-9]{6}Z", build["build_id"]))
+    require(read(root/"etc/ming-version").strip() == b"27.0.2")
     home = root/"home"
     proof = json.loads(read(root/STATE/"empty-home.json"))
     require(proof["build_id"] == build["build_id"] and proof["home_inode"] == home.stat().st_ino

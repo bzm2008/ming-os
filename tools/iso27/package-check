@@ -173,6 +173,10 @@ python3 -IB tools/iso27/printer-profile --check "$root"
 cmp tools/iso27/ming-install "$root/usr/local/bin/ming-install"
 cmp tools/iso27/owner/install "$root/usr/libexec/ming-owner-install"
 cmp tools/iso27/owner/owner.py "$root/usr/libexec/ming-owner-init"
+cmp desktop/greeter/lightdm27/touch27.py "$root/usr/lib/ming-os/lightdm27/touch27.py"
+for item in notify_center27 notifications notify_model dock_hover27; do
+    cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
+done
 cmp tools/iso27/owner/view.py "$root/usr/libexec/ming-owner-view"
 cmp tools/iso27/owner/ming-owner-setup.service "$root/usr/lib/systemd/system/ming-owner-setup.service"
 for path in /etc/ming-update/owner-{pending,claimed}.json /etc/systemd/system/graphical.target.wants/ming-owner-setup.service; do

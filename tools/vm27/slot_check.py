@@ -141,7 +141,7 @@ def check(vm):
             counts['child_exits']=sl.count(b'event=exit')
             print('Shortcut counts',counts,flush=True)
             (vm.out/'shortcut-counts.json').write_text(json.dumps(counts,indent=2))
-            if build['version'] in ('27.0.0-beta.3', '27.0.0-rc.1', '27.0.0-rc.2', '27.0.0-rc.3', '27.0.0', '27.0.1'):
+            if build['version'] in ('27.0.0-beta.3', '27.0.0-rc.1', '27.0.0-rc.2', '27.0.0-rc.3', '27.0.0', '27.0.1', '27.0.2'):
                 enrollment=json.loads(read_home('/.ming-first-run/installation.json'))
                 answer=read_home('/.ming-first-run/answer')
                 completed=json.loads(read_home('/'+owner+'/.config/ming/settings.json'))['oobe']

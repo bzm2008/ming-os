@@ -18,6 +18,7 @@ CANDIDATES = {
     (PROFILE, 'refs/heads/codex/ming-os-27-rc3'): (VERSION, '2700-rc3'),
     ('release-candidate', 'refs/heads/codex/ming-os-27-release'): ('27.0.0', '2700-release'),
     ('release-candidate', 'refs/heads/codex/ming-os-27-0-1'): ('27.0.1', '2701-release'),
+    ('release-candidate', 'refs/heads/codex/ming-os-27-0-2'): ('27.0.2', '2702-release'),
 }
 BASE = 'debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f'
 OTA = 'a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a'
@@ -32,6 +33,12 @@ FORBIDDEN = (
     'var/lib/systemd/random-seed', 'tmp/ming-build', 'usr/sbin/policy-rc.d',
 )
 MUST_MATCH = {
+    'usr/lib/ming-os/lightdm27/touch27.py': 'desktop/greeter/lightdm27/touch27.py',
+    'usr/lib/ming-os/ming_shell/dock_hover27.py': 'desktop/shell/ming_shell/dock_hover27.py',
+    'usr/lib/ming-os/ming_shell/notify_center27.py': 'desktop/shell/ming_shell/notify_center27.py',
+    'usr/lib/ming-os/ming_shell/notifications.py': 'desktop/shell/ming_shell/notifications.py',
+    'usr/lib/ming-os/ming_shell/notify_model.py': 'desktop/shell/ming_shell/notify_model.py',
+    'usr/lib/ming-os/ming_shell/taskbar27.py': 'desktop/shell/ming_shell/taskbar27.py',
     'usr/lib/ming-os/ming_shell/sounds27.py': 'desktop/shell/ming_shell/sounds27.py',
     'usr/lib/ming-os/ming_shell/sound_events27.py': 'desktop/shell/ming_shell/sound_events27.py',
     'usr/local/bin/ming-settings': 'assets/ming-settings.py',

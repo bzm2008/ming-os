@@ -61,10 +61,10 @@ def ready(owner):
         user[2:4] = [str(os.getuid()), str(os.getgid())]
         return user, setup, shadow
     owner.identity = identity
-    build = dict(version="27.0.1", profile="release-candidate", architecture="amd64",
-                 build_id="2701-release-"+"a"*12+"-20261231T000000Z", source_commit="a"*40, release_eligible=True)
+    build = dict(version="27.0.2", profile="release-candidate", architecture="amd64",
+                 build_id="2702-release-"+"a"*12+"-20261231T000000Z", source_commit="a"*40, release_eligible=True)
     put(root/"etc/ming-os-build.json", build)
-    put(root/"etc/ming-version", "27.0.1\n")
+    put(root/"etc/ming-version", "27.0.2\n")
     put(root/"etc/hostname", "ming-0123abef\n")
     put(root/"etc/hosts", owner.hosts("ming-0123abef"))
     put(root/"etc/ming-ota-slot", "A\n")

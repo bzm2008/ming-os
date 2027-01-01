@@ -2,7 +2,7 @@
 # Executed by the guided Calamares job, never by a login or OTA service.
 set -Eeuo pipefail
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-[[ $EUID == 0 && $# == 0 && $(cat /etc/ming-version) == 27.0.1 ]]
+[[ $EUID == 0 && $# == 0 && $(cat /etc/ming-version) == 27.0.2 ]]
 grep -qw boot=live /proc/cmdline
 test -s /run/live/medium/live/filesystem.squashfs
 target=$(/usr/local/sbin/ming-installer-verify receipt --field target)

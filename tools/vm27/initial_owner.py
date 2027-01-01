@@ -26,7 +26,8 @@ def detect(iso):
     if not any(key in files for key in COMPONENTS):
         return False
     build = json.loads((iso.parent/'build.json').read_bytes())
-    require(profile.is_file() and not profile.is_symlink() and iso.name=='ming-os-27.0.1-amd64.iso'
+    require(profile.is_file() and not profile.is_symlink() and build['version'] in ('27.0.1','27.0.2')
+            and iso.name=='ming-os-'+build['version']+'-amd64.iso'
             and data.get('compressed_readback') is True and data.get('qa_hooks_installed') is False
             and data['embedded']=={k:v for k,v in build.items() if k not in ('iso_size','iso_sha256')}
             and build['source_commit']==os.environ.get('CANDIDATE_SHA')

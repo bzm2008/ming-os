@@ -83,7 +83,7 @@ ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
 version=$(cat tools/iso27/version)
 if [[ $MING_ISO_PROFILE == release-candidate ]]; then
-    [[ $version == 27.0.0 || $version == 27.0.1 ]]
+    [[ $version == 27.0.0 || $version == 27.0.1 || $version == 27.0.2 ]]
     title="Ming OS $version"
 else
     [[ $version =~ ^27[.]0[.]0-(alpha|beta|rc)[.]([0-9]{1,2})$ ]]

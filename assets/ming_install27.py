@@ -71,7 +71,7 @@ def _media_version():
         return "27.0.0"
     except (OSError, UnicodeError):
         return "27"
-    return version if version in ("27.0.0", "27.0.1") else "27"
+    return version if version in ("27.0.0", "27.0.1", "27.0.2") else "27"
 
 
 MEDIA_VERSION = _media_version()

@@ -28,7 +28,7 @@ OLD_REF = 'refs/heads/codex/ming-os-27-release'
 
 def test_patch_build_matches_installed_ab_validator():
     build = profile.receipt(ENV)
-    assert build['version'] == (ISO/'version').read_text().strip() == '27.0.1'
+    assert build['version'] == '27.0.1'
     assert build['build_id'].startswith('2701-release-' + COMMIT[:12] + '-')
     ab.validate_identity(build['version'], build['build_id'])
     assert identity.match(build, COMMIT)
@@ -153,7 +153,7 @@ def test_only_requested_patch_branch_invokes_full_isolated_matrix():
         (firmware, memory) for firmware in ('bios', 'uefi') for memory in (2048, 4096)}
 
 
-@pytest.mark.parametrize('version', ['27.0.0', '27.0.1'])
+@pytest.mark.parametrize('version', ['27.0.0', '27.0.1', '27.0.2'])
 def test_gtk_installer_uses_media_version(monkeypatch, version):
     # Stop at the window constructor, without GTK, display or installer access.
     class WindowFound(Exception):

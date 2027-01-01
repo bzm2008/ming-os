@@ -9,7 +9,7 @@ MING_OS_VERSION=$(cat iso27/version)
 case "$MING_ISO_PROFILE" in
     release-candidate)
         case "$MING_BUILD_REF:$MING_OS_VERSION" in
-            refs/heads/codex/ming-os-27-release:27.0.0|refs/heads/codex/ming-os-27-0-1:27.0.1) ;;
+            refs/heads/codex/ming-os-27-release:27.0.0|refs/heads/codex/ming-os-27-0-1:27.0.1|refs/heads/codex/ming-os-27-0-2:27.0.2) ;;
             *) exit 64 ;;
         esac ;;
     beta-candidate) [[ $MING_OS_VERSION == 27.0.0-rc.3 ]] ;;

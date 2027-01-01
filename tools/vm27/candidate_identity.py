@@ -8,7 +8,9 @@ BETA = '27.0.0-rc.3'
 RELEASE = '27.0.0'
 PATCH = '27.0.1'
 PATCH_REF = 'refs/heads/codex/ming-os-27-0-1'
-PROFILES = {BETA: 'beta-candidate', RELEASE: 'release-candidate', PATCH: 'release-candidate'}
+PATCH_REFS = {PATCH: PATCH_REF, '27.0.2': 'refs/heads/codex/ming-os-27-0-2'}
+PROFILES = {BETA: 'beta-candidate', RELEASE: 'release-candidate',
+            **{version:'release-candidate' for version in PATCH_REFS}}
 OLDER = ('27.0.0-beta.1', '27.0.0-beta.2', '27.0.0-beta.3', '27.0.0-rc.1', '27.0.0-rc.2')
 INSTALLER_ISOS = frozenset(f'ming-os-{version}-amd64.iso'
                            for version in (*OLDER, *PROFILES) if version != '27.0.0-beta.1')
@@ -40,8 +42,8 @@ def verify_profile(folder, receipt):
     folder = Path(folder)
     audit = json.loads((folder/'profile.json').read_bytes())
     inventory = (folder/'sources/manifest.json').read_bytes()
-    if receipt['version'] == PATCH:
-        if not (audit.get('source_ref') == PATCH_REF and audit.get('legal_review_complete') is False
+    if receipt['version'] in PATCH_REFS:
+        if not (audit.get('source_ref') == PATCH_REFS[receipt['version']] and audit.get('legal_review_complete') is False
                 and audit.get('live_efi_sha256') == hashlib.sha256((folder/'live-efi.json').read_bytes()).hexdigest()
                 and audit.get('boot_payloads_sha256') ==
                 hashlib.sha256((folder/'sources/boot-payloads.json').read_bytes()).hexdigest()):
