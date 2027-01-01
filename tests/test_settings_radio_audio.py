@@ -529,6 +529,7 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         view.get_mapped = lambda: view.mapped
         window = types.SimpleNamespace(
             wifi_hotplug_fingerprint=current[0], radio_session=state(),
+            radio_dirty={"wifi": False},
             network_page=Page(), wifi_hotplug_view=view, wifi_editor=None,
             wifi_connect_busy=False, wifi_toggle_busy=False,
             on_wifi_status_refresh=lambda _: probes.append("refresh"))
@@ -556,6 +557,109 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         self.assertEqual(["refresh", "refresh"], probes)
         window.radio_session.invalidate()
         self.assertFalse(poll(window))
+
+    def test_bluetooth_fingerprint_notices_kernel_controller_add_remove(self):
+        wifi = executable_function("wifi_hardware_fingerprint", {"Path": pathlib.Path})
+        fingerprint = executable_function("bluetooth_hardware_fingerprint", {
+            "Path": pathlib.Path, "wifi_hardware_fingerprint": wifi})
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            usb, hci = root / "usb", root / "bluetooth"
+            usb.mkdir()
+            before = fingerprint(usb, hci)
+            self.assertIsNotNone(before)
+            hci.mkdir()
+            self.assertEqual(before, fingerprint(usb, hci))
+            (hci / "hci0").mkdir()
+            self.assertNotEqual(before, fingerprint(usb, hci))
+            (hci / "hci0").rmdir()
+            self.assertEqual(before, fingerprint(usb, hci))
+            self.assertIsNone(fingerprint(root / "absent", hci))
+
+    def test_radio_service_events_defer_and_coalesce_until_visible_idle(self):
+        probes = []
+        radio_events = executable_function("on_radio_bus_change", class_name="MingSettings")
+        wifi_poll = executable_function("poll_wifi_hotplug", {
+            "wifi_hardware_fingerprint": lambda: ("unchanged",),
+        }, "MingSettings")
+        bt_poll = executable_function("poll_bluetooth_hotplug", {
+            "bluetooth_hardware_fingerprint": lambda: ("unchanged",),
+        }, "MingSettings")
+        poll_both = executable_function("poll_radio_hotplug", class_name="MingSettings")
+        state = generation_state_type()
+        wifi_view = types.SimpleNamespace(mapped=True)
+        wifi_view.get_mapped = lambda: wifi_view.mapped
+        bt_view = types.SimpleNamespace(mapped=False)
+        bt_view.get_mapped = lambda: bt_view.mapped
+        window = types.SimpleNamespace(
+            radio_session=state(), radio_sleeping=False,
+            radio_dirty={"wifi": False, "bluetooth": False}, network_page=Page(),
+            wifi_hotplug_view=wifi_view, bluetooth_hotplug_view=bt_view,
+            wifi_editor=object(), wifi_connect_busy=False, wifi_toggle_busy=False,
+            bt_busy=False, wifi_hotplug_fingerprint=("unchanged",),
+            bluetooth_hotplug_fingerprint=("unchanged",),
+            on_wifi_status_refresh=lambda _: probes.append("wifi"),
+            refresh_bluetooth_status=lambda: probes.append("bluetooth"))
+        window.network_page.root = window
+        window.poll_wifi_hotplug = lambda: wifi_poll(window)
+        window.poll_bluetooth_hotplug = lambda: bt_poll(window)
+
+        def emit(path, signal, payload):
+            radio_events(window, None, None, path, None, signal,
+                         types.SimpleNamespace(unpack=lambda: payload))
+
+        emit("/org/freedesktop/NetworkManager/Devices/1", "StateChanged", (30, 20, 0))
+        emit("/org/bluez/hci0/dev_01", "PropertiesChanged", ("org.bluez.Device1", {"RSSI": -40}, []))
+        self.assertFalse(window.radio_dirty["bluetooth"])
+        emit("/org/bluez/hci0/dev_01", "PropertiesChanged", ("org.bluez.Device1", {"Connected": True}, []))
+        emit("/org/bluez/hci0", "PropertiesChanged", ("org.bluez.Adapter1", {}, ["Powered"]))
+        poll_both(window)
+        self.assertEqual([], probes)
+        self.assertEqual({"wifi": True, "bluetooth": True}, window.radio_dirty)
+        window.wifi_editor = None
+        bt_view.mapped = True
+        window.radio_sleeping = True
+        poll_both(window)
+        self.assertEqual([], probes)
+        window.radio_sleeping = False
+        poll_both(window)
+        poll_both(window)
+        self.assertEqual(["wifi", "bluetooth"], probes)
+        emit("/org/freedesktop/DBus", "NameOwnerChanged", ("org.bluez", ":1.12", ""))
+        window.bt_busy = True
+        poll_both(window)
+        self.assertEqual(["wifi", "bluetooth"], probes)
+        window.bt_busy = False
+        poll_both(window)
+        self.assertEqual(["wifi", "bluetooth", "bluetooth"], probes)
+        window.radio_session.invalidate()
+        self.assertFalse(poll_both(window))
+
+    def test_bluetooth_hot_unplug_refreshes_even_without_service_event(self):
+        current = [("initial",)]
+        probes = []
+        poll = executable_function("poll_bluetooth_hotplug", {
+            "bluetooth_hardware_fingerprint": lambda: current[0],
+        }, "MingSettings")
+        window = types.SimpleNamespace(network_page=Page(), bt_busy=False,
+                                       bluetooth_hotplug_view=types.SimpleNamespace(get_mapped=lambda: True),
+                                       bluetooth_hotplug_fingerprint=current[0],
+                                       radio_dirty={"bluetooth": False},
+                                       refresh_bluetooth_status=lambda: probes.append("refresh"))
+        window.network_page.root = window
+        current[0] = ("adapter-added",)
+        poll(window)
+        self.assertEqual(["refresh"], probes)
+        current[0] = None
+        poll(window)
+        self.assertEqual(["refresh"], probes)
+        current[0] = ("initial",)
+        window.bt_busy = True
+        poll(window)
+        self.assertEqual(["refresh"], probes)
+        window.bt_busy = False
+        poll(window)
+        self.assertEqual(["refresh", "refresh"], probes)
 
     def test_wifi_missing_backend_is_not_no_hardware(self):
         snapshot = executable_function("wifi_diagnostic_snapshot", {

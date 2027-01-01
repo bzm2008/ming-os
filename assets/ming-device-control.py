@@ -154,10 +154,10 @@ def c_locale_command(command):
     return [*C_LOCALE_PREFIX, *command]
 
 
-def wifi_rfkill_state(output):
+def radio_rfkill_state(output, radio_type):
     """Do not treat one radio's switch as the state of every radio."""
     output = output or ""
-    blocks = re.split(r"(?m)^\d+:\s*[^\n]+:\s*Wireless LAN\s*$", output)[1:]
+    blocks = re.split(r"(?im)^\d+:\s*[^\n]+:\s*" + re.escape(radio_type) + r"\s*$", output)[1:]
     states = []
     for block in blocks:
         soft = re.search(r"Soft blocked:\s*(yes|no)\b", block, re.I)
@@ -170,6 +170,10 @@ def wifi_rfkill_state(output):
     if states:
         return all(states), any(states) and not all(states)
     return bool(re.search(r"(?:Soft|Hard) blocked:\s*yes", output, re.I)), False
+
+
+def wifi_rfkill_state(output):
+    return radio_rfkill_state(output, "Wireless LAN")
 
 
 def usb_diagnostic_evidence(wireless, suspicious, inventory, topology):
@@ -275,8 +279,9 @@ def classify_wifi(
         detail = "，".join("%s (%s)" % item for item in wifi_devices)
     elif firmware_output.strip():
         state = "firmware_missing"
-        title = "无线硬件缺少固件"
-        detail = firmware_output.strip()
+        title = "无线固件加载失败记录"
+        detail = ("本次开机日志中有无线固件加载失败记录，可能来自已经移除的设备；"
+                  "请核对当前设备和驱动。\n" + firmware_output.strip())
     elif bridge_bound:
         state = "driver_interface_missing"
         title = "Broadcom 无线桥已绑定，尚无可用无线接口"
@@ -337,13 +342,14 @@ def classify_wifi(
                 label, item["id"], item["description"], binding)
         other = [item["id"] for item in usb_evidence
                  if item["kind"] == "enumerated_only"]
-        if other and state != "ready":
+        if other:
             detail += "\n其他 USB 枚举 ID（类型未确认）：" + "、".join(other[:12])
             if len(other) > 12:
                 detail += "…"
-        if hints or (other and state != "ready"):
-            detail += ("\nUSB 枚举或驱动绑定不代表无线接口可用；"
-                       "以上 PCI/b43 固件诊断不能代替 USB 网卡诊断。")
+        if hints or other:
+            detail += "\nUSB 枚举或驱动绑定不代表无线接口可用。"
+            if broadcom_pci:
+                detail += "内置 PCI/b43 固件诊断不能代替 USB 网卡诊断。"
     if network_error:
         detail = "%s NetworkManager: %s" % (detail, network_error)
     return {
@@ -1395,12 +1401,39 @@ class DeviceController:
         return "\n".join(
             line for line in (output or "").splitlines() if pattern.search(line))
 
+    def _wifi_interface_hardware(self, ifname):
+        """Identify the current physical parent without reading MACs or serials."""
+        if not IFNAME_PATTERN.fullmatch(ifname):
+            return {"bus": "unknown", "id": "", "driver": ""}
+        try:
+            device = (self.net_root / ifname / "device").resolve(strict=True)
+            driver_path = device / "driver"
+            driver = driver_path.readlink().name if driver_path.is_symlink() else ""
+            for parent in (device, *device.parents):
+                subsystem = parent / "subsystem"
+                bus = subsystem.readlink().name if subsystem.is_symlink() else ""
+                if bus and bus not in {"usb", "pci", "bcma", "ssb"}:
+                    break
+                if bus == "usb" and (parent / "idVendor").is_file():
+                    vendor = (parent / "idVendor").read_text().strip()
+                    product = (parent / "idProduct").read_text().strip()
+                    if re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", vendor + ":" + product):
+                        return {"bus": "usb", "id": (vendor + ":" + product).lower(), "driver": driver}
+                if bus == "pci":
+                    vendor = (parent / "vendor").read_text().strip().removeprefix("0x")
+                    product = (parent / "device").read_text().strip().removeprefix("0x")
+                    if re.fullmatch(r"[0-9a-fA-F]{4}:[0-9a-fA-F]{4}", vendor + ":" + product):
+                        return {"bus": "pci", "id": (vendor + ":" + product).lower(), "driver": driver}
+        except (OSError, RuntimeError):
+            pass
+        return {"bus": "unknown", "id": "", "driver": ""}
+
     def wifi_status(self):
         nm_rc, nm_output, nm_error = self._run_c(
             ["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"])
         devices = []
-        for line in nm_output.splitlines():
-            fields = line.split(":", 2)
+        for line in (nm_output if nm_rc == 0 else "").splitlines():
+            fields = split_nmcli_terse(line)
             if len(fields) == 3 and fields[1] == "wifi":
                 devices.append((fields[0], fields[2]))
 
@@ -1414,7 +1447,7 @@ class DeviceController:
             "firmware.*(failed|missing|not found)|failed to load.*firmware",
             "-n", "8",
         ])
-        return classify_wifi(
+        status = classify_wifi(
             wifi_devices=devices,
             pci_output=self._wireless_pci(pci_all),
             usb_output=self._wireless_usb(usb_all),
@@ -1426,6 +1459,19 @@ class DeviceController:
             usb_inventory_output=usb_all if usb_rc == 0 else "",
             usb_tree_output=usb_tree if tree_rc == 0 else "",
         )
+        status["interfaces"] = []
+        for name, state in devices:
+            hardware = self._wifi_interface_hardware(name)
+            status["interfaces"].append({"name": name, "state": state, **hardware})
+            if hardware["id"]:
+                status["detail"] += "\n无线接口 %s：%s %s（%s）" % (
+                    name, hardware["bus"].upper(), hardware["id"], hardware["driver"] or "驱动未确认")
+        if (status["available"] and "14e4:4359" in pci_all.lower() and status["interfaces"]
+                and all(item["bus"] != "unknown" and item["id"] != "14e4:4359"
+                        for item in status["interfaces"])):
+            status["detail"] += ("\n现有无线接口来自其他设备；尚未发现 BCM43228（14e4:4359）的无线接口。"
+                                 "可保持现有连接，并在应用商店检查适用于该内置网卡的 Debian 官方固件安装器。")
+        return status
 
     def wifi_scan(self):
         command = [
@@ -1987,8 +2033,12 @@ class DeviceController:
         pattern = re.compile(r"^Controller[ \t]+([0-9A-F:]+)(?:[ \t]+(.*))?$", re.I | re.M)
         match = pattern.search(show_output or "") or pattern.search(list_output or "")
         present = match is not None
+        ids = {item.group(1).upper() for item in pattern.finditer(list_output or "")}
+        if match:
+            ids.add(match.group(1).upper())
         return {
             "present": present,
+            "count": len(ids),
             "powered": bool(present and re.search(r"^\s*Powered:\s*yes\s*$", show_output or "", re.I | re.M)),
             "id": match.group(1) if match else "",
             "model": (match.group(2) or "").strip() if match else "",
@@ -2016,7 +2066,8 @@ class DeviceController:
         if not BSSID_PATTERN.fullmatch(address or "") or not BSSID_PATTERN.fullmatch(controller_id or ""):
             return "设备信息已失效，请刷新。"
         status = self.bluetooth_status()
-        if status["state"] != "ready" or status["controller"]["id"] != controller_id:
+        if (status["state"] != "ready" or status["controller"]["id"] != controller_id
+                or status["controller"].get("count", 1) != 1):
             return "蓝牙控制器已变化或不可用，请刷新后再试。"
 
         def connected():
@@ -2044,6 +2095,7 @@ class DeviceController:
     def bluetooth_status(self):
         pci_rc, pci_output, _pci_error = self._run_c(["lspci", "-nnk"])
         usb_rc, usb_output, _usb_error = self._run_c(["lsusb"])
+        tree_rc, usb_tree, _tree_error = self._run_c(["lsusb", "-t"])
         _modules_rc, modules_output, _modules_error = self._run_c(["lsmod"])
         _rfkill_rc, rfkill_output, _rfkill_error = self._run_c([RFKILL, "list", "bluetooth"])
         active_rc, active_output, _active_error = self._run_c(
@@ -2065,7 +2117,16 @@ class DeviceController:
         suspected_hardware = self._bluetooth_usb_suspects(usb_output)
         modules = self._bluetooth_modules(modules_output)
         firmware_evidence = self._bluetooth_firmware(firmware_output)
+        usb_evidence = usb_diagnostic_evidence("", "", usb_output if not usb_rc else "",
+                                               usb_tree if not tree_rc else "")
+        known_usb = {item["id"] for item in hardware + suspected_hardware if item["bus"] == "usb"}
+        for item in usb_evidence:
+            if item["id"] not in known_usb and any(driver in BLUETOOTH_MODULES for driver in item["drivers"]):
+                suspected_hardware.append({"bus": "usb", "id": item["id"],
+                                           "model": item["description"] or item["id"]})
+        all_blocked, partially_blocked = radio_rfkill_state(rfkill_output, "Bluetooth")
         rfkill = {
+            "partially_blocked": partially_blocked,
             "soft_blocked": bool(re.search(r"Soft blocked:\s*yes", rfkill_output or "", re.I)),
             "hard_blocked": bool(re.search(r"Hard blocked:\s*yes", rfkill_output or "", re.I)),
         }
@@ -2102,7 +2163,7 @@ class DeviceController:
             title = "未检测到蓝牙硬件"
             detail = "当前设备没有可用的蓝牙 USB、PCI 或控制器记录。"
             action = "none"
-        elif rfkill["soft_blocked"] or rfkill["hard_blocked"]:
+        elif all_blocked:
             state = "rfkill_blocked"
             title = "蓝牙已被禁用"
             detail = "请解除蓝牙的 rfkill 软件或硬件阻止。"
@@ -2114,8 +2175,9 @@ class DeviceController:
             action = "install_driver"
         elif firmware_evidence and not controller["present"]:
             state = "firmware_missing"
-            title = "蓝牙硬件缺少固件"
-            detail = "；".join(firmware_evidence)
+            title = "蓝牙固件加载失败记录"
+            detail = ("本次开机日志中有蓝牙固件加载失败记录，可能来自已经移除的设备。"
+                      "请核对当前设备和驱动。" + "；".join(firmware_evidence))
             action = "install_firmware"
         elif not service["active"] and active_output.strip() not in {"inactive", "failed"}:
             state = "diagnostic_unavailable"
@@ -2127,7 +2189,7 @@ class DeviceController:
             title = "蓝牙服务未运行"
             detail = "bluetooth.service 未处于 active 状态。"
             action = "start_service"
-        elif (show_rc or not controller["present"] or
+        elif (list_rc or show_rc or not controller["present"] or
               not re.search(r"^\s*Powered:\s*(?:yes|no)\s*$", show_output, re.I | re.M)):
             state = "diagnostic_unavailable"
             title = "蓝牙控制器尚未就绪"
@@ -2144,8 +2206,25 @@ class DeviceController:
             detail = "蓝牙控制器已开启，可以连接设备。"
             action = "none"
 
+        if partially_blocked:
+            detail += "\n部分蓝牙射频被阻止；未阻止的控制器仍可工作。"
+        if controller["count"] > 1:
+            detail += "\n发现多个控制器，当前状态对应默认控制器；请在蓝牙设备管理器选择具体控制器。"
+        bluetooth_ids = {item["id"] for item in hardware + suspected_hardware if item["bus"] == "usb"}
+        for item in usb_evidence:
+            if item["id"] in bluetooth_ids or any(driver in BLUETOOTH_MODULES for driver in item["drivers"]):
+                binding = "、".join(item["drivers"]) or (
+                    "接口驱动未绑定" if item["unbound_interface"] else "接口驱动未确认")
+                detail += "\nUSB 蓝牙设备线索：%s（%s）" % (item["id"], binding)
+        if usb_evidence:
+            unknown = [item["id"] for item in usb_evidence if item["id"] not in bluetooth_ids]
+            if unknown:
+                detail += "\n其他 USB 枚举 ID（类型未确认）：" + "、".join(unknown[:12])
+                if len(unknown) > 12:
+                    detail += "…"
         return {
             "state": state,
+            "usb_diagnostics": usb_evidence,
             "hardware": hardware,
             "suspected_hardware": suspected_hardware,
             "modules": modules,

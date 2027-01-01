@@ -202,6 +202,66 @@ class WifiClassificationTests(unittest.TestCase):
         self.assertIn("不代表", status["detail"])
         self.assertEqual("driver_interface_missing", status["state"])
 
+    def test_unclassified_usb_is_visible_while_existing_wifi_remains_ready(self):
+        status = self.classify(wifi_devices=[("wlan0", "connected")],
+                               usb_inventory_output="Bus 001 Device 006: ID abcd:1234 USB Device")
+        self.assertEqual("ready", status["state"])
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertEqual("enumerated_only", status["usb_diagnostics"][0]["kind"])
+
+    def test_failed_nm_probe_does_not_use_stale_connected_output(self):
+        runner = FakeRunner({
+            ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"): (1, "wlan0:wifi:connected", "timeout"),
+            ("lspci", "-nnk"): (0, "", ""), ("lsusb",): (0, "", ""),
+        })
+        status = self.device.DeviceController(runner=runner).wifi_status()
+        self.assertFalse(status["available"])
+        self.assertEqual([], status["interfaces"])
+        self.assertEqual("diagnostic_unavailable", status["state"])
+
+    def test_nm_wifi_interfaces_resolve_actual_usb_and_bcma_pci_parent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            net = root / "net"
+            net.mkdir()
+            pci = root / "pci-card"
+            pci.mkdir()
+            (pci / "subsystem").symlink_to(root / "bus/pci")
+            (pci / "vendor").write_text("0x14e4\n")
+            (pci / "device").write_text("0x4359\n")
+            bcma = pci / "bcma-radio"
+            bcma.mkdir()
+            (bcma / "subsystem").symlink_to(root / "bus/bcma")
+            (bcma / "driver").symlink_to(root / "drivers/b43")
+            usb = root / "usb-card"
+            usb.mkdir()
+            (usb / "subsystem").symlink_to(root / "bus/usb")
+            (usb / "idVendor").write_text("abcd\n")
+            (usb / "idProduct").write_text("1234\n")
+            interface = usb / "usb-radio"
+            interface.mkdir()
+            (interface / "subsystem").symlink_to(root / "bus/usb")
+            (interface / "driver").symlink_to(root / "drivers/test_wifi")
+            for name, parent in (("wlan0", bcma), ("wlx1", interface)):
+                (net / name).mkdir()
+                (net / name / "device").symlink_to(parent)
+            runner = FakeRunner({
+                ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"):
+                    (0, "wlan0:wifi:unavailable\nwlx1:wifi:connected", ""),
+                ("lspci", "-nnk"): (0, self.DELL_BCM43228, ""),
+                ("lsusb",): (0, "Bus 001 Device 006: ID abcd:1234 USB Device", ""),
+            })
+            controller = self.device.DeviceController(runner=runner, net_root=net)
+            status = controller.wifi_status()
+            self.assertEqual("ready", status["state"])
+            self.assertEqual([
+                dict(name="wlan0", state="unavailable", bus="pci", id="14e4:4359", driver="b43"),
+                dict(name="wlx1", state="connected", bus="usb", id="abcd:1234", driver="test_wifi"),
+            ], status["interfaces"])
+            # Hot-unplug with a stale NM interface must never reuse the old mapping.
+            (net / "wlx1" / "device").unlink()
+            self.assertEqual("unknown", controller.wifi_status()["interfaces"][1]["bus"])
+
     def test_no_wireless_hardware_is_not_reported_as_driver_failure(self):
         status = self.classify()
         self.assertEqual("no_hardware", status["state"])
@@ -2163,6 +2223,44 @@ class BluetoothStatusTests(unittest.TestCase):
         self.assertIn("state", status)
         self.assertEqual("rfkill_blocked", status["state"])
         self.assertTrue(status["rfkill"]["soft_blocked"])
+
+    def test_bluetooth_mixed_rfkill_and_multiple_controllers_keep_default_status(self):
+        control = self.controller_for({
+            ("lsusb",): (0, self.bluetooth_usb(), ""),
+            ("lsusb", "-t"): (0, "/: Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+                                 "  |__ Port 003: Dev 003, If 0, Class=Wireless, Driver=btusb, 12M", ""),
+            ("lsmod",): (0, "btusb 65536 0", ""),
+            ("/usr/sbin/rfkill", "list", "bluetooth"):
+                (0, "0: hci0: Bluetooth\n Soft blocked: yes\n Hard blocked: no\n"
+                    "1: hci1: Bluetooth\n Soft blocked: no\n Hard blocked: no", ""),
+            ("systemctl", "is-active", "bluetooth.service"): (0, "active", ""),
+            ("bluetoothctl", "list"): (0, "Controller AA:BB:CC:DD:EE:FF Built-in\n"
+                                          "Controller AA:BB:CC:DD:EE:00 External", ""),
+            ("bluetoothctl", "show"): (0, "Controller AA:BB:CC:DD:EE:00\n Powered: yes", ""),
+        })
+        status = control.bluetooth_status()
+        self.assertEqual("ready", status["state"])
+        self.assertTrue(status["rfkill"]["partially_blocked"])
+        self.assertEqual(2, status["controller"]["count"])
+        self.assertEqual("AA:BB:CC:DD:EE:00", status["controller"]["id"])
+        self.assertEqual(["btusb"], status["usb_diagnostics"][0]["drivers"])
+        self.assertIn("多个控制器", status["detail"])
+        self.assertTrue(control.reconnect_bluetooth("01:02:03:04:05:06", status["controller"]["id"]))
+        self.assertFalse(any("connect" in cmd for cmd in control.runner.commands))
+
+    def test_unknown_usb_bluetooth_driver_is_evidence_without_controller_success(self):
+        control = self.controller_for({
+            ("lspci", "-nnk"): (0, "", ""),
+            ("lsusb",): (0, "Bus 001 Device 003: ID abcd:1234 USB Device", ""),
+            ("lsusb", "-t"): (0, "/: Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+                                 "  |__ Port 003: Dev 003, If 0, Class=Wireless, Driver=btusb, 12M", ""),
+        })
+        status = control.bluetooth_status()
+        self.assertEqual("diagnostic_unavailable", status["state"])
+        self.assertEqual("abcd:1234", status["suspected_hardware"][0]["id"])
+        self.assertFalse(status["available"])
+        self.assertIn("btusb", status["detail"])
+        self.assertFalse(any("bluetoothctl" in cmd for cmd in control.runner.commands))
 
     def test_firmware_missing_is_distinct_from_driver_missing(self):
         hardware = ("lsusb",)

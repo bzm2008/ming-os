@@ -737,7 +737,7 @@ def pci_driver_summary(device_pattern):
 
 
 def wifi_hardware_fingerprint(usb_root=Path("/sys/bus/usb/devices"),
-                              net_root=Path("/sys/class/net")):
+                              net_root=Path("/sys/class/net"), *, allow_missing=False):
     """Read only enumeration names, USB devnum and driver bindings.
 
     No kernel module writes, radio mutations or address/SSID lookup; the
@@ -752,10 +752,22 @@ def wifi_hardware_fingerprint(usb_root=Path("/sys/bus/usb/devices"),
             usb.append((entry.name,
                         number.read_text().strip() if number.is_file() else "",
                         driver.readlink().name if driver.is_symlink() else ""))
-        return (tuple(sorted(usb)), tuple(sorted(entry.name for entry in net_root.iterdir())))
+        try:
+            names = tuple(sorted(entry.name for entry in net_root.iterdir()))
+        except FileNotFoundError:
+            if not allow_missing:
+                raise
+            names = ()
+        return (tuple(sorted(usb)), names)
     except OSError:
         # Hot-unplug during a read is not proof that all hardware vanished.
         return None
+
+
+def bluetooth_hardware_fingerprint(usb_root=Path("/sys/bus/usb/devices"),
+                                   hci_root=Path("/sys/class/bluetooth")):
+    # The Bluetooth class directory may be absent before the first adapter.
+    return wifi_hardware_fingerprint(usb_root, hci_root, allow_missing=True)
 
 
 def wifi_diagnostic_snapshot():
@@ -880,7 +892,7 @@ def bluetooth_status_snapshot():
         }
     controller = module.DeviceController()
     status = controller.bluetooth_status()
-    if status.get("state") == "ready":
+    if status.get("state") == "ready" and status["controller"].get("count", 1) == 1:
         status["paired"] = controller.paired_bluetooth_devices()
     return status
 
@@ -890,7 +902,7 @@ def bluetooth_repair_allowed(status):
     if not isinstance(status, dict) or not isinstance(status.get("rfkill"), dict):
         return False
     state = status.get("state")
-    if status["rfkill"].get("hard_blocked"):
+    if status["rfkill"].get("hard_blocked") or status["rfkill"].get("partially_blocked"):
         return False
     if state == "service_stopped":
         return True
@@ -1233,6 +1245,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.hardware_probe_state = GenerationState()
         self.radio_session = GenerationState()
         self.sleep_subscription = None
+        self.radio_subscriptions = []
+        self.radio_dirty = {"wifi": False, "bluetooth": False}
+        self.radio_sleeping = False
         self.wifi_hotplug_timer = None
         self.saved_wifi_window = None
         self.wifi_connect_dialog = None
@@ -2315,6 +2330,9 @@ class MingSettings(Adw.ApplicationWindow):
         if self.sleep_subscription:
             bus, subscription = self.sleep_subscription
             bus.signal_unsubscribe(subscription)
+            for subscription in self.radio_subscriptions:
+                bus.signal_unsubscribe(subscription)
+            self.radio_subscriptions.clear()
             self.sleep_subscription = None
         self.wifi_probe_state.invalidate()
         self.wifi_connect_state.invalidate()
@@ -3543,10 +3561,12 @@ class MingSettings(Adw.ApplicationWindow):
         refresh_bluetooth = Gtk.Button(label="刷新状态")
         refresh_bluetooth.set_valign(Gtk.Align.CENTER)
         refresh_bluetooth.connect("clicked", lambda _button: self.refresh_bluetooth_status())
+        self.bt_status_row.set_use_markup(False)
         self.bt_status_row.add_suffix(refresh_bluetooth)
         bt_grp.add(self.bt_status_row)
         self.bt_detail_row = Adw.ActionRow(
             title="蓝牙详细状态", subtitle="正在读取硬件型号、模块与控制器...")
+        self.bt_detail_row.set_use_markup(False)
         bt_grp.add(self.bt_detail_row)
         self.bt_switch = Adw.SwitchRow(title="启用蓝牙")
         self.bt_switch.set_active(False)
@@ -3572,8 +3592,10 @@ class MingSettings(Adw.ApplicationWindow):
         bt_box.append(self.bt_peers)
         self.watch_radio_sleep()
         self.wifi_hotplug_view = wifi_box
+        self.bluetooth_hotplug_view = bt_box
         self.wifi_hotplug_fingerprint = wifi_hardware_fingerprint()
-        self.wifi_hotplug_timer = GLib.timeout_add_seconds(3, self.poll_wifi_hotplug)
+        self.bluetooth_hotplug_fingerprint = bluetooth_hardware_fingerprint()
+        self.wifi_hotplug_timer = GLib.timeout_add_seconds(3, self.poll_radio_hotplug)
         GLib.idle_add(self.on_wifi_status_refresh, None)
         GLib.idle_add(self.refresh_ethernet_status)
         GLib.idle_add(self.refresh_bluetooth_status)
@@ -3592,14 +3614,65 @@ class MingSettings(Adw.ApplicationWindow):
                     "PrepareForSleep", "/org/freedesktop/login1", None,
                     Gio.DBusSignalFlags.NONE, self.on_radio_sleep)
                 self.sleep_subscription = (bus, subscription)
+                # Subscribe without activating either service. Only topology,
+                # power and peer connection changes request a fresh diagnostic.
+                for sender, interface, signal, arg0 in (
+                    ("org.freedesktop.NetworkManager", "org.freedesktop.NetworkManager.Device", "StateChanged", None),
+                    ("org.freedesktop.NetworkManager", "org.freedesktop.DBus.Properties",
+                     "PropertiesChanged", "org.freedesktop.NetworkManager"),
+                    ("org.bluez", "org.freedesktop.DBus.Properties",
+                     "PropertiesChanged", "org.bluez.Adapter1"),
+                    ("org.bluez", "org.freedesktop.DBus.Properties",
+                     "PropertiesChanged", "org.bluez.Device1"),
+                    ("org.bluez", "org.freedesktop.DBus.ObjectManager", "InterfacesAdded", None),
+                    ("org.bluez", "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved", None),
+                    ("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "org.bluez"),
+                    ("org.freedesktop.DBus", "org.freedesktop.DBus",
+                     "NameOwnerChanged", "org.freedesktop.NetworkManager"),
+                ):
+                    subscription = bus.signal_subscribe(
+                        sender, interface, signal, None, arg0,
+                        Gio.DBusSignalFlags.NONE, self.on_radio_bus_change)
+                    self.radio_subscriptions.append(subscription)
             except GLib.Error:
                 # Manual refresh still works in sessions without a system bus.
                 return
         Gio.bus_get(Gio.BusType.SYSTEM, None, ready)
 
+    def on_radio_bus_change(self, _bus, _sender, path, _interface, signal, parameters, *_args):
+        if not self.radio_session.active or self.network_page.get_root() is not self:
+            return
+        if signal == "NameOwnerChanged":
+            name, _old_owner, _new_owner = parameters.unpack()
+            radio = {"org.bluez": "bluetooth", "org.freedesktop.NetworkManager": "wifi"}.get(name)
+            if radio:
+                self.radio_dirty[radio] = True
+        elif path.startswith("/org/freedesktop/NetworkManager"):
+            if signal == "StateChanged":
+                self.radio_dirty["wifi"] = True
+            elif signal == "PropertiesChanged":
+                _interface_name, changed, invalidated = parameters.unpack()
+                if {"WirelessEnabled", "WirelessHardwareEnabled", "Devices"} & (
+                        set(changed) | set(invalidated)):
+                    self.radio_dirty["wifi"] = True
+        elif signal == "PropertiesChanged":
+            interface_name, changed, invalidated = parameters.unpack()
+            relevant = {"Powered"} if interface_name == "org.bluez.Adapter1" else {"Connected", "Paired", "Blocked"}
+            if relevant & (set(changed) | set(invalidated)):
+                self.radio_dirty["bluetooth"] = True
+        elif signal in {"InterfacesAdded", "InterfacesRemoved"}:
+            _object_path, interfaces = parameters.unpack()
+            # Avoid reprobing on every discovered device. An adapter change,
+            # already-paired arrival or peer removal can change the saved list.
+            if "org.bluez.Adapter1" in interfaces or (
+                    signal == "InterfacesAdded" and interfaces.get("org.bluez.Device1", {}).get("Paired")) or (
+                    signal == "InterfacesRemoved" and "org.bluez.Device1" in interfaces):
+                self.radio_dirty["bluetooth"] = True
+
     def on_radio_sleep(self, _bus, _sender, _path, _interface, _signal, parameters, *_args):
         if not self.radio_session.active or self.network_page.get_root() is not self:
             return
+        self.radio_sleeping = bool(parameters.unpack()[0])
         session = self.radio_session.begin()
         self.wifi_probe_state.begin()
         self.wifi_connect_state.begin()
@@ -3626,7 +3699,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.bt_status_row.set_title("等待蓝牙恢复…")
         self.bt_status_row.set_subtitle("正在等待蓝牙服务和控制器就绪。")
         self.bt_detail_row.set_subtitle("等待刷新…")
-        if parameters.unpack()[0]:
+        if self.radio_sleeping:
             return
 
         def refresh():
@@ -3858,6 +3931,26 @@ class MingSettings(Adw.ApplicationWindow):
             ["env", "LC_ALL=C", "nmcli", "radio", "wifi", state], timeout=8,
             on_done=write_done)
 
+    def poll_radio_hotplug(self):
+        if not self.radio_session.active:
+            return False
+        if not self.radio_sleeping:
+            self.poll_wifi_hotplug()
+            self.poll_bluetooth_hotplug()
+        return True
+
+    def poll_bluetooth_hotplug(self):
+        if (self.network_page.get_root() is not self or self.bt_busy or
+                not self.bluetooth_hotplug_view.get_mapped()):
+            return
+        fingerprint = bluetooth_hardware_fingerprint()
+        changed = fingerprint is not None and fingerprint != self.bluetooth_hotplug_fingerprint
+        if changed or self.radio_dirty["bluetooth"]:
+            if fingerprint is not None:
+                self.bluetooth_hotplug_fingerprint = fingerprint
+            self.radio_dirty["bluetooth"] = False
+            self.refresh_bluetooth_status()
+
     def poll_wifi_hotplug(self):
         if not self.radio_session.active:
             return False
@@ -3869,8 +3962,11 @@ class MingSettings(Adw.ApplicationWindow):
             # Leave the previous fingerprint so the change is retried later.
             return True
         fingerprint = wifi_hardware_fingerprint()
-        if fingerprint is not None and fingerprint != self.wifi_hotplug_fingerprint:
-            self.wifi_hotplug_fingerprint = fingerprint
+        changed = fingerprint is not None and fingerprint != self.wifi_hotplug_fingerprint
+        if changed or self.radio_dirty["wifi"]:
+            if fingerprint is not None:
+                self.wifi_hotplug_fingerprint = fingerprint
+            self.radio_dirty["wifi"] = False
             self.on_wifi_status_refresh(None)
         return True
 
@@ -4037,7 +4133,8 @@ class MingSettings(Adw.ApplicationWindow):
             service = status.get("service") or {}
             rfkill = status.get("rfkill") or {}
             controller = status.get("controller") or {}
-            rfkill_text = "已阻止" if (rfkill.get("soft_blocked") or rfkill.get("hard_blocked")) else "未阻止"
+            rfkill_text = ("部分被阻止" if rfkill.get("partially_blocked") else
+                           "已阻止" if (rfkill.get("soft_blocked") or rfkill.get("hard_blocked")) else "未阻止")
             controller_text = controller.get("model") or controller.get("id") or "未发现"
             self.bt_detail_row.set_subtitle(
                 "硬件：%s · 模块：%s · 服务：%s · rfkill：%s · 控制器：%s" % (
@@ -4046,11 +4143,12 @@ class MingSettings(Adw.ApplicationWindow):
             self.loading_bt_state = True
             self.bt_switch.set_active(bool(controller.get("powered")))
             self.loading_bt_state = False
-            self.bt_switch.set_sensitive(state in {"ready", "controller_off"})
+            single_controller = controller.get("count", 1) == 1
+            self.bt_switch.set_sensitive(single_controller and state in {"ready", "controller_off"})
             if expected_power is not None and (
                     state not in {"ready", "controller_off"} or controller.get("powered") != expected_power):
                 self.toast("未能确认蓝牙切换，已重新读取控制器状态。", "warning")
-            if state == "ready":
+            if state == "ready" and single_controller:
                 self.show_bluetooth_peers(status.get("paired"), controller.get("id"))
             self.bt_repair_row.set_visible(bluetooth_repair_allowed(status))
             return False
