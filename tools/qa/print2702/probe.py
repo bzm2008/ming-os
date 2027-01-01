@@ -185,8 +185,11 @@ def run():
     connection = cups.Connection(host=SOCKET)
     wait_until(lambda: connection.getJobAttributes(job_id)['job-state'] ==
                cups.IPP_JOB_COMPLETED, 75)
+    # Get-Jobs need not return job-state unless the client explicitly asks for it.
+    stages['phase'] = 'completed-at-cups-check-virtual-device'
     wait_until(lambda: ipp_request('Get-Jobs', 'job-state OF-TYPE enum WITH-VALUE 9',
-                                   'ATTR keyword which-jobs completed'), 30)
+                                   'ATTR keyword which-jobs completed\n'
+                                   '  ATTR keyword requested-attributes job-id,job-state'), 30)
 
     receipts = [p for p in SPOOL.iterdir() if p.is_file() and p.stat().st_size > 0]
     actual = []
