@@ -1034,6 +1034,32 @@ def audio_test_input_snapshot():
     return controller.audio_test_input()
 
 
+def boot_path_hint(firmware=Path("/sys/firmware"), cmdline=Path("/proc/cmdline")):
+    """Read the current path only. Never export firmware contents or change boot policy."""
+    try:
+        if "boot=live" in cmdline.read_text().split():
+            return "当前从安装介质启动。请进入已安装的系统后检查默认启动顺序。"
+        if not firmware.is_dir():
+            return "当前环境无法确认固件启动方式。"
+        efi = firmware / "efi"
+        if not efi.is_dir():
+            return "未检测到 UEFI 接口。传统 BIOS 通常按硬盘顺序启动，系统无法读取固件中的硬盘优先级。"
+        def values(name):
+            var = efi / "efivars" / (name + "-8be4df61-93ca-11d2-aa0d-00e098032b8c")
+            with var.open("rb") as stream:
+                data = stream.read(4101)[4:]
+            if not 2 <= len(data) <= 4096 or len(data) % 2:
+                raise ValueError("invalid EFI variable")
+            return [int.from_bytes(data[i:i+2], "little") for i in range(0, len(data), 2)]
+        current, = values("BootCurrent")
+        order = values("BootOrder")
+        if current != order[0]:
+            return "UEFI 本次启动项与列表首项不同。若只有手动选择才能进入系统，请核对默认启动项。"
+        return "UEFI 本次启动项排在启动列表首位。此结果不保证下次一定能启动。"
+    except (OSError, ValueError):
+        return "无法读出固件启动顺序。可在设备的启动菜单中查看。"
+
+
 def hardware_status_snapshot():
     """Read only the structured card contract, never scrape raw PCI logs in the UI."""
     rc, output, error = run(
@@ -7038,6 +7064,15 @@ class MingSettings(Adw.ApplicationWindow):
         summary.add(self.button_row(
             "重新检测", "重新读取结构化设备卡片和 Broadcom 状态。",
             self.hardware_refresh_button))
+
+        boot = Adw.ExpanderRow(title="启动方式与排查", subtitle="正在读取本次启动方式…")
+        boot.add_row(Adw.ActionRow(title="默认启动提示 Invalid partition table",
+            subtitle="如果手动选择能启动，请先核对固件启动顺序。UEFI 下查找 Ming OS，传统 BIOS 下确认安装目标硬盘。请保留其他系统的启动项，不要初始化磁盘。"))
+        boot.add_row(Adw.ActionRow(title="安装完成后仍显示启动画面",
+            subtitle="等待系统完成重启，按提示移除安装介质。若又回到安装界面，请从启动菜单选择内置系统，不要重复安装。"))
+        summary.add(boot)
+        run_task_async(boot_path_hint, lambda text, error: boot.set_subtitle(
+            text or "无法确认启动方式，请在固件中检查。"))
 
         hardware_grp = Adw.PreferencesGroup(
             title="设备卡片",

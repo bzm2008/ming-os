@@ -145,10 +145,41 @@ def policy(choice, core):
     return choice, core
 
 
+def slot_alignment(layout):
+    """Round only percentage-sized A/B lengths in the automatic Ming recipe."""
+    if hashlib.sha256(layout.encode()).hexdigest() != "9dfcab0b1fd5f77f174fe06abb9cab9cdcc1649012c713018be990ef4ae1668b":
+        raise ValueError("unreviewed Calamares layout")
+    before = """            partSectorsMap.insert( &entry, sectors );
+        }
+    }
+
+    auto correctFS"""
+    return change(layout, before, """            // Percent calculations can leave the following slot and home
+            // on sub-4K boundaries. Only shrink Ming's newly allocated slots,
+            // and only down to their explicit minimum. Home gets the tail.
+            if ( ( entry.partLabel == QStringLiteral( "MING-ROOT-A" )
+                   || entry.partLabel == QStringLiteral( "MING-ROOT-B" ) )
+                 && entry.partMinSize.isValid() )
+            {
+                const qint64 logical = dev->logicalSize();
+                if ( logical > 0 && ( 1024 * 1024 ) % logical == 0 )
+                {
+                    const qint64 unit = ( 1024 * 1024 ) / logical;
+                    const qint64 aligned = sectors - sectors % unit;
+                    if ( aligned >= entry.partMinSize.toSectors( totalSectors, logical ) )
+                    {
+                        sectors = aligned;
+                    }
+                }
+            }
+""" + before)
+
+
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve(strict=True) / "src/modules/partition"
-    paths = [root / "gui/ChoicePage.cpp", root / "core/PartitionCoreModule.cpp"]
+    paths = [root / "gui/ChoicePage.cpp", root / "core/PartitionCoreModule.cpp", root / "core/PartitionLayout.cpp"]
     if any(p.is_symlink() or not p.is_file() for p in paths):
         raise SystemExit("invalid source")
-    for path, text in zip(paths, policy(*(p.read_text() for p in paths))):
+    patched = (*policy(*(p.read_text() for p in paths[:2])), slot_alignment(paths[2].read_text()))
+    for path, text in zip(paths, patched, strict=True):
         path.write_text(text)

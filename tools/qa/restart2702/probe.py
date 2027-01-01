@@ -152,9 +152,14 @@ def finish(vm,secret,cycles):
         mode=json.loads(g.read_file("/etc/ming-update/install-mode.json"))["mode"]
         table=g.part_get_parttype(device)
         require(identity==vm.report["build"],"disk identity")
-        vm.report.update(installer_mode=mode,table=table,sector0=entries,
+        starts = [row['part_start'] for row in g.part_list(device)]
+        aligned = bool(starts) and all(start > 0 and start % 4096 == 0 for start in starts)
+        vm.report.update(partition_starts_bytes=starts, aligned_4k=aligned,
+                         installer_mode=mode,table=table,sector0=entries,
                          mbr_grub=b"GRUB" in sector[:446])
         save(vm,"boot-path")
+        if os.environ.get("TEST_BUILT_2702") == "1":
+            require(aligned, "unaligned fresh layout")
         if vm.firmware=="bios":
             require(mode=="legacy_mbr" and table=="msdos" and all(row["kind"]==131 for row in entries)
                     and vm.report["mbr_grub"],"unexpected MBR path")

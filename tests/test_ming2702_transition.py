@@ -53,3 +53,32 @@ stage() {
         receipt = json.loads(path.read_bytes())
         assert receipt["status"] == "staged" and receipt["scan"]["version"] == "27.0.2"
         assert receipt["iso_path"] == "verified.iso" and path.stat().st_mode & 0o777 == 0o600
+
+
+def test_boot_guidance_keeps_firmware_unchanged(tmp_path):
+    import ast
+    tree = ast.parse((ROOT / 'assets/ming-settings.py').read_text())
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'boot_path_hint')
+    scope = {'Path': Path}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), '<boot-path>', 'exec'), scope)
+    cmdline = tmp_path / 'cmdline'
+    cmdline.write_text('quiet boot=live')
+    def hint():
+        return scope['boot_path_hint'](tmp_path, cmdline)
+    assert '安装介质' in hint()
+    cmdline.write_text('quiet')
+    assert '传统 BIOS' in hint()
+    folder = tmp_path / 'efi/efivars'
+    folder.mkdir(parents=True)
+    assert '无法读出' in hint()
+    suffix = '-8be4df61-93ca-11d2-aa0d-00e098032b8c'
+    current = folder / ('BootCurrent' + suffix)
+    order = folder / ('BootOrder' + suffix)
+    current.write_bytes(bytes([7, 0, 0, 0, 4, 0]))
+    order.write_bytes(bytes([7, 0, 0, 0, 4, 0, 0, 0, 1, 0]))
+    assert '排在启动列表首位' in hint()
+    raw = bytes([7, 0, 0, 0, 1, 0, 4, 0])
+    order.write_bytes(raw)
+    assert '首项不同' in hint() and order.read_bytes() == raw
+    order.write_bytes(raw[:-1])
+    assert '无法读出' in hint()
