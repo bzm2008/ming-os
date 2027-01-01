@@ -57,7 +57,7 @@ test "$(stat -c '%u:%g:%a:%h' "$desktop")" = '0:0:644:1'
 test "$(stat -c '%u:%g:%a:%h' "$program")" = '0:0:755:1'
 test "$(realpath "$desktop")" = "$desktop"
 test "$(realpath "$program")" = "$program"
-printf '%s  %s\n' 4e62418bbbae31a6156a242ff61132279dfb4d6f56df09d57f764b2c6c2c03 "$desktop"     618534866bd183d9893202257eb30df65651dd44a014661a8b8627ad566c0236 "$program" |
+printf '%s  %s\n' 4e62418bbbae31a6156a242ff61132279dfb4d6f56df09d57f764b2c6c2c2c03 "$desktop"     618534866bd183d9893202257eb30df65651dd44a014661a8b8627ad566c0236 "$program" |
     sha256sum --check --strict
 test "$before" = "$(snapshot)"
 test "$listeners" = "$(ss -H -ltunp | sort)"
