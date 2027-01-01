@@ -173,3 +173,44 @@ keeping original rules/ports. Stop only candidate watchdog. Preserve
 original immutable signed files and metadata. Compare before/after
 snapshots; never restart or alter CrossDesk/TURN/FRP/Tailscale/QQ,
 other Node/PM2, public site or current release. No paid purchase in plan.
+
+## Isolated split-role acceptance (completed 08:56 Beijing)
+First candidate c93efb5a, CI 53065012938, verified artifact 18370707350
+SHA-256 92a20a69876dcd70cf4ab5fc1936325beb8e83fd194068462ef09e1457b0c877:
+actual same-hash native TCP and Chromium RTC/UDP full 64MiB succeeded,
+HTTP unknown hash and three malicious WS inputs rejected, but suite exit
+143 from TERM sent to a shell wrapper not the real child. No overall
+pass claimed. QA-only follow-up 768056e1 uses exec in each background
+process, and samples separate tracker interface counters, same service
+code. CI **53065428006 passed** (job164320198904). Artifact 18371775765
+31,029B, 16 files, SHA-256 verified in memory
+178050ad1588721ca34e08d7efb8477aeb30ce5afacc74196c03aa05cb8c2ef7,
+report.json SHA256
+048f55cd627ec29168a5afaf3fd40614d7d417e8fbd57e93a3ce1489e384ccbe.
+No production data/files copied in QA. Three independent no-default-route
+Linux network namespaces connected by disposable runner bridge:
+tracker10.206.23.3, seed10.206.23.1, test clients10.206.23.2. No external STUN,
+NAT or real public proxy chain verified; shared lab filesystem but tracker
+config has no ISO/data path and media ports absent.
+- Same 67,108,864 bytes and SHA256
+  86d30561aefd5cd1ccbd25eccb50461ca71c1315dd13dfcd548816a0a357171f
+  in true Chromium WebRTC/UDP and independently libtorrent TCP.
+  Shared infohash b2a75d69c007917789846b4ab664d35791c2456a. One real browser
+  DataChannel, getStats 67,162,264 bytes, TCP 11.301s; actual receives overlap
+  11.196s. No webseed traffic. Independent previous combined-mode actual
+  uTP proof 53000429026, not a fresh split-role uTP full transfer.
+- Tracker namespaces differ from seed; tracker had only .3:18081,
+  no native/RTC peer port, seed had no tracker port. Native HTTP announces
+  6 / WSS 11, four negative HTTP/WS rejected (unknown hash, scrape,
+  malformed peer ID). Tracker actual interface counters RX36,900/TX36,572B
+  signaling only, peak RSS 88,670,208B (84.56MiB).
+- Dedicated seed interface TBF hard 12,582,912B/s,
+  peak actual 12,493,057B/s across 2,072 0.5–2s sampled windows
+  (11.9143MiB/s), 141,774,299B measured interface TX incl payload/overhead;
+  qdisc 144,776,639B, 197,045 overlimits, 0 drops/backlog,
+  peak seed RSS148,344,832B (141.47MiB). Both services stopped cleanly.
+- Native and browser received from the same externally discovered hybrid
+  seed and tracker, not the same transport or browser built-in webseed.
+  No production/Cloudflare/actual Ali changes in this work. Root separately
+  began one approved private stage of original ISO; this agent did not
+  access/write that staging directory or duplicate/download it.
