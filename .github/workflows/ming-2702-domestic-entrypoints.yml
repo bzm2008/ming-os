@@ -1,0 +1,50 @@
+name: Ming 27.0.2 domestic entrypoints QA
+on:
+  push:
+    branches: [dot/2702-domestic-apps-next-20270101]
+    paths:
+      - .github/workflows/ming-2702-domestic-entrypoints.yml
+      - tools/qa/domestic-entrypoints2702/run-gtk.sh
+      - tests/test_domestic_entrypoints_gtk2702.py
+permissions:
+  contents: read
+jobs:
+  catalog:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-domestic-apps-next-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify exact source and compatibility boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -m700 "$RUNNER_TEMP/domestic-proof"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/domestic-proof/source.txt"
+          umask 022
+          export TMPDIR="$(mktemp -d "$HOME/.ming-domestic-tests.XXXXXX")"
+          trap 'rmdir -- "$TMPDIR"' EXIT
+          for test in test_domestic_entrypoints2702 test_store_ai_finance27 test_ecosystem_catalog2702 test_browser_cloud_catalog2702 test_office_catalog2702 test_chinese_brands27 test_ming_store_core test_market27 test_vendor27; do
+            python3 -IB -m unittest discover -s tests -p "$test.py"
+          done 2>&1 | tee "$RUNNER_TEMP/domestic-proof/source-tests.txt"
+      - name: Test real GTK controls with no network or package execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --build-arg LAB_UID="$(id -u)" -t ming2702-domestic:lab -f tools/qa/market27/Dockerfile .
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --memory=2g --cpus=2 --pids-limit=200 --shm-size=128m \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=512m \
+            -v "$PWD:/code:ro" -v "$RUNNER_TEMP/domestic-proof:/proof:rw" \
+            ming2702-domestic:lab bash /code/tools/qa/domestic-entrypoints2702/run-gtk.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-domestic-entrypoints-${{ github.sha }}
+          path: ${{ runner.temp }}/domestic-proof
+          if-no-files-found: error
+          retention-days: 7
