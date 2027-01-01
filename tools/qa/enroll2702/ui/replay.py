@@ -3,10 +3,8 @@ import io
 import json
 import os
 from pathlib import Path
-import shlex
 import subprocess
 import sys
-import tempfile
 
 from PIL import Image
 
@@ -38,22 +36,17 @@ int main(int argc, char **argv) {
 
 def replay():
     assert __debug__ and sys.platform == "linux" and os.getuid() == os.geteuid() != 0
-    visual = ROOT / "desktop/lock/src"
-    flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "pangocairo"],
-                                                text=True, timeout=5))
-    with tempfile.TemporaryDirectory() as directory:
-        program = Path(directory) / "replay"
-        subprocess.run(["cc", "-I", visual, visual/"lock-visual.c", "-x", "c", "-", "-o", program, *flags],
-                       input=MAIN.encode(), check=True, timeout=25)
-        for k, mode in enumerate(("empty", "shade", "one", "two", "failure", "fingerprint")):
-            data = subprocess.check_output([program, str(k)], timeout=12)
-            with Image.open(io.BytesIO(data)) as raw:
-                image = raw.convert("RGB")
-            sample = {}
-            shade = bool(lock_sample.shade(image, sample))
-            mask = lock_sample.one_mask(image)
-            print(json.dumps(dict(mode=mode, synthetic=True, shade=shade, one_mask=mask, diagnostics=sample)))
-            assert shade == (k == 1) and mask == (k == 2)
+    program = Path("/opt/lock-render-fixture")
+    assert program.is_file() and not program.is_symlink() and program.stat().st_uid == 0
+    for k, mode in enumerate(("empty", "shade", "one", "two", "failure", "fingerprint")):
+        data = subprocess.check_output([program, str(k)], timeout=12)
+        with Image.open(io.BytesIO(data)) as raw:
+            image = raw.convert("RGB")
+        sample = {}
+        shade = bool(lock_sample.shade(image, sample))
+        mask = lock_sample.one_mask(image)
+        print(json.dumps(dict(mode=mode, synthetic=True, shade=shade, one_mask=mask, diagnostics=sample)))
+        assert shade == (k == 1) and mask == (k == 2)
 
 
 if __name__ == "__main__":

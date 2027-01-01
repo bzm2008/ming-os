@@ -16,3 +16,7 @@ COPY tools/vm27 tools/vm27
 COPY assets assets
 COPY tools/qa/enroll2702 tools/qa/enroll2702
 COPY tools/iso27/owner tools/iso27/owner
+
+# Compile the synthetic renderer while building. Runtime tmpfs stays noexec.
+RUN --network=none python3 -IB -c 'import runpy,sys; sys.stdout.write(runpy.run_path("tools/qa/enroll2702/ui/replay.py")["MAIN"])' \
+    | cc -I desktop/lock/src desktop/lock/src/lock-visual.c -x c - -o /opt/lock-render-fixture $(pkg-config --cflags --libs pangocairo)
