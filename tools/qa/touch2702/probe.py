@@ -380,7 +380,15 @@ def owner_check():
             keyboard(menus[0], fields[0], "owner-first")
             keyboard(menus[1], fields[1], "owner-second")
             assert all(w.get_position() == 0 for w in fields)
+            assert all(f.get_show_peek_icon() for f in fields)
+            tap(key(win, "以后再说"))
+            assert key(win,"继续进入桌面").is_sensitive()
+            shot("owner-confirm")
+            tap(key(win,"返回设置密码"))
+            assert key(win,"完成设置").is_sensitive()
+            assert all(field.get_position() == 0 for field in widgets(win) if isinstance(field,Gtk.PasswordEntry))
             RESULT["owner"] = "both fields typed and cleared using XI2, no submission"
+            RESULT["explicit_deferral_warning_and_cancel"] = True
             RESULT["verified"] = not ERRORS
             save()
             os._exit(0 if RESULT["verified"] else 1)
