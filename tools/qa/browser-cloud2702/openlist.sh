@@ -9,6 +9,7 @@ test -w /proof && test ! -e /proof/openlist-result.json
 # The host owns the private proof directory. Only public QA facts are written.
 umask 022
 exec > >(tee /proof/lab.log) 2>&1
+trap 'printf "lab stopped on line %s\n" "$LINENO" >&2' ERR
 pkg=/input/OpenList-Desktop_0.9.1_amd64.deb
 id=open-list-desktop
 version=0.9.1
@@ -24,10 +25,11 @@ control="$(mktemp -d)"
 dpkg-deb --control "$pkg" "$control"
 test "$(find "$control" -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | sort)" = $'control\nmd5sums'
 test "$(find "$control" -mindepth 1 -type l | wc -l)" = 0
-dpkg-query -W openssl libayatana-appindicator3-1 libwebkit2gtk-4.1-0 libgtk-3-0t64     > /proof/debian-dependencies.tsv
+test -s /etc/ssl/certs/ca-certificates.crt
+dpkg-query -W ca-certificates openssl libayatana-appindicator3-1 libwebkit2gtk-4.1-0 libgtk-3-0t64     > /proof/debian-dependencies.tsv
 baseline="$(dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Abbrev}\n' | sort)"
-! dpkg-query -W "$id" >/dev/null 2>&1
-! command -v openlist
+test -z "$(dpkg-query -W "$id" 2>/dev/null || :)"
+test -z "$(command -v openlist || :)"
 test ! -e "$desktop"
 test ! -e "$program"
 runuser -u mingmarket -- mkdir -m 700 /home/mingmarket/Documents
@@ -46,7 +48,7 @@ before="$(snapshot)"
 listeners="$(ss -H -ltunp | sort)"
 apt-get --simulate --no-download --no-install-recommends install "$pkg" > /proof/install-simulation.txt
 test "$(awk '/^Inst /{print $2}' /proof/install-simulation.txt)" = "$id"
-! grep -Eq '^Remv |^Purg ' /proof/install-simulation.txt
+test -z "$(grep -E '^Remv |^Purg ' /proof/install-simulation.txt || :)"
 # apt --no-download suppresses even its local file acquire worker. The network
 # namespace has already been checked and only this exact local package is in the plan.
 DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install "$pkg"
@@ -61,8 +63,8 @@ printf '%s  %s\n' 4e62418bbbae31a6156a242ff61132279dfb4d6f56df09d57f764b2c6c2c2c
     sha256sum --check --strict
 test "$before" = "$(snapshot)"
 test "$listeners" = "$(ss -H -ltunp | sort)"
-test -z "$(pgrep -x openlist || :)"
-! pgrep -f '^/usr/bin/openlist-desktop( |$)'
+test -z "$(pgrep -f '^(/usr/bin/)?openlist( |$)' || :)"
+test -z "$(pgrep -f '^(/usr/bin/)?openlist-desktop( |$)' || :)"
 printf '%s\n' 'report: exact package and launcher installed, no new listener'
 launch=0
 if runuser -u mingmarket -- env -i HOME=/home/mingmarket PATH=/usr/bin:/bin LANG=C.UTF-8     timeout --kill-after=5s 50s dbus-run-session -- xvfb-run -a       -s '-screen 0 1366x768x24 -nolisten tcp' bash /qa/openlist-window.sh; then
@@ -71,11 +73,11 @@ fi
 # Never continue to other app actions after a safety problem. No network service
 # or browser session is started. The disposable mount includes no user data.
 test "$listeners" = "$(ss -H -ltunp | sort)"
-test -z "$(pgrep -x openlist || :)"
-! pgrep -f '^/usr/bin/openlist-desktop( |$)'
+test -z "$(pgrep -f '^(/usr/bin/)?openlist( |$)' || :)"
+test -z "$(pgrep -f '^(/usr/bin/)?openlist-desktop( |$)' || :)"
 apt-get --simulate --no-download remove "$id" > /proof/remove-simulation.txt
 test "$(awk '/^Remv /{print $2}' /proof/remove-simulation.txt)" = "$id"
-! grep -Eq '^Inst |^Purg ' /proof/remove-simulation.txt
+test -z "$(grep -E '^Inst |^Purg ' /proof/remove-simulation.txt || :)"
 DEBIAN_FRONTEND=noninteractive apt-get -y --no-download remove "$id"
 test ! -e "$desktop" && test ! -e "$program" && test ! -e /usr/bin/openlist
 test "$baseline" = "$(dpkg-query -W -f='${binary:Package}\t${Version}\t${db:Status-Abbrev}\n' | sort)"

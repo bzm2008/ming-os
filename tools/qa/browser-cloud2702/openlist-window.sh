@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+trap 'printf "window stopped on line %s\n" "$LINENO" >&2' ERR
 test "$(id -un)" = mingmarket
 test -n "${DISPLAY:-}" && test -z "${WAYLAND_DISPLAY:-}"
 test -z "${WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS:-}"
@@ -32,12 +33,14 @@ done
 pid="$(app_pids)"
 [[ "$pid" =~ ^[0-9]+$ ]]
 test "$(readlink -f "/proc/$pid/exe")" = /usr/bin/openlist-desktop
-window="$(timeout 15s xdotool search --sync --onlyvisible --class 'openlist-desktop' | head -n1)"
+windows="$(timeout 15s xdotool search --sync --onlyvisible --pid "$pid")"
+window="${windows%%$'\n'*}"
 test -n "$window"
+test "$(xdotool getwindowpid "$window")" = "$pid"
 for ((i=0;i<5;i++)); do
     xdotool getwindowgeometry "$window" | grep -Eq 'Geometry: [2-9][0-9]{2,}x[2-9][0-9]{2,}'
     test "$(readlink -f "/proc/$pid/exe")" = /usr/bin/openlist-desktop
-    ! pgrep -x openlist
+    test -z "$(pgrep -f '^(/usr/bin/)?openlist( |$)' || :)"
     sleep 0.2
 done
 # Do not accept a window while its WebKit child has weakened restrictions.
@@ -67,3 +70,6 @@ for pid in renderers:
     assert status["NoNewPrivs"].strip()=="1" and status["Seccomp"].strip()=="2"
 print("Verified visible publisher window and filtered WebKit children:", len(renderers))
 PY
+cleanup
+trap - EXIT
+test -z "$(app_pids)"
