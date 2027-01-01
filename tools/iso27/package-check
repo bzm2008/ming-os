@@ -162,6 +162,8 @@ cmp assets/ming-storage27.py "$root/usr/local/lib/ming-os/ming-storage27.py"
 # Verify the active settings, lightweight task view and one-shot clients
 # after packaging, including both Deb and session-owned copies.
 cmp assets/ming-settings.py "$root/usr/local/bin/ming-settings"
+cmp assets/ming-printer-status.py "$root/usr/local/bin/ming-printer-status"
+python3 -IB tools/iso27/printer-profile --check "$root"
 cmp tools/iso27/ming-install "$root/usr/local/bin/ming-install"
 cmp tools/iso27/owner/install "$root/usr/libexec/ming-owner-install"
 cmp tools/iso27/owner/owner.py "$root/usr/libexec/ming-owner-init"

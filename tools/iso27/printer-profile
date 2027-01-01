@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+"""Image-only printing defaults. No runtime/user configuration changes."""
+import argparse
+import configparser
+from pathlib import Path
+import re
+import sys
+
+PACKAGES=('ipp-usb','system-config-printer-udev','cups-pk-helper','avahi-daemon','avahi-utils',
+          'printer-driver-gutenprint','printer-driver-hpcups','printer-driver-brlaser','printer-driver-escpr')
+INI={
+  'etc/ipp-usb/ipp-usb.conf': {
+    'network':{'interface':'loopback','dns-sd':'enable'},
+    'logging':{'device-log':'error,info','main-log':'error,info','console-log':'error'}},
+  'etc/avahi/avahi-daemon.conf': {
+    'wide-area':{'enable-wide-area':'no'}, 'reflector':{'enable-reflector':'no'},
+    # Avahi's address resolution remains available for DNS-SD clients. No
+    # workstation, host-info, DNS-server or domain advertisement/relay.
+    'publish':{'publish-workstation':'no','publish-hinfo':'no','publish-domain':'no',
+               'publish-resolv-conf-dns-servers':'no'}},
+}
+REQUIRED_FILES=('usr/lib/udev/rules.d/70-printers.rules','usr/lib/udev/rules.d/71-ipp-usb.rules',
+                'usr/lib/systemd/system/configure-printer@.service','usr/lib/systemd/system/ipp-usb.service',
+                'usr/share/polkit-1/actions/org.opensuse.cupspkhelper.mechanism.policy')
+
+
+def set_ini(file, values, apply):
+    parser=configparser.ConfigParser(interpolation=None,inline_comment_prefixes=('#',';'))
+    with file.open() as stream:parser.read_file(stream)
+    for section,options in values.items():
+        if not parser.has_section(section):raise ValueError('missing expected printing configuration section')
+        for key,value in options.items():
+            if apply: parser.set(section,key,value)
+            elif parser.get(section,key,fallback=None)!=value:raise ValueError('unsafe printing profile: '+key)
+    if apply:
+        with file.open('w') as stream:parser.write(stream)
+
+
+def cups(file, apply):
+    data=file.read_text()
+    meaningful=[line.split('#',1)[0].strip() for line in data.splitlines()]
+    listens=[line.split()[1] for line in meaningful if re.match(r'^Listen\s+\S+$',line,re.I)]
+    # Never silently widen CUPS to all interfaces. Preserve the stock local
+    # TCP and UNIX endpoints and normal authentication / Location policies.
+    if not listens or not all(value in ('localhost:631','127.0.0.1:631','[::1]:631','/run/cups/cups.sock','/var/run/cups/cups.sock') for value in listens) or any(re.match(r'^Port\s+',line,re.I) for line in meaningful):
+        raise ValueError('non-local CUPS listener')
+    # Adding Avahi must not turn the system into a printer server. Disabling
+    # advertisement does not disable clients adding or discovering IPP devices.
+    for key in ('Browsing','DefaultShared'):
+        if apply:
+            data=re.sub(r'(?im)^\s*'+key+r'\s+[^\n]*\n','',data)
+            data+=f'\n{key} No\n'
+        elif len([v for v in meaningful if re.fullmatch(key+r'\s+No',v,re.I)])!=1 or len([v for v in meaningful if re.match(key+r'\s+',v,re.I)])!=1:
+            raise ValueError('unsafe local sharing: '+key)
+    if apply:file.write_text(data)
+
+
+def run(root, apply):
+    for file in REQUIRED_FILES:
+        if not (root/file).is_file():raise ValueError('missing Debian printing component '+file)
+    status=(root/'var/lib/dpkg/status').read_text()
+    installed=set()
+    for item in status.split('\n\n'):
+        if re.search(r'^Status: install ok installed$',item,re.M):
+            name=re.search(r'^Package: (\S+)$',item,re.M)
+            if name:installed.add(name[1])
+    if not set(PACKAGES)<=installed or 'cups-browsed' in installed:raise ValueError('missing or extra printing packages')
+    for path,values in INI.items():set_ini(root/path,values,apply)
+    cups(root/'etc/cups/cupsd.conf',apply)
+    rule=(root/'usr/lib/udev/rules.d/71-ipp-usb.rules').read_text()
+    if '070104' not in rule or 'ipp-usb.service' not in rule:raise ValueError('unknown IPP USB event rule')
+    # Upstream event service has no Install target; don't start it on every boot.
+    for location in ('etc/systemd/system/multi-user.target.wants/ipp-usb.service','etc/systemd/system/multi-user.target.wants/cups-browsed.service'):
+        if (root/location).is_symlink():raise ValueError('unexpected always-running printer discovery daemon')
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();group=parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--apply',action='store_true');group.add_argument('--check',type=Path)
+    args=parser.parse_args()
+    if args.apply:
+        if not Path('/tmp/ming-build/iso27/.building').is_file():raise SystemExit('fresh isolated image only')
+        run(Path('/'),True);run(Path('/'),False)
+    else:run(args.check.resolve(strict=True),False)

@@ -1,0 +1,36 @@
+name: Ming 27.0.2 USB printer package and local printing QA
+on:
+  push:
+    branches: ['dot/2702-usb-printer-20270101']
+    paths: ['tools/qa/usb-printer27/request']
+permissions:
+  contents: read
+jobs:
+  print-stack:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-usb-printer-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Source checks and synthetic USB class and unplug tests
+        run: python3 -B -m unittest discover -s tests -p test_printer_status27.py
+      - name: Official Debian printing stack (no full Ming ISO build)
+        run: docker build --pull -t ming-printer27-qa tools/qa/usb-printer27
+      - name: Actual CUPS, IPP, installed PPDs, and normal user GUI in private loopback
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/usb-printer27-proof"
+          docker run --rm --network none --security-opt=no-new-privileges \
+            --mount "type=bind,source=$PWD,target=/src,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/usb-printer27-proof,target=/proof" \
+            ming-printer27-qa bash /src/tools/qa/usb-printer27/stack.sh
+          jq -e '.passed and .real_cups_ipp_job and .ordinary_user_ui and .ordinary_admin_denied and .local_listener_only' "$RUNNER_TEMP/usb-printer27-proof/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-usb-printer-proof
+          path: ${{ runner.temp }}/usb-printer27-proof
+          if-no-files-found: warn
+          retention-days: 7
