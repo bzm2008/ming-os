@@ -69,6 +69,7 @@ def _add(groups, rows):
 
 _add((OFFICE,), (
     ("onlyoffice", "文档套件", "ONLY OFFICE ONLYOFFICE Desktop Editors 文档套件 办公套件 办公文档 表格 演示"),
+    ("shimo-office", "本地文档编辑", "石墨Office Shimo Office shimoffice 石墨办公 单机办公 Linux"),
     ("siyuan", "双链笔记与知识库", "思源笔记 思源 双链笔记 笔记管理 Markdown siyuan siyuanbiji sybj"),
     ("typora", "Markdown 编辑器", "Markdown 编辑器 文档编辑 文稿写作 Markdown 写作 typora"),
     ("wps", "金山办公", "WPS Office 办公 wps办公 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
@@ -89,6 +90,11 @@ _add((OFFICE,), (
 ))
 _add((OFFICE, TEAM), (
     ("tencent-docs", "在线协作文档", "腾讯文档 腾讯表格 tencent docs tengxunwendang txwd"),
+    ("dingtalk-docs", "在线文档与团队知识库", "钉钉文档 钉钉表格 钉钉云文档 dingdingwendang ddwd"),
+    ("feishu-docs", "在线文档与协作表格", "飞书文档 飞书云文档 飞书表格 feishuwendang fswd"),
+    ("kingsoft-docs", "在线协作文档", "金山文档 WPS云文档 金山云文档 kdocs jinshanwendang jswd"),
+    ("shimo-docs", "在线协作文档", "石墨文档 石墨表格 Shimo shimowendang smwd"),
+    ("yuque", "文档与团队知识库", "语雀 蚂蚁知识库 Yuque yuque yq"),
     ("drawio-desktop", "流程图绘制", "流程图 思维导图 diagrams.net"),
 ))
 _add((CHAT,), (

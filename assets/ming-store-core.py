@@ -1007,9 +1007,11 @@ VENDOR_REVIEWED_PAGES = {
     "dbeaver": "https://dbeaver.io/download/",
     "deepseek": "https://chat.deepseek.com/",
     "dingtalk": "https://www.dingtalk.com/download",
+    "dingtalk-docs": "https://docs.dingtalk.com/",
     "doubao": "https://www.doubao.com/",
     "drawio-desktop": "https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9",
     "feishu": "https://www.feishu.cn/download",
+    "feishu-docs": "https://docs.feishu.cn/",
     "foxit": "https://www.foxitsoftware.cn/pdf-editor-linux",
     "google-chrome": "https://www.google.com/chrome/",
     "ima": "https://ima.qq.com/",
@@ -1017,6 +1019,7 @@ VENDOR_REVIEWED_PAGES = {
     "douyin": "https://www.douyin.com/",
     "jianying": "https://www.capcut.cn/",
     "kimi": "https://www.kimi.com/",
+    "kingsoft-docs": "https://www.kdocs.cn/welcome",
     "marktext": "https://github.com/marktext/marktext/releases/tag/v0.24.0",
     "meitu": "https://pc.meitu.com/",
     "pixso": "https://pixso.cn/",
@@ -1036,6 +1039,8 @@ VENDOR_REVIEWED_PAGES = {
     "rubick": "https://github.com/rubickCenter/rubick/releases/tag/v4.3.8",
     "rustdesk": "https://rustdesk.com/zh-cn/",
     "seewo": "https://easinote.seewo.com/",
+    "shimo-docs": "https://shimo.im/welcome",
+    "shimo-office": "https://shimooffice.com/download/",
     "sogou-pinyin": "https://pinyin.sogou.com/linux/",
     "spark-store": "https://github.com/spark-store-project/spark-store/releases",
     "sunlogin": "https://sunlogin.oray.com/download/",
@@ -1058,8 +1063,9 @@ VENDOR_REVIEWED_PAGES = {
     "xmind": "https://xmind.com/download",
     "yank-note": "https://github.com/purocean/yn/releases/tag/v3.93.1",
     "youdao-dict": "https://fanyi.youdao.com/download-multi",
-    "youdao-note": "https://note.youdao.com/download.html",
+    "youdao-note": "https://note.youdao.com/web/",
     "youku": "https://www.youku.com/",
+    "yuque": "https://www.yuque.com/",
     "zhihuishu": "https://www.zhihuishu.com/",
     "zoom": "https://zoom.us/download",
 }
@@ -1071,6 +1077,7 @@ _VENDOR_PAGE_ROWS = frozenset({
     "qwenwork", "rustdesk", "crossdesk", "kimi", "doubao", "deepseek",
     "qianwen", "ima", "youku", "iqiyi", "tencent-video", "seewo",
     "chaoxing", "zhihuishu", "meitu", "jianying", "douyin", "pixso", "zwcad",
+    "dingtalk-docs", "feishu-docs", "kingsoft-docs", "shimo-docs", "shimo-office", "yuque",
 })
 
 
