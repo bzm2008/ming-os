@@ -1,0 +1,83 @@
+name: Ming hybrid single-peer bounded RTT probe
+on:
+  push:
+    branches: [dot/hybrid-speed-probe-20270101]
+    paths: ['tools/qa/hybrid-seed/speed-fixture/request']
+permissions:
+  contents: read
+jobs:
+  speed:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/hybrid-speed-probe-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    strategy:
+      fail-fast: false
+      matrix:
+        rtt: [20, 50, 100]
+    defaults:
+      run:
+        working-directory: tools/qa/hybrid-seed
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/qa/hybrid-seed
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22.24.0"
+      - name: Verify exact dependencies and production vendor, prepare disposable lab
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Fxq speed-lab-01 speed-fixture/request
+          echo '83e64ec0d8428ec6e0d6429b8f685121c6a877d3c441a36d1ca30413583642c7  speed-fixture/vendor.js' | sha256sum -c -
+          echo '4ca21830e08136ed142a46f78aa1131293fed5b86da10eaff7d13a1bd1f2e938  speed-fixture/transfer.js' | sha256sum -c -
+          echo '62b84bedb543e862f4d2f70093da31ea0f77961c48882bf3389d055271cd263f  speed-fixture/contract.js' | sha256sum -c -
+          npm ci --no-audit --no-fund --include=optional --registry=https://registry.npmjs.org/
+          npm test
+          node --input-type=module -e 'import WT from "webtorrent"; if(!WT.WEBRTC_SUPPORT||!WT.UTP_SUPPORT)process.exit(1)'
+          sudo apt-get -yqq install --no-install-recommends iproute2 iputils-ping openssl
+          chrome=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)
+          echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
+      - name: Compare 64KiB and 256KiB sender buffer with fixed 128KiB requests
+        env:
+          RTT: ${{ matrix.rtt }}
+        run: |
+          set -Eeuo pipefail
+          output="$RUNNER_TEMP/speed-results"
+          mkdir -p "$output"
+          test "$RTT" = 20 || test "$RTT" = 50 || test "$RTT" = 100
+          peer=node_modules/@thaunknown/simple-peer/lite.js
+          cp "$peer" "$RUNNER_TEMP/peer.original.js"
+          trap 'cp "$RUNNER_TEMP/peer.original.js" "$peer"' EXIT
+          for kib in 64 256; do
+            cp "$RUNNER_TEMP/peer.original.js" "$peer"
+            python3 - "$peer" "$kib" <<'PY'
+          import pathlib,sys
+          p=pathlib.Path(sys.argv[1]);s=p.read_bytes();a=b'const MAX_BUFFERED_AMOUNT = 64 * 1024';assert s.count(a)==1
+          b=('const MAX_BUFFERED_AMOUNT = '+sys.argv[2]+' * 1024').encode()
+          p.write_bytes(s.replace(a,b))
+          PY
+            sha256sum "$peer" >> "$output/dependency-patch.txt"
+            work=$(mktemp -d /tmp/ming-hybrid-speed-XXXXXX)
+            chmod 700 "$work"
+            node speed-fixture/make.mjs "$work"
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/fixture.key" -out "$work/fixture.crt" -days 1 -subj /CN=ming-speed-fixture -addext 'subjectAltName=IP:10.206.23.3' -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+            chmod 600 "$work/fixture.key"
+            hostns=$(readlink /proc/self/ns/net)
+            result=0
+            sudo timeout --kill-after=10s 180s unshare --net --mount --propagation private -- env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME="$HOME" LANG=C.UTF-8 GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" bash speed-fixture/run.sh "$work" "$(id -u)" "$(id -g)" "$(command -v node)" "$CHROME_BIN" "$hostns" "$((RTT/2))" || result=$?
+            for item in identity.json browser.log seed.log tracker.log web.log qdisc.json ping.log; do
+              if [[ -f "$work/$item" ]]; then tail -c 150000 "$work/$item" > "$output/$kib-$item"; fi
+            done
+            if [[ $result != 0 ]]; then echo "case $RTT / $kib exit $result"; exit "$result"; fi
+            python3 -B speed-fixture/evaluate.py "$work" "$RTT" "$kib" | tee "$output/$kib-report.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: speed-probe-rtt-${{ matrix.rtt }}
+          path: ${{ runner.temp }}/speed-results
+          if-no-files-found: warn
+          retention-days: 5
