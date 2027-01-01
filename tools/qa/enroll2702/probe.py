@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE))
 import code_rows
 import enroll_guest as guest
 import initial_owner
+import lock_sample
 import run
 from interaction_gui import move
 from owner_probe import frame, private_network
@@ -293,6 +294,16 @@ def disk_check(vm, phase):
         else:
             require(read_owned(g, guest.OUTPUT / "deferred") == b"checked\n"
                     and read_owned(g, guest.TEST_FILE) == guest.CONTENTS, "user session or data check failed")
+        if "lock_observations" in vm.report and phase != "skipped":
+            inode = g.lstatns(str(guest.TEST_FILE))["st_ino"]
+            if phase == "requested":
+                vm.document_inode = inode
+            require(inode == vm.document_inode, "document replaced")
+            if phase in ("requested", "recovered"):
+                mode = "shade" if phase == "requested" else "password"
+                sample = vm.report["lock_observations"][mode]
+                require(sample.get("returned") is True, "lock return unconfirmed")
+                sample.update(document_readback=True, passed=True, stage="verified")
     vm.report["disk_checks"].append(phase)
     vm.save(phase)
 
@@ -389,12 +400,17 @@ def guest_diagnostic(vm):
 
 def request_enrollment(vm):
     vm.save("settings")
-    try:
+    def account_page():
         wait_text(vm, lambda text: "账户" in text and ("登录状态" in text or "Scallion" in text
                   or "应用与云服务" in text), rect=(0, 0, *SIZE))
+
+    try:
+        account_page()
     except TimeoutError:
         guest_diagnostic(vm)
         raise
+    if "lock_observations" in vm.report:
+        lock_sample.exercise(vm, observe, wait_text, account_page)
     for attempt in range(5):
         try:
             press(vm, "设置本机密码", rect=(300, 56, 1278, 740), timeout=6)
@@ -520,6 +536,8 @@ def lifecycle(vm, secret, first):
     del code
     open_recovery(vm, "reuse-denied")
     no_binding(vm, replacement)
+    if "lock_observations" in vm.report:
+        lock_sample.exercise(vm, observe, wait_text, lambda: desktop(vm, False), replacement)
     vm.report.update(consumed_code_no_longer_enrolled=True, repeated_submission_offered=False,
                      password_login_after_reboot=True, recovery_tested=True)
     run.normal_power(vm, "shutdown")
@@ -568,6 +586,8 @@ def main():
                          iso_size=build["iso_size"], run=profile["run"], firmware="bios", memory_mib=2048,
                          passed=False, boots=[], disk_checks=[], network=False, real_accounts=False,
                          remote_connection_tested=False, recovery_tested=False)
+        if os.getenv("MING_ENROLL_LOCK_2702") == "1":
+            vm.report["lock_observations"] = {}
         vm.save("install")
         try:
             with patch.object(run, "signin", lifecycle):
