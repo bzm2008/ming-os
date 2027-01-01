@@ -1,0 +1,57 @@
+name: Ming 27.0.1 exact retail Live checkbox reboot QA
+on:
+  push:
+    branches: ['dot/2701-live-reboot-qa-20270101']
+    paths: ['tools/qa/live-reboot2701/request']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  immediate-reboot:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2701-live-reboot-qa-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [uefi,bios]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Obtain the exact original release artifact without modification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api repos/bzm2008/ming-os/actions/runs/52952548523 | jq -e '
+            .head_repository.full_name=="bzm2008/ming-os" and
+            .head_sha=="5669ed59e2f33d0004cc076e3dfb1892e824be9c" and .event=="push" and
+            .head_branch=="codex/ming-os-27-0-1" and .path==".github/workflows/ming-2701-iso.yml" and .conclusion=="success"'
+          gh run download 52952548523 --repo bzm2008/ming-os -n ming27-release-5669ed59e2f33d0004cc076e3dfb1892e824be9c --dir "$RUNNER_TEMP/media"
+      - name: Set up the existing offline QA dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq -o Acquire::Retries=3 update
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 qemu-utils ovmf seabios fdisk e2fsprogs python3-guestfs python3-pil python3-virt-firmware tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim
+          if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then sudo apt-get -yqq install --no-install-recommends linux-image-virtual; fi
+          /usr/bin/python3 -c 'from virt.firmware.varstore import autodetect'
+      - name: Real completed Calamares checkbox, timed reset, raw readback, default boot
+        run: |
+          set -euo pipefail
+          sudo timeout --kill-after=10s 1050s unshare --net -- env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_SHA="$GITHUB_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 -IB tools/qa/live-reboot2701/runner.py "$RUNNER_TEMP" '${{ matrix.firmware }}'
+          jq -e '.passed and .selected_checkbox and .live_reboot.guest_reset and .live_reboot.no_second_input and .preboot_readback_verified and .default_firmware_boot_no_override and .disk_only_login and .desktop_shutdown' "$RUNNER_TEMP/live-reboot-proof/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2701-live-reboot-${{ matrix.firmware }}
+          path: ${{ runner.temp }}/live-reboot-proof/
+          if-no-files-found: warn
+          retention-days: 7
