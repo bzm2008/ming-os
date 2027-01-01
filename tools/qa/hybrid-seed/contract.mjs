@@ -182,11 +182,14 @@ export function validateTrackerConfig(c){
   must(!('dataDir' in c)&&!('torrents' in c)&&!('peerPort' in c)&&!('rtcIceServers' in c))
   trackerOrigins(c)
   if(!c.fixture){
-    must(c.trackerBind==='127.0.0.1'&&c.trackerPort===18081&&c.trustProxy===true&&c.proxyAddress==='127.0.0.1')
+    must(c.trackerBind==='127.0.0.1'&&c.trackerPort===18081&&c.trustProxy===true&&c.proxyAddress==='127.0.0.1'&&!('fixtureProxy' in c))
     must(c.endpoints&&exactTrackerPaths(c.endpoints))
     must(!('webseed' in c.endpoints))
   }else{
-    must(c.trustProxy===false&&abs(c.testCertificate)&&abs(c.testKey))
+    must(abs(c.testCertificate)&&abs(c.testKey))
+    // Explicit, fixed three-namespace lab only; production can never use it.
+    if(c.trustProxy)must(c.fixtureProxy===true&&c.proxyAddress==='10.206.23.3'&&c.trackerBind==='10.206.23.3'&&c.trackerPort===18081)
+    else must(!('fixtureProxy' in c))
   }
   return c
 }
@@ -229,6 +232,10 @@ export function trustedTrackerClient(req,c){
   if(raw!==c.proxyAddress&&raw!=='::ffff:'+c.proxyAddress)return null
   const forwarded=req?.headers?.['x-forwarded-for']
   if(typeof forwarded!=='string'||forwarded!==forwarded.trim()||!isIP(forwarded))return null
+  // The website two-domain lab requires a local TLS reverse proxy and
+  // exactly two synthetic private peers. This branch must never run in prod.
+  if(c.fixture===true&&c.fixtureProxy===true&&c.proxyAddress==='10.206.23.3'&&c.trackerBind==='10.206.23.3'&&c.trackerPort===18081)
+    return ['10.206.23.1','10.206.23.2'].includes(forwarded)?forwarded:null
   // Never derive identities from proxy chaining or private/metadata sources.
   if(isIP(forwarded)===4){
     const a=forwarded.split('.').map(Number),[x,y]=a

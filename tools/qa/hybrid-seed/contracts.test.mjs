@@ -148,3 +148,18 @@ test('complete WS seed registers and answers; only unsolicited offers suppressed
   assert.equal(capAnnounceParams('unknown',{type:'ws',left:0,numwant:5,offers},permitted,()=>true),false)
   assert.equal(capAnnounceParams('fixture-hash',{type:'ws',left:0,numwant:5,offers},permitted,()=>false),false)
 })
+
+test('two-domain fixture proxy accepts only two exact lab peers, production rejects the seam',()=>{
+  const cfg={enabled:true,fixture:true,fixtureProxy:true,role:'tracker',
+    trackerBind:'10.206.23.3',trackerPort:18081,trustProxy:true,proxyAddress:'10.206.23.3',
+    allowedOrigins:['https://sca-hub.cn'],allowedInfohashes:['c'.repeat(40)],testCertificate:'/tmp/lab.crt',testKey:'/tmp/lab.key'}
+  assert.equal(validateTrackerConfig(cfg).fixtureProxy,true)
+  const req=(remote,xff)=>({socket:{remoteAddress:remote},headers:{'x-forwarded-for':xff}})
+  for(const ip of ['10.206.23.1','10.206.23.2'])assert.equal(trustedTrackerClient(req('10.206.23.3',ip),cfg),ip)
+  for(const ip of ['10.206.23.4','169.254.169.254','127.0.0.1','8.8.8.8','10.206.23.1,10.206.23.2'])assert.equal(trustedTrackerClient(req('10.206.23.3',ip),cfg),null)
+  assert.equal(trustedTrackerClient(req('10.206.23.1','10.206.23.2'),cfg),null)
+  assert.throws(()=>validateTrackerConfig({...cfg,proxyAddress:'10.206.23.2'}))
+  const prod={...cfg,fixture:false,trackerBind:'127.0.0.1',proxyAddress:'127.0.0.1',endpoints:PRODUCTION_TRACKERS}
+  assert.throws(()=>validateTrackerConfig(prod))
+  assert.equal(trustedTrackerClient(req('127.0.0.1','10.206.23.1'),prod),null)
+})
