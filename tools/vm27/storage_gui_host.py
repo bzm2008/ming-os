@@ -1,7 +1,6 @@
 """Second login on an isolated, newly installed single-owner disk. No guest command channel."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import runpy
@@ -19,7 +18,7 @@ ORDER = ("desktop", "detach", "attach", "rejoined", "locked", "dirty", "ntfs", "
 def first_discovery(vm):
     # Before any guest fixture exists, use the existing independently
     # recognized blank terminal, never an unverified key-input surface.
-    require(checked(vm, "setup")["version"]=="27.0.1" and initial_owner.fresh(vm)
+    require(checked(vm, "setup")["version"] in ("27.0.1", "27.0.2") and initial_owner.fresh(vm)
             and vm.firmware=="bios" and vm.proc.poll() is None and vm.call("query-kvm")["enabled"]
             and (vm.out/"owner-handoff.json").is_file(), "unexpected first login")
     info = json.loads((vm.out/"installed-media.json").read_bytes())
@@ -134,7 +133,7 @@ Exec=/usr/bin/python3 -IB /usr/lib/ming-os/storage-gui.py
 
 def hotplug(vm, remove):
     """QMP changes only a USB front-end backed by one verified read-only raw file."""
-    require(checked(vm, "returned")["version"]=="27.0.1" and initial_owner.fresh(vm)
+    require(checked(vm, "returned")["version"] in ("27.0.1", "27.0.2") and initial_owner.fresh(vm)
             and vm.firmware == "bios" and vm.proc.poll() is None
             and vm.sock.getpeername() == str(vm.work/"qmp") and vm.call("query-kvm")["enabled"],
             "unexpected hotplug context")
@@ -195,8 +194,8 @@ def writer_document(image):
 
 
 def exercise_files(vm, build, secret):
-    require(vm.firmware == "bios" and initial_owner.fresh(vm) and build["version"]=="27.0.1"
-            and os.environ["MING_STORAGE_2701"]=="files", "wrong Files test scope")
+    require(vm.firmware == "bios" and initial_owner.fresh(vm) and build["version"] in ("27.0.1", "27.0.2")
+            and storage_media.files_lane() and checked(vm, "setup") == build, "wrong Files test scope")
     prepare(vm, build)
     vm.boot("storage-returned")
     # Guest NVMe namespace flags do not prove host-side protection.

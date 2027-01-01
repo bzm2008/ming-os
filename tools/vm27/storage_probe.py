@@ -40,7 +40,10 @@ PHASES = ('joined','cut','absent','returned')
 
 def checked(vm, phase):
     build = identity(vm)
-    if build["version"] == "27.0.1":
+    if build["version"] == "27.0.2" or "MING_STORAGE_2702" in os.environ:
+        from storage_files2702 import check_machine
+        check_machine(vm, phase, build)
+    elif build["version"] == "27.0.1":
         require(initial_owner.fresh(vm) and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1"
                 and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
                 and os.environ.get("LIBGUESTFS_BACKEND") == "direct" and vm.disk_gib == 48
@@ -117,7 +120,7 @@ def templates(vm, offset, size):
         # filesystem creation, disk formatting or host mounting takes place.
         subprocess.run(['tune2fs','-U','random',str(path)],check=True,timeout=65,
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL)
-        if os.environ.get("MING_STORAGE_2701") == "files":
+        if storage_media.files_lane():
             # Do not identify this private B filesystem copy as a system
             # volume merely because an old filesystem label was inherited.
             subprocess.run(["tune2fs", "-L", "DataFixture", str(path)], check=True, timeout=25,
@@ -196,7 +199,7 @@ def arguments(vm, phase):
         else:
             args+=['-device','ide-hd,drive=dataset,bus=ide.0,serial=MingData']
         windows = windows_arguments(vm)
-        if os.environ.get("MING_STORAGE_2701") == "files":
+        if storage_media.files_lane():
             require(phase == "returned" and initial_owner.fresh(vm), "unexpected GUI boot")
             selector = "usb-storage,drive=windows,serial=WinTest,removable=on"
             require(windows.count(selector) == 1, "ambiguous read-only USB fixture")
@@ -341,13 +344,13 @@ def verify_mounted_app(vm, row):
 
 def exercise(vm, secret):
     check = checked(vm,'setup')
-    if os.environ.get("MING_STORAGE_2701") == "files":
+    if storage_media.files_lane():
         from storage_gui_host import first_discovery
         first_discovery(vm)
     normal_power(vm,'shutdown')
     if hasattr(vm, 'original_windows'):
         verify_windows(vm, 'after-install')
-    if os.environ.get("MING_STORAGE_2701") == "files":
+    if storage_media.files_lane():
         from storage_gui_host import exercise_files
         exercise_files(vm, check, secret)
         return

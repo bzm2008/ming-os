@@ -43,7 +43,7 @@ def guard():
               and not path.stat().st_mode & 0o022)
     build = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     fixture = json.loads(config.read_bytes())
-    check(build["version"] == fixture["version"] == "27.0.1" and build["profile"] == "release-candidate"
+    check(build["version"] == fixture["version"] in ("27.0.1", "27.0.2") and build["profile"] == "release-candidate"
           and build["build_id"] == fixture["build"] and build["source_commit"] == fixture["commit"]
           and fixture["files"] is True)
 
@@ -361,6 +361,9 @@ def files():
     until(lambda:row_for(win, old["path"]+"1") and row_for(win,old["path"]+"2"))
     old_seq = win._disk_snapshot.identity[old["path"]+"1"][0]
     check(old["removable"] and old_seq)
+    if json.loads((QA/"qa-fixture.json").read_bytes())["version"] == "27.0.2":
+        parts = [v for v in win._disk_snapshot.volumes if v["disk"] == old["path"]]
+        check(len(parts) == 5 and not any(v["mountpoint"] for v in parts))
     signal("detach")
     until(lambda:win._disk_snapshot and not win._disk_loading and not usb() and
           row_for(win,old["path"]+"1") is None)

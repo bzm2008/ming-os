@@ -87,7 +87,7 @@ def exercise():
     receipt = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     fixed = json.loads(DATA.read_bytes())
     require(receipt['profile'] == 'release-candidate' and receipt['release_eligible'] is True
-            and receipt['version'] == fixed['version'] and receipt['version'] in ('27.0.0', '27.0.1')
+            and receipt['version'] == fixed['version'] and receipt['version'] in ('27.0.0', '27.0.1', '27.0.2')
             and receipt['source_commit'] == fixed['commit'] and receipt['architecture'] == 'amd64'
             and re.fullmatch('[0-9a-f]{40}',receipt['source_commit'])
             and re.fullmatch(receipt['version'].replace('.', '')+'-release-'+receipt['source_commit'][:12]+r'-[0-9]{8}T[0-9]{6}Z',receipt['build_id'])
@@ -95,7 +95,11 @@ def exercise():
             and Path('/etc/ming-ota-slot').read_text().strip() == 'A')
     user = pwd.getpwnam('mingtester')
     require(user.pw_uid >= 1000 and user.pw_dir == '/home/mingtester'
-            and (user.pw_name == 'ming') == (receipt['version'] == '27.0.1'))
+            and (user.pw_name == 'ming') == (receipt['version'] in ('27.0.1', '27.0.2')))
+    if receipt["version"] == "27.0.2":
+        require(fixed.get("files") is True and phase == "returned" and user.pw_uid == 1000
+                and DATA.resolve(strict=True) == DATA and DATA.stat().st_uid == 0 and not DATA.stat().st_mode & 0o022
+                and not os.path.lexists("/usr/lib/ming-os/storage-app-probe.py"))
     step = 'prepare'
     try:
         mark('verified')
@@ -105,7 +109,7 @@ def exercise():
             mount_extra(fixed['data'], {'joined':'extra', 'cut':'cut', 'returned':'rejoined'}[phase],
                         user, phase, False, fixed['extent'])
         if fixed.get("files") is True:
-            require(phase == "returned" and receipt["version"] == "27.0.1" and user.pw_name == "ming")
+            require(phase == "returned" and receipt["version"] in ("27.0.1", "27.0.2") and user.pw_name == "ming")
             import runpy
             step = 'files'
             helper = Path("/usr/lib/ming-os/storage-gui.py")

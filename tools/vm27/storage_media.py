@@ -24,7 +24,7 @@ INTEGRATION_01 = "49a7523fac54e09456107caeb4c2c6de1ddf2771"
 
 
 def extended_diagnostics(build):
-    return (build.get("profile") == "release-candidate" and build.get("version") in ("27.0.0", "27.0.1")
+    return (build.get("profile") == "release-candidate" and build.get("version") in ("27.0.0", "27.0.1", "27.0.2")
             and build["source_commit"] != INTEGRATION_01)
 
 
@@ -60,14 +60,22 @@ def _run(command, stdin=b""):
                           stdout=subprocess.PIPE).stdout
 
 
+def files_lane():
+    if "MING_STORAGE_2702" in os.environ:
+        from storage_files2702 import host
+        host()
+        return True
+    return os.environ.get("MING_STORAGE_2701") == "files"
+
+
 def _seed_exfat(path):
     """Only the new standalone exFAT blob in a private, offline appliance."""
     import guestfs
     _private_ci(path.parent.parent)
     _regular(path, 64*MIB)
-    check(path.name == "exfat.part" and os.environ.get("MING_STORAGE_2701") == "files"
-          and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1"
-          and os.environ.get("LIBGUESTFS_BACKEND") == "direct")
+    check(path.name == "exfat.part" and files_lane() and os.environ.get("LIBGUESTFS_BACKEND") == "direct")
+    if "MING_STORAGE_2702" not in os.environ:
+        check(os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1")
     g = guestfs.GuestFS(python_return_dict=True)
     try:
         g.set_backend("direct")
@@ -115,7 +123,7 @@ def _partition(work, fs, size):
         check(_run(["mtype", "-i", str(path), "::Documents/Evidence.txt"]) == TEXT)
     elif fs == "exfat":
         _run(["mkfs.exfat", "-L", "Legacy", str(path)])
-        if os.environ.get("MING_STORAGE_2701") == "files":
+        if files_lane():
             _seed_exfat(path)
     else:
         raise ValueError("bad fixture type")
