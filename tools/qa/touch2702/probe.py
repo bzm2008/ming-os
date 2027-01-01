@@ -282,6 +282,9 @@ def reader_check(app):
         if isinstance(controller, Gtk.GestureZoom):
             controller.connect_after("begin", count, "pinch")
             controller.connect_after("scale-changed", count, "zoom")
+            controller.connect_after("update", count, "pinch-update")
+            controller.connect_after("cancel", count, "pinch-cancel")
+            controller.connect_after("end", count, "pinch-end")
     shot("reader-before")
 
     def swipe(direction):

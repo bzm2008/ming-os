@@ -202,7 +202,10 @@ class Window(Adw.ApplicationWindow):
         # and document selection compete for them. Wheel input is untouched.
         touch_area = box(self.viewport, gap=0)
         self.pinch_origin = self.pan_origin = None
-        pan = Gtk.GestureDrag(touch_only=True)
+        # A grouped single-contact gesture rejects the second sequence for
+        # both controllers. Keep it exclusive to the pointer-emulating finger
+        # and let zoom claim both contacts when detected.
+        pan = Gtk.GestureDrag(touch_only=True, exclusive=True)
         pan.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         pan.connect("drag-begin", self.pan_begin)
         pan.connect("drag-update", self.pan_update)
@@ -216,7 +219,6 @@ class Window(Adw.ApplicationWindow):
         zoom.connect("end", self.pinch_end)
         zoom.connect("cancel", self.pinch_end)
         touch_area.add_controller(zoom)
-        zoom.group(pan)
         self.note_list = box(vertical=True)
         self.note_count = label("", "heading", hexpand=True)
         self.undo = action("撤销上次批注更改  (Ctrl+Z)", self.revert, "edit-undo-symbolic")

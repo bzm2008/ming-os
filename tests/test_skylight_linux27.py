@@ -127,7 +127,7 @@ def test_reader_only_opens_stdin_for_the_selection_after_confirmation():
     assert probe.PRODUCT['/usr/local/lib/ming-os/ming-reader/main.py'] == (
         'd0a06a613198490df86addb4c261f002f0db754fa00ad1a81eb4c805febbac13')
     assert hashlib.sha256(path.read_bytes()).hexdigest() == (
-        '0a0ba0fa15a7530cd07e6116526dfbac32f8a62dcba3dbceb087c17b1cde1f6b')
+        '83e97186857adc59891d7cab033d1168e6c38357a93a0ba8ae697a2bfcec5cda')
     method, = (node for node in ast.walk(ast.parse(path.read_text()))
                if isinstance(node, ast.FunctionDef) and node.name == 'broker')
     assert hashlib.sha256(ast.get_source_segment(path.read_text(), method).encode()).hexdigest() == (
