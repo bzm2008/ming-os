@@ -11,6 +11,34 @@ import sys
 import threading
 
 
+def _touch_keyboard(entry):
+    # Never load code from the file location being browsed. Older systems
+    # without the first-boot controls retain the original entry widgets.
+    path = Path("/usr/lib/ming-os/lightdm27/touch27.py")
+    if not path.is_file():
+        return None
+    seat = entry.get_display().get_default_seat()
+    if not seat or not any(d.get_source() == Gdk.InputSource.TOUCHSCREEN
+                           for d in seat.get_devices(Gdk.SeatCapabilities.TOUCH)):
+        return None
+    spec = importlib.util.spec_from_file_location("ming_touch27", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.keyboard(entry)
+
+
+def _dialog_input(entry):
+    keyboard = _touch_keyboard(entry)
+    if keyboard is None:
+        return entry
+    entry.set_hexpand(True)
+    row = Gtk.Box()
+    row.append(entry)
+    keyboard.set_margin_end(18)
+    row.append(keyboard)
+    return row
+
+
 def _sound_feedback_module():
     """Optional native session audio; predecessor/partial installs stay silent."""
     try:
@@ -311,8 +339,18 @@ if GTK_AVAILABLE:
             field = Gtk.Box(width_request=300, valign=Gtk.Align.CENTER, css_classes=["search-field"])
             field.append(self.search)
             key_hint = Gtk.Label(label="Ctrl + F", css_classes=["search-key"])
-            field.append(key_hint)
-            self.search.connect("notify::text", lambda entry, *_: key_hint.set_visible(not entry.get_text()))
+            keyboard = _touch_keyboard(self.search)
+            if keyboard is None:
+                field.append(key_hint)
+                self.search.connect("notify::text", lambda entry, *_: key_hint.set_visible(not entry.get_text()))
+            else:
+                field.append(keyboard)
+                submit = Gtk.Button(icon_name="system-search-symbolic", tooltip_text="开始搜索",
+                                    width_request=44, height_request=44)
+                submit.connect("clicked", lambda *_: self._begin_search(self.search.get_text()))
+                field.append(submit)
+                for control in (keyboard, submit):
+                    self.search.bind_property("sensitive", control, "sensitive", GObject.BindingFlags.SYNC_CREATE)
             header.pack_start(field)
             header.set_title_widget(Gtk.Box())
             small = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 880px"))
@@ -1210,7 +1248,7 @@ if GTK_AVAILABLE:
             entry.update_property([Gtk.AccessibleProperty.LABEL], ["文件夹路径或地址"])
             for side in ("top", "bottom", "start", "end"):
                 getattr(entry, "set_margin_" + side)(18)
-            dialog.get_content_area().append(entry)
+            dialog.get_content_area().append(_dialog_input(entry))
             dialog.set_default_response(Gtk.ResponseType.OK)
             dialog.set_response_sensitive(Gtk.ResponseType.OK, False)
             entry.connect("changed", lambda box: dialog.set_response_sensitive(
@@ -2071,7 +2109,7 @@ if GTK_AVAILABLE:
             entry.set_margin_bottom(18)
             entry.set_margin_start(18)
             entry.set_margin_end(18)
-            dialog.get_content_area().append(entry)
+            dialog.get_content_area().append(_dialog_input(entry))
             dialog.set_default_response(Gtk.ResponseType.OK)
 
             def response(_dialog, response_id):
@@ -2109,7 +2147,7 @@ if GTK_AVAILABLE:
             entry.set_margin_bottom(18)
             entry.set_margin_start(18)
             entry.set_margin_end(18)
-            dialog.get_content_area().append(entry)
+            dialog.get_content_area().append(_dialog_input(entry))
             dialog.set_default_response(Gtk.ResponseType.OK)
 
             def response(_dialog, response_id):
@@ -2192,7 +2230,7 @@ if GTK_AVAILABLE:
             entry.set_margin_bottom(18)
             entry.set_margin_start(18)
             entry.set_margin_end(18)
-            dialog.get_content_area().append(entry)
+            dialog.get_content_area().append(_dialog_input(entry))
             dialog.set_default_response(Gtk.ResponseType.OK)
 
             def response(_dialog, response_id):

@@ -83,6 +83,21 @@ class TouchTests(unittest.TestCase):
             (dev / "gone").rename(dev / "event0")
             self.assertEqual(touch["touch_nodes"]("seat0", dev, db), (1, 1, 1))
 
+    def test_file_dialog_preserves_ordinary_keyboard_layout(self):
+        source = ast.parse((ROOT / "assets/ming-files.py").read_text())
+        methods = [m for m in source.body if isinstance(m, ast.FunctionDef)
+                   and m.name in {"_dialog_input", "_touch_keyboard"}]
+        namespace = dict(Path=Mock(), Gdk=SimpleNamespace(
+            InputSource=SimpleNamespace(TOUCHSCREEN="screen"),
+            SeatCapabilities=SimpleNamespace(TOUCH="touch")))
+        exec(compile(ast.Module(body=methods, type_ignores=[]), "", "exec"), namespace)
+        entry = Mock()
+        seat = entry.get_display.return_value.get_default_seat.return_value
+        for devices in ([], [Mock(get_source=lambda: "touchpad")], [Mock(get_source=lambda: "pen")]):
+            seat.get_devices.return_value = devices
+            self.assertIs(namespace["_dialog_input"](entry), entry)
+        entry.set_hexpand.assert_not_called()
+
     def test_reader_scales_from_start_and_bounded_cairo_surface(self):
         source = (ROOT / "apps/ming-reader/main.py").read_text()
         methods = [m for m in ast.walk(ast.parse(source)) if isinstance(m, ast.FunctionDef)

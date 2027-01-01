@@ -203,6 +203,8 @@ def files_check(app):
     folder.mkdir()
     dest = folder / "测试文件夹"
     dest.mkdir()
+    (dest / "a.txt").write_text("one")
+    (dest / "b.txt").write_text("two")
     data = runpy.run_path("assets/ming-files.py", run_name="ming_touch_files")
     win = data["MingFiles"](app, initial_uri=folder.as_uri())
     win.present()
@@ -216,7 +218,19 @@ def files_check(app):
     tap(key(win.current_popover, "打开"))
     pump(500)
     assert win.model.current_uri == dest.as_uri()
-    RESULT["files"] = "long press retained parent, menu tap opened selected folder"
+    panel = win.search.get_parent()
+    keys = next(w for w in widgets(panel) if isinstance(w, Gtk.MenuButton))
+    tap(keys)
+    popup = keys.get_popover()
+    tap(key(popup, "a"))
+    tap(key(popup, "收起"))
+    assert not win.active_search and win.store.get_n_items() == 2
+    tap(next(w for w in widgets(panel) if w.get_tooltip_text() == "开始搜索"))
+    pump(400)
+    assert win.active_search == "a" and win.store.get_n_items() == 1
+    assert win.store.get_item(0).item.name == "a.txt"
+    shot("files-touch-search")
+    RESULT["files"] = "hold retained parent, tap opened folder, touch search returned one match"
     win.close()
     pump()
     save()
