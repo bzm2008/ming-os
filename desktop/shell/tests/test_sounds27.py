@@ -202,6 +202,32 @@ class CueDispatch(unittest.TestCase):
         self.assertTrue(done.wait(2))
         self.assertEqual(['volume', 'warning'], observed)
 
+    def test_delayed_optional_and_volume_feedback_is_not_replayed_after_long_login(self):
+        playing = threading.Event()
+        release = threading.Event()
+        observed = []
+        class Engine:
+            def runtime(self):
+                return object()
+            def play(self, event):
+                observed.append(event)
+                if event == 'login':
+                    playing.set()
+                    release.wait(3)
+        dispatch = sounds27.CueDispatcher(Engine())
+        self.assertTrue(dispatch.schedule('login'))
+        self.assertTrue(playing.wait(1))
+        dispatch.schedule('volume')
+        dispatch.schedule('screenshot')
+        # These are now stale after the login cue occupied the single worker.
+        time.sleep(sounds27.MAX_FEEDBACK_LATENCY + sounds27.VOLUME_DELAY + .1)
+        release.set()
+        deadline=time.monotonic()+2
+        while dispatch.worker is not None and time.monotonic()<deadline:
+            time.sleep(.01)
+        self.assertIsNone(dispatch.worker)
+        self.assertEqual(['login'], observed)
+
     def test_notification_policy_respects_dedup_suppression_and_critical(self):
         model = notify_model.NotificationModel()
 

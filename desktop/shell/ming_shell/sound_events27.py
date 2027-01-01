@@ -197,6 +197,39 @@ class ExternalStorageCues:
         return False
 
 
+class StorageCueController:
+    """Only create the volume monitor for a user who opted in.
+
+    Reuse the shell's existing settings-directory watch. Enabling afterwards
+    starts with a fresh silent baseline; disabling releases its subscriptions.
+    DND/mute still act at the single central playback policy, not here.
+    """
+
+    def __init__(self, factory):
+        self.factory = factory
+        self.watch = None
+
+    def configure(self, settings):
+        audio = settings.get('audio', {}) if isinstance(settings, dict) else {}
+        enabled = (isinstance(audio, dict) and audio.get('system_sounds', True) is True
+                   and audio.get(sounds27.OPTIONAL_EVENTS['storage-ready'], False) is True)
+        if not enabled:
+            self.stop()
+        elif self.watch is None:
+            try:
+                watch = self.factory()
+                watch.start()
+                if watch.running:
+                    self.watch = watch
+            except Exception:
+                pass
+
+    def stop(self):
+        if self.watch is not None:
+            self.watch.stop()
+            self.watch = None
+
+
 class EjectProof:
     """Capture device identity before the explicit eject request, use once."""
 

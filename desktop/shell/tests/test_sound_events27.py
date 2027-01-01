@@ -166,6 +166,23 @@ class FeedbackTests(unittest.TestCase):
         (node/'sdx1/holders/dm-0').mkdir()
         self.assertIsNone(events.capture_eject(parts[0][0],self.sys))
 
+    def test_storage_monitor_is_never_created_until_opted_in_and_stops_on_master_off(self):
+        watch=Mock(running=True)
+        factory=Mock(return_value=watch)
+        controller=events.StorageCueController(factory)
+        for state in ({}, None, {'audio': {'sound_storage_ready': 'true'}},
+                      {'audio': {'sound_storage_ready': True, 'system_sounds': False}}):
+            controller.configure(state)
+        factory.assert_not_called()
+        start={'audio': {'sound_storage_ready': True}}
+        controller.configure(start)
+        controller.configure(dict(start, notifications={'dnd': True}))
+        factory.assert_called_once_with()
+        watch.start.assert_called_once_with()
+        controller.configure({'audio': {'system_sounds': False, 'sound_storage_ready': True}})
+        watch.stop.assert_called_once_with()
+        self.assertIsNone(controller.watch)
+
     def test_missing_kernel_readback_never_emits(self):
         _,_,parts=self.disk('sdx',0)
         monitor=Monitor([])

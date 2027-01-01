@@ -416,9 +416,15 @@ drive,node,parts=fixture.disk('sdx',0)
 mount,rootrow=parts[0]
 monitor=fixture_mod.Monitor([])
 rows=[]
-watch=sound_events27.ExternalStorageCues(monitor,GLib.timeout_add,GLib.source_remove,
-    sys_block=fixture.sys,read_mounts=lambda:rows)
-watch.start()
+factory=Mock(side_effect=lambda:sound_events27.ExternalStorageCues(
+    monitor,GLib.timeout_add,GLib.source_remove,sys_block=fixture.sys,read_mounts=lambda:rows))
+controller=sound_events27.StorageCueController(factory)
+controller.configure({})
+factory.assert_not_called()
+controller.configure(json.loads(prefs.read_bytes()))
+factory.assert_called_once_with()
+watch=controller.watch
+assert watch is not None
 
 def attach(items,signal='mount-added'):
     monitor.mounts[:]=[m for m,r in items]
@@ -427,7 +433,8 @@ def attach(items,signal='mount-added'):
 measure('storage-physical-drive-first-ready',lambda:attach(parts[:1]),'storage-ready',lane='ming_b')
 measure('storage-second-partition-dedup',lambda:attach(parts),lane='ming_b')
 measure('storage-raw-unplug-no-eject',lambda:attach([], 'mount-removed'),lane='ming_b')
-watch.stop()
+controller.configure({'audio': {'sound_storage_ready': False}})
+assert controller.watch is None and not monitor.signals
 
 filesmod=load('ming_files_qa','/source/assets/ming-files.py')
 assert filesmod.GTK_AVAILABLE
