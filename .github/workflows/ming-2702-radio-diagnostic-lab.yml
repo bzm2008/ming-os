@@ -1,0 +1,35 @@
+name: Ming 27.0.2 isolated radio firmware readback
+on:
+  push:
+    branches: [dot/2702-wifi-hybrid-diagnostic-20270101]
+    paths:
+      - 'tools/qa/radio-firmware2702/**'
+      - 'tools/iso27/radio_firmware_check.py'
+      - '.github/workflows/ming-2702-radio-diagnostic-lab.yml'
+permissions:
+  contents: read
+jobs:
+  firmware:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-wifi-hybrid-diagnostic-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Authenticate official Debian packages and read back a real compressed firmware subroot
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir "$RUNNER_TEMP/radio-proof"
+          docker run --rm --security-opt=no-new-privileges -w /src \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/radio-proof:/out" \
+            debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb829b545126f6dc320b02f \
+            bash tools/qa/radio-firmware2702/lab.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: radio-firmware-readback
+          path: ${{ runner.temp }}/radio-proof/
+          if-no-files-found: error
+          retention-days: 14
