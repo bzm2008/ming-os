@@ -1,6 +1,7 @@
 """Exact identities for the disconnected native two-release laboratory."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -8,7 +9,15 @@ import sys
 BASE = ("52780378400", "aea70b2b6331f1e987dbbbea2c61446636e960e2",
         "174185e33d284719b9a2bc6b987758f1a06419c4bee7518f564769b6436a9da4", 1860247552)
 VERSIONS = {"old": "27.0.0", "new": "27.0.1"}
-REFS = {"old": "ming/amd64/qa/27.0.0", "new": "ming/amd64/qa/27.0.1"}
+PRIVATE_REF = "refs/heads/codex/ming-os-27-0-2"
+PRIVATE = os.environ.get("CI_REF") == PRIVATE_REF
+if PRIVATE:
+    # Independent same-build experiment. No old pair-request, production
+    # metadata, user-selected origins or download credentials are inputs.
+    BASE = ("52952548523", "5669ed59e2f33d0004cc076e3dfb1892e824be9c",
+            "74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a", 1860415488)
+    VERSIONS = {"old": "27.0.1", "new": "27.0.2"}
+REFS = {name: "ming/amd64/qa/" + version for name, version in VERSIONS.items()}
 HEX = r"[a-f0-9]{64}"
 REQUEST = Path(__file__).resolve().parents[1] / "pair-request"
 
@@ -23,11 +32,16 @@ def request(raw):
     require(match, "one exact run, source, ISO hash and byte count required")
     number, commit, digest, size = match.groups()
     require(number != BASE[0] and commit != BASE[1] and digest != BASE[2]
-            and 1024**3 <= int(size) <= 4 * 1024**3, "not a distinct 27.0.1 candidate")
+            and 1024**3 <= int(size) <= 4 * 1024**3, "not a distinct " + VERSIONS["new"] + " candidate")
     return {"old": BASE, "new": (number, commit, digest, int(size))}
 
 
 def read_pins():
+    if PRIVATE:
+        require(os.environ.get("CI_REPOSITORY") == "bzm2008/ming-os" and
+                os.environ.get("CI_REF") == PRIVATE_REF, "not the private candidate workflow")
+        return request(" ".join(os.environ.get(k, "") for k in
+                                ("CI_RUN", "CI_SHA", "SEALED_MEDIA_HASH", "SEALED_MEDIA_BYTES")))
     require(REQUEST.resolve() == REQUEST and REQUEST.is_file() and REQUEST.stat().st_size < 150,
             "missing or unsafe pair request")
     return request(REQUEST.read_bytes().decode("ascii"))
@@ -49,6 +63,10 @@ def verify(folder, side, pin):
     number, commit, digest, size = pin
     version = VERSIONS[side]
     require(getattr(candidate_identity, "PATCH", None) == "27.0.1", "need 27.0.1 receipt support")
+    if PRIVATE:
+        require(side in ("old", "new") and pin == read_pins()[side] and
+                candidate_identity.PATCH_REFS.get("27.0.2") == PRIVATE_REF,
+                "unexpected source, workflow or media")
     path = folder / "build.json"
     require(path.is_file() and path.resolve() == path, "unsafe receipt")
     receipt = json.loads(path.read_bytes())

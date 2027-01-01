@@ -10,7 +10,7 @@ jobs:
   image:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
     runs-on: ubuntu-24.04
-    timeout-minutes: 244
+    timeout-minutes: 303
     env:
       MING_BUILD_BASE: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
     steps:
@@ -71,17 +71,22 @@ jobs:
             --argjson size "$(stat -c%s "$iso")" '
             .source_commit==$sha and .version=="27.0.2" and .architecture=="amd64"
             and .iso_size==$size and .iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
+          echo "SEALED_MEDIA_HASH=$(jq -er .iso_sha256 "$RUNNER_TEMP/media/build.json")" >> "$GITHUB_ENV"
+          echo "SEALED_MEDIA_BYTES=$(stat -c%s "$iso")" >> "$GITHUB_ENV"
           mkdir -m 700 "$RUNNER_TEMP/sealed"
-          openssl cms -encrypt -binary -stream -aes256 -outform DER -in "$iso" \
-            -out "$RUNNER_TEMP/sealed/ming-os-27.0.2-amd64.iso.cms" "$cert"
-          ( cd "$RUNNER_TEMP/sealed"; sha256sum ming-os-27.0.2-amd64.iso.cms > SHA256SUMS )
+          # Bounded CMS objects allow independent, low-memory decryption on the
+          # review machine. No key material or cleartext is an upload input.
+          export recipient="$PWD/$cert"
+          ( cd "$RUNNER_TEMP/sealed"
+            split -b 64M -d -a 3 --filter='openssl cms -encrypt -binary -stream -aes256 -outform DER -out "$FILE.cms" "$recipient"' "$iso" block-
+            sha256sum block-???.cms > SHA256SUMS )
           cp "$RUNNER_TEMP/sealed/SHA256SUMS" "$RUNNER_TEMP/media/sealed.sha256"
       - name: Save only ciphertext for offline review
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ming2702-sealed-${{ github.sha }}
           path: |
-            ${{ runner.temp }}/sealed/ming-os-27.0.2-amd64.iso.cms
+            ${{ runner.temp }}/sealed/block-???.cms
             ${{ runner.temp }}/sealed/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
@@ -204,3 +209,47 @@ jobs:
             ${{ runner.temp }}/floor-results/*/*/*.png
           if-no-files-found: error
           retention-days: 14
+      - name: Prepare isolated Debian tools without candidate media
+        id: trees
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        timeout-minutes: 8
+        run: |
+          set -Eeuo pipefail
+          mkdir -m700 "$RUNNER_TEMP/tree-receipts"
+          docker build -t ming-pair - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
+              DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
+              ostree python3 gnupg gpgv xorriso squashfs-tools
+          DOCKER
+          df -h "$RUNNER_TEMP"
+      - name: Compare two temporary signed OSTree repositories for these exact ISOs
+        if: ${{ !cancelled() && steps.trees.outcome == 'success' }}
+        timeout-minutes: 49
+        run: |
+          set -Eeuo pipefail
+          test "$(df -B1 --output=avail "$RUNNER_TEMP" | tail -1)" -ge 34359738368
+          docker run --rm --network none --read-only --security-opt=no-new-privileges \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m --tmpfs /run:rw,nosuid,nodev,size=32m \
+            --tmpfs /var/cache/ostree:rw,nosuid,nodev,size=32m -v /lab \
+            -v "$PWD/tools/qa/ostree2701:/pilot:ro" -v "$PWD/tools/vm27:/vm:ro" \
+            -v "$PWD/tools/beta27/boot-tree:/helpers:ro" -v "$RUNNER_TEMP/old2701:/media/old:ro" -v "$RUNNER_TEMP/media:/media/new:ro" \
+            -v "$RUNNER_TEMP/tree-receipts:/out" -e HOME=/tmp -e LC_ALL=C.UTF-8 -e PYTHONPATH=/vm:/helpers \
+            -e SEALED_MEDIA_HASH -e SEALED_MEDIA_BYTES \
+            -e CI_REPOSITORY="$GITHUB_REPOSITORY" -e CI_REF="$GITHUB_REF" \
+            -e CI_SHA="$GITHUB_SHA" -e CI_RUN="$GITHUB_RUN_ID" ming-pair \
+            python3 -B /pilot/pair/exercise.py
+          jq -e --arg sha "$GITHUB_SHA" --arg digest "$SEALED_MEDIA_HASH" '
+                 .new.iso.source_commit==$sha and .new.iso.iso_sha256==$digest
+                 and .new.iso.version=="27.0.2" and .old.iso.version=="27.0.1"
+                 and .passed and .origin_fsck and .receiver_fsck and (.negative|length==4)
+                 and .measurement.saved_http_body_bytes>0 and .measurement.avoided_repo_bytes>0
+                 and .rollback.entries[0].commit==.old.commit and .reentry.entries[0].commit==.new.commit' \
+                 "$RUNNER_TEMP/tree-receipts/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.trees.outcome == 'success' }}
+        with:
+          name: ming2702-tree-pair-${{ github.sha }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: ${{ runner.temp }}/tree-receipts/report.json

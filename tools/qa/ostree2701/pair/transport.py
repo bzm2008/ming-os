@@ -9,9 +9,10 @@ import socketserver
 import threading
 import urllib.parse
 
-from pins import require
+from pins import REFS, require
 
-ALLOW = re.compile(r"(?:config|summary(?:\.sig)?|refs/heads/ming/amd64/qa/27\.0\.[01]|"
+PAIR_REFS = "|".join(re.escape(ref) for ref in REFS.values())
+ALLOW = re.compile(r"(?:config|summary(?:\.sig)?|refs/heads/(?:" + PAIR_REFS + r")|"
                    r"objects/[0-9a-f]{2}/[0-9a-f]{62}\.(?:filez|dirmeta|dirtree|commit|commitmeta))")
 
 

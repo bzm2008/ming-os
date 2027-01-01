@@ -9,7 +9,7 @@ import time
 
 from compose import make_key
 from compose_pair import LAB, SOURCE, build, repo, run, used
-from pins import read_pins, require, verify
+from pins import PRIVATE_REF, read_pins, require, verify
 from receiver import DEST, deployed, enroll, entries, initialize, install, pull, switch
 from transport import savings
 
@@ -106,7 +106,7 @@ def exercise(report, trusted, other):
 def main():
     require(os.geteuid() == 0 and Path("/.dockerenv").is_file() and list(LAB.iterdir()) == []
             and os.environ.get("CI_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("CI_REF") == "refs/heads/codex/ming-os-27-0-1"
+            and os.environ.get("CI_REF") in ("refs/heads/codex/ming-os-27-0-1", PRIVATE_REF)
             and socket.if_nameindex() == [(1, "lo")] and not REPORT.exists(),
             "requires the isolated hosted CI container")
     report = dict(scope="pinned release usr+opt and three vendor defaults; native offline sysroot",
