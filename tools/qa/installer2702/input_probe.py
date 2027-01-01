@@ -31,14 +31,72 @@ def decode(raw):
     return output
 
 
+class ObserverError(RuntimeError):
+    """Only fixed, locally declared categories may leave the private runner."""
+
+
+def receive(channel):
+    # COM2 is present throughout boot; the first line need not be the
+    # observer. Discard bounded preamble bytes without logging their values.
+    deadline = time.monotonic()+10
+    for _ in range(512):
+        if time.monotonic() > deadline:
+            raise ObserverError("sync_deadline")
+        try:
+            raw = channel.readline(256)
+        except (TimeoutError, socket.timeout):
+            raise ObserverError("read_timeout") from None
+        except OSError:
+            raise ObserverError("transport_error") from None
+        if not raw:
+            raise ObserverError("eof")
+        if not raw.startswith(b"MING-QF2 "):
+            if raw.strip():
+                channel.stats["preamble_discarded"] = True
+            continue
+        if not raw.endswith(b"\n"):
+            raise ObserverError("truncated_packet")
+        packet = raw[9:].strip()
+        if packet.startswith(b"failed "):
+            for stage in ("build","geometry","xlib","display","expired","parent","observation"):
+                if packet == b"failed "+stage.encode():
+                    raise ObserverError("guest_"+stage)
+            raise ObserverError("unknown_failure")
+        return packet
+    raise ObserverError("sync_limit")
+
+
+class Observer:
+    def __init__(self, wire, report):
+        self.wire = wire
+        self.stats = report["observer"] = dict(preamble_discarded=False, stage="guard")
+        self.readline = wire.readline
+
+    def write(self, data):
+        self.wire.write(data)
+        self.wire.flush()
+
+    def handshake(self):
+        for stage in ("guarded", "connected"):
+            self.stats["stage"] = stage
+            if receive(self) != stage.encode():
+                raise ObserverError("protocol_order")
+        self.stats["stage"] = "poll"
+
+
 def query(channel, request=b"Q"):
     require(request in (b"Q", b"A", b"L"), "invalid operation")
-    channel.write(request)
-    raw = channel.readline(192)
-    if raw.strip()==b"QF1 unavailable":
-        channel.write(b"Q")
-        raw = channel.readline(192)
-    return decode(raw)
+    try:
+        channel.write(request)
+        raw = receive(channel)
+    except ObserverError:
+        raise
+    except OSError:
+        raise ObserverError("write_failed") from None
+    try:
+        return decode(raw)
+    except RuntimeError:
+        raise ObserverError("bad_category") from None
 
 
 def has_target(snapshot):
@@ -121,6 +179,21 @@ def trial(vm, box, channel, hardware, method):
     # No images, field contents, key traces, or raw monitor records exported.
 
 
+def tab_only(vm,box):
+    # Even if the observer is unavailable, compare visual focus movement
+    # without sending text, modifiers, control shortcuts, or confirmations.
+    for device in ("default","usb_added"):
+        if device=="usb_added":
+            vm.call("device_add",driver="usb-kbd",id="qa-kbd",bus="qa-ctrl.0")
+            time.sleep(3)
+        for method in ("input-send-event","send-key"):
+            focus_first(vm,box)
+            send(vm,method,"tab")
+            time.sleep(.5)
+            vm.report["trials"].append(dict(hardware=device,method=method,after_tab=field(vm,box),
+                                             result="tab_only_no_observer"))
+
+
 def probe(vm, iso):
     vm.report["phase"] = "boot"
     vm.boot("live",iso)
@@ -129,21 +202,26 @@ def probe(vm, iso):
     with socket.socket(socket.AF_UNIX) as wire:
         wire.settimeout(9)
         wire.connect(str(path))
-        with wire.makefile("rwb",buffering=0) as channel:
+        with wire.makefile("rwb",buffering=8192) as stream:
+            channel = Observer(stream,vm.report)
             vm.report["phase"] = "manual_table"
             show_manual_table(vm)
             vm.report["phase"] = "guest_handshake"
-            require(channel.readline(64).strip()==b"QF1 guarded", "guest observer guard not seen")
-            vm.report["guest_guard"] = True
-            require(channel.readline(64).strip()==b"QF1 connected", "X11 unavailable")
-            vm.report["connected"] = True
-            vm.report["phase"] = "esp"
-            vm.report["before_esp"] = query(channel)
-            assign_mount(vm,1,accept_editor)
-            vm.report["after_esp"] = query(channel)
-            vm.report["phase"] = "root"
-            assign_mount(vm,3,accept_editor)
-            vm.report["after_root"] = query(channel)
+            try:
+                channel.handshake()
+                vm.report["before_esp"] = query(channel)
+            except ObserverError as exc:
+                vm.report["observer"]["failure"] = str(exc)
+                channel = None
+            for part,label in ((1,"esp"),(3,"root")):
+                vm.report["phase"] = label
+                assign_mount(vm,part,accept_editor)
+                if channel:
+                    try:
+                        vm.report["after_"+label] = query(channel)
+                    except ObserverError as exc:
+                        vm.report["observer"]["failure"] = str(exc)
+                        channel = None
             vm.report["phase"] = "form"
             vm.click(*forward_button(vm,"root-next"))
             vm.wait("account",r"密码|password",25,1)
@@ -151,8 +229,11 @@ def probe(vm, iso):
             initial = private_frame(vm)
             require(page_state(initial)["step"]=="user", "expected manual account page")
             box = name_box(initial)
-            vm.report["initial"] = query(channel)
             vm.report["initial_box"] = box
+            if not channel:
+                tab_only(vm,box)
+                raise ObserverError("limited_to_visual_controls")
+            vm.report["initial"] = query(channel)
             for method in ("input-send-event","send-key"):
                 trial(vm,box,channel,"default",method)
             vm.report["phase"] = "hotplug"
@@ -202,7 +283,7 @@ def main():
             original = make_fixture(vm)
             probe(vm, iso)
         except Exception as exc:
-            vm.report["stopped"] = type(exc).__name__
+            vm.report["stopped"] = str(exc) if isinstance(exc, ObserverError) else type(exc).__name__
             raise RuntimeError("input diagnostic incomplete; inspect sanitized report") from None
         finally:
             vm.stop()

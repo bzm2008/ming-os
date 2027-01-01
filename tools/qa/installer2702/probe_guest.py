@@ -10,6 +10,7 @@ import tty
 
 
 def guard():
+    # Never open a serial device before checking the offline test environment.
     dmi = Path("/sys/class/dmi/id")
     src = Path("/run/live/medium/.disk/qa-focus.py")
     if not (sys.flags.isolated and os.getuid()==os.geteuid()==0
@@ -18,11 +19,7 @@ def guard():
             and (dmi/"product_name").read_text().strip()=="MingQAForm"
             and "boot=live" in Path("/proc/cmdline").read_text().split()
             and Path("/run/live/medium/.disk/ming-installer-lab").is_file()
-            and set(os.listdir("/sys/class/net"))=={"lo"} and Path("/dev/ttyS1").is_char_device()
-            and json.loads(Path("/etc/ming-os-build.json").read_text())["source_commit"] ==
-            "5669ed59e2f33d0004cc076e3dfb1892e824be9c"
-            and [(Path("/sys/class/block")/dev/"size").read_text().strip() for dev in ("vda","vdb")]
-            == ["100663296","1048576"]):
+            and set(os.listdir("/sys/class/net"))=={"lo"} and Path("/dev/ttyS1").is_char_device()):
         raise ValueError("not the offline lab")
 
 
@@ -110,34 +107,58 @@ def observe(d,pid,request):
     return result
 
 
+def signal(wire, value):
+    # COM2 may have pre-Live console bytes, including a partial final line.
+    wire.write(b"\nMING-QF2 " + value + b"\n")
+
+
 def main():
     guard()
     pid = os.getppid()
     with open("/dev/ttyS1","r+b", buffering=0) as wire:
         tty.setraw(wire.fileno())
-        wire.write(b"QF1 guarded\n")
-        from Xlib import display
-        d = display.Display()
-        d.set_error_handler(lambda *_: None)
-        wire.write(b"QF1 connected\n")
+        try:
+            stage = b"build"
+            if json.loads(Path("/etc/ming-os-build.json").read_text())["source_commit"] != \
+                    "5669ed59e2f33d0004cc076e3dfb1892e824be9c":
+                raise ValueError()
+            stage = b"geometry"
+            if [(Path("/sys/class/block")/dev/"size").read_text().strip() for dev in ("vda","vdb")] != \
+                    ["100663296","1048576"]:
+                raise ValueError()
+            signal(wire,b"guarded")
+            stage = b"xlib"
+            from Xlib import display
+            stage = b"display"
+            d = display.Display()
+            d.set_error_handler(lambda *_: None)
+            signal(wire,b"connected")
+        except Exception:
+            signal(wire,b"failed "+stage)
+            return
         for _ in range(96):
             if not select.select([wire],[],[],90)[0] or os.getppid()!=pid:
+                signal(wire,b"failed expired")
                 return
             request = wire.read(1)
-            if request not in (b"Q",b"L",b"A"):
+            if request == b"X":
                 return
+            if request not in (b"Q",b"L",b"A"):
+                # Ignore noise, never interpret arbitrary serial input.
+                continue
             if Path(f"/proc/{pid}/exe").resolve() != Path("/usr/bin/calamares").resolve():
+                signal(wire,b"failed parent")
                 return
             for _ in range(3):
                 try:
                     result = observe(d,pid,request)
-                    wire.write(("QF1 "+" ".join(result)+"\n").encode("ascii"))
+                    signal(wire,("QF1 "+" ".join(result)).encode("ascii"))
                     break
                 except Exception:
                     # XIDs can disappear between individual queries.
                     continue
             else:
-                wire.write(b"QF1 unavailable\n")
+                signal(wire,b"failed observation")
 
 
 if __name__ == "__main__":
