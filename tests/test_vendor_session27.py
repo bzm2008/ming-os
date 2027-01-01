@@ -76,6 +76,25 @@ class VendorSession(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             host.candidate(self.pin, dict(release, build_id=self.build["build_id"]), "a"*40, "utools")
 
+    def test_office_meeting_patch_candidate_is_exact_and_single_app(self):
+        sha = "5669ed59e2f33d0004cc076e3dfb1892e824be9c"
+        digest = "74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a"
+        pin = f"52952548523 {sha} {digest} 1860415488"
+        frozen = dict(self.build, version="27.0.1", profile="release-candidate",
+                      xiahai_included=False, source_commit=sha, iso_sha256=digest, iso_size=1860415488,
+                      build_id="2701-release-5669ed59e2f3-20261231T110035Z")
+        report = host.candidate(pin, frozen, sha, "tencent-meeting")
+        self.assertEqual((report["version"], report["package_version"]), ("27.0.1", "3.26.10.401"))
+        self.assertFalse(report["real_accounts"])
+        self.assertFalse(report["vendor_agreement_accepted"])
+        for bad_pin, body, app in (
+            (pin, frozen, "qq"),
+            (pin.replace("52952548523", "52952548524"), frozen, "tencent-meeting"),
+            (pin, dict(frozen, build_id="2701-release-5669ed59e2f3-20261231T110036Z"), "tencent-meeting"),
+        ):
+            with self.subTest(app=app, pin=bad_pin), self.assertRaises(RuntimeError):
+                host.candidate(bad_pin, body, sha, app)
+
     def test_immutable_app_identities_and_chinese_titles(self):
         catalog = json.loads((ROOT / "assets/ming-store-catalog/vendor-official.json").read_text())
         titles = runpy.run_path(str(ROOT / "assets/ming_market27.py"))

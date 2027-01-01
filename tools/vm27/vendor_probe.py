@@ -30,6 +30,9 @@ PIN = HERE / "vendor-candidate"
 RELEASE_PIN = HERE / "vendor-release-candidate"
 RELEASE_BRANCH = "refs/heads/codex/ming-os-27-release"
 RC3_BRANCH = "refs/heads/codex/ming-os-27-rc3"
+OFFICE_BRANCH = "refs/heads/dot/2702-apps-office-20270101"
+OFFICE_MEDIA = ("52952548523 " + guest.OFFICE_COMMIT + " "
+                "74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a 1860415488")
 DMI = "type=1,manufacturer=QEMU,product=MingQAVendor"
 VERSION = "27.0.0-rc.3"
 PHASE = "vendor-session"
@@ -43,7 +46,9 @@ def ci_only():
     return (__debug__ and sys.platform == "linux" and os.geteuid() == 0
             and os.environ.get("CI") == os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") in {RC3_BRANCH, RELEASE_BRANCH}
+            and (os.environ.get("GITHUB_REF") in {RC3_BRANCH, RELEASE_BRANCH}
+                 or (os.environ.get("GITHUB_REF") == OFFICE_BRANCH
+                     and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"))
             and Path("/dev/kvm").is_char_device())
 
 
@@ -53,12 +58,16 @@ def candidate(pin, build, sha, app):
     require(build.get("version") in guest.CANDIDATE_PROFILES, "candidate")
     version = build["version"]
     profile, tag = guest.CANDIDATE_PROFILES[version]
+    office = version == guest.OFFICE_VERSION
+    if office:
+        require(pin.strip() == OFFICE_MEDIA and app == guest.OFFICE_APP
+                and build["build_id"] == guest.OFFICE_BUILD, "office candidate")
     require(app in guest.APPS and (tag == "release" or app in {"wechat", "qq", "tencent-meeting"})
             and build["source_commit"] == sha == commit and build["iso_sha256"] == digest
             and type(build["iso_size"]) is int and build["iso_size"] == int(size)
             and build["profile"] == profile and (tag != "release" or build.get("xiahai_included") is False)
             and build["architecture"] == "amd64" and build["release_eligible"] is True
-            and re.fullmatch("2700-" + tag + "-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
+            and re.fullmatch(("2701-" if office else "2700-") + tag + "-" + commit[:12] + r"-[0-9]{8}T[0-9]{6}Z", build["build_id"]),
             "candidate")
     package, _, app_version, desktop, checksum, origins = guest.APPS[app]
     return dict(schema=1, app=app, package=package, package_version=app_version, desktop=desktop,
@@ -656,13 +665,16 @@ def main(folder, app):
                     return "欢迎使用MingOS"
             raise TimeoutError()
 
-    release = os.environ.get("GITHUB_REF") == RELEASE_BRANCH
+    ref = os.environ.get("GITHUB_REF")
+    release, office = ref == RELEASE_BRANCH, ref == OFFICE_BRANCH
     pin = RELEASE_PIN if release else PIN
-    require(ci_only() and pin.is_file() and not pin.is_symlink() and folder.is_dir(), "GitHub KVM only")
+    require(ci_only() and (office or (pin.is_file() and not pin.is_symlink())) and folder.is_dir(),
+            "GitHub KVM only")
     media = folder / "media"
-    report = candidate(pin.read_text(), json.loads((media / "build.json").read_bytes()),
+    report = candidate(OFFICE_MEDIA if office else pin.read_text(), json.loads((media / "build.json").read_bytes()),
                        os.environ["CANDIDATE_SHA"], app)
-    require(report["version"] == ("27.0.0" if release else VERSION), "branch candidate identity")
+    expected_version = guest.OFFICE_VERSION if office else ("27.0.0" if release else VERSION)
+    require(report["version"] == expected_version, "branch candidate identity")
     if "MING_BUDDY_PANEL" in os.environ:
         panel = runpy.run_path(str(PANEL_PATH))
         require(release and app == "workbuddy" and os.environ["MING_BUDDY_PANEL"] == panel["COMMIT"]

@@ -54,8 +54,13 @@ TITLES = {"wechat": "微信", "qq": "QQ（腾讯聊天）", "tencent-meeting": "
 QUERIES = {"workbuddy": "腾讯 AI 办公助手", "qq": "腾讯聊天", "wechat": "微信",
            "tencent-meeting": "腾讯会议", "xmind": "Xmind", "utools": "uTools"}
 RENDERER_CHECKS = {"qq", "xmind", "utools"}
+OFFICE_VERSION = "27.0.1"
+OFFICE_COMMIT = "5669ed59e2f33d0004cc076e3dfb1892e824be9c"
+OFFICE_BUILD = "2701-release-5669ed59e2f3-20261231T110035Z"
+OFFICE_APP = "tencent-meeting"
 CANDIDATE_PROFILES = {"27.0.0-rc.3": ("beta-candidate", "rc3"),
-                      "27.0.0": ("release-candidate", "release")}
+                      "27.0.0": ("release-candidate", "release"),
+                      OFFICE_VERSION: ("release-candidate", "release")}
 STEPS = ("session", "detail", "review", "consent", "prompt", "authorized", "installed", "offline",
          "first", "closed", "reopened", "exited", "remove", "removed", "done")
 # WorkBuddy may keep a tray process. Never reinterpret closing a window
@@ -109,11 +114,15 @@ def identity(build, app):
     receipt = json.loads(Path("/etc/ming-os-build.json").read_bytes())
     require(receipt.get("version") in CANDIDATE_PROFILES, "bad-receipt")
     profile, tag = CANDIDATE_PROFILES[receipt["version"]]
+    office = receipt["version"] == OFFICE_VERSION
+    if office:
+        require((app, receipt["source_commit"], build) == (OFFICE_APP, OFFICE_COMMIT, OFFICE_BUILD),
+                "bad-receipt")
     require(receipt["build_id"] == build and receipt["profile"] == profile and receipt["architecture"] == "amd64"
             and (tag == "release" or app in {"wechat", "qq", "tencent-meeting"})
             and receipt["release_eligible"] is True and re.fullmatch("[0-9a-f]{40}", receipt["source_commit"])
             and (tag != "release" or receipt.get("xiahai_included") is False)
-            and re.fullmatch("2700-" + tag + "-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
+            and re.fullmatch(("2701-" if office else "2700-") + tag + "-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build),
             "bad-receipt")
 
 
