@@ -78,3 +78,16 @@ class ExactReview(unittest.TestCase):
             exported=text.split('uses: actions/upload-artifact@')[1]
             for forbidden in ('.deb','.iso','.qcow','.serial','.log','plan.json','/packets'):
                 self.assertNotIn(forbidden,exported)
+
+
+class ExactLocalAuthorization(unittest.TestCase):
+    def test_receipt_rejects_different_archive_action_or_network(self):
+        import domestic_guest as guest
+        target=dict(package='motrix',new=dict(version='2.7.2',size=35,sha256='a'*64),old=dict(version='2.7.1'))
+        primary=dict(name='motrix',architecture='amd64',version='2.7.2',sha256='a'*64,
+                     archive_bytes=35,previous_version='2.7.1')
+        receipt=dict(ok=True,download_bytes=0,needs_network=False,dependencies=[],primary=primary,digest='b'*64)
+        self.assertTrue(guest.exact_review_receipt(receipt,target,'new'))
+        for change in (dict(download_bytes=1),dict(needs_network=True),dict(dependencies=[{'name':'new'}]),
+                       dict(primary=dict(primary,sha256='c'*64)),dict(primary=dict(primary,previous_version=None))):
+            self.assertFalse(guest.exact_review_receipt(dict(receipt,**change),target,'new'))

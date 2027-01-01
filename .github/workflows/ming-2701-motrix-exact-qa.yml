@@ -97,6 +97,8 @@ jobs:
             assets/ming-store-core.py
             assets/ming-store-control.py
             assets/ming-store-catalog/vendor-official.json
+            assets/ming_install_review.py
+            assets/ming_apt_plan.py
           sparse-checkout-cone-mode: false
       - name: Verify official release API, license text and exact DEBs without executing payload
         run: |

@@ -35,6 +35,12 @@ def save(vm, stage):
 def host_files(vm, g):
     import vendor_probe
     vendor_probe.verify_payload(vm, g)
+    if vm.report["version"] == "27.0.1" and vm.plan["app"] == "motrix":
+        for name in ("ming_install_review.py","ming_apt_plan.py"):
+            path="/usr/local/lib/ming-os/"+name
+            require(g.realpath(path)==path and g.is_file(path) and g.statns(path)["st_uid"]==0
+                    and not g.statns(path)["st_mode"] & 0o022
+                    and g.read_file(path)==(vm.source/"assets"/name).read_bytes(),"approval fixture changed")
     require(g.realpath(guest.INSTALLER) == guest.INSTALLER and g.statns(guest.INSTALLER)["st_uid"] == 0
             and g.read_file(guest.INSTALLER) == (vm.source / "assets/ming-package-installer.py").read_bytes()
             and b"Exec=ming-store --local-deb %f\n" in g.read_file("/usr/share/applications/ming-local-deb.desktop"),
@@ -374,6 +380,9 @@ def complete(report):
         if (not row.get("disk_readback") or row.get("events") != order(phase) or not row.get("qmp_readonly")
                 or (cache and not row.get("expected_installed_set"))
                 or not accepted(data, phase, len(cache.get("archives", [])), report.get("app")) or not row.get("hosts_and_policy_unchanged")):
+            return False
+        if report.get("version") == "27.0.1" and report.get("app") == "motrix" and phase != "remove" and not all(
+                data.get(k) is True for k in ("exact_preview","exact_summary","exact_staged_request")):
             return False
         if phase != "old" and (not data.get("profile_retained") or not 0 < data.get("profile_files", 0) <= 64):
             return False

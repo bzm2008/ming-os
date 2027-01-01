@@ -8,6 +8,7 @@ import re
 import runpy
 import shutil
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -25,6 +26,7 @@ STORE = "/usr/local/bin/ming-store"
 INSTALLER = "/usr/local/sbin/ming-package-installer"
 CONTROL = "/usr/local/sbin/ming-store-control"
 CATALOG = "/usr/share/ming-os/store/catalog/vendor-official.json"
+INSTALL_POLICY = Path("/usr/local/lib/ming-os/ming_install_review.py")
 JOURNAL = HOME / ".local/state/ming-os/store/transactions.jsonl"
 MARKER = HOME / "domestic-qa-document.txt"
 CONTENT = "Ming OS 27 合成测试资料\n".encode()
@@ -34,7 +36,7 @@ WEBKIT = {"switchhosts", "openlist-desktop"}
 EVENTS = ("session", "review", "authorization", "transaction", "launched", "done")
 ERRORS = ("identity", "media", "session-invalid", "not-clean", "dependency", "apt-plan", "cache", "apt-origin",
           "no-candidate", "missing-archive", "bad-archive", "apt-conflict", "apt-permission", "negative",
-          "no-catalog", "bad-catalog", "review-timeout", "request", "agent", "message", "user", "entry",
+          "no-catalog", "bad-catalog", "review-timeout", "request", "approval-changed", "agent", "message", "user", "entry",
           "focus-lost", "authorization-timeout", "install-failed", "transaction-timeout", "readback",
           "desktop", "desktop-owner", "desktop-invisible", "desktop-command", "desktop-dbus",
           "desktop-shadow", "desktop-digest", "binary-owner", "binary-path", "binary-mode", "binary-digest",
@@ -47,7 +49,8 @@ ENTRY_FLAGS = ("desktop_owned", "desktop_root", "desktop_no_shadow", "desktop_re
 FLAGS = ENTRY_FLAGS + ("cache_verified", "dependency_plan_exact", "media_readonly", "offline", "input_verified", "apt_only_target", "bad_archive_rejected",
          "previous_intact", "authenticated", "package_readback", "store_journal", "entry_verified",
          "window_stable", "renderer_restricted", "sandbox_disabled", "exited_after_close",
-         "marker_retained", "profile_retained", "audit_clean", "catalog_hit", "removed")
+         "marker_retained", "profile_retained", "audit_clean", "catalog_hit", "removed",
+         "exact_preview", "exact_summary", "exact_staged_request")
 COUNTS = ("renderer_unreadable", "desktop_mode", "binary_mode", "cache_count", "profile_files", "width", "height", "process_count", "renderer_count", "filtered",
           "no_new_privs", "window_ms", "apt_actions")
 LIBS = ("libwebkit2gtk-4.1-0", "libwebkit2gtk-4.0-37", "libgtk-3-0", "libgtk-3-0t64",
@@ -91,6 +94,8 @@ def guarded(build, app):
                 receipt["version"] == "27.0.0" and re.fullmatch("[a-f0-9]{40}", receipt["source_commit"])
                 and re.fullmatch("2700-release-" + receipt["source_commit"][:12] + r"-[0-9]{8}T[0-9]{6}Z", build)),
             "identity")
+    if patch and app == "motrix":
+        plan["exact_motrix_review"] = True
     return phase, plan
 
 
@@ -261,6 +266,29 @@ def preflight(data, plan, phase):
     else:
         require(apt_plan(sim.stdout, package, plan.get(phase, {}).get("version"), phase == "remove"), "apt-plan")
         data["apt_only_target"] = True
+    if plan.get("exact_motrix_review") and phase in ("old", "new"):
+        policy = runpy.run_path(str(INSTALL_POLICY))
+        reader = runpy.run_path(str(INSTALL_POLICY.with_name("ming_apt_plan.py")))
+        target = MEDIA / (phase + ".deb")
+        receipt = reader["preview"](target,package,plan[phase]["version"],local=True)
+        require(exact_review_receipt(receipt,plan,phase), "approval-changed")
+        plan["review_approval"] = policy["approval"](receipt)
+        plan["review_summary"] = policy["summary"](receipt)
+        data["exact_preview"] = True
+
+
+def exact_review_receipt(receipt, plan, phase):
+    if phase not in ("old", "new") or not isinstance(receipt,dict):
+        return False
+    primary = receipt.get("primary")
+    current = plan[phase]
+    previous = plan["old"]["version"] if phase == "new" else None
+    return (receipt.get("ok") is True and type(receipt.get("download_bytes")) is int
+            and receipt["download_bytes"] == 0 and receipt.get("needs_network") is False
+            and receipt.get("dependencies") == [] and isinstance(primary,dict)
+            and re.fullmatch("[a-f0-9]{64}",str(receipt.get("digest",""))) is not None
+            and tuple(primary.get(k) for k in ("name","architecture","version","sha256","archive_bytes","previous_version"))
+            == (plan["package"],"amd64",current["version"],current["sha256"],current["size"],previous))
 
 
 def profile(app):
@@ -318,11 +346,50 @@ def owned_pkexec(argv):
     return False
 
 
+def file_stamp(info):
+    return (info.st_dev,info.st_ino,info.st_mode,info.st_uid,info.st_nlink,
+            info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
+def exact_staged_request(plan, phase, uid):
+    policy = runpy.run_path(str(INSTALL_POLICY))
+    candidates = [p for folder in policy["stage_directories"](uid, HOME) for p in folder.glob("*.deb")]
+    if len(candidates) != 1:
+        return False
+    path, = candidates
+    suffix = plan.get("review_approval","")
+    if (re.fullmatch("[a-f0-9]{64}",suffix) is None
+            or re.fullmatch("[a-f0-9]{32}-" + suffix,path.stem) is None
+            or not owned_pkexec([INSTALLER,"install",path])):
+        return False
+    try:
+        fd, meta, approval = policy["private_source"](path,uid,HOME)
+    except (OSError,policy["Refused"]):
+        return False
+    with os.fdopen(fd,"rb") as stream:
+        if approval != suffix or stat.S_IMODE(meta.st_mode) != 0o600 or meta.st_size != plan[phase]["size"]:
+            return False
+        fingerprint = (str(path),file_stamp(meta))
+        keep = plan.get("approved_file")
+        if keep is None:
+            if hashlib.file_digest(stream,"sha256").hexdigest() != plan[phase]["sha256"]:
+                return False
+        elif keep != fingerprint:
+            return False
+        if file_stamp(os.fstat(stream.fileno())) != fingerprint[1] or file_stamp(path.lstat()) != fingerprint[1]:
+            return False
+    plan["approved_file"] = fingerprint
+    data["exact_staged_request"] = True
+    return True
+
+
 def matching_request(plan, phase):
     uid = os.getuid()
     runtime = Path("/run/user") / str(uid)
     require(os.environ.get("XDG_RUNTIME_DIR") == str(runtime), "request")
     remove = phase == "remove"
+    if plan.get("exact_motrix_review") and not remove:
+        return exact_staged_request(plan,phase,uid)
     folder = runtime / ("ming-os/store/requests" if remove else "ming-os/store/local-deb")
     paths = list(folder.glob("*.json" if remove else "*.deb"))
     if len(paths) != 1:
@@ -612,6 +679,9 @@ class Session:
             needed = {"安装 " + plan["package"], "版本 " + plan[phase]["version"] + "　·　本地安装包",
                       "amd64", phase + ".deb", str(MEDIA), "请确认软件来源"}
             if needed.issubset(labels):
+                if plan.get("exact_motrix_review"):
+                    require(plan["review_summary"] in labels and "依赖检查" in labels,"approval-changed")
+                    data["exact_summary"] = True
                 return button(main, "授权并安装")
             return None
         if not self.search:
