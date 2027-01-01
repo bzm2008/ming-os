@@ -7,9 +7,13 @@ set -euo pipefail
 proof=$1
 name="ming-creator-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-docker pull --platform linux/amd64 debian:13
-image=$(docker image inspect --format '{{index .RepoDigests 0}}' debian:13)
-[[ "$image" =~ ^debian@sha256:[0-9a-f]{64}$ ]]
+image=debian@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+docker pull --platform linux/amd64 "$image"
+# The disposable user is given group write permission to the report directory
+# by setup.sh. Preserve these host-owned streams before that ownership change.
+for phase in setup install launch remove; do
+    (set -o noclobber; : > "$proof/$phase.log")
+done
 printf '%s\n' "$image" > "$proof/image.txt"
 printf '%s\n' "$GITHUB_SHA" > "$proof/source-commit.txt"
 docker run -d --platform linux/amd64 --name "$name" --init --memory=3g --cpus=2   --pids-limit=512 --shm-size=256m --security-opt no-new-privileges   -v "$PWD:/code:ro" -v "$proof:/proof" "$image" sleep infinity

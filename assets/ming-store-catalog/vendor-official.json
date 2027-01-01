@@ -322,7 +322,7 @@
       "package_name": "", "version": null, "architectures": [], "dependencies": [],
       "install_method": "website", "installation_mode": "website", "identity": {"type": "website"},
       "enabled": false, "protected": true, "license": "厂商许可协议",
-      "disabled_reason": "厂商文档列出 Linux amd64 软件包。依赖、安装脚本、授权和运行尚未在 Ming OS 复核；仅提供官方下载页。"
+      "disabled_reason": "厂商提供 Linux amd64 DEB。其安装脚本可能替换全局应用入口或请求重启；Ming OS 尚未完成安全和运行验收，仅提供官方下载页。"
     },
     {
       "app_id": "zwcad", "name": "中望CAD", "categories": ["创作设计"],
