@@ -27,8 +27,11 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 -IB -m unittest discover -s tests -p test_market_creator2702.py
           python3 -IB -m unittest discover -s tests -p test_market27.py
-          python3 -IB -m unittest discover -s tests -p test_ming_store_core.py
-          python3 -IB -m unittest discover -s tests -p test_ming_store_control.py
+          test_tmp=$(mktemp -d "$HOME/.ming-creator-contracts.XXXXXX")
+          # The journal contracts reject any group/other-writable ancestor.
+          # Do not put their temporary directory below the runner's /tmp.
+          TMPDIR="$test_tmp" python3 -IB -m unittest discover -s tests -p test_ming_store_core.py
+          TMPDIR="$test_tmp" python3 -IB -m unittest discover -s tests -p test_ming_store_control.py
           mkdir -m 0755 "$RUNNER_TEMP/creator2702"
           bash tools/qa/creator2702/run.sh "$RUNNER_TEMP/creator2702"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
