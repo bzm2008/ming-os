@@ -1,0 +1,60 @@
+name: Ming printer focused named-model and existing loopback evidence QA
+on:
+  push:
+    branches: ['dot/2702-usb-printer-20270101']
+    paths: ['tools/qa/usb-printer27/request-brother']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  focused:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-usb-printer-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Revalidate exact prior raw DNS-SD result without repeating the printing lab
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/named-printer-proof"
+          gh api repos/bzm2008/ming-os/actions/artifacts/18383434772/zip > "$RUNNER_TEMP/print-proof.zip"
+          echo '83e2b8f70b03ce0555a629ce8848efcc5514ea529c1243daabbfc786a7b71b0d  '"$RUNNER_TEMP/print-proof.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/print-proof.zip" qa-avahi-browse.txt > "$RUNNER_TEMP/named-printer-proof/prior-avahi-browse.txt"
+          python3 -B tools/qa/usb-printer27/loopback.py "$RUNNER_TEMP/named-printer-proof/prior-avahi-browse.txt"
+          python3 -B - <<'PY'
+          import runpy
+          verify=runpy.run_path('tools/qa/usb-printer27/loopback.py')['verify']
+          row=r'=;lo;IPv4;Ming\032QA\032Loopback;Internet Printer;local;fixture.local;127.0.0.1;8631;"rp=ipp/print"'
+          assert verify(row) and not verify(row.replace(';lo;',';eth0;')) and not verify(row.replace('127.0.0.1','192.0.2.1')) and not verify(row.replace(';8631;',';8632;'))
+          PY
+      - name: Minimal official Debian CUPS and Brother driver lab only
+        run: |
+          set -euo pipefail
+          docker build -t ming-brlaser-qa - <<'DOCKER'
+          FROM debian:trixie-slim
+          ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+          RUN apt-get -o Acquire::Retries=3 -o Acquire::AllowInsecureRepositories=false update && apt-get -o APT::Get::AllowUnauthenticated=false -yq --no-install-recommends install cups cups-client cups-filters python3-cupshelpers system-config-printer-common printer-driver-brlaser && apt-get clean
+          DOCKER
+          docker run --rm --network none --security-opt=no-new-privileges \
+            --mount "type=bind,source=$PWD,target=/src,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/named-printer-proof,target=/proof" \
+            ming-brlaser-qa bash -Eeuc '
+              [[ -f /.dockerenv && $(ls /sys/class/net | paste -sd" " -) == lo ]]
+              mkdir -p /run/cups
+              /usr/sbin/cupsd -f & pid=$!; trap "kill $pid 2>/dev/null || true" EXIT
+              for i in {1..30}; do lpstat -r 2>/dev/null|grep -q "scheduler is running" && break; sleep .2; done
+              useradd -m printerqa
+              runuser -u printerqa -- /usr/bin/python3 -B /src/tools/qa/usb-printer27/brother.py >/proof/brother-named-models.json
+              dpkg-query -W printer-driver-brlaser >/proof/version.txt
+            '
+          jq -e '.passed and (.named_model_matches|length)==4 and (.physical_usb==false)' "$RUNNER_TEMP/named-printer-proof/brother-named-models.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-printer-named-proof
+          path: ${{ runner.temp }}/named-printer-proof/
+          retention-days: 7

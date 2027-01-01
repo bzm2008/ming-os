@@ -38,7 +38,7 @@ AVAHI_PUB=$!
 DNS_SD=false
 for i in {1..8}; do
     timeout 5 avahi-browse -rtp _ipp._tcp > /tmp/qa-avahi-browse.txt 2>/dev/null || true
-    if grep -Eq '^=;lo;.*Ming QA Loopback.*;8631;' /tmp/qa-avahi-browse.txt; then DNS_SD=true; break;fi
+    if python3 -B /src/tools/qa/usb-printer27/loopback.py /tmp/qa-avahi-browse.txt; then DNS_SD=true; break;fi
     sleep .2
 done
 cp /tmp/qa-avahi-{publish.log,browse.txt} /proof/
