@@ -111,6 +111,16 @@ def popup(frame):
     return {3: (510, 252 + centers[0]), 1: (510, 252 + centers[2])}
 
 
+# Empty editable mount selector only. Bound to reviewed QMP images from
+# runs 53135579717 and 53145620305, for both FAT and ext4 editors.
+def empty_mount(frame, part):
+    controls(frame, part, part == 3)
+    region = frame.crop((454,230,875,248)).convert("RGB")
+    check(hashlib.sha256(region.tobytes()).hexdigest() ==
+          "2148779d8b5dd6f3e0493041ae9d68a64204b14d09a1d2cb657a1ea9ed4bec94",
+          "not the empty mount editor")
+
+
 def assign_mount(vm, part, editor):
     from manual import image
     from interaction_gui import move
@@ -129,10 +139,37 @@ def assign_mount(vm, part, editor):
         controls(image(vm,"target-format-warning"), part, True)
     vm.click(902,239)
     time.sleep(.45)
-    choices = popup(image(vm,f"mount-options-{part}"))
-    vm.report[f"vda{part}_popup"] = dict(review_run=53131785257, labels=["/", "/boot", "/boot/efi"],
-                                        selected_point=choices[part])
-    vm.click(*choices[part])
+    menu = image(vm,f"mount-options-{part}")
+    if getattr(vm,"observe_focus",None):
+        vm.report[f"vda{part}_combo"] = vm.observe_focus()
+    try:
+        choices = popup(menu)
+    except RuntimeError:
+        # Only if the full dialog and exact empty field are still visible.
+        # Never accept a partial or ambiguous menu as a verified path.
+        empty_mount(menu, part)
+        vm.click(705,239)
+        time.sleep(.4)
+        move(vm,824,179)
+        current = image(vm,f"edit-focus-{part}")
+        controls(current, part, part == 3)
+        check(any(sum(current.getpixel((x,y))[2] > current.getpixel((x,y))[0]+40
+                      for x in range(460,875)) > 320 for y in range(224,231)),
+              "editable mount field lacks focus")
+        if getattr(vm,"observe_focus",None):
+            vm.report[f"vda{part}_entry"] = vm.observe_focus()
+            check(vm.report[f"vda{part}_entry"]["focus"] in ("installer","same_process"), "no keyboard focus")
+        # Test the native editable control, without an Enter or automatic
+        # path correction. Full readback below is still mandatory before OK.
+        for char in path:
+            vm.key("slash" if char == "/" else char)
+            time.sleep(.12)
+        vm.report[f"vda{part}_selection"]="typed"
+    else:
+        vm.report[f"vda{part}_popup"] = dict(review_run=53131785257, labels=["/", "/boot", "/boot/efi"],
+                                            selected_point=choices[part])
+        vm.report[f"vda{part}_selection"]="menu"
+        vm.click(*choices[part])
     # Move focus off the editable combo so no caret obscures the readback.
     vm.click(508,90)
     selected = image(vm, "esp-keep" if part == 1 else "root-format")

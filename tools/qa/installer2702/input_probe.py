@@ -219,6 +219,7 @@ def probe(vm, iso):
                 channel = None
             for part,label in ((1,"esp"),(3,"root")):
                 vm.report["phase"] = label
+                vm.observe_focus = (lambda: query(channel)) if channel else None
                 assign_mount(vm,part,accept_editor)
                 if channel:
                     try:
@@ -292,7 +293,7 @@ def main():
             if vm.report.get("phase") in ("esp","root"):
                 # These six frames only exist before opening the identity page.
                 for name in ("existing-root-editor-1","existing-root-editor-3","mount-options-1",
-                             "mount-options-3","esp-keep","root-format","target-format-warning"):
+                             "mount-options-3","esp-keep","root-format","target-format-warning","edit-focus-1","edit-focus-3"):
                     source = private/(name+".png")
                     if source.is_file() and not source.is_symlink():
                         shutil.copyfile(source,out/source.name)
