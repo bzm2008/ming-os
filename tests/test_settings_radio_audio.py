@@ -494,6 +494,106 @@ class SettingsRadioAudioContracts(unittest.TestCase):
                 self.assertEqual([None, None], [control.selected for control in controls])
                 self.assertTrue(toasts)
 
+    def test_wifi_hotplug_fingerprint_changes_for_usb_without_network_interface(self):
+        fingerprint = executable_function("wifi_hardware_fingerprint", {"Path": pathlib.Path})
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            usb, net = root / "usb", root / "net"
+            usb.mkdir()
+            net.mkdir()
+            before = fingerprint(usb, net)
+            adapter = usb / "1-3.2"
+            adapter.mkdir()
+            (adapter / "devnum").write_text("6\n")
+            after = fingerprint(usb, net)
+            self.assertNotEqual(before, after)
+            self.assertEqual(after, fingerprint(usb, net))
+            (adapter / "devnum").write_text("7\n")
+            self.assertNotEqual(after, fingerprint(usb, net))
+            previous = fingerprint(usb, net)
+            (adapter / "driver").symlink_to(root / "test_driver")
+            self.assertNotEqual(previous, fingerprint(usb, net))
+            previous = fingerprint(usb, net)
+            (net / "wlx1234").mkdir()
+            self.assertNotEqual(previous, fingerprint(usb, net))
+            self.assertIsNone(fingerprint(root / "missing", net))
+
+    def test_wifi_hotplug_refreshes_only_visible_idle_page_and_retries_deferred_change(self):
+        probes = []
+        current = [("initial",)]
+        poll = executable_function("poll_wifi_hotplug", {
+            "wifi_hardware_fingerprint": lambda: current[0],
+        }, "MingSettings")
+        state = generation_state_type()
+        view = types.SimpleNamespace(mapped=False)
+        view.get_mapped = lambda: view.mapped
+        window = types.SimpleNamespace(
+            wifi_hotplug_fingerprint=current[0], radio_session=state(),
+            network_page=Page(), wifi_hotplug_view=view, wifi_editor=None,
+            wifi_connect_busy=False, wifi_toggle_busy=False,
+            on_wifi_status_refresh=lambda _: probes.append("refresh"))
+        window.network_page.root = window
+        current[0] = ("plugged",)
+        self.assertTrue(poll(window))
+        self.assertEqual([], probes)
+        view.mapped = True
+        window.wifi_editor = object()
+        self.assertTrue(poll(window))
+        self.assertEqual([], probes)
+        window.wifi_editor = None
+        self.assertTrue(poll(window))
+        self.assertEqual(["refresh"], probes)
+        self.assertTrue(poll(window))
+        self.assertEqual(["refresh"], probes)
+        current[0] = ("unplugged",)
+        window.wifi_connect_busy = True
+        self.assertTrue(poll(window))
+        window.wifi_connect_busy = False
+        self.assertTrue(poll(window))
+        self.assertEqual(["refresh", "refresh"], probes)
+        current[0] = None
+        self.assertTrue(poll(window))
+        self.assertEqual(["refresh", "refresh"], probes)
+        window.radio_session.invalidate()
+        self.assertFalse(poll(window))
+
+    def test_wifi_missing_backend_is_not_no_hardware(self):
+        snapshot = executable_function("wifi_diagnostic_snapshot", {
+            "load_device_control": lambda: None,
+        })()
+        self.assertEqual("diagnostic_unavailable", snapshot["state"])
+        self.assertFalse(snapshot["available"])
+
+    def test_backend_partial_rfkill_snapshot_keeps_settings_scan_enabled(self):
+        from test_device_control import load_device_control, WifiClassificationTests
+        backend = load_device_control()
+        snapshot = backend.classify_wifi(
+            wifi_devices=[("wlan0", "unavailable"), ("wlx1234", "disconnected")],
+            pci_output=WifiClassificationTests.DELL_BCM43228,
+            usb_output="Bus 001 Device 006: ID abcd:1234 USB Wi-Fi Adapter",
+            rfkill_output=WifiClassificationTests.MIXED_RFKILL,
+            firmware_output='b43-phy0 Firmware file "b43/ucode30_mimo.fw" not found')
+        snapshot["radio"] = "enabled"
+        jobs, scans = [], []
+        refresh = executable_function("on_wifi_status_refresh", {
+            "run_task_async": lambda _task, done: jobs.append(done),
+            "wifi_diagnostic_snapshot": lambda: snapshot,
+        }, "MingSettings")
+        window = types.SimpleNamespace(
+            wifi_probe_state=generation_state_type()(), wifi_toggle_busy=False,
+            wifi_diagnostic_row=Recorder(), wifi_switch=Recorder(),
+            wifi_scan_btn=Recorder(), wifi_repair_btn=Recorder(), wifi_rows=Recorder(),
+            wifi_editor=None, wifi_connect_busy=False, network_page=Page(),
+            on_wifi_scan=lambda _: scans.append("scan"))
+        window.network_page.root = window
+        refresh(window, None)
+        jobs[0](snapshot, None)
+        self.assertEqual(["scan"], scans)
+        self.assertEqual("none", window.wifi_diagnostic["action"])
+        self.assertIn(("sensitive", True), window.wifi_scan_btn.calls)
+        self.assertIn(("active", True), window.wifi_switch.calls)
+        self.assertIn("abcd:1234", window.wifi_diagnostic["detail"])
+
     def test_wifi_refresh_rejects_malformed_snapshot_without_crashing(self):
         generation_state = generation_state_type()
         jobs = []

@@ -731,22 +731,44 @@ def pci_driver_summary(device_pattern):
     return compact_output(output, max_lines=10)
 
 
+def wifi_hardware_fingerprint(usb_root=Path("/sys/bus/usb/devices"),
+                              net_root=Path("/sys/class/net")):
+    """Read only enumeration names, USB devnum and driver bindings.
+
+    No kernel module writes, radio mutations or address/SSID lookup; the
+    fingerprint remains in memory. Unlike NetworkManager-only signals, this
+    also notices a USB adapter for which no Wi-Fi interface was created.
+    """
+    try:
+        usb = []
+        for entry in usb_root.iterdir():
+            number = entry / "devnum"
+            driver = entry / "driver"
+            usb.append((entry.name,
+                        number.read_text().strip() if number.is_file() else "",
+                        driver.readlink().name if driver.is_symlink() else ""))
+        return (tuple(sorted(usb)), tuple(sorted(entry.name for entry in net_root.iterdir())))
+    except OSError:
+        # Hot-unplug during a read is not proof that all hardware vanished.
+        return None
+
+
 def wifi_diagnostic_snapshot():
     """Use shared lspci/lsusb USB, rfkill and 缺少固件 classification."""
     module = load_device_control()
     if not module:
         return {
-            "state": "no_hardware",
+            "state": "diagnostic_unavailable",
             "present": False,
             "available": False,
-            "title": "未检测到无线网卡",
-            "detail": "无线诊断组件不可用；请检查硬件无线开关或 BIOS。",
+            "title": "暂时无法确认无线硬件",
+            "detail": "无线诊断组件不可用；请稍后刷新状态。",
         }
     snapshot = {"wifi": module.DeviceController().wifi_status()}
     wifi = dict(snapshot["wifi"])
     rc, radio, _error = run(["env", "LC_ALL=C", "nmcli", "radio", "wifi"], timeout=6)
     wifi["radio"] = radio if rc == 0 and radio in ("enabled", "disabled") else None
-    wifi.setdefault("state", "no_hardware")
+    wifi.setdefault("state", "diagnostic_unavailable")
     wifi.setdefault("present", False)
     wifi.setdefault("available", False)
     return wifi
@@ -1206,6 +1228,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.hardware_probe_state = GenerationState()
         self.radio_session = GenerationState()
         self.sleep_subscription = None
+        self.wifi_hotplug_timer = None
         self.saved_wifi_window = None
         self.wifi_connect_dialog = None
         self.bt_busy = False
@@ -2281,6 +2304,9 @@ class MingSettings(Adw.ApplicationWindow):
             self._type_listener = None
         self.hardware_probe_state.invalidate()
         self.radio_session.invalidate()
+        if self.wifi_hotplug_timer:
+            GLib.source_remove(self.wifi_hotplug_timer)
+            self.wifi_hotplug_timer = None
         if self.sleep_subscription:
             bus, subscription = self.sleep_subscription
             bus.signal_unsubscribe(subscription)
@@ -3540,6 +3566,9 @@ class MingSettings(Adw.ApplicationWindow):
         self.bt_peers.add_css_class("boxed-list")
         bt_box.append(self.bt_peers)
         self.watch_radio_sleep()
+        self.wifi_hotplug_view = wifi_box
+        self.wifi_hotplug_fingerprint = wifi_hardware_fingerprint()
+        self.wifi_hotplug_timer = GLib.timeout_add_seconds(3, self.poll_wifi_hotplug)
         GLib.idle_add(self.on_wifi_status_refresh, None)
         GLib.idle_add(self.refresh_ethernet_status)
         GLib.idle_add(self.refresh_bluetooth_status)
@@ -3823,6 +3852,22 @@ class MingSettings(Adw.ApplicationWindow):
             ["env", "LC_ALL=C", "nmcli", "radio", "wifi", state], timeout=8,
             on_done=write_done)
 
+    def poll_wifi_hotplug(self):
+        if not self.radio_session.active:
+            return False
+        if (self.network_page.get_root() is not self or
+                not self.wifi_hotplug_view.get_mapped()):
+            return True
+        if self.wifi_editor or self.wifi_connect_busy or self.wifi_toggle_busy:
+            # Do not interrupt a password editor, connection or radio toggle.
+            # Leave the previous fingerprint so the change is retried later.
+            return True
+        fingerprint = wifi_hardware_fingerprint()
+        if fingerprint is not None and fingerprint != self.wifi_hotplug_fingerprint:
+            self.wifi_hotplug_fingerprint = fingerprint
+            self.on_wifi_status_refresh(None)
+        return True
+
     def on_wifi_status_refresh(self, _button):
         if self.wifi_toggle_busy:
             return False
@@ -3844,7 +3889,7 @@ class MingSettings(Adw.ApplicationWindow):
                     or any(not isinstance(snapshot[k], str) for k in ("title", "detail"))):
                 snapshot = None
             self.wifi_diagnostic = snapshot or {
-                "state": "no_hardware", "present": False, "available": False,
+                "state": "diagnostic_unavailable", "present": False, "available": False,
                 "title": "无线网络检测失败", "detail": error or "未知错误"}
             if self.wifi_diagnostic.get("firmware_policy") == "unredistributable_b43":
                 if self.wifi_diagnostic.get("state") == "firmware_external_required":
@@ -3872,7 +3917,9 @@ class MingSettings(Adw.ApplicationWindow):
                 if self.wifi_diagnostic.get("hardware_detected") is True:
                     subtitle = "已检测到无线硬件，尚无可用无线接口"
                 else:
-                    subtitle = "未检测到无线网卡" if snapshot is not None else "暂时无法确认无线设备"
+                    subtitle = ("暂时无法确认无线设备"
+                                if self.wifi_diagnostic.get("state") == "diagnostic_unavailable"
+                                else "未检测到无线网卡")
             elif radio == "enabled" and not available:
                 subtitle = "开关已打开，设备暂不可用"
             else:

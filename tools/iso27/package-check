@@ -4,6 +4,8 @@ set -Eeuo pipefail
 [[ -f /.dockerenv && ! -e /package-check && -s /disc/live/filesystem.squashfs ]]
 unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.squashfs
 root=/package-check
+# The real ISO27 base must retain signed Debian radio packages and their notices.
+python3 -IB tools/iso27/radio_firmware_check.py "$root" > /out/radio-firmware-readback.json
 # Metadata from the fully extracted, verified guest image. Never load a
 # driver on the CI host. A PCI alias is not evidence of a working radio.
 chroot "$root" /usr/bin/python3 -IB - > /out/wireless-readback.json <<'WIRELESS'
