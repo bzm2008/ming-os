@@ -25,6 +25,7 @@ from assets import ming_ota_torrent as ota
 
 assert sys.platform=="linux" and os.geteuid()!=0 and socket.if_nameindex()==[(1,"lo")]
 assert socket.gethostbyname("downloads.sca-hub.cn")=="127.0.0.1"
+assert socket.gethostbyname("ming.sca-hub.cn")=="127.0.0.2"
 
 DATA=hashlib.shake_256(b"Ming isolated hybrid fixture").digest(4*1024*1024)
 DIGEST=hashlib.sha256(DATA).hexdigest()
@@ -56,7 +57,7 @@ def sign(raw, key, folder):
 
 
 class Fixture:
-    def __init__(self, directory, cert, cert_key):
+    def __init__(self, directory, cert, cert_key, tracker_cert, tracker_key):
         self.directory=directory
         self.key=directory/"test.sec"
         self.pub=directory/"test.pub"
@@ -71,7 +72,12 @@ class Fixture:
         self.slow=False
         self.only_direct=False
         self.tracker_redirect=False
+        self.bad_tracker_cert=False
+        self.bad_download_cert=False
         self.requests=[]
+        self.origin_requests=[]
+        self.sni=[]
+
         self.requests_lock=threading.Lock()
         session=lt.session({"listen_interfaces":"127.0.0.1:0","enable_dht":False,
                             "enable_lsd":False,"enable_upnp":False,"enable_natpmp":False})
@@ -124,8 +130,16 @@ class Fixture:
             def do_GET(self):
                 path=urlsplit(self.path).path
                 range_header=self.headers.get("Range")
+                role=self.server.role
+                host=self.headers.get("Host")
                 with fixture.requests_lock:
                     fixture.requests.append((path,range_header))
+                    fixture.origin_requests.append((role,path,host))
+                # Separate hosts/IPs/TLS contexts; an accidental cross-route
+                # request is an actual HTTP error, not a successful fixture.
+                expected_host="ming.sca-hub.cn" if role=="tracker" else "downloads.sca-hub.cn"
+                if host!=expected_host or (path=="/ota/tracker/announce")!=(role=="tracker"):
+                    return self.reply(421)
                 if path=="/ota/"+DIGEST+".torrent.json":
                     return self.reply(200,fixture.descriptor)
                 if path=="/ota/"+DIGEST+".torrent":
@@ -148,17 +162,36 @@ class Fixture:
                     return self.reply(206,fixture.data[start:end+1],{"Content-Range":f"bytes {start}-{end}/{len(fixture.data)}"})
                 return self.reply(200,fixture.data)
 
-        self.server=http.server.ThreadingHTTPServer(("127.0.0.1",443),Handler)
-        ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(cert,cert_key)
-        self.server.socket=ctx.wrap_socket(self.server.socket,server_side=True)
-        self.worker=threading.Thread(target=self.server.serve_forever,daemon=True)
-        self.worker.start()
+        contexts={}
+        for role,crt,key in (("downloads",cert,cert_key),("tracker",tracker_cert,tracker_key)):
+            ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.load_cert_chain(crt,key)
+            contexts[role]=ctx
+
+        def selector(role):
+            def choose(sock,servername,_context):
+                with fixture.requests_lock:
+                    fixture.sni.append((role,servername))
+                if (role=="tracker" and fixture.bad_tracker_cert) or (role=="downloads" and fixture.bad_download_cert):
+                    sock.context=contexts["downloads" if role=="tracker" else "tracker"]
+            return choose
+
+        self.servers=[]
+        for role,ip in (("downloads","127.0.0.1"),("tracker","127.0.0.2")):
+            ctx=contexts[role]
+            ctx.set_servername_callback(selector(role))
+            server=http.server.ThreadingHTTPServer((ip,443),Handler)
+            server.role=role
+            server.socket=ctx.wrap_socket(server.socket,server_side=True)
+            worker=threading.Thread(target=server.serve_forever,daemon=True)
+            worker.start()
+            self.servers.append((server,worker))
 
     def close(self):
-        self.server.shutdown()
-        self.server.server_close()
-        self.worker.join(3)
+        for server,worker in self.servers:
+            server.shutdown()
+            server.server_close()
+            worker.join(3)
         self.session.pause()
 
     def fresh(self, label):
@@ -203,7 +236,7 @@ class Fixture:
 
 def main():
     folder=Path(sys.argv[1])
-    f=Fixture(folder,Path(sys.argv[2]),Path(sys.argv[3]))
+    f=Fixture(folder,Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]),Path(sys.argv[5]))
     result={}
     try:
         f.http=False
@@ -249,6 +282,29 @@ def main():
         assert any(p.endswith("/tracker/announce") for p,_ in f.requests)
         result["tracker_redirect_refused"]=True
         f.tracker_redirect=False
+
+        # Each listener trusts a different host identity even though both
+        # disposable CAs are authorized. A correct chain for the wrong host
+        # must fail before HTTP on that origin.
+        f.peer=False; f.http=True; f.bad_tracker_cert=True
+        f.requests.clear(); f.sni.clear()
+        case=f.fresh("tracker-wrong-cert")
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stdout,r.stderr)
+        f.state(case,"torrent") # HTTPS webseed still works independently.
+        assert ("tracker","ming.sca-hub.cn") in f.sni
+        assert not any(p.endswith("/tracker/announce") for p,_ in f.requests)
+        result["tracker_wrong_certificate_refused"]=True
+        f.bad_tracker_cert=False
+
+        f.bad_download_cert=True; f.requests.clear(); f.sni.clear()
+        case=f.fresh("downloads-wrong-cert")
+        r=f.invoke(case)
+        assert r.returncode!=0,(r.stdout,r.stderr)
+        assert ("downloads","downloads.sca-hub.cn") in f.sni
+        assert not f.requests and not (case[1]/"state.json").exists() and not (case[2]/NAME).exists()
+        result["payload_wrong_certificate_refused"]=True
+        f.bad_download_cert=False
 
         f.peer=False; f.http=False; f.only_direct=True; f.requests.clear()
         case=f.fresh("timeout")
@@ -363,8 +419,13 @@ def main():
         result["cancel_resume_no_background"]=True
         print("Verified cancellation, stopped child, clean resumed ISO",flush=True)
 
+        expected={"downloads":"downloads.sca-hub.cn","tracker":"ming.sca-hub.cn"}
+        assert {"downloads","tracker"}=={role for role,_,_ in f.origin_requests}
+        assert all(host==expected[role] and ((path=="/ota/tracker/announce")==(role=="tracker"))
+                   for role,path,host in f.origin_requests)
         result.update(passed=True,infohash=HASH,fixture_bytes=len(DATA),fixture_sha256=DIGEST,
-                      production=False,tracker_network="loopback",native_and_webseed_separate_checks=True)
+                      production=False,tracker_network="loopback",native_and_webseed_separate_checks=True,
+                      separate_tls_origins=True,tracker_origin=ota.NATIVE_TRACKER,payload_origin="downloads.sca-hub.cn")
         (folder/"report.json").write_text(json.dumps(result,indent=2)+"\n")
         print(json.dumps(result),flush=True)
     except Exception:

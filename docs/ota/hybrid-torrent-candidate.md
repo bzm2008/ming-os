@@ -35,11 +35,11 @@
 上述是格式示例，不是已签正式资料。签名使用现有系统OTA发布角色，沿用客户端的精确 `jq 'del(.signature, .minisign_signature)'` 序列化；测试只用一次性本地密钥。验签前拒绝重复JSON键，验后将大小、文件名、ISO摘要、地址、infohash与清单绑定。不存在/签名不符/过期描述符对应不同镜像时，原有 HTTPS/分片路径继续，不信任第三方种子作为更新授权。
 
 标准 BitTorrent v1 单文件 `info`，规范 bencode，piece length 为16 KiB–4 MiB的2次幂，片数和整个文件长度必须吻合。不接受多文件、文件树、路径逃逸、重复键、v2或不受信任的 tracker/webseed。两端约定尚未部署的：
-- Native：`https://downloads.sca-hub.cn/ota/tracker/announce`
-- WebRTC：`wss://downloads.sca-hub.cn/ota/tracker/ws`
+- Native：`https://ming.sca-hub.cn/ota/tracker/announce`
+- WebRTC：`wss://ming.sca-hub.cn/ota/tracker/ws`
 - webseed：现有清单中的精确 R2 HTTPS 同一 ISO URL。
 
-tracker 和 webseed 在顶层、infohash 外；普通 BT 与 WebRTC 可共用同一 v1 infohash，但不能仅靠同 hash 互传 TCP 与 WebRTC 数据，需要独立实际双协议做种/桥接节点。本客户端通过原生 aria2 使用 BT 和 HTTPS webseed，不直接实现 WebRTC。临时本地 torrent 仅将已核验的 info 原样保留，并把原生 tracker 与 webseed 通过单进程回环网关转到已验证 HTTPS 目的地（tracker 查询绑定同一 infohash，webseed 严格 Range 读取）；本客户端不向未授权地址下载描述符。网关拒绝重定向、错误 Range 和压缩响应；终止进程时随之关闭。现有 R2 加速、普通 wget 和 Gitee/GitHub 已签分片不变。
+tracker 固定 Seoul 的 ming 域，仅允上述两条完整端点。R2 ISO 和种子/签名描述符仍固定 downloads 域，两个 TLS 角色不可互换；任何跨域重定向拒绝。tracker 和 webseed 在顶层、infohash 外；普通 BT 与 WebRTC 可共用同一 v1 infohash，但不能仅靠同 hash 互传 TCP 与 WebRTC 数据，需要独立实际双协议做种/桥接节点。本客户端通过原生 aria2 使用 BT 和 HTTPS webseed，不直接实现 WebRTC。临时本地 torrent 仅将已核验的 info 原样保留，并把原生 tracker 与 webseed 通过单进程回环网关转到已验证 HTTPS 目的地（tracker 查询绑定同一 infohash，webseed 严格 Range 读取）；本客户端不向未授权地址下载描述符。网关拒绝重定向、错误 Range 和压缩响应；终止进程时随之关闭。现有 R2 加速、普通 wget 和 Gitee/GitHub 已签分片不变。
 
 ## 完整性和续传
 

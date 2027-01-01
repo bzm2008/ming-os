@@ -1,0 +1,65 @@
+name: Ming candidate OTA separate Seoul discovery and R2 payload
+on:
+  push:
+    branches: [dot/2702-ota-hybrid-seoul-20270101]
+    paths:
+      - 'assets/ming_ota_torrent.py'
+      - 'tests/test_ota_hybrid_torrent.py'
+      - 'tests/ota/hybrid_local_acceptance.py'
+      - '.github/workflows/ming-2702-ota-seoul-gate.yml'
+permissions:
+  contents: read
+jobs:
+  separate-origin:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-ota-hybrid-seoul-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Local strict role contracts
+        run: /usr/bin/python3 -B -m unittest tests.test_ota_hybrid_torrent
+      - name: Install only the small hosted transfer fixture dependencies
+        timeout-minutes: 5
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=2 -yqq install --no-install-recommends aria2 python3-libtorrent minisign jq wget openssl iproute2
+      - name: Actual ordinary signed CLI with independent TLS origins and wrong-certificate controls
+        timeout-minutes: 6
+        run: |
+          set -Eeuo pipefail
+          lab="$RUNNER_TEMP/seoul-ota"
+          mkdir -m700 "$lab"
+          for spec in downloads:tls ming:tracker; do
+            host="${spec%:*}.sca-hub.cn"
+            stem="${spec#*:}"
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$lab/$stem.key" -out "$lab/$stem.cert" \
+              -subj "/CN=$host" -addext "subjectAltName=DNS:$host" \
+              -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          done
+          cat "$lab/tls.cert" "$lab/tracker.cert" > "$lab/trust.pem"
+          printf '127.0.0.1 localhost downloads.sca-hub.cn\n127.0.0.2 ming.sca-hub.cn\n' > "$lab/hosts"
+          sudo unshare --net --mount --propagation private bash -s "$PWD" "$lab" "$(id -u)" "$(id -g)" <<'NAMESPACE'
+          set -Eeuo pipefail
+          root="$1"; lab="$2"; uid="$3"; gid="$4"
+          ip link set lo up
+          sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
+          mount --bind "$lab/hosts" /etc/hosts
+          mount --bind "$lab/trust.pem" /etc/ssl/certs/ca-certificates.crt
+          exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs \
+            env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/trust.pem" LC_ALL=C.UTF-8 \
+            /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key" "$lab/tracker.cert" "$lab/tracker.key"
+          NAMESPACE
+          jq -e '.passed and .separate_tls_origins and .tracker_wrong_certificate_refused and .payload_wrong_certificate_refused
+             and .tracker_origin=="https://ming.sca-hub.cn/ota/tracker/announce" and .payload_origin=="downloads.sca-hub.cn"
+             and .native_peer_bytes>0 and .combined_peer_bytes>0 and .combined_webseed_ranges>0 and .tracker_redirect_refused
+             and .stall_to_https and .piece_valid_wrong_whole_sha and .cancel_resume_no_background and (.production|not)' "$lab/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2702-ota-seoul-gate
+          path: ${{ runner.temp }}/seoul-ota/report.json
+          retention-days: 14
+          if-no-files-found: warn

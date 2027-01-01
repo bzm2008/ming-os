@@ -22,8 +22,9 @@ import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
 BASE = "https://downloads.sca-hub.cn/ota/"
-NATIVE_TRACKER = BASE + "tracker/announce"
-WEB_TRACKER = "wss://downloads.sca-hub.cn/ota/tracker/ws"
+# Discovery and immutable payloads have disjoint, exact authorities.
+NATIVE_TRACKER = "https://ming.sca-hub.cn/ota/tracker/announce"
+WEB_TRACKER = "wss://ming.sca-hub.cn/ota/tracker/ws"
 COMMENT = "Ming OS OTA Torrent v1"
 MAX_META = 2 * 1024**2
 MAX_ISO = 8 * 1024**3
@@ -146,6 +147,27 @@ class Release:
         return BASE+self.sha256+".torrent"
 
 
+def release_origin(release):
+    require(release.url in (BASE+release.sha256+".iso","https://downloads.sca-hub.cn/"+release.name),
+            "ISO web seed is outside the R2 authority")
+
+
+def https_role(url):
+    """Recognize only the two exact HTTPS roles, never a domain-wide allowlist."""
+    require(type(url) is str, "invalid HTTPS target")
+    if url.startswith(NATIVE_TRACKER+"?"):
+        query=url[len(NATIVE_TRACKER)+1:]
+        require(0<len(query)<=4096 and all(32<ord(c)<127 and c not in ("#",chr(92)) for c in query),
+                "invalid tracker query")
+        return "tracker"
+    match=re.fullmatch(re.escape(BASE)+r"[a-f0-9]{64}\.(iso|torrent|torrent\.json)",url)
+    if match:
+        return {"iso":"iso","torrent":"torrent","torrent.json":"descriptor"}[match[1]]
+    if re.fullmatch(r"https://downloads\.sca-hub\.cn/ming-os-[A-Za-z0-9._-]+\.iso",url):
+        return "iso"
+    raise Refused("HTTPS target outside its fixed authority")
+
+
 def from_manifest(doc):
     version=doc.get("version") or doc.get("latest_version")
     require(type(version) is str and re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9._-]*",version),
@@ -178,7 +200,8 @@ class Metadata:
     info: dict
 
 
-def validate_metainfo(raw, doc, release, *, allowed_trackers=(NATIVE_TRACKER,WEB_TRACKER)):
+def validate_metainfo(raw, doc, release):
+    release_origin(release)
     require(type(doc.get("schema_version")) is int and doc["schema_version"]==1
             and doc.get("iso_sha256")==release.sha256 and doc.get("filename")==release.name
             and type(doc.get("size")) is int and doc["size"]==release.size
@@ -205,13 +228,11 @@ def validate_metainfo(raw, doc, release, *, allowed_trackers=(NATIVE_TRACKER,WEB
             and all(type(t) is list and 1<=len(t)<=8 and all(type(u) is bytes for u in t) for t in tiers),
             "invalid tracker set")
     urls=[u.decode("ascii") for tier in tiers for u in tier]
-    require(announce.decode("ascii") in urls and set(urls)==set(allowed_trackers) and len(urls)==len(set(urls)),
+    require(announce.decode("ascii") in urls and set(urls)=={NATIVE_TRACKER,WEB_TRACKER} and len(urls)==len(set(urls)),
             "unexpected tracker")
     seed=meta.get(b"url-list")
     require(seed in (release.url.encode("ascii"),[release.url.encode("ascii")]),"unbound HTTPS web seed")
-    native=[u for u in urls if u.startswith("https://")]
-    require(bool(native),"missing native tracker")
-    return Metadata(doc["infohash"],native,size,pieces,info)
+    return Metadata(doc["infohash"],[NATIVE_TRACKER],size,pieces,info)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -220,13 +241,16 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def open_https(url, headers=None):
-    require(url.startswith("https://"),"HTTPS required")
+    role=https_role(url)
+    require((role=="iso" and set(headers or {})=={"Range"}) or
+            (role!="iso" and not headers), "HTTPS request outside its role")
     return urllib.request.build_opener(NoRedirect()).open(
         urllib.request.Request(url,headers={"Accept-Encoding":"identity","User-Agent":"Ming-OS-OTA",**(headers or {})}),
         timeout=12)
 
 
 def fetch(url, limit, *, opener=open_https):
+    require(https_role(url) in ("descriptor","torrent"), "not a torrent metadata authority")
     deadline=time.monotonic()+30
     body=bytearray()
     with opener(url) as response:
@@ -345,7 +369,9 @@ class WebSeed(http.server.BaseHTTPRequestHandler):
             values=parse_qs(query,encoding="latin-1",max_num_fields=24)
             require(values.get("info_hash")==[bytes.fromhex(origin.infohash).decode("latin-1")],
                     "announce target differs from signed infohash")
+            require(origin.tracker==NATIVE_TRACKER, "unexpected gateway tracker")
             url=origin.tracker+"?"+query
+            require(https_role(url)=="tracker", "wrong tracker origin")
             deadline=time.monotonic()+20
             body=bytearray()
             with origin.opener(url) as response:
@@ -389,6 +415,8 @@ class WebSeed(http.server.BaseHTTPRequestHandler):
             end=int(match[2]) if match and match[2] else origin.release.size-1
             require(0<=start<=end<origin.release.size,"range outside ISO")
             wanted=end-start+1
+            release_origin(origin.release)
+            require(https_role(origin.release.url)=="iso", "wrong payload authority")
             headers={"Range":f"bytes={start}-{end}"}
             with origin.opener(origin.release.url,headers) as response:
                 require(response.status==206 and response.geturl()==origin.release.url
@@ -458,6 +486,8 @@ def stop_process(proc):
 
 def transfer(release, metadata, target, limit, *, exe="/usr/bin/aria2c", opener=open_https, deadline=1200, stall=30):
     require(sys.platform=="linux" and os.geteuid()!=0,"peer transfer requires ordinary Linux user")
+    release_origin(release)
+    require(metadata.native_trackers==[NATIVE_TRACKER], "invalid native tracker authority")
     target=Path(target)
     require(target.is_absolute() and target.parent.resolve()==target.parent,"unsafe destination")
     private_dir(target.parent)

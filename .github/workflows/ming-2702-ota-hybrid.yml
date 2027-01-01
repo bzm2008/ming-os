@@ -78,19 +78,26 @@ jobs:
           set -Eeuo pipefail
           lab="$RUNNER_TEMP/hybrid-ota"
           mkdir -m700 "$lab"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$lab/tls.key" -out "$lab/tls.cert"             -subj '/CN=downloads.sca-hub.cn' -addext 'subjectAltName=DNS:downloads.sca-hub.cn'             -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
-          printf '127.0.0.1 localhost downloads.sca-hub.cn\n' > "$lab/hosts"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$lab/tls.key" -out "$lab/tls.cert" \
+            -subj '/CN=downloads.sca-hub.cn' -addext 'subjectAltName=DNS:downloads.sca-hub.cn' \
+            -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -keyout "$lab/tracker.key" -out "$lab/tracker.cert" \
+            -subj '/CN=ming.sca-hub.cn' -addext 'subjectAltName=DNS:ming.sca-hub.cn' \
+            -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
+          cat "$lab/tls.cert" "$lab/tracker.cert" > "$lab/trust.pem"
+          printf '127.0.0.1 localhost downloads.sca-hub.cn\n127.0.0.2 ming.sca-hub.cn\n' > "$lab/hosts"
           sudo unshare --net --mount --propagation private bash -s "$PWD" "$lab" "$(id -u)" "$(id -g)" <<'NAMESPACE'
           set -Eeuo pipefail
           root="$1"; lab="$2"; uid="$3"; gid="$4"
           ip link set lo up
           sysctl -q -w net.ipv4.ip_unprivileged_port_start=0
           mount --bind "$lab/hosts" /etc/hosts
-          mount --bind "$lab/tls.cert" /etc/ssl/certs/ca-certificates.crt
-          exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs             env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/tls.cert" LC_ALL=C.UTF-8             /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key"
+          mount --bind "$lab/trust.pem" /etc/ssl/certs/ca-certificates.crt
+          exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs             env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/trust.pem" LC_ALL=C.UTF-8             /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key" "$lab/tracker.cert" "$lab/tracker.key"
           NAMESPACE
           jq -e '.passed and .native_peer_bytes>0 and .webseed_ranges>0 and .default_https_only and
                  .combined_peer_bytes>0 and .combined_webseed_ranges>0 and .stall_to_https and .tracker_redirect_refused and
+                 .separate_tls_origins and .tracker_wrong_certificate_refused and .payload_wrong_certificate_refused and
                  .bad_descriptor_fallback and .metadata_hash_fallback and .bad_release_no_transport and
                  .wrong_payload_rejected and .piece_valid_wrong_whole_sha and .cancel_resume_no_background and (.production|not)' "$lab/report.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
