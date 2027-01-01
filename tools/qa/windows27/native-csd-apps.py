@@ -202,6 +202,15 @@ try:
         cases=[
             ("calculator-high-contrast",app("ming-calculator/main.py"),False,False,True),
             ("care-high-contrast",app("ming-care/main.py"),False,False,True)]
+    elif scene=="backup":
+        cases=[("backup",app("ming-backup/main.py"),True,True,True)]
+    elif scene=="legacy":
+        # Candidate's real entrypoints with the frozen 27.0.1 helper staged.
+        # Calculator must open normally with native gray; reader's compatible
+        # initial Adw header may still use the old palette.
+        cases=[
+            ("calculator-old-helper",app("ming-calculator/main.py"),False,False,True),
+            ("reader-old-helper",app("ming-reader/main.py"),True,False,True)]
     else:raise AssertionError(scene)
     failures=[]
     for case in cases:

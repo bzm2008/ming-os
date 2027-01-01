@@ -103,7 +103,7 @@ class Recorder(Gtk.Application):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self.window, titlebar, light_header=True, gtk_only=True)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
 
         self.record_mode = self.nav(rail, '屏幕录制', 'media-record-symbolic')

@@ -84,7 +84,7 @@ def run_window(settings):
                 csd = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(csd)
                 csd.attach(self, bar)
-            except (ImportError, OSError, AttributeError):
+            except (ImportError, OSError, AttributeError, TypeError):
                 pass
             bar.set_title_widget(Adw.WindowTitle(title="铭言输入法"))
             self.save = Gtk.Button(label="应用", sensitive=False, css_classes=["suggested-action"])

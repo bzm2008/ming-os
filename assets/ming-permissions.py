@@ -103,7 +103,7 @@ class Center(Adw.ApplicationWindow):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self, header)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
         self.refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="重新检查应用权限")
         self.refresh.connect("clicked", lambda *_: self.reload())

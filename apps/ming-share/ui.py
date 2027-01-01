@@ -87,7 +87,7 @@ class Window(Adw.ApplicationWindow):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self, header)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
         header.set_title_widget(box(image("ming-share.svg", 28), label("手机互传", "brand"),
                                     label("铭传", "sub"), gap=8))

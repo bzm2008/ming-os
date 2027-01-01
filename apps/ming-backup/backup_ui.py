@@ -102,7 +102,7 @@ class Window(Adw.ApplicationWindow):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self, header)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
         self.logo = Gtk.Image(pixel_size=31)
         header.pack_start(box(self.logo, label("铭备", "brand"), gap=4))

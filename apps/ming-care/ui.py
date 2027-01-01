@@ -209,7 +209,7 @@ class Window(Adw.ApplicationWindow):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self, header, light_header=True)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
         self.heading = label("", "title")
         header.set_title_widget(self.heading)

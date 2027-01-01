@@ -756,7 +756,7 @@ def _gtk_main(section="toolbox", install_file="", wine_app_id="", wine_request_i
                 csd = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(csd)
                 csd.attach(self, header)
-            except (ImportError, OSError, AttributeError):
+            except (ImportError, OSError, AttributeError, TypeError):
                 pass
             header.set_title_widget(switcher)
             toolbar = Adw.ToolbarView()

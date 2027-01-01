@@ -27,7 +27,7 @@ def ui():
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(window, header)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
         view.add_top_bar(header)
         window.set_content(view)

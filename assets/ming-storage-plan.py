@@ -57,7 +57,7 @@ def window(focus):
                 csd = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(csd)
                 csd.attach(self, bar)
-            except (ImportError, OSError, AttributeError):
+            except (ImportError, OSError, AttributeError, TypeError):
                 pass
             self.refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="重新检测")
             self.refresh.connect("clicked", self.reload)

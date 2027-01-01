@@ -139,8 +139,9 @@ class Window(Adw.ApplicationWindow):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self, home_header)
-            self.window_controls = csd
-        except (ImportError, OSError, AttributeError):
+            # A standalone updated app may still have the 27.0.1 helper.
+            self.window_controls = csd if callable(getattr(csd, "detach", None)) else None
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
         self.home = box(home_header, hero, vertical=True, css="home")
         self.stack.add_child(self.home)

@@ -203,7 +203,7 @@ class TerminalWindow(Gtk.ApplicationWindow):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self, header, gtk_only=True)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
 
         self.terminal = Vte.Terminal()

@@ -99,7 +99,7 @@ def show(filename, selection=None):
                 csd = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(csd)
                 csd.attach(self, top)
-            except (ImportError, OSError, AttributeError):
+            except (ImportError, OSError, AttributeError, TypeError):
                 pass
             top.set_title_widget(Adw.WindowTitle(title="软件安装"))
             top.add_css_class("flat")

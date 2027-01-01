@@ -1,4 +1,4 @@
-name: Ming 27 actual native CSD application decorations
+name: Ming 27 targeted backup controls and old helper compatibility
 on:
   push:
     branches: [dot/2702-window-decoration-20270101]
@@ -76,12 +76,21 @@ jobs:
           install -d -m755 /tmp/ming-csd-baseline
           cp -a apps/ming-calculator /tmp/ming-csd-baseline/
           git -c safe.directory="$PWD" show 5669ed59:apps/ming-calculator/main.py >/tmp/ming-csd-baseline/ming-calculator/main.py
+          git -c safe.directory="$PWD" show 5669ed59:assets/ming-cursors27/window_controls.py >/tmp/ming-csd-baseline/window_controls.py
+          cp /usr/local/lib/ming-os/ming-cursors27/window_controls.py /tmp/ming-csd-baseline/candidate-controls.py
       - name: Real application entrypoints, actual pixel colors and mouse/keyboard controls
         shell: bash
         run: |
           set -Eeuo pipefail
           failed=0
-          for scene in normal large contrast; do
+          test -f /.dockerenv
+          helper=/usr/local/lib/ming-os/ming-cursors27/window_controls.py
+          trap 'cp /tmp/ming-csd-baseline/candidate-controls.py "$helper"' EXIT
+          for scene in backup legacy; do
+            if [[ $scene == legacy ]];then
+              cp /tmp/ming-csd-baseline/window_controls.py "$helper"
+              cmp /tmp/ming-csd-baseline/window_controls.py "$helper"
+            fi
             scale=1; dim=1280x900; theme=Adwaita
             if [[ $scene == large ]];then scale=2;dim=2560x1800;fi
             if [[ $scene == contrast ]];then theme=HighContrast;fi

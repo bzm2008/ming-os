@@ -1,4 +1,5 @@
 """Native GTK-only and late header registrations; no real display needed."""
+import ast
 import importlib.util
 from pathlib import Path
 import sys
@@ -65,6 +66,33 @@ class Controls(unittest.TestCase):
                 gtk.StyleContext.remove_provider_for_display.assert_called_once()
                 self.assertEqual(settings.listeners,{})
                 self.assertEqual(set(window.listeners),{"realize"})
+    def test_dark_override_and_older_helper_fallback(self):
+        settings=SimpleNamespace(get_property=lambda key: "Adwaita" if key=="gtk-theme-name" else False)
+        with patch.dict("os.environ",{"GTK_THEME":"Adwaita:dark"}):
+            self.assertEqual(csd._gtk_facts(settings),(False,True))
+        # The exact new app attachment block executes against the old helper's
+        # published method signature (no gtk_only and no detach). It must fall
+        # through to normal window construction, not crash a standalone update.
+        legacy=SimpleNamespace(attach=lambda window,*headers,light_header=False: None)
+        loader=SimpleNamespace(exec_module=lambda _: None)
+        fake_import=SimpleNamespace(util=SimpleNamespace(
+            spec_from_file_location=lambda *_: SimpleNamespace(loader=loader),
+            module_from_spec=lambda _: legacy))
+        for name in ("apps/ming-calculator/main.py","apps/ming-recorder/main.py",
+                     "desktop/terminal/ming_terminal.py","apps/ming-reader/main.py"):
+            tree=ast.parse((ROOT/name).read_text())
+            blocks=[node for node in ast.walk(tree) if isinstance(node,ast.Try)
+                    and any(isinstance(part,ast.Constant) and isinstance(part.value,str)
+                            and part.value.endswith("ming-cursors27/window_controls.py")
+                            for part in ast.walk(node))]
+            # Exactly one optional helper load in each real app.
+            self.assertEqual(len(blocks),1,name)
+            owner=SimpleNamespace(window=object(),window_controls=None)
+            scope={"importlib":fake_import,"self":owner,"header":object(),
+                   "titlebar":object(),"home_header":object()}
+            exec(compile(ast.Module(body=blocks,type_ignores=[]),name,"exec"),scope)
+            if "ming-reader" in name:
+                self.assertIsNone(owner.window_controls)
     def test_native_header_hooks_are_explicit(self):
         # The release had these self-drawn main headers, but no opt-in helper.
         for name in ("apps/ming-calculator/main.py","apps/ming-recorder/main.py",

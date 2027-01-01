@@ -118,7 +118,7 @@ class Window(Adw.ApplicationWindow):
             csd = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(csd)
             csd.attach(self, header)
-        except (ImportError, OSError, AttributeError):
+        except (ImportError, OSError, AttributeError, TypeError):
             pass
         self.open_button = button("打开文件…", lambda: self.chooser(False))
         header.pack_start(self.open_button)

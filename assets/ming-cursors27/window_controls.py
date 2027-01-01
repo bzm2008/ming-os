@@ -56,7 +56,9 @@ def _gtk_facts(settings):
     theme = settings.get_property("gtk-theme-name")
     theme = theme.lower() if isinstance(theme, str) else ""
     contrast = "highcontrast" in theme or "high-contrast" in theme
-    dark = settings.get_property("gtk-application-prefer-dark-theme") is True or theme.endswith("-dark")
+    override = os.environ.get("GTK_THEME", "").lower().partition(":")[2]
+    dark = (settings.get_property("gtk-application-prefer-dark-theme") is True
+            or theme.endswith("-dark") or override=="dark")
     return contrast, dark
 
 
