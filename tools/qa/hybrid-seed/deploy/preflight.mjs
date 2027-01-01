@@ -11,8 +11,8 @@ async function safe(path,dir=false) {
 }
 async function main() {
   assert(process.platform==='linux'&&process.getuid()!==0&&
-    process.execPath==='/opt/ming-hybrid/runtime/node22/bin/node'&&process.version==='v22.19.0',
-    'separate pinned Node 22.19.0 required; never replace existing Node/PM2')
+    process.execPath==='/opt/ming-hybrid/runtime/node22/bin/node'&&process.version==='v22.24.0',
+    'separate pinned Node 22.24.0 required; never replace existing Node/PM2')
   assert(process.env.MING_HYBRID_ARM==='reviewed'&&process.argv.length===3,'not explicitly armed')
   const ns=await readlink('/proc/self/ns/net')
   assert(ns===process.env.MING_HYBRID_NETNS&&/^net:\[\d+\]$/.test(process.env.MING_HYBRID_HOST_NETNS||'')&&
