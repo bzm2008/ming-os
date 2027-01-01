@@ -55,10 +55,10 @@ def top_bounds(win,csd):
 def pick(name,image,bounds,csd):
     x,y,w,h=bounds
     # Restrict the top-right controls, not the rest of the application.
-    span=(180 if csd else 110)*scale
+    span=(144 if csd else 110)*scale
     x0=max(0,x+w-span);x1=min(sw,x+w)
-    y0=max(0,y);y1=min(sh,y+(96 if csd else 34)*scale)
-    points={}
+    y0=max(0,y);y1=min(sh,y+(84 if csd else 34)*scale)
+    choices={}
     for label,color in (("min",(129,83,9)),("max",(0,107,87)),("close",(157,48,61))):
         hits=[]
         for yy in range(y0,y1):
@@ -66,10 +66,33 @@ def pick(name,image,bounds,csd):
                 pixel=image.getpixel((xx,yy))
                 if all(abs(a-b)<=12 for a,b in zip(pixel,color)):
                     hits.append((xx,yy))
-        if len(hits)>=max(5,scale*scale*4):
-            points[label]={"count":len(hits),"x":round(sum(v[0] for v in hits)/len(hits)),
-                           "y":round(sum(v[1] for v in hits)/len(hits))}
-    return points
+        # The neighboring in-app action can use the same mint ink. Separate
+        # horizontal glyph clusters rather than average unrelated text.
+        groups=[]
+        for point in sorted(hits):
+            if not groups or point[0]-groups[-1][-1][0]>8*scale:
+                groups.append([])
+            groups[-1].append(point)
+        choices[label]=[]
+        for group in groups:
+            if len(group)<max(5,scale*scale*4):continue
+            gx=[v[0] for v in group];gy=[v[1] for v in group]
+            if max(gx)-min(gx)>19*scale or max(gy)-min(gy)>22*scale:continue
+            choices[label].append({"count":len(group),"x":round(sum(gx)/len(group)),
+                                  "y":round(sum(gy)/len(group))})
+    triples=[]
+    for low in choices["min"]:
+        for mid in choices["max"]:
+            for high in choices["close"]:
+                dx=mid["x"]-low["x"];dy=high["x"]-mid["x"]
+                if (22*scale<=dx<=65*scale and 22*scale<=dy<=65*scale
+                        and abs(dx-dy)<=10*scale and
+                        max(low["y"],mid["y"],high["y"])-min(low["y"],mid["y"],high["y"])<=12*scale):
+                    triples.append((high["x"],-abs(dx-dy),low,mid,high))
+    if triples:
+        _,_,low,mid,high=max(triples,key=lambda p:p[:2])
+        return {"min":low,"max":mid,"close":high}
+    return {k:max(v,key=lambda p:p["x"]) for k,v in choices.items() if v}
 def activate(win):
     subprocess.run(["xdotool","windowactivate","--sync",str(win.id)],check=True,timeout=4)
     wait("activate",lambda:prop(root,"_NET_ACTIVE_WINDOW")==[win.id])
@@ -109,7 +132,8 @@ def inspect(name,command,expect_colors=True,exercise=False,csd=True):
         save()
         if expect_colors:
             assert set(points)=={"min","max","close"},(name,"color pixels",points,bounds)
-            assert points["min"]["x"]<points["max"]["x"]<points["close"]["x"],(name,points)
+            dx=points["max"]["x"]-points["min"]["x"];dy=points["close"]["x"]-points["max"]["x"]
+            assert 22*scale<=dx<=65*scale and 22*scale<=dy<=65*scale and abs(dx-dy)<=10*scale,(name,points)
         else:
             assert len(points)<3,(name,"unexpected forced three colors",points)
         if exercise:
@@ -156,26 +180,36 @@ try:
     python="/usr/bin/python3"
     def app(path,*args):return [python,"-B",f"/usr/local/lib/ming-os/{path}",*args]
     if scene=="normal":
-        inspect("baseline-calculator",[python,"-B",baseline_dir+"/ming-calculator/main.py"],False)
-        inspect("calculator",app("ming-calculator/main.py"),True,True)
-        inspect("care",app("ming-care/main.py"),True,True)
-        inspect("monitor",app("ming-care/main.py","--monitor"))
-        inspect("backup",app("ming-backup/main.py"))
-        inspect("reader",app("ming-reader/main.py"))
-        inspect("recorder",app("ming-recorder/main.py"))
-        inspect("tools",app("ming-tools/main.py","--page","notes"))
-        inspect("share",app("ming-share/main.py"))
-        inspect("media-assist",app("ming-media-assist/main.py"))
-        inspect("compat",app("ming-compat/main.py"))
-        inspect("terminal",["/usr/bin/ming-term"])
-        # A standard Qt6 native frame remains under Ming-WM, not GTK CSS.
-        inspect("qt-native",[python,"-B","tools/qa/windows27/client.py","qt"],True,False,False)
+        cases=[
+            ("baseline-calculator",[python,"-B",baseline_dir+"/ming-calculator/main.py"],False,False,True),
+            ("calculator",app("ming-calculator/main.py"),True,True,True),
+            ("care",app("ming-care/main.py"),True,True,True),
+            ("monitor",app("ming-care/main.py","--monitor"),True,False,True),
+            ("backup",app("ming-backup/main.py"),True,False,True),
+            ("reader",app("ming-reader/main.py"),True,False,True),
+            ("recorder",app("ming-recorder/main.py"),True,False,True),
+            ("tools",app("ming-tools/main.py","--page","notes"),True,False,True),
+            ("share",app("ming-share/main.py"),True,False,True),
+            ("media-assist",app("ming-media-assist/main.py"),True,False,True),
+            ("compat",app("ming-compat/main.py"),True,False,True),
+            ("terminal",["/usr/bin/ming-term"],True,False,True),
+            # Standard Qt native frame remains under Ming-WM, not GTK CSS.
+            ("qt-native",[python,"-B","tools/qa/windows27/client.py","qt"],True,False,False),
+        ]
     elif scene=="large":
-        inspect("calculator-200",app("ming-calculator/main.py"),True,True)
+        cases=[("calculator-200",app("ming-calculator/main.py"),True,True,True)]
     elif scene=="contrast":
-        inspect("calculator-high-contrast",app("ming-calculator/main.py"),False)
-        inspect("care-high-contrast",app("ming-care/main.py"),False)
+        cases=[
+            ("calculator-high-contrast",app("ming-calculator/main.py"),False,False,True),
+            ("care-high-contrast",app("ming-care/main.py"),False,False,True)]
     else:raise AssertionError(scene)
+    failures=[]
+    for case in cases:
+        try:inspect(*case)
+        except Exception as exc:
+            failures.append(case[0]);results["apps"].setdefault(case[0],{})["failure"]=str(exc);save()
+            print(scene,case[0],"FAILED",str(exc),flush=True)
+    assert not failures,failures
     results["accepted"]=True;save()
 finally:
     wm.terminate()
