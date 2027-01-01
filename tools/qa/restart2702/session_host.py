@@ -1,0 +1,188 @@
+"""Bind a second installed login and collect only fixed desktop QA evidence."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import traceback
+
+from PIL import Image
+from interaction_gui import move
+import run
+from update_fixture import appliance, require
+
+HERE = Path(__file__).resolve().parent
+FIXTURE = '/usr/lib/ming-os/qa-2702-session'
+AUTOSTART = '/etc/xdg/autostart/ming-qa-2702-session.desktop'
+GUEST_OUTPUT = '/home/ming/.cache/ming-qa-2702-session'
+READY_POINT = (619, 647)  # matched by the guest's bounded X11 readiness check
+
+
+def prepare(vm):
+    sha = vm.report['build']['source_commit']
+    payload = {
+        FIXTURE + '/runner.py': (HERE / 'session_guest.py').read_bytes(),
+        FIXTURE + '/dock.py': (HERE.parent / 'dock2702/installed.py').read_bytes(),
+        FIXTURE + '/notify.py': (HERE.parent / 'notify2702/installed.py').read_bytes(),
+        AUTOSTART: (f'[Desktop Entry]\nType=Application\nName=Offline desktop QA\n'
+                    f'OnlyShowIn=Ming;\nExec=/usr/bin/python3 -IB {FIXTURE}/runner.py {sha}\n').encode(),
+    }
+    with appliance(vm, False) as (g, build):
+        require(build == vm.report['build'] and build['version'] == '27.0.2'
+                and not g.exists(FIXTURE) and not g.is_symlink(FIXTURE)
+                and not g.exists(GUEST_OUTPUT) and not g.is_symlink(GUEST_OUTPUT),
+                'unexpected fixture or build')
+        g.mkdir(FIXTURE)
+        g.chmod(0o755, FIXTURE)
+        for path, data in payload.items():
+            require(not g.exists(path) and not g.is_symlink(path), 'unexpected fixture file')
+            g.write(path, data)
+            g.chmod(0o644, path)
+
+
+def read(g, path, max_size):
+    if not g.exists(path) and not g.is_symlink(path):
+        return None
+    require(g.is_file(path) and g.realpath(path) == path and 0 < g.filesize(path) <= max_size,
+            'unsafe evidence file')
+    stat = g.statns(path)
+    require(stat['st_uid'] == 1000 and stat['st_nlink'] == 1 and stat['st_mode'] & 0o777 == 0o600,
+            'unexpected evidence ownership')
+    return g.read_file(path)
+
+
+def record(g, prefix, name, out, dimensions):
+    data = read(g, f'{GUEST_OUTPUT}/{prefix}/{name}', 5 * 1024**2)
+    if data is None:
+        return None
+    with Image.open(io.BytesIO(data)) as image:
+        require(image.format == 'PNG' and image.mode == 'RGB' and dimensions(image.size)
+                and not image.info, 'unexpected evidence image')
+        image.load()
+    (out / f'session-{prefix}-{name}').write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def collect(vm, summary):
+    with appliance(vm, True) as (g, build):
+        require(build == vm.report['build'], 'wrong installed build')
+        raw = read(g, GUEST_OUTPUT + '/session.json', 4096)
+        require(raw is not None, 'no one-shot runner result')
+        guest = json.loads(raw)
+        require(set(guest) <= {'source_commit', 'state', 'passed', 'probes', 'missing', 'error'}
+                and guest['source_commit'] == build['source_commit']
+                and guest['state'] in ('complete', 'missing-dependencies', 'runner-error')
+                and type(guest['passed']) is bool and set(guest['probes']) <= {'dock', 'notify'},
+                'unexpected runner report')
+        for probe in guest['probes'].values():
+            require(set(probe) <= {'status', 'returncode', 'line'}
+                    and probe['status'] in ('passed', 'failed', 'timeout')
+                    and len(probe['line']) <= 4 and all(type(n) is int and 0 < n < 1000 for n in probe['line'])
+                    and ('returncode' not in probe or type(probe['returncode']) is int), 'unexpected probe report')
+        if 'missing' in guest:
+            require(isinstance(guest['missing'], list) and set(guest['missing']) <=
+                    {'PIL', 'Xlib', 'dbus', 'notify-send'}, 'unknown dependency')
+        if 'error' in guest:
+            require(type(guest['error']) is str and guest['error'].isidentifier() and len(guest['error']) < 60,
+                    'unknown error tag')
+        summary['guest'] = guest
+        # Copy only these fixed names. There is no recursive export, user-data
+        # export, guest serial or journal collection from the second login.
+        dock_hashes = {}
+        for name in ('rest.png', 'hover.png', 'returned.png', 'transition.png'):
+            if name == 'transition.png':
+                dims = lambda size: size == (50, 60)
+            else:
+                dims = lambda size: 240 <= size[0] <= 850 and size[1] == 60
+            digest = record(g, 'dock', name, vm.out, dims)
+            if digest:
+                dock_hashes[name] = digest
+        notify_digest = record(g, 'notify', 'installed-notification.png', vm.out,
+                               lambda size: size == (1280, 800))
+        raw = read(g, GUEST_OUTPUT + '/dock/result.json', 65536)
+        dock_ok = False
+        if raw is not None:
+            dock = json.loads(raw)
+            require(dock.get('source_commit') == build['source_commit'] and dock.get('files') == dock_hashes,
+                    'Dock evidence identity mismatch')
+            # All fields originate from the fixed, checksummed guest probe;
+            # rejected or partial pixel measurements remain diagnostics.
+            require(set(dock) <= {'accepted', 'installed_vm', 'memory_kib', 'source_commit', 'mode',
+                                 'clicks', 'settings_changed', 'surface', 'shell_pid', 'screen', 'trials',
+                                 'terminal_center', 'rest_px', 'intermediate_ms', 'intermediate_px',
+                                 'stationary_surface', 'hover_px', 'returned_px', 'files'}, 'unknown Dock fields')
+            (vm.out / 'session-dock-result.json').write_text(json.dumps(dock, indent=2))
+            dock_ok = (dock.get('accepted') is True and dock.get('installed_vm') is True
+                       and dock.get('mode') == 'split' and dock.get('clicks') is False
+                       and dock.get('settings_changed') is False and dock.get('stationary_surface') is True
+                       and set(dock_hashes) == {'rest.png', 'hover.png', 'returned.png', 'transition.png'})
+        raw = read(g, GUEST_OUTPUT + '/notify/installed-notification.json', 4096)
+        notify_ok = False
+        if raw is not None:
+            notify = json.loads(raw)
+            require(type(notify.get('shell_pid')) is int and notify['shell_pid'] > 0, 'unknown shell owner')
+            expected = dict(installed_vm=True, verified=True, client='notify-send', callback='verified',
+                            history_before_unread=True, history_after_unread=False, close_reason=2,
+                            desktop=[1280, 800], shell_pid=notify['shell_pid'],
+                            locked_session_tested=False, dnd_tested=False)
+            require(notify == expected and notify_digest, 'invalid notification evidence')
+            (vm.out / 'session-notify-result.json').write_text(json.dumps(notify, indent=2))
+            notify_ok = True
+        summary.update(dock_accepted=dock_ok, notification_accepted=notify_ok)
+        require(guest['passed'] is True and guest['state'] == 'complete'
+                and set(guest['probes']) == {'dock', 'notify'}
+                and all(row['status'] == 'passed' and row.get('returncode') == 0
+                        for row in guest['probes'].values())
+                and dock_ok and notify_ok, 'desktop acceptance incomplete')
+
+
+def exercise(vm, secret):
+    summary = dict(passed=False, firmware=vm.firmware, memory_mib=vm.memory,
+                   source_commit=vm.report['build']['source_commit'], stage='prepare',
+                   disposable_vm=True, network=False)
+    evidence = vm.out
+    scratch = vm.work / 'session-observation'
+    scratch.mkdir(mode=0o700)
+    try:
+        require(os.environ.get('TEST_BUILT_2702') == '1' and vm.report['passed'] is True
+                and vm.memory == 2048 and vm.fresh_owner and vm.proc.poll() == 0, 'not the new installed QA guest')
+        prepare(vm)
+        summary['stage'] = 'second-login'
+        vm.out = scratch
+        vm.boot('session-2702')
+        media = json.loads((scratch / 'session-2702-media.json').read_bytes())
+        require(media['network'] == 'none' and media['drives'] ==
+                [dict(name='disposable.qcow2', type='qcow2', readonly=False)], 'not disk only')
+        (evidence / 'session-media.json').write_text(json.dumps(media, indent=2))
+        run.signin(vm, secret, False)
+        require(vm.size == (1280, 800), 'unexpected desktop geometry')
+        summary['second_login'] = True
+        summary['stage'] = 'desktop-probes'
+        move(vm, *READY_POINT)
+        try:
+            vm.proc.wait(timeout=200)
+        except run.subprocess.TimeoutExpired:
+            # The unprivileged guest may be denied non-interactive shutdown.
+            # Only a recognized desktop permits a fallback to the real UI.
+            vm.wait('session-shutdown-ready', r'我的存储|应用商店|若蘅浏览器|铭荼', 15, 1)
+            run.normal_power(vm, 'shutdown')
+            summary['shutdown'] = 'desktop-power-menu'
+        else:
+            events = list(vm.terminal_events)
+            for line in vm.stream:
+                event = json.loads(line)
+                if event.get('event') in ('RESET', 'SHUTDOWN'):
+                    events.append(event)
+            run.finish_power_monitor(vm, 'shutdown', events)
+            summary['shutdown'] = 'logind-guest-shutdown'
+        vm.out = evidence
+        summary['stage'] = 'readback'
+        collect(vm, summary)
+        summary.update(passed=True, stage='verified')
+    except Exception as error:
+        summary['error'] = dict(kind=type(error).__name__, trace=[
+            [Path(f.filename).name, f.lineno] for f in traceback.extract_tb(error.__traceback__)[-6:]])
+        raise
+    finally:
+        vm.out = evidence
+        (evidence / 'session-report.json').write_text(json.dumps(summary, indent=2))

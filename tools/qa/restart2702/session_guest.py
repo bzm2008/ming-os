@@ -1,0 +1,123 @@
+"""One-time offline, unprivileged desktop session QA for a disposable guest."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import subprocess
+import sys
+import time
+
+OUTPUT = Path('/home/ming/.cache/ming-qa-2702-session')
+FIXTURE = Path('/usr/lib/ming-os/qa-2702-session')
+READY_POINT = (619, 647)
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def guard(sha):
+    require(sys.platform == 'linux' and sys.flags.isolated
+            and os.getuid() == os.geteuid() == 1000
+            and pwd.getpwuid(1000).pw_name == 'ming' and Path.home() == Path('/home/ming')
+            and re.fullmatch(r':[0-9]+(?:\.0)?', os.environ.get('DISPLAY', ''))
+            and bool(os.environ.get('DBUS_SESSION_BUS_ADDRESS')), 'private desktop session only')
+    dmi = Path('/sys/class/dmi/id')
+    for name, value in [('sys_vendor', 'QEMU'), ('product_name', 'Ming2702QA'),
+                        ('product_version', 'desktop')]:
+        require((dmi / name).read_text().strip() == value, 'wrong virtual machine')
+    require(subprocess.check_output(['/usr/bin/systemd-detect-virt', '--vm'], timeout=3).strip()
+            in (b'kvm', b'qemu') and not Path('/run/live/medium').is_mount()
+            and 'boot=live' not in Path('/proc/cmdline').read_text()
+            and Path('/etc/ming-ota-slot').read_text().strip() == 'A', 'installed slot A only')
+    build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
+    require(re.fullmatch('[a-f0-9]{40}', sha) and build['source_commit'] == sha
+            and build['version'] == '27.0.2' and build['architecture'] == 'amd64', 'wrong build')
+    require((Path.home() / '.config/ming-os/oobe-account-done').read_text().strip() == 'configured',
+            'owner not configured')
+    require(OUTPUT.parent.resolve(strict=True) == OUTPUT.parent, 'unsafe result directory')
+    # mkdir also rejects stale results on a later login. Only this disposable
+    # home holds the one-shot state; the product configuration is untouched.
+    OUTPUT.mkdir(mode=0o700)
+    os.umask(0o077)
+
+
+def desktop_ready():
+    from Xlib.display import Display
+    display = Display()
+    try:
+        root = display.screen().root
+        deadline = time.monotonic() + 150
+        # The host moves its QEMU USB tablet only after run.signin has verified
+        # the actual second desktop. No terminal, blind click, or shell IPC.
+        while time.monotonic() < deadline:
+            geom = root.get_geometry()
+            pointer = root.query_pointer()
+            if ((geom.width, geom.height, geom.depth) == (1280, 800, 24)
+                    and abs(pointer.root_x - READY_POINT[0]) <= 1
+                    and abs(pointer.root_y - READY_POINT[1]) <= 1):
+                time.sleep(2)
+                return
+            time.sleep(.2)
+        raise TimeoutError('desktop not released for QA')
+    finally:
+        display.close()
+
+
+def execute(name, args, timeout):
+    script = FIXTURE / (name + '.py')
+    try:
+        result = subprocess.run(['/usr/bin/python3', '-IB', str(script), *args],
+                                env={**os.environ, 'MING_DISPOSABLE_VM': '1'},
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return dict(status='timeout', line=[])
+    # Keep only line indices in our own probe, never arbitrary trace text,
+    # notification body, session details, command output, or credentials.
+    lines = re.findall(rb'File "' + re.escape(os.fsencode(script)) + rb'", line (\d+)',
+                       result.stderr)
+    return dict(status='passed' if result.returncode == 0 else 'failed',
+                returncode=result.returncode, line=[int(i) for i in lines[-4:]])
+
+
+def main(sha):
+    guard(sha)
+    result = dict(source_commit=sha, state='pending', passed=False, probes={})
+    released = False
+    try:
+        missing = [name for name in ('PIL', 'Xlib', 'dbus') if importlib.util.find_spec(name) is None]
+        if not Path('/usr/bin/notify-send').is_file():
+            missing.append('notify-send')
+        if missing:
+            result.update(state='missing-dependencies', missing=missing)
+            return False
+        desktop_ready()
+        released = True
+        result['state'] = 'complete'
+        result['probes']['dock'] = execute('dock', [sha, str(OUTPUT / 'dock')], 25)
+        result['probes']['notify'] = execute('notify', [str(OUTPUT / 'notify')], 75)
+        result['passed'] = all(row['status'] == 'passed' for row in result['probes'].values())
+    except Exception as exc:
+        result.update(state='runner-error', error=type(exc).__name__)
+    finally:
+        (OUTPUT / 'session.json').write_text(json.dumps(result, indent=2))
+    return released
+
+
+def stop_guest():
+    # Active unprivileged local session only. Nothing elevates credentials;
+    # if logind declines, the host uses the existing GUI power path after a
+    # bounded wait. This is just the second-boot report acquisition shutdown.
+    subprocess.run(['/usr/bin/busctl', '--system', 'call', 'org.freedesktop.login1',
+                    '/org/freedesktop/login1', 'org.freedesktop.login1.Manager',
+                    'PowerOff', 'b', 'false'], timeout=10,
+                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+if __name__ == '__main__':
+    if main(sys.argv[1]):
+        stop_guest()

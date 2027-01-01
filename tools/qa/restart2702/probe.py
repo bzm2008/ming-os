@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]/'vm27'))
+sys.path.insert(0, str(HERE))
 from PIL import Image
 import initial_owner
 import run
@@ -60,7 +61,9 @@ def firmware_order(vm):
 
 class Machine(run.VM):
     def boot(self, name, iso=None):
-        require(name in ("live","installed") and (name=="live")==bool(iso)
+        require((name in ("live","installed") or
+                 name=="session-2702" and os.environ.get("TEST_BUILT_2702")=="1")
+                and (name=="live")==bool(iso)
                 and self.disk==self.work/"disposable.qcow2" and self.work.parent==Path("/tmp"),
                 "unexpected test VM")
         popen=run.subprocess.Popen
@@ -71,7 +74,12 @@ class Machine(run.VM):
                     "wrong boot parameters")
             # Never set BootOrder on behalf of the installer. The Live ISO
             # gets one optical boot. The installed disk has no firmware override.
-            return popen(cmd[:-2]+(["-boot","once=d"] if iso else []), *args, **kw)
+            extra = []
+            if name == "session-2702":
+                require(not iso and "-smbios" not in cmd and self.memory == 2048,
+                        "wrong session VM")
+                extra = ["-smbios", "type=1,manufacturer=QEMU,product=Ming2702QA,version=desktop"]
+            return popen(cmd[:-2]+extra+(["-boot","once=d"] if iso else []), *args, **kw)
         with patch.object(run.subprocess,"Popen",launch):
             super().boot(name,iso)
         require(self.call("query-kvm")["enabled"] and self.proc.args.count("-cdrom")==int(bool(iso)),
@@ -155,6 +163,14 @@ def finish(vm,secret,cycles):
                     and vm.report["after_install"]["active_shim_entries"],"unexpected UEFI path")
     vm.report["passed"]=True
     save(vm,"verified")
+    # Keep the old-image restart witness and the first boot evidence intact.
+    if os.environ.get("TEST_BUILT_2702")=="1":
+        import session_host
+        try:
+            session_host.exercise(vm,secret)
+        except Exception:
+            # The separate runner already wrote the bounded session report.
+            raise SystemExit(1) from None
 
 
 def main():
