@@ -117,9 +117,16 @@ def service(action):
             require((PROOF / "desktop.json").is_file(), "GUI phase missing")
             payload["preserved_home_sha256"] = {str(f.relative_to(HOME)): hashlib.sha256(f.read_bytes()).hexdigest()
                                                   for f in (HOME / "proof.py", HOME / "drawing.dxf")}
+        installed = json.loads((PROOF / "install.json").read_text())["apps"] if action == "remove" else {}
         for app, desktop in APPS.items():
+            if action == "remove" and not installed.get(app, {}).get("receipt", {}).get("ok"):
+                continue
             path = APPDIR / desktop
-            row = server(action, app)
+            try:
+                row = server(action, app)
+            except RuntimeError as error:
+                payload["apps"][app] = {"error": str(error)}
+                continue
             payload["apps"][app] = row
             if action == "install":
                 require(path.is_file() and not path.is_symlink() and path.stat().st_uid == 0
@@ -134,7 +141,8 @@ def service(action):
         if action == "remove":
             for name, digest in payload["preserved_home_sha256"].items():
                 require(hashlib.sha256((HOME / name).read_bytes()).hexdigest() == digest, (name, "user file changed"))
-        payload["complete"] = True
+        payload["complete"] = len(payload["apps"]) == len(APPS) and all(
+            row.get("receipt", {}).get("ok") for row in payload["apps"].values())
     finally:
         result.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
 

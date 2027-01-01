@@ -28,14 +28,18 @@ if [[ ! -s /etc/ssl/certs/ca-certificates.crt ]]; then
     sed -i 's@URIs: http://@URIs: https://@' /etc/apt/sources.list.d/debian.sources
 fi
 apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update -qq
+# The immutable container image is older than trixie-security. Apply routine
+# OS updates before the Store test as the ISO builder does, never within or
+# on behalf of the app's transaction. Do not loosen protected-package rules.
+apt-get -yqq --no-remove --no-install-recommends upgrade
 apt-get -yqq --no-install-recommends install \
   python3 python3-apt passwd sudo desktop-file-utils gtk-update-icon-cache \
   libglib2.0-bin dbus-x11 xvfb xauth xdotool openbox x11-utils fonts-dejavu-core \
   libgl1-mesa-dri libglx-mesa0
 # The released 27.0.1 base already ships these multimedia packages.
 # Use the same baseline in the small lab; the deliberately lean container's
-# Kdenlive dependency plan exceeded the product's 512-package safety cap.
-# Do not alter that cap or preinstall Kdenlive or other apps under test.
+# Kdenlive dependency plan hit the product's size safety gate.
+# Do not alter the gate or preinstall Kdenlive or other apps under test.
 multimedia=(ffmpeg python3-mlt libmlt-data gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav)
 for package in "${multimedia[@]}"; do
     tr ' ' '\n' < /code/tools/iso27/packages | grep -Fx "$package" >/dev/null
