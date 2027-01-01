@@ -18,7 +18,9 @@ OWNERS = ("installer", "same_process", "ime", "other", "unknown", "pointer", "ro
 VALUES = dict(active=OWNERS, focus=OWNERS, engine=("unknown","layout","pinyin","other"),
               ime_window=("visible","hidden"), legacy=("ps2","absent"), added=("usb","absent"),
               qt_env=("fcitx","compose","ibus","other","unset"), qt_library=("fcitx","ibus","other"),
-              caps=("on","off","unknown"), modifiers=("held","clear"))
+              caps=("on","off","unknown"), modifiers=("held","clear"),
+              wm=("ming","unverified"), frame=("main","secondary","unknown"),
+              input_hint=("input","no_input","unknown"), take_focus=("take","no_take","unknown"))
 
 
 def decode(raw):

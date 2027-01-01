@@ -79,6 +79,23 @@ def observe(d,pid,request):
     active = prop(d,root,"_NET_ACTIVE_WINDOW")
     focus = d.get_input_focus().focus
     result = [classify(d,active,pid),classify(d,focus,pid)]
+    check_id = prop(d, root, "_NET_SUPPORTING_WM_CHECK")
+    known = False
+    if check_id > 1:
+        wm = d.create_resource_object("window", check_id)
+        wm_name = wm.get_full_property(d.intern_atom("_NET_WM_NAME"), X.AnyPropertyType)
+        known = bool(wm_name and bytes(wm_name.value) == b"ming-wm"
+                     and prop(d, wm, "_NET_SUPPORTING_WM_CHECK") == check_id)
+    model = protocol = hint = "unknown"
+    if result[0] == "installer":
+        target = d.create_resource_object("window",active)
+        geo = target.get_geometry()
+        model = ("main" if target.get_wm_transient_for() is None and geo.width >= 900
+                 and geo.height >= 480 else "secondary")
+        hints = target.get_wm_hints()
+        if hints and int(hints["flags"]) & 1:
+            hint = "input" if hints["input"] else "no_input"
+        protocol = "take" if d.intern_atom("WM_TAKE_FOCUS") in (target.get_wm_protocols() or ()) else "no_take"
     # No XGrabKeyboard, window titles, input values or event monitoring.
     visible = False
     for w in root.query_tree().children:
@@ -99,7 +116,7 @@ def observe(d,pid,request):
                    "usb" if "usb keyboard" in keydev else "absent",
                    qt if qt in ("fcitx","compose","ibus") else "other" if qt else "unset",
                    "fcitx" if "fcitx" in loaded else "ibus" if "ibus" in loaded else "other",
-                   caps,shortcuts))
+                   caps,shortcuts,"ming" if known else "unverified",model,hint,protocol))
     if request==b"A" and result[0]=="installer" and result[1] in ("none","pointer","root"):
         # A controlled activation request for the verified installer only.
         # Do not set input focus directly or touch another client.

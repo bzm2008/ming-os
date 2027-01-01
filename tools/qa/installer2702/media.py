@@ -72,6 +72,12 @@ def media(temp, mode, *, diagnostic=False):
         require(record["qa_only"] is True and record["release_authorized"] is False
                 and record["base_iso_sha256"] == PIN[2] and record["qa_source"] == commit
                 and record["original_efi_kernel_initrd_readback"] is True, "untethered test media")
+        if Path(__file__).with_name("accept-request").read_text().startswith("manual-wm-"):
+            wm = regular(temp/"wm/ming-wm")
+            require(record.get("wm_sha256") == hashlib.sha256(wm.read_bytes()).hexdigest(),
+                    "unbound test WM")
+        else:
+            require(not record.get("wm_sha256"), "unexpected test WM")
         expected_probe = hashlib.sha256(Path(__file__).with_name("probe_guest.py").read_bytes()).hexdigest() if diagnostic else ""
         require(record.get("input_probe_sha256") == expected_probe, "wrong diagnostic media scope")
         iso = regular(folder / "ming-os-27.0.1-amd64.iso")
@@ -90,4 +96,6 @@ def installed(g, receipt):
     require(build["version"] == receipt["version"] and build["source_commit"] == receipt["embedded_source"]
             and build["build_id"] == receipt["embedded_build"]
             and g.checksum("sha256", "/" + MODULE) == receipt["module_sha256"], "installed media identity mismatch")
+    if receipt.get("wm_sha256"):
+        require(g.checksum("sha256", "/usr/bin/ming-wm") == receipt["wm_sha256"], "wrong installed WM")
     return build["build_id"]

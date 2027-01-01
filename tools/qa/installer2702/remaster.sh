@@ -39,7 +39,15 @@ install -m755 assets/ming-install-mode.py "$tree/usr/local/sbin/ming-install-mod
 install -m755 assets/ming-installer-verify.py "$tree/usr/local/sbin/ming-installer-verify"
 printf '%s\n' 'OFFLINE QA REMASTER ONLY. NOT A RELEASE OR AN OTA IMAGE.' > "$disk/.disk/ming-installer-lab"
 probe=""
-if grep -Exq 'manual-input-[0-9]{2}' tools/qa/installer2702/accept-request; then
+wmhash=""
+if grep -Exq 'manual-wm-[0-9]{2}' tools/qa/installer2702/accept-request; then
+    wm="$tmp/wm/ming-wm"
+    [[ -f "$wm" && ! -L "$wm" && "$(realpath "$wm")" == "$wm" ]]
+    [[ -f "$tree/usr/bin/ming-wm" && ! -L "$tree/usr/bin/ming-wm" ]]
+    install -m755 "$wm" "$tree/usr/bin/ming-wm"
+    wmhash=$(sha256sum "$wm"|cut -d' ' -f1)
+fi
+if [[ ${MING_DIAG_WM:-} == 1 && -n $wmhash ]] || grep -Exq 'manual-input-[0-9]{2}' tools/qa/installer2702/accept-request; then
     # Only the non-installing diagnostic media. Preserve all release safety
     # gates in the original launcher and pin the exact input before patching.
     launcher="$tree/usr/local/sbin/ming-live-install"
@@ -79,9 +87,9 @@ for path in live/vmlinuz live/initrd.img efi.img; do
     cmp "$work/readback" "$disk/$path"
     rm -- "$work/readback"
 done
-jq -n --arg input_probe_sha256 "$probe" --arg base "$ISO_HASH" --arg commit "$GITHUB_SHA" --arg digest "$(sha256sum "$lab" | cut -d' ' -f1)" \
+jq -n --arg wm_sha256 "$wmhash" --arg input_probe_sha256 "$probe" --arg base "$ISO_HASH" --arg commit "$GITHUB_SHA" --arg digest "$(sha256sum "$lab" | cut -d' ' -f1)" \
     --argjson original_bytes "$(cat "$work/original.filesystem.size")" --argjson expanded_bytes "$(cat "$disk/live/filesystem.size")" \
     --arg module "$(sha256sum "$tmp/module/partition/libcalamares_viewmodule_partition.so" | cut -d' ' -f1)" \
-    '{qa_only:true, release_authorized:false, base_iso_sha256:$base, qa_source:$commit, input_probe_sha256:$input_probe_sha256,
+    '{qa_only:true, release_authorized:false, base_iso_sha256:$base, qa_source:$commit, input_probe_sha256:$input_probe_sha256, wm_sha256:$wm_sha256,
       remastered_sha256:$digest, module_sha256:$module, original_expanded_bytes:$original_bytes,
       remastered_expanded_bytes:$expanded_bytes, original_efi_kernel_initrd_readback:true}' > "$work/receipt.json"

@@ -39,7 +39,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -c /dev/kvm
           [[ $(wc -l < tools/qa/installer2702/accept-request) == 1 && $(tail -c1 tools/qa/installer2702/accept-request | wc -l) == 1 ]]
-          grep -Exq '(preserve-all|manual-only|manual-input|floor-only|retail-only|boundary-only)-[0-9]{2}' tools/qa/installer2702/accept-request
+          grep -Exq '(preserve-all|manual-only|manual-input|manual-wm|floor-only|retail-only|boundary-only)-[0-9]{2}' tools/qa/installer2702/accept-request
           sha256sum -c --strict tools/qa/installer2702/remaster.sha256
           /usr/bin/python3 -IB tools/qa/installer2702/test_chooser.py
           /usr/bin/python3 -IB tools/qa/installer2702/test_input_probe.py
@@ -58,12 +58,35 @@ jobs:
           docker run --rm --security-opt=no-new-privileges -w /src -e SOURCE_DATE_EPOCH \
             -v "$PWD/tools/iso27:/src/tools/iso27:ro" -v "$RUNNER_TEMP/module:/out" "$BASE" \
             bash tools/iso27/build-partition-module
-      - name: Make a non-deliverable remaster carrying only the reviewed installer patch
+      - name: Compile only the candidate WM for a bounded Live desktop comparison
         run: |
           set -euo pipefail
-          sudo timeout 480s unshare --net -- env GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
-            RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" ISO_HASH="$ISO_HASH" \
-            /bin/bash tools/qa/installer2702/remaster.sh "$RUNNER_TEMP"
+          if grep -Exq 'manual-wm-[0-9]{2}' tools/qa/installer2702/accept-request; then
+            mkdir -m700 "$RUNNER_TEMP/wm"
+            docker run --rm --security-opt=no-new-privileges -w /src -v "$PWD:/src:ro" -v "$RUNNER_TEMP/wm:/wm" "$BASE" \
+              bash tools/qa/installer2702/wm-build.sh
+            test -x "$RUNNER_TEMP/wm/ming-wm"
+          fi
+      - name: Make isolated media and optionally compare real keyboard focus before installation
+        run: |
+          set -euo pipefail
+          remaster() {
+            sudo timeout 480s unshare --net -- env GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
+              RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" GITHUB_SHA="$GITHUB_SHA" ISO_HASH="$ISO_HASH" MING_DIAG_WM="$1" \
+              /bin/bash tools/qa/installer2702/remaster.sh "$RUNNER_TEMP"
+          }
+          if grep -Exq 'manual-wm-[0-9]{2}' tools/qa/installer2702/accept-request; then
+            remaster 1
+            bash tools/qa/installer2702/check.sh remaster input
+            jq -e '.diagnostic_complete and .untouched==[true,true] and .password_generated==false and
+              any(.trials[]; .result=="confirmed" and .refocused.focus=="installer" and
+                .refocused.active=="installer" and .refocused.wm=="ming" and .refocused.frame=="main")' \
+              "$RUNNER_TEMP/manual-input/report.json"
+            test ! -e "$RUNNER_TEMP/precredential-only"
+            sudo mv "$RUNNER_TEMP/floor-remaster" "$RUNNER_TEMP/precredential-only"
+          fi
+          # No probe is present in the second image. It alone can continue.
+          remaster 0
       - name: Independent manual-preservation and exact-capacity VM cases
         run: |
           set -euo pipefail
@@ -77,7 +100,7 @@ jobs:
             bash "$qa/check.sh" remaster input
             exit 0
           fi
-          if [[ $target == preserve-all-* || $target == manual-only-* ]]; then
+          if [[ $target == preserve-all-* || $target == manual-only-* || $target == manual-wm-* ]]; then
             bash "$qa/check.sh" remaster manual || failed=1
           fi
           for firmware in uefi bios; do

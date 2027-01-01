@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 with patch.dict(sys.modules,guestfs=types.ModuleType("guestfs")):
     import input_probe as probe
 
-GOOD=b"QF1 installer installer layout hidden ps2 absent unset other off clear\n"
+GOOD=b"QF1 installer installer layout hidden ps2 absent unset other off clear ming main input take\n"
 
 
 class Diagnostic(unittest.TestCase):
