@@ -161,14 +161,17 @@ def safe_summary(readings):
                          text,re.I) for text in readings)
 
 
-def confirm_summary(im, read):
+def confirm_summary(im, read, panel=None):
     # Keep line breaks so formatting a different partition cannot be inferred
     # safe merely because /dev/vda3 also appears in the same screenshot.
     import csv
     import io
     readings = []
-    for psm in (6,11):
-        raw = read(im,(320,70,1145,605),"chi_sim+eng",psm,3,True)
+    passes = [((320,70,1145,605), 6, 3), ((320,70,1145,605), 11, 3)]
+    if panel:
+        passes.extend([(panel,6,3), (panel,6,5)])
+    for region, psm, scale in passes:
+        raw = read(im,region,"chi_sim+eng",psm,scale,True)
         lines = {}
         for row in csv.DictReader(io.StringIO(raw), delimiter="\t", quoting=csv.QUOTE_NONE):
             if row.get("text"):

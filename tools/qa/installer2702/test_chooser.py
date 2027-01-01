@@ -2,10 +2,13 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import Mock, patch
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]/"vm27"))
 from chooser import controls, ink, mount_cell, path_label, popup, safe_summary
+import manual_form as form
 
 
 # Bit-packed foreground samples from 53131785257 mount-options-1.png.
@@ -101,6 +104,50 @@ class Guards(unittest.TestCase):
             self.assertFalse(safe_summary([base + "\n" + bad]),bad)
         self.assertFalse(safe_summary(["格式化/dev/vda1\n安装到/dev/vda3"]))
         self.assertFalse(safe_summary(["安装到/dev/vda3"]))
+
+
+class FormChecks(unittest.TestCase):
+    def test_focus_and_match_gates(self):
+        vm = Mock(report={})
+        with patch.object(form, "move"), patch.object(form, "private_frame"), \
+             patch.object(form, "page_state",return_value={"step":"user"}), \
+             patch.object(form, "name_box",return_value=(327,100,527,124)), \
+             patch.object(form, "confirmed_name",return_value=True), \
+             patch.object(form.time, "sleep"), patch.object(form, "await_action"), \
+             patch.object(form, "confirm_entry") as entries:
+            secret = form.personal_fields(vm)
+            self.assertEqual([call.args[2] for call in entries.call_args_list],[0,1,2])
+            self.assertNotIn("tab", [call.args[0] for call in vm.key.call_args_list])
+            self.assertNotIn(secret, str(vm.report))
+            self.assertNotIn("mingtester", str(vm.report))
+            vm.click.assert_called_once_with(1009,632)
+            vm.reset_mock()
+            entries.side_effect = (None, None, RuntimeError("unmatched fields"))
+            with self.assertRaisesRegex(RuntimeError, "unmatched fields"):
+                form.personal_fields(vm)
+            vm.click.assert_not_called()
+
+    def test_no_wrong_or_disabled_action(self):
+        state = dict(step="summary", action_green=True, action_disabled=False, caption=True, geometry=True)
+        self.assertTrue(form.ready(state,"summary"))
+        self.assertFalse(form.ready(state,"user"))
+        for key in ("action_disabled","action_green","caption","geometry"):
+            self.assertFalse(form.ready(dict(state, **{key:not state[key]}),"summary"))
+
+    def test_changed_plan_blocks_install(self):
+        vm = Mock(report=dict(form={"matched_and_valid":True},vda1_mount="/boot/efi",vda1_format=False,
+                              vda3_mount="/",vda3_format=True))
+        original = Image.new("RGB",(1280,800),"gray")
+        changed = original.copy()
+        changed.putpixel((375,350),(0,0,0))
+        with patch.object(form, "await_action",return_value=original), patch.object(form, "confirm_summary"), \
+             patch.object(form, "private_frame",return_value=changed), patch.object(form, "ready",return_value=True):
+            with self.assertRaisesRegex(RuntimeError,"changed"):
+                form.review(vm)
+            vm.click.assert_not_called()
+            with patch.object(form,"private_frame",return_value=original):
+                form.review(vm)
+            vm.click.assert_called_once_with(1010,632)
 
 
 if __name__ == "__main__":
