@@ -11,6 +11,7 @@ RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && \
     touch /usr/bin/ming-shell && chmod 0444 /usr/bin/ming-shell
 WORKDIR /code
 COPY desktop/shell desktop/shell
+COPY desktop/greeter/lightdm27 desktop/greeter/lightdm27
 COPY desktop/lock/src desktop/lock/src
 COPY tools/vm27 tools/vm27
 COPY assets assets
