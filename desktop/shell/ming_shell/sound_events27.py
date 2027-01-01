@@ -151,7 +151,10 @@ class ExternalStorageCues:
     def stop(self):
         self.running = False
         if self.source is not None:
-            self.cancel(self.source)
+            try:
+                self.cancel(self.source)
+            except Exception:
+                pass
             self.source = None
         for handler in self.handlers:
             try:

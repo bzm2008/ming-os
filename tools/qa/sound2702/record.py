@@ -391,7 +391,8 @@ rec.screenshot_scope.set_selected(0)
 def no_file():
     # Product has no clipboard-only screenshot flow in this frozen revision:
     # exercise the no-published-file completion and an unrelated clipboard action.
-    rec.window.get_clipboard().set_text('synthetic clipboard fixture')
+    provider=recmod.Gdk.ContentProvider.new_for_bytes("image/png",GLib.Bytes.new(old.read_bytes()))
+    assert rec.window.get_clipboard().set_content(provider)
     rec.screenshot_cancel=threading.Event()
     rec.screenshot_finished(None)
 measure('recorder-no-file-clipboard-control',no_file,lane='ming_b')
