@@ -164,6 +164,18 @@ def enter_identity(vm, box):
     state["field_box"] = box
     for attempt in (1,2):
         require(name_box(private_frame(vm)) == box, "name field lost focus")
+        # The focus within the Qt page can survive even if the top-level
+        # window lost keyboard focus. 04 showed the unedited placeholder
+        # after both attempts. Activate the verified edit itself first.
+        vm.click(box[0]+90,box[1]+12)
+        time.sleep(.35)
+        require(name_box(private_frame(vm)) == box, "name focus not restored")
+        if attempt == 2:
+            # Exercise the normal Shift input-language toggle only on this
+            # known synthetic field. No credential has been generated yet.
+            vm.key("esc")
+            require(name_box(private_frame(vm)) == box, "not on the identity entry")
+            vm.key("shift")
         vm.key("ctrl+a")
         for c in "mingtester":
             vm.key(c)

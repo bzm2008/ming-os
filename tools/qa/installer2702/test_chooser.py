@@ -120,12 +120,12 @@ class FormChecks(unittest.TestCase):
             self.assertNotIn("tab", [call.args[0] for call in vm.key.call_args_list])
             self.assertNotIn(secret, str(vm.report))
             self.assertNotIn("mingtester", str(vm.report))
-            vm.click.assert_called_once_with(1009,632)
+            self.assertEqual([c.args for c in vm.click.call_args_list], [(417,112),(1009,632)])
             vm.reset_mock()
             entries.side_effect = (None, None, RuntimeError("unmatched fields"))
             with self.assertRaisesRegex(RuntimeError, "unmatched fields"):
                 form.personal_fields(vm)
-            vm.click.assert_not_called()
+            vm.click.assert_called_once_with(417,112)
 
     def test_shifted_validation_marks_must_match(self):
         im = Image.new("RGB",(1280,800),"white")
@@ -173,8 +173,8 @@ class FormChecks(unittest.TestCase):
                 form.enter_identity(vm,rect)
         self.assertEqual(len(vm.report["form"]["observations"]),10)
         self.assertEqual(samples.call_count,2)
-        self.assertEqual(vm.key.call_count,22)
-        vm.click.assert_not_called()
+        self.assertEqual(vm.key.call_count,24)
+        self.assertEqual([c.args for c in vm.click.call_args_list],[(417,112),(417,112)])
 
     def test_no_wrong_or_disabled_action(self):
         state = dict(step="summary", action_green=True, action_disabled=False, caption=True, geometry=True)
