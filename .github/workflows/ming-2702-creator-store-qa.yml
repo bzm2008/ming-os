@@ -1,0 +1,38 @@
+name: Ming 27.0.2 creator Store Debian lifecycle
+on:
+  push:
+    branches: [dot/2702-apps-creator-media-20270101]
+    paths:
+      - .github/workflows/ming-2702-creator-store-qa.yml
+      - tools/qa/creator2702/**
+      - tests/test_market_creator2702.py
+      - assets/ming-store*
+      - assets/ming-store-catalog/**
+      - assets/ming_market27.py
+permissions:
+  contents: read
+jobs:
+  store:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-creator-media-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify source and exercise the real transaction and GUI in a disposable Debian 13 lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -IB -m unittest discover -s tests -p test_market_creator2702.py
+          python3 -IB -m unittest discover -s tests -p test_market27.py
+          mkdir -m 0755 "$RUNNER_TEMP/creator2702"
+          bash tools/qa/creator2702/run.sh "$RUNNER_TEMP/creator2702"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: creator-store-${{ github.sha }}
+          path: ${{ runner.temp }}/creator2702
+          if-no-files-found: error
+          retention-days: 7

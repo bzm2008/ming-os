@@ -37,6 +37,7 @@
     "开发": [
       {"name": "Python 3", "aliases": ["Python", "Python3"], "sources": [["debian-apt", "python3"]]},
       {"name": "VS Code", "aliases": ["Visual Studio Code", "VSCode"], "sources": [["vendor-official", "vscode"]]},
+      {"name": "Thonny（Python 编程入门）", "aliases": ["Python 编程入门", "Python 教学"], "sources": [["debian-apt", "thonny"]]},
       {"name": "JetBrains Toolbox"},
       {"name": "Xshell"},
       {"name": "Navicat"},
@@ -84,6 +85,9 @@
       {"name": "Blender", "aliases": ["三维建模", "3D建模"], "sources": [["debian-apt", "blender"]]},
       {"name": "美图秀秀", "sources": [["vendor-official", "meitu"]]},
       {"name": "Pixso", "aliases": ["协同设计", "界面设计"], "sources": [["vendor-official", "pixso"]]},
+      {"name": "Kdenlive（视频剪辑）", "aliases": ["非线性剪辑", "多轨剪辑"], "sources": [["debian-apt", "kdenlive"]]},
+      {"name": "LibreCAD（二维工程制图）", "aliases": ["DXF 制图", "二维CAD"], "sources": [["debian-apt", "librecad"]]},
+      {"name": "嘉立创EDA 专业版", "aliases": ["立创EDA", "LCEDA", "PCB 设计"], "sources": [["vendor-official", "lceda-pro"]]},
       {"name": "中望CAD", "aliases": ["ZWCAD", "工程制图"], "sources": [["vendor-official", "zwcad"]]},
       {"name": "剪映", "sources": [["vendor-official", "jianying"]]}
     ],
