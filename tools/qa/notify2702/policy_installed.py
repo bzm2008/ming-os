@@ -61,6 +61,7 @@ class Desktop:
         self.token = secrets.token_hex(4)
         self.app = '通知策略验收'
         self.icon = 'document-open-symbolic'
+        self.audit = []
         self.title_atom = self.display.intern_atom('_NET_WM_NAME')
         self.pid_atom = self.display.intern_atom('_NET_WM_PID')
         # Subscribe before policy sends. A very short-lived popup could be
@@ -174,7 +175,7 @@ class Desktop:
             return choices[0] if choices else None
         pair = await_value(find)
         require(owner(self.spi, pair[0]) == self.pid, 'changed control owner')
-        return self.dbus.Interface(self.object(pair), 'org.a11y.atspi.Action')
+        return self.object(pair)
 
     def dismiss(self):
         # Escape dismisses the verified shell popover only; no credential/input
@@ -189,9 +190,9 @@ class Desktop:
         time.sleep(.5)
 
     def toggle_dnd(self, expected, target, out=None):
-        press(self.button('控制中心'))
+        press(self.button('控制中心'), self.pid, self.audit)
         await_value(lambda: self.labels('勿扰模式', expected))
-        press(self.button('勿扰模式'))
+        press(self.button('勿扰模式'), self.pid, self.audit)
         await_value(lambda: self.labels('勿扰模式', target))
         if out is not None:
             self.screenshot(out, 'dnd-control.png')
@@ -270,11 +271,11 @@ def exercise(out, report):
         desk.record(quiet, '勿扰普通通知', unread=True)
         desk.quiet(15)
         report.update(dnd_hidden_samples=15, dnd_unexpected_maps=0)
-        press(OLD['select'](desk.spi, desk.pid, True, token_action))
+        press(OLD['select'](desk.spi, desk.pid, True, token_action), desk.pid, desk.audit)
         await_value(lambda: desk.labels('勿扰已开启，普通通知仅保留在此处', desk.app))
         target = OLD['select'](desk.spi, desk.pid, False, token_action)
         desk.screenshot(out, 'dnd-history.png')
-        press(target)
+        press(target, desk.pid, desk.audit)
         desk.record(quiet, '勿扰普通通知', unread=False, reason=2)
         report.update(dnd_history_seen=True, dnd_history_action_closed=True, app_icon_readback=True)
         desk.toggle_dnd('已开启', '已关闭')
@@ -321,6 +322,7 @@ def exercise(out, report):
                 desk.toggle_dnd('已开启', '已关闭')
             except Exception:
                 pass
+        (out / 'action-diagnostic.json').write_text(json.dumps(desk.audit, indent=2) + '\n')
         desk.display.close()
 
 

@@ -88,16 +88,118 @@ def select(bus, pid, bell, label):
                 matches.extend(candidates)
     require(len(matches) == 1, "missing or ambiguous notification center control")
     require(owner(bus, matches[0][0]) == pid, "changed accessibility owner")
-    return dbus.Interface(obj(matches[0]), prefix + "Action")
+    return obj(matches[0])
 
 
-def press(control):
-    actions = control.GetActions(timeout=2)
-    require(len(actions) == 1 and actions[0][0] == "click", "unexpected action")
-    require(control.DoAction(0, timeout=2), "click rejected")
+def pointer_activate(control, pid, observation):
+    """Fallback only for the same uniquely identified, visibly mapped button."""
+    from Xlib import X, error
+    from Xlib.display import Display
+    from Xlib.ext import xtest
+    from PIL import Image
+    accessible = "org.a11y.atspi.Accessible"
+    component = "org.a11y.atspi.Component"
+    require(str(control.GetRoleName(dbus_interface=accessible, timeout=2)) in ("button", "push button"),
+            "unexpected pointer control")
+    require(pid > 0, "missing mapped shell owner")
+    display = Display()
+    try:
+        root = display.screen().root
+        geo = root.get_geometry()
+        require((geo.width, geo.height, geo.depth) == (1280, 800, 24), "unexpected pointer screen")
+        atom = display.intern_atom("_NET_WM_PID")
+
+        def bounds():
+            rect = tuple(map(int, control.GetExtents(0, dbus_interface=component, timeout=2)))
+            x, y, w, h = rect
+            require(0 <= x < x + w <= 1280 and 0 <= y < y + h <= 800
+                    and 8 <= w <= 550 and 8 <= h <= 160, "unsafe pointer bounds")
+            return rect
+
+        def mapped_owner(x, y):
+            for window in reversed(root.query_tree().children):
+                try:
+                    attrs = window.get_attributes()
+                    rect = window.get_geometry()
+                    if (attrs.map_state != X.IsViewable or attrs.win_class != X.InputOutput
+                            or not (rect.x <= x < rect.x + rect.width and rect.y <= y < rect.y + rect.height)):
+                        continue
+                    prop = window.get_full_property(atom, X.AnyPropertyType)
+                    require(prop and int(prop.value[0]) == pid, "different visible pointer owner")
+                    return window.id
+                except error.BadWindow:
+                    continue
+            raise RuntimeError("missing visible pointer owner")
+
+        rect = bounds()
+        x, y, w, h = rect
+        cx, cy = x + w // 2, y + h // 2
+        window = mapped_owner(cx, cy)
+        raw = root.get_image(x, y, w, h, X.ZPixmap, 0xffffff)
+        image = Image.frombytes("RGB", (w, h), raw.data, "raw", "BGRX")
+        require(image.getcolors(maxcolors=2) is None, "no visible control pixels")
+        xtest.fake_input(display, X.MotionNotify, x=cx, y=cy)
+        display.sync()
+        time.sleep(.15)
+        require(bounds() == rect and mapped_owner(cx, cy) == window,
+                "pointer control moved after hover")
+        pointer = root.query_pointer()
+        require(not pointer.mask & (X.Button1Mask | X.Button2Mask | X.Button3Mask), "pointer already held")
+        observation.update(method="x11-bounded-pointer", rect=list(rect))
+        xtest.fake_input(display, X.ButtonPress, 1)
+        xtest.fake_input(display, X.ButtonRelease, 1)
+        display.sync()
+    finally:
+        display.close()
 
 
-def probe(out):
+def press(control, pid, audit=None):
+    import dbus
+    action = dbus.Interface(control, "org.a11y.atspi.Action")
+    observation = {"method": "unavailable", "count": 0, "canonical_clicks": 0,
+                   "canonical_activates": 0, "localized_matches": 0}
+    if audit is not None:
+        audit.append(observation)
+    # GTK4 GetActions includes localized labels, and a button can expose
+    # multiple actions. Resolve by its unlocalized GetName first. Do not
+    # guess an index, or issue another click after a rejected invocation.
+    deadline = time.monotonic() + 1.5
+    while True:
+        try:
+            actions = list(action.GetActions(timeout=2))
+        except dbus.DBusException:
+            actions = []
+        if actions or time.monotonic() >= deadline:
+            break
+        time.sleep(.15)
+    require(len(actions) <= 32, "unexpected number of accessible actions")
+    canonical = []
+    for index in range(len(actions)):
+        try:
+            name = str(action.GetName(index, timeout=2)).strip().casefold()
+        except dbus.DBusException:
+            name = ""
+        canonical.append(name)
+    clicks = [index for index, name in enumerate(canonical) if name == "click"]
+    activates = [index for index, name in enumerate(canonical) if name == "activate"]
+    labels = [index for index, row in enumerate(actions)
+              if str(row[0]).strip().casefold() in ("click", "activate", "点击", "单击", "激活")]
+    observation.update(count=len(actions), canonical_clicks=len(clicks),
+                       canonical_activates=len(activates), localized_matches=len(labels))
+    if len(clicks) == 1:
+        selected, method = clicks[0], "atspi-click"
+    elif not clicks and len(activates) == 1:
+        selected, method = activates[0], "atspi-activate"
+    elif not clicks and not activates and len(labels) == 1:
+        selected, method = labels[0], "atspi-localized"
+    else:
+        pointer_activate(control, pid, observation)
+        return
+    observation["method"] = method
+    require(action.DoAction(selected, timeout=2), "accessible click rejected")
+
+
+def probe(out, audit):
     import dbus
     from Xlib import X
     from Xlib.display import Display
@@ -143,14 +245,14 @@ def probe(out):
                               text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         initial = readback(True)
-        press(select(spi, pid, True, label))
+        press(select(spi, pid, True, label), pid, audit)
         time.sleep(1.1)
         target = select(spi, pid, False, label)
         raw = root.get_image(0, 0, geometry.width, geometry.height, X.ZPixmap, 0xffffffff)
         Image.frombytes("RGB", (geometry.width, geometry.height), raw.data, "raw", "BGRX").save(
             out / "installed-notification.png")
         require(session.get_name_owner("org.freedesktop.Notifications") == peer, "service changed")
-        press(target)
+        press(target, pid, audit)
         answer, _ = client.communicate(timeout=6)
         require(client.returncode == 0 and answer.strip() == "verified", "libnotify callback")
         final = readback(False)
@@ -171,6 +273,10 @@ if __name__ == "__main__":
     check_guest()
     directory = Path(sys.argv[1])
     directory.mkdir(mode=0o700)
-    report = probe(directory)
-    (directory / "installed-notification.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report))
+    audit = []
+    try:
+        report = probe(directory, audit)
+        (directory / "installed-notification.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report))
+    finally:
+        (directory / "action-diagnostic.json").write_text(json.dumps(audit, indent=2) + "\n")

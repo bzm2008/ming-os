@@ -65,6 +65,28 @@ def record(g, prefix, name, out, dimensions):
     return hashlib.sha256(data).hexdigest()
 
 
+
+def collect_actions(g, vm, prefix):
+    raw = read(g, f'{GUEST_OUTPUT}/{prefix}/action-diagnostic.json', 4096)
+    if raw is None:
+        return
+    actions = json.loads(raw)
+    require(isinstance(actions, list) and len(actions) <= 12, 'unexpected action diagnostic')
+    for action in actions:
+        require(set(action) <= {'method', 'count', 'canonical_clicks', 'canonical_activates',
+                                'localized_matches', 'rect'} and action['method'] in
+                ('unavailable', 'atspi-click', 'atspi-activate', 'atspi-localized', 'x11-bounded-pointer')
+                and all(type(action.get(key)) is int and 0 <= action[key] <= 32 for key in
+                        ('count', 'canonical_clicks', 'canonical_activates', 'localized_matches')),
+                'unexpected action diagnostics')
+        if 'rect' in action:
+            rect = action['rect']
+            require(len(rect) == 4 and all(type(value) is int for value in rect), 'unexpected action bounds')
+            x, y, w, h = rect
+            require(0 <= x < x + w <= 1280 and 0 <= y < y + h <= 800 and
+                    8 <= w <= 550 and 8 <= h <= 160, 'unexpected action bounds')
+    (vm.out / f'session-{prefix}-action-diagnostic.json').write_text(json.dumps(actions, indent=2))
+
 def collect(vm, summary):
     with appliance(vm, True) as (g, build):
         require(build == vm.report['build'], 'wrong installed build')
@@ -118,6 +140,7 @@ def collect(vm, summary):
                        and dock.get('mode') == 'split' and dock.get('clicks') is False
                        and dock.get('settings_changed') is False and dock.get('stationary_surface') is True
                        and set(dock_hashes) == {'rest.png', 'hover.png', 'returned.png', 'transition.png'})
+        collect_actions(g, vm, 'notify')
         raw = read(g, GUEST_OUTPUT + '/notify/installed-notification.json', 4096)
         notify_ok = False
         if raw is not None:
@@ -150,6 +173,7 @@ LOCK_FLAGS = ('native_lock_observed', 'lock_history_normal', 'lock_history_criti
 
 def collect_policy(g, vm, summary):
     summary.update(dnd_accepted=False, locked_session_accepted=False)
+    collect_actions(g, vm, 'notify_policy')
     raw = read(g, GUEST_OUTPUT + '/notify_policy/result.json', 4096)
     if raw is None:
         return False
