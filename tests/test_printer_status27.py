@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 SPEC=importlib.util.spec_from_file_location('ming_printer_status',ROOT/'assets/ming-printer-status.py')
@@ -24,6 +25,17 @@ class PrintStatusTests(unittest.TestCase):
             for field,value in dict(bInterfaceClass='07',bInterfaceSubClass='01',bInterfaceProtocol=protocol).items():
                 (interface/field).write_text(value+'\n')
         return dev
+
+    def test_present_but_unreadable_usb_directory_is_not_an_empty_bus(self):
+        with patch.dict("sys.modules", {"cups": None}):
+            empty = STATUS.collect(self.root)
+            with patch.object(Path, "iterdir", side_effect=PermissionError):
+                unreadable = STATUS.collect(self.root)
+            self.assertTrue(empty["usb_readable"])
+            self.assertFalse(unreadable["usb_readable"])
+            self.assertNotIn("未发现 USB", STATUS.describe(unreadable))
+            self.assertIn("无法读取 USB", STATUS.describe(unreadable))
+            self.assertEqual(empty, STATUS.collect(self.root))
 
     def test_multi_interface_printer_hotplug_and_nonprinter(self):
         self.assertEqual(STATUS.scan_usb(self.root),[])

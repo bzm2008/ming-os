@@ -31,10 +31,15 @@ def _text(s):
 
 
 def scan_usb(root=USB_SYSFS):
-    """Identify printer class/subclass, not arbitrary vendor IDs or Wi-Fi."""
+    """Keep the simple device list for existing callers."""
+    return _usb_snapshot(root)[0]
+
+
+def _usb_snapshot(root=USB_SYSFS):
+    """Identify printer interfaces and retain directory-read failures for the UI."""
     found={}
     try: entries=sorted(root.iterdir(),key=lambda path:path.name)
-    except OSError: return []
+    except OSError: return [], False
     for interface in entries:
         match=_INTERFACE.fullmatch(interface.name)
         if not match or _read(interface/'bInterfaceClass').lower()!='07' or _read(interface/'bInterfaceSubClass').lower()!='01':
@@ -50,7 +55,7 @@ def scan_usb(root=USB_SYSFS):
             item['protocols'].append(protocol)
     for item in found.values():
         item['protocols'].sort();item['ipp_usb']='04' in item['protocols']
-    return list(found.values())
+    return list(found.values()), True
 
 
 def match_models(devices, ppds):
@@ -68,28 +73,28 @@ def match_models(devices, ppds):
 
 
 def collect(root=USB_SYSFS):
-    usb=scan_usb(root)
+    usb, readable=_usb_snapshot(root)
     for item in usb:item['driver_match']='unknown'
     # The only CUPS endpoint is the packaged local Unix socket. Never follow
     # arbitrary client.conf destinations or do a LAN scan from this view.
     try:
         import cups
     except ImportError:
-        return {'usb':usb,'cups':{'state':'unavailable'},'usb_readable':root.is_dir()}
+        return {'usb':usb,'cups':{'state':'unavailable'},'usb_readable':readable}
     try:
         cups.setPasswordCB2(lambda *args: None)
         conn=cups.Connection(host=CUPS_SOCKET)
         queues=conn.getPrinters()
         status={'state':'ready','queues':len(queues)}
     except (OSError, RuntimeError, cups.IPPError, cups.HTTPError):
-        return {'usb':usb,'cups':{'state':'unavailable'},'usb_readable':root.is_dir()}
+        return {'usb':usb,'cups':{'state':'unavailable'},'usb_readable':readable}
     if usb:
         try:
             # Query only installed PPDs. No PackageKit or vendor installer.
             ppds=conn.getPPDs2()
             if isinstance(ppds,dict) and ppds:match_models(usb,ppds)
         except (ImportError,OSError,RuntimeError,ValueError,TypeError,AttributeError,cups.IPPError,cups.HTTPError):pass
-    return {'usb':usb,'cups':status,'usb_readable':root.is_dir()}
+    return {'usb':usb,'cups':status,'usb_readable':readable}
 
 
 def describe(result):
@@ -141,7 +146,7 @@ def gui():
         def tick(self):
             if self.closed:return GLib.SOURCE_REMOVE
             self.ticks+=1
-            current=scan_usb()
+            current=_usb_snapshot()
             if current!=self.previous or self.ticks%8==0:self.refresh()
             return GLib.SOURCE_CONTINUE
         def close_requested(self,*_):
@@ -152,7 +157,7 @@ def gui():
         def refresh(self,force=False):
             if self.busy or self.closed:return
             self.busy=True;self.refresh_button.set_sensitive(False)
-            self.previous=scan_usb()
+            self.previous=_usb_snapshot()
             def worker():
                 try:
                     result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--json'],

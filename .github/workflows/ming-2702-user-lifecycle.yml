@@ -31,10 +31,11 @@ jobs:
           test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
           printf '%s\n' "$GITHUB_SHA" > /home/mingci/qa-shortcuts/source.txt
           runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime PYTHONDONTWRITEBYTECODE=1 \
-            python3 -B -m pytest -q -rs --tb=short -p no:cacheprovider \
+            env GTK_A11Y=none GDK_BACKEND=x11 GSK_RENDERER=cairo dbus-run-session -- \
+            xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" python3 -B -m pytest -q -rs --tb=short -p no:cacheprovider \
               tests/test_ming2702_transition.py tests/test_feedback_integrated2702.py \
               tests/test_ota_hybrid_{state,import,torrent}.py tests/test_signedab2702.py \
-              tests/test_{settings_radio_audio,printer_status27,update27_ui}.py \
+              tests/test_{settings_radio_audio,printer_status27,update27_ui,device_control,ethernet2702}.py \
               desktop/shell/tests/test_{install_shortcuts,desktop_grid,dock_hover2702,notifications27}.py \
               tests/test_ostree2702_*.py tests/test_ostree_upgrade2701.py \
             2>&1 | tee /home/mingci/qa-shortcuts/contracts.txt
