@@ -28,7 +28,7 @@ jobs:
               python3-gi python3-gi-cairo python3-pil python3-xlib python3-dbus python3-pytest \
               gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 libx11-6 libxcb1 \
               xauth xvfb x11-utils dbus-x11 libnotify-bin imagemagick fonts-noto-cjk adwaita-icon-theme \
-              procps librsvg2-common xdotool gsettings-desktop-schemas at-spi2-core locales && \
+              procps librsvg2-common xdotool gsettings-desktop-schemas at-spi2-core python3-pyatspi locales && \
               localedef -i zh_CN -f UTF-8 zh_CN.UTF-8 && \
               useradd -M -d /tmp/home -u "$TEST_USER" mingci
           DOCKER
@@ -50,7 +50,7 @@ jobs:
               MING_ATSPI_PROBE=1 LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh timeout -k 5s 75s xvfb-run -a -s "-screen 0 1366x768x24 -nolisten tcp" \
                 dbus-run-session -- python3 -B tools/qa/notify2702/session.py
               for name in libnotify history locked; do test -s "/frames/notify-$name.png"; done
-              test -s /frames/notifications.json && test -s /frames/bell-a11y.json && test -s /frames/action-a11y.json
+              test -s /frames/notifications.json && test -s /frames/bell-a11y.json && test -s /frames/action-a11y.json && test -s /frames/dnd-a11y.json
             '
           cd "$RUNNER_TEMP/notify-frames"
           sha256sum notify-{libnotify,history,locked}.png notifications.json > SHA256SUMS

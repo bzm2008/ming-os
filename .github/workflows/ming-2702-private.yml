@@ -145,7 +145,7 @@ jobs:
               /usr/bin/python3 -IB tools/qa/restart2702/probe.py "$fw"; then failed=1; fi
             jq -e '.passed and .checked_restart and .extra_keys==0 and .guest_reset and .disk_only_login and .no_firmware_keys' \
               "$RUNNER_TEMP/restart-$fw/restart-report.json" || failed=1
-            jq -e '.passed and .dock_accepted and .notification_accepted' \
+            jq -e '.passed and .dock_accepted and .notification_accepted and .dnd_accepted and .locked_session_accepted' \
               "$RUNNER_TEMP/restart-$fw/session-report.json" || failed=1
           done
           exit "$failed"
@@ -168,6 +168,11 @@ jobs:
             ${{ runner.temp }}/restart-*/session-dock-*.png
             ${{ runner.temp }}/restart-*/session-notify-result.json
             ${{ runner.temp }}/restart-*/session-notify-installed-notification.png
+            ${{ runner.temp }}/restart-*/session-notify-action-diagnostic.json
+            ${{ runner.temp }}/restart-*/session-notify_policy-action-diagnostic.json
+            ${{ runner.temp }}/restart-*/session-notify_policy-result.json
+            ${{ runner.temp }}/restart-*/session-notify_policy-dnd-*.png
+            ${{ runner.temp }}/restart-*/session-notify_policy-locked-*.png
           if-no-files-found: error
           retention-days: 14
       - name: Exercise real offline signed A-B transition in an independent VM

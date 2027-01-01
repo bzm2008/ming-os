@@ -91,70 +91,9 @@ def select(bus, pid, bell, label):
     return obj(matches[0])
 
 
-def pointer_activate(control, pid, observation):
-    """Fallback only for the same uniquely identified, visibly mapped button."""
-    from Xlib import X, error
-    from Xlib.display import Display
-    from Xlib.ext import xtest
-    from PIL import Image
-    accessible = "org.a11y.atspi.Accessible"
-    component = "org.a11y.atspi.Component"
-    require(str(control.GetRoleName(dbus_interface=accessible, timeout=2)) in ("button", "push button"),
-            "unexpected pointer control")
-    require(pid > 0, "missing mapped shell owner")
-    display = Display()
-    try:
-        root = display.screen().root
-        geo = root.get_geometry()
-        require((geo.width, geo.height, geo.depth) == (1280, 800, 24), "unexpected pointer screen")
-        atom = display.intern_atom("_NET_WM_PID")
-
-        def bounds():
-            rect = tuple(map(int, control.GetExtents(0, dbus_interface=component, timeout=2)))
-            x, y, w, h = rect
-            require(0 <= x < x + w <= 1280 and 0 <= y < y + h <= 800
-                    and 8 <= w <= 550 and 8 <= h <= 160, "unsafe pointer bounds")
-            return rect
-
-        def mapped_owner(x, y):
-            for window in reversed(root.query_tree().children):
-                try:
-                    attrs = window.get_attributes()
-                    rect = window.get_geometry()
-                    if (attrs.map_state != X.IsViewable or attrs.win_class != X.InputOutput
-                            or not (rect.x <= x < rect.x + rect.width and rect.y <= y < rect.y + rect.height)):
-                        continue
-                    prop = window.get_full_property(atom, X.AnyPropertyType)
-                    require(prop and int(prop.value[0]) == pid, "different visible pointer owner")
-                    return window.id
-                except error.BadWindow:
-                    continue
-            raise RuntimeError("missing visible pointer owner")
-
-        rect = bounds()
-        x, y, w, h = rect
-        cx, cy = x + w // 2, y + h // 2
-        window = mapped_owner(cx, cy)
-        raw = root.get_image(x, y, w, h, X.ZPixmap, 0xffffff)
-        image = Image.frombytes("RGB", (w, h), raw.data, "raw", "BGRX")
-        require(image.getcolors(maxcolors=2) is None, "no visible control pixels")
-        xtest.fake_input(display, X.MotionNotify, x=cx, y=cy)
-        display.sync()
-        time.sleep(.15)
-        require(bounds() == rect and mapped_owner(cx, cy) == window,
-                "pointer control moved after hover")
-        pointer = root.query_pointer()
-        require(not pointer.mask & (X.Button1Mask | X.Button2Mask | X.Button3Mask), "pointer already held")
-        observation.update(method="x11-bounded-pointer", rect=list(rect))
-        xtest.fake_input(display, X.ButtonPress, 1)
-        xtest.fake_input(display, X.ButtonRelease, 1)
-        display.sync()
-    finally:
-        display.close()
-
-
 def press(control, pid, audit=None):
     import dbus
+    require(pid > 0, "invalid shell identity")
     action = dbus.Interface(control, "org.a11y.atspi.Action")
     observation = {"method": "unavailable", "count": 0, "canonical_clicks": 0,
                    "canonical_activates": 0, "localized_matches": 0}
@@ -193,8 +132,7 @@ def press(control, pid, audit=None):
     elif not clicks and not activates and len(labels) == 1:
         selected, method = labels[0], "atspi-localized"
     else:
-        pointer_activate(control, pid, observation)
-        return
+        raise RuntimeError("missing or ambiguous activation")
     observation["method"] = method
     require(action.DoAction(selected, timeout=2), "accessible click rejected")
 

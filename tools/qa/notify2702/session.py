@@ -28,7 +28,7 @@ def exercise():
     sys.excepthook = error
 
     def wait(condition, detail):
-        end = time.monotonic() + 6
+        end = time.monotonic() + (28 if detail == "read AT-SPI actions" else 6)
         context = GLib.MainContext.default()
         while not condition():
             assert not errors and time.monotonic() < end, detail
@@ -134,12 +134,18 @@ def exercise():
             send("临时隐私", transient=True)
             assert service.model.unread_count() == 1 and not service.bubbles
             assert status.unread.get_visible()
-            inspect_control("bell")
-            show()
-            inspect_control("action")
+            if os.environ.get("MING_ATSPI_PROBE") == "1":
+                inspect_control("bell")
+                wait(status.history.get_mapped, "bell from accessibility client")
+                pump()
+            else:
+                show()
             assert has("勿扰已开启") and has("日历测试") and not has("临时隐私")
             capture("notify-libnotify")
-            click("确认提醒")
+            if os.environ.get("MING_ATSPI_PROBE") == "1":
+                inspect_control("action")
+            else:
+                click("确认提醒")
             wait(lambda: client.poll() is not None, "libnotify action reply")
             out, err = client.communicate(timeout=1)
             assert client.returncode == 0 and out.strip() == "reply", (out, err)
@@ -190,6 +196,9 @@ def exercise():
             status.history.popdown()
             pump()
             service.apply_settings({"dnd": False})
+            status._update_dnd()
+            inspect_control("dnd")
+            assert not service.model.dnd
             live = send("回到桌面")
             wait(lambda: live in service.bubbles, "bubble after unlock")
             assert len(service.bubbles) == 1

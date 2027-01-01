@@ -19,7 +19,7 @@ import time
 # The host copies the existing notification probe as notify.py into this
 # root-owned lab directory. Reuse its verified service ownership and action
 # helpers without running its independent acceptance or changing its report.
-probe_file = Path(__file__).with_name('notify.py')
+probe_file = Path(__file__).with_name('notify.py' if Path(__file__).name == 'notify_policy.py' else 'installed.py')
 OLD = runpy.run_path(str(probe_file))
 require = OLD['require']
 owner = OLD['owner']
@@ -170,7 +170,8 @@ class Desktop:
         def find():
             choices = [pair for pair, role, name, description in self.nodes()
                        if role in ('button', 'push button') and
-                       (title in (name, description) or name.startswith(title + ' '))]
+                       (title in (name, description) or name.startswith(title + ' ') or
+                        (title == '控制中心' and (description.endswith(' · 控制中心') or name.endswith(' · 控制中心'))))]
             require(len(choices) <= 1, 'ambiguous control')
             return choices[0] if choices else None
         pair = await_value(find)
