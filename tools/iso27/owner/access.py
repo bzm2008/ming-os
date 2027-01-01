@@ -38,6 +38,9 @@ autologin-session=ming-session
 pam-autologin-service=ming-deferred
 user-session=ming-session
 greeter-session=ming-lightdm-greeter
+session-wrapper=/etc/X11/Xsession
+greeter-hide-users=false
+greeter-show-manual-login=true
 allow-guest=false
 """
 SERVICE = "ming-local-enrollment.service"
@@ -164,11 +167,47 @@ def verifier(owner, shadow, salt, code):
     return hashlib.pbkdf2_hmac("sha256", code, salt + context, 600000).hex()
 
 
+def spent():
+    return RECOVERY.with_name("recovery-in-progress.json")
+
+
+def intent():
+    return ETC/"owner-recovery-intent.json"
+
+
+def finish_use():
+    for file in (spent(), intent()):
+        if os.path.lexists(file):
+            locked_file(file)
+            file.unlink()
+            sync(file.parent)
+
+
+def reconcile_use():
+    # The shared recovery record can be retried *only* on the initiating
+    # slot, with the original account and still unchanged password. A code
+    # is never applied by journal replay; the user must re-enter it.
+    if not os.path.lexists(intent()):
+        return
+    journal = json.loads(locked_file(intent()))
+    if os.path.lexists(spent()) and not os.path.lexists(RECOVERY):
+        identity, shadow = current()
+        row = locked_file(spent())
+        require(journal["transaction"] == hashlib.sha256(row).hexdigest())
+        if (identity == journal["owner"] and protected(shadow)
+                and secrets.compare_digest(journal["context"],
+                    hashlib.sha256(row + shadow[1].encode("ascii")).hexdigest())):
+            os.replace(spent(), RECOVERY)
+            sync(FIRST)
+    finish_use()
+
+
 def bind(code):
     identity, shadow = current()
     salt = secrets.token_bytes(32)
     record = dict(owner=identity, salt=salt.hex(), digest=verifier(identity, shadow, salt, code))
     save(RECOVERY, encode(record))
+    finish_use()
 
 
 def valid(record, identity, shadow, code):
@@ -180,13 +219,42 @@ def valid(record, identity, shadow, code):
 
 def consume(code):
     identity, shadow = current()
-    record = json.loads(locked_file(RECOVERY))
-    if not valid(record, identity, shadow, code):
+    payload = locked_file(RECOVERY)
+    if not valid(json.loads(payload), identity, shadow, code):
         return False
-    # Consume durably before the password change. Failure never enables replay.
-    RECOVERY.unlink()
+    require(not os.path.lexists(spent()) and not os.path.lexists(intent()))
+    save(intent(), encode(dict(owner=identity, transaction=hashlib.sha256(payload).hexdigest(),
+                              context=hashlib.sha256(payload + shadow[1].encode("ascii")).hexdigest())))
+    os.replace(RECOVERY, spent())
     sync(FIRST)
     return True
+
+
+def ready_for_changes():
+    transaction = HOME/".ming-ota/ab-transaction.json"
+    if not os.path.lexists(transaction):
+        return True
+    directory(transaction.parent)
+    state = json.loads(locked_file(transaction))
+    return state["status"] in ("confirmed","rolled_back")
+
+
+def finish_interrupted():
+    # Sync the already successful password transition. Never repeat the write
+    # or replace a marker that belongs to a different device/account.
+    if not os.path.lexists(DEFERRED):
+        return
+    owner, shadow = current()
+    if not protected(shadow):
+        return
+    marker = json.loads(locked_file(DEFERRED))
+    proof = json.loads(locked_file(ETC/"owner-claimed.json"))
+    require(marker.get("kind") == "first-enrollment-only" and marker.get("owner") == owner
+            and proof["installation"]["id"] == owner["installation"])
+    sync(Path("/etc/shadow"))
+    sync(Path("/etc"))
+    DEFERRED.unlink()
+    sync(ETC)
 
 
 def trusted_boot():
@@ -194,9 +262,7 @@ def trusted_boot():
             and socket.if_nameindex() == [(1, "lo")] and Path("/dev/tty7").is_char_device()
             and any(line.endswith("/"+SERVICE) for line in Path("/proc/self/cgroup").read_text().splitlines()))
     require(not os.path.lexists(ETC/"owner-pending.json"))
-    transaction = HOME/".ming-ota/ab-transaction.json"
-    if os.path.lexists(transaction):
-        require(json.loads(locked_file(transaction))["status"] in ("confirmed","rolled_back"))
+    require(ready_for_changes())
 
 
 def requested(path, uid, body):
@@ -231,7 +297,13 @@ def console(module, mode):
 
 
 def process():
+    # The trial's health service must be able to finish without this optional
+    # unit failing, arming a public session or consuming recovery requests.
+    if not ready_for_changes():
+        return
     trusted_boot()
+    finish_interrupted()
+    reconcile_use()
     directory(BOOT)
     module = runpy.run_path(CREATOR)
     wait = deferred()
@@ -267,6 +339,7 @@ def process():
                     require(protected(current()[1]) and current()[1] != shadow)
                     sync(Path("/etc/shadow"))
                     sync(Path("/etc"))
+                    finish_use()
                 else:
                     time.sleep(2)
                     console(module, "invalid")
@@ -296,7 +369,8 @@ def launch():
 
 def manage(action):
     # pkexec authenticates every time. No client-selected account or path.
-    require(os.getuid() == 0 and os.environ.get("PKEXEC_UID") == "1000" and normal_boot())
+    require(os.getuid() == 0 and os.environ.get("PKEXEC_UID") == "1000" and normal_boot()
+            and ready_for_changes())
     module = runpy.run_path(CREATOR)
     query = module["command"]
     seat = query(["/usr/bin/loginctl", "show-user", "ming", "-p", "Display", "--value"]).decode().strip()
@@ -309,10 +383,12 @@ def manage(action):
         code = ("%040d" % secrets.randbelow(10**40)).encode()
         bind(code)
         os.write(1, code+b"\n")
-    elif os.path.lexists(RECOVERY):
-        locked_file(RECOVERY)
-        RECOVERY.unlink()
-        sync(FIRST)
+    else:
+        finish_use()
+        if os.path.lexists(RECOVERY):
+            locked_file(RECOVERY)
+            RECOVERY.unlink()
+            sync(FIRST)
 
 
 def main(args):

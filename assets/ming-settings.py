@@ -2967,9 +2967,17 @@ class MingSettings(Adw.ApplicationWindow):
                     self.first_pass_button.set_visible(deferred)
                     for control in (self.pw1, self.pw2, self.save_password_button):
                         control.set_visible(not deferred)
-                    self.recovery_controls.set_visible(stage == "password" and USER == "ming"
-                        and Path("/usr/libexec/ming-owner-access").is_file()
-                        and Path("/home/.ming-first-run/installation.json").is_file())
+                    supported = False
+                    if stage == "password" and USER == "ming" and Path("/usr/libexec/ming-owner-access").is_file():
+                        try:
+                            support = Path("/usr/lib/ming-os/lightdm27/recovery27.py")
+                            spec = importlib.util.spec_from_file_location("local_recovery", support)
+                            gate = importlib.util.module_from_spec(spec)
+                            spec.loader.exec_module(gate)
+                            supported = gate.supported(USER)
+                        except (ValueError, OSError, ImportError, AttributeError):
+                            pass
+                    self.recovery_controls.set_visible(supported)
                 run_capture_async(["/usr/libexec/ming-login-state"], timeout=4, on_done=explain)
             self.refresh_login_protection = refresh_protection
         self.pw1 = Adw.PasswordEntryRow(title="新密码")
@@ -5678,6 +5686,8 @@ class MingSettings(Adw.ApplicationWindow):
         cover = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
         cover.add_css_class("ming-update-cover")
         box.append(cover)
+        if Path("/run/ming-private-login/seat.conf").is_file():
+            box.append(text("尚未设置本机密码。可以查看更新，请先在「Ming 账户」设置密码再安装。", "row-subtitle"))
         badge = Gtk.Box(spacing=8)
         badge.append(settings_glyph("software-update-available-symbolic", 18, "#078263"))
         badge_text = text("当前系统", "badge")

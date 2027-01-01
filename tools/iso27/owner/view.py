@@ -118,7 +118,7 @@ def show(mode="first"):
         clear()
         label("暂不设置密码", "owner-title")
         label("任何能接触这台电脑的人都能查看你的资料、唤醒屏幕或设置首个密码。请仅在自己保管的设备上使用。", "owner-warning")
-        label("需要管理权限的操作仍受限制。稍后可在设置的「Ming 账户」中启用密码。", "owner-hint")
+        label("系统升级与管理操作需要本机密码。稍后可在设置的「Ming 账户」中启用。", "owner-hint")
         add_button("返回设置密码", form).grab_focus()
         add_button("继续进入桌面", lambda: finish(b"DEFER-2702\n"), True)
 

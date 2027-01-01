@@ -18,13 +18,32 @@ def request():
     os.replace(f.name, home/".ming-recovery-request")
 
 
+def supported(username):
+    import json
+    import stat
+    try:
+        receipt = Path("/home/.ming-first-run/installation.json")
+        user = pwd.getpwnam(username)
+        st = receipt.lstat()
+        if (username != "ming" or user.pw_uid != 1000 or user.pw_dir != "/home/ming"
+                or not os.path.ismount("/home") or not stat.S_ISREG(st.st_mode)
+                or st.st_uid != 0 or st.st_mode & 0o022 or st.st_size > 4096
+                or receipt.resolve(strict=True) != receipt):
+            return False
+        owner = json.loads(receipt.read_bytes())
+        return (owner["uid"] == 1000 and owner["gid"] == user.pw_gid
+                and owner["profile_inode"] == Path(user.pw_dir).stat().st_ino)
+    except (KeyError, ValueError, TypeError, OSError):
+        return False
+
+
 def add_recovery(view):
     from gi.repository import Gtk, GLib
     if not Path("/usr/libexec/ming-owner-access").is_file() or Path("/run/live/medium").is_mount():
         return
     def start(_):
         try:
-            if view._can("restart"):
+            if supported(view.auth.user) and view._can("restart"):
                 request()
                 if view.backend.restart():
                     return
@@ -51,3 +70,5 @@ def add_recovery(view):
     button.add_css_class("switch")
     button.connect("clicked", show)
     view.recovery_box.append(button)
+    view.recovery_box.set_visible(False)
+    view.update_recovery_visibility = lambda user: view.recovery_box.set_visible(supported(user))

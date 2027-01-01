@@ -218,6 +218,14 @@ def current(root):
     if shadow[1].startswith(("$y$", "$6$")) and (first/"recovery-v1.json").exists():
         read(first/"recovery-v1.json", mode=0o600)
         allowed.add("recovery-v1.json")  # power loss after durable enrollment
+    # Private, interrupted atomic writes may precede a reboot. They never
+    # establish a credential. Random user files or links remain fatal.
+    for candidate in first.iterdir():
+        if re.fullmatch(r"\.owner-[a-z0-9_]{8}", candidate.name):
+            st = candidate.lstat()
+            require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and st.st_uid == SYSTEM_UID
+                    and stat.S_IMODE(st.st_mode) == 0o600 and st.st_size <= 16384)
+            allowed.add(candidate.name)
     require({p.name for p in first.iterdir()} == allowed)
     record = json.loads(read(first/"installation.json", mode=0o644))
     require(record == dict(schema=1, build_id=proof["build_id"], id=proof["id"], uid=uid, gid=gid,

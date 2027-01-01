@@ -255,6 +255,8 @@ class Login:
         return True
 
     def select_user(self, username):
+        if getattr(self, "update_recovery_visibility", None):
+            self.update_recovery_visibility(username)
         user = self.users.get(username)
         self.name.set_text((user.get_display_name() if user else "") or username)
         code = user.get_language() if user else None

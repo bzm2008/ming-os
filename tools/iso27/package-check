@@ -12,6 +12,9 @@ if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-2 && ${MING_ISO_PROFI
     cmp tools/iso27/owner/ming-local-enrollment.service "$root/usr/lib/systemd/system/ming-local-enrollment.service"
     cmp desktop/greeter/lightdm27/recovery27.py "$root/usr/lib/ming-os/lightdm27/recovery27.py"
     grep -Fxq 'auth requisite pam_exec.so quiet /usr/libexec/ming-owner-access pam' "$root/etc/pam.d/ming-deferred"
+    tail -n +3 "$root/etc/pam.d/ming-deferred" | cmp - "$root/etc/pam.d/lightdm-autologin"
+    grep -Fxq 'ExecStart=/usr/libexec/ming-owner-access launch' "$root/etc/systemd/system/lightdm.service.d/45-ming-console.conf"
+    test ! -e "$root/run/ming-private-login/seat.conf"
     chroot "$root" /usr/bin/python3 -IB - < tools/iso27/x61_readback.py > /out/x61-readback.json
 fi
 # Metadata from the fully extracted, verified guest image. Never load a

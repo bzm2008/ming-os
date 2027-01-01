@@ -51,6 +51,7 @@ def test_code_binds_owner_and_current_credential_and_is_single_use(tmp_path, mon
     identity = dict(schema=1, uid=1000, gid=1000, inode=88, installation="a"*32)
     before = ["ming", "$y$"+"z"*70]
     key = b"3726"*10
+    m.ETC = tmp_path
     m.FIRST, m.RECOVERY = tmp_path, tmp_path/"recovery-v1.json"
     m.current = lambda: (identity, before)
     real_dir, real_read = m.directory, m.locked_file
@@ -67,6 +68,12 @@ def test_code_binds_owner_and_current_credential_and_is_single_use(tmp_path, mon
     assert m.consume(key) and not m.RECOVERY.exists()
     with pytest.raises(FileNotFoundError):
         m.consume(key)
+    m.reconcile_use()
+    assert m.RECOVERY.exists() and not m.spent().exists() and not m.intent().exists()
+    assert m.consume(key)
+    before[1] = "$y$"+"x"*70
+    m.reconcile_use()
+    assert not m.RECOVERY.exists() and not m.spent().exists() and not m.intent().exists()
 
 
 def test_authentication_cannot_be_requested_by_a_remote_user_or_another_service(monkeypatch):
@@ -116,3 +123,37 @@ def test_local_authority_uses_only_dedicated_service_and_existing_account():
         text=(DIR/name).read_text()
         for forbidden in ("NOPASSWD","passwd -d", "sudo -n", "chpasswd -e", "http://", "https://"):
             assert forbidden not in text
+
+
+@pytest.mark.parametrize("state", ["pending", "rollback_required", "other"])
+def test_no_recovery_or_admission_during_slot_trial(tmp_path, state):
+    m=module("access")
+    m.HOME=tmp_path
+    m.directory=lambda _:None
+    folder=tmp_path/".ming-ota"
+    folder.mkdir()
+    tx=folder/"ab-transaction.json"
+    tx.write_text(m.json.dumps({"status": state}))
+    m.locked_file=lambda path:path.read_bytes()
+    m.trusted_boot=lambda: pytest.fail("trial must skip optional console")
+    m.process()
+
+
+def test_resume_cleans_only_the_matching_unfinished_deferral(tmp_path):
+    m=module("access")
+    m.ETC=tmp_path
+    m.DEFERRED=tmp_path/"owner-deferred.json"
+    ident={"installation":"a"*32, "uid":1000}
+    m.current=lambda:(ident,["ming","$y$"+"x"*70])
+    m.sync=lambda _:None
+    m.locked_file=lambda p:p.read_bytes()
+    m.DEFERRED.write_bytes(m.encode(dict(owner=ident,kind="first-enrollment-only")))
+    receipt=m.ETC/"owner-claimed.json"
+    receipt.write_bytes(m.encode(dict(installation={"id":"b"*32})))
+    with pytest.raises(ValueError):
+        m.finish_interrupted()
+    assert m.DEFERRED.is_file()
+    receipt.write_bytes(m.encode(dict(installation={"id":ident["installation"]})))
+    m.finish_interrupted()
+    m.finish_interrupted()
+    assert not m.DEFERRED.exists()
