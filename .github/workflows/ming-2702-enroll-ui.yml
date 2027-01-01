@@ -36,6 +36,8 @@ jobs:
               set -o pipefail
               timeout -k 2s 40s python3 -B -m unittest discover -s desktop/shell/tests -p test_crash.py -v 2>&1 | tee /proof/termination.txt
               grep -Eq "^test_real_glib_sigterm_clears_marker_but_sigkill_retains_it.*ok$" /proof/termination.txt
+              timeout -k 2s 30s dbus-run-session -- /usr/bin/python3 -IB tools/qa/enroll2702/ui/shutdown.py | tee /proof/private-bus.txt
+              timeout -k 2s 40s /usr/bin/python3 -IB tools/qa/enroll2702/ui/replay.py | tee /proof/lock-paint.txt
               GTK_A11Y=atspi LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh timeout -k 4s 100s \
                 xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
                 /usr/bin/python3 -IB tools/qa/enroll2702/ui/check.py
@@ -48,5 +50,7 @@ jobs:
           path: |
             ${{ runner.temp }}/owner-ui/controls.json
             ${{ runner.temp }}/owner-ui/termination.txt
+            ${{ runner.temp }}/owner-ui/private-bus.txt
+            ${{ runner.temp }}/owner-ui/lock-paint.txt
           retention-days: 7
           if-no-files-found: warn
