@@ -8,8 +8,9 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbi
     && apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
        fprintd libpam-fprintd libpam-modules gir1.2-fprint-2.0 python3-gi python3-cairo \
        python3-dbus python3-dbusmock python3-pypamtest libpam-wrapper dbus \
-       gcc libc6-dev libpam0g-dev \
-    && mkdir /opt/fprintd-fixture /tmp/source /proof \
+       gcc libc6-dev libpam0g-dev lbzip2 \
+    && mkdir /opt/fprintd-fixture /proof \
+    && install -d -o _apt -m 0755 /tmp/source \
     && cd /tmp/source \
     && version=$(dpkg-query -W -f='${source:Version}' fprintd) \
     && apt-get -o Acquire::Retries=3 source --download-only "fprintd=$version" \
