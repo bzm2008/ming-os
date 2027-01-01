@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import time
 import unittest
 from unittest.mock import Mock
 
@@ -26,6 +27,26 @@ class UpdatePageContract(unittest.TestCase):
         self.assertIn("self.update_action_state == \"apply\"", page)
         for value in ("27.0.1", "286 MB", "pkexec", "subprocess.", "run_async(", "run_capture_async("):
             self.assertNotIn(value, page)
+
+    def test_hybrid_callback_never_launches_privileged_install(self):
+        source=SETTINGS.read_text(encoding="utf-8")
+        method=next((node for node in ast.walk(ast.parse(source))
+                     if isinstance(node,ast.FunctionDef) and node.name=="on_hybrid_download"),None)
+        self.assertIsNotNone(method, "missing foreground user download handler")
+        calls=[]
+        def start(argv,on_line,on_done):
+            calls.append((argv,on_line,on_done))
+            return lambda: None
+        namespace={"run_hybrid_async":start}
+        exec(compile(ast.Module(body=[method],type_ignores=[]),str(SETTINGS),"exec"),namespace)
+        view=Mock()
+        view.update_manifest_sha256="a"*64
+        view.update_hybrid_limit.get_selected.return_value=1
+        namespace["on_hybrid_download"](view)
+        self.assertEqual(calls[0][0],["ming-update","download","--p2p-upload-kib","128","--sha256","a"*64])
+        calls[0][2](130)
+        self.assertEqual(len(calls),1)
+        self.assertEqual(view.update_hybrid_prepared_sha,"")
 
     def test_original_renderer_gates_apply_before_presenting_a_new_version(self):
         # Exercise the real renderer even on build hosts without a display.
@@ -78,9 +99,18 @@ class NativeUpdatePage(unittest.TestCase):
             else:
                 errors.append(argv)
 
-        def pump():
+        def pump(until=None):
             loop = ui.GLib.MainLoop()
-            ui.GLib.timeout_add(250, loop.quit)
+            if until is None:
+                ui.GLib.timeout_add(250, loop.quit)
+            else:
+                deadline = time.monotonic() + 6
+                def observe():
+                    if until() or time.monotonic() >= deadline:
+                        loop.quit()
+                        return False
+                    return True
+                ui.GLib.timeout_add(25, observe)
             loop.run()
 
         def widgets(widget):
@@ -96,13 +126,18 @@ class NativeUpdatePage(unittest.TestCase):
 
         ui.run_capture_async = read
         ui.run_async = lambda argv, on_line, on_done: requests.append((argv, on_line, on_done))
+        cancelled = []
+        def cancellable(argv, on_line, on_done):
+            requests.append((argv,on_line,on_done))
+            return lambda: cancelled.append(True)
+        ui.run_hybrid_async = cancellable
         ui.run_task_async = lambda *args, **kwargs: errors.append("unexpected task")
         ui.run = lambda *args, **kwargs: errors.append("unexpected command")
         ui.write_feedback_detail_log = errors.append
         window = ui.MingSettings(app, "update")
         self.addCleanup(window.destroy)
         window.present()
-        pump()
+        pump(lambda: len(reads) >= 2 or bool(errors))
         self.assertEqual([], errors)
         self.assertEqual([["ming-update", "status", "--json"],
                           ["ming-update", "offline-status", "--json"]], reads)
@@ -150,6 +185,39 @@ class NativeUpdatePage(unittest.TestCase):
         pump()
         self.assertIn("另装的系统软件可能需要重新安装", " ".join(labels()))
         self.assertIn("找回建议", " ".join(labels()))
+        self.assertFalse(window.update_hybrid_switch.get_active())
+        self.assertTrue(window.update_hybrid_switch.get_sensitive())
+        window.update_hybrid_switch.set_active(True)
+        window.update_hybrid_limit.set_selected(1)
+        window.update_hybrid_switch.grab_focus()
+        pump()
+        self.assertTrue(window.update_hybrid_switch.get_mapped())
+        self.assertIn("种子加速（可选）", labels())
+        if evidence and shutil.which("import"):
+            subprocess.run(["import", "-window", "root", str(Path(evidence) / "hybrid-opt-in.png")],
+                           check=True, timeout=10)
+        window.update_action_button.emit("clicked")
+        command, progress, done = requests.pop()
+        self.assertEqual(["ming-update","download","--p2p-upload-kib","128",
+                          "--sha256",manifest["manifest_sha256"]],command)
+        self.assertTrue(window.update_hybrid_cancel_button.get_visible())
+        window.update_hybrid_cancel_button.emit("clicked")
+        self.assertEqual([True],cancelled)
+        done(130)
+        self.assertFalse(window.update_hybrid_cancel_button.get_visible())
+        self.assertEqual([],requests)
+        window.update_action_button.emit("clicked")
+        command, progress, done = requests.pop()
+        self.assertEqual("download", command[1])
+        done(0)
+        self.assertEqual("安装已下载更新", window.update_action_button.get_label())
+        self.assertEqual([],requests)  # Never install from a process-completion callback.
+        window.update_action_button.emit("clicked")
+        command, progress, done = requests.pop()
+        self.assertEqual(["pkexec","ming-update","apply","--manifest",manifest["manifest_path"],
+                          "--sha256",manifest["manifest_sha256"],"--reuse-user-download"],command)
+        done(1)
+        window.update_hybrid_switch.set_active(False)
         window.apply_update_status(dict(manifest, update_type="major",
                                         home_preservation={"ready": False, "message": "需要备份"}))
         pump()

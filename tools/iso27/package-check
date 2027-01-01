@@ -109,6 +109,10 @@ for module in ming_sca ming_beta ming_beta_manifest; do
 done
 cmp system/ming-ai/ming-beta-stage "$root/usr/local/sbin/ming-beta-stage"
 cmp system/ming-ai/org.mingos.beta-stage.policy "$root/usr/share/polkit-1/actions/org.mingos.beta-stage.policy"
+test -x "$root/usr/bin/aria2c"
+for part in mirrors import torrent; do
+    cmp "assets/ming_ota_$part.py" "$root/usr/lib/ming-os/ming_ota_$part.py"
+done
 cmp apps/ming-updates/beta.py "$root/usr/local/lib/ming-os/ming-updates/beta.py"
 cmp assets/ming-package-installer.py "$root/usr/local/sbin/ming-package-installer"
 cmp assets/ming-store-control.py "$root/usr/local/sbin/ming-store-control"
