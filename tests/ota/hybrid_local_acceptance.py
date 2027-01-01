@@ -138,7 +138,14 @@ class Fixture:
                 # Separate hosts/IPs/TLS contexts; an accidental cross-route
                 # request is an actual HTTP error, not a successful fixture.
                 expected_host="ming.sca-hub.cn" if role=="tracker" else "downloads.sca-hub.cn"
-                if host!=expected_host or (path=="/ota/tracker/announce")!=(role=="tracker"):
+                if host!=expected_host:
+                    return self.reply(421)
+                # Unchanged legacy manifest-source fallback may reach the
+                # website discovery API. Never let this listener return
+                # payloads or torrent metadata.
+                if role=="tracker" and path=="/api/onion-update/check":
+                    return self.reply(404)
+                if (path=="/ota/tracker/announce")!=(role=="tracker"):
                     return self.reply(421)
                 if path=="/ota/"+DIGEST+".torrent.json":
                     return self.reply(200,fixture.descriptor)
@@ -298,12 +305,19 @@ def main():
         f.bad_tracker_cert=False
 
         f.bad_download_cert=True; f.requests.clear(); f.sni.clear()
+        begin=len(f.origin_requests)
         case=f.fresh("downloads-wrong-cert")
         r=f.invoke(case)
         assert r.returncode!=0,(r.stdout,r.stderr)
         assert ("downloads","downloads.sca-hub.cn") in f.sni
-        assert not f.requests and not (case[1]/"state.json").exists() and not (case[2]/NAME).exists()
+        seen=f.origin_requests[begin:]
+        assert not any(role=="downloads" for role,_,_ in seen),seen
+        assert all(role=="tracker" and path in ("/api/onion-update/check","/ota/tracker/announce")
+                   for role,path,_ in seen),seen
+        assert not (case[1]/"state.json").exists() and not (case[2]/NAME).exists()
         result["payload_wrong_certificate_refused"]=True
+        result["payload_wrong_certificate_discovery_requests"]=sum(path=="/api/onion-update/check" for _,path,_ in seen)
+        print("Wrong R2 cert produced no downloads HTTP; existing discovery-only requests:",seen,flush=True)
         f.bad_download_cert=False
 
         f.peer=False; f.http=False; f.only_direct=True; f.requests.clear()
@@ -421,7 +435,9 @@ def main():
 
         expected={"downloads":"downloads.sca-hub.cn","tracker":"ming.sca-hub.cn"}
         assert {"downloads","tracker"}=={role for role,_,_ in f.origin_requests}
-        assert all(host==expected[role] and ((path=="/ota/tracker/announce")==(role=="tracker"))
+        assert all(host==expected[role] and
+                   (path in ("/ota/tracker/announce","/api/onion-update/check") if role=="tracker"
+                    else path in ("/ota/"+DIGEST+".iso","/ota/"+DIGEST+".torrent","/ota/"+DIGEST+".torrent.json"))
                    for role,path,host in f.origin_requests)
         result.update(passed=True,infohash=HASH,fixture_bytes=len(DATA),fixture_sha256=DIGEST,
                       production=False,tracker_network="loopback",native_and_webseed_separate_checks=True,
