@@ -12,7 +12,7 @@ const bounded=async(path,max)=>{
 }
 export async function startTracker(c,hashes,say){
   const permitted=new Set(hashes)
-  const counters={rejected:0,accepted:0,cappedNativeAnnounces:0,httpAccepted:0,wsAccepted:0}
+  const counters={rejected:0,accepted:0,cappedNativeAnnounces:0,httpAccepted:0,wsAccepted:0,completeOffersSuppressed:0}
   // Per-source and global signalling request caps. Never log peer identifiers,
   // IP addresses, query parameters, or SDP. Native peers use non-WS tracker.
   const buckets=new Map()
@@ -32,11 +32,12 @@ export async function startTracker(c,hashes,say){
   const tracker=new Tracker({http:false,udp:false,ws:{noServer:true,maxPayload:64*1024},stats:false,
     trustProxy:c.trustProxy,peersCacheLength:128,peersCacheTtl:20*60*1000,interval:120000,
     filter:(hash,params,cb)=>{
-      const requested=params.numwant
+      const requested=params.numwant,offers=Array.isArray(params.offers)?params.offers.length:0
       if(!capAnnounceParams(hash,params,permitted,limit)){
         counters.rejected++; return cb(new Error('announce rejected'))
       }
       if(params.type==='http'&&requested!==params.numwant)counters.cappedNativeAnnounces++
+      if(params.type==='ws'&&params.left===0&&offers>0&&params.numwant===0)counters.completeOffersSuppressed+=offers
       counters.accepted++; counters[params.type==='http'?'httpAccepted':'wsAccepted']++; cb(null)
     }})
   tracker.on('warning',()=>{})

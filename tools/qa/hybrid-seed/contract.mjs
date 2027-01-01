@@ -263,7 +263,15 @@ export function capAnnounceParams(hash,params,allowed,charge){
     return true
   }
   if(params.type==='ws'){
-    return params.numwant<=30&&(params.offers===undefined||Array.isArray(params.offers)&&params.offers.length<=30)
+    // Validate/account for all offered work first; a stopped/completed seed
+    // with a malformed or excessive offer list must still be rejected.
+    if(params.numwant>30||params.offers!==undefined&&(!Array.isArray(params.offers)||params.offers.length>30))return false
+    // Complete RTC peers stay registered in the swarm and answer the
+    // incomplete downloader's offers. Suppress only their unsolicited
+    // offers to prevent simultaneous-direction duplicate peer-ID races.
+    // Keep params.event, identity, answer, offer_id and to_peer_id intact.
+    if(params.left===0){params.numwant=0;if(Array.isArray(params.offers))params.offers=[]}
+    return true
   }
   return false
 }

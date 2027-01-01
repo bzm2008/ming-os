@@ -130,3 +130,21 @@ test('libtorrent default numwant=200 -> tracker parse clamps to 82 -> service bo
   for(const q of ['numwant=200&numwant=600','numwant=200&num%77ant=600','numwant=-1','numwant=foo','info_hash=%GG','peer_id=a&peer_id=b'])
     assert.equal(nativeQueryShape('/announce?'+q),false)
 })
+
+test('complete WS seed registers and answers; only unsolicited offers suppressed after limits',async()=>{
+  const {capAnnounceParams}=await import('./contract.mjs'), permitted=new Set(['fixture-hash'])
+  const offers=Array.from({length:5},()=>({offer:{type:'offer',sdp:'v=0'}}))
+  const seed={type:'ws',left:0,numwant:5,event:'started',peer_id:'seed',offers,answer:{type:'answer',sdp:'v=0'},offer_id:'offer',to_peer_id:'downloader'}
+  const accept=p=>capAnnounceParams('fixture-hash',p,permitted,()=>true)
+  assert.equal(accept(seed),true)
+  assert.deepEqual(seed.offers,[]);assert.equal(seed.numwant,0);assert.equal(seed.event,'started')
+  assert.equal(seed.peer_id,'seed');assert.deepEqual(seed.answer,{type:'answer',sdp:'v=0'})
+  assert.equal(seed.offer_id,'offer');assert.equal(seed.to_peer_id,'downloader')
+  const browser={type:'ws',left:42,numwant:5,offers}
+  assert.equal(accept(browser),true);assert.equal(browser.numwant,5);assert.equal(browser.offers,offers)
+  const native={type:'http',left:0,numwant:50}
+  assert.equal(accept(native),true);assert.equal(native.numwant,50)
+  for(const bad of [{type:'ws',left:0,numwant:31,offers:Array(31)},{type:'ws',left:0,numwant:1,offers:{}},{type:'ws',left:0,numwant:-1}])assert.equal(accept(bad),false)
+  assert.equal(capAnnounceParams('unknown',{type:'ws',left:0,numwant:5,offers},permitted,()=>true),false)
+  assert.equal(capAnnounceParams('fixture-hash',{type:'ws',left:0,numwant:5,offers},permitted,()=>false),false)
+})
