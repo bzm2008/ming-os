@@ -115,6 +115,7 @@ class Layout:
     def __init__(self, defaults=(), path=None):
         self.path = path
         self.history = []
+        self.before_manual = None
         self.read_only = False
         self.tiles = _checked([Tile(i, (app,)) for i, app in enumerate(defaults)])
         if path:
@@ -132,15 +133,19 @@ class Layout:
     def at(self, slot):
         return next((item for item in self.tiles if item.slot == slot), None)
 
-    def _commit(self, tiles, undo=False):
+    def _commit(self, tiles, undo=False, automatic=False):
         updated = _checked(tiles)
         if updated == self.tiles:
             return False
         if self.read_only:
             raise OSError("layout unavailable")
+        if not automatic and self.before_manual:
+            self.before_manual(self.tiles, updated)
         if self.path:
             _write(self.path, updated)
-        if undo:
+        if automatic:
+            self.history.clear()  # cannot undo a completed install/uninstall transaction
+        elif undo:
             self.history.pop()
         else:
             self.history = self.history[-19:] + [self.tiles]
@@ -163,6 +168,24 @@ class Layout:
     def _free(tiles):
         taken = {item.slot for item in tiles}
         return next(i for i in range(len(tiles) + 1) if i not in taken)
+
+    def auto_place(self, app):
+        if self.containing(app):
+            return False
+        return self._commit(self.tiles + (Tile(self._free(self.tiles), (app,)),), automatic=True)
+
+    def auto_remove(self, app):
+        tile = self.containing(app)
+        if not tile or tile.folder:
+            return False
+        return self._commit(self._without(self.tiles, {app}), automatic=True)
+
+    def auto_replace(self, old, new):
+        origin = self.containing(old)
+        if not origin or origin.folder or self.containing(new):
+            return False
+        return self._commit([Tile(t.slot, (new,)) if t == origin else t
+                             for t in self.tiles], automatic=True)
 
     def unpin(self, apps):
         return self._commit(self._without(self.tiles, set(apps)))

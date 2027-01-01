@@ -4,7 +4,7 @@ import threading
 
 from gi.repository import Gdk, Gio, GLib, Gtk
 
-from . import launcher_model as model
+from . import launcher_model as model, install_shortcuts
 from .web_launch27 import open_desktop
 
 
@@ -53,7 +53,12 @@ class Watch:
         # A first user install may create several missing ancestors in one
         # transaction. In that case listen only for the missing path component.
         wanted = {}
-        for path in model.catalog_dirs():
+        paths = model.catalog_dirs()
+        try:
+            paths.append(str(install_shortcuts.Inbox().ensure()))
+        except (OSError, ValueError):
+            pass
+        for path in paths:
             target = path
             while not os.path.isdir(target):
                 parent = os.path.dirname(target)

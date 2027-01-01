@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
-from . import catalog27, desktop_grid as model, dock, launcher_model, tokens
+from . import catalog27, desktop_grid as model, dock, install_shortcuts, launcher_model, tokens
 from .desktop import button, icon, lower_surface
 from .menus27 import column, focus_window, text
 
@@ -105,6 +105,9 @@ class DesktopGrid:
         self.window, self.stage, self.art = window, stage, art
         self.defaults = {key: (name, run) for key, name, run in shortcuts}
         self.layout = model.Layout(self.defaults, Path(tokens.settings_path()).with_name("desktop-grid.json"))
+        self.install_shortcuts = install_shortcuts.Inbox()
+        self.layout.before_manual = self.install_shortcuts.invalidate_manual
+        self._auto_timer = None
         self.catalog = {}
         self.catalog_loaded = False
         tokens.attach_window_css("desktop-grid", Gtk, Gdk, Gtk.CssProvider(), CSS,
@@ -172,6 +175,11 @@ class DesktopGrid:
         old = self.catalog
         self.catalog = {app.app_id: app for app in launcher_model.build_apps(entries)}
         self.catalog_loaded = True
+        if self.editor or self.drag or self.folder:
+            if self._auto_timer is None:
+                self._auto_timer = GLib.timeout_add(750, self._deferred_auto)
+        elif self.install_shortcuts.consume(self.layout, self.catalog):
+            self.render()
         # Never destroy an in-progress folder rename, drag or selection for an
         # unrelated install. Removed shortcuts stay removable and recover on reinstall.
         def identity(app):
@@ -183,6 +191,14 @@ class DesktopGrid:
             self.render()
             if folder:
                 self.open_folder(folder, page)
+
+    def _deferred_auto(self):
+        if self.editor or self.drag or self.folder:
+            return True
+        self._auto_timer = None
+        if self.install_shortcuts.consume(self.layout, self.catalog):
+            self.render()
+        return False
 
     def title(self, app):
         if self.catalog_loaded and app not in self.catalog:
@@ -654,6 +670,9 @@ class DesktopGrid:
         self.hover = self.preview = None
 
     def _unmap(self, *_):
+        if self._auto_timer is not None:
+            GLib.source_remove(self._auto_timer)
+            self._auto_timer = None
         self._leave()
         self._hide_notice()
 

@@ -9,7 +9,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 
 from . import dock, dock_model as model, jade27, layout27, panel, tokens, topbar_model, x11, sounds27
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
-from . import catalog27, dock_updates27, launcher_model, shell_model, status_collect, status_model
+from . import catalog27, dock_updates27, install_shortcuts, launcher_model, shell_model, status_collect, status_model
 from .dock_reveal27 import FullscreenInput, Reveal
 from .dock_settings27 import sync_dnd, write_dnd, write_dock_options
 from .menus27 import PowerPanel, column, fade_in, focus_window, link_button, text
@@ -1589,9 +1589,20 @@ class Taskbar(dock.Dock):
 
     def present(self):
         labels = {"files": "我的存储", "store": "应用商店", "tea": "铭荼"}
-        shortcuts = [(entry.app_id, labels.get(name, launcher_model.display_name(entry)),
-                      lambda n=name: self.open_app(n))
-                     for name, entry in self.apps.items() if name in ("files", "world", "store", "tea")]
+        visible = {app.app_id: app for app in launcher_model.build_apps(
+            [entry for entry in self._entries if launcher_model.available(entry)])}
+        primary = {entry.app_id: name for name, entry in self.apps.items()
+                   if name in ("files", "world", "store", "tea")}
+        shortcuts = []
+        for key in install_shortcuts.default_ids(visible):
+            app = visible[key]
+            name = primary.get(key)
+            if name:
+                shortcuts.append((key, labels.get(name, app.name), lambda n=name: self.open_app(n)))
+            else:
+                # Dispatch through the current catalog, not a stale Exec from startup.
+                shortcuts.append((key, app.name,
+                    lambda k=key: catalog27.launch(self.desktop.grid.catalog.get(k))))
         self.refresh()
         self.desktop = DesktopLayer(self.status.settings, shortcuts, self.monitor, art=self.art,
                                     reserve=self.plan.reserve)

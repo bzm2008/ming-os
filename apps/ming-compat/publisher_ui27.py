@@ -8,7 +8,7 @@ ACTIONS = {"source": "添加个人软件源", "runtime": "仅安装共享运行�
            "update": "更新此应用"}
 
 
-def widget(app_id, on_change=None):
+def widget(app_id, on_change=None, on_shortcut=None):
     import gi
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gtk, GLib, Pango
@@ -77,11 +77,31 @@ def widget(app_id, on_change=None):
         button("检查更新与权限", inspect)
         button("卸载…", lambda: ask_remove(record))
 
+    def apply_shortcut(plan):
+        result=channel.apply(plan,confirmed=True)
+        if (on_shortcut and plan["action"] in ("install","update")
+                and result.get("ok") is True and result.get("type")=="flatpak"
+                and isinstance(result.get("app_id"),str)):
+            try:
+                on_shortcut(plan["action"],result["app_id"])
+            except (OSError,ValueError,RuntimeError,TypeError):
+                pass
+        return result
+
+    def remove_shortcut(record):
+        result=fp.remove_app(record)
+        if on_shortcut and result.get("ok") is True and result.get("ref")==record.get("ref"):
+            try:
+                on_shortcut("remove",record["app_id"])
+            except (OSError,ValueError,RuntimeError,TypeError,KeyError):
+                pass
+        return result
+
     def ask_remove(record):
         reset()
         label("仅从当前账户卸载该应用，保留应用资料、共享运行时和个人软件源。")
         button("取消", lambda: installed(record)).grab_focus()
-        button("确认卸载", lambda: background("正在卸载…", lambda: fp.remove_app(record),
+        button("确认卸载", lambda: background("正在卸载…", lambda: remove_shortcut(record),
                                                lambda _: start("已卸载，保留了应用资料。"), changed=True), danger=True)
 
     def finish(record):
@@ -101,7 +121,7 @@ def widget(app_id, on_change=None):
         button("取消", start)
         button(ACTIONS[plan["action"]], lambda: background(
             "正在执行本次确认的操作，请保持窗口打开…",
-            lambda: channel.apply(plan, confirmed=True), finish, changed=True))
+            lambda: apply_shortcut(plan), finish, changed=True))
 
     def inspect():
         background("正在核验个人软件源、发布身份和安装计划…", lambda: channel.review(app_id), show_plan)
