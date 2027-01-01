@@ -14,7 +14,7 @@ from Xlib.ext import xtest
 
 wm_path, output_path, mode = sys.argv[1:]
 out = Path(output_path)
-assert mode in ("baseline", "candidate")
+assert mode in ("baseline", "contrast", "minimal")
 assert os.environ.get("MING_DISPOSABLE_X11") == "1"
 assert Path.home().name.startswith("tinglan-drag-home.")
 assert os.geteuid() != 0 and os.environ["DISPLAY"].startswith(":")
@@ -47,7 +47,10 @@ def wait(label, predicate, seconds=15):
     raise RuntimeError("timeout: "+label)
 
 def app_window():
-    for xid in prop(root,"_NET_CLIENT_LIST"):
+    ids=prop(root,"_NET_CLIENT_LIST")
+    if mode=="minimal":
+        ids=[item.id for item in root.query_tree().children]
+    for xid in ids:
         try:
             win=d.create_resource_object("window",xid)
             name=bytes(prop(win,"_NET_WM_NAME")).decode("utf-8",errors="replace")
@@ -89,6 +92,78 @@ def drag(win,x,y,dx,dy):
     return {"before":before,"after":after,"desired_delta":[dx,dy],
             "actual_delta":[after["client"]["x"]-before["client"]["x"],after["client"]["y"]-before["client"]["y"]]}
 
+def keys(*chords):
+    for chord in chords:
+        subprocess.run(["xdotool","key","--delay","40",chord],timeout=3,check=True)
+        time.sleep(.06)
+
+def move_controls(win,index):
+    state=snap(win)
+    assert not state["frame_parent_is_root"],state
+    f=state["frame"]
+    h=state["frame_extents"][2]
+    click(f["x"]+f["w"]-4-(2*index-1)*min(h,40)//2,f["y"]+h//2)
+
+def normal_checks(win):
+    # Keep all window-system buttons native. Maximize, restore, and drag
+    # from the maximized native bar, rather than the application header.
+    f=snap(win)
+    axes={atom("_NET_WM_STATE_MAXIMIZED_VERT"),atom("_NET_WM_STATE_MAXIMIZED_HORZ")}
+    move_controls(win,2)
+    wait("native maximize",lambda:axes <= set(prop(win,"_NET_WM_STATE")))
+    report["maximized"]=snap(win)
+    screen("maximized")
+    move_controls(win,2)
+    wait("native restore",lambda:not axes.intersection(prop(win,"_NET_WM_STATE")))
+    assert coords(win)==f["client"],(coords(win),f)
+    report["restored"]=snap(win)
+    move_controls(win,2)
+    wait("maximize again",lambda:axes <= set(prop(win,"_NET_WM_STATE")))
+    m=snap(win)
+    report["maximized_drag"]=drag(win,m["frame"]["x"]+m["frame"]["w"]//3,
+        m["frame"]["y"]+m["frame_extents"][2]//2,80,110)
+    restored=report["maximized_drag"]["after"]["client"]
+    report["maximized_drag_restored"]=(not axes.intersection(prop(win,"_NET_WM_STATE")) and
+        restored["w"]==f["client"]["w"] and restored["h"]==f["client"]["h"])
+    screen("maximized-drag-result")
+    # If a maximized native drag is ever broken, record the symptom rather
+    # than misattribute it to the client. Restore via native system button.
+    if axes.intersection(prop(win,"_NET_WM_STATE")):
+        move_controls(win,2)
+        wait("restore after maximized drag",lambda:not axes.intersection(prop(win,"_NET_WM_STATE")))
+    a=coords(win)
+    keys("alt+F7","Left","Down","Return")
+    q=coords(win)
+    report["keyboard_move"]={"before":a,"after":q,
+        "actual_delta":[q["x"]-a["x"],q["y"]-a["y"]]}
+    assert (q["x"],q["y"])!=(a["x"],a["y"]),report["keyboard_move"]
+    a=coords(win)
+    keys("alt+F8","Right")
+    wait("native keyboard resize",lambda:coords(win)["w"]==a["w"]+10)
+    keys("Escape")
+    wait("resize canceled",lambda:coords(win)==a)
+    report["keyboard_resize_cancel"]=True
+    # No new UI behavior. Verify the original search and import menu by
+    # actual pointer/keyboard events at their existing normal-scale positions.
+    # The rendering font preferences remain unchanged; contrast is WM-only.
+    b=coords(win)
+    click(b["x"]+300,b["y"]+28)
+    subprocess.run(["xdotool","type","--delay","25","MINGQA-DIAGNOSTIC"],timeout=4,check=True)
+    time.sleep(.20)
+    assert coords(win)==b
+    screen("search-typed")
+    keys("ctrl+a","BackSpace")
+    click(b["x"]+b["w"]-47,b["y"]+28)
+    time.sleep(.25)
+    assert coords(win)==b
+    screen("import-menu")
+    keys("Escape")
+    report["negative_clicks_unchanged_geometry"]=True
+    move_controls(win,1)
+    app.wait(timeout=5)
+    assert app.returncode==0
+    report["native_close_exit"]=True
+
 def activate(win):
     ev=protocol.event.ClientMessage(window=win,client_type=atom("_NET_ACTIVE_WINDOW"),
         data=(32,[2,0,0,0,0]))
@@ -99,37 +174,45 @@ try:
     config=Path(os.environ["XDG_CONFIG_HOME"])
     (config/"ming").mkdir(parents=True)
     (config/"ming-os").mkdir()
-    (config/"ming/settings.json").write_text(json.dumps({"appearance":{"theme":"light","animations":False},"compositor":{"enabled":True}}))
-    (config/"ming-os/scale-preference.json").write_text('{"percent":100}')
+    high=mode=="contrast"
+    (config/"ming/settings.json").write_text(json.dumps({
+        "appearance":{"theme":"dark" if high else "light","animations":False},
+        "care":{"enabled":high,"contrast":"high"},
+        "compositor":{"enabled":not high}}))
+    (config/"ming-os/scale-preference.json").write_text(json.dumps({"percent":200 if high else 100}))
+    if high: os.environ["MING_LOW_RESOURCE"]="1"
     with (out/"wm.log").open("w") as log:
-        wm=subprocess.Popen([wm_path],stdout=log,stderr=subprocess.STDOUT)
+        wm=subprocess.Popen([wm_path]+(["--minimal"] if mode=="minimal" else []),stdout=log,stderr=subprocess.STDOUT)
     wait("WM",lambda:bool(prop(root,"_NET_SUPPORTING_WM_CHECK")))
     with (out/"launcher.log").open("w") as log:
         app=subprocess.Popen(["/usr/bin/ming-music"],stdout=log,stderr=subprocess.STDOUT)
     wait("window",lambda:app_window() is not None,25)
     win=app_window()
-    activate(win)
+    if mode!="minimal": activate(win)
     time.sleep(1)
     report["initial"]=snap(win)
     screen("initial")
     b=report["initial"]["client"]
-    if mode=="baseline":
-        # The documented application header has whitespace between search
-        # and import at normal 1030px. This is a customer-area gesture.
-        report["header_drag"]=drag(win,b["x"]+int(.77*b["w"]),b["y"]+28,-85,55)
-        report["header_missing"]=report["header_drag"]["actual_delta"]==[0,0]
-        # Separate real OS decoration drag, if the WM has one.
-        if not report["initial"]["frame_parent_is_root"]:
-            f=coords(win.query_tree().parent)
-            report["native_drag"]=drag(win,f["x"]+85,f["y"]+13,-65,42)
-        else: report["native_drag"]=None
+    # Existing customer-area top-row gesture (not an OS title strip).
+    report["header_drag"]=drag(win,b["x"]+int(.77*b["w"]),b["y"]+28,-85,55)
+    report["header_missing"]=report["header_drag"]["actual_delta"]==[0,0]
+    if mode=="minimal":
+        # D1 is intentionally frameless/limited: no user-side mutation or
+        # inference this is the reported user's real session.
+        report["known_degraded_signature"]=(report["initial"]["frame_parent_is_root"]
+            and report["initial"]["frame_extents"] in ([],[0,0,0,0]))
+        report["native_drag"]=None
         screen("after-drag")
-        report["ok"]=report["header_missing"]
+        report["ok"]=report["header_missing"] and report["known_degraded_signature"]
     else:
-        # Candidate coordinates reserved for a non-interactive title strip.
-        report["title_drag"]=drag(win,b["x"]+int(.30*b["w"]),b["y"]+14,-85,55)
-        report["ok"]=abs(report["title_drag"]["actual_delta"][0])>=45 and abs(report["title_drag"]["actual_delta"][1])>=25
+        assert not report["initial"]["frame_parent_is_root"],report["initial"]
+        f=coords(win.query_tree().parent)
+        report["native_drag"]=drag(win,f["x"]+85,f["y"]+report["initial"]["frame_extents"][2]//2,-65,42)
         screen("after-drag")
+        assert report["native_drag"]["actual_delta"]==[-65,42],report["native_drag"]
+        save()
+        normal_checks(win)
+        report["ok"]=report["header_missing"]
     save()
 except Exception:
     report["error"]=traceback.format_exc()
