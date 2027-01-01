@@ -1,0 +1,30 @@
+[Unit]
+Description=Check local ownership and optional recovery before displaying login
+Before=lightdm.service display-manager.service
+After=local-fs.target systemd-logind.service systemd-user-sessions.service ming-slot-users.service ming-owner-setup.service
+RequiresMountsFor=/home
+ConditionKernelCommandLine=!boot=live
+ConditionPathExists=/home/.ming-first-run/installation.json
+ConditionPathExists=!/etc/ming-update/owner-pending.json
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=ming-private-login
+RuntimeDirectoryMode=0755
+UMask=0077
+ExecStart=/usr/libexec/ming-owner-access boot
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelModules=yes
+ProtectHome=read-only
+ReadWritePaths=/home/.ming-first-run
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+LimitCORE=0
+StandardInput=null
+StandardOutput=null
+StandardError=null
+TimeoutStartSec=20min
+TimeoutStopSec=10
+KillMode=control-group

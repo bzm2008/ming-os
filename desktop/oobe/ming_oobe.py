@@ -194,7 +194,7 @@ def login_protection():
                                 check=True, timeout=3)
     except (OSError, subprocess.SubprocessError):
         return "unavailable"
-    return {b"password\n": "password", b"empty\n": "empty"}.get(result.stdout, "unavailable")
+    return {b"password\n": "password", b"empty\n": "empty", b"deferred\n": "deferred"}.get(result.stdout, "unavailable")
 
 
 def open_settings(page):
@@ -537,7 +537,7 @@ def run_gui(settings_path=None, progress_path=None, os_release_path=OS_RELEASE_P
             self._content.append(label("你好，欢迎使用 Ming OS", "title"))
             # A skipped setup is never a request to change login protection.
             protection = login_protection()
-            if protection == "empty":
+            if protection in ("empty", "deferred"):
                 self._content.append(label(
                     "建议设置本机密码。当前只能遮屏，任何人都能唤醒并查看文件。", "oobe-body"))
                 options = Gtk.Box(spacing=8)

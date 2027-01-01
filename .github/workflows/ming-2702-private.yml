@@ -10,7 +10,7 @@ jobs:
   image:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
     runs-on: ubuntu-24.04
-    timeout-minutes: 335
+    timeout-minutes: 350
     env:
       MING_BUILD_BASE: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
     steps:
@@ -173,6 +173,26 @@ jobs:
             ${{ runner.temp }}/restart-*/session-notify_policy-result.json
             ${{ runner.temp }}/restart-*/session-notify_policy-dnd-*.png
             ${{ runner.temp }}/restart-*/session-notify_policy-locked-*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Validate local deferral, privileged-operation refusals and optional recovery on a disposable owner
+        id: enrollment
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 32
+        run: |
+          set -euo pipefail
+          sudo timeout --kill-after=10s 1750s unshare --net -- env -i \
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true TEST_BUILT_2702=1 \
+            GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
+            GITHUB_SHA="$GITHUB_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct \
+            /usr/bin/python3 -IB tools/qa/enroll2702/probe.py bios
+          jq -e '.passed == true and .data_preserved == true and .oobe_repeated == false' "$RUNNER_TEMP/enroll-bios/enroll-report.json"
+      - name: Retain enrollment verdict only
+        if: ${{ !cancelled() && (steps.enrollment.outcome == 'success' || steps.enrollment.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2702-enrollment-${{ github.sha }}
+          path: ${{ runner.temp }}/enroll-bios/enroll-report.json
           if-no-files-found: error
           retention-days: 14
       - name: Exercise real offline signed A-B transition in an independent VM

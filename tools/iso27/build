@@ -56,6 +56,9 @@ if [[ $MING_ISO_PROFILE == release-candidate ]]; then
         shim-signed shim-helpers-amd64-signed grub-efi-amd64-signed
 fi
 chroot /target bash /tmp/ming-build/iso27/configure
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-2 && $MING_ISO_PROFILE == release-candidate ]]; then
+    python3 -IB tools/iso27/fingerprint-profile apply /target
+fi
 bash tools/iso27/stage-partition-module
 python3 -IB tools/qa/calamares_zh27.py /target
 cp /target/etc/ming-release /target/etc/os-release.new

@@ -18,6 +18,7 @@ NoNewPrivileges=yes
 PrivateNetwork=yes
 PrivateTmp=yes
 ProtectHome=read-only
+ReadWritePaths=/home/.ming-first-run
 ProtectKernelModules=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
 LimitCORE=0

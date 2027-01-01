@@ -10,9 +10,10 @@ from pathlib import Path
 import pwd
 import re
 import subprocess
+import stat
 import sys
 
-VALID = ("password", "empty", "unavailable", "locked", "expired")
+VALID = ("password", "empty", "unavailable", "locked", "expired", "deferred")
 ADMIN_GROUPS = frozenset(("sudo", "wheel", "admin", "root", "lxd", "docker", "disk", "nopasswdlogin", "autologin"))
 
 
@@ -58,6 +59,24 @@ def classify(user, status, groups, aging):
     return "empty"
 
 
+def is_public_session(uid, user, status):
+    # This is a UI/shade decision only. The display manager repeats the root
+    # proof against the actual locked shadow entry before local admission.
+    if uid != 1000 or user != "ming" or classify(user, status, (), "") != "locked":
+        return False
+    flag = Path("/run/ming-private-login/seat.conf")
+    try:
+        info = flag.lstat()
+        base = flag.parent.lstat()
+        return (base.st_uid == info.st_uid == 0 and stat.S_ISDIR(base.st_mode)
+                and not base.st_mode & 0o022 and stat.S_ISREG(info.st_mode)
+                and stat.S_IMODE(info.st_mode) == 0o644 and info.st_nlink == 1
+                and 0 < info.st_size < 1024 and flag.resolve(strict=True) == flag
+                and "pam-autologin-service=ming-deferred" in flag.read_text().splitlines())
+    except (ValueError, OSError):
+        return False
+
+
 def query():
     try:
         uid = os.getuid()
@@ -74,6 +93,8 @@ def query():
                 or local[0][6] not in ("/bin/bash", "/bin/sh", "/usr/bin/bash")):
             return "unavailable"
         status = read(["/usr/bin/passwd", "-S", user])
+        if is_public_session(uid, user, status) and status == read(["/usr/bin/passwd", "-S", user]):
+            return "deferred"
         if status.split()[1:2] != ["NP"]:
             return classify(user, status, (), "")
         groups = read(["/usr/bin/id", "-nG", user]).split()

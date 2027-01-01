@@ -7,6 +7,11 @@ root=/package-check
 # The real ISO27 base must retain signed Debian radio packages and their notices.
 python3 -IB tools/iso27/radio_firmware_check.py "$root" > /out/radio-firmware-readback.json
 if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-2 && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
+    python3 -IB tools/iso27/fingerprint-profile check "$root"
+    cmp tools/iso27/owner/access.py "$root/usr/libexec/ming-owner-access"
+    cmp tools/iso27/owner/ming-local-enrollment.service "$root/usr/lib/systemd/system/ming-local-enrollment.service"
+    cmp desktop/greeter/lightdm27/recovery27.py "$root/usr/lib/ming-os/lightdm27/recovery27.py"
+    grep -Fxq 'auth requisite pam_exec.so quiet /usr/libexec/ming-owner-access pam' "$root/etc/pam.d/ming-deferred"
     chroot "$root" /usr/bin/python3 -IB - < tools/iso27/x61_readback.py > /out/x61-readback.json
 fi
 # Metadata from the fully extracted, verified guest image. Never load a

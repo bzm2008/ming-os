@@ -2954,16 +2954,24 @@ class MingSettings(Adw.ApplicationWindow):
             def refresh_protection():
                 def explain(rc, output, _error):
                     message = {
-                        "password": "登录和解锁沿用本机密码。更改后请使用新密码。云账户不会跟着更改。",
+                        "deferred": "这台电脑尚未启用密码保护。任何在场的人都能访问桌面。请在独立的本机设置界面完成首次设密。",
+                        "password": "登录和解锁沿用本机密码。改密后请重新生成离线恢复码。云账户不会跟着更改。",
                         "empty": "还没有本机密码。目前只能遮屏，任何人都能唤醒。建议设置至少 8 个字符的本机密码。",
                         "locked": "此账户已停用密码登录。请使用登录与恢复中的受支持方式。",
                         "expired": "请联系本机管理员检查账户或密码的有效期。",
                     }
                     pw_grp.set_description(message.get(output.strip() if rc == 0 else "",
                         "无法确认当前保护状态。系统仍会验证本机身份。"))
+                    stage = output.strip() if rc == 0 else ""
+                    deferred = stage == "deferred"
+                    self.first_pass_button.set_visible(deferred)
+                    for control in (self.pw1, self.pw2, self.save_password_button):
+                        control.set_visible(not deferred)
+                    self.recovery_controls.set_visible(stage == "password" and USER == "ming"
+                        and Path("/usr/libexec/ming-owner-access").is_file()
+                        and Path("/home/.ming-first-run/installation.json").is_file())
                 run_capture_async(["/usr/libexec/ming-login-state"], timeout=4, on_done=explain)
             self.refresh_login_protection = refresh_protection
-            refresh_protection()
         self.pw1 = Adw.PasswordEntryRow(title="新密码")
         self.pw2 = Adw.PasswordEntryRow(title="确认新密码")
         if self.touch:
@@ -2975,7 +2983,21 @@ class MingSettings(Adw.ApplicationWindow):
         btn.add_css_class("suggested-action")
         btn.set_margin_top(12)
         btn.connect("clicked", self.on_set_password)
+        self.save_password_button = btn
         pw_grp.add(btn)
+        if self.native_shell:
+            self.first_pass_button = Gtk.Button(label="设置本机密码", visible=False)
+            self.first_pass_button.add_css_class("suggested-action")
+            self.first_pass_button.connect("clicked", self.request_owner_enrollment)
+            pw_grp.add(self.first_pass_button)
+            self.recovery_controls = Adw.ExpanderRow(title="离线恢复码",
+                subtitle="提前保存，忘记密码时在本机使用一次。不会上传。", visible=False)
+            for label, action in (("生成或更换恢复码", "new-code"), ("停用恢复码", "revoke")):
+                control = Gtk.Button(label=label)
+                control.connect("clicked", self.manage_local_code, action)
+                self.recovery_controls.add_row(control)
+            pw_grp.add(self.recovery_controls)
+            refresh_protection()
         box.append(pw_grp)
         if self.native_shell:
             rescue = Adw.ExpanderRow(
@@ -3236,6 +3258,72 @@ class MingSettings(Adw.ApplicationWindow):
         GLib.timeout_add_seconds(5, monitor)
         read_status()
 
+    def request_owner_enrollment(self, _button):
+        dialog = Adw.MessageDialog(transient_for=self, heading="重启并设置本机密码？",
+            body="请先保存正在编辑的内容。重启后在独立的本机界面输入两次新密码，无需联网。")
+        dialog.add_response("cancel", "取消")
+        dialog.add_response("setup", "立即重启设置")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        def respond(_dialog, choice):
+            if choice != "setup":
+                return
+            try:
+                folder = Path.home()/".config/ming-os"
+                folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if folder.resolve(strict=True) != folder or folder.stat().st_uid != os.getuid():
+                    raise ValueError()
+                with tempfile.NamedTemporaryFile(dir=folder, delete=False) as request:
+                    request.write(b"enroll\n")
+                    request.flush()
+                    os.fsync(request.fileno())
+                os.replace(request.name, folder/"request-owner-setup")
+            except (OSError, ValueError):
+                self.toast("无法保存设置请求，请检查个人存储。", "warning")
+                return
+            def done(rc, *_):
+                if rc:
+                    self.toast("暂未重启。下次正常启动时仍可设置密码。", "warning")
+            run_capture_async(["/usr/bin/systemctl","reboot"], timeout=30, on_done=done)
+        dialog.connect("response", respond)
+        dialog.present()
+
+    def manage_local_code(self, button, action):
+        if action not in ("new-code", "revoke"):
+            return
+        prompt = Adw.MessageDialog(transient_for=self,
+            heading="生成离线恢复码？" if action=="new-code" else "停用离线恢复码？",
+            body="旧码将失效。请验证本机身份。该操作不涉及 Scallion、磁盘解密密钥或钥匙串。")
+        prompt.add_response("cancel", "取消")
+        prompt.add_response("confirm", "继续")
+        prompt.set_default_response("cancel")
+        prompt.set_close_response("cancel")
+        def done(rc, output, _error):
+            button.set_sensitive(True)
+            if rc != 0:
+                self.toast("未能完成操作，请确认本机授权和账户状态。", "warning")
+            elif action == "revoke":
+                self.toast("离线恢复码已停用。")
+            elif re.fullmatch("[0-9]{40}", output):
+                message = Adw.MessageDialog(transient_for=self, heading="请保存离线恢复码",
+                    body="只显示这一次。请先抄写到安全的地方，不要截图或发给他人。")
+                rows = [" ".join(output[n:n+4] for n in range(i, i+20, 4)) for i in (0,20)]
+                code = Gtk.Label(label="\n".join(rows), selectable=False)
+                code.add_css_class("monospace")
+                message.set_extra_child(code)
+                message.add_response("ok","我已保存")
+                message.connect("response", lambda *_: code.set_text(""))
+                message.present()
+            else:
+                self.toast("未能确认生成结果，请重新生成。", "warning")
+        def confirm(_dialog, choice):
+            if choice == "confirm":
+                button.set_sensitive(False)
+                run_capture_async(["/usr/bin/pkexec","/usr/libexec/ming-owner-access",action],
+                                  timeout=95, on_done=done)
+        prompt.connect("response", confirm)
+        prompt.present()
+
     def on_set_password(self, _btn):
         p1 = self.pw1.get_text()
         p2 = self.pw2.get_text()
@@ -3283,6 +3371,15 @@ class MingSettings(Adw.ApplicationWindow):
     def build_security(self):
         sc, box = self.page_scroller()
         self.security_page = sc
+        fp = Path(__file__).with_name("ming_fingerprint27.py")
+        if self.native_shell and fp.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("ming_fingerprint27", fp)
+                helper = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(helper)
+                box.append(helper.group())
+            except (OSError, ImportError, RuntimeError, ValueError):
+                box.append(Adw.PreferencesGroup(title="指纹识别", description="暂时无法读取指纹服务，本机密码仍可使用。"))
         self.security_admin_ready = False
         self.loading_security_state = True
         summary = Adw.PreferencesGroup(

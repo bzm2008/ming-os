@@ -4,6 +4,7 @@ import ctypes
 import os
 from pathlib import Path
 import pwd
+import secrets
 import stat
 import sys
 
@@ -17,6 +18,8 @@ window { background: linear-gradient(145deg, #e2f5ed, #e6eff7); color: #183832; 
 passwordentry { min-height: 40px; border: 1px solid #a9c3bb; border-radius: 10px; padding: 0 12px; }
 passwordentry:focus-within { border: 2px solid #087358; }
 button { background: #087358; color: white; min-height: 36px; border-radius: 10px; }
+.owner-code { font-family: monospace; font-size: 22px; font-weight: 600; color: #07584b; }
+button.secondary { color: #155f51; background: #ebf6f2; }
 button:focus-visible { outline: 2px solid #163c32; outline-offset: 2px; }
 """
 
@@ -47,7 +50,7 @@ def focus_window(window):
         x.XCloseDisplay(display)
 
 
-def show():
+def show(mode="first"):
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("GdkX11", "4.0")
@@ -82,54 +85,110 @@ def show():
         panel.append(view)
         return view
 
-    label("Ming OS  ·  设备拥有者", "owner-brand")
-    label("设置本机密码", "owner-title")
-    label("登录和解锁这台设备时使用。密码至少 8 位，设置后请再登录一次。", "owner-hint")
-    fields = []
-    for title in ("输入本机密码", "再次输入密码"):
-        field = Gtk.PasswordEntry()
-        field.set_property("placeholder-text", title)
-        field.set_show_peek_icon(False)
-        field.set_hexpand(True)
-        field.update_property([Gtk.AccessibleProperty.LABEL], [title])
-        line = Gtk.Box(spacing=6)
-        line.append(field)
-        line.append(keyboard(field))
-        panel.append(line)
-        fields.append(field)
-    first, second = fields
-    note = label("无需联网，稍后可在设置中连接云账户。", "owner-hint")
-    button = Gtk.Button(label="完成设置")
-    panel.append(button)
     finished = False
-
-    def submit(*_):
+    def finish(payload):
         nonlocal finished
-        if finished:
-            return
-        one, two = [f.get_text() for f in fields]
-        error = validate(one, two)
-        for field in fields:
-            field.set_text("")
-        if error:
-            note.remove_css_class("owner-hint")
-            note.add_css_class("owner-warning")
-            note.set_text(error)
-            first.grab_focus()
-            return
-        button.set_sensitive(False)
-        payload = (one+"\n"+two+"\n").encode("utf-8")
-        finished = os.write(1, payload) == len(payload)
+        if not finished:
+            finished = os.write(1, payload) == len(payload)
         loop.quit()
 
+    def add_button(caption, invoke, secondary=False):
+        btn = Gtk.Button(label=caption)
+        if secondary:
+            btn.add_css_class("secondary")
+        btn.connect("clicked", lambda *_: invoke())
+        panel.append(btn)
+        return btn
+
+    def clear():
+        while panel.get_first_child():
+            panel.remove(panel.get_first_child())
+
+    def show_code(payload, digits):
+        clear()
+        label("请保存离线恢复码", "owner-title")
+        label("请抄写到安全的地方。忘记本机密码时可以使用一次。请勿分享，也不要只存放在这台电脑上。", "owner-hint")
+        for offset in (0, 20):
+            line = " ".join(digits[i:i+4] for i in range(offset, offset+20, 4))
+            label(line, "owner-code")
+        label("这不是磁盘解密密钥。修改本机密码后请重新生成。", "owner-hint")
+        add_button("我已保存", lambda: finish(payload)).grab_focus()
+
+    def confirm_skip():
+        clear()
+        label("暂不设置密码", "owner-title")
+        label("任何能接触这台电脑的人都能查看你的资料、唤醒屏幕或设置首个密码。请仅在自己保管的设备上使用。", "owner-warning")
+        label("需要管理权限的操作仍受限制。稍后可在设置的「Ming 账户」中启用密码。", "owner-hint")
+        add_button("返回设置密码", form).grab_focus()
+        add_button("继续进入桌面", lambda: finish(b"DEFER-2702\n"), True)
+
+    def form():
+        clear()
+        label("Ming OS  ·  设备拥有者", "owner-brand")
+        if mode in ("missing", "invalid"):
+            label("未启用离线恢复" if mode == "missing" else "恢复码无效或已使用", "owner-title")
+            label("本机密码没有改变。如有其他已授权管理员，请联系对方。请勿格式化存有个人资料的磁盘。", "owner-hint")
+            return add_button("返回登录", lambda: finish(b"CANCEL-2702\n"))
+        recovery = mode == "recover"
+        label("重设本机密码" if recovery else "设置本机密码", "owner-title")
+        label("输入先前为这台设备保存的 40 位恢复码。原密码将失效，磁盘加密密钥不会改变。" if recovery else
+              "登录和解锁这台设备时使用。密码至少 8 位，设置后请再登录一次。", "owner-hint")
+        fields = []
+        captions = ("离线恢复码", "新密码", "再次输入密码") if recovery else ("输入本机密码", "再次输入密码")
+        for title in captions:
+            field = Gtk.PasswordEntry()
+            field.set_property("placeholder-text", title)
+            field.set_show_peek_icon(True)
+            field.set_hexpand(True)
+            field.update_property([Gtk.AccessibleProperty.LABEL], [title])
+            line = Gtk.Box(spacing=6)
+            line.append(field)
+            line.append(keyboard(field))
+            panel.append(line)
+            fields.append(field)
+        create = Gtk.CheckButton(label="创建离线恢复码")
+        create.set_visible(not recovery)
+        panel.append(create)
+        note = label("离线恢复不会重置云账户、钥匙串或磁盘密码。" if recovery else
+                     "无需联网。建议保存一份恢复码，忘记本机密码时可用。", "owner-hint")
+
+        def submit(*_):
+            one, two = [field.get_text() for field in fields[-2:]]
+            error = validate(one, two)
+            digits = fields[0].get_text().replace(" ", "").replace("-", "") if recovery else ""
+            if recovery and (len(digits) != 40 or not digits.isascii() or not digits.isdigit()):
+                error = "请输入有效的 40 位数字恢复码。"
+            for field in fields:
+                field.set_text("")
+            if error:
+                note.add_css_class("owner-warning")
+                note.set_text(error)
+                fields[0].grab_focus()
+                return
+            if not recovery and create.get_active():
+                digits = "%040d" % secrets.randbelow(10**40)
+            payload = ("OWNER-2702\n" + digits + "\n" + one+"\n"+two+"\n").encode("utf-8")
+            if digits and not recovery:
+                show_code(payload, digits)
+            else:
+                finish(payload)
+        for index in range(len(fields)-1):
+            fields[index].connect("activate", lambda _, i=index: fields[i+1].grab_focus())
+        fields[-1].connect("activate", submit)
+        add_button("重设密码" if recovery else "完成设置", submit)
+        if not recovery:
+            add_button("以后再说", confirm_skip, True)
+        else:
+            add_button("返回登录", lambda: finish(b"CANCEL-2702\n"), True)
+        fields[0].grab_focus()
+        return fields[0]
+
+    first = form()
     def focus():
         focus_window(window)
         first.grab_focus()
         return False
 
-    first.connect("activate", lambda *_: second.grab_focus())
-    second.connect("activate", submit)
-    button.connect("clicked", submit)
     window.connect("close-request", lambda *_: True)
     window.set_focus(first)
     window.present()
@@ -140,13 +199,16 @@ def show():
 
 
 def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ("first", "enroll", "recover", "missing", "invalid"):
+        return 1
+    mode = sys.argv[1]
     if not (sys.flags.isolated and 0 < os.getuid() == os.geteuid() < 1000
-            and pwd.getpwuid(os.getuid()).pw_name == "ming-setup"
+            and pwd.getpwuid(os.getuid()).pw_name == ("ming-setup" if mode == "first" else "ming-recover")
             and os.getenv("DISPLAY") == ":71" and os.getenv("XDG_SEAT") == "seat0"
             and Path("/sys/class/tty/tty0/active").read_text().strip() == "tty7"
             and stat.S_ISFIFO(os.fstat(1).st_mode)):
         return 1
-    return show()
+    return show(mode)
 
 
 if __name__ == "__main__":

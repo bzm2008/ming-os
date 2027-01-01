@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import secrets
 import socket
 import stat
@@ -213,7 +214,11 @@ def current(root):
     require(stat.S_IMODE(owner.lstat().st_mode) == 0o700)
     first = base/".ming-first-run"
     directory(first)
-    require({p.name for p in first.iterdir()} == {"installation.json", "answer"})
+    allowed = {"installation.json", "answer"}
+    if shadow[1].startswith(("$y$", "$6$")) and (first/"recovery-v1.json").exists():
+        read(first/"recovery-v1.json", mode=0o600)
+        allowed.add("recovery-v1.json")  # power loss after durable enrollment
+    require({p.name for p in first.iterdir()} == allowed)
     record = json.loads(read(first/"installation.json", mode=0o644))
     require(record == dict(schema=1, build_id=proof["build_id"], id=proof["id"], uid=uid, gid=gid,
                            home_inode=proof["home_inode"], profile_inode=owner.lstat().st_ino))
@@ -283,7 +288,22 @@ def local_state():
     return eligible(ROOT, json.loads(command(["/usr/local/sbin/ming-ota-ab", "status"])))
 
 
-def ui_reply(state):
+def decode_request(data, mode):
+    # Never interpret EOF, a crashed display, an invalid password or an
+    # unknown UI version as consent to continue without protection.
+    require(mode in ("first", "enroll", "recover", "missing", "invalid"))
+    if mode in ("enroll", "recover", "missing", "invalid") and data == b"CANCEL-2702\n":
+        return None
+    if mode in ("first", "enroll") and data == b"DEFER-2702\n":
+        return None
+    require(mode in ("first", "enroll", "recover"))
+    header, code, payload = data.split(b"\n", 2)
+    require(header == b"OWNER-2702" and
+            ((mode != "recover" and not code) or re.fullmatch(rb"[0-9]{40}", code)))
+    return secret(payload), code
+
+
+def ui_reply(state, mode="first"):
     """One dedicated X display, private auth and a pipe. No root desktop."""
     uid, gid = int(state["setup"][2]), int(state["setup"][3])
     home = RUNTIME/"ui"
@@ -319,12 +339,12 @@ def ui_reply(state):
             raise RuntimeError("local display unavailable")
         global FAILURE
         FAILURE = 87
-        with subprocess.Popen(drop+["/usr/libexec/ming-owner-view"], cwd=str(home), env=env,
+        with subprocess.Popen(drop+["/usr/libexec/ming-owner-view", mode], cwd=str(home), env=env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as ui:
-            result = ui.stdout.read(1027)
+            result = ui.stdout.read(1110)
             require(ui.wait(timeout=10) == 0 and server.poll() is None)
         require(Path("/sys/class/tty/tty0/active").read_text().strip() == "tty7")
-        return secret(result)
+        return decode_request(result, mode)
     finally:
         if server.poll() is None:
             server.terminate()
@@ -349,9 +369,23 @@ def claim():
             FAILURE = 88
             require(local_state() == state)
             FAILURE = 89
-            command(["/usr/sbin/chpasswd"], b"ming:"+password+b"\n")
-            del password
-            require(local_state() is None)
+            if password is None:
+                # No blank or generated password, no group, no system account
+                # change. The existing first-owner privilege stays locked.
+                runpy.run_path("/usr/libexec/ming-owner-access")["defer"]()
+                require(local_state() == state)
+            else:
+                password, code = password if isinstance(password, tuple) else (password, b"")
+                command(["/usr/sbin/chpasswd"], b"ming:"+password+b"\n")
+                del password
+                require(local_state() is None)
+                if os.path.lexists(ROOT/STATE/"owner-deferred.json"):
+                    # A crash after recording a deferral may leave the first
+                    # wizard pending. Successful password setup supersedes it.
+                    (ROOT/STATE/"owner-deferred.json").unlink()
+                    sync(ROOT/STATE)
+                if code:
+                    runpy.run_path("/usr/libexec/ming-owner-access")["bind"](code)
         FAILURE = 90
         sync(ROOT/"etc/shadow")
         sync(ROOT/"etc")
