@@ -30,7 +30,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq speed-lab-01 speed-fixture/request
+          grep -Fxq speed-lab-02 speed-fixture/request
           echo '83e64ec0d8428ec6e0d6429b8f685121c6a877d3c441a36d1ca30413583642c7  speed-fixture/vendor.js' | sha256sum -c -
           echo '4ca21830e08136ed142a46f78aa1131293fed5b86da10eaff7d13a1bd1f2e938  speed-fixture/transfer.js' | sha256sum -c -
           echo '62b84bedb543e862f4d2f70093da31ea0f77961c48882bf3389d055271cd263f  speed-fixture/contract.js' | sha256sum -c -

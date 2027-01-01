@@ -35,7 +35,18 @@ export MING_HYBRID_NETNS="$(ip netns exec speed-seed readlink /proc/self/ns/net)
 bg(){ local n=$1;shift;exec ip netns exec "$n" setpriv --reuid "$uid" --regid "$gid" --clear-groups "$@"; }
 waitready(){ local log=$1 pid=$2;for _ in $(seq 1 240);do grep -q '"event":"ready"' "$log"&&return;kill -0 "$pid" 2>/dev/null||{ tail -10 "$log";return 1; };sleep .25;done;return 1;}
 tracker= seed= web= browser=
-cleanup(){ for p in "$browser" "$seed" "$web" "$tracker";do [[ -z "$p" ]]||kill "$p" 2>/dev/null||true;done;wait||true;}
+cleanup(){
+  rc=$?;trap - EXIT
+  for p in "$browser" "$seed" "$web" "$tracker";do [[ -z "$p" ]]||kill "$p" 2>/dev/null||true;done
+  wait||true
+  # Network namespace bind mounts disappear on unshare exit, but their
+  # empty /run/netns filenames persist on its disposable shared filesystem.
+  # Explicitly remove only these exact lab names before the second A/B run.
+  for n in speed-seed speed-client speed-tracker; do
+    if ip netns list | grep -Eq "^$n([[:space:]]|$)"; then ip netns del "$n" || rc=16; fi
+  done
+  exit "$rc"
+}
 trap cleanup EXIT
 bg speed-tracker "$node" tracker-service.mjs --serve "$work/tracker-config.json" >"$work/tracker.log" 2>&1 & tracker=$!
 waitready "$work/tracker.log" "$tracker"
