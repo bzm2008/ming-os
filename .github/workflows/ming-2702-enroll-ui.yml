@@ -1,0 +1,48 @@
+name: Ming 27.0.2 isolated GTK enrollment controls
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/enroll2702/ui-request']
+permissions:
+  contents: read
+jobs:
+  ui:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build a disposable Debian 13 user session
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(cat tools/qa/enroll2702/ui-request)" = owner-ui-01
+          mkdir -m700 "$RUNNER_TEMP/owner-ui"
+          docker build --build-arg TEST_USER="$(id -u)" -t owner-ui -f tools/qa/enroll2702/ui/Dockerfile .
+      - name: Check the exact Settings controller and synthetic glyph recognition offline
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges --read-only \
+            --user "$(id -u):$(id -g)" --memory 1500m --cpus 2 --pids-limit 200 \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m \
+            -v "$RUNNER_TEMP/owner-ui:/proof:rw" -e HOME=/tmp/home -e XDG_RUNTIME_DIR=/tmp/runtime \
+            -e PYTHONDONTWRITEBYTECODE=1 -e PYTHONPATH=desktop/shell:desktop/shell/tests \
+            -e GSK_RENDERER=cairo -e GSETTINGS_BACKEND=memory -e LANG=C.UTF-8 \
+            owner-ui bash -euc '
+              ulimit -c 0
+              mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR"
+              # SHELL_SIGTERM_TEST
+              GTK_A11Y=atspi LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh timeout -k 4s 100s \
+                xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
+                /usr/bin/python3 -IB tools/qa/enroll2702/ui/check.py
+            '
+          jq -e '.passed == true' "$RUNNER_TEMP/owner-ui/controls.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-owner-ui
+          path: ${{ runner.temp }}/owner-ui/controls.json
+          retention-days: 7
+          if-no-files-found: warn
