@@ -10,5 +10,9 @@ assert s and s[-1]["transport"]["webrtc"]==exp["size"] and all(k=="webrtc" or n=
 assert len(r["opfsWriteMs"])==4 and len(rows(w/"seed.log","stopped"))==1
 ping=(w/"ping.log").read_text();m=re.search(r"= [\d.]+/([\d.]+)/",ping)
 q=json.loads((w/"qdisc.json").read_text())
-r.update({"event":"report","test_rtt_target_ms":int(sys.argv[2]),"sender_buffer_threshold_kib":int(sys.argv[3]),"ping_rtt_avg_ms":float(m.group(1)),"peak_seed_rss":max(x["rss"] for x in s),"seed_metrics":len(s),"qdisc":q})
+browser_rss=[int(v) for v in (w/"browser-rss.log").read_text().splitlines() if v.isdigit()]
+assert browser_rss and max(browser_rss)>0
+block=int(sys.argv[4])*1024
+assert r["maxPayloadBlock"]==block and r["messages"]==r["bytes"]//block, (r["maxPayloadBlock"],r["messages"],block)
+r.update({"event":"report","test_rtt_target_ms":int(sys.argv[2]),"sender_buffer_threshold_kib":int(sys.argv[3]),"request_block_kib":int(sys.argv[4]),"repeat":int(sys.argv[5]),"variant":sys.argv[6],"peak_browser_namespace_sum_rss_kib":max(browser_rss),"ping_rtt_avg_ms":float(m.group(1)),"peak_seed_rss":max(x["rss"] for x in s),"seed_metrics":len(s),"qdisc":q})
 print(json.dumps(r,indent=2))

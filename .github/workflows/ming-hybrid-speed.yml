@@ -1,19 +1,20 @@
-name: Ming hybrid single-peer bounded RTT probe
+name: Ming hybrid repeated bounded single-peer performance candidates
 on:
   push:
-    branches: [dot/hybrid-speed-probe-20270101]
+    branches: [dot/hybrid-performance-20270101]
     paths: ['tools/qa/hybrid-seed/speed-fixture/request']
 permissions:
   contents: read
 jobs:
   speed:
-    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/hybrid-speed-probe-20270101'
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/hybrid-performance-20270101'
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
         rtt: [20, 50, 100]
+        repeat: [1, 2, 3]
     defaults:
       run:
         working-directory: tools/qa/hybrid-seed
@@ -30,7 +31,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq speed-lab-02 speed-fixture/request
+          grep -Fxq performance-lab-01 speed-fixture/request
           echo '83e64ec0d8428ec6e0d6429b8f685121c6a877d3c441a36d1ca30413583642c7  speed-fixture/vendor.js' | sha256sum -c -
           echo '4ca21830e08136ed142a46f78aa1131293fed5b86da10eaff7d13a1bd1f2e938  speed-fixture/transfer.js' | sha256sum -c -
           echo '62b84bedb543e862f4d2f70093da31ea0f77961c48882bf3389d055271cd263f  speed-fixture/contract.js' | sha256sum -c -
@@ -40,9 +41,10 @@ jobs:
           sudo apt-get -yqq install --no-install-recommends iproute2 iputils-ping openssl
           chrome=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)
           echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
-      - name: Compare 64KiB and 256KiB sender buffer with fixed 128KiB requests
+      - name: Paired by RTT and runner; rotate exact base and two single-variable alternatives
         env:
           RTT: ${{ matrix.rtt }}
+          REPEAT: ${{ matrix.repeat }}
         run: |
           set -Eeuo pipefail
           output="$RUNNER_TEMP/speed-results"
@@ -50,8 +52,22 @@ jobs:
           test "$RTT" = 20 || test "$RTT" = 50 || test "$RTT" = 100
           peer=node_modules/@thaunknown/simple-peer/lite.js
           cp "$peer" "$RUNNER_TEMP/peer.original.js"
-          trap 'cp "$RUNNER_TEMP/peer.original.js" "$peer"' EXIT
-          for kib in 64 256; do
+          cp speed-fixture/vendor.js "$RUNNER_TEMP/vendor.original.js"
+          trap 'cp "$RUNNER_TEMP/peer.original.js" "$peer"; cp "$RUNNER_TEMP/vendor.original.js" speed-fixture/vendor.js' EXIT
+          case "$REPEAT" in
+            1) variants=(base block32 buffer128);;
+            2) variants=(block32 buffer128 base);;
+            3) variants=(buffer128 base block32);;
+            *) exit 12;;
+          esac
+          failed=0
+          for variant in "${variants[@]}"; do
+            case "$variant" in
+              base) block=128; kib=64;;
+              block32) block=32; kib=64;;
+              buffer128) block=128; kib=128;;
+            esac
+            node speed-fixture/derive-candidate.mjs "$RUNNER_TEMP/vendor.original.js" speed-fixture/vendor.js "$block" > "$output/$variant-vendor.json"
             cp "$RUNNER_TEMP/peer.original.js" "$peer"
             python3 - "$peer" "$kib" <<'PY'
           import pathlib,sys
@@ -59,7 +75,7 @@ jobs:
           b=('const MAX_BUFFERED_AMOUNT = '+sys.argv[2]+' * 1024').encode()
           p.write_bytes(s.replace(a,b))
           PY
-            sha256sum "$peer" >> "$output/dependency-patch.txt"
+            sha256sum "$peer" > "$output/$variant-dependency-patch.txt"
             work=$(mktemp -d /tmp/ming-hybrid-speed-XXXXXX)
             chmod 700 "$work"
             node speed-fixture/make.mjs "$work"
@@ -68,16 +84,17 @@ jobs:
             hostns=$(readlink /proc/self/ns/net)
             result=0
             sudo timeout --kill-after=10s 180s unshare --net --mount --propagation private -- env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME="$HOME" LANG=C.UTF-8 GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" bash speed-fixture/run.sh "$work" "$(id -u)" "$(id -g)" "$(command -v node)" "$CHROME_BIN" "$hostns" "$((RTT/2))" || result=$?
-            for item in identity.json browser.log seed.log tracker.log web.log qdisc.json ping.log; do
-              if [[ -f "$work/$item" ]]; then tail -c 150000 "$work/$item" > "$output/$kib-$item"; fi
+            for item in identity.json browser.log seed.log tracker.log web.log qdisc.json ping.log browser-rss.log; do
+              if [[ -f "$work/$item" ]]; then tail -c 150000 "$work/$item" > "$output/$variant-$item"; fi
             done
-            if [[ $result != 0 ]]; then echo "case $RTT / $kib exit $result"; exit "$result"; fi
-            python3 -B speed-fixture/evaluate.py "$work" "$RTT" "$kib" | tee "$output/$kib-report.json"
+            if [[ $result != 0 ]]; then echo "case $RTT / $REPEAT / $variant exit $result"; failed=1; continue; fi
+            if ! python3 -B speed-fixture/evaluate.py "$work" "$RTT" "$kib" "$block" "$REPEAT" "$variant" | tee "$output/$variant-report.json"; then failed=1; fi
           done
+          exit "$failed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: speed-probe-rtt-${{ matrix.rtt }}
+          name: performance-rtt-${{ matrix.rtt }}-repeat-${{ matrix.repeat }}
           path: ${{ runner.temp }}/speed-results
           if-no-files-found: warn
           retention-days: 5

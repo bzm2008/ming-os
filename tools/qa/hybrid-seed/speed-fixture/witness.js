@@ -41,9 +41,12 @@ globalThis.runSpeedWitness=async()=>{
      if(!udp||rtcBytes<spec.size||channels!==1||!times.length)throw Error('native WebRTC witness absent')
      const elapsed=(times.at(-1)[0]-times[0][0])/1000
      const bytesSinceFirst=times.slice(1).reduce((a,v)=>a+v[1],0)
+     let sum=0,tailIndex=times.findIndex(([,n])=>(sum+=n)>=4*1024**2)
+     const tailElapsed=(times.at(-1)[0]-times[tailIndex][0])/1000
+     const tailBytes=times.slice(tailIndex+1).reduce((a,v)=>a+v[1],0)
      const sorted=rtt.slice().sort((a,b)=>a-b)
      resolve({event:'complete',sha256:fullSHA,infohash:spec.infohash,bytes:pos,pieceLength:spec.pieceLength,
-       elapsed_seconds:elapsed,payload_Bps:Math.round(bytesSinceFirst/elapsed),firstPayloadMs:times[0][0],rtcBytes,channels,udp,
+       elapsed_seconds:elapsed,payload_Bps:Math.round(bytesSinceFirst/elapsed),tail12MiB_Bps:Math.round(tailBytes/tailElapsed),tail_seconds:tailElapsed,tailBytes,maxPayloadBlock:Math.max(...times.map(v=>v[1])),firstPayloadMs:times[0][0],rtcBytes,channels,udp,
        messages:times.length,opfsWriteMs:writes,rttMsMedian:sorted[Math.floor(sorted.length/2)]??null,rttSamples:sorted.length})
     }catch(e){reject(e)}
    })
