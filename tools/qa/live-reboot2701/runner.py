@@ -125,12 +125,23 @@ def checked_reboot(vm, secret, _cycles):
     # "现在重启" and Finish at these coordinates in the fixed 1280x800 guest.
     require(vm.size==(1280,800) and vm.report['finished_screen'],'not complete screen')
     finished=screenshot(vm,'reboot-now-before')
-    with Image.open(finished) as im: box=im.convert('RGB').crop((691,423,706,438))
-    # OCR only the authorized final step, not credentials or user data.
-    text=subprocess.check_output(['tesseract',str(finished),'stdout','-l','chi_sim+eng','--psm','11'],
-                                  stderr=subprocess.DEVNULL,timeout=15,text=True)
-    text=re.sub(r'\s+','',text)
-    require(re.search('安装成功|安装完成|一切就绪|AllDone',text,re.I) and re.search('现在重启|RestartNow',text,re.I),'not reboot checkbox')
+    # Two actual exact retail frames (52955110693 SATA and our 53092757957
+    # UEFI NVMe) were human-reviewed: installation succeeded, the checkbox
+    # is visibly unchecked, and Finish is enabled at these coordinates.
+    # Their three local RGB regions are byte-for-byte identical. Keep the
+    # original screenshot OCR completion gate in VM.wait, but don't rely on
+    # OCR's small-font recognition of the extra checkbox label.
+    reviewed = {
+        (688,420,780,441):'2b21dc2b34d6a0423d05ea53a65a7ea308054b9b8e88f9987fa4ba0919fc22eb',
+        (670,266,786,299):'3465952ff678b7de74088f9e3e9369f54423b330ac0457d9e7181b1764f67f32',
+        (1060,617,1145,652):'07a1971009a432611c355aeb6a9233db1665f2a7140410ac2b3f8644186e5e41',
+    }
+    with Image.open(finished) as im:
+        im=im.convert('RGB')
+        require(all(hashlib.sha256(im.crop(r).tobytes()).hexdigest()==sha for r,sha in reviewed.items()),
+                'finished controls differ from both reviewed exact retail frames')
+        box=im.crop((691,423,706,438))
+    vm.report['reviewed_final_controls']=list(reviewed.values())
     vm.click(698,430)
     time.sleep(.35)
     marked=screenshot(vm,'reboot-now-checked')
