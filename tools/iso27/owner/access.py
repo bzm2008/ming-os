@@ -350,7 +350,8 @@ def process():
 def authorize_local_seat():
     require(os.geteuid() == 0 and os.environ.get("PAM_SERVICE") == "ming-deferred"
             and os.environ.get("PAM_TYPE") == "auth" and os.environ.get("PAM_USER") == NAME
-            and not os.environ.get("PAM_RHOST", "") and normal_boot())
+            and not os.environ.get("PAM_RHOST", "") and normal_boot()
+            and re.fullmatch(r":[0-9]{1,3}(?:\.0)?", os.environ.get("PAM_TTY","")))
     directory(BOOT)
     require(locked_file(SEAT, mode=0o644) == CONF and deferred())
 

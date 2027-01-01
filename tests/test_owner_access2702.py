@@ -83,12 +83,13 @@ def test_authentication_cannot_be_requested_by_a_remote_user_or_another_service(
     m.directory = lambda p: None
     m.locked_file = lambda p, **kwargs: m.CONF
     m.deferred = lambda: True
-    base = dict(PAM_SERVICE="ming-deferred", PAM_TYPE="auth", PAM_USER="ming", PAM_RHOST="")
+    base = dict(PAM_SERVICE="ming-deferred", PAM_TYPE="auth", PAM_USER="ming", PAM_RHOST="", PAM_TTY=":0")
     for k, v in base.items():
         monkeypatch.setenv(k,v)
     m.authorize_local_seat()
     for field, value in (("PAM_SERVICE","sshd"),("PAM_SERVICE","sudo"),("PAM_SERVICE","polkit-1"),
-                         ("PAM_USER","root"),("PAM_USER","guest"),("PAM_RHOST","remote"),("PAM_TYPE","account")):
+                         ("PAM_USER","root"),("PAM_USER","guest"),("PAM_RHOST","remote"),("PAM_TYPE","account"),
+                         ("PAM_TTY",""),("PAM_TTY","ssh"),("PAM_TTY","remote:0")):
         monkeypatch.setenv(field,value)
         with pytest.raises(ValueError):
             m.authorize_local_seat()
