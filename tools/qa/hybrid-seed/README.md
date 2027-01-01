@@ -115,3 +115,9 @@ same-instance TCP/uTP/RTC transport evidence and the successful synchronized
 automatic built-in fallback. The latest request token runs only synchronized
 pair QA; prior 32MiB standalone transport evidence remains the separate
 historical run. The website / OTA explicit R2 fallback is a separate test.
+
+**Split branch supersedes old combined production example.** In this
+candidate, production tracker and seed must be separate. See
+[SPLIT-PREFLIGHT.md](SPLIT-PREFLIGHT.md), `deploy/seed.split.disabled.json`,
+`deploy/tracker.split.disabled.json`. Old combined topology was only a
+local fixture and cannot be enabled for production.

@@ -1,0 +1,38 @@
+# Disabled candidate template only. No install/autostart or credentials.
+[Unit]
+Description=Ming OS signaling-only tracker (Seoul)
+ConditionPathExists=/etc/ming-hybrid-tracker/approved.armed
+
+[Service]
+Type=simple
+User=mingtracker
+Group=mingtracker
+WorkingDirectory=/opt/ming-hybrid-tracker/app
+EnvironmentFile=/etc/ming-hybrid-tracker/approved.armed
+ExecStart=/opt/ming-hybrid-tracker/runtime/node22/bin/node /opt/ming-hybrid-tracker/app/tracker-service.mjs --serve /etc/ming-hybrid-tracker/config.json
+Restart=no
+MemoryHigh=128M
+MemoryMax=160M
+MemorySwapMax=0
+CPUQuota=25%
+CPUWeight=10
+IOWeight=10
+TasksMax=40
+LimitNOFILE=512
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+LockPersonality=true
+UMask=0077
+ReadOnlyPaths=/opt/ming-hybrid-tracker /etc/ming-hybrid-tracker

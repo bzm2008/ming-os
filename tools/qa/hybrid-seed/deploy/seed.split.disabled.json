@@ -1,0 +1,19 @@
+{
+  "enabled": false,
+  "fixture": false,
+  "role": "seed",
+  "peerPort": 51440,
+  "rtcBind": "10.206.24.2",
+  "rtcPortBegin": 42000,
+  "rtcPortEnd": 42127,
+  "rtcIceServers": ["stun:stun.cloudflare.com:3478"],
+  "uploadLimit": 12582912,
+  "maxConnections": 16,
+  "dataDir": "/var/lib/ming-hybrid/seed",
+  "torrents": [],
+  "endpoints": {
+    "nativeTracker": "https://ming.sca-hub.cn/ota/tracker/announce",
+    "webTracker": "wss://ming.sca-hub.cn/ota/tracker/ws",
+    "webseed": "REPLACE_WITH_EXACT_SIGNED_R2_CHECKSUM_URL"
+  }
+}

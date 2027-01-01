@@ -1,0 +1,15 @@
+{
+  "enabled": false,
+  "fixture": false,
+  "role": "tracker",
+  "trackerBind": "127.0.0.1",
+  "trackerPort": 18081,
+  "trustProxy": true,
+  "proxyAddress": "127.0.0.1",
+  "allowedOrigins": ["https://sca-hub.cn"],
+  "allowedInfohashes": [],
+  "endpoints": {
+    "nativeTracker": "https://ming.sca-hub.cn/ota/tracker/announce",
+    "webTracker": "wss://ming.sca-hub.cn/ota/tracker/ws"
+  }
+}
