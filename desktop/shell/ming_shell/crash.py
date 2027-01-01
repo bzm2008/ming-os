@@ -145,6 +145,18 @@ def prune_crash_logs(state_base=None, keep=KEEP_LOGS):
 _stream = None
 
 
+def record_shutdown_event(event):
+    """Record only fixed shutdown milestones in the existing private log."""
+    if _stream is None or event not in ("started", "cleared", "clear-failed",
+                                        "delay-acquired", "delay-prepare", "delay-unavailable"):
+        return
+    try:
+        _stream.write("ming-shell shutdown: " + event + "\n")
+        _stream.flush()
+    except (OSError, ValueError):
+        pass
+
+
 def disable_faulthandler():
     """关掉 faulthandler 并关闭流。测试与"优雅退出"用；生产里进程结束即自然释放。"""
     global _stream

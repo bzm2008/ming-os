@@ -41,6 +41,7 @@ from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
 from . import dock_settings27, notification_settings27
 from . import sounds27, sound_events27
+from .shutdown_delay import ShutdownDelay
 from .hotkeys27 import MediaKeys
 from .levels27 import AudioRoutes
 from . import shell_model as shell_model_mod   # noqa: E402
@@ -490,6 +491,7 @@ class ShellApplication(Gtk.Application):
         self._refresh_ready()
 
     def do_shutdown(self):
+        crash_mod.record_shutdown_event("started")
         self._media_keys.stop()
         self._routes.stop()
         self._storage_cues.stop()
@@ -529,7 +531,8 @@ class ShellApplication(Gtk.Application):
         # 放最后：前面任何一步抛异常都不该让 marker 被提前删掉（那会掩盖真崩溃）。
         try:
             if getattr(self, "_crash", None):
-                crash_mod.clear_marker(self._crash.get("marker"))
+                cleared = crash_mod.clear_marker(self._crash.get("marker"))
+                crash_mod.record_shutdown_event("cleared" if cleared else "clear-failed")
         except Exception as exc:                  # noqa: BLE001 - 退出路径不能抛
             _log("crash: clear marker failed: %s" % exc)
         Gtk.Application.do_shutdown(self)
@@ -1235,4 +1238,12 @@ def run_application(argv=None, server=None):
     # Gtk.Application.run 需要 argv[0]（程序名）。这里补一个稳定的名字，
     # 避免把 python3 的路径透出去（影响 WM_CLASS / 单实例诊断）。
     args = [APP_NAME] + list(argv or [])
-    return run_until_terminated(app, args, GLib)
+    delay = ShutdownDelay(app, Gio, GLib, _log, crash_mod.record_shutdown_event)
+    delay.start()
+    try:
+        return run_until_terminated(app, args, GLib)
+    finally:
+        # The normal shutdown handler (including crash-marker cleanup) has
+        # completed when app.run returns. Releasing the delay now lets logind
+        # continue without an artificial wait. Fatal exits release it by kernel.
+        delay.close()

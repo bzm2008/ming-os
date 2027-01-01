@@ -251,6 +251,18 @@ class InstallTests(_TmpState):
 
 
 class TerminationTests(_TmpState):
+    def test_shutdown_audit_records_only_fixed_milestones(self):
+        info = C.install(state_base=self.base)
+        try:
+            C.record_shutdown_event("started")
+            C.record_shutdown_event("synthetic private data")
+            C.record_shutdown_event("cleared")
+            with open(info["log"], encoding="utf-8") as fh:
+                self.assertEqual(fh.read().splitlines(), ["ming-shell shutdown: started",
+                                                         "ming-shell shutdown: cleared"])
+        finally:
+            C.disable_faulthandler()
+
     def test_signal_requests_quit_and_keeps_handler_until_cleanup_finishes(self):
         glib = SimpleNamespace(PRIORITY_HIGH=-100, SOURCE_CONTINUE=True,
                                unix_signal_add=Mock(return_value=23),
