@@ -139,6 +139,21 @@ class GreeterTests(unittest.TestCase):
         self.auth._prompt(self.backend, "Token:", 1)
         self.view.take_response.assert_not_called()
 
+    def test_wrong_password_remains_visible_on_return_to_sensor_choice(self):
+        self.choice()
+        self.auth.submit()
+        self.auth._prompt(self.backend, "密码：", 1)
+        self.backend.get_is_authenticated.return_value = False
+        self.auth._complete(self.backend)
+        self.view.reset_mock()
+        self.choice()
+        self.view.prompt.assert_called_once_with("密码", True)
+        self.view.notify.assert_called_once_with("验证失败，请检查输入后重试。", True)
+        self.view.fingerprint.assert_called_with("指纹登录")
+        self.view.take_response.assert_not_called()
+        self.backend.start_session_sync.assert_not_called()
+        self.assertEqual(self.backend.respond.call_count, 2)
+
     def test_password_still_works(self):
         self.choice()
         self.auth.submit()

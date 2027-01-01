@@ -102,9 +102,14 @@ class Conversation:
             self.view.clear()
             self.method = "choose"
             self.view.prompt("密码", True)
-            if self._can_scan():
+            available = self._can_scan()
+            if available:
                 self.view.fingerprint("指纹登录")
-            else:
+            # Recreating the blank password widget restores its welcome hint.
+            # Keep the previous rejection visible until the next user choice.
+            if self.notice:
+                self.view.notify(self.notice, True)
+            elif not available:
                 self.view.notify("指纹尝试次数已达上限，请使用本机密码。", True)
             return
         # Keep an unsent password only in its original password widget.
