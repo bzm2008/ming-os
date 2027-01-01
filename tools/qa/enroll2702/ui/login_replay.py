@@ -45,12 +45,17 @@ def detect_action(im, label, rect=probe.CARD):
         return probe.owner_button(im, label)
 
 
-def verify_button(window, button, label, rect):
+def verify_button(window, button, label, rect, diagnostic=None):
     assert button.get_mapped() and button.is_sensitive()
-    point = detect_action(frame(), label, rect)
+    im = frame()
+    point = guard_ui.action(im, label, diagnostic) or detect_action(im, label, rect)
     ok, bounds = button.compute_bounds(window)
-    assert point and ok and bounds.get_x() <= point[0] < bounds.get_x()+bounds.get_width()
-    assert bounds.get_y() <= point[1] < bounds.get_y()+bounds.get_height()
+    valid = bool(point and ok and bounds.get_x() <= point[0] < bounds.get_x()+bounds.get_width()
+                 and bounds.get_y() <= point[1] < bounds.get_y()+bounds.get_height())
+    if diagnostic is not None:
+        diagnostic.update(point_found=bool(point), in_target=valid)
+        return valid
+    assert valid
 
 
 def login(result):
@@ -101,17 +106,22 @@ def login(result):
         view.notify("欢迎回来")
         pump()
         forgot = view.recovery_box.get_first_child()
-        verify_button(view.window, forgot, "忘记密码", (390, 300, 890, 715))
+        result["forgot_button"] = verify_button(view.window, forgot, "忘记密码", (390, 300, 890, 715),
+                                                result.setdefault("forgot", {}))
         forgot.emit("clicked")
         pump()
-        result["forgot_button"] = True
+        im = frame()
+        result["chooser"] = any("忘记密码" in text and ("离线恢复码" in text or "恢复码不能解密磁盘" in text)
+                                for text in (ocr(im, probe.CARD, "chi_sim+eng", 11, 2),
+                                             ocr(im, probe.CARD, "chi_sim", 6, 2)))
         proceed, = [w for w in children(view.chooser)
                     if isinstance(w, Gtk.Button) and w.get_label() == "重启并恢复"]
-        verify_button(view.window, proceed, "重启并恢复", (390, 130, 890, 715))
+        result["recovery_button"] = verify_button(view.window, proceed, "重启并恢复", (390, 130, 890, 715),
+                                                  result.setdefault("proceed", {}))
         proceed.emit("clicked")
         recovery27.request.assert_called_once_with()
         backend.restart.assert_called_once_with()
-        result["recovery_button"] = True
+        result["intercepted_once"] = True
     finally:
         GLib.source_remove(view.indicator_timer)
         view.window.destroy()
@@ -159,7 +169,8 @@ def main():
             report["controls"][mode] = child.returncode == 0
             OUT.write_text(json.dumps(report, indent=2))
         login(report)
-        report["passed"] = all(report["controls"].values()) and report["detected_denial"]
+        report["passed"] = all(report["controls"].values()) and all(report[k] for k in (
+            "detected_denial", "forgot_button", "chooser", "recovery_button", "intercepted_once"))
     except Exception as exc:
         report["lines"] = [f.lineno for f in traceback.extract_tb(exc.__traceback__)[-5:]]
     OUT.write_text(json.dumps(report, indent=2))

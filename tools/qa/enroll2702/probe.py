@@ -200,6 +200,10 @@ def owner_button(image, label):
 
 def press(vm, label, rect=CARD, timeout=25):
     def locate(image):
+        if label in ("忘记密码", "重启并恢复"):
+            point = greeter_guard.action(image, label)
+            if point:
+                return point
         for mode in (11, 6):
             point = control(ocr(image, rect, "chi_sim", mode, 3, True), rect, label, 3)
             if point:

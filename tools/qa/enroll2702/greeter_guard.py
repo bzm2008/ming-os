@@ -71,3 +71,45 @@ def rejected(image, before, flags):
             flags["exact_denial"] = True
             return True
     return False
+
+
+def action(image, label, diagnostic=None):
+    """Locate only the centered ink of the specified static recovery button."""
+    if image.size != (1280, 800) or label not in ("忘记密码", "重启并恢复"):
+        return None
+    if label == "忘记密码":
+        y = card(image)
+        if y is None:
+            return None
+        start, stop = y+79, y+142
+    else:
+        if card(image) is not None:
+            return None
+        start, stop = 340, 600
+    # Button labels are #087358. The message, input and owner text use
+    # different colors. The reboot dialog also has a shorter back button.
+    from code_rows import runs
+    from PIL import Image, ImageChops
+    strip = image.crop((567, start, 713, stop)).convert("RGB")
+    r, g, b = ImageChops.difference(strip, Image.new("RGB", strip.size, (8, 115, 88))).split()
+    ink = ImageChops.lighter(r, ImageChops.lighter(g, b)).point(lambda i: 255 if i < 56 else 0)
+    candidates = []
+    for a, end in runs(ink.getprojection()[1]):
+        if not 11 <= end - a <= 20:
+            continue
+        left, _, right, _ = ink.crop((0, a, strip.width, end)).getbbox()
+        if abs(left+right-strip.width) > 7 or abs(right-left-15*len(label)) > 6:
+            continue
+        candidates.append((left, a, right, end))
+    if diagnostic is not None:
+        diagnostic["unique_ink"] = len(candidates) == 1
+    if len(candidates) != 1:
+        return None
+    x, t, right, bottom = candidates[0]
+    line = ImageOps.autocontrast(strip.crop((x-5, t-5, right+5, bottom+5)).getchannel("R"))
+    if diagnostic is not None:
+        mask = line.point(lambda v: 255 if v < 136 else 0)
+        diagnostic["static_label_sha256"] = hashlib.sha256(mask.tobytes()).hexdigest()
+    for scale in (5, 3, 7):
+        if ocr(line, (0, 0, *line.size), "chi_sim", 7, scale) == label:
+            return 567 + (x+right)//2, start + (t+bottom)//2

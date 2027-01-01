@@ -34,7 +34,7 @@ jobs:
             owner-ui bash -euc '
               ulimit -c 0
               mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR"
-              if [[ "$UI_REQUEST" == owner-ui-05 ]]; then
+              if [[ "$UI_REQUEST" == owner-ui-0[56] ]]; then
                 GTK_A11Y=atspi LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh timeout -k 4s 140s \
                   xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
                   /usr/bin/python3 -IB tools/qa/enroll2702/ui/login_replay.py
@@ -50,7 +50,7 @@ jobs:
                 /usr/bin/python3 -IB tools/qa/enroll2702/ui/check.py
             '
           file=controls.json
-          if grep -Fxq owner-ui-05 tools/qa/enroll2702/ui-request; then file=login-ui.json; fi
+          if grep -Exq 'owner-ui-0[56]' tools/qa/enroll2702/ui-request; then file=login-ui.json; fi
           jq -e '.passed == true' "$RUNNER_TEMP/owner-ui/$file"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
