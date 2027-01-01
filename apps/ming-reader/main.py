@@ -197,6 +197,14 @@ class Window(Adw.ApplicationWindow):
         self.sheet.add_controller(gesture)
         self.viewport = Gtk.ScrolledWindow(child=self.sheet, vexpand=True, hexpand=True,
                                            css_classes=["desk"])
+        self.pinch_origin = None
+        zoom = Gtk.GestureZoom()
+        zoom.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        zoom.connect("begin", self.pinch_begin)
+        zoom.connect("scale-changed", self.pinch_scale)
+        zoom.connect("end", self.pinch_end)
+        zoom.connect("cancel", self.pinch_end)
+        self.viewport.add_controller(zoom)
         self.note_list = box(vertical=True)
         self.note_count = label("", "heading", hexpand=True)
         self.undo = action("撤销上次批注更改  (Ctrl+Z)", self.revert, "edit-undo-symbolic")
@@ -302,7 +310,7 @@ class Window(Adw.ApplicationWindow):
         if not finding:
             self.reset_hits()
         self.page, self.number = page, number
-        self.drag = None
+        self.drag = self.pinch_origin = None
         self.jump.set_text(str(number))
         self.prev.set_sensitive(number > 1)
         self.next.set_sensitive(number < self.count)
@@ -367,7 +375,31 @@ class Window(Adw.ApplicationWindow):
             cr.rectangle(x, y, dx, dy)
             cr.fill()
 
+    def pinch_begin(self, gesture, _sequence):
+        if not self.document:
+            return
+        self.drag = None
+        self.pinch_origin = self.scale
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def pinch_scale(self, gesture, factor):
+        if self.pinch_origin is None or not math.isfinite(factor) or factor <= 0:
+            return
+        # GTK reports the ratio from the beginning, not the previous event.
+        scale = max(0.25, min(4.0, self.pinch_origin * factor,
+                             12000 / max(self.width, self.height)))
+        if abs(scale - self.scale) >= 0.002:
+            self.set_zoom(scale)
+
+    def pinch_end(self, *_):
+        self.pinch_origin = None
+
     def drag_start(self, gesture, x, y):
+        # A finger scrolls the viewport. Keep mouse selection, and leave
+        # text extraction available through the explicit permission-aware UI.
+        if gesture.get_current_sequence() is not None:
+            gesture.set_state(Gtk.EventSequenceState.DENIED)
+            return
         if self.copy_allowed:
             left, top = self.offset(self.sheet.get_width())
             self.drag = ((x - left) / self.scale, (y - top) / self.scale, 0, 0)

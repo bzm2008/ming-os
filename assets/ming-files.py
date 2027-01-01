@@ -529,8 +529,8 @@ if GTK_AVAILABLE:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             row.set_margin_start(14)
             row.set_margin_end(14)
-            row.set_margin_top(7)
-            row.set_margin_bottom(7)
+            row.set_margin_top(8)
+            row.set_margin_bottom(8)
             row.icon = Gtk.Image(pixel_size=28)
             row.append(row.icon)
             row.name_label = Gtk.Label(xalign=0, ellipsize=3)
@@ -623,10 +623,16 @@ if GTK_AVAILABLE:
                 lambda _gesture, _count, x, y: self._show_item_menu(widget, x, y),
             )
             widget.add_controller(click)
+
+            def open_context(gesture, x, y):
+                # The menu owns this contact after the hold threshold. Never
+                # turn its release into a second tap on the original file.
+                if gesture.set_state(Gtk.EventSequenceState.CLAIMED):
+                    self._show_item_menu(widget, x, y)
+
             long_press = Gtk.GestureLongPress()
-            long_press.connect(
-                "pressed", lambda _gesture, x, y: self._show_item_menu(widget, x, y)
-            )
+            long_press.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            long_press.connect("pressed", open_context)
             widget.add_controller(long_press)
 
         def _attach_background_gestures(self, widget):
@@ -1800,10 +1806,16 @@ if GTK_AVAILABLE:
                     ]
                 )
             for label, callback in actions:
-                button = Gtk.Button(label=label)
+                button = Gtk.Button(label=label, height_request=44)
                 button.connect("clicked", lambda _button, action=callback: (popover.popdown(), action()))
                 box.append(button)
-            popover.set_child(box)
+            # A small display must not clip the final menu actions.
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.set_max_content_height(max(160, min(490, self.get_height() - 100)))
+            scroll.set_propagate_natural_height(True)
+            scroll.set_child(box)
+            popover.set_child(scroll)
             popover.set_parent(widget)
             popover.connect("closed", lambda obj: obj.unparent())
             rect = Gdk.Rectangle()

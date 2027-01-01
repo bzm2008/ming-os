@@ -1,5 +1,7 @@
 """No physical input, secret text, display or host udev required."""
 import ast
+import math
+from types import SimpleNamespace
 from pathlib import Path
 import runpy
 import string
@@ -80,6 +82,39 @@ class TouchTests(unittest.TestCase):
             self.assertEqual(touch["touch_nodes"]("seat0", dev, db), (0, 1, 1))
             (dev / "gone").rename(dev / "event0")
             self.assertEqual(touch["touch_nodes"]("seat0", dev, db), (1, 1, 1))
+
+    def test_reader_scales_from_start_and_bounded_cairo_surface(self):
+        source = (ROOT / "apps/ming-reader/main.py").read_text()
+        methods = [m for m in ast.walk(ast.parse(source)) if isinstance(m, ast.FunctionDef)
+                   and m.name in {"pinch_begin", "pinch_end", "pinch_scale", "drag_start"}]
+        namespace = {"math": math, "Gtk": SimpleNamespace(
+            EventSequenceState=SimpleNamespace(CLAIMED="claim", DENIED="deny"))}
+        exec(compile(ast.Module(body=methods, type_ignores=[]), "", "exec"), namespace)
+        view = SimpleNamespace(document=True, width=600, height=800, scale=1.0,
+                               pinch_origin=None, copy_allowed=True, set_zoom=Mock())
+        gesture = Mock()
+        namespace["drag_start"](view, gesture, 20, 60)
+        gesture.set_state.assert_called_once_with("deny")
+        namespace["pinch_begin"](view, gesture, None)
+        for ratio, expected in ((1.2, 1.2), (1.3, 1.3), (8, 4), (.01, .25)):
+            namespace["pinch_scale"](view, gesture, ratio)
+            view.set_zoom.assert_called_with(expected)
+            view.scale = expected
+        view.width = 12000
+        namespace["pinch_scale"](view, gesture, 10)
+        view.set_zoom.assert_called_with(1.0)
+        view.set_zoom.reset_mock()
+        for bad in (float("inf"), float("nan"), -1, 0):
+            namespace["pinch_scale"](view, gesture, bad)
+        namespace["pinch_end"](view, gesture, None)
+        namespace["pinch_scale"](view, gesture, 1.5)
+        view.set_zoom.assert_not_called()
+        gesture.get_current_sequence.return_value = None
+        view.scale = 1.0
+        view.offset = lambda _: (0, 0)
+        view.sheet = Mock()
+        namespace["drag_start"](view, gesture, 20, 60)
+        self.assertEqual(view.drag, (20, 60, 0, 0))
 
     def test_udev_recognition_is_not_a_live_display(self):
         summary = touch["touch_summary"]

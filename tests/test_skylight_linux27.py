@@ -121,10 +121,17 @@ def test_reader_observe_actual_completion_without_accepting_or_exporting_failure
 def test_reader_only_opens_stdin_for_the_selection_after_confirmation():
     path = ROOT / 'apps/ming-reader/main.py'
     import hashlib
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == probe.PRODUCT[
-        '/usr/local/lib/ming-os/ming-reader/main.py']
+    # The historical 27.0.0 VM probe remains bound to its original media.
+    # Independently pin the 27.0.2 working tree and the unchanged method
+    # extracted from the reviewed 27.0.0 file (ccc6fb10).
+    assert probe.PRODUCT['/usr/local/lib/ming-os/ming-reader/main.py'] == (
+        'd0a06a613198490df86addb4c261f002f0db754fa00ad1a81eb4c805febbac13')
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == (
+        '29ee71422d6113ada84eda994b72014985d7aa260665abee2f08ba36df2a7473')
     method, = (node for node in ast.walk(ast.parse(path.read_text()))
                if isinstance(node, ast.FunctionDef) and node.name == 'broker')
+    assert hashlib.sha256(ast.get_source_segment(path.read_text(), method).encode()).hexdigest() == (
+        'c2677f0aa123ad904937824cb6f51e6f5968b5f9b65fa063984eb492b43a60b7')
     starts, payloads = [], []
     def spawn(argv, flags):
         starts.append((argv[-1],flags))
