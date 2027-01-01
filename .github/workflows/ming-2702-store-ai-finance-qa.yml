@@ -1,0 +1,34 @@
+name: Ming 27.0.2 isolated AI package intake
+on:
+  push:
+    branches: [dot/2702-apps-ai-finance-20270101]
+    paths:
+      - tools/qa/store-ai-finance2702/**
+      - .github/workflows/ming-2702-store-ai-finance-qa.yml
+permissions:
+  contents: read
+jobs:
+  intake:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-ai-finance-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify real StoreController and trust regressions
+        run: |
+          set -Eeuo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -m700 "$RUNNER_TEMP/ai-intake" "$RUNNER_TEMP/ai-proof"
+          python3 -B -m unittest discover -s tests -p test_store_ai_finance27.py -v
+          python3 -B -m unittest discover -s tests -p test_market27.py
+      - name: Read exact official binaries, no vendor code execution
+        run: bash tools/qa/store-ai-finance2702/inspect.sh "$RUNNER_TEMP/ai-intake" "$RUNNER_TEMP/ai-proof"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: AI-package-readback
+          path: ${{ runner.temp }}/ai-proof/
+          retention-days: 14
+          if-no-files-found: error
