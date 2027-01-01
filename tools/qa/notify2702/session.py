@@ -59,6 +59,19 @@ def exercise():
         assert button and button.get_mapped() and button.is_sensitive(), text
         assert button.grab_focus() and button.activate(), text
 
+    def inspect_control(name):
+        if os.environ.get("MING_ATSPI_PROBE") != "1":
+            return
+        process = subprocess.Popen([sys.executable, "-IB", str(Path(__file__).with_name("accessibility.py")),
+                                    name, str(os.getpid())])
+        try:
+            wait(lambda: process.poll() is not None, "read AT-SPI actions")
+            assert process.returncode == 0
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=2)
+
     def show():
         assert bar._focus_button(status.bell)
         assert status.bell.activate()
@@ -121,7 +134,9 @@ def exercise():
             send("临时隐私", transient=True)
             assert service.model.unread_count() == 1 and not service.bubbles
             assert status.unread.get_visible()
+            inspect_control("bell")
             show()
+            inspect_control("action")
             assert has("勿扰已开启") and has("日历测试") and not has("临时隐私")
             capture("notify-libnotify")
             click("确认提醒")
@@ -213,5 +228,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="ming-notify2702-") as home:
         os.environ.update(HOME=home, XDG_CONFIG_HOME=home + "/config", XDG_CACHE_HOME=home + "/cache",
                           XDG_STATE_HOME=home + "/state", XDG_DATA_HOME=home + "/data",
-                          MING_SESSION_DISABLE_POWER_SYSCALL="1", GTK_A11Y="none", GDK_BACKEND="x11")
+                          MING_SESSION_DISABLE_POWER_SYSCALL="1", GTK_A11Y="atspi" if os.environ.get("MING_ATSPI_PROBE") == "1" else "none", GDK_BACKEND="x11")
         exercise()
