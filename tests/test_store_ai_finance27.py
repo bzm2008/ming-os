@@ -18,6 +18,7 @@ TARGETS = {
     "kimi-code": ("Kimi Code", "https://www.kimi.com/code/docs/kimi-code-desktop/getting-started.html", "official-deb", "hold", "download"),
     "eastmoney": ("东方财富", "https://quote.eastmoney.com/center/", "website", "website", "web"),
     "tonghuashun": ("同花顺", "https://download.10jqka.com.cn/ths/linux/", "official-other", "hold", "download"),
+    "tonghuashun-data": ("同花顺数据中心", "https://data.10jqka.com.cn/", "website", "website", "web"),
     "dazhihui": ("大智慧", "https://www.gw.com.cn/", "website", "website", "publisher"),
     "tongdaxin": ("通达信", "https://www.tdx.com.cn/", "website", "website", "publisher"),
 }
@@ -63,7 +64,8 @@ class AiFinanceStoreTests(unittest.TestCase):
                 self.assertNotIn("download_url", item)
                 self.assertNotIn("sha256", item)
                 entry = next(r for r in self.controller.featured_apps(name) if ["vendor-official", key] in r["sources"])
-                self.assertEqual([key], [v["app_id"] for v in self.controller.featured_variants(entry)])
+                expected_variants = ["tonghuashun", "tonghuashun-data"] if key in {"tonghuashun", "tonghuashun-data"} else [key]
+                self.assertEqual(expected_variants, [v["app_id"] for v in self.controller.featured_variants(entry)])
 
     def test_cannot_install_update_remove_refresh_or_rewrite_reviewed_uri(self):
         for key, (_, url, _, _, _) in TARGETS.items():
@@ -101,7 +103,7 @@ class AiFinanceStoreTests(unittest.TestCase):
 
     def test_finance_category_is_visible_and_bounded(self):
         self.assertIn("财经行情", ui.MARKET.CATEGORIES)
-        expected = {"eastmoney", "tonghuashun", "dazhihui", "tongdaxin"}
+        expected = {"eastmoney", "tonghuashun", "tonghuashun-data", "dazhihui", "tongdaxin"}
         entries = self.controller.featured_apps(category="财经行情")
         self.assertEqual(expected, {key for entry in entries for _, key in entry["sources"]})
         self.assertEqual(expected, {r["app_id"] for r in self.lookup("金融")})

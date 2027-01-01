@@ -118,6 +118,7 @@ _add((TEAM,), (
 _add((AI, OFFICE), (
     ("workbuddy", "腾讯 AI 办公助手", "腾讯 腾讯WorkBuddy tengxunworkbuddy 办公 智能助手 work buddy wb tengxun bangongzhushou"),
     ("qwenwork", "千问办公", "通义千问 阿里 qwen work qianwenbangong qwbg"),
+    ("qwenwork-web", "云端 AI 办公", "千问办公网页 千问办公网页版 QwenWork web qwenworkweb"),
     ("ima", "腾讯智能知识库", "腾讯 知识库 ima.copilot"),
 ))
 _add((AI,), (
@@ -133,6 +134,7 @@ _add((AI,), (
 _add((FINANCE,), (
     ("eastmoney", "公开行情与财经资讯", "东方财富 东财 Eastmoney dongfangcaifu dfcf 行情中心"),
     ("tonghuashun", "行情软件", "同花顺 10jqka tonghuashun ths"),
+    ("tonghuashun-data", "公开行情与市场数据", "同花顺行情 同花顺数据中心 tonghuashunhangqing"),
     ("dazhihui", "金融信息软件", "大智慧 dazhihui DZH"),
     ("tongdaxin", "行情软件", "通达信 tongdaxin TDX"),
 ))
@@ -143,7 +145,7 @@ _add((REMOTE,), (
     ("remmina", "远程桌面", "RDP VNC SSH"),
     ("x2goclient", "远程桌面", "X2Go Linux 桌面"),
     ("rustdesk", "远程桌面", "rust desk"),
-    ("crossdesk", "远程桌面", "cross desk"),
+    ("crossdesk", "远程桌面", "cross desk CrossDesk远程 CrossDesk远控"),
 ))
 _add((CLOUD, CHAT), (
     ("localsend", "局域网互传", "局域网 互传 本地传输 文件传输 隔空投送 手机传文件 同网互传 local send juyuwang huchuan ju yu wang hu chuan jywhc"),

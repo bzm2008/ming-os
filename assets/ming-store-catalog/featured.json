@@ -100,12 +100,13 @@
     "远程控制": [
       {"name": "网易UU远程", "sources": [["vendor-official", "uuyc"]]},
       {"name": "ToDesk", "sources": [["vendor-official", "todesk"]]},
-      {"name": "贝锐向日葵", "sources": [["vendor-official", "sunlogin"]]}
+      {"name": "贝锐向日葵", "sources": [["vendor-official", "sunlogin"]]},
+      {"name": "CrossDesk", "aliases": ["CrossDesk远程", "CrossDesk远控"], "sources": [["vendor-official", "crossdesk"]]}
     ],
     "AI效率": [
       {"name": "Cherry Studio", "aliases": ["樱桃工作室", "智能对话"], "sources": [["vendor-official", "cherrystudio"]]},
       {"name": "WorkBuddy", "sources": [["vendor-official", "workbuddy"]]},
-      {"name": "千问办公", "sources": [["vendor-official", "qwenwork"]]},
+      {"name": "千问办公", "aliases": ["千问办公网页版"], "sources": [["vendor-official", "qwenwork"], ["vendor-official", "qwenwork-web"]]},
       {"name": "Kimi", "sources": [["vendor-official", "kimi"]]},
       {"name": "豆包", "sources": [["vendor-official", "doubao"]]},
       {"name": "DeepSeek", "sources": [["vendor-official", "deepseek"]]},
@@ -116,7 +117,7 @@
     ],
     "财经行情": [
       {"name": "东方财富", "aliases": ["东财", "Eastmoney", "行情中心"], "sources": [["vendor-official", "eastmoney"]]},
-      {"name": "同花顺", "aliases": ["10jqka", "tonghuashun"], "sources": [["vendor-official", "tonghuashun"]]},
+      {"name": "同花顺", "aliases": ["10jqka", "tonghuashun", "同花顺数据中心"], "sources": [["vendor-official", "tonghuashun"], ["vendor-official", "tonghuashun-data"]]},
       {"name": "大智慧", "aliases": ["dazhihui", "DZH"], "sources": [["vendor-official", "dazhihui"]]},
       {"name": "通达信", "aliases": ["TDX", "tongdaxin"], "sources": [["vendor-official", "tongdaxin"]]}
     ],
