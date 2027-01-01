@@ -21,6 +21,59 @@ import time
 from pathlib import Path
 
 
+def load_touch_controls():
+    # The greeter and first-boot UI import this same root-owned module.
+    # Older systems without it must keep accepting physical keyboard input.
+    path = Path("/usr/lib/ming-os/lightdm27/touch27.py")
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("ming_touch27", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+TOUCH = load_touch_controls()
+
+
+def touchscreen_status():
+    row = Adw.ActionRow(title="触摸屏", subtitle="正在检查输入设备…")
+    button = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="重新检查触摸屏",
+                        valign=Gtk.Align.CENTER, width_request=44, height_request=44)
+    row.add_suffix(button)
+    seat = row.get_display().get_default_seat()
+    generation = GenerationState()
+    handlers = []
+
+    def refresh(*_):
+        token = generation.begin()
+
+        def done(nodes, error):
+            if not row.get_mapped() or not generation.accept(token):
+                return
+            devices = seat.get_devices(Gdk.SeatCapabilities.TOUCH) if seat else []
+            active = sum(d.get_source() == Gdk.InputSource.TOUCHSCREEN for d in devices)
+            row.set_subtitle(TOUCH.touch_summary(nodes or (0, 0, 1), active))
+
+        run_task_async(lambda: TOUCH.touch_nodes(os.getenv("XDG_SEAT") or "seat0"), done)
+
+    def watch(*_):
+        if seat:
+            for event in ("device-added", "device-removed"):
+                handlers.append(seat.connect(event, refresh))
+        refresh()
+
+    def stop(*_):
+        generation.begin()
+        while handlers:
+            seat.disconnect(handlers.pop())
+
+    row.connect("map", watch)
+    row.connect("unmap", stop)
+    button.connect("clicked", refresh)
+    return row
+
+
 def load_ui_tokens():
     """Load the shared Ming Mint palette, with an installed-path fallback."""
     candidates = (
@@ -1168,6 +1221,8 @@ class WifiPasswordEditor:
         actions = Gtk.Box(spacing=8)
         entry.set_hexpand(True)
         actions.append(entry)
+        if TOUCH:
+            actions.append(TOUCH.keyboard(entry))
         self.submit_button = Gtk.Button(label="连接")
         self.submit_button.add_css_class("suggested-action")
         self.cancel_button = Gtk.Button(label="取消")
@@ -1239,6 +1294,7 @@ class MingSettings(Adw.ApplicationWindow):
             self.add_css_class("ming-reduced-motion")
         self.backend_timers = {}
         self.native_shell = os.path.isfile("/usr/bin/ming-shell")
+        self.touch = TOUCH
         self.page_built = set()
         self.page_builders = {}
         self.nav_rows = {}
@@ -2830,6 +2886,9 @@ class MingSettings(Adw.ApplicationWindow):
             refresh_protection()
         self.pw1 = Adw.PasswordEntryRow(title="新密码")
         self.pw2 = Adw.PasswordEntryRow(title="确认新密码")
+        if self.touch:
+            for field in (self.pw1, self.pw2):
+                field.add_suffix(self.touch.keyboard(field))
         pw_grp.add(self.pw1)
         pw_grp.add(self.pw2)
         btn = Gtk.Button(label="保存密码")
@@ -4505,7 +4564,14 @@ class MingSettings(Adw.ApplicationWindow):
                     and self.has_css_class("ming-settings-dark")):
                 dlg.add_css_class("ming-wifi-password-dialog-dark")
             entry = make_entry()
-            dlg.set_extra_child(entry)
+            if getattr(self, "touch", None):
+                actions = Gtk.Box(spacing=6)
+                entry.set_hexpand(True)
+                actions.append(entry)
+                actions.append(self.touch.keyboard(entry))
+                dlg.set_extra_child(actions)
+            else:
+                dlg.set_extra_child(entry)
             dlg.add_response("cancel", "取消")
             dlg.add_response("ok", "连接")
             dlg.set_response_appearance("ok", Adw.ResponseAppearance.SUGGESTED)
@@ -4937,6 +5003,8 @@ class MingSettings(Adw.ApplicationWindow):
         self.pointer_page = sc
         self.pointer_status = Adw.ActionRow(title="指针设备", subtitle="正在读取…")
         pointer.add(self.pointer_status)
+        if self.touch:
+            pointer.add(touchscreen_status())
         self.pointer_switches = {}
         for title, setting in (("左手主键", "left_handed"),
                                ("自然滚动", "natural_scroll"),

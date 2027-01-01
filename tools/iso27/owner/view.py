@@ -52,6 +52,10 @@ def show():
     gi.require_version("Gtk", "4.0")
     gi.require_version("GdkX11", "4.0")
     from gi.repository import Gdk, GdkX11, GLib, Gtk
+    # Same root-installed GTK controls as the greeter. No input service,
+    # session bus or virtual keyboard process on this private display.
+    sys.path.insert(0, "/usr/lib/ming-os/lightdm27")
+    from touch27 import keyboard
     Gtk.init()
     loop = GLib.MainLoop()
     display = Gdk.Display.get_default()
@@ -88,7 +92,10 @@ def show():
         field.set_show_peek_icon(False)
         field.set_hexpand(True)
         field.update_property([Gtk.AccessibleProperty.LABEL], [title])
-        panel.append(field)
+        line = Gtk.Box(spacing=6)
+        line.append(field)
+        line.append(keyboard(field))
+        panel.append(line)
         fields.append(field)
     first, second = fields
     note = label("无需联网，稍后可在设置中连接云账户。", "owner-hint")

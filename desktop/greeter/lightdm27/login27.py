@@ -9,6 +9,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 
 from conversation import Conversation
+from touch27 import keyboard
 
 
 ART = Path(__file__).resolve().with_name("art")
@@ -81,6 +82,7 @@ class Login:
         self.pending_power = None
         self.field = None
         self.manual = None
+        self.field_keyboard = None
         self.auth = Conversation(greeter, self, backend.PromptType.SECRET, (GLib.Error,),
                                  schedule=GLib.timeout_add)
         self.window = Gtk.Window(title="Ming OS 登录", decorated=False)
@@ -264,6 +266,8 @@ class Login:
 
     def retry(self):
         if self.field:
+            self.input_box.remove(self.field_keyboard)
+            self.field_keyboard = None
             self.input_box.remove(self.field)
             self.field = None
         self.input_box.set_sensitive(True)
@@ -281,6 +285,8 @@ class Login:
         self.field.set_hexpand(True)
         self.field.connect("activate", lambda _: self.auth.submit())
         self.input_box.insert_child_after(self.field, self.input_box.get_first_child())
+        self.field_keyboard = keyboard(self.field)
+        self.input_box.insert_child_after(self.field_keyboard, self.field)
         self.notify("欢迎回来")
         if self.stack.get_visible_child_name() == "login":
             self.field.grab_focus()
@@ -319,7 +325,11 @@ class Login:
         if self.manual_allowed:
             self.manual = Gtk.Entry(placeholder_text="输入用户名")
             self.manual.connect("activate", lambda _: self._manual_submit())
-            self.chooser.append(self.manual)
+            line = Gtk.Box(spacing=6)
+            self.manual.set_hexpand(True)
+            line.append(self.manual)
+            line.append(keyboard(self.manual))
+            self.chooser.append(line)
             self.chooser.append(action("继续", self._manual_submit))
         if self.auth.user:
             self.chooser.append(action("返回", self.back))
