@@ -292,13 +292,13 @@ class NotificationTickTest(unittest.TestCase):
                          ["ActionInvoked", "ActionInvoked", "NotificationClosed"])
 
     def test_history_respects_dnd_lock_and_capacity_from_settings(self):
-        from ming_shell import dock_settings27
+        from ming_shell import dock_settings27, notification_settings27
         service = self.service
         folder = Path(service.history_path).parent
         for index in range(12):
             self.send(str(index))
         with patch.object(dock_settings27, "cache_path", return_value=folder / "marker"):
-            dock_settings27.apply_dnd(service, {"notifications": {"history_size": 10, "dnd": True}})
+            notification_settings27.apply_dnd(service, {"notifications": {"history_size": 10, "dnd": True}})
         self.assertEqual(len(service.model.history), 10)
         self.assertFalse(service.bubbles)
         self.assertEqual([s[4].unpack() for s in self.bus.signals], [(1, 4), (2, 4)])

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import sys
 import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from ming_shell import desktop_grid as grid, install_shortcuts as shortcuts
+from ming_shell import install_layout27 as grid, install_shortcuts as shortcuts
 
 class ShortcutTests(unittest.TestCase):
     def setUp(self):

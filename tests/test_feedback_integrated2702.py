@@ -11,7 +11,7 @@ SPEC = importlib.util.spec_from_file_location('integrated_store2702', ROOT / 'as
 store = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(store)
 sys.path.insert(0, str(ROOT/'desktop/shell'))
-from ming_shell import desktop_grid, install_shortcuts
+from ming_shell import install_layout27 as desktop_grid, install_shortcuts
 
 
 def test_receipt_drives_independent_shortcut_and_sound_lifecycles(tmp_path):

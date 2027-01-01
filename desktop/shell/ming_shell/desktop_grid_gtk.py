@@ -8,6 +8,7 @@ from gi.repository import Gdk, Gio, GLib, GObject, Gtk
 
 from . import catalog27, desktop_grid as model, dock, install_shortcuts, launcher_model, tokens
 from .desktop import button, icon, lower_surface
+from .install_layout27 import Layout as ManagedLayout
 from .menus27 import column, focus_window, text
 
 
@@ -104,7 +105,7 @@ class DesktopGrid:
     def __init__(self, window, stage, shortcuts, art, settings):
         self.window, self.stage, self.art = window, stage, art
         self.defaults = {key: (name, run) for key, name, run in shortcuts}
-        self.layout = model.Layout(self.defaults, Path(tokens.settings_path()).with_name("desktop-grid.json"))
+        self.layout = ManagedLayout(self.defaults, Path(tokens.settings_path()).with_name("desktop-grid.json"))
         self.install_shortcuts = install_shortcuts.Inbox()
         self.layout.before_manual = self.install_shortcuts.invalidate_manual
         self._auto_timer = None

@@ -39,7 +39,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 
 from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
-from . import dock_settings27
+from . import dock_settings27, notification_settings27
 from . import sounds27, sound_events27
 from .hotkeys27 import MediaKeys
 from .levels27 import AudioRoutes
@@ -399,7 +399,7 @@ class ShellApplication(Gtk.Application):
             if not self._theme_gate.fire(now):
                 # 连续写入只顺延截止时间，没有第二个定时器。
                 return self._theme_gate.armed()
-            dock_settings27.apply_dnd(self._notifications, oobe_launch_mod.read_settings())
+            notification_settings27.apply_dnd(self._notifications, oobe_launch_mod.read_settings())
             new_tokens, detail = tokens_mod.refresh(Gtk, Gdk)
             if new_tokens is None:
                 # 换主题失败不该让整个界面失去样式 —— 旧 provider 还在。
@@ -552,7 +552,7 @@ class ShellApplication(Gtk.Application):
             return False
         from .notifications import NotificationDaemon
         daemon = NotificationDaemon(application=self, tokens=self._tokens)
-        dock_settings27.apply_dnd(daemon, settings)
+        notification_settings27.apply_dnd(daemon, settings)
         ok, detail = daemon.export()
         _log("notifications: " + detail)
         if not ok:

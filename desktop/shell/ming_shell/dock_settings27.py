@@ -53,13 +53,8 @@ def apply_dnd(service, settings):
         config = settings.get("notifications")
         config = config if isinstance(config, dict) else {}
         schedule = config.get("dnd_schedule")
-        options = dict(dnd=config.get("dnd") is True,
-                       dnd_schedule=schedule if isinstance(schedule, list) else (),
-                       history_size=config.get("history_size", 200))
-        if hasattr(service, "apply_settings"):
-            service.apply_settings(options)
-        else:
-            service.model.configure(**options)
+        service.model.configure(dnd=config.get("dnd") is True,
+                                dnd_schedule=schedule if isinstance(schedule, list) else ())
     return sync_dnd(service)
 
 
