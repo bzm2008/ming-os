@@ -113,9 +113,9 @@ bool ming_click_focus_unowned(xcb_connection_t *c, xcb_window_t root)
 #ifdef MING_HAVE_XCB_RES
     xcb_get_input_focus_reply_t *reply = xcb_get_input_focus_reply(
         c, xcb_get_input_focus(c), NULL);
-    bool vacant = reply && (reply->focus == XCB_NONE ||
-                            reply->focus == XCB_INPUT_FOCUS_POINTER_ROOT ||
-                            reply->focus == root);
+    /* PointerRoot routes keys to the window under the pointer. Replacing it
+     * with a Qt parent steals that routing from its next modal / popup. */
+    bool vacant = reply && reply->focus == XCB_NONE;
     free(reply);
     return vacant && keyboard_available(c, root);
 #else

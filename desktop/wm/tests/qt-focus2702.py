@@ -109,7 +109,8 @@ def exercise(binary, baseline):
             subprocess.run(["xdotool", "key", "m", "i", "n", "g", "Tab", "o", "s"],
                            check=True, timeout=3)
             settle()
-            ok = (focus() == main.id and first.text() == "ming" and second.text() == "os")
+            expected = main.id if fault or before == X.NONE else before
+            ok = (focus() == expected and first.text() == "ming" and second.text() == "os")
             print("Qt", "forced-reversion" if fault else "natural-close",
                   "pre-XID", before, "post-XID", focus(), "active-parent", active(main),
                   "first-complete", first.text() == "ming", "tab-complete", second.text() == "os",
