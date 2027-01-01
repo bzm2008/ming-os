@@ -172,6 +172,11 @@ def main(root):
         (registry / (stem + ".desktop")).write_text(
             f"[Desktop Entry]\nType=Application\nName={name}\nExec=/usr/bin/true\nIcon=accessories-text-editor\n")
     original = {p: p.read_bytes() for p in registry.iterdir()}
+    # Exercise editing a pre-existing four-icon user layout. New-install
+    # default composition and migration preservation have dedicated tests.
+    model._write(root/"config/ming/desktop-grid.json", [
+        model.Tile(i,(launcher_model.derive_app_id(stem),)) for i,stem in enumerate(
+            ("ming-files","ming-browser","ming-store","ming-assistant"))])
     # Release every X connection from the first process before the new
     # desktop is mapped. A stopped GTK loop can still own an X surface.
     subprocess.run([sys.executable, __file__, "--first"], check=True, timeout=60)

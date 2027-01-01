@@ -76,6 +76,38 @@ def _web_launch():
     return helper
 
 
+@functools.lru_cache(maxsize=1)
+def _install_shortcuts():
+    source = pathlib.Path(__file__).resolve()
+    installed = pathlib.Path("/usr/lib/ming-os/ming_shell/install_shortcuts.py")
+    local = source.parents[1] / "desktop/shell/ming_shell/install_shortcuts.py"
+    module = local if source.parent.name == "assets" and local.is_file() else installed
+    if not module.is_file() or module.resolve() != module or (module == installed and any(
+            p.stat().st_uid != 0 or p.stat().st_mode & 0o022 for p in (module, *module.parents))):
+        raise ValueError("桌面快捷方式组件不可用")
+    spec = importlib.util.spec_from_file_location("ming_install_shortcuts", module)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    return helper
+
+
+def _shortcut_before(package):
+    try:
+        return _install_shortcuts().deb_state(package)
+    except (OSError, ValueError, ImportError, RuntimeError):
+        return None
+
+
+def _shortcut_deb(package, action, before, result, preferred=(), local=False):
+    if not sys.platform.startswith("linux") or os.getuid() == 0:
+        return False
+    try:
+        return _install_shortcuts().complete_deb(package, action, before, result,
+                                                  preferred, local=local)
+    except (OSError, ValueError, ImportError, RuntimeError):
+        return False
+
+
 def launch_from_store(info, gio, files):
     helper = _web_launch()
     return info.launch(files, None) if helper is None else helper.open_desktop(info, gio, files)
@@ -1686,6 +1718,15 @@ class StoreController:
                     "expected_version": expected_version,
                 }, progress_callback)
             return result
+        shortcut_item, shortcut_before = {}, None
+        if (self.command_runner is subprocess.run and action in ("install","update","remove")
+                and source_id in ("ming-official","debian-apt","vendor-official","spark-public")):
+            try:
+                shortcut_item = self.catalog.registry.get(source_id).get(app_id)
+                if shortcut_item.get("installation_mode") != "website":
+                    shortcut_before = _shortcut_before(shortcut_item.get("package_name"))
+            except (KeyError, RuntimeError, ValueError, AttributeError):
+                shortcut_item = {}
         try:
             extra = {"reviewed_removal": reviewed_removal} if reviewed_removal is not None else {}
             payload = self.create_transaction(action, source_id, app_id, **extra)
@@ -1731,6 +1772,9 @@ class StoreController:
                 "request_id": locals().get("payload", {}).get("request_id"),
                 "message": str(exc),
             }
+        if shortcut_item.get("package_name") and shortcut_item.get("installation_mode") != "website":
+            _shortcut_deb(shortcut_item["package_name"], action, shortcut_before, result,
+                          shortcut_item.get("desktop_ids") or ())
         try:
             self.core.TransactionJournal(self.result_journal_path()).write(result)
         except OSError:
@@ -1865,6 +1909,13 @@ class StoreController:
                         raise LocalDebChanged()
                 except (OSError, policy.Refused, LocalDebChanged):
                     return {"ok":False, "state":"file_changed", "message":policy.STAGE_ERROR}
+            shortcut_package, shortcut_before = "", None
+            if self.command_runner is subprocess.run:
+                try:
+                    shortcut_package = self.local_deb_detail(staged)["package"]
+                    shortcut_before = _shortcut_before(shortcut_package)
+                except (OSError, ValueError, KeyError):
+                    pass
             completed = self.command_runner(
                 ["/usr/local/bin/ming-authorized-action", "package", "install", str(staged)],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, check=False, shell=False,
@@ -1879,6 +1930,8 @@ class StoreController:
                     "ok": False, "state": "authorization_failed",
                     "message": "授权被取消，或安装器没有返回可读结果。",
                 }
+            if shortcut_package:
+                _shortcut_deb(shortcut_package, "install", shortcut_before, result, local=True)
             try:
                 self.core.TransactionJournal(self.result_journal_path()).write({
                     "provider": "local-deb", "action": "install",
@@ -4744,6 +4797,23 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
         def render(payload):
             heading("应用管理")
+            option = add_message("安装后自动添加到桌面", "仅商店和本地 DEB 新安装的可验证图形应用；关闭后保留已有快捷方式。")
+            try:
+                inbox = _install_shortcuts().Inbox()
+                toggle = Gtk.Switch(active=inbox.enabled(), valign=Gtk.Align.CENTER)
+                toggle.set_sensitive(not controller.live_mode() and os.getuid()!=0)
+                def toggle_shortcut(widget, _property):
+                    try:
+                        inbox.set_enabled(widget.get_active())
+                    except (OSError, ValueError):
+                        widget.handler_block(handler)
+                        widget.set_active(inbox.enabled())
+                        widget.handler_unblock(handler)
+                        add_message("无法保存桌面快捷方式设置", "请检查个人配置目录。", "warning")
+                handler = toggle.connect("notify::active", toggle_shortcut)
+                option.add_suffix(toggle)
+            except (OSError, ValueError, RuntimeError, ImportError):
+                option.set_subtitle("桌面快捷方式设置组件不可用。")
             row = add_message("查看已安装的软件", "按实际安装格式分组。卸载前会另行确认。"
                               "不扫描无法安全识别的散装脚本、手动解压文件或未托管的程序。")
             row_button(row, "刷新", show_installed)
