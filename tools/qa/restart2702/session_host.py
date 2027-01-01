@@ -19,7 +19,30 @@ GUEST_OUTPUT = '/home/ming/.cache/ming-qa-2702-session'
 READY_POINT = (619, 647)  # matched by the guest's bounded X11 readiness check
 
 
-def prepare(vm):
+def exit_evidence(g):
+    """Read only counters, from this powered-down throwaway user's private filesystem."""
+    base = "/home/ming/.local/state/ming"
+    crash = base + "/crash"
+    result = dict(observed=False)
+    if not g.is_dir(crash):
+        return result
+    require(g.realpath(crash) == crash, "unexpected crash state path")
+    names = g.ls(crash)
+    result.update(observed=True, marker="running.marker" in names,
+                  shell_logs=sum(n.startswith("shell-") and n.endswith(".log") for n in names))
+    path = base + "/notifications.jsonl"
+    count = 0
+    if g.is_file(path):
+        require(g.realpath(path)==path and g.filesize(path)<1024**2, "unexpected history file")
+        for line in g.read_file(path).splitlines():
+            item = json.loads(line)
+            if any("上次 Ming 桌面没有正常关闭" in str(item.get(k,"")) for k in ("summary","body")):
+                count += 1
+    result["shutdown_warning_count"] = count
+    return result
+
+
+def prepare(vm, summary):
     sha = vm.report['build']['source_commit']
     payload = {
         FIXTURE + '/runner.py': (HERE / 'session_guest.py').read_bytes(),
@@ -30,6 +53,7 @@ def prepare(vm):
                     f'OnlyShowIn=Ming;\nExec=/usr/bin/python3 -IB {FIXTURE}/runner.py {sha}\n').encode(),
     }
     with appliance(vm, False) as (g, build):
+        summary["after_menu_poweroff"] = exit_evidence(g)
         require(build == vm.report['build'] and build['version'] == '27.0.2'
                 and not g.exists(FIXTURE) and not g.is_symlink(FIXTURE)
                 and not g.exists(GUEST_OUTPUT) and not g.is_symlink(GUEST_OUTPUT),
@@ -90,6 +114,11 @@ def collect_actions(g, vm, prefix):
 def collect(vm, summary):
     with appliance(vm, True) as (g, build):
         require(build == vm.report['build'], 'wrong installed build')
+        summary["after_policy_poweroff"] = exit_evidence(g)
+        before, after = summary["after_menu_poweroff"], summary["after_policy_poweroff"]
+        summary["clean_menu_exit"] = (before.get("observed") and not before["marker"]
+            and before["shell_logs"] >= 1 and after.get("observed")
+            and after["shutdown_warning_count"] == before["shutdown_warning_count"] == 0)
         raw = read(g, GUEST_OUTPUT + '/session.json', 4096)
         require(raw is not None, 'no one-shot runner result')
         guest = json.loads(raw)
@@ -159,7 +188,7 @@ def collect(vm, summary):
                 and set(guest['probes']) == {'dock', 'notify', 'notify_policy'}
                 and all(row['status'] == 'passed' and row.get('returncode') == 0
                         for row in guest['probes'].values())
-                and dock_ok and notify_ok and policy_ok, 'desktop acceptance incomplete')
+                and dock_ok and notify_ok and policy_ok and summary['clean_menu_exit'], 'desktop acceptance incomplete')
 
 
 POLICY_FILES = ('dnd-baseline.png', 'dnd-control.png', 'dnd-history.png', 'dnd-restored.png',
@@ -236,7 +265,7 @@ def exercise(vm, secret):
     try:
         require(os.environ.get('TEST_BUILT_2702') == '1' and vm.report['passed'] is True
                 and vm.memory == 2048 and vm.fresh_owner and vm.proc.poll() == 0, 'not the new installed QA guest')
-        prepare(vm)
+        prepare(vm, summary)
         summary['stage'] = 'second-login'
         vm.out = scratch
         vm.boot('session-2702')

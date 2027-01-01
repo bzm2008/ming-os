@@ -145,7 +145,7 @@ jobs:
               /usr/bin/python3 -IB tools/qa/restart2702/probe.py "$fw"; then failed=1; fi
             jq -e '.passed and .checked_restart and .extra_keys==0 and .guest_reset and .disk_only_login and .no_firmware_keys' \
               "$RUNNER_TEMP/restart-$fw/restart-report.json" || failed=1
-            jq -e '.passed and .dock_accepted and .notification_accepted and .dnd_accepted and .locked_session_accepted' \
+            jq -e '.passed and .dock_accepted and .notification_accepted and .dnd_accepted and .locked_session_accepted and .clean_menu_exit' \
               "$RUNNER_TEMP/restart-$fw/session-report.json" || failed=1
           done
           exit "$failed"
@@ -181,12 +181,12 @@ jobs:
         timeout-minutes: 32
         run: |
           set -euo pipefail
-          sudo timeout --kill-after=10s 1750s unshare --net -- env -i \
+          sudo timeout --kill-after=10s 1750s unshare --net -- env -i MING_ENROLL_LOCK_2702=1 \
             PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true TEST_BUILT_2702=1 \
             GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             GITHUB_SHA="$GITHUB_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct \
             /usr/bin/python3 -IB tools/qa/enroll2702/probe.py bios
-          jq -e '.passed == true and .data_preserved == true and .oobe_repeated == false' "$RUNNER_TEMP/enroll-bios/enroll-report.json"
+          jq -e '.passed == true and .data_preserved and .oobe_repeated == false and .lock_observations.shade.passed and .lock_observations.password.passed' "$RUNNER_TEMP/enroll-bios/enroll-report.json"
       - name: Retain enrollment verdict only
         if: ${{ !cancelled() && (steps.enrollment.outcome == 'success' || steps.enrollment.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
