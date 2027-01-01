@@ -9,7 +9,11 @@ jobs:
   real-hybrid:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/hybrid-seed-split-20270101'
     runs-on: ubuntu-24.04
-    timeout-minutes: 24
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2, 3]
     defaults:
       run:
         working-directory: tools/qa/hybrid-seed
@@ -27,7 +31,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Exq 'split-lab-0[12]' request
+          grep -Exq 'split-lab-03' request
           if [[ -f package-lock.json ]]; then
             npm ci --no-audit --no-fund --include=optional
           else
@@ -61,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: ming-hybrid-verified-transport
+          name: ming-hybrid-verified-transport-round-${{ matrix.round }}
           path: |
             tools/qa/hybrid-seed/package-lock.json
             ${{ runner.temp }}/report.json

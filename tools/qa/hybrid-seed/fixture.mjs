@@ -5,7 +5,7 @@ import { bencode, inspectTorrent, replaceDiscovery } from './contract.mjs'
 
 const dir=process.argv[2]
 if(!dir||!dir.startsWith('/tmp/ming-hybrid-')||process.argv.length!==3)throw new Error('fixture guard')
-const token=(await readFile('request','utf8')).trim(),split=/^split-lab-0[12]$/.test(token)
+const token=(await readFile('request','utf8')).trim(),split=/^split-lab-0[123]$/.test(token)
 const pairOnly=token==='hybrid-lab-04'||split
 const file='sample.bin', size=(pairOnly?64:32)*1024**2, pieceLength=256*1024
 const cipher=createCipheriv('aes-256-ctr',Buffer.alloc(32,19),Buffer.alloc(16,23))
