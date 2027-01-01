@@ -9,5 +9,6 @@ RUN apt-get -o Acquire::Retries=3 update -qq && \
 WORKDIR /opt/ming-print
 COPY assets/ming-printer-status.py assets/
 COPY tools/qa/print2702 tools/qa/print2702
+RUN chmod 755 assets tools tools/qa tools/qa/print2702 && chmod 644 assets/ming-printer-status.py tools/qa/print2702/probe.py
 ENV LC_ALL=C.UTF-8 CUPS_SERVER=/run/cups/cups.sock
 CMD ["/usr/bin/python3", "-IB", "tools/qa/print2702/probe.py"]

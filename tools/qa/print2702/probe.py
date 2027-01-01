@@ -119,6 +119,14 @@ def ipp_request(operation, expectation, extra=''):
 def run():
     assert {p.name for p in Path('/sys/class/net').iterdir()} == {'lo'}
     stages['phase'] = 'service-setup'
+    stages['network'] = 'loopback-only'
+    stages['usb_simulated'] = True
+    stages['physical_printer'] = False
+    stages['versions'] = {pkg: command('dpkg-query', '-W', '-f=${Version}', pkg)
+                          for pkg in ('cups', 'cups-ipp-utils', 'printer-driver-gutenprint',
+                                      'python3-cups', 'python3-cupshelpers')}
+    stages['diagnostic_sha256'] = hashlib.sha256(Path('assets/ming-printer-status.py').read_bytes()).hexdigest()
+    os.umask(0o022)
     BASE.mkdir(mode=0o755)
     USB.mkdir()
     SPOOL.mkdir()
@@ -134,8 +142,8 @@ def run():
 
     config = Path('/etc/cups/cupsd.conf')
     old = config.read_text().splitlines()
-    config.write_text('\n'.join(line for line in old if not
-                      line.split() and line.split()[0] in ('Listen', 'Port', 'Browsing', 'WebInterface'))
+    config.write_text('\n'.join(line for line in old if not line.split() or
+                      line.split()[0].lower() not in ('listen', 'port', 'browsing', 'webinterface'))
                       + f'\nListen {SOCKET}\nBrowsing Off\nWebInterface No\n')
     Path('/run/cups').mkdir(exist_ok=True)
     start('cupsd', '-f')
@@ -215,7 +223,11 @@ if __name__ == '__main__':
             verified = True
         except Exception as error:
             stages['failure_type'] = type(error).__name__
-            raise
+            import traceback
+            stages['lines'] = [frame.lineno for frame in traceback.extract_tb(error.__traceback__)
+                               if frame.filename == __file__]
+            stages['process_status'] = [p.poll() for p in processes]
+            raise SystemExit(1) from None
         finally:
             RESULT.write_text(json.dumps({'verified': verified, 'stages': stages}, indent=2))
             for process in reversed(processes):
