@@ -82,6 +82,7 @@ RemainAfterExit=true
 WantedBy=multi-user.target
 LIVE
 systemctl enable ming-live.service
+install -Dm755 assets/ming-printer-status.py /usr/local/bin/ming-printer-status
 install -m755 iso27/live-init /usr/local/sbin/ming-live-init
 install -m755 iso27/ming-live-install /usr/local/sbin/
 install -m755 iso27/ming-install /usr/local/bin/

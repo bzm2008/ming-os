@@ -6766,6 +6766,10 @@ class MingSettings(Adw.ApplicationWindow):
         scanner = Gtk.Button(label="打开扫描")
         scanner.connect("clicked", lambda _b: self.launch_first_available([["simple-scan"], ["document-scanner"]], "未找到扫描程序。"))
         print_grp.add(self.button_row("添加打印机", "打开图形化打印机管理器。", printer))
+        detect = Gtk.Button(label="检测 USB 打印机")
+        detect.connect("clicked", lambda _b: self.launch_first_available(
+            [["/usr/local/bin/ming-printer-status"]], "未找到打印机检测组件。"))
+        print_grp.add(self.button_row("USB 连接与驱动状态", "在本机只读检测，区分未识别、未匹配与打印队列。", detect))
         print_grp.add(self.button_row("扫描文档", "打开扫描工具。", scanner))
 
         diag_grp = Adw.PreferencesGroup(title="诊断与可选增强", description="按需生成诊断包、检查磁盘健康或修复输入法。")

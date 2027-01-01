@@ -114,6 +114,8 @@ class Devices:
             line("打印机与队列", "添加打印机，检查驱动、默认设备和等待中的任务。",
                  button("管理打印机", lambda: window.run(media.printer(), "打印机管理器（system-config-printer）"),
                         "primary")),
+            line("USB 连接与驱动状态", "区分 USB 枚举、型号匹配和打印队列，连接设备后自动刷新。",
+                 button("检测 USB 打印机", lambda: window.run(["/usr/local/bin/ming-printer-status"], "USB 打印机检测"))),
             line("扫描文档", "预览页面、调整扫描范围，保存为 PDF 或图片。",
                  button("打开扫描仪", lambda: window.run(["/usr/bin/simple-scan"], "文档扫描仪（simple-scan）"))),
             line("打印 PDF", "在铭阅中打开 PDF，再按 Ctrl+P 选择打印机。",
