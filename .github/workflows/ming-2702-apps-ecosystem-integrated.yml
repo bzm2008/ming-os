@@ -21,6 +21,14 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          # The journal verifies every ancestor directory, so ordinary /tmp
+          # (mode 1777) is refused. Match the previously reviewed browser-lab
+          # fixture; an APT test also requires the ordinary mode 0755.
+          umask 022
+          export TMPDIR="$(mktemp -d "$HOME/.ming-ecosystem-tests.XXXXXX")"
+          trap 'rmdir -- "$TMPDIR"' EXIT
+          mkdir -m700 "$RUNNER_TEMP/market-ecosystem"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/market-ecosystem/source.txt"
           for pattern in test_ming_store_core.py test_market27.py test_chinese_brands27.py test_browser_cloud_catalog2702.py test_office_catalog2702.py test_market_creator2702.py test_store_ai_finance27.py test_ecosystem_catalog2702.py; do
             python3 -IB -m unittest discover -s tests -p "$pattern"
           done
@@ -28,7 +36,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir "$RUNNER_TEMP/market-ecosystem"
           base='debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c'
           docker pull --platform linux/amd64 "$base"
           { printf 'FROM %s\n' "$base"; tail -n +2 tools/qa/market27/Dockerfile; } |
