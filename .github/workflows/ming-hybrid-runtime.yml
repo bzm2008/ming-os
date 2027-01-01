@@ -1,0 +1,36 @@
+name: Ming OS compatible signed Node22 hybrid service runtime
+on:
+  push:
+    branches: [dot/hybrid-seed-split-20270101]
+    paths: ['tools/qa/hybrid-seed/runtime-request']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/hybrid-seed-split-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/qa/hybrid-seed
+      - name: Build only inside pinned Debian glibc 2.31 container
+        run: |
+          set -Eeuo pipefail
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          grep -Fxq runtime-lab-02 tools/qa/hybrid-seed/runtime-request
+          dir="$RUNNER_TEMP/ming-approved-runtime"
+          mkdir -m755 "$dir"
+          docker run --rm --platform linux/amd64 -e GITHUB_ACTIONS=true -e GITHUB_REPOSITORY -e GITHUB_REF -e GITHUB_SHA \
+            -v "$PWD/tools/qa/hybrid-seed:/src:ro" -v "$dir:/out" \
+            debian@sha256:70509c95d1857a3704c0a5d92ee2e0adac95f612a9386889d70760bfd7c1ebba bash /src/build-runtime.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-hybrid-node22-glibc231-runtime
+          path: ${{ runner.temp }}/ming-approved-runtime
+          compression-level: 0
+          if-no-files-found: warn
+          retention-days: 3
