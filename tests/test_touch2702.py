@@ -101,7 +101,8 @@ class TouchTests(unittest.TestCase):
     def test_reader_scales_from_start_and_bounded_cairo_surface(self):
         source = (ROOT / "apps/ming-reader/main.py").read_text()
         methods = [m for m in ast.walk(ast.parse(source)) if isinstance(m, ast.FunctionDef)
-                   and m.name in {"pinch_begin", "pinch_end", "pinch_scale", "drag_start"}]
+                   and m.name in {"pan_begin", "pan_update", "pan_end", "pinch_begin",
+                                  "pinch_end", "pinch_scale", "drag_start"}]
         namespace = {"math": math, "Gtk": SimpleNamespace(
             EventSequenceState=SimpleNamespace(CLAIMED="claim", DENIED="deny"))}
         exec(compile(ast.Module(body=methods, type_ignores=[]), "", "exec"), namespace)
@@ -110,7 +111,18 @@ class TouchTests(unittest.TestCase):
         gesture = Mock()
         namespace["drag_start"](view, gesture, 20, 60)
         gesture.set_state.assert_called_once_with("deny")
+        view.viewport = Mock()
+        vertical = view.viewport.get_vadjustment.return_value
+        horizontal = view.viewport.get_hadjustment.return_value
+        vertical.get_value.return_value = 150
+        horizontal.get_value.return_value = 10
+        namespace["pan_begin"](view, gesture, 15, 200)
+        namespace["pan_update"](view, gesture, -5, -50)
+        vertical.set_value.assert_called_once_with(200)
+        horizontal.set_value.assert_called_once_with(15)
         namespace["pinch_begin"](view, gesture, None)
+        namespace["pan_update"](view, gesture, 0, -90)
+        vertical.set_value.assert_called_once_with(200)
         for ratio, expected in ((1.2, 1.2), (1.3, 1.3), (8, 4), (.01, .25)):
             namespace["pinch_scale"](view, gesture, ratio)
             view.set_zoom.assert_called_with(expected)

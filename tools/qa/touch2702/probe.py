@@ -265,31 +265,85 @@ def reader_check(app):
     assert win.document and win.sheet.get_mapped()
     x, y = position(win.viewport)
     adjustment = win.viewport.get_vadjustment()
-    before = adjustment.get_value()
-    contact(18, x, y + 80)
-    for i in range(1, 12):
-        pump(34)
-        contact(19, x, y + 80 - 16*i)
-    pump(75)
-    contact(20, x, y - 96)
-    pump(850)
-    after = adjustment.get_value()
-    assert after > before + 45 and not win.drag and not win.detail, (before, after)
+    report = RESULT["reader"] = dict(
+        page=adjustment.get_page_size(), upper=adjustment.get_upper(),
+        center=[x, y], scroll=[adjustment.get_value()], scale=[win.scale])
+    shot("reader-before")
+
+    def swipe(direction):
+        contact(18, x, y + 80 * direction)
+        for i in range(1, 12):
+            pump(34)
+            contact(19, x, y + (80 - 16*i) * direction)
+        pump(75)
+        contact(20, x, y - 96 * direction)
+        pump(500)
+        report["scroll"].append(adjustment.get_value())
+        report["pan_cleared"] = win.pan_origin is None and not win.drag and not win.detail
+        save()
+
+    def pinch(start, delta):
+        contact(18, x - start, y)
+        pump(42)
+        contact(18, x + start, y, 2)
+        for i in range(1, 10):
+            pump(48)
+            contact(19, x - start - delta*i, y)
+            contact(19, x + start + delta*i, y, 2)
+        pump(85)
+        contact(20, x - start - delta*9, y)
+        contact(20, x + start + delta*9, y, 2)
+        pump(450)
+        report["scale"].append(win.scale)
+        report["zoom_cleared"] = win.pinch_origin is None and not win.drag and not win.detail
+        save()
+
+    swipe(1)
     shot("reader-scroll")
-    scale = win.scale
-    contact(18, x - 90, y)
-    contact(18, x + 90, y, 2)
-    for i in range(1, 10):
-        pump(48)
-        contact(19, x - 90 - 7*i, y)
-        contact(19, x + 90 + 7*i, y, 2)
-    pump(85)
-    contact(20, x - 153, y)
-    contact(20, x + 153, y, 2)
-    pump(500)
-    assert win.scale > scale * 1.3 and not win.drag and not win.pinch_origin, (scale, win.scale)
+    pinch(90, 7)
     shot("reader-pinch")
-    RESULT["reader"] = dict(scroll=[before, after], scale=[scale, win.scale])
+    pinch(150, -6)
+    swipe(1)
+    swipe(-1)
+    initial, enlarged, reduced = report["scale"]
+    first, second, third, fourth = report["scroll"]
+    assert report["pan_cleared"] and report["zoom_cleared"], report
+    assert second > first + 45 and third > fourth + 45, report
+    assert enlarged > initial * 1.3 and reduced < enlarged * .85, report
+
+    # Only the private, verified dummy X server receives this ordinary mouse
+    # and keyboard regression. Never run on a real display or login prompt.
+    from Xlib import X as event, XK
+    from Xlib.ext import xtest
+    native = X.create_resource_object("window", win.get_surface().get_xid())
+    X.set_input_focus(native, event.RevertToParent, event.CurrentTime)
+    def inject(kind, code=0, **kwargs):
+        xtest.fake_input(X, kind, code, **kwargs)
+        X.sync()
+        pump(55)
+
+    ctrl = X.keysym_to_keycode(XK.string_to_keysym("Control_L"))
+    zero = X.keysym_to_keycode(XK.string_to_keysym("0"))
+    inject(event.KeyPress, ctrl)
+    inject(event.KeyPress, zero)
+    inject(event.KeyRelease, zero)
+    inject(event.KeyRelease, ctrl)
+    pump(350)
+    assert win.zoom is None
+    report["keyboard_fit"] = True
+    old = adjustment.get_value()
+    inject(event.MotionNotify, x=round(x), y=round(y))
+    inject(event.ButtonPress, 5)
+    inject(event.ButtonRelease, 5)
+    pump(350)
+    report["wheel"] = [old, adjustment.get_value()]
+    assert adjustment.get_value() > old, report
+    inject(event.ButtonPress, 1)
+    inject(event.MotionNotify, x=round(x+42), y=round(y))
+    report["mouse_drag"] = bool(win.drag)
+    inject(event.ButtonRelease, 1)
+    assert report["mouse_drag"] and not win.drag
+    save()
     win.close()
     pump()
     save()

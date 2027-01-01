@@ -197,14 +197,25 @@ class Window(Adw.ApplicationWindow):
         self.sheet.add_controller(gesture)
         self.viewport = Gtk.ScrolledWindow(child=self.sheet, vexpand=True, hexpand=True,
                                            css_classes=["desk"])
-        self.pinch_origin = None
+        # Capture contacts in fixed viewport coordinates before the scroller
+        # and document selection compete for them. Wheel input is untouched.
+        touch_area = box(self.viewport, gap=0)
+        self.pinch_origin = self.pan_origin = None
+        pan = Gtk.GestureDrag(touch_only=True)
+        pan.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        pan.connect("drag-begin", self.pan_begin)
+        pan.connect("drag-update", self.pan_update)
+        pan.connect("drag-end", self.pan_end)
+        pan.connect("cancel", self.pan_end)
+        touch_area.add_controller(pan)
         zoom = Gtk.GestureZoom()
         zoom.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         zoom.connect("begin", self.pinch_begin)
         zoom.connect("scale-changed", self.pinch_scale)
         zoom.connect("end", self.pinch_end)
         zoom.connect("cancel", self.pinch_end)
-        self.viewport.add_controller(zoom)
+        touch_area.add_controller(zoom)
+        zoom.group(pan)
         self.note_list = box(vertical=True)
         self.note_count = label("", "heading", hexpand=True)
         self.undo = action("撤销上次批注更改  (Ctrl+Z)", self.revert, "edit-undo-symbolic")
@@ -228,7 +239,7 @@ class Window(Adw.ApplicationWindow):
         tools.set_center_widget(box(self.prev, self.jump, self.total, self.next))
         tools.set_end_widget(self.show_notes)
         self.progress = Gtk.ProgressBar()
-        self.book = box(header, self.searchbar, box(self.viewport, self.sidebar, gap=0),
+        self.book = box(header, self.searchbar, box(touch_area, self.sidebar, gap=0),
                         self.progress, tools, vertical=True, gap=0)
         self.stack.add_child(self.book)
 
@@ -310,7 +321,7 @@ class Window(Adw.ApplicationWindow):
         if not finding:
             self.reset_hits()
         self.page, self.number = page, number
-        self.drag = self.pinch_origin = None
+        self.drag = self.pinch_origin = self.pan_origin = None
         self.jump.set_text(str(number))
         self.prev.set_sensitive(number > 1)
         self.next.set_sensitive(number < self.count)
@@ -375,10 +386,26 @@ class Window(Adw.ApplicationWindow):
             cr.rectangle(x, y, dx, dy)
             cr.fill()
 
+    def pan_begin(self, gesture, _x, _y):
+        if not self.document or self.pinch_origin is not None:
+            return
+        self.pan_origin = (self.viewport.get_hadjustment().get_value(),
+                           self.viewport.get_vadjustment().get_value())
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    def pan_update(self, _gesture, dx, dy):
+        if self.pan_origin is not None and self.pinch_origin is None:
+            x, y = self.pan_origin
+            self.viewport.get_hadjustment().set_value(x - dx)
+            self.viewport.get_vadjustment().set_value(y - dy)
+
+    def pan_end(self, *_):
+        self.pan_origin = None
+
     def pinch_begin(self, gesture, _sequence):
         if not self.document:
             return
-        self.drag = None
+        self.drag = self.pan_origin = None
         self.pinch_origin = self.scale
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
