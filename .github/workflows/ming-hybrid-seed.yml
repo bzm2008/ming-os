@@ -27,7 +27,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq 'split-lab-01' request
+          grep -Exq 'split-lab-0[12]' request
           if [[ -f package-lock.json ]]; then
             npm ci --no-audit --no-fund --include=optional
           else
@@ -48,7 +48,7 @@ jobs:
           set -Eeuo pipefail
           test "$RUNNER_TEMP" = /home/runner/work/_temp
           work="$(mktemp -d /tmp/ming-hybrid-XXXXXX)"
-          trap 'for x in identity.json report.json; do if [[ -f "$work/$x" ]]; then cp -f "$work/$x" "$RUNNER_TEMP/$x"; fi; done; for x in seed.log web.log browser-rtc.log browser-webseed.log native-tcp.log native-utp.log qdisc.json qdisc-after.json tx.log tracker-negative.txt tracker.log tracker-ws-negative.log seed-listeners.txt tracker-listeners.txt; do if [[ -f "$work/$x" ]]; then tail -c 200000 "$work/$x" > "$RUNNER_TEMP/$x"; fi; done' EXIT
+          trap 'for x in identity.json report.json; do if [[ -f "$work/$x" ]]; then cp -f "$work/$x" "$RUNNER_TEMP/$x"; fi; done; for x in seed.log web.log browser-rtc.log browser-webseed.log native-tcp.log native-utp.log qdisc.json qdisc-after.json tx.log tracker-negative.txt tracker.log tracker-ws-negative.log seed-listeners.txt tracker-listeners.txt tracker-interface.json; do if [[ -f "$work/$x" ]]; then tail -c 200000 "$work/$x" > "$RUNNER_TEMP/$x"; fi; done' EXIT
           chmod 700 "$work"
           node fixture.mjs "$work"
           openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/fixture.key" -out "$work/fixture.crt" -days 1             -subj /CN=ming-hybrid-fixture -addext 'subjectAltName=IP:10.206.23.1,IP:10.206.23.3'             -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
@@ -80,5 +80,6 @@ jobs:
             ${{ runner.temp }}/tracker-ws-negative.log
             ${{ runner.temp }}/seed-listeners.txt
             ${{ runner.temp }}/tracker-listeners.txt
+            ${{ runner.temp }}/tracker-interface.json
           if-no-files-found: warn
           retention-days: 14

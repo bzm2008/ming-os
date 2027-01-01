@@ -29,6 +29,7 @@ ns split-tracker tracker0 bt 10.206.23.3
 ! ip route | grep -q '^default'
 export MING_HYBRID_NETNS="$(ip netns exec split-seed readlink /proc/self/ns/net)"
 as(){ local n=$1;shift;ip netns exec "$n" setpriv --reuid "$uid" --regid "$gid" --clear-groups "$@"; }
+as_bg(){ local n=$1;shift;exec ip netns exec "$n" setpriv --reuid "$uid" --regid "$gid" --clear-groups "$@"; }
 seedns(){ ip netns exec split-seed "$@"; }
 readyevent(){ local file=$1 pid=$2 event=$3
   for _ in $(seq 1 390); do
@@ -45,12 +46,12 @@ cleanup(){
   wait || true
 }
 trap cleanup EXIT
-# Separate tracker process and interfaces, no seed data mounted in its cwd
-# access policy: tracker only receives allowlisted infohash, not data path.
-as split-tracker "$node" tracker-service.mjs --serve "$work/tracker-config.json" >"$work/tracker.log" 2>&1 & tracker=$!
+# Separate tracker process and network interfaces. Lab shares a disposable
+# filesystem, but tracker config only receives allowlisted infohash, no data path.
+as_bg split-tracker "$node" tracker-service.mjs --serve "$work/tracker-config.json" >"$work/tracker.log" 2>&1 & tracker=$!
 readyevent "$work/tracker.log" "$tracker" ready
-as split-seed "$node" service.mjs --serve "$work/config.json" >"$work/seed.log" 2>&1 & seed=$!
-as split-seed "$node" fixture-web.mjs "$work" >"$work/web.log" 2>&1 & web=$!
+as_bg split-seed "$node" service.mjs --serve "$work/config.json" >"$work/seed.log" 2>&1 & seed=$!
+as_bg split-seed "$node" fixture-web.mjs "$work" >"$work/web.log" 2>&1 & web=$!
 readyevent "$work/seed.log" "$seed" ready
 readyevent "$work/web.log" "$web" ready
 # The seed has no listener on 18081; the tracker has no 51440 TCP/UDP peer socket.
@@ -63,9 +64,9 @@ grep -Eq ':51440([[:space:]]|$)' "$work/seed-listeners.txt"
 seedns tc qdisc replace dev seed0 root tbf rate 100663296bit burst 256kb latency 150ms
 seedns tc -j -s qdisc show dev seed0 >"$work/qdisc.json"
 seedns /usr/bin/python3 -B sample-net.py "$work" >"$work/tx.log" 2>&1 & sampler=$!
-as split-client "$node" browser-test.mjs rtc-pair "$work" >"$work/browser-rtc.log" 2>&1 & browser=$!
+as_bg split-client "$node" browser-test.mjs rtc-pair "$work" >"$work/browser-rtc.log" 2>&1 & browser=$!
 readyevent "$work/browser-rtc.log" "$browser" rtc-ready
-as split-client /usr/bin/python3 -B native-test.py "$work" tcp >"$work/native-tcp.log" 2>&1 & native=$!
+as_bg split-client /usr/bin/python3 -B native-test.py "$work" tcp >"$work/native-tcp.log" 2>&1 & native=$!
 for _ in $(seq 1 600); do
   grep -q '"event":"wire".*"type":"tcpIncoming"' "$work/seed.log" && break
   kill -0 "$native" 2>/dev/null || { tail -20 "$work/native-tcp.log"; exit 13; }
@@ -82,6 +83,7 @@ touch "$work/stop-sampling";wait "$sampler";sampler=
 as split-client curl -fsS --cacert "$work/fixture.crt" 'https://10.206.23.3:18081/announce?info_hash=aaaaaaaaaaaaaaaaaaaa&peer_id=bbbbbbbbbbbbbbbbbbbb&port=45555&left=1&compact=1&uploaded=0&downloaded=0' >"$work/tracker-negative.txt"
 grep -q 'announce rejected' "$work/tracker-negative.txt"
 as split-client "$node" test-tracker-negative.mjs "$work" >"$work/tracker-ws-negative.log" 2>&1
+ip netns exec split-tracker ip -j -s link show dev tracker0 >"$work/tracker-interface.json"
 kill -TERM "$seed";wait "$seed";seed=
 kill -TERM "$web";wait "$web";web=
 kill -TERM "$tracker";wait "$tracker";tracker=
