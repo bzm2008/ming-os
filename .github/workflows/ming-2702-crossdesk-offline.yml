@@ -1,0 +1,68 @@
+name: Ming 27.0.2 CrossDesk Debian offline observation
+on:
+  push:
+    branches: [dot/2702-domestic-apps-next-20270101]
+    paths:
+      - .github/workflows/ming-2702-crossdesk-offline.yml
+      - tools/qa/domestic-entrypoints2702/crossdesk*.sh
+permissions:
+  contents: read
+jobs:
+  crossdesk:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-domestic-apps-next-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Fetch only the exact public standard amd64 DEB
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          install -d -m700 "$RUNNER_TEMP/crossdesk-input" "$RUNNER_TEMP/crossdesk-proof"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/crossdesk-proof/source.txt"
+          pkg="$RUNNER_TEMP/crossdesk-input/crossdesk.deb"
+          url='https://github.com/kunkundi/crossdesk/releases/download/v1.7.14-1-20261228/crossdesk-linux-amd64-v1.7.14-1-20261228.deb'
+          final="$(curl --proto '=https' --proto-redir '=https' --max-redirs 3 --max-filesize 25425612 \
+            --max-time 75 -fSsL -w '%{url_effective}' -o "$pkg" "$url")"
+          [[ "$final" == https://release-assets.githubusercontent.com/* ]]
+          test "$(stat -c %s "$pkg")" = 25425612
+          printf '%s  %s\n' 8aa1ef4078267e4dfe9da4e4a4754ccf5473ffdfd276102b5121204767198c59 "$pkg" | sha256sum --check --strict
+      - name: Build a clean Debian-only graphics and dependency lab
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 -t ming2702-crossdesk:lab - <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any -qq update \
+           && DEBIAN_FRONTEND=noninteractive apt-get -yqq --no-install-recommends install \
+             libc6 libstdc++6 libx11-6 libxext6 libxrender1 libxft2 libfribidi0 libxrandr2 libxfixes3 libxcursor1 libxi6 \
+             libxcb1 libxcb-randr0 libxcb-xtest0 libxcb-xinerama0 libxcb-shape0 libxcb-xkb1 libxkbcommon0 \
+             libxkbcommon-x11-0 libxcb-xfixes0 libxv1 libxtst6 libasound2t64 libsndio7.0 libxcb-shm0 libpulse0 \
+             libdrm2 libdbus-1-3 libsystemd0 libgl1 libgl1-mesa-dri libatspi2.0-0t64 libwayland-client0 \
+             libgtk-3-bin desktop-file-utils dbus-x11 xvfb xauth xdotool wmctrl openbox systemd \
+             python3 iproute2 procps fonts-dejavu-core fonts-noto-cjk ca-certificates passwd util-linux \
+           && useradd -mU -u 12001 -s /bin/bash mingcross
+          DOCKER
+      - name: Observe real fresh install, offline desktop launcher and removal
+        shell: bash
+        run: |
+          set -euo pipefail
+          # There is no published app port, credential, device, socket, host
+          # home or network interface exposed to the third-party app.
+          docker run --rm --init --network none --security-opt no-new-privileges \
+            --memory=3g --cpus=2 --pids-limit=220 --shm-size=128m \
+            --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT --cap-add KILL \
+            -v "$PWD/tools/qa/domestic-entrypoints2702:/qa:ro" \
+            -v "$RUNNER_TEMP/crossdesk-input:/input:ro" -v "$RUNNER_TEMP/crossdesk-proof:/proof:rw" \
+            ming2702-crossdesk:lab timeout --kill-after=8s 160s bash /qa/crossdesk.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-crossdesk-evidence-${{ github.sha }}
+          path: ${{ runner.temp }}/crossdesk-proof
+          if-no-files-found: error
+          retention-days: 7
