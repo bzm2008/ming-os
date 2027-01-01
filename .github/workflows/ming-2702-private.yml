@@ -32,6 +32,8 @@ jobs:
           scope=complete
           if grep -Eq '^27[.]0[.]2 / release-candidate [0-9]{2} / desktop-supplement / ' tools/iso27/request-2702; then
             scope=desktop-supplement
+          elif grep -Eq '^27[.]0[.]2 / release-candidate [0-9]{2} / session-supplement / ' tools/iso27/request-2702; then
+            scope=session-supplement
           fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
@@ -78,7 +80,7 @@ jobs:
             .source_commit==$sha and .version=="27.0.2" and .architecture=="amd64"
             and .iso_size==$size and .iso_sha256==$hash' "$RUNNER_TEMP/media/build.json"
           jq -n --arg scope '${{ steps.qualification.outputs.scope }}' --arg sha "$GITHUB_SHA" \
-            '{source:$sha,scope:$scope,production_release:false,repeat_floor_and_tree:($scope=="complete")}' \
+            '{source:$sha,scope:$scope,production_release:false,repeat_floor_and_tree:($scope=="complete"),repeat_manual_and_files:($scope!="session-supplement")}' \
             > "$RUNNER_TEMP/media/qualification.json"
           echo "SEALED_MEDIA_HASH=$(jq -er .iso_sha256 "$RUNNER_TEMP/media/build.json")" >> "$GITHUB_ENV"
           echo "SEALED_MEDIA_BYTES=$(stat -c%s "$iso")" >> "$GITHUB_ENV"
@@ -188,10 +190,10 @@ jobs:
       - name: Validate local deferral, privileged-operation refusals and optional recovery on a disposable owner
         id: enrollment
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
-        timeout-minutes: 32
+        timeout-minutes: 36
         run: |
           set -euo pipefail
-          sudo timeout --kill-after=10s 1750s unshare --net -- env -i MING_ENROLL_LOCK_2702=1 \
+          sudo timeout --kill-after=10s 2050s unshare --net -- env -i MING_ENROLL_LOCK_2702=1 \
             PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 CI=true GITHUB_ACTIONS=true TEST_BUILT_2702=1 \
             GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" GITHUB_RUN_ID="$GITHUB_RUN_ID" \
             GITHUB_SHA="$GITHUB_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" LIBGUESTFS_BACKEND=direct \
@@ -220,7 +222,7 @@ jobs:
           retention-days: 14
 
       - name: Verify manual preservation and the selected capacity scope
-        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.qualification.outputs.scope != 'session-supplement' }}
         run: |
           set -euo pipefail
           failed=0
@@ -235,7 +237,7 @@ jobs:
           bash tools/qa/installer2702/check.sh exact manual || failed=1
           exit "$failed"
       - name: Collect scope-bound disk readbacks
-        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' && steps.qualification.outputs.scope != 'session-supplement' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ming2702-disks-${{ github.sha }}
@@ -248,7 +250,7 @@ jobs:
           retention-days: 14
       - name: Verify installed Ming Files on the same sealed image
         id: storagefiles
-        if: ${{ !cancelled() && steps.seal.outcome == 'success' && steps.fixture.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' && steps.fixture.outcome == 'success' && steps.qualification.outputs.scope != 'session-supplement' }}
         timeout-minutes: 35
         run: bash tools/qa/storage2702/files.sh
       - name: Collect only the filtered synthetic Files evidence

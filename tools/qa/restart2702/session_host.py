@@ -30,6 +30,19 @@ def exit_evidence(g):
     names = g.ls(crash)
     result.update(observed=True, marker="running.marker" in names,
                   shell_logs=sum(n.startswith("shell-") and n.endswith(".log") for n in names))
+    # Export only counts of our six fixed, non-personal shutdown events.
+    fields = ('started', 'cleared', 'clear-failed', 'delay-acquired', 'delay-prepare', 'delay-unavailable')
+    result['lifecycle'] = {key:0 for key in fields}
+    for name in names:
+        if not name.startswith("shell-") or not name.endswith(".log"):
+            continue
+        file = crash + "/" + name
+        require(g.realpath(file)==file and g.is_file(file), "not a regular runtime log")
+        if g.filesize(file) > 65536:
+            continue
+        lines = g.read_file(file).splitlines()
+        for key in fields:
+            result['lifecycle'][key] += lines.count(("ming-shell shutdown: "+key).encode("ascii"))
     path = base + "/notifications.jsonl"
     count = 0
     if g.is_file(path):
