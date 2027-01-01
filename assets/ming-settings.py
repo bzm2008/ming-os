@@ -2155,7 +2155,7 @@ class MingSettings(Adw.ApplicationWindow):
                 "日期与时间": "时间同步 时间不准 时区 校时 时钟 NTP 自动 时间差 日期 双系统",
                 "声音与亮度": "音量 音频 耳机 静音 亮度 外接屏 显示器 背光 DDC 喇叭",
                 "存储": "空间 磁盘 容量 分区",
-                "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标 Dock 任务栏 程序坞 大小 透明度 青玉玻璃 三段式 一体式 经典式",
+                "外观与指针": "壁纸 背景 主题 字体 深色 触控板 鼠标 Dock 任务栏 程序坞 悬停 放大 大小 透明度 青玉玻璃 三段式 一体式 经典式",
                 "显示与无障碍": "缩放 屏幕 分辨率",
                 "关怀模式": "读屏 对比度 动效 大字",
                 "高级设置": "桌面轻量模式 老电脑 低内存 动效 省内存 麦克风 铭言 中州韵 拼音 输入法 合盖 电源 通知 免打扰 默认应用 启动项 软件源 镜像 兼容 Wine EXE MSI",
@@ -4831,6 +4831,9 @@ class MingSettings(Adw.ApplicationWindow):
                 ["自动", "紧凑", "标准", "大号", "自定义"], ["auto", "compact", "normal", "large", "custom"]))
             group.add(self.backend_scale_row("自定义图标", "逻辑像素", "dock.icon_size", 32, 96, 2, 38))
             group.add(self.backend_scale_row("不透明度", "35% 至 100%", "dock.opacity", 35, 100, 1, 94))
+            group.add(self.backend_switch_row("悬停放大图标",
+                "鼠标移到三段式或一体式任务栏的应用上时放大。轻量、关怀或关闭动效时暂停。",
+                "dock.zoom", True))
             box.append(group)
         self.appearance_loading = True
         self.appearance_controls = []

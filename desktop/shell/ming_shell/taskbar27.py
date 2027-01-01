@@ -10,6 +10,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk
 from . import dock, dock_model as model, jade27, layout27, panel, tokens, topbar_model, x11, sounds27
 from .desktop import ART, DesktopLayer, button, icon, map_surface, position
 from . import catalog27, dock_updates27, install_shortcuts, launcher_model, shell_model, status_collect, status_model
+from . import dock_hover27
 from .dock_reveal27 import FullscreenInput, Reveal
 from .dock_settings27 import sync_dnd, write_dnd, write_dock_options
 from .menus27 import PowerPanel, column, fade_in, focus_window, link_button, text
@@ -956,6 +957,8 @@ class Taskbar(dock.Dock):
         self.preview = None
         self.preferences = self._preferences(settings.get("dock"))
         self._appearance = jade27.appearance(settings)
+        self._hover_profile = dock_hover27.profile(settings)
+        self._magnifier = dock_hover27.Hover("off")
         self._text_settings = None
         self._text_listener = None
         self._text_pending = None
@@ -1091,6 +1094,8 @@ class Taskbar(dock.Dock):
         css += jade27.shell_css(self.night, self.preferences["opacity"], self.reduced,
                                 self._appearance, mode=self.glass_mode)
         css += "\n.ming27 .glass.classic { border-radius: 0; }"
+        self._magnifier.configure(self.plan, self._hover_profile)
+        css += dock_hover27.stylesheet(self.plan, self._hover_profile)
         return tokens.attach_window_css(
             "ming27", Gtk, Gdk, Gtk.CssProvider(), css,
             priority=Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)[0]
@@ -1110,9 +1115,11 @@ class Taskbar(dock.Dock):
             self.status.chosen = chosen
             self.status._layout_tiles()
         appearance = jade27.appearance(settings)
-        if (prefs, night, reduced, appearance) == (
-                self.preferences, self.night, self.reduced, self._appearance):
+        hover = dock_hover27.profile(settings)
+        if (prefs, night, reduced, appearance, hover) == (
+                self.preferences, self.night, self.reduced, self._appearance, self._hover_profile):
             return
+        self._hover_profile = hover
         self._appearance = appearance
         old = self.preferences
         self.preferences, self.night, self.reduced = prefs, night, reduced
@@ -1171,6 +1178,7 @@ class Taskbar(dock.Dock):
     def _build_content(self):
         self.window.remove_css_class("ming-dock")
         self.box = glass(self.window, 0)
+        self._magnifier.attach(self.box)
         from gi.repository import GObject
         target = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.COPY)
         target.connect("accept", lambda *_: bool(getattr(self.desktop, "grid", None)
@@ -1274,6 +1282,7 @@ class Taskbar(dock.Dock):
             popover = getattr(btn, "_dock_popover", None)
             if popover:
                 popover.unparent()
+        self._magnifier.clear()
         self._clear_box()
         self._buttons = []
         self.separator_before = None
@@ -1287,6 +1296,8 @@ class Taskbar(dock.Dock):
                 self.box.append(line)
                 self.separator_before = index
             widget = self._build_item(item, model.ItemSlot(index, 0, self.plan.icon))
+            if self.plan.mode != "classic":
+                widget.set_overflow(Gtk.Overflow.VISIBLE)
             widget.set_size_request(self.plan.stride, max(self.plan.hit, self.plan.icon + 12))
             self.box.append(widget)
             self._buttons.append(widget)
@@ -1308,6 +1319,10 @@ class Taskbar(dock.Dock):
         overlay = super()._build_item_content(item)
         overlay.get_child().set_valign(Gtk.Align.CENTER)
         overlay.get_child().set_halign(Gtk.Align.CENTER)
+        if self.plan.mode != "classic":
+            overlay.set_overflow(Gtk.Overflow.VISIBLE)
+            overlay.get_child().add_css_class("dock-art")
+            overlay.get_child().set_can_target(False)
         return overlay
 
     def open_app(self, name):
