@@ -99,8 +99,16 @@
       {"name": "Kimi", "sources": [["vendor-official", "kimi"]]},
       {"name": "豆包", "sources": [["vendor-official", "doubao"]]},
       {"name": "DeepSeek", "sources": [["vendor-official", "deepseek"]]},
+      {"name": "DeepSeek Harness", "aliases": ["DSH", "深度求索 Harness", "智能任务"], "sources": [["vendor-official", "deepseek-harness"]]},
+      {"name": "Kimi Code", "aliases": ["Kimi Code Desktop", "月之暗面 编程"], "sources": [["vendor-official", "kimi-code"]]},
       {"name": "千问", "sources": [["vendor-official", "qianwen"]]},
       {"name": "腾讯 ima", "sources": [["vendor-official", "ima"]]}
+    ],
+    "财经行情": [
+      {"name": "东方财富", "aliases": ["东财", "Eastmoney", "行情中心"], "sources": [["vendor-official", "eastmoney"]]},
+      {"name": "同花顺", "aliases": ["10jqka", "tonghuashun"], "sources": [["vendor-official", "tonghuashun"]]},
+      {"name": "大智慧", "aliases": ["dazhihui", "DZH"], "sources": [["vendor-official", "dazhihui"]]},
+      {"name": "通达信", "aliases": ["TDX", "tongdaxin"], "sources": [["vendor-official", "tongdaxin"]]}
     ],
     "网盘与下载": [
       {"name": "夸克网盘", "sources": [["vendor-official", "quark"]]},

@@ -1006,6 +1006,13 @@ VENDOR_REVIEWED_PAGES = {
     "crossdesk": "https://www.crossdesk.cn/",
     "dbeaver": "https://dbeaver.io/download/",
     "deepseek": "https://chat.deepseek.com/",
+    # Exact publisher pages only; no mutable package URL or trading handoff.
+    "deepseek-harness": "https://www.deepseek.com/zh/download/",
+    "kimi-code": "https://www.kimi.com/code/docs/kimi-code-desktop/getting-started.html",
+    "eastmoney": "https://quote.eastmoney.com/center/",
+    "tonghuashun": "https://download.10jqka.com.cn/ths/linux/",
+    "dazhihui": "https://www.gw.com.cn/",
+    "tongdaxin": "https://www.tdx.com.cn/",
     "dingtalk": "https://www.dingtalk.com/download",
     "doubao": "https://www.doubao.com/",
     "drawio-desktop": "https://github.com/jgraph/drawio-desktop/releases/tag/v33.0.9",
@@ -1070,6 +1077,7 @@ _VENDOR_PAGE_ROWS = frozenset({
     "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",
     "qwenwork", "rustdesk", "crossdesk", "kimi", "doubao", "deepseek",
     "qianwen", "ima", "youku", "iqiyi", "tencent-video", "seewo",
+    "deepseek-harness", "kimi-code", "eastmoney", "tonghuashun", "dazhihui", "tongdaxin",
     "chaoxing", "zhihuishu", "meitu", "jianying", "douyin", "pixso", "zwcad",
 })
 

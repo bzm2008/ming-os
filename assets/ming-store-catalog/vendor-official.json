@@ -228,6 +228,54 @@
       "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版，请自行核对上传资料和账号额度。"
     },
     {
+      "app_id": "deepseek-harness", "name": "DeepSeek Harness", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.deepseek.com/zh/download/", "link_role": "download",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "MIT 源码；发行包第三方组件及服务条款另审", "disabled_reason": "DeepSeek 官方提供 Linux x64 AppImage（不是 DEB），当前为候选版。程序可访问本地文件、执行工作任务并驻留后台；请先核对发行包与权限，商店暂不提供自动安装或启动。"
+    },
+    {
+      "app_id": "kimi-code", "name": "Kimi Code", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.kimi.com/code/docs/kimi-code-desktop/getting-started.html", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商许可及服务条款", "disabled_reason": "月之暗面官方提供 Linux x86_64 DEB、RPM 和 AppImage；与 Kimi 对话、Kimi Work 不同。安装权限、渲染隔离、自更新和本地工作区访问仍待验证，请自行查看官方下载页。商店不直装、不登录或接入模型费用。"
+    },
+    {
+      "app_id": "eastmoney", "name": "东方财富", "categories": ["财经行情"],
+      "vendor_homepage": "https://quote.eastmoney.com/center/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商网站及行情信息条款", "disabled_reason": "官方公开行情中心，可浏览市场行情及财经资讯。无已核实 Ming/Linux 原生客户端；商店不提供账户、开户、交易或投资建议。"
+    },
+    {
+      "app_id": "tonghuashun", "name": "同花顺", "categories": ["财经行情"],
+      "vendor_homepage": "https://download.10jqka.com.cn/ths/linux/", "link_role": "download",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商软件及行情信息许可", "disabled_reason": "厂商确有 Linux 桌面客户端，面向统信 UOS、银河麒麟 V10（x86_64/ARM64）。Ming OS 上尚未确认包格式、版本、安装安全和兼容性；商店仅显示官方下载说明，不自动安装或进行账户、委托、交易。"
+    },
+    {
+      "app_id": "dazhihui", "name": "大智慧", "categories": ["财经行情"],
+      "vendor_homepage": "https://www.gw.com.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商网站、软件和信息服务条款", "disabled_reason": "官方软件与金融资讯介绍页；电脑版公开下载要求为 Windows，无已核实通用 Linux 客户端。商店只提供官网，不能代同意风险提示、开户、登录或交易。"
+    },
+    {
+      "app_id": "tongdaxin", "name": "通达信", "categories": ["财经行情"],
+      "vendor_homepage": "https://www.tdx.com.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商网站、软件和信息服务条款", "disabled_reason": "官方行情软件与资料介绍页，无已核实面向 Ming OS 的普通 Linux 桌面客户端。商店不接入登录、交易客户端、账户密钥或投资建议。"
+    },
+    {
       "app_id": "qianwen", "name": "千问", "categories": ["AI效率"],
       "vendor_homepage": "https://www.qianwen.com/", "link_role": "web",
       "vendor_channel": "website", "availability": "website",
