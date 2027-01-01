@@ -316,6 +316,15 @@
       "license": "使用范围以厂商条款为准", "disabled_reason": "厂商帮助中心支持 Linux 浏览器访问；官方下载页未列通用 Linux 桌面包。网页版协同设计，账号和团队权限以厂商说明为准。"
     },
     {
+      "app_id": "lceda-pro", "name": "嘉立创EDA 专业版", "categories": ["创作设计"],
+      "vendor_homepage": "https://prodocs.lceda.cn/cn/faq/client-version/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "package_name": "", "version": null, "architectures": [], "dependencies": [],
+      "install_method": "website", "installation_mode": "website", "identity": {"type": "website"},
+      "enabled": false, "protected": true, "license": "厂商许可协议",
+      "disabled_reason": "厂商提供 Linux amd64 DEB。其安装脚本可能替换全局应用入口或请求重启；Ming OS 尚未完成安全和运行验收，仅提供官方下载页。"
+    },
+    {
       "app_id": "zwcad", "name": "中望CAD", "categories": ["创作设计"],
       "vendor_homepage": "https://www.zwsoft.cn/download", "link_role": "download",
       "vendor_channel": "official-other", "availability": "hold",

@@ -1020,6 +1020,7 @@ VENDOR_REVIEWED_PAGES = {
     "marktext": "https://github.com/marktext/marktext/releases/tag/v0.24.0",
     "meitu": "https://pc.meitu.com/",
     "pixso": "https://pixso.cn/",
+    "lceda-pro": "https://prodocs.lceda.cn/cn/faq/client-version/",
     "zwcad": "https://www.zwsoft.cn/download",
     "microsoft-edge": "https://www.microsoft.com/edge/download",
     "motrix": "https://github.com/agalwood/Motrix/releases/tag/v2.7.2",
@@ -1070,7 +1071,7 @@ _VENDOR_PAGE_ROWS = frozenset({
     "foxit", "sogou-pinyin", "thunder", "bilibili", "codebuddy", "trae",
     "qwenwork", "rustdesk", "crossdesk", "kimi", "doubao", "deepseek",
     "qianwen", "ima", "youku", "iqiyi", "tencent-video", "seewo",
-    "chaoxing", "zhihuishu", "meitu", "jianying", "douyin", "pixso", "zwcad",
+    "chaoxing", "zhihuishu", "meitu", "jianying", "douyin", "pixso", "zwcad", "lceda-pro",
 })
 
 

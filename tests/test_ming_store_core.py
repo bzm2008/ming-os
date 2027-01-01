@@ -823,16 +823,15 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        # Five reviewed official-download references (one was the previous
-        # Typora placeholder) add four distinct display rows, not installable
-        # entries. Source-backed includes website and hold variants.
-        counts = {"社交":8, "办公":14, "浏览器":5, "开发":11, "影音":12, "工具":11,
+        # These are display rows, not fully validated or installable package
+        # counts. Source-backed includes official websites and holds.
+        counts = {"社交":8, "办公":14, "浏览器":5, "开发":12, "影音":12, "工具":11,
                   "远程控制":4, "AI效率":10,
-                  "网盘与下载":7, "输入法与系统工具":5, "学习教育":4, "游戏":2, "设计":7}
+                  "网盘与下载":7, "输入法与系统工具":5, "学习教育":5, "游戏":2, "设计":10}
         entries = controller.featured_apps()
-        self.assertEqual(87, len(entries))
-        self.assertEqual(87, len({entry["name"] for entry in entries}))
-        self.assertEqual(75, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(91, len(entries))
+        self.assertEqual(91, len({entry["name"] for entry in entries}))
+        self.assertEqual(79, sum(bool(entry["sources"]) for entry in entries))
         self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():
