@@ -154,13 +154,78 @@ def c_locale_command(command):
     return [*C_LOCALE_PREFIX, *command]
 
 
+def wifi_rfkill_state(output):
+    """Do not treat one radio's switch as the state of every radio."""
+    output = output or ""
+    blocks = re.split(r"(?m)^\d+:\s*[^\n]+:\s*Wireless LAN\s*$", output)[1:]
+    states = []
+    for block in blocks:
+        soft = re.search(r"Soft blocked:\s*(yes|no)\b", block, re.I)
+        hard = re.search(r"Hard blocked:\s*(yes|no)\b", block, re.I)
+        if not (soft and hard):
+            # Keep the previous conservative behavior on incomplete probes.
+            states = []
+            break
+        states.append("yes" in (soft.group(1).lower(), hard.group(1).lower()))
+    if states:
+        return all(states), any(states) and not all(states)
+    return bool(re.search(r"(?:Soft|Hard) blocked:\s*yes", output, re.I)), False
+
+
+def usb_diagnostic_evidence(wireless, suspicious, inventory, topology):
+    """Join USB enumeration and interface drivers by Bus/Device, not brand.
+
+    A USB product descriptor or a bound composite interface is not proof of
+    a working WLAN. Keep uncertain devices distinct from recognized hints.
+    """
+    drivers = {}
+    bus = None
+    for line in (topology or "").splitlines():
+        root = re.match(r"^\s*/:\s*Bus\s+(\d+)\.", line)
+        if root:
+            bus = int(root.group(1))
+        device = re.search(r"\bDev\s+(\d+),\s*If\s+\d+,.*?\bDriver=([^,]*)", line)
+        if bus is not None and device:
+            driver = device.group(2).strip()
+            drivers.setdefault((bus, int(device.group(1))), set()).add(
+                driver if driver not in ("", "[none]", "(none)") else None)
+
+    records = {}
+    for kind, output in (("wireless_hint", wireless),
+                         ("suspected_network", suspicious),
+                         ("enumerated_only", inventory)):
+        for line in (output or "").splitlines():
+            match = re.match(r"^Bus\s+(\d+)\s+Device\s+(\d+):\s+ID\s+"
+                             r"([0-9a-f]{4}:[0-9a-f]{4})(?:\s+(.*))?$", line, re.I)
+            if not match:
+                continue
+            key = (int(match.group(1)), int(match.group(2)))
+            if key in records:
+                continue
+            bound = drivers.get(key, set())
+            records[key] = {
+                "bus": key[0],
+                "device": key[1],
+                "id": match.group(3).lower(),
+                "description": (match.group(4) or "")[:120],
+                "kind": kind,
+                "drivers": sorted(driver for driver in bound if driver),
+                "unbound_interface": None in bound,
+                "driver_probe_available": bool(bound),
+            }
+    return list(records.values())
+
+
 def classify_wifi(
         wifi_devices, pci_output, usb_output, rfkill_output,
         firmware_output, network_error="", hardware_probes_ok=True,
-        suspicious_usb_output=""):
+        suspicious_usb_output="", usb_inventory_output="", usb_tree_output=""):
     hardware_found = bool(wifi_devices or pci_output.strip() or usb_output.strip())
-    blocked = bool(re.search(
-        r"(?:Soft|Hard) blocked:\s*yes", rfkill_output or "", re.I))
+    blocked, partially_blocked = wifi_rfkill_state(rfkill_output)
+    usb_evidence = usb_diagnostic_evidence(
+        usb_output, suspicious_usb_output, usb_inventory_output, usb_tree_output)
+    usb_bound = any(item["kind"] == "wireless_hint" and item["drivers"]
+                    for item in usb_evidence)
     firmware_policy = "redistributable_or_unknown"
     action = "none"
     # lspci reports the BCMA PCI transport independently of the b43 radio
@@ -170,7 +235,15 @@ def classify_wifi(
         r"^[^\s].*\[14e4:4359\][^\n]*(?:\n[ \t]+[^\n]*)*", pci_output, re.I | re.M)
     bridge_bound = bcm43228 and re.search(
         r"Kernel driver in use:\s*bcma-pci-bridge\b", bcm43228.group(), re.I)
-    b43_missing = bool(re.search(
+    # Journal entries cover the whole boot, possibly including a removed
+    # device. Never apply an old b43 message to an unrelated USB adapter.
+    broadcom_pci = bool(re.search(
+        r"\bBroadcom\b|\[14e4:[0-9a-f]{4}\]", pci_output, re.I))
+    if not broadcom_pci:
+        firmware_output = "\n".join(
+            line for line in (firmware_output or "").splitlines()
+            if not re.search(r"\bb43(?:-open)?(?:[-/:\s]|$)", line, re.I))
+    b43_missing = bool(broadcom_pci and re.search(
         r'\bb43(?:-open)?/[^"\s]+\.fw\b', firmware_output or "", re.I))
 
     if not hardware_found:
@@ -186,7 +259,7 @@ def classify_wifi(
         else:
             state = "no_hardware"
             title = "未检测到无线网卡"
-            detail = "当前设备没有可供 NetworkManager 使用的无线硬件。"
+            detail = "当前未发现可确认的无线设备或 NetworkManager 无线接口。"
     elif blocked:
         state = "rfkill_blocked"
         title = "无线网卡已被禁用"
@@ -214,6 +287,11 @@ def classify_wifi(
         state = "driver_interface_missing"
         title = "无线硬件已绑定 PCI 驱动，尚无可用无线接口"
         detail = pci_output.strip()
+    elif usb_bound:
+        state = "driver_interface_missing"
+        title = "USB 无线候选设备已有驱动绑定，尚无可用无线接口"
+        detail = ("USB 枚举及接口驱动绑定不等于已经建立无线网络接口；"
+                  "需要核对具体设备和 NetworkManager 状态。")
     else:
         state = "driver_missing"
         title = "无线硬件未绑定可用驱动"
@@ -227,13 +305,45 @@ def classify_wifi(
         if b43_missing:
             state = "firmware_external_required"
             title = "Broadcom b43 固件缺失"
-            detail = "已发现 b43 固件加载失败：" + firmware_output.strip()
+            detail = ("本次开机日志中发现 b43 固件加载失败记录（并不确认当前仍缺失）："
+                      + firmware_output.strip())
         elif bcm43228 and not bridge_bound:
             detail += "\nBCM43228 受 Linux b43 支持，仍需检查当前设备和固件；不能仅凭 PCI 设备确认可用。"
         detail += ("\n该固件不可内置到公开 ISO。请使用有线网络或 USB 网络共享，"
                    "通过 Debian contrib 的 firmware-b43-installer 为本机获取，"
                    "安装后重启、重新检测无线接口。")
 
+    if partially_blocked:
+        detail += ("\n部分无线射频被 rfkill 阻止，另有未阻止的记录；"
+                   "不能将一张网卡的阻止状态套用到全部网卡。")
+    if wifi_devices and state != "ready":
+        detail += "\nNetworkManager 无线接口：" + "，".join(
+            "%s (%s)" % item for item in wifi_devices)
+    if usb_evidence:
+        hints = [item for item in usb_evidence if item["kind"] != "enumerated_only"]
+        # Never hide USB evidence merely because the PCI b43 branch won the
+        # summary. More opaque USB IDs stay explicitly unclassified.
+        for item in hints[:4]:
+            label = ("USB 无线设备线索" if item["kind"] == "wireless_hint"
+                     else "USB 疑似网络设备（不能确认是无线网卡）")
+            binding = "驱动信息未确认"
+            if item["drivers"]:
+                binding = "接口驱动：" + "、".join(item["drivers"])
+                if item["unbound_interface"]:
+                    binding += "，另有未绑定接口"
+            elif item["unbound_interface"]:
+                binding = "接口驱动未绑定"
+            detail += "\n%s：%s %s（%s）" % (
+                label, item["id"], item["description"], binding)
+        other = [item["id"] for item in usb_evidence
+                 if item["kind"] == "enumerated_only"]
+        if other and state != "ready":
+            detail += "\n其他 USB 枚举 ID（类型未确认）：" + "、".join(other[:12])
+            if len(other) > 12:
+                detail += "…"
+        if hints or (other and state != "ready"):
+            detail += ("\nUSB 枚举或驱动绑定不代表无线接口可用；"
+                       "以上 PCI/b43 固件诊断不能代替 USB 网卡诊断。")
     if network_error:
         detail = "%s NetworkManager: %s" % (detail, network_error)
     return {
@@ -244,6 +354,8 @@ def classify_wifi(
         "title": title,
         "detail": detail,
         "devices": [name for name, _state in wifi_devices],
+        "usb_diagnostics": usb_evidence,
+        "rfkill_partially_blocked": partially_blocked,
         "action": action,
         "firmware_policy": firmware_policy,
         "firmware_missing_confirmed": b43_missing and state == "firmware_external_required",
@@ -1252,7 +1364,8 @@ class DeviceController:
 
     @staticmethod
     def _wireless_usb(output):
-        description = re.compile(r"wireless|wi-?fi|802\.11|\bwlan\b", re.I)
+        description = re.compile(
+            r"\b(?:wi-?fi|802\.11[a-z]{0,2}|wlan|wireless\s+(?:lan|network))\b", re.I)
         trusted_ids = {"2357:011e"}
         wireless = []
         for line in (output or "").splitlines():
@@ -1266,7 +1379,7 @@ class DeviceController:
     def _suspicious_wireless_usb(output):
         evidence = re.compile(
             r"\b(?:network\s+(?:adapter|controller)|ethernet\s+(?:adapter|controller)|"
-            r"usb\s+nic)\b|\brtl\d+(?:au|bu|cu|eu)\b",
+            r"usb\s+nic|wireless\s+adapter)\b|\brtl\d+(?:au|bu|cu|eu)\b",
             re.I,
         )
         return "\n".join(
@@ -1293,6 +1406,7 @@ class DeviceController:
 
         pci_rc, pci_all, _pci_error = self._run_c(["lspci", "-nnk"])
         usb_rc, usb_all, _usb_error = self._run_c(["lsusb"])
+        tree_rc, usb_tree, _tree_error = self._run_c(["lsusb", "-t"])
         _rfkill_rc, rfkill_output, _rfkill_error = self._run_c(
             [RFKILL, "list", "wifi"])
         _fw_rc, firmware_output, _fw_error = self._run_c([
@@ -1309,6 +1423,8 @@ class DeviceController:
             network_error=(nm_error if nm_rc != 0 else ""),
             hardware_probes_ok=nm_rc == 0 and pci_rc == 0 and usb_rc == 0,
             suspicious_usb_output=self._suspicious_wireless_usb(usb_all),
+            usb_inventory_output=usb_all if usb_rc == 0 else "",
+            usb_tree_output=usb_tree if tree_rc == 0 else "",
         )
 
     def wifi_scan(self):

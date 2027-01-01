@@ -90,6 +90,118 @@ class WifiClassificationTests(unittest.TestCase):
         snapshot.update(overrides)
         return self.device.classify_wifi(**snapshot)
 
+    MIXED_RFKILL = ("0: phy0: Wireless LAN\n\tSoft blocked: no\n\tHard blocked: yes\n"
+                    "1: phy1: Wireless LAN\n\tSoft blocked: no\n\tHard blocked: no")
+
+    def test_internal_block_does_not_hide_independent_usable_usb_interface(self):
+        status = self.classify(
+            pci_output=self.DELL_BCM43228,
+            usb_output="Bus 001 Device 006: ID abcd:1234 USB Wi-Fi Adapter",
+            rfkill_output=self.MIXED_RFKILL,
+            wifi_devices=[("wlan0", "unavailable"), ("wlx0123", "disconnected")])
+        self.assertEqual("ready", status["state"])
+        self.assertTrue(status["available"])
+        self.assertEqual("none", status["action"])
+        self.assertIn("部分", status["detail"])
+        self.assertIn("abcd:1234", status["detail"])
+
+    def test_mixed_rfkill_without_any_usable_interface_is_not_all_blocked(self):
+        status = self.classify(
+            pci_output=self.DELL_BCM43228,
+            rfkill_output=self.MIXED_RFKILL,
+            wifi_devices=[("wlan0", "unavailable"), ("wlx0123", "unavailable")])
+        self.assertFalse(status["available"])
+        self.assertNotEqual("rfkill_blocked", status["state"])
+        self.assertIn("部分", status["detail"])
+
+    def test_all_explicit_rfkill_entries_still_block(self):
+        status = self.classify(
+            wifi_devices=[("wlan0", "disconnected"), ("wlx0123", "disconnected")],
+            rfkill_output=self.MIXED_RFKILL.replace("Hard blocked: no", "Hard blocked: yes"))
+        self.assertFalse(status["available"])
+        self.assertEqual("rfkill_blocked", status["state"])
+
+    def test_interface_driver_topology_uses_both_bus_and_device_number(self):
+        usb = ("Bus 001 Device 006: ID abcd:1234 USB 802.11n NIC\n"
+               "Bus 002 Device 006: ID abcd:2345 USB Wi-Fi Adapter")
+        recognized = self.device.DeviceController._wireless_usb(usb)
+        status = self.classify(
+            usb_output=recognized, usb_inventory_output=usb,
+            usb_tree_output=
+            "/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+            "    |__ Port 003: Dev 006, If 0, Class=Vendor Specific Class, Driver=[none], 480M\n"
+            "/:  Bus 002.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+            "    |__ Port 004: Dev 006, If 0, Class=Vendor Specific Class, Driver=test_radio, 480M\n"
+            "    |__ Port 004: Dev 006, If 1, Class=Vendor Specific Class, Driver=[none], 480M")
+        by_id = {record["id"]: record for record in status["usb_diagnostics"]}
+        self.assertEqual("wireless_hint", by_id["abcd:1234"]["kind"])
+        self.assertEqual([], by_id["abcd:1234"]["drivers"])
+        self.assertTrue(by_id["abcd:1234"]["unbound_interface"])
+        self.assertEqual(["test_radio"], by_id["abcd:2345"]["drivers"])
+        self.assertTrue(by_id["abcd:2345"]["unbound_interface"])
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertFalse(status["available"])
+
+    def test_incomplete_rfkill_probe_never_assumes_an_unblocked_radio(self):
+        status = self.classify(
+            wifi_devices=[("wlan0", "disconnected")],
+            rfkill_output=self.MIXED_RFKILL.removesuffix("Hard blocked: no"))
+        self.assertFalse(status["available"])
+        self.assertEqual("rfkill_blocked", status["state"])
+
+    def test_current_b43_bridge_and_usb_candidate_remain_separate(self):
+        runner = FakeRunner({
+            ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"): (0, "", ""),
+            ("lspci", "-nnk"): (0, self.DELL_BCM43228, ""),
+            ("lsusb",): (0, "Bus 001 Device 006: ID abcd:1234 USB 802.11 Adapter", ""),
+            ("lsusb", "-t"): (0, "/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n    |__ Port 003: Dev 006, If 0, Class=Vendor Specific Class, Driver=[none], 480M", ""),
+            ("/usr/sbin/rfkill", "list", "wifi"): (0, "", ""),
+            ("journalctl", "-k", "-b", "--no-pager", "-g",
+             "firmware.*(failed|missing|not found)|failed to load.*firmware",
+             "-n", "8"): (0, "", ""),
+        })
+        status = self.device.DeviceController(runner=runner).wifi_status()
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertFalse(status["firmware_missing_confirmed"])
+        self.assertEqual("firmware-b43-installer", status["firmware_install_app_id"])
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertIn("未绑定", status["detail"])
+        self.assertIn("不代表", status["detail"])
+
+    def test_suspicious_usb_visible_alongside_b43_without_claiming_wifi(self):
+        status = self.classify(pci_output=self.DELL_BCM43228,
+                               suspicious_usb_output="Bus 001 Device 006: ID abcd:1234 USB Network Adapter")
+        self.assertEqual("driver_interface_missing", status["state"])
+        self.assertIn("疑似", status["detail"])
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertIn("不能确认", status["detail"])
+
+    def test_old_b43_log_does_not_authorize_b43_help_for_usb_only(self):
+        status = self.classify(
+            usb_output="Bus 001 Device 006: ID abcd:1234 USB Wi-Fi Adapter",
+            firmware_output='b43-phy0 ERROR: Firmware file "b43/ucode30_mimo.fw" not found')
+        self.assertEqual("driver_missing", status["state"])
+        self.assertEqual("none", status["action"])
+        self.assertIsNone(status["firmware_install_app_id"])
+        self.assertFalse(status["firmware_missing_confirmed"])
+
+    def test_wireless_keyboard_description_does_not_certify_wifi(self):
+        usb = self.device.DeviceController._wireless_usb(
+            "Bus 001 Device 005: ID abcd:4321 USB Wireless Keyboard")
+        self.assertEqual("", usb)
+
+    def test_opaque_usb_enumeration_is_visible_without_claiming_wireless(self):
+        runner = FakeRunner({
+            ("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"): (0, "", ""),
+            ("lspci", "-nnk"): (0, self.DELL_BCM43228, ""),
+            ("lsusb",): (0, "Bus 001 Device 006: ID abcd:1234 USB Device", ""),
+            ("lsusb", "-t"): (0, "", ""),
+        })
+        status = self.device.DeviceController(runner=runner).wifi_status()
+        self.assertIn("abcd:1234", status["detail"])
+        self.assertIn("不代表", status["detail"])
+        self.assertEqual("driver_interface_missing", status["state"])
+
     def test_no_wireless_hardware_is_not_reported_as_driver_failure(self):
         status = self.classify()
         self.assertEqual("no_hardware", status["state"])
