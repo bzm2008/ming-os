@@ -48,7 +48,7 @@ from . import shell_service as shell_service_mod  # noqa: E402
 from . import tokens as tokens_mod             # noqa: E402
 from . import x11 as x11_mod                   # noqa: E402
 from . import oobe_launch as oobe_launch_mod  # noqa: E402
-from .app import APP_ID, APP_NAME, _log        # noqa: E402
+from .app import APP_ID, APP_NAME, _log, run_until_terminated  # noqa: E402
 from .panel import TopBar                      # noqa: E402
 
 
@@ -1235,4 +1235,4 @@ def run_application(argv=None, server=None):
     # Gtk.Application.run 需要 argv[0]（程序名）。这里补一个稳定的名字，
     # 避免把 python3 的路径透出去（影响 WM_CLASS / 单实例诊断）。
     args = [APP_NAME] + list(argv or [])
-    return app.run(args)
+    return run_until_terminated(app, args, GLib)

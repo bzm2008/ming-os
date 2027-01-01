@@ -27,6 +27,7 @@
 import errno
 import fcntl
 import os
+import signal
 import sys
 
 from . import ipc as ipc_mod
@@ -167,6 +168,22 @@ Ming OS 的桌面外壳（单实例单进程）：顶栏 +（后续）dock / 桌
 
 def version_text():
     return "%s %s" % (APP_NAME, VERSION)
+
+
+def run_until_terminated(app, args, glib):
+    """Let the application finish its normal shutdown when the session sends TERM."""
+    def request_quit():
+        _log("received SIGTERM; requesting graceful shutdown")
+        app.quit()
+        # Keep the signal source installed until run() actually returns. A second
+        # TERM during cleanup must not restore the default signal disposition.
+        return glib.SOURCE_CONTINUE
+
+    source = glib.unix_signal_add(glib.PRIORITY_HIGH, signal.SIGTERM, request_quit)
+    try:
+        return app.run(args)
+    finally:
+        glib.source_remove(source)
 
 
 def main(argv=None):
