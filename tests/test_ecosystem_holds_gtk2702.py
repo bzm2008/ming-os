@@ -9,6 +9,14 @@ import test_ecosystem_market_gtk2702 as integrated
 class ExplicitHoldsGTK(integrated.IntegratedMarketGTK):
     test_cross_domain_routes = None
 
+    def test_three_release_catalog_display_holds(self):
+        self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
+        for index, (key, query) in enumerate(integrated.APT_DETAILS):
+            self.record_case("apt:" + key, self.apt_case, index, key, query)
+        self.assertFalse(self.report["errors"], self.report["errors"])
+        self.assertEqual(set(self.report["apt_details"]), {"librecad", "thonny", "kdenlive"})
+        self.report["scenario_completed"] = True
+
     def test_three_changed_warnings(self):
         self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
         for index, (key, query) in enumerate(integrated.APT_DETAILS):

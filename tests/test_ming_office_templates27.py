@@ -161,12 +161,11 @@ def test_missing_hardlinks_does_not_leave_partial_output_on_cancel(generated, tm
     assert not list(tmp_path.glob(".ming-office-*"))
 
 
-def test_files_background_actions_create_real_file_in_open_directory(generated, tmp_path):
+@pytest.fixture
+def files_background_actions(generated, tmp_path):
     import ast
     from functools import partial
     from types import SimpleNamespace
-
-    from openpyxl import load_workbook
 
     office, _ = generated
     source = ROOT / "assets/ming-files.py"
@@ -174,8 +173,8 @@ def test_files_background_actions_create_real_file_in_open_directory(generated, 
     window = next(node for node in ast.walk(tree)
                   if isinstance(node, ast.ClassDef) and node.name == "MingFiles")
     methods = [node for node in window.body if getattr(node, "name", None)
-               in ("_write_uri", "_show_background_menu", "_new_office_file")]
-    menu, reloads, notices = {}, [], []
+               in ("_write_uri", "_show_background_menu", "_new_office_file", "_live_location")]
+    menu, reloads, notices, tasks = {}, [], [], []
 
     class Widget:
         def __init__(self, **kwargs):
@@ -201,14 +200,26 @@ def test_files_background_actions_create_real_file_in_open_directory(generated, 
     window = SimpleNamespace(has_location=True, pending_query=False, clipboard_uri=None,
                              toast=notices.append, reload=lambda: reloads.append(True),
                              model=SimpleNamespace(current_uri=source_uri),
+                             # Match MingFiles.__init__; these are security state,
+                             # not substitutes for the actual guard methods.
+                             _disk_guards={}, _readonly_points=set(), current_popover=None,
                              _new_file_dialog=lambda: None, _new_folder_dialog=lambda: None)
 
     def run_task(_title, job, done):
+        tasks.append(_title)
         done(job(SimpleNamespace(raise_if_cancelled=lambda: None), None))
 
     window._storage_task = run_task
     window._write_uri = partial(scope["_write_uri"], window)
+    window._live_location = partial(scope["_live_location"], window)
     window._new_office_file = partial(scope["_new_office_file"], window)
+    return scope, window, dest, menu, notices, reloads, tasks
+
+
+def test_files_background_actions_create_real_file_in_open_directory(files_background_actions):
+    from openpyxl import load_workbook
+
+    scope, window, dest, menu, notices, reloads, tasks = files_background_actions
     scope["_show_background_menu"](window, object(), 21, 12)
     assert not list(dest.glob("*.xlsx"))
     menu["新建 Excel 表格"]()
@@ -216,8 +227,35 @@ def test_files_background_actions_create_real_file_in_open_directory(generated, 
     assert load_workbook(filename).active["A1"].value is None
     assert filename.stat().st_mode & 0o777 == 0o600
     assert "新建表格.xlsx" in notices[-1] and reloads == [True]
+    assert tasks == ["正在新建办公文件"]
 
     menu.clear()
     window.model.current_uri = "smb://not-a-local-path/"
     scope["_show_background_menu"](window, object(), 3, 4)
     assert "新建 Excel 表格" not in menu
+
+
+def test_files_background_actions_refuse_readonly_directory_and_parent(files_background_actions):
+    scope, window, dest, menu, notices, reloads, tasks = files_background_actions
+    original = dest / "keep.txt"
+    original.write_bytes(b"existing data must remain unchanged")
+    original_mode = original.stat().st_mode
+    for readonly in (dest, dest.parent):
+        # An action offered while writable may still be held by the user
+        # when the underlying volume becomes read-only. Do not bypass the
+        # living policy gate just because the old popover exists.
+        window._readonly_points.clear()
+        menu.clear()
+        scope["_show_background_menu"](window, object(), 21, 12)
+        stale = menu["新建 Excel 表格"]
+        window._readonly_points.add(readonly)
+        menu.clear()
+        window.current_popover = None
+        assert window._write_uri() is None
+        scope["_show_background_menu"](window, object(), 3, 4)
+        assert not menu and window.current_popover is None
+        stale()
+        assert not tasks and not reloads
+        assert list(dest.iterdir()) == [original]
+        assert original.read_bytes() == b"existing data must remain unchanged"
+        assert original.stat().st_mode == original_mode
