@@ -1,0 +1,59 @@
+name: Ming 27.0.2 native Dock hover pixels
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/dock2702/request']
+permissions:
+  contents: read
+jobs:
+  frames:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        gib: [2, 4]
+    container:
+      image: debian:13
+      options: --memory=${{ matrix.gib }}g --memory-swap=${{ matrix.gib }}g
+    steps:
+      - name: Install Debian 13 GTK4 software display
+        run: |
+          apt-get -qq -o Acquire::Retries=3 update
+          DEBIAN_FRONTEND=noninteractive apt-get install -yqq --no-install-recommends \
+            git ca-certificates python3 python3-gi python3-gi-cairo python3-pil python3-xlib \
+            gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-gdkpixbuf-2.0 librsvg2-common gsettings-desktop-schemas \
+            at-spi2-core libglib2.0-bin adwaita-icon-theme fonts-noto-cjk dbus-x11 xvfb xauth
+          useradd -m -s /bin/bash docklab
+          install -d -m700 -o docklab -g docklab /home/docklab/proof
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Measure actual pointer input, pixels, hit boxes and minimize anchors
+        shell: bash
+        env:
+          TEST_GIB: ${{ matrix.gib }}
+        run: |
+          set -euo pipefail
+          mode=automatic
+          [[ "$TEST_GIB" == 2 ]] && mode=no-render-node
+          failed=0
+          for layout in split unified classic; do
+            for scale in 1 2; do
+              home="/home/docklab/$layout-$scale"
+              install -d -m700 -o docklab -g docklab "$home"
+              runuser -u docklab -- env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$home" XDG_RUNTIME_DIR="$home" \
+                MING_DISPOSABLE_DOCK=1 MING_SESSION_DISABLE_POWER_SYSCALL=1 GDK_BACKEND=x11 GSK_RENDERER=cairo \
+                GDK_SCALE="$scale" MING_UI_RENDER_MODE="$mode" SOURCE_SHA="$GITHUB_SHA" TEST_GIB="$TEST_GIB" \
+                xvfb-run -a -s "-screen 0 $((1366*scale))x$((768*scale))x24 -nolisten tcp" dbus-run-session -- \
+                python3 -IB tools/qa/dock2702/frames.py "$layout" || failed=1
+            done
+          done
+          test "$failed" = 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2702-dock-${{ matrix.gib }}GiB
+          path: /home/docklab/proof
+          retention-days: 14
