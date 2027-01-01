@@ -31,6 +31,7 @@ DAILY = (
     "tencent-video", "douyin", "steam-installer", "blender", "meitu", "pixso", "zwcad", "vscode",
     "seewo", "chaoxing", "zhihuishu", "jianying",
     "quark-browser", "qq-browser", "360-secure-browser", "uc-browser", "uc-drive", "weiyun", "115life",
+    "china-mobile-cloud", "123-cloud",
 )
 _PRIORITY = {key: n for n, key in enumerate(DAILY)}
 
@@ -138,6 +139,8 @@ _add((CLOUD,), (
     ("uc-drive", "网盘存储与分享", "UC网盘 UC云盘 uc drive ucdrive ucwangpan ucwp"),
     ("weiyun", "网盘存储与分享", "腾讯微云 微云 腾讯网盘 微云网盘 weiyun tengxunweiyun txwy"),
     ("115life", "网盘存储与分享", "115生活 115网盘 115云盘 115life 115wangpan"),
+    ("china-mobile-cloud", "网盘存储与分享", "中国移动 云盘 移动云盘 移动彩云 和彩云 139云盘 zhongguoyidongyunpan yidongyunpan ydcaiyun hecaiyun"),
+    ("123-cloud", "网盘存储与分享", "123网盘 123云盘 一二三云盘 123pan 123wangpan 123yunpan yiersanyunpan"),
     ("nutstore", "网盘同步", "坚果云 坚果网盘 jianguoyun jgy"),
     ("tianyi-cloud", "网盘存储与分享", "中国电信 天翼云盘 tianyiyunpan tyyp cloud189"),
     ("thunder", "下载管理", "迅雷 xunlei xl"),

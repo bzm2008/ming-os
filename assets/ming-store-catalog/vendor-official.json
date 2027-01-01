@@ -32,7 +32,7 @@
       "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://pan.baidu.com/download",
-      "installation_note": "可从百度官网下载 Linux DEB 后交给本地安装器检查。尚未核实当前分发路径和软件包摘要。",
+      "installation_note": "可从百度官网下载 Linux DEB 后交给本地安装器检查。官方源取包未通过复核，未验证运行能力，商店不代为下载。",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
@@ -129,7 +129,7 @@
       "vendor_channel": "official-other", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商提供麒麟、统信等信创版本。通用 Linux 兼容性、签名与使用许可待核实。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官方公开页提供信创预览试用版，不等同于通用 Linux 版。铭 OS 兼容性及使用许可仍待核实。"
     },
     {
       "app_id": "uc-browser", "name": "UC浏览器", "categories": ["浏览器"],
@@ -156,12 +156,60 @@
       "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器中登录腾讯微云，未确认原生 Linux 客户端。"
     },
     {
+      "app_id": "china-mobile-cloud",
+      "name": "中国移动云盘",
+      "categories": [
+        "网盘与下载"
+      ],
+      "vendor_homepage": "https://yun.139.com/w/",
+      "link_role": "web",
+      "vendor_channel": "website",
+      "availability": "website",
+      "install_method": "website",
+      "installation_mode": "website",
+      "enabled": false,
+      "protected": true,
+      "package_name": "",
+      "version": null,
+      "architectures": [],
+      "dependencies": [],
+      "identity": {
+        "type": "website"
+      },
+      "license": "使用范围以厂商条款为准",
+      "disabled_reason": "中国移动官方网页版，可在浏览器登录管理个人云盘。未确认铭 OS 原生安装包。"
+    },
+    {
+      "app_id": "123-cloud",
+      "name": "123云盘",
+      "categories": [
+        "网盘与下载"
+      ],
+      "vendor_homepage": "https://yun.123pan.cn/",
+      "link_role": "web",
+      "vendor_channel": "website",
+      "availability": "website",
+      "install_method": "website",
+      "installation_mode": "website",
+      "enabled": false,
+      "protected": true,
+      "package_name": "",
+      "version": null,
+      "architectures": [],
+      "dependencies": [],
+      "identity": {
+        "type": "website"
+      },
+      "license": "使用范围以厂商条款为准",
+      "disabled_reason": "123云盘官网链接的个人网页版。未确认铭 OS 原生安装包。"
+    },
+    {
       "app_id": "115life", "name": "115生活", "categories": ["网盘与下载"],
       "vendor_homepage": "https://115.com/115/T988755.html", "link_role": "download",
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商提供 amd64 DEB。尚未完成在铭 OS 上的测试，暂不提供商店安装。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商提供 amd64 DEB。隔离首启观察到应用入口及文件关联被改写，未通过完整验收，商店暂不提供安装。"
     },
     {
       "app_id": "alipan", "name": "阿里云盘", "categories": ["网盘与下载"],
@@ -253,11 +301,11 @@
     },
     {
       "app_id": "crossdesk", "name": "CrossDesk", "categories": ["远程控制"],
-      "vendor_homepage": "https://www.crossdesk.cn/", "link_role": "publisher",
-      "vendor_channel": "website", "availability": "website",
+      "vendor_homepage": "https://www.crossdesk.cn/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供项目官网。Linux 客户端和远控授权尚未验证。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "项目提供标准 Linux DEB。后台服务及远控权限尚未通过铭 OS 验证，商店暂不提供安装。"
     },
     {
       "app_id": "kimi", "name": "Kimi", "categories": ["AI效率"],

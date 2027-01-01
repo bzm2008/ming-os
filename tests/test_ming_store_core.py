@@ -827,11 +827,11 @@ class MingStoreUiLogicTests(unittest.TestCase):
         # installations. Two previously name-only browsers now have an official link.
         counts = {"社交":8, "办公":14, "浏览器":7, "开发":11, "影音":12, "工具":11,
                   "远程控制":4, "AI效率":10,
-                  "网盘与下载":10, "输入法与系统工具":5, "学习教育":4, "游戏":2, "设计":7}
+                  "网盘与下载":12, "输入法与系统工具":5, "学习教育":4, "游戏":2, "设计":7}
         entries = controller.featured_apps()
-        self.assertEqual(92, len(entries))
-        self.assertEqual(92, len({entry["name"] for entry in entries}))
-        self.assertEqual(82, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(94, len(entries))
+        self.assertEqual(94, len({entry["name"] for entry in entries}))
+        self.assertEqual(84, sum(bool(entry["sources"]) for entry in entries))
         self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():

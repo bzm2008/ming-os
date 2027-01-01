@@ -50,6 +50,8 @@ QUERIES = (
     ("UC浏览器", ("uc-browser",)),
     ("腾讯微云", ("weiyun",)),
     ("115网盘", ("115life",)),
+    ("移动彩云", ("china-mobile-cloud",)),
+    ("１２３网盘", ("123-cloud",)),
     ("jsbg", ("wps",)),
     ("uuyuancheng", ("uuyc",)),
     ("腾讯文档", ("tencent-docs",)),
@@ -86,6 +88,8 @@ DETAILS = (
     ("weiyun", "腾讯微云", "https://www.weiyun.com/"),
     ("360-secure-browser", "360安全浏览器", "https://browser.360.cn/se/linux/"),
     ("115life", "115网盘", "https://115.com/115/T988755.html"),
+    ("china-mobile-cloud", "移动彩云", "https://yun.139.com/w/"),
+    ("123-cloud", "１２３网盘", "https://yun.123pan.cn/"),
     ("kimi", "Kimi", "https://www.kimi.com/"),
     ("wechat", "微信", "https://linux.weixin.qq.com/"),
     ("qq", "QQ", "https://im.qq.com/linuxqq/index.shtml"),
@@ -103,6 +107,8 @@ DETAIL_DISPOSITIONS = {
     "weiyun": ("官方网页版", "打开网页版"),
     "360-secure-browser": ("厂商安装方式 · 待验证", "访问官网"),
     "115life": ("厂商 Linux 安装包 · 待验证", "前往官方下载页"),
+    "china-mobile-cloud": ("官方网页版", "打开网页版"),
+    "123-cloud": ("官方网页版", "打开网页版"),
 }
 HAN = re.compile(r"[\u3400-\u9fff]")
 
@@ -753,7 +759,7 @@ class MarketGTK(unittest.TestCase):
             "detail_labels": detail_labels,
         }
         if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat", "feishu", "dingtalk",
-                   "quark", "quark-browser", "115life"}:
+                   "quark", "quark-browser", "115life", "china-mobile-cloud", "123-cloud"}:
             self.capture(f"detail-{index:02d}")
         for metrics in readings:
             self.check_detail(metrics)

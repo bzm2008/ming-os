@@ -109,6 +109,8 @@
       {"name": "UC网盘", "sources": [["vendor-official", "uc-drive"]]},
       {"name": "腾讯微云", "sources": [["vendor-official", "weiyun"]]},
       {"name": "115生活", "aliases": ["115网盘"], "sources": [["vendor-official", "115life"]]},
+      {"name": "中国移动云盘", "aliases": ["和彩云", "移动彩云"], "sources": [["vendor-official", "china-mobile-cloud"]]},
+      {"name": "123云盘", "aliases": ["123网盘"], "sources": [["vendor-official", "123-cloud"]]},
       {"name": "天翼云盘", "sources": [["vendor-official", "tianyi-cloud"]]}
     ],
     "输入法与系统工具": [
