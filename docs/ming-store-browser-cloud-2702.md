@@ -28,3 +28,9 @@
 后续优先候选：[蓝奏云](https://www.lanzou.com/) 的官网可引导至独立官方网页账号入口；[联通云盘隐私政策](https://panservice.mail.wo.cn/web/protocol/cloud/panapp_privacy_20220221_Android.html) 指定 pan.wo.cn 为网页端，但本机未稳定访问该入口；[Seafile](https://www.seafile.com/download/) 有 [Debian 13 签名仓图形客户端](https://packages.debian.org/stable/net/seafile-gui)，已有[签名仓 AppStream 核验产物](https://github.com/bzm2008/ming-os/actions/runs/52511306926)显示包含 `seafile-gui`（非完整 Linux 客户端生命周期实测），不会创建重复厂商条目。本轮不把这些算成新增。
 
 安全门之外仍需用户对厂商条款有权授权；本轮只核公共页面及固定软件包、在不连网络的测试环境验收，不登录真实账号、不上传文件、不连接外部远程桌面、不部署任何服务。
+
+## 商店入口验收
+
+[53095806717 的 catalog 作业](https://github.com/bzm2008/ming-os/actions/runs/53095806717/job/164417401954) 全部通过，测试源码提交 `96ab4f5d501db9255a0cd40c1a48282bdccf722c` 与本支最终的目录、提供者及验收测试文件逐字相同：102 项 Linux 测试，以及真实 Debian 13 GTK 原生商店四种布局（1366×768 100%、1920×1080 200%，各测正常及高对比）。每种布局有 43 个搜索、21 个详情动作读回；两项新入口的官方 URL 经真实点击精确交给浏览器启动边界，外部浏览器和网站会话没有在这次离线 GTK 实验中启动。两条详情均可见「官方网页版」，没有安装、更新、卸载或本地 DEB 控件。网站匿名可达由单独的 HTTPS 请求验证。
+
+核验产物 18383463943、12,770,684 B，ZIP SHA256 `35d050db0f79bfdff093fc731427043c7184e6aedc2574fa2536881cc46dd4fd`，验证了 ZIP CRC、提交身份、四份场景结果及两份倍率汇总。该旧组合 workflow 的独立 OpenList job 不通过，不能把整组运行标作全绿；OpenList 已移到单独 QA 工作流。
