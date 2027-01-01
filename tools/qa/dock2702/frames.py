@@ -118,10 +118,13 @@ def run(layout):
     def spans(frame):
         # Only the three terminal glyphs have dark fills. Exclude the green
         # running markers by testing the green channel and cutting the bottom.
+        # The terminal title bar's green is 114, its body is darker still.
+        # Keep opaque ink, not the antialias fringe that blends differently
+        # on the normal and hovered *button* backgrounds in classic mode.
         widths = []
         for xx, yy, ww, hh in stable[1:4]:
             sub = frame.crop((xx - x, 0, xx - x + ww, yy - y + hh - 4 * scale))
-            box = sub.getchannel("G").point(lambda g: 255 if g < 150 else 0).getbbox()
+            box = sub.getchannel("G").point(lambda g: 255 if g < 128 else 0).getbbox()
             assert box and box[1] > 0, ("empty or clipped", box)
             widths.append(box[2] - box[0])
         return widths
@@ -136,6 +139,11 @@ def run(layout):
                                     name="本地测试", xids=[windows[i].id])
                  for i, key in enumerate(bar.art)]
         bar._render(items)
+        # These synthetic clients share a tooltip. Its own X11 popup would
+        # occlude the glyphs on a long hold (above or below at the edge).
+        # Change just the fixture tips; keep the full X11 root pixel crop.
+        for button in bar._buttons:
+            button.set_has_tooltip(False)
         pump(360)
         assert bar.plan.mode == layout and bar.window.get_scale_factor() == scale
         x, y, width, height = [n * scale for n in bar.plan.middle]
@@ -222,7 +230,8 @@ def run(layout):
             move(tx + 2, ty)
             pump(220)
             assert bar._magnifier.mode == "off" and bar._magnifier.current is None
-            assert allocations() == stable
+            assert allocations() == stable and anchors() == stable
+            assert spans(capture()) == base
         bar.apply_preferences(oobe_launch.read_settings())
         move(tx - 3, ty)
         pump(260)
