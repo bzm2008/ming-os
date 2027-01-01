@@ -108,15 +108,6 @@ def _shortcut_deb(package, action, before, result, preferred=(), local=False):
         return False
 
 
-def _shortcut_personal(action, identity, desktop_id=""):
-    if not sys.platform.startswith("linux") or os.getuid() == 0:
-        return False
-    try:
-        return _install_shortcuts().Inbox().enqueue(action, identity, desktop_id)
-    except (OSError, ValueError, ImportError, RuntimeError):
-        return False
-
-
 def launch_from_store(info, gio, files):
     helper = _web_launch()
     return info.launch(files, None) if helper is None else helper.open_desktop(info, gio, files)
@@ -986,13 +977,6 @@ class StoreController:
             })
             return final
         final["installed_state"] = state
-        wine_id = request.get("wine_app_id")
-        before = request.get("before")
-        action = request["action"]
-        if (isinstance(wine_id,str) and isinstance(before,dict)
-                and ((action=="install" and before.get("state")=="not_installed")
-                     or (action=="update" and before.get("installed") is True))):
-            _shortcut_personal(action, "wine:"+wine_id, "ming-wine-"+wine_id+".desktop")
         desktop_ok = bool(result.get("refresh_ok", True))
         try:
             desktop_ok = bool(self.desktop_refresher()) and desktop_ok
@@ -1698,11 +1682,6 @@ class StoreController:
                 return result
             request_id = secrets.token_hex(16)
             expected_version = item.get("resolved_version") or item.get("version")
-            wine_before = None
-            try:
-                wine_before = self.catalog.registry.get(source_id).installed_state(app_id)
-            except (OSError, RuntimeError, ValueError, KeyError, AttributeError):
-                pass
             try:
                 self._write_wine_handoff_request(
                     request_id, action, item.get("app_id", app_id), expected_version)
@@ -1737,11 +1716,11 @@ class StoreController:
                     "request_id": request_id, "action": action,
                     "provider": source_id, "app_id": item["app_id"],
                     "expected_version": expected_version,
-                    "wine_app_id": item.get("wine_app_id"), "before": wine_before,
                 }, progress_callback)
             return result
         shortcut_item, shortcut_before = {}, None
-        if self.command_runner is subprocess.run and action in ("install","update","remove"):
+        if (self.command_runner is subprocess.run and action in ("install","update","remove")
+                and source_id in ("ming-official","debian-apt","vendor-official","spark-public")):
             try:
                 shortcut_item = self.catalog.registry.get(source_id).get(app_id)
                 if shortcut_item.get("installation_mode") != "website":
@@ -2925,9 +2904,7 @@ def _publisher_panel(app_id):
         ui = importlib.import_module("publisher_ui27")
     finally:
         sys.path.remove(str(directory))
-    return ui.widget(app_id, on_shortcut=lambda action, identity:
-        _shortcut_personal(action, "flatpak:"+identity,
-                           "" if action=="remove" else identity+".desktop"))
+    return ui.widget(app_id)
 
 
 def previous_applications(items, records):
@@ -4210,9 +4187,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
             try:
                 if item.get("app_id") not in PORTABLE_APPS:
                     raise ValueError("未知个人应用")
-                page.append(_portable_module(ui=True).widget(item["app_id"],
-                    on_shortcut=lambda action, identity: _shortcut_personal(action,"appimage:"+identity,
-                        "" if action=="remove" else "ming-appimage-"+identity+".desktop")))
+                page.append(_portable_module(ui=True).widget(item["app_id"]))
             except (ImportError,OSError,ValueError,RuntimeError):
                 add_message("个人应用组件不可用", "请检查兼容中心和当前系统版本。", "warning")
             return
@@ -4822,7 +4797,7 @@ def _build_window(application, controller, initial_query="", local_deb=None):
 
         def render(payload):
             heading("应用管理")
-            option = add_message("安装后自动添加到桌面", "仅新安装的图形应用；关闭后保留已有快捷方式。")
+            option = add_message("安装后自动添加到桌面", "仅商店和本地 DEB 新安装的可验证图形应用；关闭后保留已有快捷方式。")
             try:
                 inbox = _install_shortcuts().Inbox()
                 toggle = Gtk.Switch(active=inbox.enabled(), valign=Gtk.Align.CENTER)

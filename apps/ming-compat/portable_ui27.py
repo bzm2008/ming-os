@@ -10,19 +10,18 @@ _VERBS = {"install": "安装", "update": "更新", "rollback": "回退", "remove
 _ACTIVE = {}
 
 
-def widget(app_id, on_shortcut=None):
+def widget(app_id):
     """Return a Gtk.Box. Opening this pane performs no network or disk operations."""
     import gi
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
     from gi.repository import Adw, Gio, GLib, Gtk, Pango
-    return _Pane(app_id, Gtk, Adw, Gio, GLib, Pango, on_shortcut=on_shortcut).box
+    return _Pane(app_id, Gtk, Adw, Gio, GLib, Pango).box
 
 
 class _Pane:
-    def __init__(self, app_id, gtk, adw, gio, glib, pango, on_shortcut=None):
+    def __init__(self, app_id, gtk, adw, gio, glib, pango):
         self.app_id = app_id
-        self.on_shortcut = on_shortcut
         self.gtk, self.adw, self.gio, self.glib, self.pango = gtk, adw, gio, glib, pango
         self.box = gtk.Box(orientation=gtk.Orientation.VERTICAL, hexpand=True, spacing=12,
                            margin_top=12, margin_bottom=12)
@@ -233,11 +232,6 @@ class _Pane:
             result = channel.apply(plan, confirmed=True, cancel=stop, progress=progress)
             if result.get("ok") is not True or result["action"] != action or result["app_id"] != self.app_id:
                 raise channel.Problem("操作结果不一致，请重新检查本机状态。")
-            if self.on_shortcut and action in ("install","update","remove"):
-                try:
-                    self.on_shortcut(action,plan["managed_id"])
-                except (OSError,ValueError,RuntimeError,TypeError,KeyError):
-                    pass
             return result
 
         def applied(result):

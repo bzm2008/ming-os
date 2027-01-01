@@ -3,6 +3,7 @@
 The fixture controller performs real dpkg install/update/removal as root.
 It never runs the fixture launchers. This exercises the same unprivileged
 receipt adapter used by Store, not the production polkit dialog.
+Optional Wine/AppImage/Flatpak hooks are deliberately out of this candidate.
 """
 import json
 import os

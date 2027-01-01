@@ -14,7 +14,7 @@ import time
 import uuid
 
 DESKTOP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,239}\.desktop\Z")
-IDENTITY = re.compile(r"(deb|appimage|flatpak|wine):[A-Za-z0-9][A-Za-z0-9_.+-]{0,239}\Z")
+IDENTITY = re.compile(r"deb:[a-z0-9][a-z0-9+.-]{0,127}\Z")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}\Z")
 EVENT = re.compile(r"event-[0-9]{20}-[a-f0-9]{32}\.json\Z")
 SYSTEM_DIRS = (Path("/usr/share/applications"), Path("/usr/local/share/applications"))
@@ -71,14 +71,7 @@ def _valid_event(action, identity, desktop_id):
         return False
     if action == "remove":
         return desktop_id == ""
-    if not DESKTOP_ID.fullmatch(desktop_id):
-        return False
-    kind, _, stable = identity.partition(":")
-    if kind in ("appimage","wine"):
-        return desktop_id=="ming-"+kind+"-"+stable+".desktop"
-    if kind=="flatpak":
-        return desktop_id==stable+".desktop"
-    return True
+    return bool(DESKTOP_ID.fullmatch(desktop_id))
 
 
 def _safe_launcher(app, event):
@@ -86,32 +79,14 @@ def _safe_launcher(app, event):
     path = Path(app.desktop_file)
     if path.name != event["desktop_id"] or app.app_id != app_id(path.name):
         return False
-    kind = event["identity"].partition(":")[0]
     try:
-        uid = os.getuid()
-        if kind == "deb":
-            if path.parent not in SYSTEM_DIRS:
-                return False  # never pin an overriding user-owned launcher
-            for parent in (path.parent, *path.parent.parents):
-                info = parent.lstat()
-                if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-                    return False
-            _owned_file(path, 0, 256*1024)
-        else:
-            home = Path.home()
-            if kind == "flatpak":
-                base = home/".local/share/flatpak/exports/share/applications"
-                # Flatpak's own user export is a symlink to its selected version.
-                if path.parent != base:
-                    return False
-                real = path.resolve(strict=True)
-                real.relative_to(home/".local/share/flatpak")
-                _owned_file(real, uid, 256*1024)
-            else:
-                base = home/".local/share/applications"
-                if path.parent != base or path.resolve(strict=True) != path:
-                    return False
-                _owned_file(path, uid, 256*1024)
+        if path.parent not in SYSTEM_DIRS:
+            return False  # never pin an overriding user-owned launcher
+        for parent in (path.parent, *path.parent.parents):
+            info = parent.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                return False
+        _owned_file(path, 0, 256*1024)
         return True
     except (OSError, ValueError, RuntimeError):
         return False
