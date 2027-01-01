@@ -12,7 +12,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class CueAssets(unittest.TestCase):
     def test_assets(self):
-        durations = {'login': 820, 'notify': 390, 'warning': 560, 'volume': 150, 'test': 860}
+        durations = {'login': 1930, 'notify': 390, 'warning': 560, 'volume': 150, 'test': 860,
+                     'screenshot': 185, 'storage-ready': 345, 'storage-ejected': 295,
+                     'task-complete': 460}
         folder = ROOT / 'assets/sounds27'
         self.assertEqual({f.stem for f in folder.glob('*.wav')}, set(durations))
         assignments = ast.parse((ROOT/'tools/iso27/beta_profile.py').read_text()).body
@@ -34,4 +36,4 @@ class CueAssets(unittest.TestCase):
                 self.assertTrue(0.01 < math.sqrt(sum(s*s for s in samples)/len(samples))/32768 < 0.1)
                 self.assertTrue(0.05 < max(map(abs,samples))/32768 < 0.35)
                 self.assertLess(max(abs(samples[0]),abs(samples[-1])), 64)
-        self.assertLess(total, 180000)
+        self.assertLess(total, 333000)

@@ -40,7 +40,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
 from . import dock_settings27
-from . import sounds27
+from . import sounds27, sound_events27
 from .hotkeys27 import MediaKeys
 from .levels27 import AudioRoutes
 from . import shell_model as shell_model_mod   # noqa: E402
@@ -242,6 +242,7 @@ class ShellApplication(Gtk.Application):
         self._osd_monitor = None
         self._osd_request_path = None
         self._media_keys = MediaKeys(lambda *args: GLib.idle_add(*args), self._show_control)
+        self._storage_cues = None
         self._routes = AudioRoutes(
             report=lambda state: GLib.idle_add(self._show_control, "volume", state),
             route_changed=lambda state: GLib.idle_add(self._refresh_control, "volume", state))
@@ -286,6 +287,14 @@ class ShellApplication(Gtk.Application):
         self.startup_done = True
         self._refresh_ready()
         sounds27.play_async("login")
+        # Existing session, single owner of storage feedback. A baseline
+        # snapshot prevents startup/reconnect from announcing old mounts.
+        try:
+            self._storage_cues = sound_events27.ExternalStorageCues(
+                Gio.VolumeMonitor.get(), GLib.timeout_add, GLib.source_remove)
+            self._storage_cues.start()
+        except Exception:
+            self._storage_cues = None
 
     def _restore_upgraded_wallpaper(self):
         # Never decode, wait on a detached disk, or import GTK/Pillow workers
@@ -485,6 +494,9 @@ class ShellApplication(Gtk.Application):
     def do_shutdown(self):
         self._media_keys.stop()
         self._routes.stop()
+        if self._storage_cues is not None:
+            self._storage_cues.stop()
+            self._storage_cues = None
         if self._osd_monitor is not None:
             self._osd_monitor.cancel()
         if self._osd is not None:

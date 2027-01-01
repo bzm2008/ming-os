@@ -20,6 +20,43 @@ SPEC.loader.exec_module(store)
 
 
 class Store27Tests(unittest.TestCase):
+    def test_task_sound_only_verified_active_long_install_or_update(self):
+        item = {"source_id": "vendor-official", "app_id": "fixture", "package_name": "fixture"}
+        for case in ("complete", "duplicate", "warning", "cancelled", "download",
+                     "unverified", "wrong-app", "wrong-action", "short", "closed", "inactive", "remove"):
+            cue = mock.Mock()
+            jobs = store.StoreJobs(None, None, mock.Mock(), completed_sound=cue)
+            jobs._advance = mock.Mock()
+            action = "remove" if case == "remove" else "install"
+            job = {"item": item, "action": action, "key": "fixture", "notify": None,
+                   "state": "active", "sound_started_at": time.monotonic() - (1 if case == "short" else 8)}
+            result = {"ok": True, "state": "succeeded", "provider": "vendor-official",
+                      "app_id": "fixture", "action": action,
+                      "installed_state": {"installed": action != "remove", "version": "1.0"}}
+            edits = {"warning": {"state": "refresh_warning"}, "cancelled": {"state": "authorization_cancelled", "ok": False},
+                     "download": {"state": "downloading"}, "unverified": {"installed_state": {}},
+                     "wrong-app": {"app_id": "different"}, "wrong-action": {"action": "update"}}
+            result.update(edits.get(case, {}))
+            jobs.closed = case == "closed"
+            jobs.active = None if case == "inactive" else job
+            jobs.jobs.append(job)
+            if case == "duplicate":
+                job["result"] = {"already": True}
+            jobs._finish(job, result)
+            if case == "complete":
+                cue.assert_called_once_with("task-complete")
+                jobs._finish(job, result)
+                cue.assert_called_once_with("task-complete")
+            else:
+                cue.assert_not_called()
+        success = {"state": "installed", "ok": True, "action": "install", "installed": True,
+                   "package": "fixture", "version": "1.0"}
+        started = time.monotonic() - 8
+        self.assertTrue(store.local_sound_completion(success, ("fixture", "1.0"), started))
+        self.assertFalse(store.local_sound_completion(success, ("other", "1.0"), started))
+        self.assertFalse(store.local_sound_completion(success, ("fixture", "1.0"), time.monotonic()))
+        self.assertFalse(store.local_sound_completion(dict(success, state="installed_without_launcher"), ("fixture", "1.0"), started))
+
     def test_store_prompt_has_exactly_one_scale_class_in_both_directions(self):
         classes = {"ming-store-prompt", "destructive-action"}
         dialog = types.SimpleNamespace(add_css_class=classes.add, remove_css_class=classes.discard)

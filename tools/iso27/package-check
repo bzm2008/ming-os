@@ -122,6 +122,7 @@ for method in file copy; do
     test "$(readlink "$offline/$method")" = "/usr/lib/apt/methods/$method"
     test -x "$root/usr/lib/apt/methods/$method"
 done
+cmp assets/ming-files.py "$root/usr/local/bin/ming-files"
 cmp assets/ming-store.py "$root/usr/local/bin/ming-store"
 cmp tools/iso27/tested-apps.json "$root/usr/share/doc/ming-os/software-validation.json"
 python3 -IB - "$root" <<'CHECK_CATALOG'
@@ -148,6 +149,7 @@ cmp apps/papyrus/workbench/readback.py "$root/usr/share/ming-papyrus/workbench/r
 cmp desktop/greeter/lightdm27/ming-lightdm-greeter "$root/usr/libexec/ming-lightdm-greeter"
 cmp desktop/greeter/lightdm27/software_display.py "$root/usr/lib/ming-os/lightdm27/software_display.py"
 cmp tools/iso27/ming-live-install "$root/usr/local/sbin/ming-live-install"
+cmp apps/ming-recorder/main.py "$root/usr/local/lib/ming-os/ming-recorder/main.py"
 cmp apps/ming-recorder/lib/encoder.py "$root/usr/local/lib/ming-os/ming-recorder/lib/encoder.py"
 cmp apps/ming-recorder/lib/timeline.py "$root/usr/local/lib/ming-os/ming-recorder/lib/timeline.py"
 cmp apps/ming-recorder/lib/capture.py "$root/usr/local/lib/ming-os/ming-recorder/lib/capture.py"
@@ -183,10 +185,10 @@ readelf -d "$root/usr/bin/ming-wm" | grep -F 'libxcb-res.so.0' > /dev/null
 test -s "$root/usr/lib/x86_64-linux-gnu/libxcb-res.so.0"
 test ! -e "$root/usr/bin/agent-focus-fixture"
 grep -aFq 'MING_UI_RENDER_MODE'  "$root/usr/bin/ming-session"
-for item in app_gtk shell_model tasks27 window_preview menus27 launcher_model taskbar27 catalog27 web_launch27 tray27 tray27_bus tray27_gtk levels27 sounds27 layout27 desktop_grid_gtk; do
+for item in app_gtk shell_model tasks27 window_preview menus27 launcher_model taskbar27 catalog27 web_launch27 tray27 tray27_bus tray27_gtk levels27 sounds27 sound_events27 layout27 desktop_grid_gtk; do
     cmp "desktop/shell/ming_shell/$item.py" "$root/usr/lib/ming-os/ming_shell/$item.py"
 done
-for cue in login notify warning volume test; do
+for cue in login notify warning volume test screenshot storage-ready storage-ejected task-complete; do
     path="$root/usr/share/sounds/ming/$cue.wav"
     test ! -L "$path" && test "$(stat -c '%u:%g:%a' "$path")" = 0:0:644 || exit 1
     cmp "assets/sounds27/$cue.wav" "$path"

@@ -1,0 +1,32 @@
+set -euo pipefail
+test "$(id -u)" -ne 0
+test -f /.dockerenv && test ! -e /dev/snd
+export HOME=/tmp/fixture XDG_RUNTIME_DIR=/tmp/runtime XDG_SESSION_ID=private-ming-audio
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache"
+export PYTHONDONTWRITEBYTECODE=1 XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none OPENBLAS_NUM_THREADS=1
+umask 077
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME/ming"
+export PULSE_SERVER="unix:$XDG_RUNTIME_DIR/pulse/native"
+cat > /tmp/cues.pa <<'EOF'
+.fail
+load-module module-native-protocol-unix
+load-module module-pipe-sink file=/tmp/out_a sink_name=ming_a format=s16le channels=1 channel_map=mono rate=32000
+load-module module-pipe-sink file=/tmp/out_b sink_name=ming_b format=s16le channels=1 channel_map=mono rate=32000
+set-default-sink ming_a
+EOF
+echo 'autospawn = no' > /tmp/client.conf
+export PULSE_CLIENTCONFIG=/tmp/client.conf
+pulseaudio --daemonize=no --exit-idle-time=-1 --disable-shm=true --log-target=stderr -nF /tmp/cues.pa &
+server=$!
+trap 'kill "$server" 2>/dev/null || true' EXIT
+for i in $(seq 1 50); do
+  if test -p /tmp/out_b && pactl info >/dev/null; then break; fi
+  sleep .1
+done
+test -p /tmp/out_a && test -p /tmp/out_b
+cd /source
+python3 -IB -m unittest discover -s desktop/shell/tests -p 'test_sound*.py'
+python3 -IB -m unittest discover -s tests -p 'test_cue_assets2701.py'
+python3 -IB -m unittest discover -s tests -p 'test_store27_gui.py'
+python3 -m pytest -q -p no:cacheprovider tests/test_settings_surface27.py -k 'sound_preferences or system_sound_switch'
+xvfb-run -a -s '-screen 0 1280x800x24' dbus-run-session -- python3 -IB /source/tools/qa/sound2702/record.py

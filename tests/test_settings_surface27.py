@@ -45,6 +45,22 @@ def test_system_sound_switch_preserves_other_native_settings(tmp_path, monkeypat
         module.save_preference(path, "audio.system_sounds", "false")
 
 
+
+def test_optional_sound_preferences_are_boolean_per_event_and_preserve_user_data(tmp_path, monkeypatch):
+    import json
+    module = load_module(tmp_path, monkeypatch)
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"audio": {"output": "synthetic", "system_sounds": False},
+                                "notifications": {"dnd": True}, "user_extra": {"keep": 123}}))
+    keys = ("sound_screenshot", "sound_storage_ready", "sound_storage_ejected", "sound_task_complete")
+    for key in keys:
+        assert module.save_preference(path, "audio."+key, True) is True
+        with pytest.raises(ValueError):
+            module.save_preference(path, "audio."+key, "true")
+    assert json.loads(path.read_text()) == {
+        "audio": {"output": "synthetic", "system_sounds": False, **dict.fromkeys(keys, True)},
+        "notifications": {"dnd": True}, "user_extra": {"keep": 123}}
+
 def _level(name):
     if name == "volume":
         return dict(ok=True, available=True, target="fixture", label="内置扬声器",

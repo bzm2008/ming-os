@@ -127,6 +127,11 @@ def read_preferences(path):
     return data
 
 
+SOUND_SWITCH_KEYS = frozenset((
+    "audio.system_sounds", "audio.sound_screenshot", "audio.sound_storage_ready",
+    "audio.sound_storage_ejected", "audio.sound_task_complete",
+))
+
 PRESENTATION = {
     "dock.layout": ("split", "classic", "unified"),
     "appearance.glass": ("auto", "full", "lite", "solid"),
@@ -162,7 +167,7 @@ def save_preference(path, key, value, *, wallpaper_fit=None, expected_settings=N
         raise ValueError("无效的壁纸布局。")
     if key == "appearance.developer_visible" and type(value) is not bool:
         raise ValueError("无法保存开发者工具的显示偏好。")
-    if key == "audio.system_sounds" and type(value) is not bool:
+    if key in SOUND_SWITCH_KEYS and type(value) is not bool:
         raise ValueError("系统音效开关需要布尔值。")
     if key == "appearance.cursor_size" and (type(value) is not int or not 8 <= value <= 256):
         raise ValueError("不支持的指针大小。")
@@ -2349,7 +2354,7 @@ class MingSettings(Adw.ApplicationWindow):
         return result.get("value", default) if result.get("ok") else default
 
     def backend_get_async(self, key, default, callback):
-        if self.native_shell and (key.startswith(("care.", "appearance.", "dock.")) or key == "audio.system_sounds"):
+        if self.native_shell and (key.startswith(("care.", "appearance.", "dock.")) or key in SOUND_SWITCH_KEYS):
             def read():
                 section, name = key.split(".")
                 data = read_preferences(native_config("settings.json"))
@@ -2399,7 +2404,7 @@ class MingSettings(Adw.ApplicationWindow):
             if on_complete:
                 on_complete(success, result)
 
-        if self.native_shell and (key.startswith(("care.", "appearance.", "dock.")) or key == "audio.system_sounds"):
+        if self.native_shell and (key.startswith(("care.", "appearance.", "dock.")) or key in SOUND_SWITCH_KEYS):
             def saved(actual, error):
                 done(1 if error else 0, json.dumps({"ok": not error, "value": actual}), error)
             run_task_async(lambda: save_preference(native_config("settings.json"), key, value), saved)
@@ -4602,6 +4607,14 @@ class MingSettings(Adw.ApplicationWindow):
         sounds = Adw.PreferencesGroup(title="系统音效", description="使用当前声音输出、音量、静音和勿扰设置。")
         sounds.add(self.backend_switch_row("系统音效", "登录、通知、警告和音量调节时播放简短提示音。",
                                            "audio.system_sounds", True))
+        # Optional events default off, even for an upgraded account. The
+        # master switch, DND and actual route remain authoritative at playback.
+        for title, subtitle, key in (
+                ("截图完成", "仅截图已成功保存时播放。", "audio.sound_screenshot"),
+                ("外置存储就绪", "外置存储确认挂载可用后播放，不为普通 USB 设备播放。", "audio.sound_storage_ready"),
+                ("安全弹出", "外置存储确认安全弹出后播放。", "audio.sound_storage_ejected"),
+                ("软件任务完成", "较长的软件安装或更新确认成功后播放。", "audio.sound_task_complete")):
+            sounds.add(self.backend_switch_row(title, subtitle, key, False))
         test_row = Adw.ActionRow(title="试听提示音", subtitle="使用当前默认声音输出设备。")
         test_button = Gtk.Button(label="试听", valign=Gtk.Align.CENTER)
 

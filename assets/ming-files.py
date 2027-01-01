@@ -11,6 +11,32 @@ import sys
 import threading
 
 
+def _sound_feedback_module():
+    """Optional native session audio; predecessor/partial installs stay silent."""
+    try:
+        source = Path(__file__).resolve()
+        local = source.parents[1] / "desktop/shell"
+        base = local if (local / "ming_shell/sound_events27.py").is_file() else Path("/usr/lib/ming-os")
+        if not (base / "ming_shell/sound_events27.py").is_file():
+            return None
+        if str(base) not in sys.path:
+            sys.path.insert(0, str(base))
+        from ming_shell import sound_events27
+        return sound_events27
+    except (ImportError, OSError, RuntimeError, AttributeError):
+        return None
+
+
+def _optional_feedback(event):
+    try:
+        module = _sound_feedback_module()
+        if module is not None:
+            module.request(event)
+    except Exception:
+        # Feedback is deliberately not a prerequisite for the user's task.
+        pass
+
+
 VERSION = "27.0.0"
 
 
@@ -1112,19 +1138,39 @@ if GTK_AVAILABLE:
 
         def _eject(self, mount):
             operation = Gtk.MountOperation(parent=self)
+            # Capture the entire physical device identity before Gio changes it.
+            proof = None
+            try:
+                module = _sound_feedback_module()
+                if module is not None:
+                    proof = module.capture_eject(mount)
+            except Exception:
+                pass
             mount.eject_with_operation(
                 Gio.MountUnmountFlags.NONE,
                 operation,
                 None,
                 lambda source, result: self._finish_mount_action(
-                    source, result, "eject_with_operation_finish"
+                    source, result, "eject_with_operation_finish", proof
                 ),
             )
 
-        def _finish_mount_action(self, source, result, finish_method):
+        def _confirm_ejected(self, proof):
             try:
-                getattr(source, finish_method)(result)
+                if not self._watchers_stopped and proof.confirmed(self.volume_monitor):
+                    _optional_feedback("storage-ejected")
+            except Exception:
+                pass
+            return False
+
+        def _finish_mount_action(self, source, result, finish_method, proof=None):
+            try:
+                done = getattr(source, finish_method)(result)
                 self.navigate(self.model.home_uri)
+                # Never equate a single successful unmount or a spontaneous
+                # disconnect with a complete, verified physical-drive eject.
+                if done is True and finish_method == "eject_with_operation_finish" and proof is not None:
+                    GLib.timeout_add(350, self._confirm_ejected, proof)
             except GLib.Error as error:
                 self.toast(str(error))
 

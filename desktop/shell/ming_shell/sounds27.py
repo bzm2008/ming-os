@@ -1,6 +1,6 @@
 """Small user-session system cues. No daemon, no device/volume modification.
 
-Only five installed, fixed PCM WAV assets can be played. Normal desktop callers
+Only the nine installed, fixed PCM WAV assets can be played. Normal desktop callers
 schedule asynchronously; the CLI waits and emits a small JSON result for QA.
 """
 import argparse
@@ -26,7 +26,15 @@ else:
 
 
 ASSETS = Path('/usr/share/sounds/ming')
-EVENTS = ('login', 'notify', 'warning', 'volume', 'test')
+OPTIONAL_EVENTS = {
+    'screenshot': 'sound_screenshot',
+    'storage-ready': 'sound_storage_ready',
+    'storage-ejected': 'sound_storage_ejected',
+    'task-complete': 'sound_task_complete',
+}
+EVENTS = ('login', 'notify', 'warning', 'volume', 'test') + tuple(OPTIONAL_EVENTS)
+# Routine feedback should not arrive seconds after a longer welcome or alert.
+MAX_FEEDBACK_LATENCY = 0.65
 VOLUME_DELAY = 0.24
 NOTIFY_DELAY = 0.09
 LOGIN_RETRIES = (0, 0.25, 0.5, 0.75, 0.75)
@@ -46,7 +54,7 @@ def read_preferences():
         return None
 
 
-def preference_status(data):
+def preference_status(data, event=None):
     if data is None:
         return 'settings-unavailable'
     audio = data.get('audio', {})
@@ -58,6 +66,8 @@ def preference_status(data):
     schedule = notifications.get('dnd_schedule', [])
     if notify_model.dnd_active(notifications.get('dnd') is True, schedule if isinstance(schedule, list) else []):
         return 'dnd'
+    if event in OPTIONAL_EVENTS and audio.get(OPTIONAL_EVENTS[event], False) is not True:
+        return 'event-disabled'
     return ''
 
 
@@ -225,7 +235,7 @@ class SoundEngine:
             claimed = self._claim_login(directory, identity)
             if claimed != 'claimed':
                 return self.result(event, claimed)
-        reason = preference_status(self.preferences())
+        reason = preference_status(self.preferences(), event)
         if reason:
             return self.result(event, reason)
         asset, duration = self._asset(event)
@@ -238,7 +248,7 @@ class SoundEngine:
             for delay in LOGIN_RETRIES:
                 if delay:
                     self.sleep(delay)
-                reason = preference_status(self.preferences())
+                reason = preference_status(self.preferences(), event)
                 if reason:
                     return self.result(event, reason)
                 route_reason, _ = self._route()
@@ -269,7 +279,7 @@ class SoundEngine:
             return self.result(event, 'runtime-unavailable')
         try:
             # Re-read policy and route immediately before the actual play.
-            reason = preference_status(self.preferences())
+            reason = preference_status(self.preferences(), event)
             if reason:
                 return self.result(event, reason)
             reason, command = self._route()
@@ -324,6 +334,8 @@ class CueDispatcher:
                     self.condition.wait(delay)
                     continue
                 self.pending.pop(event)
+            if (event == 'volume' or event in OPTIONAL_EVENTS) and time.monotonic() - deadline > MAX_FEEDBACK_LATENCY:
+                continue
             try:
                 self.engine.play(event)
             except Exception:
