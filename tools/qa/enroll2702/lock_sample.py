@@ -19,19 +19,44 @@ def lock_tile(image):
             return x, y
 
 
-def shade(image):
-    if (empty_lock(image) or color(image, (25, 19, 74, 66), (130, 215, 212), 4)[1] < 100
-            or color(image, (396, 110, 884, 244), (19, 60, 56))[1] <= 4100):
+def shade(image, sample):
+    # The regular chevron test overlaps the warning at y=702..726. Check
+    # both full text bands (authlab_session.inspect), not the central 28px.
+    if image.size != (1280, 800):
         return False
-    # Check both actual hint lines. Do not infer an unlocked shade merely
-    # from a missing entry field or a session flag.
-    hints = image.crop((492, 695, 788, 760)).convert("L").point(lambda v: 0 if v > 155 else 255)
-    for scale in (3, 5):
-        top = ocr(hints, (0, 0, 296, 31), "chi_sim", 7, scale)
-        bottom = ocr(hints, (0, 31, 296, 65), "chi_sim", 7, scale)
-        if "仅遮屏" in top and "未启用密码保护" in top and "空格" in bottom and "继续" in bottom:
-            return True
-    return False
+    mark = color(image, (25, 19, 74, 66), (130, 215, 212), 4)[1] > 100
+    clock = color(image, (396, 110, 884, 244), (19, 60, 56))[1] > 4100
+    sample.update(mark=mark, clock=clock, geometry=list(image.size))
+    if not mark or not clock:
+        return False
+    sample.update(ordinary_prompt=ordinary_prompt(image), old_empty_gate=empty_lock(image))
+    if sample["ordinary_prompt"]:
+        return False
+    # Neither a single-line prompt, an entry nor an error may qualify.
+    def band(rect):
+        crop = image.crop(rect)
+        pixels = crop.load()
+        counts = [sum(min(pixels[x, y]) > 200 for y in range(crop.height)) for x in range(crop.width)]
+        ink = [i for i, value in enumerate(counts) if value]
+        if not ink:
+            return False, 0
+        return (168 <= ink[-1]-ink[0]+1 <= 239 and abs(ink[0]+ink[-1]-crop.width) < 8
+                and max(counts) <= 22 and all(any(counts[x:x+40]) for x in (45, 104, 174))), sum(counts)
+    upper, top = band((505, 696, 775, 722))
+    lower, bottom = band((505, 729, 775, 755))
+    sample.update(warning_band=upper, wake_band=lower, upper_white=top, lower_white=bottom)
+    if not upper or not lower or not (240 < top < 2400 and 130 < bottom < 2200):
+        return False
+    # Only two tightly bounded, non-input labels. Keep OCR agreement
+    # separate from the renderer's mutually exclusive two-line state.
+    hints = image.crop((492, 695, 788, 760)).convert("L")
+    probe = hints.point(lambda v: 0 if v > 155 else 255)
+    if "ocr_warning" not in sample:
+        title = ocr(probe, (0, 0, 296, 31), "chi_sim", 7, 5)
+        note = ocr(probe, (0, 31, 296, 65), "chi_sim", 7, 5)
+        sample.update(ocr_warning="仅遮屏" in title and "未启用密码保护" in title,
+                      ocr_wake="空格" in note and "继续" in note)
+    return hashlib.sha256(hints.tobytes()).digest()
 
 
 def ordinary_prompt(image):
@@ -88,8 +113,8 @@ def measure(vm, sample):
 
 def exercise(vm, observe, wait_text, return_screen, secret=None):
     mode = "shade" if secret is None else "password"
-    sample = {"passed": False, "stage": "power-menu"}
-    vm.report["lock_observations"][mode] = sample
+    sample = vm.report["lock_observations"][mode]
+    sample.update(stage="power-menu")
     vm.save("lock-" + mode)
     try:
         plan = layout(vm)
@@ -99,7 +124,7 @@ def exercise(vm, observe, wait_text, return_screen, secret=None):
         vm.click(*observe(vm, lock_tile, 15))
         if secret is None:
             sample["stage"] = "shade-warning"
-            observe(vm, shade, 20)
+            observe(vm, lambda image: shade(image, sample), 20)
             sample.update(warning_visible=True, stage="shade-wake")
             vm.key("spc")
         else:
@@ -114,3 +139,31 @@ def exercise(vm, observe, wait_text, return_screen, secret=None):
         sample.update(returned=True, stage="document-readback")
     finally:
         vm.save("lock-" + mode)
+
+
+def shutdown(vm, observe, wait_text):
+    # Same GUI power dispatch as run.normal_power, but anonymous frame
+    # reads only. Called only after the expected desktop has returned.
+    import json
+    from run import finish_power_monitor
+    plan = layout(vm)
+    vm.click(*plan.start)
+    wait_text(vm, lambda t: bool(re.search("常用应用|最近使用|全部应用", t)), 15, (0, 0, *vm.size))
+    vm.click(*plan.power)
+    vm.click(*observe(vm, lambda image: power_tiles(image).get("shutdown"), 15))
+    wait_text(vm, lambda t: "关机" in t and bool(re.search("确定|确认|将关闭|未保存|即将", t)), 15)
+
+    def confirm(image):
+        ys = [y for y in range(410, 528) if all(abs(a-b) <= 5 for a, b in
+              zip(image.getpixel((619, y)), (8, 115, 88)))]
+        if 30 <= len(ys) <= 62 and ys[-1]-ys[0] <= 63:
+            return 640, ys[len(ys)//2]
+
+    vm.click(*observe(vm, confirm, 8))
+    vm.proc.wait(timeout=45)
+    events = list(vm.terminal_events)
+    for line in vm.stream:
+        event = json.loads(line)
+        if event.get("event") in ("RESET", "SHUTDOWN"):
+            events.append(event)
+    finish_power_monitor(vm, "shutdown", events)

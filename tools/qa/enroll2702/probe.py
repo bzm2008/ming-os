@@ -1,6 +1,7 @@
 """Offline 27.0.2 first-owner flow. Only a fixed-vocabulary JSON report leaves /tmp."""
 import copy
 import csv
+import hashlib
 import io
 import json
 import os
@@ -9,6 +10,7 @@ import re
 import resource
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -62,8 +64,12 @@ def bind(build, profile):
 class Machine(run.VM):
     def boot(self, name, iso=None):
         require_runner()
-        require(self.report["boots"] == list(BOOTS[:len(self.report["boots"])])
-                and BOOTS[len(self.report["boots"])] == name
+        plan = BOOTS
+        if getattr(self, "lock_branch", None) is not None:
+            require(self.lock_branch in ("shade", "password") and iso is None, "invalid observation boot")
+            plan = ("observe-" + self.lock_branch,)
+        require(self.report["boots"] == list(plan[:len(self.report["boots"])])
+                and len(self.report["boots"]) < len(plan) and plan[len(self.report["boots"])] == name
                 and (name == "live") == (iso is not None)
                 and (iso is None or iso == ROOT / "media/ming-os-27.0.2-amd64.iso")
                 and identity(self) == self.build and self.memory == 2048 and self.firmware == "bios"
@@ -156,6 +162,19 @@ def wait_text(vm, check, timeout=45, rect=CARD):
 def owner_button(image, label):
     # White on jade actions sometimes disappear in a page-wide OCR pass.
     # Read the interior of the matching full-width GTK row independently.
+    # Exact non-input glyphs from 53148246574 BIOS + UEFI blank owner
+    # screens. A short mismatch notice can shift the entire panel.
+    refs = {"创建离线恢复码": ((498, 433, 598, 453),
+             "145c0abdf471684d2d7a8a91054e5f3c71f925ffb0807b63735228dcb6b7fc5b"),
+            "输入本机密码": ((489, 325, 565, 345),
+             "435c5d68dd3585861a329cf35f8890ac56ddf70b515134a6755a8df822715b6e")}
+    if label in refs:
+        (x, y, right, bottom), expected = refs[label]
+        matches = [(x+dx+30, y+dy+10) for dy in range(-24, 25) for dx in (-1, 0, 1)
+                   if hashlib.sha256(image.crop((x+dx, y+dy, right+dx, bottom+dy)).convert("RGB")
+                                     .tobytes()).hexdigest() == expected]
+        require(len(matches) <= 1, "ambiguous form label")
+        return matches[0] if matches else None
     if label not in ("我已保存", "返回登录", "以后再说", "继续进入桌面"):
         return None
     from PIL import ImageOps
@@ -303,11 +322,6 @@ def disk_check(vm, phase):
             if phase == "requested":
                 vm.document_inode = inode
             require(inode == vm.document_inode, "document replaced")
-            if phase in ("requested", "recovered"):
-                mode = "shade" if phase == "requested" else "password"
-                sample = vm.report["lock_observations"][mode]
-                require(sample.get("returned") is True, "lock return unconfirmed")
-                sample.update(document_readback=True, passed=True, stage="verified")
     vm.report["disk_checks"].append(phase)
     vm.save(phase)
 
@@ -328,6 +342,7 @@ def skip_first(vm, first):
     vm.save("first-desktop")
     run.normal_power(vm, "reboot")
     disk_check(vm, "skipped")
+    optional_lock(vm)
     vm.boot("deferred")
     desktop(vm, False)
     vm.report["local_session_after_reboot"] = True
@@ -420,19 +435,18 @@ def guest_diagnostic(vm, pending=False):
         pass
 
 
+def account_page(vm):
+    wait_text(vm, lambda text: "账户" in text and ("登录状态" in text or "Scallion" in text
+              or "应用与云服务" in text), rect=(0, 0, *SIZE))
+
+
 def request_enrollment(vm):
     vm.save("settings")
-    def account_page():
-        wait_text(vm, lambda text: "账户" in text and ("登录状态" in text or "Scallion" in text
-                  or "应用与云服务" in text), rect=(0, 0, *SIZE))
-
     try:
-        account_page()
+        account_page(vm)
     except TimeoutError:
         guest_diagnostic(vm)
         raise
-    if "lock_observations" in vm.report:
-        lock_sample.exercise(vm, observe, wait_text, account_page)
     vm.save("settings-actions")
     move(vm, *settings_button.GO)
     try:
@@ -453,11 +467,92 @@ class Completed(Exception):
 def open_recovery(vm, phase):
     initial_owner.inspect_screen(vm, False)
     vm.save("request-" + phase)
-    press(vm, "忘记密码")
-    press(vm, "重启并恢复")
+    # The greeter and login-help chooser are separate. Exclude the
+    # bottom system bar and recognize the actual confirmation view.
+    press(vm, "忘记密码", rect=(390, 300, 890, 715))
+    wait_text(vm, lambda t: "忘记密码" in t and ("离线恢复码" in t or "恢复码不能解密磁盘" in t))
+    press(vm, "重启并恢复", rect=(390, 130, 890, 715))
     await_restart(vm)
     vm.boot(phase)
     vm.save(phase)
+
+
+def optional_lock(vm, secret=None):
+    """Independent disposable observers never operate on the enrollment disk."""
+    if "lock_observations" not in vm.report:
+        return
+    mode = "shade" if secret is None else "password"
+    sample = {"passed": False, "stage": "clone", "isolated_copy": True}
+    vm.report["lock_observations"][mode] = sample
+    vm.save("optional-" + mode)
+
+    def expired(*_):
+        raise TimeoutError()
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.alarm(210)
+        require_runner()
+        require(vm.proc.poll() == 0 and identity(vm) == vm.build
+                and vm.report["disk_checks"] == (["skipped"] if secret is None else list(CHECKS))
+                and shutil.disk_usage(vm.work).free > 9*1024**3, "clone preconditions")
+        with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as directory:
+            alt = copy.copy(vm)
+            alt.lock_branch = mode
+            alt.work = Path(directory)
+            alt.out = alt.work / "private"
+            alt.out.mkdir(mode=0o700)
+            (alt.out / "build.json").write_text(json.dumps(vm.build))
+            alt.report = dict(vm.report, boots=[])
+            alt.report_path = alt.out / "branch.json"
+            alt.monitor = alt.work / "qmp"
+            alt.disk = alt.work / "disposable.qcow2"
+            alt.proc = None
+            subprocess.run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2",
+                            vm.disk, alt.disk], timeout=90, check=True)
+            try:
+                sample["stage"] = "clone-login"
+                alt.boot("observe-" + mode)
+                if secret is not None:
+                    initial_owner.inspect_screen(alt, False)
+                    initial_owner.typed(alt, secret)
+                desktop(alt, False)
+                if secret is None:
+                    move(alt, *guest.READY)
+                    account_page(alt)
+                    # Require the specific deferred status, not general
+                    # text about setting a password elsewhere in Settings.
+                    wait_text(alt, lambda text: "尚未启用密码保护" in text or
+                              "独立的本机设置界面" in text, 15, (300, 56, 1278, 740))
+                    sample.update(deferred_control=True)
+                def returned():
+                    if secret is None:
+                        account_page(alt)
+                    else:
+                        desktop(alt, False)
+                lock_sample.exercise(alt, observe, wait_text, returned, secret)
+                sample["stage"] = "clone-shutdown"
+                lock_sample.shutdown(alt, observe, wait_text)
+                sample["stage"] = "document-readback"
+                with appliance(alt, True) as (g, build):
+                    require(build == vm.build and read_owned(g, guest.TEST_FILE) == guest.CONTENTS,
+                            "wrong clone or document")
+                    verify_identity(g, secret is not None)
+                    proofs(g, "skipped" if secret is None else "recovered")
+                    if secret is not None:
+                        require(g.lstatns(str(guest.TEST_FILE))["st_ino"] == vm.document_inode,
+                                "recovered document replaced")
+                sample.update(document_readback=True, passed=True, stage="verified")
+            finally:
+                signal.alarm(0)
+                alt.stop()
+    except Exception as error:
+        sample["error"] = type(error).__name__
+        sample["lines"] = [f.lineno for f in traceback.extract_tb(error.__traceback__)[-4:]]
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+        vm.save("observed-" + mode)
 
 
 def unbound(vm, secret):
@@ -551,12 +646,13 @@ def lifecycle(vm, secret, first):
     del code
     open_recovery(vm, "reuse-denied")
     no_binding(vm, replacement)
-    if "lock_observations" in vm.report:
-        lock_sample.exercise(vm, observe, wait_text, lambda: desktop(vm, False), replacement)
     vm.report.update(consumed_code_no_longer_enrolled=True, repeated_submission_offered=False,
                      password_login_after_reboot=True, recovery_tested=True)
     run.normal_power(vm, "shutdown")
     disk_check(vm, "recovered")
+    vm.report.update(data_preserved=True, oobe_repeated=False)
+    vm.save("main-flow-verified")
+    optional_lock(vm, replacement)
     raise Completed()
 
 

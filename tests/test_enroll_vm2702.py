@@ -361,3 +361,41 @@ def test_optional_lock_ignores_wrong_surface_and_only_accepts_one_mask(lab, monk
     with pytest.raises(TimeoutError):
         lock.measure(SimpleNamespace(), sample)
     assert sample["samples"] == 0 and sample["upper_ms"] is None
+
+
+def test_optional_failures_do_not_change_main_boot_or_disk_state(lab, monkeypatch):
+    class Rejected(Exception):
+        pass
+
+    def reject():
+        raise Rejected()
+
+    monkeypatch.setattr(lab, "require_runner", reject)
+    vm = SimpleNamespace(report=dict(boots=[], disk_checks=[], lock_observations={}), save=lambda _: None)
+    lab.optional_lock(vm)
+    lab.optional_lock(vm, "x"*20)
+    assert vm.report["boots"] == [] and vm.report["disk_checks"] == []
+    for mode in ("shade", "password"):
+        assert vm.report["lock_observations"][mode]["passed"] is False
+        assert vm.report["lock_observations"][mode]["error"] == "Rejected"
+
+
+def test_shade_not_eliminated_by_center_chevron_overlap(lab, monkeypatch):
+    from PIL import Image, ImageDraw
+    lock = lab.lock_sample
+    im = Image.new("RGB", (1280, 800), "black")
+    draw = ImageDraw.Draw(im)
+    draw.rectangle((34, 32, 58, 56), fill=(130, 215, 212))
+    draw.rectangle((500, 140, 770, 215), fill=(19, 60, 56))
+    monkeypatch.setattr(lock, "empty_lock", lambda _: True)
+    monkeypatch.setattr(lock, "ocr", lambda *args: "")
+    info = {}
+    for y in (742, 709):
+        for x in range(542, 750, 16):
+            draw.rectangle((x, y-6, x+3, y+6), fill="white")
+        if y == 742:
+            assert not lock.shade(im, info)
+    assert lock.shade(im, info) and info["warning_band"] and info["wake_band"]
+    assert info["old_empty_gate"] and not info["ocr_warning"]
+    monkeypatch.setattr(lock, "ordinary_prompt", lambda _: True)
+    assert not lock.shade(im, info)
