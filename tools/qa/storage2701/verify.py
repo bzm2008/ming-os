@@ -91,6 +91,11 @@ def main(folder, mode, firmware):
           and build["profile"] == "release-candidate" and build["release_eligible"] is True)
     check((folder/"passed.txt").is_file())
     target = gate(read, mode, firmware)
+    if mode == "files":
+        guard = read("storage-nvme-guard")
+        require_flags(guard,"qmp_read_only whole_disk_hash_verified exfat_vfs_read_only after_hash_verified")
+        check(guard["physical_media"] is False and type(guard["guest_namespace_ro"]) is bool
+              and guard["whole_disk_sha256"] == read("storage-before-hashes")["original"]["legacy"])
     with (folder/"storage-verdict.json").open("x") as stream:
         json.dump(dict(firmware=firmware, probe=mode, image_run=data["image_run"], commit=data["commit"],
                        sha256=data["digest"], size=build["iso_size"], retry=data["retry"],

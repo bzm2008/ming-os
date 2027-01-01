@@ -29,9 +29,14 @@ def guard():
     check(sys.flags.isolated and sys.dont_write_bytecode
           and (dmi/"sys_vendor").read_text().strip()=="QEMU"
           and (dmi/"product_name").read_text().strip()=="MingQAStorage"
-          and (dmi/"product_serial").read_text().strip()=="returned"
           and os.listdir("/sys/class/net")==["lo"] and not Path("/run/live/medium").exists()
           and Path("/etc/ming-ota-slot").read_text().strip()=="A")
+    # Only the root helper may read the DMI serial. The desktop waits for
+    # its private, root-owned /run witness before interacting with any GUI.
+    if os.geteuid()==0:
+        check((dmi/"product_serial").read_text().strip()=="returned")
+    else:
+        check(os.geteuid()==1000)
     config = QA/"qa-fixture.json"
     for path in (config, FILES, QA/"storage-gui.py"):
         check(path.resolve(strict=True)==path and path.is_file() and path.stat().st_uid == 0
@@ -61,9 +66,24 @@ def setup(user, mark):
     limit = time.monotonic()+25
     while not part.exists() and time.monotonic() < limit:
         time.sleep(.2)
-    check(part.is_block_device() and part.resolve(strict=True)==part and (disk/"ro").read_text().strip()=="1"
-          and int((disk/"size").read_text())*512==216*1024**2
-          and (disk/"device/serial").read_text().strip()=="ExTest")
+    mark("nvme")
+    check(part.is_block_device() and part.resolve(strict=True)==part)
+    check(int((disk/"size").read_text())*512==216*1024**2)
+    check((disk/"device/serial").read_text().strip()=="ExTest")
+    flags=(disk/"ro").read_text().strip()
+    check(flags in ("0","1"))
+    mark("nsro" if flags=="1" else "nsrw")
+    # QEMU's read-only image can still present a writable namespace to
+    # Linux. Accept only a byte-exact, known synthetic image. No host block
+    # device, namespace flag, filesystem or partition is changed here.
+    synthetic=Path("/dev/nvme0n1")
+    check(synthetic.is_block_device() and synthetic.resolve(strict=True)==synthetic)
+    dev=synthetic.stat().st_rdev
+    check(Path("/sys/dev/block",f"{os.major(dev)}:{os.minor(dev)}").resolve(strict=True)==disk.resolve(strict=True))
+    wanted=json.loads((QA/"qa-fixture.json").read_bytes())["legacy_sha256"]
+    with synthetic.open("rb") as fp:
+        check(os.fstat(fp.fileno()).st_rdev==dev and hashlib.file_digest(fp,"sha256").hexdigest()==wanted)
+    mark("hashok")
     actual = os.stat(part).st_rdev
     node = Path("/sys/dev/block", f"{os.major(actual)}:{os.minor(actual)}").resolve(strict=True)
     check(node.parent == disk.resolve(strict=True) and (node/"partition").read_text().strip()=="1"
@@ -75,7 +95,10 @@ def setup(user, mark):
     subprocess.run(["mount","-t","exfat","-o",opts,part,point],check=True,timeout=15)
     check(point.stat().st_dev == actual and os.statvfs(point).f_flag & os.ST_RDONLY)
     check((point/"Evidence.txt").read_bytes()==TEXT)
-    READY.touch(mode=0o644, exist_ok=False)
+    with READY.open("xb") as receipt:
+        receipt.write(b"returned\n")
+        os.fchmod(receipt.fileno(),0o644)
+    mark("ready")
     # This root relay never reads a guest-supplied command, path or message.
     # It only reports the existence of fixed, empty progress markers.
     deadline = time.monotonic()+295
@@ -256,27 +279,64 @@ def open_text(win, sample):
           and item.get_text()=="Evidence.txt" and win.model.current_uri==before)
     ab_guest.run_command("/usr/bin/xdotool","click","--repeat","2","--delay","110","1")
 
-    def opened():
-        focus = screen.ids(screen.root, "ACTIVE_WINDOW")
-        if len(focus)!=1 or focus[0] in old or focus[0] not in screen.ids(screen.root, "CLIENT_LIST"):
+    # Reading a read-only file through the desktop association may leave focus
+    # on a transient that has just closed. Bind the *document* X client to
+    # the real same-user Writer process through XRes, not the modal's focus.
+    from owner_guest import peer_status
+    import psutil
+    from Xlib import error as xerror
+    check(handler=="libreoffice-writer.desktop")
+    def launched():
+        writers = []
+        for process in psutil.process_iter(["pid","uids","name"]):
+            try:
+                if not process.info["uids"] or process.info["uids"].real!=os.getuid():
+                    continue
+                if process.exe() and Path(process.exe()).resolve()==Path("/usr/lib/libreoffice/program/soffice.bin"):
+                    writers.append(process.pid)
+            except (OSError,psutil.Error):
+                continue
+        if not writers:
             return None
-        current = screen.display.create_resource_object("window", focus[0])
-        prop = current.get_full_property(screen.display.intern_atom("_NET_WM_NAME"), 0)
-        pids = screen.ids(current, "WM_PID")
-        if not prop or len(pids)!=1 or not pids[0] or current.get_attributes().map_state != X.IsViewable:
-            return None
-        process = ab_guest.process(pids[0])
-        if process and Path(process.exe()).name in HANDLERS[handler] and b"Evidence.txt" in bytes(prop.value):
-            return current
-
-    reader = until(opened, 40)
-    settle(2)
-    check(opened() == reader and ab_guest.painted(screen.pixels(reader)))
+        matches=subprocess.run(["/usr/bin/xdotool","search","--onlyvisible","--name","Evidence[.]txt"],
+                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3)
+        found=set(screen.ids(screen.root,"CLIENT_LIST"))
+        if matches.returncode==0:
+            found.update(int(v) for v in matches.stdout.splitlines() if v.isdigit())
+        for ident in found:
+            if ident in old:
+                continue
+            current=screen.display.create_resource_object("window",ident)
+            try:
+                if current.get_attributes().map_state!=X.IsViewable:
+                    continue
+                prop=current.get_full_property(screen.display.intern_atom("_NET_WM_NAME"),0)
+                title=bytes(prop.value).decode("utf-8",errors="replace") if prop else ""
+                if "Evidence.txt" not in "".join(title.split()):
+                    result=subprocess.run(["/usr/bin/xdotool","getwindowname",str(ident)],
+                                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3)
+                    if result.returncode or b"Evidence.txt" not in b"".join(result.stdout.split()):
+                        continue
+                geometry=current.get_geometry()
+                if geometry.width<900 or geometry.height<560:
+                    continue
+                for pid in writers:
+                    if (peer_status(ident,pid)=="verified" or screen.ids(current,"WM_PID")==[pid]) and ab_guest.process(pid):
+                        return current
+            except (OSError,psutil.Error,xerror.XError):
+                continue
+    reader=until(launched,30)
+    # The first-run overlay is closed on the host only when it has been
+    # positively identified over our test document.
+    settle(4)
+    ab_guest.run_command("/usr/bin/xdotool","mousemove","1180","655")
+    settle(.9)
+    check(launched()==reader and ab_guest.painted(screen.pixels(reader)))
     signal("editor")
-    check(opened() == reader and screen.display.intern_atom("WM_DELETE_WINDOW") in (reader.get_wm_protocols() or []))
-    ab_guest.run_command("/usr/bin/wmctrl", "-ic", hex(reader.id))
-    until(lambda:reader.id not in screen.ids(screen.root,"CLIENT_LIST") and win.is_active()
-          and screen.ids(screen.root,"ACTIVE_WINDOW")==[xid])
+    until(lambda:reader.id not in screen.ids(screen.root,"CLIENT_LIST"),25)
+    if not win.is_active():
+        win.present()
+    until(lambda:win.is_active() and screen.ids(screen.root,"ACTIVE_WINDOW")==[xid])
     check(before==win.model.current_uri and association()==handler and label() and sample.read_bytes()==TEXT)
     signal("back")
     return handler
@@ -347,12 +407,32 @@ def files():
         if tag=="ntfs":
             check("检测到休眠文件头" in current["reason"])
             check(current["reason"] in row.get_tooltip_text())
-            # A mouse hover lets the host observe the actual diagnostic.
-            check(row.grab_focus())
-            settle(.4)
-            row = until(lambda:row_for(win,node))
-            ok, rect = row.compute_bounds(win)
-            check(ok and win.is_active() and 0 < rect.get_y()+rect.get_height()/2 < win.get_height())
+            # A completed mount rebuilds and scrolls the sidebar. Move the
+            # actual scroller before taking coordinates; repeatedly resolve
+            # the device row rather than retaining its pre-refresh widget.
+            from gi.repository import Gtk
+            def visible():
+                target = row_for(win,node)
+                if not target or not win.is_active() or not target.get_mapped():
+                    return
+                pane = win.sidebar.get_ancestor(Gtk.ScrolledWindow)
+                ok, rect = target.compute_bounds(win)
+                sized, area = pane.compute_bounds(win)
+                if not ok or not sized or rect.get_height()<10 or area.get_height()<100:
+                    return
+                y = rect.get_y()+rect.get_height()/2
+                middle = area.get_y()+area.get_height()/2
+                if y < area.get_y()+15 or y > area.get_y()+area.get_height()-15:
+                    adj=pane.get_vadjustment()
+                    adj.set_value(max(adj.get_lower(),min(adj.get_upper()-adj.get_page_size(),
+                                                          adj.get_value()+y-middle)))
+                    return
+                picked=win.pick(rect.get_x()+42, y, Gtk.PickFlags.DEFAULT)
+                if picked and (picked==target or picked.is_ancestor(target)):
+                    return target,rect
+            row,rect=until(visible,8)
+            check(row.disk_entry["path"]==node and "检测到休眠文件头" in row.get_tooltip_text()
+                  and win.is_active() and 0<rect.get_y()+rect.get_height()/2<win.get_height())
             subprocess.run(["/usr/bin/xdotool", "mousemove", "--window", str(win.get_surface().get_xid()),
                             str(int(rect.get_x()+42)), str(int(rect.get_y()+rect.get_height()/2))],
                            check=True, timeout=4)
@@ -388,7 +468,9 @@ def main():
         gi.require_version("GdkX11", "4.0")
         from gi.repository import Adw, GdkX11
         Adw.init()
-        until(lambda:READY.is_file() and not READY.stat().st_uid)
+        until(lambda:READY.is_file() and not READY.stat().st_uid, 45)
+        check(READY.resolve(strict=True)==READY and READY.stat().st_nlink==1 and
+              READY.stat().st_mode & 0o777 == 0o644 and READY.read_bytes()==b"returned\n")
         settle(8)
         census = subprocess.check_output(["/usr/local/bin/ming-storage-plan","inventory"], timeout=15)
         check(0 < len(census) <= 65536)
@@ -407,6 +489,9 @@ def main():
         with (WORK/"error.json").open("x") as out:
             json.dump(dict(line=line[-4:]),out)
         (WORK/"failed").touch(mode=0o600,exist_ok=False)
+        # Give the host a bounded chance to capture the last synthetic
+        # file-manager scene before process teardown removes its surfaces.
+        time.sleep(2.0)
         raise SystemExit(1) from None
 
 

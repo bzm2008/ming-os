@@ -83,6 +83,11 @@ def read_inventory(vm, g, restarted):
 def witness_text(image, recognize):
     require(image.size==(1280,800), "unexpected editor desktop")
     expected = re.sub("[^a-z]", "", storage_media.TEXT.decode().lower())
+    for box in ((240,210,978,262),(256,227,960,251),(205,153,997,390)):
+        for scale,mode in ((3,7),(4,6)):
+            text=recognize(image,box,lang="eng",mode=mode,scale=scale)
+            if expected in re.sub("[^a-z]", "", text.lower()):
+                return True
     for scale, mode in ((2,11),(2,6),(3,11),(1,3)):
         text = recognize(image, (0,0,*image.size), lang="eng", mode=mode, scale=scale)
         if expected in re.sub("[^a-z]", "", text.lower()):
@@ -104,13 +109,14 @@ def prepare(vm, build):
         [slots[k]["uuid"] for k in ("home","boot")]+[slots["slots"][k]["uuid"] for k in ("A","B")]),
         "ambiguous mounted disk")
     payload = dict(identities, build=build["build_id"], commit=build["source_commit"], version=build["version"],
-                   files=True, extent=item["part_size"])
+                   files=True, extent=item["part_size"], legacy_sha256=vm.original_windows["legacy"])
     files = {
         CONFIG: json.dumps(payload).encode(),
         UNIT: SERVICE.replace(b"Type=oneshot", b"Type=simple\nRuntimeMaxSec=330"),
         "/usr/lib/ming-os/storage-gui.py": Path(__file__).with_name("storage_gui.py").read_bytes(),
         "/usr/lib/ming-os/storage-guest.py": initial_owner.bind_fixture(vm, Path(__file__).with_name("storage_guest.py").read_bytes()),
         "/usr/lib/ming-os/ab_guest.py": Path(__file__).with_name("ab_guest.py").read_bytes(),
+        "/usr/lib/ming-os/owner_guest.py": Path(__file__).with_name("owner_guest.py").read_bytes(),
         "/etc/xdg/autostart/ming-storage-gui.desktop": b"""[Desktop Entry]
 Type=Application
 Name=Offline file manager check
@@ -157,20 +163,70 @@ def hotplug(vm, remove):
             "reattached source not read only")
 
 
+# Reproducible screenshots from 52960479374 and 52961687351. Require
+# the exact open test document, read-only banner and first-launch dialog.
+WELCOME = {
+    (0,0,260,26): "23ca99f601ad64a9b55b8c93170391b4fc6656628b0a948b2d26a8c60b4644e5",
+    (6,92,200,139): "3a577a1f21e280f68e6098c662ae78e788fc2e3187b439fd98f5851101ad8431",
+    (318,158,959,186): "c3b4e9d64f4d0b59428b16d8602dba9920e0d47f8f91fca501c2c96dd43f4f09",
+    (329,195,951,510): "cd4b7e603bb4248a1cd86634902a99d132e7565305795a015d01f1f5d9f771c8",
+    (698,519,953,558): "2c6f9ead7989184954a5f38aa8cfacdcb7ee455720956ac0eb7efcc96d0610f7",
+}
+
+
+def writer_welcome(image):
+    import hashlib
+    return image.size==(1280,800) and all(
+        hashlib.sha256(image.crop(box).convert("RGB").tobytes()).hexdigest()==digest
+        for box,digest in WELCOME.items())
+
+
+def writer_document(image):
+    """Actual 52963572075 pixels of read-only title, warning, sample text and close button."""
+    expected={
+        (0,0,260,26):WELCOME[(0,0,260,26)],
+        (6,92,200,139):WELCOME[(6,92,200,139)],
+        (255,219,782,253):"135ea1293eb9074e8c776479b79eca4624fcaf8c082af2d2a9e2b0117e14e324",
+        (1247,3,1274,26):"3d158ec8d801e3a2f6b463af21ee56ff191d9be1ec21c6300b81a188d01ed831",
+    }
+    return image.size==(1280,800) and all(
+        hashlib.sha256(image.crop(box).convert("RGB").tobytes()).hexdigest()==digest
+        for box,digest in expected.items())
+
+
 def exercise_files(vm, build, secret):
     require(vm.firmware == "bios" and initial_owner.fresh(vm) and build["version"]=="27.0.1"
             and os.environ["MING_STORAGE_2701"]=="files", "wrong Files test scope")
     prepare(vm, build)
     vm.boot("storage-returned")
+    # Guest NVMe namespace flags do not prove host-side protection.
+    # Identify every backend at QMP, then independently verify an in-guest
+    # full-drive digest against the synthetic image before mounting exFAT.
+    block=[row["inserted"] for row in vm.call("query-block") if "inserted" in row]
+    for key in ("legacy", "windows", "blank"):
+        path=vm.work/(key+".raw")
+        volume,=[v for v in block if v.get("file")==str(path)]
+        require(volume["ro"] is True and volume["drv"]=="raw" and path.resolve(strict=True)==path
+                and path.is_file() and path.stat().st_size==volume["image"]["virtual-size"],
+                "unexpected non-read-only storage backend")
     serial = vm.work/"storage-returned.serial"
     signin(vm, secret, False)
     seen = []
+    from owner_probe import frame as current_frame
+    watched = 0
+    dismissed = False
     deadline = time.monotonic()+255
     while time.monotonic() < deadline and len(seen) < len(ORDER):
         vm.alive()
         raw = serial.read_bytes()
         events = [item.decode() for item in re.findall(rb"MING_DRIVE_STAGE=([a-z]{1,12})\r?\n", raw)]
         if "failed" in events or b'MING_STORAGE:{"phase":"returned","passed":false' in raw:
+            # Offline synthetic data only. No credential or user payload.
+            vm.capture("storage-gui-failure")
+            codes = re.findall(rb"MING_DRIVE_ERROR=([0-9,]{1,40})\r?\n", raw)
+            info = dict(seen=seen, markers=[e for e in events if e in ("started","verified","nvme","nsrw","nsro","hashok","ready","failed")],
+                        helper=[int(i) for i in codes[-1].split(b",")] if codes else [])
+            (vm.out/"storage-gui-stages.json").write_text(json.dumps(info))
             vm.call("system_powerdown")
             require(vm.proc.wait(timeout=100)==0, "GUI failure shutdown")
             vm.stream.close()
@@ -184,18 +240,53 @@ def exercise_files(vm, build, secret):
                             all(type(n) is int and 0<n<1000 for n in lines),"unexpected diagnostic")
             (vm.out/"storage-gui-failure.json").write_text(json.dumps(dict(seen=seen, guest_lines=lines)))
             raise RuntimeError("guest file manager check failed")
+        if seen and seen[-1]=="vfat" and not dismissed:
+            frame=current_frame(vm)
+            watched=(watched+1 if writer_welcome(frame) else 0)
+            if watched==3:
+                require(vm.call("query-kvm")["enabled"] and vm.sock.getpeername()==str(vm.work/"qmp"),
+                        "wrong VM before dismissing welcome")
+                frame.save(vm.out/"storage-gui-writer-welcome.png")
+                require(writer_welcome(current_frame(vm)), "welcome moved")
+                vm.click(945,172)
+                dismissed=True
+                time.sleep(1.2)
+                vm.capture("storage-gui-writer-after-welcome")
         if ORDER[len(seen)] in events:
             name = ORDER[len(seen)]
             seen.append(name)
             (vm.out/"storage-gui-progress.json").write_text(json.dumps(seen))
-            if name in ("detach", "attach"):
+            if name=="editor":
+                # After the guest verifies the launched Writer X client, check
+                # actual content in QMP before the normal title-bar close.
+                until=time.monotonic()+10
+                while time.monotonic()<until:
+                    frame=current_frame(vm)
+                    if writer_document(frame):
+                        break
+                    time.sleep(.2)
+                frame.save(vm.out/"storage-gui-editor.png")
+                require(writer_document(frame) and writer_document(current_frame(vm)),
+                        "test document was not visibly open")
+                vm.click(1262,14)
+            elif name in ("detach", "attach"):
                 hotplug(vm, name == "detach")
             elif name != "done":
                 vm.capture("storage-gui-"+name)
         time.sleep(.15)
+    if tuple(seen)!=ORDER:
+        vm.capture("storage-gui-timeout")
+        (vm.out/"storage-gui-stages.json").write_text(json.dumps(dict(seen=seen,
+            markers=[e for e in events if e in ("started","verified","nvme","nsrw","nsro","hashok","ready","failed")])))
     require(tuple(seen)==ORDER, "incomplete Files observation")
     normal_power(vm, "shutdown")
     verify_windows(vm, "gui")
+    markers=[e for e in events if e in ("nsro","nsrw")]
+    require(len(markers)==1 and "hashok" in events and "ready" in events, "unverified exFAT input")
+    (vm.out/"storage-nvme-guard.json").write_text(json.dumps(dict(
+        qmp_read_only=True, guest_namespace_ro=markers[0]=="nsro", whole_disk_hash_verified=True,
+        whole_disk_sha256=vm.original_windows["legacy"], exfat_vfs_read_only=True,
+        after_hash_verified=True, physical_media=False)))
     with appliance(vm, True) as (g, current):
         read_inventory(vm, g, True)
         path = "/home/ming/.cache/storage-check/result.json"
