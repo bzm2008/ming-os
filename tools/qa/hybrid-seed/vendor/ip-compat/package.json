@@ -1,0 +1,8 @@
+{
+  "name": "ip",
+  "version": "2.0.2",
+  "private": true,
+  "description": "Ming OS local narrowly scoped unsigned IPv4 compatibility shim, not upstream ip release",
+  "license": "UNLICENSED",
+  "main": "index.cjs"
+}

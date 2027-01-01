@@ -44,10 +44,14 @@ mv "$bundle/runtime/node-$version-linux-x64" "$bundle/runtime/node22"
 export PATH="$bundle/runtime/node22/bin:/usr/bin:/bin"
 [[ $(node -v) == "$version" ]]
 cp /src/{contract.mjs,contracts.test.mjs,readonly-store.mjs,tracker-core.mjs,tracker-service.mjs,service.mjs,package.json,package-lock.json,runtime-smoke.mjs} "$bundle/app/"
+cp -a /src/vendor "$bundle/app/vendor"
 mkdir -p "$bundle/app/deploy"
 cp /src/deploy/{preflight.mjs,seed.split.disabled.json,tracker.split.disabled.json,ming-hybrid-seed.service.disabled,ming-hybrid-tracker.service.disabled} "$bundle/app/deploy/"
 cd "$bundle/app"
-npm ci --omit=dev --include=optional --no-audit --no-fund
+npm ci --omit=dev --include=optional --no-audit --no-fund --registry=https://registry.npmjs.org/
+# The vulnerable upstream classifier must be gone, not an audit ignore.
+node -e "const ip=require('ip'); if(require.resolve('ip')!==require('node:path').resolve('vendor/ip-compat/index.cjs')||Object.keys(ip).join()!=='toString'||require('ws/package.json').version!=='8.23.4')process.exit(1)"
+npm ls ip ws --all
 node --test contracts.test.mjs | tee "$bundle/meta/contracts.log"
 timeout 50s node runtime-smoke.mjs | tee "$bundle/meta/native-smoke.json"
 # Validate actual native ELF dependencies against observed AliLinux3 ABI.
@@ -76,7 +80,7 @@ PY
 # Read-only audit; no automatic update. Fail closed on high or critical, and
 # unknown audit status. Retain findings even on a failed CI.
 set +e
-npm audit --omit=dev --json >"$bundle/meta/audit.json"; audit_rc=$?
+npm audit --omit=dev --json --registry=https://registry.npmjs.org/ >"$bundle/meta/audit.json"; audit_rc=$?
 set -e
 cp "$bundle/meta/audit.json" /out/audit.json
 cp "$bundle/meta/abi.json" /out/abi.json

@@ -3,12 +3,23 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": {"node": ">=22 <23"},
-  "scripts": {"test":"node --test contracts.test.mjs","serve":"node service.mjs"},
-  "dependencies": {
-    "webtorrent":"3.0.21",
-    "bittorrent-tracker":"11.2.3",
-    "ws":"8.18.3"
+  "engines": {
+    "node": ">=22 <23"
   },
-  "devDependencies": {"playwright":"1.66.1"}
+  "scripts": {
+    "test": "node --test contracts.test.mjs",
+    "serve": "node service.mjs"
+  },
+  "dependencies": {
+    "webtorrent": "3.0.21",
+    "bittorrent-tracker": "11.2.3",
+    "ws": "8.23.4",
+    "ip": "file:vendor/ip-compat"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  },
+  "overrides": {
+    "ws": "$ws"
+  }
 }

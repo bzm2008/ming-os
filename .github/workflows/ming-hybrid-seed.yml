@@ -26,14 +26,14 @@ jobs:
             tools/qa/hybrid-seed
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: '22.19.0'
+          node-version: '22.24.0'
       - name: Verify lockable exact Node plugins and contract tests
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Exq 'split-lab-03' request
+          grep -Exq 'split-lab-04' request
           if [[ -f package-lock.json ]]; then
-            npm ci --no-audit --no-fund --include=optional
+            npm ci --no-audit --no-fund --include=optional --registry=https://registry.npmjs.org/
           else
             npm install --no-audit --no-fund --include=optional
           fi

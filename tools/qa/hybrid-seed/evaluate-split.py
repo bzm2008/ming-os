@@ -21,6 +21,10 @@ assert iface["ifname"]=="tracker0"
 stats=iface.get("stats64",iface.get("stats"))
 rx,tx=stats["rx"]["bytes"],stats["tx"]["bytes"]
 assert 0<rx<2*1024**2 and 0<tx<2*1024**2,("tracker must only pass small signaling",rx,tx)
+[utp]=rows("native-utp.log","complete")
+assert utp["mode"]=="utp" and utp["sha256"]==report["identity"]["sha256"] and utp["infoHash"]==report["identity"]["infohash"] and utp["payload_download"]==report["identity"]["size"]
+assert rows("seed.log","metrics")[-1]["transport"]["utpIncoming"]>=report["identity"]["size"]
+report["native_utp_split"]=utp
 report["separate_tracker"]={"same_infohash":True,"separate_network_namespaces":True,
 "seed_has_no_tracker_listener":True,"tracker_has_no_seed_listener":True,"no_payload_on_tracker":True,
 "native_announces":last["httpAccepted"],"websocket_announces":last["wsAccepted"],"rejected":last["rejected"],

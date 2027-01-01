@@ -20,7 +20,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
-          grep -Fxq runtime-lab-03 tools/qa/hybrid-seed/runtime-request
+          grep -Fxq runtime-lab-04 tools/qa/hybrid-seed/runtime-request
           dir="$RUNNER_TEMP/ming-approved-runtime"
           mkdir -m755 "$dir"
           docker run --rm --platform linux/amd64 -e GITHUB_ACTIONS=true -e GITHUB_REPOSITORY -e GITHUB_REF -e GITHUB_SHA \

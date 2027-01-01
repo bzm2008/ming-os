@@ -79,6 +79,10 @@ if [[ $rc != 0 ]];then tail -25 "$work/native-tcp.log";tail -25 "$work/browser-r
 sleep .5
 seedns tc -j -s qdisc show dev seed0 >"$work/qdisc-after.json"
 touch "$work/stop-sampling";wait "$sampler";sampler=
+# Separate native uTP complete transfer via same tracker + unchanged seed.
+# Pair rate counters have already been captured, so do not confuse them.
+as_bg split-client /usr/bin/python3 -B native-test.py "$work" utp >"$work/native-utp.log" 2>&1 & native=$!
+wait "$native"||{ tail -25 "$work/native-utp.log";exit 15; };native=
 # Strict HTTP even on trusted tracker's fixture namespace: no other swarms.
 as split-client curl -fsS --cacert "$work/fixture.crt" 'https://10.206.23.3:18081/announce?info_hash=aaaaaaaaaaaaaaaaaaaa&peer_id=bbbbbbbbbbbbbbbbbbbb&port=45555&left=1&compact=1&uploaded=0&downloaded=0' >"$work/tracker-negative.txt"
 grep -q 'announce rejected' "$work/tracker-negative.txt"
