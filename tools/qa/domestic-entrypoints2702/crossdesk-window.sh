@@ -32,19 +32,26 @@ for phase in first reopen; do
     pid=
     window=
     for ((i=0;i<60;i++)); do
-        pid="$(app_pids)"
-        if [[ "$pid" =~ ^[0-9]+$ ]]; then
-            mapfile -t windows < <(xdotool search --onlyvisible --pid "$pid" 2>/dev/null || :)
+        while IFS= read -r candidate; do
+            [[ "$candidate" =~ ^[0-9]+$ ]] || continue
+            mapfile -t windows < <(xdotool search --onlyvisible --pid "$candidate" 2>/dev/null || :)
             for w in "${windows[@]}"; do
                 if xdotool getwindowgeometry "$w" 2>/dev/null | grep -Eq 'Geometry: [2-9][0-9]{2,}x[2-9][0-9]{2,}'; then
                     window="$w"
-                    break 2
+                    pid="$candidate"
+                    break
                 fi
             done
-        fi
+            [[ -z "$window" ]] || break
+        done < <(app_pids)
+        [[ -z "$window" ]] || break
         sleep .2
     done
-    test -n "$window" && test "$(xdotool getwindowpid "$window")" = "$pid"
+    if [[ -z "$window" ]]; then
+        printf '%s\n' "$phase:no-owned-visible-window" >> "$event"
+        exit 1
+    fi
+    test "$(xdotool getwindowpid "$window")" = "$pid"
     test "$(stat -c %u "/proc/$pid")" = "$(id -u)"
     grep -Eq '^NoNewPrivs:[[:space:]]*1$' "/proc/$pid/status"
     sleep 2

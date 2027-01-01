@@ -53,12 +53,17 @@ jobs:
           set -euo pipefail
           # There is no published app port, credential, device, socket, host
           # home or network interface exposed to the third-party app.
-          docker run --rm --init --network none --security-opt no-new-privileges \
-            --memory=3g --cpus=2 --pids-limit=220 --shm-size=128m \
-            --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT --cap-add KILL \
-            -v "$PWD/tools/qa/domestic-entrypoints2702:/qa:ro" \
-            -v "$RUNNER_TEMP/crossdesk-input:/input:ro" -v "$RUNNER_TEMP/crossdesk-proof:/proof:rw" \
-            ming2702-crossdesk:lab timeout --kill-after=8s 160s bash /qa/crossdesk.sh
+          failed=0
+          for mode in install-remove lifecycle; do
+            mkdir -m700 "$RUNNER_TEMP/crossdesk-proof/$mode"
+            docker run --rm --init --network none --security-opt no-new-privileges \
+              --memory=3g --cpus=2 --pids-limit=220 --shm-size=128m \
+              --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --cap-add SYS_CHROOT --cap-add KILL \
+              -v "$PWD/tools/qa/domestic-entrypoints2702:/qa:ro" \
+              -v "$RUNNER_TEMP/crossdesk-input:/input:ro" -v "$RUNNER_TEMP/crossdesk-proof/$mode:/proof:rw" \
+              ming2702-crossdesk:lab timeout --kill-after=8s 160s bash /qa/crossdesk.sh "$mode" || failed=1
+          done
+          exit "$failed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -7,6 +7,8 @@ test -f /.dockerenv && test "$(id -u)" = 0 && test "$(dpkg --print-architecture)
 test -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" && test "$(find /sys/class/net -mindepth 1 -maxdepth 1 -printf '%f\n')" = lo
 test ! -d /run/systemd/system && test -w /proof && test ! -e /proof/result.json
 umask 022
+mode=${1:-lifecycle}
+[[ "$mode" == lifecycle || "$mode" == install-remove ]]
 stage=artifact
 installed=false
 removed=false
@@ -15,18 +17,18 @@ preserved=false
 network=false
 finish() {
     rc=$?
-    python3 -IB - "$rc" "$stage" "$installed" "$removed" "$gui" "$preserved" "$network" <<'PY'
+    python3 -IB - "$rc" "$stage" "$installed" "$removed" "$gui" "$preserved" "$network" "$mode" <<'PY'
 import json, pathlib, re, sys
-rc, stage, installed, removed, gui, preserved, network = sys.argv[1:]
+rc, stage, installed, removed, gui, preserved, network, mode = sys.argv[1:]
 events = pathlib.Path("/home/mingcross/gui-report/events")
-allowed = re.compile(r"(?:first|reopen):(?:launch-attempt|owned-visible-window|ordinary-close-left-process|ordinary-close-exited|unexpected-listener)")
+allowed = re.compile(r"(?:first|reopen):(?:launch-attempt|owned-visible-window|ordinary-close-left-process|ordinary-close-exited|unexpected-listener|no-owned-visible-window)")
 # A vendor app has no write access to host data or proof. Export enum-shaped
 # facts only, not product logs, session identifiers, files or credentials.
 records = []
 if events.is_file() and not events.is_symlink() and events.stat().st_size <= 1024:
     records = [line for line in events.read_text(errors="replace").splitlines() if allowed.fullmatch(line)]
 r = dict(scope="disposable offline Debian 13 Docker; systemd not running", package="crossdesk",
-         version="1.7.14-1-20261228", architecture="amd64", passed=rc == "0", stopped_at=stage,
+         version="1.7.14-1-20261228", architecture="amd64", mode=mode, passed=rc == "0", stopped_at=stage,
          exact_apt_install=installed=="true", exact_apt_remove=removed=="true",
          two_native_menu_open_and_normal_exit=gui=="true", user_fixture_preserved=preserved=="true",
          startup_configuration_and_listener_baseline_unchanged=network=="true", events=records,
@@ -92,7 +94,7 @@ test -f /usr/lib/systemd/system/crossdesk-x11-profile.socket
 test "$configuration" = "$(config_state)" && test "$listeners" = "$(ss -H -lntup | sort)"
 installed=true
 stage=desktop-session
-if runuser -u mingcross -- env -i HOME=/home/mingcross PATH=/usr/bin:/bin LANG=C.UTF-8 \
+if [[ "$mode" == lifecycle ]] && runuser -u mingcross -- env -i HOME=/home/mingcross PATH=/usr/bin:/bin LANG=C.UTF-8 \
     timeout --kill-after=5s 65s dbus-run-session -- xvfb-run -a \
     -s '-screen 0 1366x768x24 -nolisten tcp' bash /qa/crossdesk-window.sh; then
     gui=true
@@ -119,5 +121,5 @@ test "$configuration" = "$(config_state)" && test "$listeners" = "$(ss -H -lntup
 test "$(find /sys/class/net -mindepth 1 -maxdepth 1 -printf '%f\n')" = lo
 network=true
 stage=review
-test "$gui" = true
+[[ "$mode" != lifecycle || "$gui" == true ]]
 stage=complete
