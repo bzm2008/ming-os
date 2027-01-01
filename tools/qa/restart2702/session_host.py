@@ -5,9 +5,10 @@ import json
 import os
 from pathlib import Path
 import traceback
+import time
 
 from PIL import Image
-from interaction_gui import move
+from interaction_gui import empty_lock, move
 import run
 from update_fixture import appliance, require
 
@@ -24,6 +25,7 @@ def prepare(vm):
         FIXTURE + '/runner.py': (HERE / 'session_guest.py').read_bytes(),
         FIXTURE + '/dock.py': (HERE.parent / 'dock2702/installed.py').read_bytes(),
         FIXTURE + '/notify.py': (HERE.parent / 'notify2702/installed.py').read_bytes(),
+        FIXTURE + '/notify_policy.py': (HERE.parent / 'notify2702/policy_installed.py').read_bytes(),
         AUTOSTART: (f'[Desktop Entry]\nType=Application\nName=Offline desktop QA\n'
                     f'OnlyShowIn=Ming;\nExec=/usr/bin/python3 -IB {FIXTURE}/runner.py {sha}\n').encode(),
     }
@@ -72,7 +74,7 @@ def collect(vm, summary):
         require(set(guest) <= {'source_commit', 'state', 'passed', 'probes', 'missing', 'error'}
                 and guest['source_commit'] == build['source_commit']
                 and guest['state'] in ('complete', 'missing-dependencies', 'runner-error')
-                and type(guest['passed']) is bool and set(guest['probes']) <= {'dock', 'notify'},
+                and type(guest['passed']) is bool and set(guest['probes']) <= {'dock', 'notify', 'notify_policy'},
                 'unexpected runner report')
         for probe in guest['probes'].values():
             require(set(probe) <= {'status', 'returncode', 'line'}
@@ -129,11 +131,75 @@ def collect(vm, summary):
             (vm.out / 'session-notify-result.json').write_text(json.dumps(notify, indent=2))
             notify_ok = True
         summary.update(dock_accepted=dock_ok, notification_accepted=notify_ok)
+        policy_ok = collect_policy(g, vm, summary)
         require(guest['passed'] is True and guest['state'] == 'complete'
-                and set(guest['probes']) == {'dock', 'notify'}
+                and set(guest['probes']) == {'dock', 'notify', 'notify_policy'}
                 and all(row['status'] == 'passed' and row.get('returncode') == 0
                         for row in guest['probes'].values())
-                and dock_ok and notify_ok, 'desktop acceptance incomplete')
+                and dock_ok and notify_ok and policy_ok, 'desktop acceptance incomplete')
+
+
+POLICY_FILES = ('dnd-baseline.png', 'dnd-control.png', 'dnd-history.png', 'dnd-restored.png',
+                'locked-before.png', 'locked-after.png')
+DND_FLAGS = ('normal_popup_seen', 'dnd_enabled_by_ui', 'dnd_history_seen',
+             'dnd_history_action_closed', 'app_icon_readback', 'dnd_disabled_by_ui',
+             'normal_popup_restored')
+LOCK_FLAGS = ('native_lock_observed', 'lock_history_normal', 'lock_history_critical',
+              'lock_region_unchanged')
+
+
+def collect_policy(g, vm, summary):
+    summary.update(dnd_accepted=False, locked_session_accepted=False)
+    raw = read(g, GUEST_OUTPUT + '/notify_policy/result.json', 4096)
+    if raw is None:
+        return False
+    policy = json.loads(raw)
+    require(set(policy) <= {'source_commit', 'dnd_accepted', 'lock_accepted', 'files',
+                            'dnd_hidden_samples', 'lock_hidden_samples', 'dnd_unexpected_maps', 'lock_unexpected_maps',
+                            *DND_FLAGS, *LOCK_FLAGS}
+            and policy['source_commit'] == vm.report['build']['source_commit']
+            and all(type(policy[key]) is bool for key in ('dnd_accepted', 'lock_accepted'))
+            and all(policy.get(key) in (None, True) for key in (*DND_FLAGS, *LOCK_FLAGS)),
+            'unexpected policy report')
+    hashes = {}
+    for name in POLICY_FILES:
+        digest = record(g, 'notify_policy', name, vm.out, lambda size: size == (1280, 800))
+        if digest:
+            hashes[name] = digest
+    require(policy['files'] == hashes, 'notification policy image mismatch')
+    (vm.out / 'session-notify_policy-result.json').write_text(json.dumps(policy, indent=2))
+    summary['dnd_accepted'] = (policy['dnd_accepted'] and policy.get('dnd_hidden_samples') == 15
+                               and policy.get('dnd_unexpected_maps') == 0
+                               and all(policy.get(key) is True for key in DND_FLAGS)
+                               and set(POLICY_FILES[:4]) <= set(hashes))
+    if policy['lock_accepted'] and set(POLICY_FILES[4:]) <= set(hashes):
+        with Image.open(vm.out / 'session-notify_policy-locked-before.png') as before, \
+                Image.open(vm.out / 'session-notify_policy-locked-after.png') as after:
+            independent = (empty_lock(before) and empty_lock(after) and
+                           before.crop((920, 0, 1280, 720)).tobytes() ==
+                           after.crop((920, 0, 1280, 720)).tobytes())
+        summary['locked_session_accepted'] = (independent and policy.get('lock_hidden_samples') == 15
+                                               and policy.get('lock_unexpected_maps') == 0
+                                               and all(policy.get(key) is True for key in LOCK_FLAGS))
+    return summary['dnd_accepted'] and summary['locked_session_accepted']
+
+
+def fallback_power(vm, secret):
+    # The final probe may leave the actual screen locked. Use only the prior
+    # tested empty-lock pixel recognizer, twice, before entering the generated
+    # disposable account password. Never capture the password entry or use an
+    # unrecognized lock state as permission to type. Normal PAM unlock remains
+    # required and the final power action still goes through the desktop UI.
+    from owner_probe import submit
+    with Image.open(vm.capture('policy-power-check')) as first:
+        locked = first.size == (1280, 800) and empty_lock(first)
+    if locked:
+        time.sleep(.5)
+        with Image.open(vm.capture('policy-power-confirm')) as second:
+            require(second.size == (1280, 800) and empty_lock(second), 'unstable empty lock')
+        submit(vm, secret)
+    vm.wait('session-shutdown-ready', r'我的存储|应用商店|若蘅浏览器|铭荼', 15, 1)
+    run.normal_power(vm, 'shutdown')
 
 
 def exercise(vm, secret):
@@ -160,12 +226,11 @@ def exercise(vm, secret):
         summary['stage'] = 'desktop-probes'
         move(vm, *READY_POINT)
         try:
-            vm.proc.wait(timeout=200)
+            vm.proc.wait(timeout=300)
         except run.subprocess.TimeoutExpired:
             # The unprivileged guest may be denied non-interactive shutdown.
             # Only a recognized desktop permits a fallback to the real UI.
-            vm.wait('session-shutdown-ready', r'我的存储|应用商店|若蘅浏览器|铭荼', 15, 1)
-            run.normal_power(vm, 'shutdown')
+            fallback_power(vm, secret)
             summary['shutdown'] = 'desktop-power-menu'
         else:
             events = list(vm.terminal_events)

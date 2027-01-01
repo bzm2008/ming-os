@@ -100,7 +100,12 @@ def main(sha):
         result['state'] = 'complete'
         result['probes']['dock'] = execute('dock', [sha, str(OUTPUT / 'dock')], 25)
         result['probes']['notify'] = execute('notify', [str(OUTPUT / 'notify')], 75)
-        result['passed'] = all(row['status'] == 'passed' for row in result['probes'].values())
+        if result['probes']['notify']['status'] == 'passed':
+            # The policy probe locks the real session: it must always be last.
+            result['probes']['notify_policy'] = execute(
+                'notify_policy', [sha, str(OUTPUT / 'notify_policy')], 100)
+        result['passed'] = (set(result['probes']) == {'dock', 'notify', 'notify_policy'}
+                            and all(row['status'] == 'passed' for row in result['probes'].values()))
     except Exception as exc:
         result.update(state='runner-error', error=type(exc).__name__)
     finally:
