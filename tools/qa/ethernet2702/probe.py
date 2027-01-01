@@ -243,7 +243,8 @@ def gui():
         title = window.ethernet_status_row.get_title()
         assert title != "有线网络已联网"
         if not absent:
-            assert title in {"有线网络已配置路由", "有线网络已连接，互联网待验证"}
+            assert title == "有线网络已连接，互联网待验证"
+        assert ("已断开" if absent else "已连接") in port_row().get_title()
         details = port_row().get_subtitle()
         assert port_row().get_mapped() and PORT in port_row().get_title()
         RESULT["stages"].append({"name": name, "cli_state": row["state"], "ip4": row["ipv4"],

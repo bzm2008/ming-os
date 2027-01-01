@@ -3998,7 +3998,8 @@ class MingSettings(Adw.ApplicationWindow):
             internet = best.get("internet") or {}
             if internet.get("state") == "online":
                 title = "有线网络已联网"
-            elif internet.get("reason_code") == "E_ETHERNET_ROUTE_CONFIRMED":
+            elif (internet.get("reason_code") == "E_ETHERNET_ROUTE_CONFIRMED" and
+                  any((best.get(stack) or {}).get("gateway") for stack in ("ipv4", "ipv6"))):
                 title = "有线网络已配置路由"
             elif best.get("state") in {"connected", "connected (externally)"} and not probe_internet:
                 title = "有线网络已连接，互联网待验证"
@@ -4012,15 +4013,19 @@ class MingSettings(Adw.ApplicationWindow):
                 ipv4 = device.get("ipv4") or {}
                 ipv6 = device.get("ipv6") or {}
                 detail_missing = "读取失败" if device.get("detail_read_ok") is False else "未获取"
-                title = "%s · %s" % (device.get("ifname") or "有线接口",
-                                      device.get("state") or "unknown")
+                label = {"connected": "已连接", "connected (externally)": "外部连接",
+                         "disconnected": "已断开", "connecting": "连接中", "disconnecting": "正在断开",
+                         "unmanaged": "未由系统管理", "unavailable": "不可用",
+                         "failed": "连接失败"}.get(device.get("state"), "状态待确认")
+                title = "%s · %s" % (device.get("ifname") or "有线接口", label)
+                carrier = {True: "已连接", False: "未连接"}.get(device.get("carrier"), "未确认")
+                speed = device.get("speed_mbps")
                 subtitle = (
-                    "网线：%s · 速率：%sMbps · IP：%s · DNS：%s · 联网：%s" % (
-                        "已连接" if device.get("carrier") else "未确认",
-                        device.get("speed_mbps") or "未知",
+                    "网线：%s · 速率：%s\nIP：%s · DNS：%s\n%s" % (
+                        carrier, ("%s Mbps" % speed) if speed else "未知",
                         ", ".join((ipv4.get("addresses") or []) + (ipv6.get("addresses") or [])) or detail_missing,
                         ", ".join((ipv4.get("dns") or []) + (ipv6.get("dns") or [])) or detail_missing,
-                        internet.get("reason_text") or internet.get("state") or "待验证"))
+                        internet.get("reason_text") or "互联网连接待验证"))
                 row = Adw.ActionRow(title=title, subtitle=subtitle)
                 row.set_use_markup(False)
                 repair = Gtk.Button(label="重连此接口")

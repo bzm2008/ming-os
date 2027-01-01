@@ -104,7 +104,7 @@ class Ethernet2702Tests(unittest.TestCase):
         offline = {"ifname": "eth0", "state": "disconnected", "carrier": False,
                    "internet": {"state": "offline", "reason_text": "无网线"}}
         route = {"ifname": "eth1", "state": "connected", "carrier": True,
-                 "ipv6": {"addresses": ["2001:db8::27/64"], "dns": ["2001:db8::53"]},
+                 "ipv6": {"addresses": ["2001:db8::27/64"], "dns": ["2001:db8::53"], "gateway": "fe80::1"},
                  "internet": {"state": "pending", "reason_code": "E_ETHERNET_ROUTE_CONFIRMED",
                               "reason_text": "已配置路由，未验证网络",
                               "network_manager": {"route_confirmed": True}}}
@@ -114,6 +114,13 @@ class Ethernet2702Tests(unittest.TestCase):
         self.assertIn(("title", "有线网络已配置路由"), window.ethernet_status_row.calls)
         self.assertIn("IP：2001:db8::27/64 · DNS：2001:db8::53", window.ethernet_rows[1].subtitle)
         self.assertNotIn(("title", "有线网络已联网"), window.ethernet_status_row.calls)
+
+        self.assertNotIn("未知Mbps", window.ethernet_rows[0].subtitle)
+        self.assertIn("网线：未连接", window.ethernet_rows[0].subtitle)
+        route["ipv6"]["gateway"] = ""
+        refresh(window)
+        queue.pop(0)({"ok": True, "devices": [route]}, None)
+        self.assertIn(("title", "有线网络已连接，互联网待验证"), window.ethernet_status_row.calls)
 
         route["internet"] = {"state": "online", "reason_text": "探测已通过"}
         refresh(window, probe_internet=True)

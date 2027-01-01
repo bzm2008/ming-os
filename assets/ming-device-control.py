@@ -1851,7 +1851,7 @@ class DeviceController:
             return base
         if not probe:
             base.update(reason_code="E_ETHERNET_ROUTE_CONFIRMED",
-                        reason_text="已确认该有线接口路由；未执行互联网探测。")
+                        reason_text="已读取本地路由，尚未验证互联网连接。")
             return base
         if not self._can_run("curl"):
             base.update(reason_code="E_ETHERNET_PROBE_UNAVAILABLE",
