@@ -49,7 +49,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' "$GITHUB_SHA" >/home/mingci/proof/source.txt
+          test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
           # checkout's shallow history need not fetch the base: the changed
           # production paths are pinned by the source tests and gate receipts.
           python3 -B - <<'PY'
@@ -64,7 +65,6 @@ jobs:
               ast.parse(p.read_text(), filename=str(p))
           PY
           for script in tools/iso27/configure tools/iso27/package-check; do bash -n "$script"; done
-          printf '%s\n' "$GITHUB_SHA" >/home/mingci/proof/source.txt
           run_tests() {
             runuser -u mingci -- env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS \
               HOME=/home/mingci TMPDIR=/home/mingci/tmp XDG_RUNTIME_DIR=/home/mingci/runtime \
