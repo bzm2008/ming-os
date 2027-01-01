@@ -6,6 +6,9 @@ unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.sq
 root=/package-check
 # The real ISO27 base must retain signed Debian radio packages and their notices.
 python3 -IB tools/iso27/radio_firmware_check.py "$root" > /out/radio-firmware-readback.json
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-2 && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
+    chroot "$root" /usr/bin/python3 -IB - < tools/iso27/x61_readback.py > /out/x61-readback.json
+fi
 # Metadata from the fully extracted, verified guest image. Never load a
 # driver on the CI host. A PCI alias is not evidence of a working radio.
 chroot "$root" /usr/bin/python3 -IB - > /out/wireless-readback.json <<'WIRELESS'
