@@ -185,7 +185,7 @@ def main():
     ui = report.get("ui", {})
     report["passed"] = bool(report["synthetic_digits"] and report.get("request_private") and
         not report.get("controller_lines") and ui.get("prompt") == ui.get("reboot_intercepted") == 1
-        and ui.get("deferred", 0) > 0 and "same_row" in ui and
+        and ui.get("deferred", 0) > 0 and "same_row" in ui and ui.get("scroll_required") is False and
         report["stages"] == ["settings", "first-click", "dialog", "confirm-click", "dispatched"])
     save()
     print("Settings / synthetic glyph checks", report["passed"])

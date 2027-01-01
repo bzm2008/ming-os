@@ -2964,6 +2964,10 @@ class MingSettings(Adw.ApplicationWindow):
                         "无法确认当前保护状态。系统仍会验证本机身份。"))
                     stage = output.strip() if rc == 0 else ""
                     deferred = stage == "deferred"
+                    if deferred and pw_grp.get_parent() == box:
+                        # The local protection step must be visible without
+                        # scrolling through the optional cloud account.
+                        box.reorder_child_after(pw_grp, None)
                     self.first_pass_button.set_visible(deferred)
                     for control in (self.pw1, self.pw2, self.save_password_button):
                         control.set_visible(not deferred)

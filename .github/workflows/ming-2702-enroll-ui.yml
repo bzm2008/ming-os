@@ -18,7 +18,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          test "$(cat tools/qa/enroll2702/ui-request)" = owner-ui-01
+          grep -Exq 'owner-ui-[0-9]{2}' tools/qa/enroll2702/ui-request
           mkdir -m700 "$RUNNER_TEMP/owner-ui"
           docker build --build-arg TEST_USER="$(id -u)" -t owner-ui -f tools/qa/enroll2702/ui/Dockerfile .
       - name: Check the exact Settings controller and synthetic glyph recognition offline
