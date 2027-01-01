@@ -14,7 +14,7 @@ for screen in 1366x768-100 1920x1080-200; do
     gsettings set org.gnome.desktop.interface text-scaling-factor "$((MING_MARKET_TEXT/100)).0"
     timeout --kill-after=5s 230s dbus-run-session -- xvfb-run -a \
         -s "-screen 0 ${MING_MARKET_SCREEN}x24 -dpi 96 -nolisten tcp" \
-        python3 -IB tests/test_domestic_entrypoints_gtk2702.py 2>&1 | tee "$MING_MARKET_OUTPUT/process.log"
+        python3 -IB -m unittest discover -s tests -p test_domestic_entrypoints_gtk2702.py 2>&1 | tee "$MING_MARKET_OUTPUT/process.log"
 done
 python3 -IB - <<'PY'
 import json
