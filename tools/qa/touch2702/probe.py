@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shutil
 import socket
 import struct
 import subprocess
@@ -69,7 +68,12 @@ def start():
             server.wait(timeout=8)
         detail = HOME / ".local/share/xorg/Xorg.93.log"
         if detail.is_file():
-            shutil.copyfile(detail, PROOF / "server.log")
+            events = [line for line in detail.read_text(errors="replace").splitlines()
+                      if "inputtest" in line or "(EE)" in line]
+            (PROOF / "server.log").write_text("\n".join(events) + "\n")
+        output = PROOF / "xorg.log"
+        output.write_text("\n".join(line for line in output.read_text(errors="replace").splitlines()
+                                    if not line.startswith("Kernel command line:")) + "\n")
 
 
 def save():
@@ -250,7 +254,7 @@ def reader_check(app):
     data["style"]()
     win = data["Window"](app)
     win.present()
-    win.load(path)
+    win.load(str(path))
     pump(900)
     assert win.document and win.sheet.get_mapped()
     x, y = position(win.viewport)
