@@ -124,7 +124,12 @@ def run(layout):
         widths = []
         for xx, yy, ww, hh in stable[1:4]:
             sub = frame.crop((xx - x, 0, xx - x + ww, yy - y + hh - 4 * scale))
-            box = sub.getchannel("G").point(lambda g: 255 if g < 128 else 0).getbbox()
+            # Detect the terminal's blue body (#344f65 to #1b3346) and
+            # title (#547286), excluding both black and white care themes.
+            mask = Image.new("L", sub.size)
+            mask.putdata([255 if 40<=g<128 and b-g>=12 and g-r>=14 else 0
+                          for r,g,b in sub.getdata()])
+            box = mask.getbbox()
             assert box and box[1] > 0, ("empty or clipped", box)
             widths.append(box[2] - box[0])
         return widths
@@ -222,16 +227,23 @@ def run(layout):
         off.save(proof / "disabled.png")
         assert spans(off) == base and anchors() == stable
         toggle(True)
-        for config in ({"appearance": {"lightweight": True}}, {"appearance": {"animations": False}},
-                       {"care": {"enabled": True, "motion": "normal"}}):
+        for policy, config in enumerate(({"appearance": {"lightweight": True}}, {"appearance": {"animations": False}},
+                       {"care": {"enabled": True, "motion": "normal"}})):
+            move(8, 8)
+            pump(250)
             bar.apply_preferences({**oobe_launch.read_settings(), **config})
+            pump(260)
+            resting = capture()
+            resting.save(proof / f"policy-{policy}-rest.png")
             move(tx - 2, ty)
             pump(35)
             move(tx + 2, ty)
             pump(220)
             assert bar._magnifier.mode == "off" and bar._magnifier.current is None
             assert allocations() == stable and anchors() == stable
-            assert spans(capture()) == base
+            inactive = capture()
+            inactive.save(proof / f"policy-{policy}-hover.png")
+            assert spans(inactive) == spans(resting) == base
         bar.apply_preferences(oobe_launch.read_settings())
         move(tx - 3, ty)
         pump(260)

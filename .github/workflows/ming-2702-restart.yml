@@ -65,6 +65,13 @@ jobs:
         if: always()
         with:
           name: ming2702-restart-${{ matrix.fw }}
-          path: ${{ runner.temp }}/owner-results/
-          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/restart-${{ matrix.fw }}/restart-report.json
+            ${{ runner.temp }}/restart-${{ matrix.fw }}/restart-*.png
+            ${{ runner.temp }}/restart-${{ matrix.fw }}/pending-*.png
+            ${{ runner.temp }}/restart-${{ matrix.fw }}/desktop.png
+            ${{ runner.temp }}/restart-${{ matrix.fw }}/owner-first-empty.png
+            ${{ runner.temp }}/restart-${{ matrix.fw }}/installed-media.json
+            ${{ runner.temp }}/restart-${{ matrix.fw }}/shutdown-timing.json
+          if-no-files-found: error
           retention-days: 14
