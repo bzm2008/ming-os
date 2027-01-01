@@ -333,11 +333,19 @@
     },
     {
       "app_id": "qwenwork", "name": "千问办公", "categories": ["AI效率"],
-      "vendor_homepage": "https://www.dingtalk.com/download", "link_role": "download",
+      "vendor_homepage": "https://qwenwork.cn/download", "link_role": "download",
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "钉钉下载页提供独立的千问办公包。文件会随版本更新，尚未完成安装和运行验证。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "千问办公官网提供 x64 和 ARM64 的 Linux DEB。已核对 x64 包的来源和版本，安装会配置浏览器沙箱组件，尚未完成铭 OS 安装及启动验证，商店不自动安装。"
+    },
+    {
+      "app_id": "qwenwork-web", "name": "千问办公网页版", "categories": ["AI效率"],
+      "vendor_homepage": "https://qwenwork.cn/signin", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商提供的云端办公入口，无需安装。使用办公功能需要登录；网页与桌面客户端支持的本机文件能力不同。"
     },
     {
       "app_id": "rustdesk", "name": "RustDesk", "categories": ["远程控制"],
@@ -349,11 +357,11 @@
     },
     {
       "app_id": "crossdesk", "name": "CrossDesk", "categories": ["远程控制"],
-      "vendor_homepage": "https://www.crossdesk.cn/", "link_role": "download",
+      "vendor_homepage": "https://www.crossdesk.cn/download/", "link_role": "download",
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "项目提供标准 Linux DEB。后台服务及远控权限尚未通过铭 OS 验证，商店暂不提供安装。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网下载页提供 x64 和 ARM64 的 Linux DEB。已有桌面选择标准版，虚拟桌面版用于独立 Xfce 会话。登录屏后台服务和开启远控的权限尚未通过铭 OS 验证，商店不自动安装。"
     },
     {
       "app_id": "kimi", "name": "Kimi", "categories": ["AI效率"],
@@ -410,6 +418,14 @@
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
       "license": "厂商软件及行情信息许可", "disabled_reason": "厂商确有 Linux 桌面客户端，面向统信 UOS、银河麒麟 V10（x86_64/ARM64）。Ming OS 上尚未确认包格式、版本、安装安全和兼容性；商店仅显示官方下载说明，不自动安装或进行账户、委托、交易。"
+    },
+    {
+      "app_id": "tonghuashun-data", "name": "同花顺数据中心", "categories": ["财经行情"],
+      "vendor_homepage": "https://data.10jqka.com.cn/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商网站及行情信息条款", "disabled_reason": "官方公开市场数据和行情资讯，无需安装。商店不接入账户、开户、委托或交易。"
     },
     {
       "app_id": "dazhihui", "name": "大智慧", "categories": ["财经行情"],
