@@ -24,6 +24,14 @@ SEARCHES = (
     ("１２３网盘", ("123-cloud",)),
     ("腾讯WorkBuddy", ("workbuddy",)),
     ("嘉立创EDA", ("lceda-pro",)),
+    ("DeepSeek", ("deepseek",)),
+    ("DeepSeek Harness", ("deepseek-harness",)),
+    ("Kimi", ("kimi",)),
+    ("Kimi Code Desktop", ("kimi-code",)),
+    ("豆包", ("doubao",)),
+    ("千问", ("qianwen",)),
+    ("东财", ("eastmoney",)),
+    ("金融", ("eastmoney", "tonghuashun", "dazhihui", "tongdaxin")),
 )
 VENDOR_DETAILS = (
     ("qq-browser", "QQ浏览器", "https://browser.qq.com/", "仅提供官网", "访问官网"),
@@ -36,6 +44,12 @@ VENDOR_DETAILS = (
     ("shimo-office", "石墨Office", "https://shimooffice.com/download/", "厂商 Linux 安装包 · 待验证", "前往官方下载页"),
     ("youdao-note", "有道云笔记", "https://note.youdao.com/web/", "官方网页版", "打开网页版"),
     ("lceda-pro", "嘉立创EDA", "https://prodocs.lceda.cn/cn/faq/client-version/", "厂商 Linux 安装包 · 待验证", "前往官方下载页"),
+    ("deepseek-harness", "DeepSeek Harness", "https://www.deepseek.com/zh/download/", "厂商安装方式 · 待验证", "前往官方下载页"),
+    ("kimi-code", "Kimi Code Desktop", "https://www.kimi.com/code/docs/kimi-code-desktop/getting-started.html", "厂商 Linux 安装包 · 待验证", "前往官方下载页"),
+    ("eastmoney", "东方财富", "https://quote.eastmoney.com/center/", "官方网页版", "打开网页版"),
+    ("tonghuashun", "同花顺", "https://download.10jqka.com.cn/ths/linux/", "厂商安装方式 · 待验证", "前往官方下载页"),
+    ("dazhihui", "大智慧", "https://www.gw.com.cn/", "仅提供官网", "访问官网"),
+    ("tongdaxin", "通达信", "https://www.tdx.com.cn/", "仅提供官网", "访问官网"),
     ("wps", "WPS", "https://linux.wps.cn/", "官方来源 · 本地选择 DEB", "获取 WPS"),
     ("feishu", "飞书", "https://www.feishu.cn/download", "厂商原生 DEB", "安装"),
     ("workbuddy", "WorkBuddy", "https://www.workbuddy.cn/", "厂商原生 DEB", "安装"),
@@ -93,6 +107,9 @@ class IntegratedMarketGTK(prior.MarketGTK):
         self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
         for index, (query, ids) in enumerate(SEARCHES):
             self.record_case("search:" + query, self.search_case, index, query, ids)
+        self.record_case("category:财经行情", self.category_case, 0, "财经行情", "eastmoney")
+        self.nav("home")
+        self.settle(.4)
         for index, (key, query, url, channel, action) in enumerate(VENDOR_DETAILS):
             self.record_case("detail:" + key, self.detail_case, index, key, query, url)
             if key in self.report["details"]:

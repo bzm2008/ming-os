@@ -826,12 +826,12 @@ class MingStoreUiLogicTests(unittest.TestCase):
         # These are distinct discoverable rows, not a count of installed apps.
         # Websites, held downloads and curated APT rows remain distinct.
         counts = {"社交":8, "办公":18, "浏览器":7, "开发":12, "影音":12, "工具":11,
-                  "远程控制":4, "AI效率":10,
+                  "远程控制":4, "AI效率":12, "财经行情":4,
                   "网盘与下载":12, "输入法与系统工具":5, "学习教育":5, "游戏":2, "设计":10}
         entries = controller.featured_apps()
-        self.assertEqual(102, len(entries))
-        self.assertEqual(102, len({entry["name"] for entry in entries}))
-        self.assertEqual(94, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(108, len(entries))
+        self.assertEqual(108, len({entry["name"] for entry in entries}))
+        self.assertEqual(100, sum(bool(entry["sources"]) for entry in entries))
         self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():

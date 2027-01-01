@@ -18,8 +18,9 @@ LEARN = "学习教育"
 DESIGN = "创作设计"
 DEV = "开发编程"
 GAME = "游戏"
+FINANCE = "财经行情"
 OTHER = "其他"
-CATEGORIES = (OFFICE, CHAT, TEAM, AI, REMOTE, CLOUD, MEDIA, BROWSER, TOOLS, LEARN, DESIGN, DEV, GAME, OTHER)
+CATEGORIES = (OFFICE, CHAT, TEAM, AI, REMOTE, CLOUD, MEDIA, BROWSER, TOOLS, LEARN, DESIGN, DEV, GAME, FINANCE, OTHER)
 
 # Only editorial order. Never infer popularity, availability or trust from membership.
 DAILY = (
@@ -50,6 +51,7 @@ _GROUP_WORDS = {
     DESIGN: "设计 创作 图形 design sheji chuangzuo czsj",
     DEV: "开发 编程 coding development kaifa biancheng kfbc",
     GAME: "游戏 game youxi yx",
+    FINANCE: "财经 金融 股票 行情 资讯 finance caijing jinrong gupiao hangqing",
 }
 # Don't make every utility match 输入法 or every downloader match 网盘.
 _TOPIC_WORDS = {
@@ -124,7 +126,15 @@ _add((AI,), (
     ("kimi", "智能助手", "月之暗面 智能问答"),
     ("doubao", "智能助手", "豆包 字节跳动 doubao db"),
     ("deepseek", "智能问答", "深度求索 深度搜索 shenduqiusuo sdqs"),
+    ("deepseek-harness", "智能任务与本地工作区", "DeepSeek Harness DSH 深度求索 Harness 智能任务 deepseekharness"),
+    ("kimi-code", "智能编程", "Kimi Code Desktop 月之暗面 编程 AI 编程 kimicode"),
     ("qianwen", "智能问答", "千问 通义千问 qwen tongyiqianwen tyqw"),
+))
+_add((FINANCE,), (
+    ("eastmoney", "公开行情与财经资讯", "东方财富 东财 Eastmoney dongfangcaifu dfcf 行情中心"),
+    ("tonghuashun", "行情软件", "同花顺 10jqka tonghuashun ths"),
+    ("dazhihui", "金融信息软件", "大智慧 dazhihui DZH"),
+    ("tongdaxin", "行情软件", "通达信 tongdaxin TDX"),
 ))
 _add((REMOTE,), (
     ("uuyc", "网易远程控制", "网易UU远程 UU远控 网易远程 网易UU uuyuancheng wangyiuuyuancheng netease"),
@@ -327,6 +337,7 @@ _CATEGORY_MAP = {
         (DESIGN, "图像 设计 图形 Graphics Image_Graphics Photography Art"),
         (DEV, "开发 编程 Development IDE"),
         (GAME, "Game Games"),
+        (FINANCE, "财经 金融 Finance"),
     ) for word in (group, *words.split())
 }
 
@@ -393,7 +404,7 @@ _GENERIC = {
     OFFICE: "办公与文档", CHAT: "聊天与社交", TEAM: "会议与协作", AI: "智能工具",
     REMOTE: "远程控制", CLOUD: "文件传输", MEDIA: "影音娱乐", BROWSER: "浏览器",
     TOOLS: "实用工具", LEARN: "学习教育", DESIGN: "创作设计", DEV: "开发工具",
-    GAME: "游戏", OTHER: "其他应用",
+    GAME: "游戏", FINANCE: "财经行情", OTHER: "其他应用",
 }
 
 
