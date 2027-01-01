@@ -26,11 +26,11 @@ docker network disconnect bridge "$name"
 docker exec --user 1100:1100   -e HOME=/home/creator-lab -e XDG_RUNTIME_DIR=/run/user/1100   -e LANG=C.UTF-8 -e GDK_BACKEND=x11 -e QT_QPA_PLATFORM=xcb -e LIBGL_ALWAYS_SOFTWARE=1   "$name" timeout -k5s 140s dbus-run-session -- xvfb-run -a   -s '-screen 0 1366x768x24 -noreset -nolisten tcp'   /usr/bin/python3 -IB /code/tools/qa/creator2702/desktop.py > "$proof/launch.log" 2>&1
 docker exec "$name" /usr/bin/python3 -IB /code/tools/qa/creator2702/transactions.py remove   > "$proof/remove.log" 2>&1
 # Keep positive results and exact safe blockers even when a matrix member
-# fails. The job still only turns green when all three complete.
+# fails. The job still only turns green when both active apps complete.
 for phase in install remove; do
-  jq -e '.complete and (.apps|length == 3)' "$proof/$phase.json" >/dev/null
+  jq -e '.complete and (.apps|length == 2)' "$proof/$phase.json" >/dev/null
 done
-jq -e 'length == 3 and all(.[]; .normal_close == true)' "$proof/desktop.json" >/dev/null
+jq -e 'length == 2 and all(.[]; .normal_close == true)' "$proof/desktop.json" >/dev/null
 if [[ $(docker exec "$name" dpkg --audit | wc -c) != 0 ]]; then
   echo "dpkg audit was not empty" >&2
   exit 1

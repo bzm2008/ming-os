@@ -8,7 +8,6 @@ import subprocess
 import sys
 
 APPS = {
-    "kdenlive": "org.kde.kdenlive.desktop",
     "librecad": "librecad.desktop",
     "thonny": "org.thonny.Thonny.desktop",
 }

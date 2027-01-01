@@ -42,6 +42,13 @@ class CreatorCatalogTests(unittest.TestCase):
                 self.assertIn(app, [r[1] for group in self.controller.featured_apps(query)
                                     for r in group["sources"]])
 
+    def test_kdenlive_is_visible_but_cannot_request_a_transaction(self):
+        item = self.apt.get("kdenlive")
+        self.assertFalse(item["enabled"])
+        self.assertIn("受保护", item["disabled_reason"])
+        with self.assertRaises(self.controller.core.ProviderUnavailable):
+            self.apt.resolve("kdenlive")
+
     def test_jlc_eda_is_a_firmly_held_official_download_not_an_install(self):
         row, = [r for r in store._store_inventory(self.controller, "嘉立创EDA", "vendor-official")["items"]
                 if r["app_id"] == "lceda-pro"]
