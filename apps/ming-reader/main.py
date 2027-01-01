@@ -188,6 +188,7 @@ class Window(Adw.ApplicationWindow):
                              css="search", visible=False)
 
         self.sheet = Gtk.DrawingArea(hexpand=True, vexpand=True, focusable=True)
+        self.sheet_resize_idle = 0
         self.sheet.set_draw_func(self.draw)
         self.sheet.connect("resize", self.resize)
         gesture = Gtk.GestureDrag()
@@ -355,8 +356,20 @@ class Window(Adw.ApplicationWindow):
         factor = self.zoom or min(2.0, max(1, width - 48) / self.width)
         # Bound the Cairo surface on very large sheets.
         self.scale = min(factor, 12000 / max(self.height, self.width))
-        sheet.set_content_height(math.ceil(self.height * self.scale) + 48)
+        # The initial fit is calculated inside GTK's size allocation. A
+        # content-height request there can be consumed by that same pass,
+        # leaving the scroll extent equal to one viewport on a tall PDF.
+        if not self.sheet_resize_idle:
+            self.sheet_resize_idle = GLib.idle_add(self.measure_sheet)
         self.zoom_label.set_label(f"{round(self.scale * 100)}%" if self.zoom else "适应宽度")
+
+    def measure_sheet(self):
+        self.sheet_resize_idle = 0
+        if not self.closed and self.document:
+            height = math.ceil(self.height * self.scale) + 48
+            if self.sheet.get_content_height() != height:
+                self.sheet.set_content_height(height)
+        return False
 
     def offset(self, width):
         return (width - self.width * self.scale) / 2, 24
@@ -391,10 +404,10 @@ class Window(Adw.ApplicationWindow):
             return
         self.pan_origin = (self.viewport.get_hadjustment().get_value(),
                            self.viewport.get_vadjustment().get_value())
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
-    def pan_update(self, _gesture, dx, dy):
+    def pan_update(self, gesture, dx, dy):
         if self.pan_origin is not None and self.pinch_origin is None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             x, y = self.pan_origin
             self.viewport.get_hadjustment().set_value(x - dx)
             self.viewport.get_vadjustment().set_value(y - dy)

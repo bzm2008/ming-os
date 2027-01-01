@@ -268,6 +268,20 @@ def reader_check(app):
     report = RESULT["reader"] = dict(
         page=adjustment.get_page_size(), upper=adjustment.get_upper(),
         center=[x, y], scroll=[adjustment.get_value()], scale=[win.scale])
+    report["sheet"] = [win.sheet.get_content_height(), win.sheet.get_height()]
+    report["gestures"] = {}
+    def count(_controller, *args):
+        key = args[-1]
+        report["gestures"][key] = report["gestures"].get(key, 0) + 1
+    controls = win.viewport.get_parent().observe_controllers()
+    for index in range(controls.get_n_items()):
+        controller = controls.get_item(index)
+        if isinstance(controller, Gtk.GestureDrag):
+            controller.connect_after("drag-begin", count, "pan")
+            controller.connect_after("drag-update", count, "move")
+        if isinstance(controller, Gtk.GestureZoom):
+            controller.connect_after("begin", count, "pinch")
+            controller.connect_after("scale-changed", count, "zoom")
     shot("reader-before")
 
     def swipe(direction):
