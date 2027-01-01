@@ -9,7 +9,12 @@ busybox grep -q ' /proc proc ' /proc/mounts 2>/dev/null || busybox mount -t proc
 busybox grep -q ' /sys sysfs ' /proc/mounts || busybox mount -t sysfs sysfs /sys
 test "$(busybox cat /sys/class/dmi/id/product_name)" = MingTreeQA
 test "$(busybox cat /sys/block/vda/serial)" = MINGTREE-TARGET
-test ! -b /dev/vdb
+if test -f /usr/lib/ming-qa-split-boot; then
+    test "$(busybox cat /sys/block/vdb/serial)" = MINGTREE-BOOT
+    test ! -b /dev/vdc
+else
+    test ! -b /dev/vdb
+fi
 test "$(busybox ls /sys/class/net)" = lo
 busybox grep -q ' /usr [^ ]* ro,' /proc/mounts
 busybox grep -q ' /sysroot ' /proc/mounts

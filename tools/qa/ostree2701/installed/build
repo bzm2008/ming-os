@@ -3,8 +3,11 @@
 set -Eeuo pipefail
 [[ -f /.dockerenv && -d /out && ! -e /out/controller.img && ! -e /out/selector.iso ]]
 apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+kernel=linux-image-cloud-amd64
+# The upgrade guest must be able to mount the pinned read-only SquashFS.
+if [[ -f /upgrade/control-init ]]; then kernel=linux-image-amd64; fi
 DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -yqq install --no-install-recommends \
-    linux-image-cloud-amd64 initramfs-tools kmod busybox-static cpio gzip iproute2 python3 python3-gi \
+    "$kernel" initramfs-tools kmod busybox-static cpio gzip iproute2 python3 python3-gi \
     genext2fs ostree gnupg gpgv grub-common grub-pc-bin xorriso mtools e2fsprogs
 mkdir /packages
 (cd /packages && apt-get -o Acquire::Retries=3 download ostree-boot && dpkg-deb -x ostree-boot_*.deb /)
@@ -14,7 +17,15 @@ grub-script-check /selector/boot/grub/grub.cfg
 grub-mkrescue -o /out/selector.iso /selector
 install -d /image/{lab,dev,sys,proc,tmp,run,target,original,compose,shared,boot}
 cp -a /bin /lib /lib64 /sbin /usr /opt /home /etc /root /var /image/
-install -m755 /src/control-init /image/init
+if [[ -f /upgrade/control-init ]]; then
+    grep -Eq '^CONFIG_SQUASHFS=[my]$' /boot/config-*
+    grep -q '^CONFIG_SQUASHFS_ZSTD=y$' /boot/config-*
+    install -m755 /upgrade/control-init /image/init
+    install -m644 /upgrade/{upgrade.py,identity.py} /image/lab/
+    install -d /image/patch /image/usr/local/sbin
+else
+    install -m755 /src/control-init /image/init
+fi
 install -m644 /src/{deploy.py,contract.py,check-boot} /image/lab/
 install -Dm755 /src/hook /image/etc/initramfs-tools/hooks/ming-qa
 install -Dm755 /src/choose /image/etc/initramfs-tools/scripts/local-bottom/ming-qa
@@ -22,5 +33,5 @@ install -m644 /boot/vmlinuz-* /out/kernel
 install -m644 /boot/initrd.img-* /out/initrd
 genext2fs -z -B 4096 -b 786432 -N 100000 -d /image /out/controller.img
 chmod 644 /out/{controller.img,selector.iso}
-dpkg-query -W linux-image-cloud-amd64 ostree gnupg initramfs-tools genext2fs grub-pc-bin >/out/versions
+dpkg-query -W "$kernel" ostree gnupg initramfs-tools genext2fs grub-pc-bin >/out/versions
 dpkg-deb -f /packages/ostree-boot_*.deb Package Version >>/out/versions

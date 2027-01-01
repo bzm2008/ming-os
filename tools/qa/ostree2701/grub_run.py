@@ -8,6 +8,8 @@ import subprocess
 from ostree_deploy import Release, require, sha256
 from run import Observer, compare, verify_boot
 
+CAPACITY_BRANCH = "refs/heads/dot/2702-ostree-20261231"
+
 
 def boot_command(folder):
     return ["qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "2048",
@@ -63,8 +65,25 @@ class GrubObserver(Observer):
         a.validate(None)
         b.validate(a)
         self.firmware(("first", a, "default"))
-        self.phase("cut")
+        capacity = os.environ["GITHUB_REF"] == CAPACITY_BRANCH
+        if capacity:
+            from capacity import validate_capacity
+            self.phase("capacity")
+            pressure, audit = validate_capacity(self.data["events"], a.checksum)
+            preflight = self.events["preflight"]
+            require([event["preflight"] for event in pressure] == ["blocks", "inodes"]
+                    and preflight["separate_budget_refused"] is True
+                    and preflight["mount_replacement_refused"] is True
+                    and len(preflight["shared"]) == len(audit["recovered_preflight"]) == 1
+                    and len(preflight["separate"]) == 2, "unverified native preflight")
+            self.data["capacity"] = {"pressure": pressure, "audit": audit, "preflight": preflight}
+        else:
+            self.phase("cut")
         self.firmware(("recover", a, "default"))
+        if capacity:
+            recovered = self.data["boots"][-1]
+            require(recovered["files"] == audit["files"], "post-capacity boot personal data changed")
+            self.data["capacity"]["reboot"] = recovered
         self.phase("update")
         rejected = [e["mode"] for e in self.data["events"] if e["kind"] == "rejected"]
         require(rejected == ["wrong-key", "summary", "disconnect", "corrupt"], "missing negative")
@@ -95,7 +114,7 @@ class GrubObserver(Observer):
 if __name__ == "__main__":
     temp = Path("/home/runner/work/_temp")
     require(os.geteuid() != 0 and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") == "refs/heads/codex/ming-os-27-0-1"
+            and os.environ.get("GITHUB_REF") in ("refs/heads/codex/ming-os-27-0-1", CAPACITY_BRANCH)
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and socket.if_nameindex() == [(1, "lo")] and Path("/dev/kvm").is_char_device(),
             "requires network-isolated hosted KVM")

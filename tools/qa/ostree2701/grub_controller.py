@@ -126,9 +126,16 @@ def main(stage):
         stage_grub(stage)
         return
     a, b = [entry["checksum"] for entry in json.loads((lab.LAB / "plan.json").read_bytes())]
-    expected = {"cut": ("first", a), "update": ("recover", a), "retry": ("fallback", a),
+    expected = {"cut": ("first", a), "capacity": ("first", a), "update": ("recover", a),
+                "retry": ("fallback", a),
                 "promote": ("trial", b), "audit": ("return", b)}
     check_health(*expected[stage])
+    if stage == "capacity":
+        from capacity import exercise
+        from ostree_deploy import Release
+        old, new = [Release(**item) for item in json.loads((lab.LAB / "plan.json").read_bytes())]
+        exercise(lab.ROOT, old, new, lab.serve, lab.event)
+        return
     if stage in ("cut", "update", "promote"):
         lab.upgrade(stage)
     if stage == "audit":

@@ -55,17 +55,26 @@ def key(home, name):
     return fingerprint
 
 
-def sign_and_check():
+def sign_and_check(*, pin=PIN, ref=REF, prepare_parent=None, metadata=None):
     from gi.repository import GLib
     with tempfile.TemporaryDirectory() as good, tempfile.TemporaryDirectory() as wrong:
         fingerprint = key(good, "tree")
         key(wrong, "other")
         event("commit-start")
-        commit = ostree("commit", "--branch=" + REF, "--subject=Installed Ming pilot",
+        parent_args = []
+        if prepare_parent:
+            parent = prepare_parent(fingerprint, good)
+            require(re.fullmatch(HASH, parent), "bad parent")
+            parent_args.append("--parent=" + parent)
+        fields = {"ming.iso": pin[2], "ming.ref": ref, "ming.source": pin[1]}
+        require(not fields.keys() & (metadata or {}).keys(), "overlapping signed identity")
+        fields.update(metadata or {})
+        commit = ostree("commit", "--branch=" + ref, "--subject=Installed Ming pilot",
                         "--tree=dir=/compose", "--tree=dir=/vendor-defaults", "--gpg-sign=" + fingerprint, "--gpg-homedir=" + good,
-                        "--add-metadata-string=ming.iso=" + PIN[2], "--add-metadata-string=ming.ref=" + REF,
-                        "--add-metadata-string=ming.source=" + PIN[1])
-        require(re.fullmatch(HASH, commit) and ostree("rev-parse", REF) == commit, "ref mismatch")
+                        *parent_args, *("--add-metadata-string=" + k + "=" + v for k, v in fields.items()))
+        if prepare_parent:
+            require(ostree("rev-parse", commit + "^") == parent, "wrong parent")
+        require(re.fullmatch(HASH, commit) and ostree("rev-parse", ref) == commit, "ref mismatch")
         obj = REPO / "objects" / commit[:2] / (commit[2:] + ".commit")
         require(digest(obj) == commit, "commit bytes mismatch")
         metadata = GLib.Variant.new_from_bytes(GLib.VariantType.new("a{sv}"),
@@ -80,7 +89,7 @@ def sign_and_check():
                 require(status.returncode == 0 and re.findall(rb"VALIDSIG ([0-9A-F]+) ", status.stdout)
                         == [fingerprint.encode()], "bad fixture signature")
             run("gpgconf", "--homedir", home, "--kill", "all")
-        for keyname, value in (("ming.iso", PIN[2]), ("ming.ref", REF), ("ming.source", PIN[1])):
+        for keyname, value in fields.items():
             require(ostree("show", "--print-metadata-key=" + keyname, commit) == repr(value), "identity")
         require("os-release" in ostree("ls", commit, "/usr/etc/os-release")
                 and "ming-wm" in ostree("ls", commit, "/usr/bin/ming-wm"), "incomplete merged tree")
@@ -89,7 +98,7 @@ def sign_and_check():
         return commit
 
 
-def root_content():
+def root_content(source=A, boot=BOOT, *, installed=True):
     # The public tree has only system programs and a minimal vendor identity.
     # Local /etc, secrets, package state, accounts and personal files are excluded.
     for name in ("usr", "var", "dev", "proc", "run", "sys", "sysroot", "boot", "tmp",
@@ -99,33 +108,34 @@ def root_content():
     (TREE / "root").chmod(0o700)
     (TREE / "ostree").symlink_to("sysroot/ostree")
     for name in ("bin", "sbin", "lib", "lib32", "lib64", "libx32"):
-        p = A / name
+        p = source / name
         if p.is_symlink():
             require(os.readlink(p).lstrip("/") == "usr/" + name, "not merged usr")
             (TREE / name).symlink_to("usr/" + name)
         else:
             require(not p.exists(), "unexpected root directory")
     for name in ("usr", "opt"):
-        if (A / name).is_dir():
-            run("mount", "--bind", A / name, TREE / name)
+        if (source / name).is_dir():
+            run("mount", "--bind", source / name, TREE / name)
     require(not (TREE / "usr/etc").exists(), "existing vendor defaults")
     # /usr is a read-only bind of A. Layer only the vendor default
     # symlink into the commit, never modify A or import the owner's /etc.
     defaults = Path("/vendor-defaults")
     defaults.mkdir(mode=0o755)
     (defaults / "usr/etc").mkdir(parents=True)
-    require((A / "usr/lib/os-release").is_file(), "missing OS identity")
+    require((source / "usr/lib/os-release").is_file(), "missing OS identity")
     (defaults / "usr/etc/os-release").symlink_to("../lib/os-release")
     require(not (TREE / "etc").exists(), "local configuration in public root")
-    modules, = [p for p in (A / "usr/lib/modules").iterdir() if (p / "modules.dep").is_file()]
+    modules, = [p for p in (source / "usr/lib/modules").iterdir() if (p / "modules.dep").is_file()]
     release = modules.name
     require(re.fullmatch(r"[0-9A-Za-z+.\-]+-amd64", release), "unexpected module release")
     path = Path("/usr/lib/modules") / release
-    path.mkdir()
+    path.mkdir(exist_ok=True)
     run("mount", "--bind", modules, path)
-    if (BOOT / ("config-" + release)).is_file():
-        run("cp", BOOT / ("config-" + release), "/boot")
-    kernel = BOOT / "ming-slots/A/vmlinuz"
+    if (boot / ("config-" + release)).is_file():
+        run("cp", boot / ("config-" + release), "/boot")
+    kernel = boot / ("ming-slots/A/vmlinuz" if installed else "vmlinuz-" + release)
+    require(kernel.is_file() and not kernel.is_symlink(), "invalid selected kernel")
     initrd = Path("/tmp/qa-initrd")
     run("mkinitramfs", "-o", initrd, release, timeout=220)
     require("usr/lib/ostree/ostree-prepare-root" in run("lsinitramfs", initrd).splitlines(), "missing hook")
@@ -140,6 +150,12 @@ def configure(deploy, ids):
     # Copy local state only inside the new, private disposable slot, never into the repo.
     run("cp", "-a", "--remove-destination", "/original/etc/.", deploy / "etc", timeout=180)
     run("cp", "-a", "--remove-destination", "/original/var/.", B / "ostree/deploy/ming/var", timeout=250)
+    attach_check(deploy, ids)
+    require(all(digest(A / file[1:]) == digest(deploy / file[1:]) for file in FILES), "content mismatch")
+    require((deploy / "etc/shadow").read_bytes() == (A / "etc/shadow").read_bytes(), "owner mismatch")
+
+
+def attach_check(deploy, ids):
     etc = deploy / "etc"
     for name in ("fstab", "ming-ota-slot", "ming-tree-home", "ming-tree-root", "ming-tree-check"):
         require(not (etc / name).is_symlink(), "unsafe local config")
@@ -200,8 +216,6 @@ ExecStart=/etc/ming-tree-diagnostics
 RuntimeMaxSec=60
 """)
     (units / "multi-user.target.wants/ming-tree-diag.service").symlink_to("../" + monitor.name)
-    require(all(digest(A / file[1:]) == digest(deploy / file[1:]) for file in FILES), "content mismatch")
-    require((etc / "shadow").read_bytes() == (A / "etc/shadow").read_bytes(), "owner mismatch")
 
 
 def compose(ids):
@@ -233,20 +247,8 @@ def compose(ids):
           used_bytes=int(run("du", "-s", "-B1", B).split()[0]), fsck=True)
 
 
-def main():
-    require(os.geteuid() == 0 and os.getpid() != 1 and socket.if_nameindex() == [(1, "lo")]
-            and Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingTreeInstalled"
-            and Path("/sys/block/vdb/serial").read_text().strip() == "MINGQA-INSTALLED"
-            and Path("/sys/block/vda/serial").read_text().strip() == "MINGQA-MAINT"
-            and not Path("/dev/vdc").exists() and run("blockdev", "--getsize64", "/dev/vdb") == str(48*1024**3),
-            "not the isolated maintenance VM")
-    args = Path("/proc/cmdline").read_text().split()
-    mode, = [x.split("=")[1] for x in args if x.startswith("ming.phase=")]
-    raw, = [x.split("=")[1] for x in args if x.startswith("ming.ids=")]
-    values = raw.split(",")
-    require(len(values) == len(set(values)) == 4 and all(re.fullmatch(ID, i) for i in values)
-            and mode in ("seed", "trial", "return"), "bad controller input")
-    ids = dict(zip(("A", "B", "boot", "home"), values))
+def mount_slots(ids):
+    values = tuple(ids.values())
     parts = {}
     for path in Path("/sys/block/vdb").glob("vdb[0-9]*"):
         require(re.fullmatch("vdb[0-9]{1,2}", path.name), "bad partition")
@@ -265,6 +267,24 @@ def main():
             and (A / "etc/ming-ota-slot").read_text().strip() == "A", "wrong baseline")
     run("mount", "-t", "ext4", "-o", "nodev,nosuid", parts[ids["B"]], B)
     require(B.is_mount() and B.stat().st_dev == os.stat(parts[ids["B"]]).st_rdev, "bad synthetic slot")
+    return parts
+
+
+def main():
+    require(os.geteuid() == 0 and os.getpid() != 1 and socket.if_nameindex() == [(1, "lo")]
+            and Path("/sys/class/dmi/id/product_name").read_text().strip() == "MingTreeInstalled"
+            and Path("/sys/block/vdb/serial").read_text().strip() == "MINGQA-INSTALLED"
+            and Path("/sys/block/vda/serial").read_text().strip() == "MINGQA-MAINT"
+            and not Path("/dev/vdc").exists() and run("blockdev", "--getsize64", "/dev/vdb") == str(48*1024**3),
+            "not the isolated maintenance VM")
+    args = Path("/proc/cmdline").read_text().split()
+    mode, = [x.split("=")[1] for x in args if x.startswith("ming.phase=")]
+    raw, = [x.split("=")[1] for x in args if x.startswith("ming.ids=")]
+    values = raw.split(",")
+    require(len(values) == len(set(values)) == 4 and all(re.fullmatch(ID, i) for i in values)
+            and mode in ("seed", "trial", "return"), "bad controller input")
+    ids = dict(zip(("A", "B", "boot", "home"), values))
+    mount_slots(ids)
     event("confirmed-volumes", mode=mode)
     if mode == "seed":
         compose(ids)

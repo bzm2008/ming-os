@@ -1,0 +1,61 @@
+name: Ming later-version OSTree capacity gate
+on:
+  push:
+    branches: [dot/2702-ostree-20261231]
+    paths:
+      - '.github/workflows/ming-2702-ostree-capacity.yml'
+      - 'tools/qa/ostree2701/build'
+      - 'tools/qa/ostree2701/capacity.py'
+      - 'tools/qa/ostree2701/preflight.py'
+      - 'tools/qa/ostree2701/grub_*.py'
+      - 'tests/test_ostree2702_capacity.py'
+      - 'tests/test_ostree2702_preflight.py'
+permissions:
+  contents: read
+jobs:
+  capacity:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-ostree-20261231'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check the capacity and deployment contracts
+        run: |
+          python3 -B tests/test_ostree2701.py
+          python3 -B tests/test_ostree2701_grub.py
+          python3 -B tests/test_ostree2702_capacity.py
+          python3 -B tests/test_ostree2702_preflight.py
+      - name: Assemble disposable capacity fixture
+        timeout-minutes: 9
+        run: |
+          set -Eeuo pipefail
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && -c /dev/kvm ]]
+          mkdir -m700 "$RUNNER_TEMP"/{tree2701,tree2701-report}
+          sudo apt-get -o Acquire::Retries=3 -qq update
+          sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 seabios
+          docker run --rm -e MING_TREE_BOOT=grub -e MING_TREE_CAPACITY=1 --security-opt=no-new-privileges             -v "$PWD/tools/qa/ostree2701:/src:ro" -v "$PWD/desktop/updated:/module:ro"             -v "$RUNNER_TEMP/tree2701:/out"             debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f bash /src/build
+          sudo chown "$(id -u):$(id -g)" "$RUNNER_TEMP/tree2701/"{controller,target}.img
+      - name: Exhaust target blocks then inodes, boot A, deploy and roll back
+        timeout-minutes: 13
+        run: |
+          set -Eeuo pipefail
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)"             --groups="$(stat -c %g /dev/kvm)" --no-new-privs env -i PATH=/usr/bin:/bin             LC_ALL=C.UTF-8 HOME="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT"             GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF"             GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID"             PYTHONPATH="$PWD/desktop/updated" /usr/bin/python3 -B tools/qa/ostree2701/grub_run.py
+          jq -e '.passed and .grub and (.production | not) and (.boots|length==7)
+            and (.capacity.pressure | map(.outcome)==["reserve","enospc"])
+            and .capacity.audit.repo_fsck and .capacity.audit.reserve_unchanged
+            and (.capacity.pressure | map(.preflight)==["blocks","inodes"])
+            and (.capacity.preflight.shared|length==1) and (.capacity.preflight.separate|length==2)
+            and .capacity.preflight.separate_budget_refused and .capacity.preflight.mount_replacement_refused
+            and (.capacity.audit.recovered_preflight|length==1)
+            and .capacity.reboot.selector=="default"
+            and .capacity.reboot.files==.capacity.audit.files
+            and .measurement.saved_body_bytes>0' "$RUNNER_TEMP/tree2701-report/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-2702-ostree-capacity
+          path: ${{ runner.temp }}/tree2701-report/report.json
+          retention-days: 14
+          if-no-files-found: warn
