@@ -89,7 +89,7 @@ jobs:
             GITHUB_ACTIONS=true CI=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" \
             LIBGUESTFS_BACKEND=direct CANDIDATE_SHA="$CANDIDATE_SHA" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
             /usr/bin/python3 -B tools/vm27/vendor_probe.py "$RUNNER_TEMP" tencent-meeting
-          jq -e '.app=="tencent-meeting" and .package_version=="3.26.10.401"
+          jq -e '.app=="tencent-meeting" and .package_version=="3.26.10.401" and .owner_flow=="first-local-owner"
                  and .version=="27.0.1" and .passed and .stage=="verified" and .root_journal_confirmed
                  and .link_down and (.windows | length)==2 and .vendor_agreement_accepted==false
                  and .real_accounts==false and .permission_scope.device_capture==false

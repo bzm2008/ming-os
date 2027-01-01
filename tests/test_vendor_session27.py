@@ -48,6 +48,30 @@ class VendorSession(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "privacy code mismatch"):
             host.verify_payload(vm, disk)
 
+    def test_new_owner_readback_uses_only_the_bound_test_account(self):
+        vm = types.SimpleNamespace(source=ROOT, report={"profile": "release-candidate"},
+                                   fresh_owner=True)
+        disk = mock.Mock()
+        disk.realpath.side_effect = lambda path: path
+        disk.is_file.return_value = True
+        disk.statns.return_value = {"st_uid": 0}
+        disk.exists.return_value = False
+        files = dict(host.FILES)
+        for name in ("ming_market27.py", "ming_install_review.py", "ming_apt_plan.py"):
+            files[str(guest.CORE.with_name(name))] = name
+
+        def fixture(path):
+            if path == "/home/ming/.config/ming/settings.json":
+                return b'{"oobe":{"completed":true}}'
+            if path == "/home/mingtester/.config/ming/settings.json":
+                raise RuntimeError("missing predecessor account")
+            return (ROOT / "assets" / files[path]).read_bytes()
+
+        disk.read_file.side_effect = fixture
+        host.verify_payload(vm, disk)
+        disk.read_file.assert_any_call("/home/ming/.config/ming/settings.json")
+        self.assertNotIn(mock.call("/home/mingtester/.config/ming/settings.json"), disk.read_file.call_args_list)
+
     def test_exact_rc3_media_only(self):
         result = host.candidate(self.pin, self.build, "a"*40, "qq")
         self.assertFalse(result["passed"])

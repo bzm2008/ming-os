@@ -15,6 +15,7 @@ import time
 import vendor_forward
 import vendor_guest as guest
 from update_fixture import appliance, identity, require
+from initial_owner import bind_fixture, path_for, username
 
 
 HERE = Path(__file__).resolve().parent
@@ -189,7 +190,7 @@ def verify_payload(vm, g):
             require(g.is_file(dest) and dest==g.realpath(dest) and g.statns(dest)["st_uid"]==0
                     and g.read_file(dest)==(vm.source/"assets"/source).read_bytes(),"privacy code mismatch")
     require(g.is_file("/usr/bin/lxpolkit") and not g.exists("/etc/polkit-1/rules.d/47-ming-live.rules")
-            and json.loads(g.read_file(str(guest.HOME / ".config/ming/settings.json")))["oobe"]["completed"] is True,
+            and json.loads(g.read_file(str(path_for(vm, guest.HOME / ".config/ming/settings.json"))))["oobe"]["completed"] is True,
             "account or authorization policy")
 
 
@@ -238,7 +239,7 @@ def observe(vm):
 
 
 def result_data(vm, g):
-    path = str(guest.result_path(OFFLINE.get(vm.phase, "install")))
+    path = str(path_for(vm, guest.result_path(OFFLINE.get(vm.phase, "install"))))
     require(g.is_file(path) and g.realpath(path) == path and 2 < g.filesize(path) < 24576, "result")
     data = json.loads(g.read_file(path))
     if "prelogin_panel" in data:
@@ -277,7 +278,7 @@ def disk_diagnostics(vm):
         prefix = b"Package: " + vm.report["package"].encode() + b"\n"
         vm.report["dpkg_installed_at_stop"] = any(
             row.startswith(prefix) and b"Status: install ok installed\n" in row for row in records)
-        if vm.vendor_check in DIAGNOSTICS["TARGETS"] and g.is_file(str(guest.result_path(OFFLINE.get(vm.phase, "install")))):
+        if vm.vendor_check in DIAGNOSTICS["TARGETS"] and g.is_file(str(path_for(vm, guest.result_path(OFFLINE.get(vm.phase, "install"))))):
             result_data(vm, g)
 
 
@@ -289,7 +290,7 @@ def prepare(vm):
         vm.report["missing_declared_dependencies"] = dependencies(g, item)
         unit = "/etc/systemd/system/ming-qa-vendor.service"
         link = "/etc/systemd/system/multi-user.target.wants/ming-qa-vendor.service"
-        for path in (unit, link, str(guest.ROOT), guest.ENTRY, str(guest.RESULT)):
+        for path in (unit, link, str(guest.ROOT), guest.ENTRY, str(path_for(vm, guest.RESULT))):
             require(not g.exists(path) and not g.is_symlink(path)
                     and g.realpath(str(Path(path).parent)) == str(Path(path).parent), "fixture target")
         old = g.read_file("/etc/hosts")
@@ -313,7 +314,7 @@ def prepare(vm):
         for source in (HERE / "vendor_guest.py", HERE / "owner_guest.py", qa / "check_session.py", qa / "fixture_user.py",
                        qa / "launch_diagnostics.py", qa / "permission_boundary.py"):
             target = str(guest.ROOT / source.name)
-            g.write(target, source.read_bytes())
+            g.write(target, bind_fixture(vm, source.read_bytes()))
             g.chmod(0o644, target)
         cmd = f"/usr/bin/python3 -IB {guest.PROBE} {build['build_id']} {vm.vendor_check}"
         g.write(guest.ENTRY, ("[Desktop Entry]\nType=Application\nOnlyShowIn=Ming;\n"
@@ -325,7 +326,7 @@ After=local-fs.target
 Before=display-manager.service
 [Service]
 Type=simple
-User=mingtester
+User={username(vm)}
 RuntimeDirectory=ming-qa-vendor
 RuntimeDirectoryMode=0700
 ExecStart={cmd} relay
@@ -462,7 +463,7 @@ def next_boot(vm, next_phase):
         if report["close_observation"] in ("owner-fault-signal", "abnormal-exit-observed"):
             window["normal_exit"] = False
         vm.report.setdefault("windows", []).append(window)
-        new_result = str(guest.result_path(OFFLINE[next_phase]))
+        new_result = str(path_for(vm, guest.result_path(OFFLINE[next_phase])))
         require(not g.exists(new_result) and not g.is_symlink(new_result), "prior result")
         if next_phase == "vendor-reopen" and vm.report.get("settings_trial"):
             target = str(guest.ROOT / PANEL_PATH.name)
@@ -490,7 +491,7 @@ def inspect(vm):
             from PIL import Image
             import io
             detail = BOUNDARY["checked"](data.pop("permission_scope"))
-            path = str(BOUNDARY["SCREEN"])
+            path = str(path_for(vm, BOUNDARY["SCREEN"]))
             require(g.is_file(path) and not g.is_symlink(path) and path==g.realpath(path)
                     and 0 < g.filesize(path) < 3*1024**2 and g.statns(path)["st_nlink"]==1,
                     "missing application permission pane")
@@ -550,6 +551,9 @@ def exercise_vendor(vm, secret):
     import run
 
     bound(vm, "installed")
+    if vm.report.get("version") == guest.OFFICE_VERSION:
+        require(vm.fresh_owner is True and username(vm) == "ming", "office owner fixture")
+        vm.report["owner_flow"] = "first-local-owner"
     save(vm, "offline-shutdown")
     run.normal_power(vm, "shutdown")
     vm.phase = PHASE
