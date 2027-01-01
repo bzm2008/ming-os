@@ -10,7 +10,7 @@ jobs:
   image:
     if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
     runs-on: ubuntu-24.04
-    timeout-minutes: 303
+    timeout-minutes: 335
     env:
       MING_BUILD_BASE: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
     steps:
@@ -118,7 +118,7 @@ jobs:
           set -euo pipefail
           sudo apt-get -qq -o Acquire::Retries=3 update
           sudo apt-get install --no-install-recommends -o Acquire::Retries=3 -yqq qemu-system-x86 qemu-utils \
-            ovmf fdisk e2fsprogs python3-virt-firmware python3-guestfs python3-pil \
+            ovmf fdisk e2fsprogs ntfs-3g dosfstools mtools exfatprogs gdisk python3-virt-firmware python3-guestfs python3-pil \
             tesseract-ocr tesseract-ocr-eng tesseract-ocr-chi-sim xorriso \
             squashfs-tools busybox-static grub-pc-bin grub-common grub-efi-amd64-bin zstd kmod minisign jq
           if ! compgen -G '/boot/vmlinuz-*' >/dev/null; then
@@ -208,6 +208,21 @@ jobs:
             ${{ runner.temp }}/floor-results/*/*/report.json
             ${{ runner.temp }}/floor-results/*/*/*.png
           if-no-files-found: error
+          retention-days: 14
+      - name: Verify installed Ming Files on the same sealed image
+        id: storagefiles
+        if: ${{ !cancelled() && steps.seal.outcome == 'success' && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 35
+        run: bash tools/qa/storage2702/files.sh
+      - name: Collect only the filtered synthetic Files evidence
+        if: ${{ !cancelled() && (steps.storagefiles.outcome == 'success' || steps.storagefiles.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ming2702-files-bios-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/storage2702/*.json
+            ${{ runner.temp }}/storage2702/*.png
+          if-no-files-found: warn
           retention-days: 14
       - name: Prepare isolated Debian tools without candidate media
         id: trees
