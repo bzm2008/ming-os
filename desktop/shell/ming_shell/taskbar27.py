@@ -124,10 +124,19 @@ class Status(panel.TopBar):
         clocks.append(self._date_label)
         self.clock_button = button(clocks, "控制中心", self.open_center)
         self.row.append(self.clock_button)
-        self.bell = button(icon("bell", 19), "通知", self.open_history)
+        bell = Gtk.Overlay(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        bell.set_child(icon("bell", 19))
+        self.unread = dock.Dock._build_badge("1")
+        self.unread.set_visible(False)
+        self.unread.set_can_target(False)
+        bell.add_overlay(self.unread)
+        self.bell = button(bell, "通知", self.open_history)
         self.row.append(self.bell)
         self.center = self._popover_for(self.clock_button)
         self.history = self._popover_for(self.bell)
+        self.history.add_css_class("control27")
+        from .notify_center27 import NotificationCenter
+        self.notification_center = NotificationCenter(self, self.owner.application.notifications)
         self.clipboard_panel = None
         self._build_center()
         self.configure()
@@ -656,6 +665,7 @@ class Status(panel.TopBar):
         if self._update_retry:
             GLib.source_remove(self._update_retry)
         self.center.unparent()
+        self.notification_center.stop()
         self.history.unparent()
         self.updates.unparent()
         self.close_power()
@@ -877,18 +887,7 @@ class Status(panel.TopBar):
             self._probe(name)
 
     def open_history(self):
-        service = self.owner.application.notifications
-        notifications = service.model.history if service else []
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.append(Gtk.Label(label="通知" if notifications else "暂无通知"))
-        for item in reversed(notifications[-6:]):
-            line = Gtk.Label(label="%s　%s" % (item.app_name, item.summary), xalign=0)
-            line.set_max_width_chars(32)
-            line.set_single_line_mode(True)
-            line.set_ellipsize(3)
-            box.append(line)
-        self.history.set_child(box)
-        self._show_popover(self.history)
+        self.notification_center.open()
 
     def _on_status_clicked(self, _button):
         self.open_center()

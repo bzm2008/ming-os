@@ -234,3 +234,83 @@ class NotificationTickTest(unittest.TestCase):
         self.assertFalse(self.service.model.history)
         self.service.flush_history()
         self.assertEqual(Path(self.service.history_path).read_bytes(), b"")
+
+    def test_expiry_keeps_unread_but_never_replays_an_action(self):
+        service = self.service
+        ident = service.notify("文档", 0, "", "保存完成", "", ["default", "打开"], {}, 5000,
+                               sender=":1.30")
+        self.assertTrue(service.on_bubble_expired(ident))
+        self.assertEqual(service.model.unread_count(), 1)
+        self.assertFalse(service.history_command(ident, 1, "action", "default"))
+        restored = self.module.model.NotificationModel()
+        restored.deserialize(service.model.serialize())
+        self.assertEqual(restored.unread_count(), 1)
+        self.assertEqual(restored.get(ident).actions, ())
+        self.assertNotIn(":1.30", service.model.serialize())
+        self.assertTrue(service.history_command(ident, 1, "read"))
+        restored.deserialize(service.model.serialize())
+        self.assertEqual(restored.unread_count(), 0)
+        self.assertTrue(service.history_command(ident, 1, "remove"))
+        self.assertFalse(service.model.history)
+        self.assertEqual(len(self.bus.signals), 1)
+
+    def test_bubble_default_goes_to_live_peer_and_never_twice(self):
+        ident = self.service.notify("文档", 0, "", "可打开", "",
+                                    ["default", "打开", "next", "下一项"], {}, -1, sender=":1.7")
+        bubble = self.service.bubbles[ident]
+        bubble._on_body_clicked(None, 1, 0, 0)
+        self.assertEqual([(s[0], s[3], s[4].unpack()) for s in self.bus.signals], [
+            (":1.7", "ActionInvoked", (ident, "default")),
+            (None, "NotificationClosed", (ident, 2))])
+        self.assertFalse(self.service.history_command(ident, 1, "action", "next"))
+        self.assertEqual(self.service.model.unread_count(), 0)
+
+    def test_replacement_invalidates_stale_controls_and_marks_new_revision_unread(self):
+        service = self.service
+        ident = service.notify("文档", 0, "", "保存完成", "", ["default", "查看"], {}, -1)
+        service.history_command(ident, 1, "read")
+        self.send("其他")
+        self.assertEqual(service.notify("文档", ident, "", "新内容", "", [], {}, -1), ident)
+        self.assertEqual(service.model.unread_count(), 2)
+        self.assertEqual(service.model.history[-1].id, ident)
+        self.assertFalse(service.history_command(ident, 1, "remove"))
+        self.assertFalse(service.history_command(ident, 2, "action", "default"))
+        self.assertTrue(service.history_command(ident, 2, "remove"))
+        self.assertEqual([s[4].unpack() for s in self.bus.signals], [(ident, 2)])
+
+    def test_resident_action_stays_live_until_sender_disappears(self):
+        service = self.service
+        ident = service.notify("文档", 0, "", "导出", "", ["show", "定位"], {"resident": True},
+                               0, sender=":1.19")
+        self.assertTrue(service.history_command(ident, 1, "action", "show"))
+        self.assertNotIn(ident, service.bubbles)
+        self.assertTrue(service.history_command(ident, 1, "action", "show"))
+        service._peer_changed(None, None, None, None, None,
+                              fakes.FakeVariant("(sss)", (":1.19", ":1.19", "")))
+        self.assertFalse(service.history_command(ident, 1, "action", "show"))
+        self.assertEqual([s[3] for s in self.bus.signals],
+                         ["ActionInvoked", "ActionInvoked", "NotificationClosed"])
+
+    def test_history_respects_dnd_lock_and_capacity_from_settings(self):
+        from ming_shell import dock_settings27
+        service = self.service
+        folder = Path(service.history_path).parent
+        for index in range(12):
+            self.send(str(index))
+        with patch.object(dock_settings27, "cache_path", return_value=folder / "marker"):
+            dock_settings27.apply_dnd(service, {"notifications": {"history_size": 10, "dnd": True}})
+        self.assertEqual(len(service.model.history), 10)
+        self.assertFalse(service.bubbles)
+        self.assertEqual([s[4].unpack() for s in self.bus.signals], [(1, 4), (2, 4)])
+        ident = service.notify("日历", 0, "", "提醒", "", ["default", "查看"], {}, -1)
+        self.assertFalse(service.bubbles)
+        service.set_locked(True)
+        self.assertFalse(service.history_command(ident, 1, "action", "default"))
+        self.assertFalse(service.history_command(0, 0, "read-all"))
+        self.assertEqual(service.model.unread_count(), 10)
+        service.set_locked(False)
+        self.assertTrue(service.history_command(0, 0, "read-all"))
+        self.assertEqual(service.model.unread_count(), 0)
+        self.assertTrue(service.history_command(ident, 1, "action", "default"))
+        self.assertTrue(service.flush_history())
+        self.assertEqual(len(Path(service.history_path).read_text().splitlines()), 10)
