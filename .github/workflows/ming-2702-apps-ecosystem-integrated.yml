@@ -1,0 +1,51 @@
+name: Ming 27.0.2 integrated application ecosystem
+on:
+  push:
+    branches: [dot/2702-apps-ecosystem-integrated-20270101]
+    paths:
+      - .github/workflows/ming-2702-apps-ecosystem-integrated.yml
+permissions:
+  contents: read
+jobs:
+  catalog-gtk:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2702-apps-ecosystem-integrated-20270101'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify frozen package identities and all component catalog contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for pattern in test_ming_store_core.py test_market27.py test_chinese_brands27.py test_browser_cloud_catalog2702.py test_office_catalog2702.py test_market_creator2702.py test_store_ai_finance27.py test_ecosystem_catalog2702.py; do
+            python3 -IB -m unittest discover -s tests -p "$pattern"
+          done
+      - name: Prepare isolated signed Debian 13 GTK lab (no publisher binaries)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/market-ecosystem"
+          base='debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c'
+          docker pull --platform linux/amd64 "$base"
+          { printf 'FROM %s\n' "$base"; tail -n +2 tools/qa/market27/Dockerfile; } |
+            docker build --pull=false --build-arg LAB_UID="$(id -u)" -t ming-market-ecosystem:lab -
+      - name: Real GTK search, category, publisher handoff and package detail review
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --memory=2g --cpus=2 --pids-limit=200 --shm-size=128m \
+            --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=512m \
+            -v "$PWD:/code:ro" -v "$RUNNER_TEMP/market-ecosystem:/proof:rw" \
+            ming-market-ecosystem:lab bash /code/tools/qa/apps-ecosystem2702/run-gtk.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-ecosystem-market-${{ github.sha }}
+          path: ${{ runner.temp }}/market-ecosystem
+          if-no-files-found: error
+          retention-days: 7
