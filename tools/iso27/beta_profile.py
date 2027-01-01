@@ -38,6 +38,7 @@ MUST_MATCH = {
     'usr/local/bin/ming-files': 'assets/ming-files.py',
     'usr/local/bin/ming-store': 'assets/ming-store.py',
     'usr/local/lib/ming-os/ming-recorder/main.py': 'apps/ming-recorder/main.py',
+    'usr/share/doc/ming-os/software-feedback-validation.json': 'tools/iso27/feedback-apps2702.json',
     'usr/share/doc/ming-os/sound-assets.md': 'assets/sounds27/README.md',
     'usr/share/sounds/ming/login.wav': 'assets/sounds27/login.wav',
     'usr/share/sounds/ming/notify.wav': 'assets/sounds27/notify.wav',

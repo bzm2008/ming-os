@@ -1,0 +1,67 @@
+{
+  "catalog_candidate": "492d2621a045bd0e1cc3d451fcd7e2c31e2d63dd",
+  "display_only": {
+    "kdenlive": {
+      "artifact": 18383189530,
+      "deb_sha256_recorded": false,
+      "desktop": [
+        "org.kde.kdenlive.desktop"
+      ],
+      "id": "kdenlive",
+      "install_sha256": "3258e53186b1403756627d3985e5c7a96f05db5e77f76a3cdf91da024a4dae0d",
+      "item_sha256": "4bb9dee10f4c497e863a49be44c5e2845b25969462ac769157a5cbbe8baadae9",
+      "observed": "dependency-failed-protected-libsystemd-shared",
+      "run": 53096138890,
+      "source": "kdenlive",
+      "target_iso_lifecycle": false,
+      "zip_sha256": "a1fd16af4e1e1278b111bd7638c8b9132d8f7d0d0b3d05d33d78e2cbb0cc5ff4"
+    },
+    "librecad": {
+      "artifact": 18384552428,
+      "deb_sha256_recorded": false,
+      "desktop": [
+        "librecad.desktop"
+      ],
+      "desktop_file_sha256": "dc4185f715cfb1ee2cbda02aa6313b74ea08dbed545873cda58ad2135cf7e4cb",
+      "desktop_sha256": "cb5af35210c86c5b389f9ec66bd32fbb3eb2f256e9783ce98ea957e5293476a9",
+      "id": "librecad",
+      "install_sha256": "6b8a2bf1a6b43b68a3cf6704fcca88a3e7ac5a951ae0d7b78c35fea930d353d8",
+      "item_sha256": "e5e7d72317cb756b4b5189dcc94a9a4551f151a65a821079a4f88fb0f1243fd0",
+      "lab_item_sha256": "e957239042b5c9bba7a5775de8daf656194cd38553fa021f50397e30c9709b40",
+      "observed": "install-launch-remove-user-file-preserved",
+      "observed_architecture": "amd64",
+      "observed_version": "2.2.0.2-1+b1",
+      "remove_sha256": "c0a7451657011bac35664f3cb72e6a7fe4d9405df529712e2f03089a5593b697",
+      "run": 53096605524,
+      "source": "librecad",
+      "source_commit": "8b924f98d5dda2110b4e39d0275651a5306c1616",
+      "target_iso_lifecycle": false,
+      "zip_sha256": "af01145d7f4cd0d84ce49b23124904e50e09d1a63ab33eacb490dd86f61221ef"
+    },
+    "thonny": {
+      "artifact": 18384552428,
+      "deb_sha256_recorded": false,
+      "desktop": [
+        "org.thonny.Thonny.desktop"
+      ],
+      "desktop_file_sha256": "f23b15467dacab331d9730bdca94d862187adb944fd43fe139cf03e6bc242437",
+      "desktop_sha256": "cb5af35210c86c5b389f9ec66bd32fbb3eb2f256e9783ce98ea957e5293476a9",
+      "id": "thonny",
+      "install_sha256": "6b8a2bf1a6b43b68a3cf6704fcca88a3e7ac5a951ae0d7b78c35fea930d353d8",
+      "item_sha256": "c8d9b6625f415c7d84f770898c4e923780cc63398778b12d1a01ad1cea842586",
+      "lab_item_sha256": "96c9b32879cf0427ec33a020fd37818d4b07b1ed00ceedb0e88ad10006552e06",
+      "observed": "install-launch-remove-user-file-preserved",
+      "observed_architecture": "all",
+      "observed_version": "4.1.7-1",
+      "remove_sha256": "c0a7451657011bac35664f3cb72e6a7fe4d9405df529712e2f03089a5593b697",
+      "run": 53096605524,
+      "source": "thonny",
+      "source_commit": "8b924f98d5dda2110b4e39d0275651a5306c1616",
+      "target_iso_lifecycle": false,
+      "zip_sha256": "af01145d7f4cd0d84ce49b23124904e50e09d1a63ab33eacb490dd86f61221ef"
+    }
+  },
+  "release_base": "5669ed59e2f33d0004cc076e3dfb1892e824be9c",
+  "schema": "ming.feedback.software.holds.v1",
+  "scope": "isolated-debian13-not-target-iso"
+}

@@ -64,7 +64,8 @@ class IntegratedCatalog(unittest.TestCase):
             row = by_id.pop(key)
             self.assertEqual(row["source_package"], key)
             self.assertEqual(row["identity"], {"type": "apt-repository-signature", "required": True})
-            self.assertEqual(row["enabled"], key != "kdenlive")
+            self.assertIs(row["enabled"], False)
+            self.assertIn("暂不", row["disabled_reason"])
             self.assertEqual(row["origin"], "debian-main")
         self.assertEqual(digest(by_id), FROZEN_APT_ROWS_DIGEST)
 

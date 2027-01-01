@@ -133,7 +133,9 @@
       "dependencies": [], "license": "MIT；随附组件以 Debian 版权清单为准", "categories": ["开发"],
       "desktop_ids": ["org.thonny.Thonny.desktop"], "origin": "debian-main", "source_package": "thonny", "catalog_round": "27-release",
       "summary": "适合 Python 编程入门的编辑、运行和逐步调试环境。",
-      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+      "installation_note": "隔离 Debian 13 环境已验证安装、普通用户启动和卸载；尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "disabled_reason": "尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": false, "protected": false
     },
     {
       "app_id": "mpv", "name": "MPV", "package_name": "mpv",
@@ -182,7 +184,9 @@
       "dependencies": [], "license": "GNU GPL；各组件以 Debian 版权清单为准", "categories": ["设计"],
       "desktop_ids": ["librecad.desktop"], "origin": "debian-main", "source_package": "librecad", "catalog_round": "27-release",
       "summary": "编辑二维工程图和 DXF 文件。不是中望 CAD，也不保证完整 DWG 兼容。",
-      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+      "installation_note": "隔离 Debian 13 环境已验证安装、普通用户启动和卸载；尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "disabled_reason": "尚未完成目标 Ming OS 镜像生命周期验收，暂不开放安装。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": false, "protected": false
     },
     {
       "app_id": "vlc",

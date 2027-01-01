@@ -11,7 +11,8 @@ class ExplicitHoldsGTK(integrated.IntegratedMarketGTK):
 
     def test_three_changed_warnings(self):
         self.wait(lambda w: w.has_css_class("store-hero-link"), timeout=40)
-        self.record_case("apt:kdenlive", self.apt_case, 0, "kdenlive", "非线性剪辑")
+        for index, (key, query) in enumerate(integrated.APT_DETAILS):
+            self.record_case("apt:" + key, self.apt_case, index, key, query)
         warnings = {
             "deepseek-harness": ("0.4.0-rc.2", "未验证安全启动", "不自动安装或启动"),
             "kimi-code": ("1.9.0 DEB", "普通用户可改写", "AppArmor", "暂不建议安装"),
@@ -27,7 +28,7 @@ class ExplicitHoldsGTK(integrated.IntegratedMarketGTK):
                     self.assertIn(term, evidence["source_text"])
         self.assertFalse(self.report["errors"], self.report["errors"])
         self.assertEqual(set(self.report["details"]), set(warnings))
-        self.assertEqual(set(self.report["apt_details"]), {"kdenlive"})
+        self.assertEqual(set(self.report["apt_details"]), {"librecad", "thonny", "kdenlive"})
         self.report["scenario_completed"] = True
 
 

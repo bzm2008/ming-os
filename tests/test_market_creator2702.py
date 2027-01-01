@@ -57,6 +57,18 @@ class CreatorCatalogTests(unittest.TestCase):
         with self.assertRaises(self.controller.core.ProviderUnavailable):
             self.apt.resolve("kdenlive")
 
+    def test_debian_lab_success_does_not_bypass_target_iso_hold(self):
+        for key in ("librecad", "thonny", "kdenlive"):
+            item = self.apt.get(key)
+            self.assertFalse(item["enabled"])
+            self.assertIn("暂不", item["disabled_reason"])
+            if key != "kdenlive":
+                self.assertIn("目标 Ming OS 镜像", item["installation_note"])
+            # Resolve must reject before attempting a candidate/dependency plan,
+            # regardless of available signed packages in AppStream or APT.
+            with self.assertRaises(self.controller.core.ProviderUnavailable):
+                self.apt.resolve(key)
+
     def test_jlc_eda_is_a_firmly_held_official_download_not_an_install(self):
         row, = [r for r in store._store_inventory(self.controller, "嘉立创EDA", "vendor-official")["items"]
                 if r["app_id"] == "lceda-pro"]

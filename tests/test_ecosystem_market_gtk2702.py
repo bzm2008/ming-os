@@ -85,29 +85,26 @@ class IntegratedMarketGTK(prior.MarketGTK):
         self.assertEqual(detail["identity"], {"type": "apt-repository-signature", "required": True})
         source = self.wait(lambda w: isinstance(w, self.Adw.ActionRow) and "Linux 原生" in w.get_subtitle(), self.page)
         self.assertIn(key, source.get_subtitle())
-        hold_note = None
+        # All three source additions remain display-only in the integrated
+        # candidate; the target-image lifecycle gate is not yet satisfied.
+        self.assertFalse(detail["enabled"])
+        note = self.wait(lambda w: isinstance(w, self.Adw.ActionRow)
+                         and w.get_title() == "安装说明", self.page)
+        hold_note = note.get_subtitle()
         if key == "kdenlive":
-            # The APT source row is a dynamic policy verdict. The durable
-            # curated safety hold belongs in the separate installation note.
-            self.assertFalse(detail["enabled"])
-            note = self.wait(lambda w: isinstance(w, self.Adw.ActionRow)
-                             and w.get_title() == "安装说明", self.page)
-            hold_note = note.get_subtitle()
             self.assertIn("受保护", hold_note)
             self.assertIn("libsystemd-shared", hold_note)
             self.assertIn("即使软件源通过校验也暂不提供安装", hold_note)
-            self.assertFalse(self.button(intro, "暂不可安装").get_sensitive())
-            self.assertNotIn("安装", self.button_labels(self.page))
         else:
-            # A source-only lab may reject the read-only APT plan. Its
-            # transaction guard still must never be invoked through this test.
-            self.assertIn("Linux 原生", source.get_subtitle())
-            self.assertFalse(detail.get("_installed_state", {}).get("installed", False))
+            self.assertIn("隔离 Debian 13", hold_note)
+            self.assertIn("目标 Ming OS 镜像生命周期", hold_note)
+        self.assertFalse(self.button(intro, "暂不可安装").get_sensitive())
+        self.assertNotIn("安装", self.button_labels(self.page))
         self.report.setdefault("apt_details", {})[key] = {
             "name": title, "source": source.get_subtitle(), "labels": labels,
             "actual_buttons": self.button_labels(self.page),
-            "hold": key == "kdenlive", "hold_note": hold_note,
-            "install_action_disabled_by_ui": key == "kdenlive", "actually_installed": False,
+            "hold": True, "hold_note": hold_note,
+            "install_action_disabled_by_ui": True, "actually_installed": False,
         }
         self.capture(f"apt-{index:02d}")
         self.choose(self.wait(lambda w: isinstance(w, self.Gtk.Button)

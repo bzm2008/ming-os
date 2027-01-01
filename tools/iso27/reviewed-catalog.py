@@ -8,6 +8,7 @@ import sys
 
 BASE = "840c035ac465630abb3e45ed395cd2292239c8bb"
 SHA = re.compile("[a-f0-9]{64}")
+FEEDBACK_HOLDS_SHA = "0bf78c8ab34d12a9a83ef64625d6e80171df02e060aeb997cfb101203699bef4"
 HARDWARE_SUPPORT_SHA = "63b5ef0ae657f5b8d7456cb1628f503215b39aca30f0d3c0c22245fc2d431999"
 
 
@@ -21,13 +22,22 @@ def require(value):
         raise ValueError("release catalog evidence or binding mismatch")
 
 
-def project(original, review):
+def project(original, review, feedback=None):
     require(original["source"]["id"]=="debian-apt" and review["baseline"]==BASE
             and review["schema"]=="ming.release.software.v1")
     tested = review["channels"]
     keep = []
     deferred = []
     found = set()
+    display_only = {}
+    display_seen = set()
+    if feedback is not None:
+        # This separate pinned manifest is display-only. It is not a release
+        # lifecycle receipt and cannot grant install permission or contribute
+        # to the original release evidence counts.
+        require(digest(feedback) == FEEDBACK_HOLDS_SHA)
+        display_only = feedback["display_only"]
+        require(set(display_only).isdisjoint(set(tested) | set(review["held"])))
     require(isinstance(tested,dict) and tested)
     hardware = [item for item in original["applications"] if item.get("catalog_round") == "27-hardware-support"]
     require(len(hardware) == 1 and digest(hardware[0]) == HARDWARE_SUPPORT_SHA)
@@ -45,6 +55,15 @@ def project(original, review):
                 and item["identity"]=={"type":"apt-repository-signature","required":True}
                 and item["version"]=="candidate" and pkg not in found)
         found.add(pkg)
+        if pkg in display_only:
+            hold = display_only[pkg]
+            require(hold["item_sha256"] == digest(item) and hold["source"] == item["source_package"]
+                    and hold["id"] == item["app_id"] and hold["desktop"] == item["desktop_ids"]
+                    and item["enabled"] is False and bool(item["disabled_reason"])
+                    and hold["target_iso_lifecycle"] is False)
+            display_seen.add(pkg)
+            keep.append(item)
+            continue
         if pkg not in tested:
             deferred.append(pkg)
             continue
@@ -59,6 +78,7 @@ def project(original, review):
         if proof["historical_upgrade"]:
             require(proof["old_version"] and proof["old_version"]!=proof["version"])
         keep.append(item)
+    require(display_seen == set(display_only))
     require(set(tested) <= found and deferred==review["held"])
     ids = [row for row in tested.values() if row["new_identity"]]
     require(len({row["source"] for row in ids})==len(ids)==review["new_identities"]
@@ -77,14 +97,16 @@ def main():
     source = base/"assets/ming-store-catalog/debian-apt.json"
     require(target.resolve()==target and target.read_bytes()==source.read_bytes())
     evidence = json.loads((base/"iso27/tested-apps.json").read_bytes())
-    result = project(json.loads(source.read_bytes()), evidence)
+    feedback = json.loads((base/"iso27/feedback-apps2702.json").read_bytes())
+    result = project(json.loads(source.read_bytes()), evidence, feedback)
     out = target.with_suffix(".approved")
     with out.open("x",encoding="utf-8") as stream:
         json.dump(result, stream,ensure_ascii=False,indent=2)
         stream.write("\n")
     out.chmod(0o644)
     out.replace(target)
-    print("Installed catalog",len(result["applications"]),"reviewed new identities",evidence["new_identities"])
+    print("Installed catalog",len(result["applications"]),"reviewed new identities",evidence["new_identities"],
+          "display-only feedback holds", len(feedback["display_only"]))
 
 
 if __name__=="__main__":

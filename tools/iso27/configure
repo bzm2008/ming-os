@@ -139,6 +139,7 @@ install -m644 assets/ming-store-catalog/*.json /usr/share/ming-os/store/catalog/
 # entries are checked byte-for-byte at the record level and retained.
 python3 -IB /tmp/ming-build/iso27/reviewed-catalog.py
 install -Dm644 iso27/tested-apps.json /usr/share/doc/ming-os/software-validation.json
+install -Dm644 iso27/feedback-apps2702.json /usr/share/doc/ming-os/software-feedback-validation.json
 install -m644 assets/trusted-keys/ota-release.minisign.pub assets/ota-release.minisign.pub
 install -d /etc/ming-os/store
 # The verified public API accepts only explicitly reviewed, closed-schema reports.

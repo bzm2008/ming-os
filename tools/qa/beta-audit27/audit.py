@@ -630,6 +630,17 @@ def reviewed_catalog(fs, source):
     eligible = []
     prior = []
     hardware_support = []
+    feedback_seen = set()
+    feedback_path = "tools/iso27/feedback-apps2702.json"
+    feedback = source_data(source, feedback_path) if (source/feedback_path).exists() else None
+    display_only = {}
+    if feedback is not None:
+        require(feedback == fs.cat("usr/share/doc/ming-os/software-feedback-validation.json"), "feedback-hold-receipts")
+        holds = json.loads(feedback)
+        require(sha(json.dumps(holds,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()) ==
+                "0bf78c8ab34d12a9a83ef64625d6e80171df02e060aeb997cfb101203699bef4", "feedback-hold-identity")
+        display_only = holds["display_only"]
+        require(set(display_only).isdisjoint(set(tested["channels"]) | set(tested["held"])), "overlapping-feedback-catalog")
     for item in original:
         name = item["package_name"]
         if item.get("catalog_round") == "27-hardware-support":
@@ -639,6 +650,16 @@ def reviewed_catalog(fs, source):
             hardware_support.append(item)
         elif item.get("catalog_round")!="27-release":
             prior.append(item)
+        elif name in display_only:
+            hold = display_only[name]
+            require(name not in feedback_seen and
+                    sha(json.dumps(item,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()) == hold["item_sha256"]
+                    and item["enabled"] is False and bool(item["disabled_reason"])
+                    and item["app_id"] == hold["id"] and item["desktop_ids"] == hold["desktop"]
+                    and item["source_package"] == hold["source"] and item["origin"] == "debian-main"
+                    and item["identity"] == {"type":"apt-repository-signature","required":True}
+                    and hold["target_iso_lifecycle"] is False, "feedback-not-display-only")
+            feedback_seen.add(name)
         elif name in tested["held"]:
             continue
         else:
@@ -651,9 +672,12 @@ def reviewed_catalog(fs, source):
         eligible.append(item)
     require(len(hardware_support) == 1 and installed==dict(catalog,applications=eligible) and
             sha(json.dumps(prior,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode())==tested["legacy_sha256"]
-            and len(eligible)==len(prior)+len(tested["channels"])+len(hardware_support), "installed-catalog-projection")
+            and feedback_seen == set(display_only)
+            and len(eligible)==len(prior)+len(tested["channels"])+len(hardware_support)+len(feedback_seen), "installed-catalog-projection")
     return dict(original=len(prior),additional=len(tested["channels"]),deferred=len(tested["held"]),
                 hardware_support=len(hardware_support),
+                feedback_display_only=len(feedback_seen),
+                feedback_evidence_sha256=sha(feedback) if feedback is not None else None,
                 evidence_sha256=sha(recorded),raw_gui_artifacts_replayed=False)
 
 
