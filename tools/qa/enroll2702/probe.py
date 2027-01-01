@@ -1,5 +1,6 @@
 """Offline 27.0.2 first-owner flow. Only a fixed-vocabulary JSON report leaves /tmp."""
 import copy
+from contextlib import contextmanager
 import csv
 import hashlib
 import io
@@ -24,11 +25,13 @@ sys.path.insert(0, str(HERE))
 import code_rows
 import enroll_guest as guest
 import initial_owner
+import greeter_guard
 import lock_sample
 import settings_button
 import run
 from interaction_gui import move
 from owner_probe import frame, private_network
+from qinglan_pixels import desktop_icons
 from update_fixture import appliance, identity, require
 from update_gui import ocr
 
@@ -65,9 +68,10 @@ class Machine(run.VM):
     def boot(self, name, iso=None):
         require_runner()
         plan = BOOTS
-        if getattr(self, "lock_branch", None) is not None:
-            require(self.lock_branch in ("shade", "password") and iso is None, "invalid observation boot")
-            plan = ("observe-" + self.lock_branch,)
+        if getattr(self, "observer", None) is not None:
+            require(self.observer in ("shade", "password", "incorrect", "superseded") and iso is None,
+                    "invalid observation boot")
+            plan = ("observe-" + self.observer,)
         require(self.report["boots"] == list(plan[:len(self.report["boots"])])
                 and len(self.report["boots"]) < len(plan) and plan[len(self.report["boots"])] == name
                 and (name == "live") == (iso is not None)
@@ -285,6 +289,8 @@ def proofs(g, phase):
     # request is deliberately kept and consumed by a root-owned marker.
     for path, present in (
             ("/etc/ming-update/owner-pending.json", False),
+            ("/etc/ming-update/owner-recovery-intent.json", False),
+            ("/home/.ming-first-run/recovery-in-progress.json", False),
             ("/etc/ming-update/owner-claimed.json", True),
             ("/etc/ming-update/owner-deferred.json", phase in ("skipped", "requested")),
             ("/etc/ming-update/seen-owner-request-1000", phase in ("protected", "recovered")),
@@ -356,11 +362,39 @@ def twice(vm, first, second):
     initial_owner.typed(vm, second)
 
 
-def wrong_login(vm, wrong):
-    initial_owner.inspect_screen(vm, False)
-    initial_owner.typed(vm, wrong)
-    wait_text(vm, lambda text: initial_owner.valid_greeter(text) and "验证失败" in text)
-    initial_owner.inspect_screen(vm, False)
+def wrong_login(vm, wrong, mode):
+    """One isolated attempt per negative. Never type again on that guest."""
+    require(mode in ("incorrect", "superseded"), "unrecognized denial probe")
+    field = "incorrect_password_denied" if mode == "incorrect" else "old_password_denied"
+    vm.report[field] = False
+    sample = dict(stage="clone", passed=False, isolated_copy=True)
+    vm.report.setdefault("denials", {})[mode] = sample
+    vm.save("negative-" + mode)
+    try:
+        with stopped_clone(vm, mode) as alt:
+            sample["stage"] = "login"
+            alt.boot("observe-" + mode)
+            initial_owner.inspect_screen(alt, False)
+            sample.update(stage="empty-prompt", owner_recognized=True)
+            before = observe(alt, greeter_guard.blank, 20)
+            sample.update(stage="rejection", preinput_blank=True)
+            initial_owner.typed(alt, wrong)
+            sample["submitted_once"] = True
+            def denial(image):
+                if desktop_icons(image):
+                    sample["unexpected_desktop"] = True
+                    raise RuntimeError("unexpected desktop")
+                return greeter_guard.rejected(image, before, sample)
+            observe(alt, denial, 45)
+            sample["stable_denial"] = True
+        sample.update(passed=True, stage="verified")
+        vm.report[field] = True
+    except Exception as error:
+        # Keep the main path usable, but never turn missing negative evidence
+        # into acceptance. The final gate requires BOTH independent refusals.
+        sample["error"] = type(error).__name__
+        sample["lines"] = [f.lineno for f in traceback.extract_tb(error.__traceback__)[-4:]]
+    vm.save("observed-" + mode)
 
 
 def enroll(vm, secret):
@@ -380,11 +414,10 @@ def enroll(vm, secret):
     wait_text(vm, lambda text: "请保存离线恢复码" in text)
     code = observe(vm, code_rows.read, 20)
     press(vm, "我已保存")
+    vm.report.update(enrollment_card_observed=True, enrollment_acknowledged=True)
     time.sleep(3)
-    vm.save("pam-negative")
-    wrong_login(vm, other)
-    vm.report["incorrect_password_denied"] = True
     vm.save("pam-positive")
+    initial_owner.inspect_screen(vm, False)
     initial_owner.typed(vm, secret)
     desktop(vm, False)
     vm.report["password_login"] = True
@@ -477,15 +510,9 @@ def open_recovery(vm, phase):
     vm.save(phase)
 
 
-def optional_lock(vm, secret=None):
-    """Independent disposable observers never operate on the enrollment disk."""
-    if "lock_observations" not in vm.report:
-        return
-    mode = "shade" if secret is None else "password"
-    sample = {"passed": False, "stage": "clone", "isolated_copy": True}
-    vm.report["lock_observations"][mode] = sample
-    vm.save("optional-" + mode)
-
+@contextmanager
+def stopped_clone(vm, mode):
+    """Only one image copy exists at a time, built from a checked stopped guest."""
     def expired(*_):
         raise TimeoutError()
 
@@ -493,12 +520,14 @@ def optional_lock(vm, secret=None):
     try:
         signal.alarm(210)
         require_runner()
+        expected = {"shade": ["skipped"], "incorrect": list(CHECKS[:3]),
+                    "superseded": list(CHECKS), "password": list(CHECKS)}
         require(vm.proc.poll() == 0 and identity(vm) == vm.build
-                and vm.report["disk_checks"] == (["skipped"] if secret is None else list(CHECKS))
+                and vm.report["disk_checks"] == expected[mode]
                 and shutil.disk_usage(vm.work).free > 9*1024**3, "clone preconditions")
         with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as directory:
             alt = copy.copy(vm)
-            alt.lock_branch = mode
+            alt.observer = mode
             alt.work = Path(directory)
             alt.out = alt.work / "private"
             alt.out.mkdir(mode=0o700)
@@ -511,47 +540,62 @@ def optional_lock(vm, secret=None):
             subprocess.run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2",
                             vm.disk, alt.disk], timeout=90, check=True)
             try:
-                sample["stage"] = "clone-login"
-                alt.boot("observe-" + mode)
-                if secret is not None:
-                    initial_owner.inspect_screen(alt, False)
-                    initial_owner.typed(alt, secret)
-                desktop(alt, False)
-                if secret is None:
-                    move(alt, *guest.READY)
-                    account_page(alt)
-                    # Require the specific deferred status, not general
-                    # text about setting a password elsewhere in Settings.
-                    wait_text(alt, lambda text: "尚未启用密码保护" in text or
-                              "独立的本机设置界面" in text, 15, (300, 56, 1278, 740))
-                    sample.update(deferred_control=True)
-                def returned():
-                    if secret is None:
-                        account_page(alt)
-                    else:
-                        desktop(alt, False)
-                lock_sample.exercise(alt, observe, wait_text, returned, secret)
-                sample["stage"] = "clone-shutdown"
-                lock_sample.shutdown(alt, observe, wait_text)
-                sample["stage"] = "document-readback"
-                with appliance(alt, True) as (g, build):
-                    require(build == vm.build and read_owned(g, guest.TEST_FILE) == guest.CONTENTS,
-                            "wrong clone or document")
-                    verify_identity(g, secret is not None)
-                    proofs(g, "skipped" if secret is None else "recovered")
-                    if secret is not None:
-                        require(g.lstatns(str(guest.TEST_FILE))["st_ino"] == vm.document_inode,
-                                "recovered document replaced")
-                sample.update(document_readback=True, passed=True, stage="verified")
+                yield alt
             finally:
                 signal.alarm(0)
                 alt.stop()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def optional_lock(vm, secret=None):
+    """Independent disposable observers never operate on the enrollment disk."""
+    if "lock_observations" not in vm.report:
+        return
+    mode = "shade" if secret is None else "password"
+    sample = {"passed": False, "stage": "clone", "isolated_copy": True}
+    vm.report["lock_observations"][mode] = sample
+    vm.save("optional-" + mode)
+
+    try:
+        with stopped_clone(vm, mode) as alt:
+            sample["stage"] = "clone-login"
+            alt.boot("observe-" + mode)
+            if secret is not None:
+                initial_owner.inspect_screen(alt, False)
+                initial_owner.typed(alt, secret)
+            desktop(alt, False)
+            if secret is None:
+                move(alt, *guest.READY)
+                account_page(alt)
+                # Require the specific deferred status, not general
+                # text about setting a password elsewhere in Settings.
+                wait_text(alt, lambda text: "尚未启用密码保护" in text or
+                          "独立的本机设置界面" in text, 15, (300, 56, 1278, 740))
+                sample.update(deferred_control=True)
+            def returned():
+                if secret is None:
+                    account_page(alt)
+                else:
+                    desktop(alt, False)
+            lock_sample.exercise(alt, observe, wait_text, returned, secret)
+            sample["stage"] = "clone-shutdown"
+            lock_sample.shutdown(alt, observe, wait_text)
+            sample["stage"] = "document-readback"
+            with appliance(alt, True) as (g, build):
+                require(build == vm.build and read_owned(g, guest.TEST_FILE) == guest.CONTENTS,
+                        "wrong clone or document")
+                verify_identity(g, secret is not None)
+                proofs(g, "skipped" if secret is None else "recovered")
+                if secret is not None:
+                    require(g.lstatns(str(guest.TEST_FILE))["st_ino"] == vm.document_inode,
+                            "recovered document replaced")
+            sample.update(document_readback=True, passed=True, stage="verified")
     except Exception as error:
         sample["error"] = type(error).__name__
         sample["lines"] = [f.lineno for f in traceback.extract_tb(error.__traceback__)[-4:]]
     finally:
-        signal.alarm(0)
-        signal.signal(signal.SIGALRM, previous)
         vm.save("observed-" + mode)
 
 
@@ -609,7 +653,10 @@ def recover(vm, code, secret):
     open_recovery(vm, "incorrect-code")
     wrong = ("2" if code[0] != "2" else "3") + code[1:]
     reset(vm, wrong, replacement)
+    vm.save("waiting-recovery-refusal")
     wait_text(vm, lambda text: "恢复码无效或已使用" in text)
+    vm.report["invalid_code_notice"] = True
+    vm.save("original-password-login")
     press(vm, "返回登录")
     initial_owner.inspect_screen(vm, False)
     initial_owner.typed(vm, secret)
@@ -621,8 +668,9 @@ def recover(vm, code, secret):
     reset(vm, code, replacement)
     del code, wrong
     vm.save("post-recovery")
-    wrong_login(vm, secret)
-    vm.report["old_password_denied"] = True
+    initial_owner.inspect_screen(vm, False)
+    vm.report["login_after_recovery"] = True
+    vm.save("replacement-password-login")
     initial_owner.typed(vm, replacement)
     desktop(vm, False)
     vm.report["new_password_login"] = True
@@ -641,6 +689,8 @@ def lifecycle(vm, secret, first):
     code = enroll(vm, secret)
     run.normal_power(vm, "reboot")
     disk_check(vm, "protected")
+    other = ("c" if secret[0] != "c" else "d") + secret[1:]
+    wrong_login(vm, other, "incorrect")
     vm.boot("first-recovery")
     replacement = recover(vm, code, secret)
     del code
@@ -652,6 +702,7 @@ def lifecycle(vm, secret, first):
     disk_check(vm, "recovered")
     vm.report.update(data_preserved=True, oobe_repeated=False)
     vm.save("main-flow-verified")
+    wrong_login(vm, secret, "superseded")
     optional_lock(vm, replacement)
     raise Completed()
 
@@ -664,6 +715,13 @@ def verify_report(report):
                 "incorrect_password_denied", "password_login", "wrong_code_denied_original_login",
                 "old_password_denied", "new_password_login", "consumed_code_no_longer_enrolled",
                 "password_login_after_reboot", "recovery_tested")
+    denials = report.get("denials", {})
+    for mode in ("incorrect", "superseded"):
+        denial = denials.get(mode, {})
+        require(denial.get("stage") == "verified" and all(denial.get(flag) is True for flag in (
+            "isolated_copy", "owner_recognized", "preinput_blank", "submitted_once", "blank_card_returned",
+            "same_owner", "red_rejection_band", "exact_denial", "stable_denial", "passed")),
+            "mandatory denial not proved")
     require(report["boots"] == list(BOOTS) and report["disk_checks"] == list(CHECKS)
             and report.get("repeated_submission_offered") is False
             and all(report.get(field) is True for field in required), "incomplete exercise")
@@ -705,6 +763,10 @@ def main():
                 run.exercise(vm, iso, 1)
             raise RuntimeError("enrollment flow was not called")
         except Completed:
+            if not (vm.report.get("incorrect_password_denied") is True
+                    and vm.report.get("old_password_denied") is True):
+                vm.save("mandatory-denial-unconfirmed")
+                raise SystemExit(1) from None
             verify_report(vm.report)
             require(vm.proc.poll() == 0, "unclean final shutdown")
             vm.report.update(passed=True, data_preserved=True, oobe_repeated=False)

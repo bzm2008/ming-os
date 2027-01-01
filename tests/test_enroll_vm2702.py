@@ -1,4 +1,5 @@
 """Only fabricated state and pixels. Does not launch a VM, authenticate or read a system account."""
+from contextlib import nullcontext
 import importlib.util
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ def lab():
     with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules), patch.dict(os.environ):
         # Other VM and OSTree suites have modules with the same short names.
         for name in ("run", "initial_owner", "interaction_gui", "owner_probe", "update_fixture",
-                     "update_gui", "code_rows", "enroll_guest", "settings_button", "lock_sample"):
+                     "update_gui", "code_rows", "enroll_guest", "settings_button", "lock_sample", "greeter_guard"):
             sys.modules.pop(name, None)
         spec.loader.exec_module(obj)
     return obj
@@ -152,7 +153,11 @@ def test_private_file_requires_owner_mode_and_single_link(lab):
 
 
 def test_recovery_report_requires_both_password_results_and_no_repeated_challenge(lab):
-    data = dict(boots=list(lab.BOOTS), disk_checks=list(lab.CHECKS), repeated_submission_offered=False)
+    proof = dict(stage="verified", isolated_copy=True, owner_recognized=True, preinput_blank=True,
+                 submitted_once=True, blank_card_returned=True, same_owner=True, red_rejection_band=True,
+                 exact_denial=True, stable_denial=True, passed=True)
+    data = dict(boots=list(lab.BOOTS), disk_checks=list(lab.CHECKS), repeated_submission_offered=False,
+                denials=dict(incorrect=proof, superseded=proof))
     for field in ("skip_confirmed", "local_session_after_reboot", "settings_request",
                   "sudo_noninteractive_denied", "sudo_empty_denied", "polkit_noninteractive_exec_denied",
                   "polkit_pam_empty_denied", "local_seat_only_observed",
@@ -162,7 +167,8 @@ def test_recovery_report_requires_both_password_results_and_no_repeated_challeng
                   "password_login_after_reboot", "recovery_tested"):
         data[field] = True
     lab.verify_report(data)
-    for invalid in (dict(boots=data["boots"][:-1]), dict(unbound_denied=False), dict(old_password_denied=1),
+    for invalid in (dict(denials={}), dict(denials=dict(incorrect=proof, superseded={**proof, "exact_denial": False})),
+                    dict(boots=data["boots"][:-1]), dict(unbound_denied=False), dict(old_password_denied=1),
                     dict(wrong_code_denied_original_login=False), dict(new_password_login=False),
                     dict(repeated_submission_offered=True), dict(disk_checks=["skipped"])):
         with pytest.raises(RuntimeError):
@@ -253,7 +259,19 @@ def test_synthetic_state_machine_keeps_keyboard_data_out_of_report(lab, monkeypa
         report["unbound_denied"] = True
 
     monkeypatch.setattr(lab, "unbound", alternate)
-    monkeypatch.setattr(lab, "observe", lambda *_: "0" * 40)
+    negative = []
+    clone = SimpleNamespace(boot=negative.append, key=lambda _: None)
+    monkeypatch.setattr(lab, "stopped_clone", lambda *_: nullcontext(clone))
+    def accepted(image, before, sample):
+        sample.update(blank_card_returned=True, same_owner=True, red_rejection_band=True, exact_denial=True)
+        return True
+    monkeypatch.setattr(lab.greeter_guard, "rejected", accepted)
+    monkeypatch.setattr(lab, "desktop_icons", lambda _: False)
+    def inspect(machine, check, timeout):
+        if machine is clone and check is not lab.greeter_guard.blank:
+            return check(None)
+        return "0"*40
+    monkeypatch.setattr(lab, "observe", inspect)
     monkeypatch.setattr(lab.secrets, "choice", lambda *_: "b")
     with pytest.raises(lab.Completed):
         lab.lifecycle(vm, "a"*20, True)
@@ -266,7 +284,8 @@ def test_synthetic_state_machine_keeps_keyboard_data_out_of_report(lab, monkeypa
     assert buttons.count("我已保存") == 1
     entries = "".join(keys).split("ret")
     assert entries.count("0"*40) == 1 and entries.count("2" + "0"*39) == 1
-    assert entries[-4:] == ["a"*20, "b"*20, "b"*20, ""]
+    assert negative == ["observe-incorrect", "observe-superseded"]
+    assert entries[-3:] == ["b"*20, "b"*20, ""]
     for value in entries:
         if value:
             assert value not in str((stages, report))
@@ -399,3 +418,52 @@ def test_shade_not_eliminated_by_center_chevron_overlap(lab, monkeypatch):
     assert info["old_empty_gate"] and not info["ocr_warning"]
     monkeypatch.setattr(lock, "ordinary_prompt", lambda _: True)
     assert not lock.shade(im, info)
+
+
+def test_wrong_login_stops_at_unknown_card_and_never_retries(lab, monkeypatch):
+    vm = SimpleNamespace(report={}, save=lambda _: None)
+    sent = []
+    clone = SimpleNamespace(boot=lambda _: None)
+    monkeypatch.setattr(lab, "stopped_clone", lambda *_: nullcontext(clone))
+    monkeypatch.setattr(lab.initial_owner, "inspect_screen", lambda *_: None)
+    monkeypatch.setattr(lab.initial_owner, "typed", lambda target, _: sent.append(target))
+
+    def fail(target, check, timeout):
+        raise TimeoutError()
+
+    monkeypatch.setattr(lab, "observe", fail)
+    lab.wrong_login(vm, None, "incorrect")
+    assert not sent and vm.report["incorrect_password_denied"] is False
+    assert vm.report["denials"]["incorrect"]["stage"] == "empty-prompt"
+
+    def fail_after(target, check, timeout):
+        if check is lab.greeter_guard.blank:
+            return True
+        raise TimeoutError()
+
+    monkeypatch.setattr(lab, "observe", fail_after)
+    lab.wrong_login(vm, None, "superseded")
+    assert sent == [clone] and vm.report["old_password_denied"] is False
+    assert vm.report["denials"]["superseded"]["stage"] == "rejection"
+
+
+def test_rejection_requires_red_static_message_same_owner_and_blank_prompt(lab, monkeypatch):
+    from PIL import Image, ImageDraw
+    guard = lab.greeter_guard
+    im = Image.new("RGB", (1280, 800), "white")
+    draw = ImageDraw.Draw(im)
+    draw.ellipse((757, 462, 795, 500), fill=(8, 115, 88))
+    draw.rectangle((589, 295, 676, 336), fill=(14, 97, 86))
+    draw.rectangle((566, 363, 713, 391), fill=(28, 53, 51))
+    draw.rectangle((525, 475, 619, 490), fill=(132, 148, 146))
+    before = guard.blank(im)
+    assert before and not guard.rejected(im, before, {})
+    draw.rectangle((529, 405, 741, 420), fill=(163, 49, 45))
+    monkeypatch.setattr(guard, "ocr", lambda *a: "无法验证此账户")
+    assert not guard.rejected(im, before, {})
+    monkeypatch.setattr(guard, "ocr", lambda *a: "验证失败")
+    flags = {}
+    assert guard.rejected(im, before, flags) and flags["same_owner"]
+    assert not guard.rejected(im, b"", {})
+    draw.rectangle((525, 475, 619, 490), fill="white")
+    assert not guard.rejected(im, before, {})
