@@ -1,0 +1,53 @@
+name: Ming 27.0.2 Debian fingerprint software stack
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/fprint2702/request']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build Debian 13 package-only fingerprint lab
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Exq 'fprint-real-[0-9]{2}' tools/qa/fprint2702/request
+          evidence="$RUNNER_TEMP/fprint2702"
+          mkdir -m 700 "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          docker build -t ming-fprint2702 tools/qa/fprint2702
+          docker image inspect --format '{{.Id}}' ming-fprint2702 > "$evidence/image-id.txt"
+      - name: Verify real packaged daemon and isolated PAM services without host devices or network
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/fprint2702"
+          instance=$(docker create --network none --cap-drop ALL --security-opt=no-new-privileges \
+            --pids-limit 128 --memory 1024m --memory-swap 1024m --cpus 2 ming-fprint2702)
+          trap 'docker rm -f "$instance" >/dev/null' EXIT
+          docker inspect "$instance" | jq -e '.[0] | .HostConfig.NetworkMode=="none" and
+            (.HostConfig.CapAdd // [] | length)==0 and
+            (.HostConfig.CapDrop==["ALL"] or .HostConfig.CapDrop==["CAP_ALL"]) and
+            .HostConfig.Privileged==false and (.Mounts | length)==0 and
+            (.HostConfig.Devices // [] | length)==0 and .HostConfig.PidMode!="host"' >/dev/null
+          docker start "$instance" >/dev/null
+          result=$(timeout 240 docker wait "$instance") || result=timeout
+          docker logs "$instance" > "$evidence/daemon-pam.log" 2>&1
+          docker cp "$instance:/proof/." "$evidence/"
+          test "$result" = 0
+          jq -e '.verified and .isolation_guard and .packaged_policy and .real_virtual_driver and
+             (.tests | length)==8 and (.tests | all(.=="pass")) and
+             .physical_sensor_tested==false and .production_polkit_tested==false' "$evidence/fingerprint.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-fprint
+          path: ${{ runner.temp }}/fprint2702
+          retention-days: 14
+          if-no-files-found: warn
