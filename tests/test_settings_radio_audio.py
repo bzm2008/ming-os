@@ -593,7 +593,7 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         bt_view.get_mapped = lambda: bt_view.mapped
         window = types.SimpleNamespace(
             radio_session=state(), radio_sleeping=False,
-            radio_dirty={"wifi": False, "bluetooth": False}, network_page=Page(),
+            radio_dirty={"wifi": False, "bluetooth": False, "ethernet": False}, network_page=Page(),
             wifi_hotplug_view=wifi_view, bluetooth_hotplug_view=bt_view,
             wifi_editor=object(), wifi_connect_busy=False, wifi_toggle_busy=False,
             bt_busy=False, wifi_hotplug_fingerprint=("unchanged",),
@@ -603,6 +603,7 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         window.network_page.root = window
         window.poll_wifi_hotplug = lambda: wifi_poll(window)
         window.poll_bluetooth_hotplug = lambda: bt_poll(window)
+        window.poll_ethernet_hotplug = lambda: None
 
         def emit(path, signal, payload):
             radio_events(window, None, None, path, None, signal,
@@ -615,7 +616,7 @@ class SettingsRadioAudioContracts(unittest.TestCase):
         emit("/org/bluez/hci0", "PropertiesChanged", ("org.bluez.Adapter1", {}, ["Powered"]))
         poll_both(window)
         self.assertEqual([], probes)
-        self.assertEqual({"wifi": True, "bluetooth": True}, window.radio_dirty)
+        self.assertEqual({"wifi": True, "bluetooth": True, "ethernet": True}, window.radio_dirty)
         window.wifi_editor = None
         bt_view.mapped = True
         window.radio_sleeping = True
@@ -1127,6 +1128,9 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         window = types.SimpleNamespace(
             radio_session=state(), network_page=Page(), wifi_probe_state=state(),
             wifi_connect_state=state(), bluetooth_probe_state=state(),
+            ethernet_probe_state=state(), ethernet_busy=False, ethernet_rows=[],
+            radio_dirty={"ethernet": False}, ethernet_status_row=Recorder(),
+            poll_ethernet_hotplug=lambda: probes.append("ethernet"),
             wifi_switch=Recorder(), wifi_scan_btn=Recorder(), bt_switch=Recorder(),
             bt_status_row=Recorder(), bt_detail_row=Recorder(), bt_repair_row=Recorder(),
             bt_repair_button=Recorder(), wifi_repair_btn=Recorder(), wifi_editor=None,
@@ -1137,7 +1141,8 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
             refresh_bluetooth_status=lambda: probes.append("bluetooth"))
         window.network_page.root = window
         old = [(item, item.begin()) for item in (
-            window.wifi_probe_state, window.wifi_connect_state, window.bluetooth_probe_state)]
+            window.wifi_probe_state, window.wifi_connect_state, window.bluetooth_probe_state,
+            window.ethernet_probe_state)]
 
         def emit(sleeping):
             signal(window, None, None, None, None, None,
@@ -1153,7 +1158,7 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         emit(False)
         self.assertEqual([1, 9], [delay for delay, _ in timers])
         self.assertFalse(timers[0][1]())
-        self.assertEqual(["wifi", "bluetooth"], probes)
+        self.assertEqual(["wifi", "bluetooth", "ethernet"], probes)
         window.bt_busy = window.wifi_connect_busy = True
         self.assertFalse(timers[1][1]())
         emit(False)
@@ -1162,7 +1167,7 @@ class SettingsAsyncBehaviorTests(unittest.TestCase):
         emit(False)
         window.radio_session.invalidate()
         self.assertFalse(timers[-1][1]())
-        self.assertEqual(["wifi", "bluetooth"], probes)
+        self.assertEqual(["wifi", "bluetooth", "ethernet", "ethernet"], probes)
 
     def test_failed_bluetooth_power_command_still_refreshes_and_stale_result_is_ignored(self):
         jobs, refreshes, toasts = [], [], []

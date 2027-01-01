@@ -1785,12 +1785,12 @@ class EthernetCliTests(unittest.TestCase):
         invalid = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "WIRED-PROPERTIES.SPEED,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp1s0")
         valid = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp1s0")
         route = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp1s0")
         probe = ("curl", "--interface", "enp1s0", "--connect-timeout", "2",
@@ -1827,7 +1827,7 @@ class EthernetCliTests(unittest.TestCase):
         valid = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp1s0")
         route = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp1s0")
         runner = FakeRunner({
@@ -1853,7 +1853,7 @@ class EthernetCliTests(unittest.TestCase):
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
         probe_command = (
@@ -1892,7 +1892,7 @@ class EthernetCliTests(unittest.TestCase):
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
 
@@ -1951,7 +1951,7 @@ class EthernetCliTests(unittest.TestCase):
         detail_command = c_command(
             "nmcli", "-t", "-f",
             "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+            "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
             "device", "show", "enp0s25")
         route_command = c_command("ip", "-4", "route", "get", "1.1.1.1", "oif", "enp0s25")
         runner = FakeRunner({

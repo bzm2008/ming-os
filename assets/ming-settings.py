@@ -958,19 +958,27 @@ def wifi_connect_command(network_id, ifname, with_secret=False):
     return command
 
 
-def ethernet_status_snapshot():
+def ethernet_status_snapshot(probe_internet=False):
     command = device_control_cli_command("ethernet-status", "--json")
-    rc, output, error = run(command, timeout=12)
-    if rc != 0:
-        return {"ok": False, "state": "diagnostic_unavailable", "devices": [],
-                "reason_code": "E_ETHERNET_STATUS_FAILED",
-                "reason_text": error or output or "有线网络状态读取失败。"}
-    try:
-        return json.loads(output)
-    except (TypeError, ValueError):
-        return {"ok": False, "state": "diagnostic_unavailable", "devices": [],
-                "reason_code": "E_ETHERNET_STATUS_JSON",
-                "reason_text": "有线网络状态返回了无效数据。"}
+    if not probe_internet:
+        command.append("--no-internet-probe")
+    rc, output, error = run(command, timeout=90 if probe_internet else 30)
+    if rc == 0:
+        try:
+            snapshot = json.loads(output)
+            if isinstance(snapshot, dict) and isinstance(snapshot.get("devices"), list):
+                return snapshot
+        except (TypeError, ValueError):
+            pass
+    if probe_internet:
+        snapshot = ethernet_status_snapshot()
+        if snapshot.get("ok"):
+            snapshot["internet_probe_error"] = "互联网验证失败或超时；已重新读取本地网络状态。"
+        return snapshot
+    return {"ok": False, "state": "diagnostic_unavailable", "devices": [],
+            "reason_code": "E_ETHERNET_STATUS_FAILED" if rc else "E_ETHERNET_STATUS_JSON",
+            "reason_text": (error or output or "有线网络状态读取失败。") if rc
+                           else "有线网络状态返回了无效数据。"}
 
 
 def bluetooth_status_snapshot():
@@ -1370,7 +1378,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.radio_session = GenerationState()
         self.sleep_subscription = None
         self.radio_subscriptions = []
-        self.radio_dirty = {"wifi": False, "bluetooth": False}
+        self.radio_dirty = {"wifi": False, "bluetooth": False, "ethernet": False}
         self.radio_sleeping = False
         self.wifi_hotplug_timer = None
         self.saved_wifi_window = None
@@ -1382,6 +1390,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.wifi_editor = None
         self.wifi_connect_busy = False
         self.ethernet_probe_state = GenerationState()
+        self.ethernet_busy = False
         self.bluetooth_probe_state = GenerationState()
         self.audio_probe_state = GenerationState()
         self.playback_audio_probe_state = GenerationState()
@@ -3627,10 +3636,17 @@ class MingSettings(Adw.ApplicationWindow):
         refresh_ethernet = Gtk.Button(label="刷新状态")
         refresh_ethernet.set_valign(Gtk.Align.CENTER)
         refresh_ethernet.connect("clicked", lambda _button: self.refresh_ethernet_status())
+        self.ethernet_status_row.set_use_markup(False)
         self.ethernet_status_row.add_suffix(refresh_ethernet)
+        verify_ethernet = Gtk.Button(label="验证互联网")
+        verify_ethernet.set_valign(Gtk.Align.CENTER)
+        verify_ethernet.set_tooltip_text("主动访问公开联网检测端点，以验证有线接口能否联网。")
+        verify_ethernet.connect("clicked", lambda _button: self.refresh_ethernet_status(probe_internet=True))
+        self.ethernet_status_row.add_suffix(verify_ethernet)
         ethernet_grp.add(self.ethernet_status_row)
         self.ethernet_detail_grp = ethernet_grp
         self.ethernet_rows = []
+        self.ethernet_hotplug_view = ethernet_box
         ethernet_box.append(ethernet_grp)
 
         # WLAN 开关
@@ -3750,6 +3766,14 @@ class MingSettings(Adw.ApplicationWindow):
                     ("org.freedesktop.NetworkManager", "org.freedesktop.NetworkManager.Device", "StateChanged", None),
                     ("org.freedesktop.NetworkManager", "org.freedesktop.DBus.Properties",
                      "PropertiesChanged", "org.freedesktop.NetworkManager"),
+                    ("org.freedesktop.NetworkManager", "org.freedesktop.DBus.Properties",
+                     "PropertiesChanged", "org.freedesktop.NetworkManager.Device"),
+                    ("org.freedesktop.NetworkManager", "org.freedesktop.DBus.Properties",
+                     "PropertiesChanged", "org.freedesktop.NetworkManager.Device.Wired"),
+                    ("org.freedesktop.NetworkManager", "org.freedesktop.DBus.Properties",
+                     "PropertiesChanged", "org.freedesktop.NetworkManager.IP4Config"),
+                    ("org.freedesktop.NetworkManager", "org.freedesktop.DBus.Properties",
+                     "PropertiesChanged", "org.freedesktop.NetworkManager.IP6Config"),
                     ("org.bluez", "org.freedesktop.DBus.Properties",
                      "PropertiesChanged", "org.bluez.Adapter1"),
                     ("org.bluez", "org.freedesktop.DBus.Properties",
@@ -3777,14 +3801,20 @@ class MingSettings(Adw.ApplicationWindow):
             radio = {"org.bluez": "bluetooth", "org.freedesktop.NetworkManager": "wifi"}.get(name)
             if radio:
                 self.radio_dirty[radio] = True
+                if radio == "wifi":
+                    self.radio_dirty["ethernet"] = True
         elif path.startswith("/org/freedesktop/NetworkManager"):
             if signal == "StateChanged":
                 self.radio_dirty["wifi"] = True
+                self.radio_dirty["ethernet"] = True
             elif signal == "PropertiesChanged":
                 _interface_name, changed, invalidated = parameters.unpack()
-                if {"WirelessEnabled", "WirelessHardwareEnabled", "Devices"} & (
-                        set(changed) | set(invalidated)):
+                properties = set(changed) | set(invalidated)
+                if {"WirelessEnabled", "WirelessHardwareEnabled", "Devices"} & properties:
                     self.radio_dirty["wifi"] = True
+                if {"Devices", "Carrier", "Ip4Config", "Ip6Config", "Addresses", "AddressData",
+                    "Gateway", "Nameservers", "NameserverData"} & properties:
+                    self.radio_dirty["ethernet"] = True
         elif signal == "PropertiesChanged":
             interface_name, changed, invalidated = parameters.unpack()
             relevant = {"Powered"} if interface_name == "org.bluez.Adapter1" else {"Connected", "Paired", "Blocked"}
@@ -3807,6 +3837,14 @@ class MingSettings(Adw.ApplicationWindow):
         self.wifi_probe_state.begin()
         self.wifi_connect_state.begin()
         self.bluetooth_probe_state.begin()
+        self.ethernet_probe_state.begin()
+        self.ethernet_busy = False
+        self.radio_dirty["ethernet"] = True
+        self.ethernet_status_row.set_title("等待有线网络恢复…")
+        self.ethernet_status_row.set_subtitle("正在等待网卡和网络服务就绪。")
+        for row in self.ethernet_rows:
+            self.ethernet_detail_grp.remove(row)
+        self.ethernet_rows = []
         self.wifi_connect_busy = self.wifi_toggle_busy = self.bt_busy = False
         self.close_wifi_editor()
         if self.wifi_connect_dialog:
@@ -3839,6 +3877,8 @@ class MingSettings(Adw.ApplicationWindow):
                 self.on_wifi_status_refresh(None)
             if not self.bt_busy:
                 self.refresh_bluetooth_status()
+            self.radio_dirty["ethernet"] = True
+            self.poll_ethernet_hotplug()
             return False
 
         # NetworkManager and BlueZ restore connections independently. Re-read
@@ -3915,35 +3955,62 @@ class MingSettings(Adw.ApplicationWindow):
 
         run_capture_async(["pkexec", TIME_SYNC_HELPER, "sync"], timeout=80, on_done=done)
 
-    def refresh_ethernet_status(self):
+    def poll_ethernet_hotplug(self):
+        if (self.network_page.get_root() is self and self.ethernet_hotplug_view.get_mapped()
+                and self.radio_dirty["ethernet"] and not self.ethernet_busy):
+            self.refresh_ethernet_status()
+
+    def refresh_ethernet_status(self, probe_internet=False):
+        if self.ethernet_busy or self.radio_sleeping:
+            return False
+        self.radio_dirty["ethernet"] = False
+        self.ethernet_busy = True
         generation = self.ethernet_probe_state.begin()
         self.ethernet_status_row.set_title("正在检测有线网络")
-        self.ethernet_status_row.set_subtitle("正在读取网线、DHCP、路由、DNS 与互联网状态...")
+        self.ethernet_status_row.set_subtitle(
+            "正在验证互联网连接..." if probe_internet else "正在读取网线、DHCP、IP 地址与 DNS...")
 
         def done(snapshot, error):
             if not self.ethernet_probe_state.accept(generation):
                 return False
+            self.ethernet_busy = False
             if self.network_page.get_root() is not self:
                 return False
-            snapshot = snapshot or {"ok": False, "devices": [], "reason_text": error or "无法读取有线网络。"}
+            snapshot = snapshot if isinstance(snapshot, dict) else {"ok": False, "devices": [], "reason_text": error or "无法读取有线网络。"}
             devices = snapshot.get("devices") or []
             for row in getattr(self, "ethernet_rows", []):
                 self.ethernet_detail_grp.remove(row)
             self.ethernet_rows = []
             if not devices:
-                self.ethernet_status_row.set_title("未检测到有线网络")
+                self.ethernet_status_row.set_title("未检测到有线网络" if snapshot.get("ok") else "有线网络检测失败")
                 self.ethernet_status_row.set_subtitle(
-                    snapshot.get("reason_text") or "当前没有 NetworkManager 管理的有线网卡。")
+                    snapshot.get("reason_text") or ("当前没有 NetworkManager 管理的有线网卡。"
+                                                   if snapshot.get("ok") else "有线网络诊断暂不可用。"))
                 return False
-            best = devices[0]
+            def rank(device):
+                internet = device.get("internet") or {}
+                route = (internet.get("network_manager") or {}).get("route_confirmed")
+                return (internet.get("state") == "online", bool(route),
+                        device.get("state") in {"connected", "connected (externally)"},
+                        device.get("carrier") is True)
+
+            best = max(devices, key=rank)
             internet = best.get("internet") or {}
-            self.ethernet_status_row.set_title(
-                "有线网络%s" % ("已联网" if internet.get("state") == "online" else "需要检查"))
+            if internet.get("state") == "online":
+                title = "有线网络已联网"
+            elif internet.get("reason_code") == "E_ETHERNET_ROUTE_CONFIRMED":
+                title = "有线网络已配置路由"
+            elif best.get("state") in {"connected", "connected (externally)"} and not probe_internet:
+                title = "有线网络已连接，互联网待验证"
+            else:
+                title = "有线网络需要检查"
+            self.ethernet_status_row.set_title(title)
             self.ethernet_status_row.set_subtitle(
-                internet.get("reason_text") or "已检测到有线网卡。")
+                snapshot.get("internet_probe_error") or internet.get("reason_text") or "已检测到有线网卡。")
             for device in devices:
                 internet = device.get("internet") or {}
                 ipv4 = device.get("ipv4") or {}
+                ipv6 = device.get("ipv6") or {}
                 detail_missing = "读取失败" if device.get("detail_read_ok") is False else "未获取"
                 title = "%s · %s" % (device.get("ifname") or "有线接口",
                                       device.get("state") or "unknown")
@@ -3951,10 +4018,11 @@ class MingSettings(Adw.ApplicationWindow):
                     "网线：%s · 速率：%sMbps · IP：%s · DNS：%s · 联网：%s" % (
                         "已连接" if device.get("carrier") else "未确认",
                         device.get("speed_mbps") or "未知",
-                        ", ".join(ipv4.get("addresses") or []) or detail_missing,
-                        ", ".join(ipv4.get("dns") or []) or detail_missing,
+                        ", ".join((ipv4.get("addresses") or []) + (ipv6.get("addresses") or [])) or detail_missing,
+                        ", ".join((ipv4.get("dns") or []) + (ipv6.get("dns") or [])) or detail_missing,
                         internet.get("reason_text") or internet.get("state") or "待验证"))
                 row = Adw.ActionRow(title=title, subtitle=subtitle)
+                row.set_use_markup(False)
                 repair = Gtk.Button(label="重连此接口")
                 repair.set_valign(Gtk.Align.CENTER)
                 repair.connect("clicked", self.on_ethernet_repair, device.get("ifname") or "")
@@ -3963,12 +4031,15 @@ class MingSettings(Adw.ApplicationWindow):
                 self.ethernet_rows.append(row)
             return False
 
-        run_task_async(ethernet_status_snapshot, done)
+        run_task_async(lambda: ethernet_status_snapshot(probe_internet), done)
 
     def on_ethernet_repair(self, button, ifname):
+        if self.ethernet_busy or self.radio_sleeping:
+            return
         if not ifname:
             self.toast("有线修复未执行：接口名称为空。", "warning")
             return
+        self.ethernet_busy = True
         generation = self.ethernet_probe_state.begin()
         button.set_sensitive(False)
         button.set_label("正在重连...")
@@ -3976,6 +4047,7 @@ class MingSettings(Adw.ApplicationWindow):
         def done(rc, output, error):
             if not self.ethernet_probe_state.accept(generation):
                 return False
+            self.ethernet_busy = False
             if self.network_page.get_root() is not self:
                 return False
             button.set_sensitive(True)
@@ -4067,6 +4139,7 @@ class MingSettings(Adw.ApplicationWindow):
         if not self.radio_sleeping:
             self.poll_wifi_hotplug()
             self.poll_bluetooth_hotplug()
+            self.poll_ethernet_hotplug()
         return True
 
     def poll_bluetooth_hotplug(self):

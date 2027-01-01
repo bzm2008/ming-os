@@ -1821,7 +1821,7 @@ class DeviceController:
             return ""
         return os.path.basename(resolved) if resolved and os.path.exists(resolved) else ""
 
-    def _ethernet_internet(self, ifname, state, carrier, probe=True, dns_servers=()):
+    def _ethernet_internet(self, ifname, state, carrier, probe=True, dns_servers=(), ipv6=False):
         base = {"interface": ifname, "state": "pending", "reason_code": "E_ETHERNET_PENDING",
                 "reason_text": "正在等待有线网络完成配置。",
                 "network_manager": {
@@ -1836,13 +1836,19 @@ class DeviceController:
             base.update(state="offline", reason_code="E_ETHERNET_NOT_CONNECTED",
                         reason_text="网卡尚未通过 NetworkManager 连接。")
             return base
-        route_command = ["ip", "-4", "route", "get", "1.1.1.1", "oif", ifname]
-        route_rc, route_output, _route_error = self._run_c(route_command)
-        if route_rc != 0 or not re.search(r"\bdev\s+%s\b" % re.escape(ifname), route_output):
+        routes = [("-4", "1.1.1.1")]
+        if ipv6:
+            routes.append(("-6", "2606:4700:4700::1111"))
+        for family, destination in routes:
+            route_rc, route_output, _route_error = self._run_c(
+                ["ip", family, "route", "get", destination, "oif", ifname])
+            if route_rc == 0 and re.search(r"\bdev\s+%s(?:\s|$)" % re.escape(ifname), route_output):
+                base["network_manager"]["route_confirmed"] = True
+                break
+        if not base["network_manager"]["route_confirmed"]:
             base.update(reason_code="E_ETHERNET_ROUTE_UNCONFIRMED",
-                        reason_text="未确认到该有线接口的 IPv4 默认路由。")
+                        reason_text="未确认到该有线接口的 IPv4 或 IPv6 联网路由。")
             return base
-        base["network_manager"]["route_confirmed"] = True
         if not probe:
             base.update(reason_code="E_ETHERNET_ROUTE_CONFIRMED",
                         reason_text="已确认该有线接口路由；未执行互联网探测。")
@@ -1890,7 +1896,7 @@ class DeviceController:
             detail_command = [
                 "nmcli", "-t", "-f",
                 "GENERAL.DEVICE,GENERAL.STATE,GENERAL.CONNECTION,WIRED-PROPERTIES.CARRIER,"
-                "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY",
+                "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS",
                 "device", "show", ifname,
             ]
             detail_rc, detail_output, _detail_error = self._run_c(detail_command)
@@ -1908,6 +1914,9 @@ class DeviceController:
             addresses = [value for key, value in details.items() if key.startswith("IP4.ADDRESS")]
             ipv6_addresses = [value for key, value in details.items() if key.startswith("IP6.ADDRESS")]
             dns = [value for key, value in details.items() if key.startswith("IP4.DNS")]
+            ipv6_dns = [value.replace("\\:", ":") for key, value in details.items()
+                        if key.startswith("IP6.DNS")]
+            ipv6_addresses = [value.replace("\\:", ":") for value in ipv6_addresses]
             devices.append({
                 "ifname": ifname,
                 "state": row["state"],
@@ -1917,9 +1926,11 @@ class DeviceController:
                 "detail_read_ok": detail_read_ok,
                 "driver": self._net_driver(ifname),
                 "ipv4": {"addresses": addresses, "gateway": details.get("IP4.GATEWAY", ""), "dns": dns},
-                "ipv6": {"addresses": ipv6_addresses, "gateway": details.get("IP6.GATEWAY", "")},
+                "ipv6": {"addresses": ipv6_addresses,
+                         "gateway": details.get("IP6.GATEWAY", "").replace("\\:", ":"), "dns": ipv6_dns},
                 "internet": self._ethernet_internet(
-                    ifname, row["state"], carrier, probe=probe_internet, dns_servers=dns),
+                    ifname, row["state"], carrier, probe=probe_internet,
+                    dns_servers=dns + ipv6_dns, ipv6=bool(ipv6_addresses)),
             })
         return {
             "ok": True, "state": "ready" if devices else "no_ethernet", "devices": devices,
@@ -2334,6 +2345,7 @@ def build_parser():
     wifi_connect.add_argument("--password-stdin", action="store_true")
     ethernet_status = subparsers.add_parser("ethernet-status")
     ethernet_status.add_argument("--json", action="store_true")
+    ethernet_status.add_argument("--no-internet-probe", action="store_true")
     ethernet_repair = subparsers.add_parser("ethernet-repair")
     ethernet_repair.add_argument("--ifname", required=True)
     ethernet_repair.add_argument("--json", action="store_true")
@@ -2392,7 +2404,7 @@ def main(argv=None, controller=None, stdout=None, stdin=None):
                 "请提供扫描得到的网络标识，或同时提供 SSID 与 BSSID。", False,
                 ifname=args.ifname, network_id=args.network_id or "")
     elif args.action == "ethernet-status":
-        result = controller.ethernet_status()
+        result = controller.ethernet_status(probe_internet=not args.no_internet_probe)
     elif args.action == "ethernet-repair":
         result = controller.ethernet_repair(args.ifname)
     elif args.action == "bluetooth-status":
