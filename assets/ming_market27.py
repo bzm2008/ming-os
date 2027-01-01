@@ -30,6 +30,8 @@ DAILY = (
     "qwenwork", "kimi", "doubao", "deepseek", "qianwen", "ima", "youku", "iqiyi",
     "tencent-video", "douyin", "steam-installer", "blender", "meitu", "pixso", "zwcad", "vscode",
     "seewo", "chaoxing", "zhihuishu", "jianying",
+    "quark-browser", "qq-browser", "360-secure-browser", "uc-browser", "uc-drive", "weiyun", "115life",
+    "china-mobile-cloud", "123-cloud",
 )
 _PRIORITY = {key: n for n, key in enumerate(DAILY)}
 
@@ -71,7 +73,7 @@ _add((OFFICE,), (
     ("onlyoffice", "文档套件", "ONLY OFFICE ONLYOFFICE Desktop Editors 文档套件 办公套件 办公文档 表格 演示"),
     ("siyuan", "双链笔记与知识库", "思源笔记 思源 双链笔记 笔记管理 Markdown siyuan siyuanbiji sybj"),
     ("typora", "Markdown 编辑器", "Markdown 编辑器 文档编辑 文稿写作 Markdown 写作 typora"),
-    ("wps", "金山办公", "WPS Office 办公 wps办公 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
+    ("wps", "金山办公", "WPS Office 办公 wps办公 金山WPS WPS金山 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
     ("papyrus", "文档工作台", "文档 表格 PDF 演示 文稿"),
     ("libreoffice", "开源办公套件", "文字 文档 表格 幻灯片 演示 Writer Calc Impress"),
     ("foxit", "PDF 阅读与处理", "福昕 阅读器 fuxin fx"),
@@ -98,15 +100,15 @@ _add((CHAT,), (
 ))
 _add((TEAM, CHAT), (
     ("wecom", "企业通讯与协作", "企业微信 企微 企业沟通 qiyeweixin qywx qiwei wxwork"),
-    ("feishu", "团队沟通与协作文档", "飞书 字节跳动 Lark feishu fs"),
-    ("dingtalk", "团队沟通与考勤", "钉钉 阿里 DingTalk dingding dd"),
+    ("feishu", "团队沟通与协作文档", "飞书 飞书Lark 字节跳动 Lark feishu fs"),
+    ("dingtalk", "团队沟通与考勤", "钉钉 钉钉DingTalk 阿里 DingTalk dingding dd"),
 ))
 _add((TEAM,), (
     ("tencent-meeting", "在线会议与屏幕共享", "腾讯会议 腾讯开会 VooV Meeting wemeet tengxunhuiyi txhy"),
     ("zoom", "视频会议", "在线会议 开会"),
 ))
 _add((AI, OFFICE), (
-    ("workbuddy", "腾讯 AI 办公助手", "腾讯 办公 智能助手 work buddy wb tengxun bangongzhushou"),
+    ("workbuddy", "腾讯 AI 办公助手", "腾讯 腾讯WorkBuddy tengxunworkbuddy 办公 智能助手 work buddy wb tengxun bangongzhushou"),
     ("qwenwork", "千问办公", "通义千问 阿里 qwen work qianwenbangong qwbg"),
     ("ima", "腾讯智能知识库", "腾讯 知识库 ima.copilot"),
 ))
@@ -120,7 +122,7 @@ _add((AI,), (
 ))
 _add((REMOTE,), (
     ("uuyc", "网易远程控制", "网易UU远程 UU远控 网易远程 网易UU uuyuancheng wangyiuuyuancheng netease"),
-    ("todesk", "远程桌面", "远程控制 to desk td"),
+    ("todesk", "远程桌面", "远程控制 ToDesk远程 to desk td"),
     ("sunlogin", "远程控制", "贝锐 向日葵 贝锐向日葵 xiangrikui xrk oray"),
     ("remmina", "远程桌面", "RDP VNC SSH"),
     ("x2goclient", "远程桌面", "X2Go Linux 桌面"),
@@ -133,7 +135,12 @@ _add((CLOUD, CHAT), (
 _add((CLOUD,), (
     ("baidunetdisk", "网盘存储与分享", "百度网盘 百度云 百度云盘 baiduwangpan bdwp baiduyun baidu netdisk"),
     ("alipan", "网盘存储与分享", "阿里云盘 阿里网盘 aliyundrive aliyunpan alyp 阿里巴巴"),
-    ("quark", "网盘存储与分享", "夸克网盘 夸克云盘 kuake kuakewangpan kkwp kk"),
+    ("quark", "网盘存储与分享", "夸克网盘 夸克云盘 kuake kuakewangpan quark drive quarkdrive kkwp kk"),
+    ("uc-drive", "网盘存储与分享", "UC网盘 UC云盘 uc drive ucdrive ucwangpan ucwp"),
+    ("weiyun", "网盘存储与分享", "腾讯微云 微云 腾讯网盘 微云网盘 weiyun tengxunweiyun txwy"),
+    ("115life", "网盘存储与分享", "115生活 115网盘 115云盘 115life 115wangpan"),
+    ("china-mobile-cloud", "网盘存储与分享", "中国移动 云盘 移动云盘 移动彩云 和彩云 139云盘 zhongguoyidongyunpan yidongyunpan ydcaiyun hecaiyun"),
+    ("123-cloud", "网盘存储与分享", "123网盘 123云盘 一二三云盘 123pan 123wangpan 123yunpan yiersanyunpan"),
     ("nutstore", "网盘同步", "坚果云 坚果网盘 jianguoyun jgy"),
     ("tianyi-cloud", "网盘存储与分享", "中国电信 天翼云盘 tianyiyunpan tyyp cloud189"),
     ("thunder", "下载管理", "迅雷 xunlei xl"),
@@ -170,6 +177,10 @@ _add((BROWSER,), (
     ("microsoft-edge", "微软浏览器", "微软 Microsoft Edge weiruan"),
     ("firefox-esr", "火狐浏览器", "Firefox 火狐 huohu hh"),
     ("ming-browser", "网页浏览", "若蘅 若衡 若恒 ruoheng rh"),
+    ("quark-browser", "网页浏览", "夸克 夸克AI浏览器 kuake kuakeliulanqi quark quarkbrowser kuakebrowser"),
+    ("qq-browser", "网页浏览", "QQ浏览器 腾讯浏览器 qqbrowser qqliulanqi"),
+    ("360-secure-browser", "网页浏览", "360安全浏览器 360浏览器 360liulanqi 360anquanliulanqi"),
+    ("uc-browser", "网页浏览", "UC浏览器 uc browser ucbrowser ucliulanqi"),
 ))
 _add((TOOLS,), (
     ("sogou-pinyin", "拼音输入法", "搜狗输入法 搜狗拼音 sougou sougoushurufa sogoupinyin sogoushurufa sg sgsrf"),
@@ -410,6 +421,13 @@ _DESCRIPTIONS = {
     "alipan": "管理、下载与分享云端文件",
     "nutstore": "在多台设备间同步文件夹",
     "quark": "存储、浏览与下载云端文件",
+    "uc-drive": "管理云端文件与分享链接",
+    "weiyun": "存储、预览和分享云端文件",
+    "115life": "管理网盘文件与下载任务",
+    "quark-browser": "浏览网页与搜索内容",
+    "qq-browser": "浏览网页与管理标签页",
+    "360-secure-browser": "面向办公和信创环境的浏览器",
+    "uc-browser": "搜索内容与阅读网页",
     "xmind": "绘制思维导图，整理思路",
     "youdao-dict": "查词、翻译与语言学习",
     "cocomusic": "管理和播放本地音乐",
