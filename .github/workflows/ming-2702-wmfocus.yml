@@ -39,6 +39,12 @@ jobs:
           ref: 5669ed59e2f33d0004cc076e3dfb1892e824be9c
           path: baseline2701
           sparse-checkout: desktop
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: ede7ea1ac37ca121fb6a4035925d08bd8fd1b7a1
+          path: early2702
+          sparse-checkout: desktop
       - name: Build shipping baseline and current WM and run original unit suite
         shell: bash
         run: |
@@ -51,10 +57,15 @@ jobs:
           test "$(git -c safe.directory="$PWD/baseline2701" -C baseline2701 rev-parse HEAD)" = "$baseline"
           echo '34232a1c8d417f7ee89877e9fec79a3adf784053969989f432e8dec87efc7d0f  baseline2701/desktop/wm/src/wm.c' | sha256sum -c -
           meson setup /tmp/before baseline2701/desktop --prefix=/usr --libdir=lib -Dtests=true
+          early=ede7ea1ac37ca121fb6a4035925d08bd8fd1b7a1
+          test "$(git -c safe.directory="$PWD/early2702" -C early2702 rev-parse HEAD)" = "$early"
+          echo '14ebbb0970236b214d86a818d898937a8106c8c2288f72ad5183df11ac825e9b  early2702/desktop/wm/src/agent-focus.c' | sha256sum -c -
+          meson setup /tmp/early early2702/desktop --prefix=/usr --libdir=lib -Dtests=true
+          ninja -C /tmp/early wm/ming-wm
           meson setup /tmp/after desktop --prefix=/usr --libdir=lib -Dtests=true
           ninja -C /tmp/before wm/ming-wm
           ninja -C /tmp/after wm/ming-wm wm/tests/agent-focus-fixture
-          { echo "$baseline $GITHUB_SHA"; sha256sum /tmp/{before,after}/wm/ming-wm; } > /tmp/focus-evidence/versions.txt
+          { echo "$baseline $early $GITHUB_SHA"; sha256sum /tmp/{before,early,after}/wm/ming-wm; } > /tmp/focus-evidence/versions.txt
           meson test -C /tmp/after --suite wm --print-errorlogs | tee /tmp/focus-evidence/unit.txt
       - name: Real X11 Qt modal and grab controls on fresh private Xvfb instances
         shell: bash
@@ -69,6 +80,9 @@ jobs:
           }
           check_focus baseline desktop/wm/tests/qt-focus2702.py /tmp/before/wm/ming-wm baseline
           check_focus patched desktop/wm/tests/qt-focus2702.py /tmp/after/wm/ming-wm patched
+          check_focus combo-baseline desktop/wm/tests/qt-focus2702.py /tmp/before/wm/ming-wm combo-baseline
+          check_focus combo-early desktop/wm/tests/qt-focus2702.py /tmp/early/wm/ming-wm combo-early
+          check_focus combo-patched desktop/wm/tests/qt-focus2702.py /tmp/after/wm/ming-wm combo-patched
           check_focus focus desktop/wm/tests/focus27.py /tmp/after/wm/ming-wm
           check_focus agent desktop/wm/tests/agent-focus27.py /tmp/after/wm/ming-wm
           test "$failed" = 0

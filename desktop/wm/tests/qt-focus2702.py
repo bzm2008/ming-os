@@ -8,7 +8,8 @@ import tempfile
 import time
 
 
-def exercise(binary, baseline):
+def exercise(binary, mode):
+    baseline = mode == "baseline"
     from PyQt6.QtWidgets import QApplication, QWidget, QDialog, QVBoxLayout, QLineEdit, QPushButton
     from Xlib import display, X, protocol
 
@@ -55,6 +56,78 @@ def exercise(binary, baseline):
         p = widget.mapTo(widget.window(), widget.rect().center())
         click(win(widget.window()), p.x(), p.y())
 
+    def combo_trial(use_keys):
+        from PyQt6.QtWidgets import QComboBox, QSpinBox
+
+        # The real editor opens from a mouse click on its parent. The first
+        # click matters: it can change PointerRoot to a fixed parent XID.
+        press(first)
+        initial = focus()
+        dialog = QDialog(parent)
+        dialog.setModal(True)
+        form = QVBoxLayout(dialog)
+        size = QSpinBox()
+        size.setRange(1, 4096)
+        size.setValue(512)
+        size.setSuffix("MiB")
+        combo = QComboBox()
+        combo.setEditable(True)
+        combo.addItems(["/", "/boot", "/boot/efi", "/home", "/opt", "/srv", "/usr", "/var"])
+        if not use_keys:
+            combo.setCurrentIndex(-1)
+        button = QPushButton("Apply")
+        button.clicked.connect(dialog.accept)
+        for widget in (size, combo, button):
+            form.addWidget(widget)
+        dialog.resize(490, 240)
+        dialog.show()
+        child = win(dialog)
+        wait(lambda: child.get_attributes().map_state == X.IsViewable, "editor mapped")
+        settle()
+        before = focus()
+        local = combo.mapTo(dialog, combo.rect().center())
+        click(child, combo.x() + combo.width() - 10, local.y())
+        settle()
+        view = combo.view()
+        visible = (view.isVisible() and
+                   win(view.window()).get_attributes().map_state == X.IsViewable)
+        print(mode, "keys" if use_keys else "mouse", "parent", main.id, "dialog", child.id,
+              "after-initial-click", initial, "before-arrow", before, "after-arrow", focus(),
+              "popup", visible, "rows", view.model().rowCount(), flush=True)
+        selected = False
+        if visible:
+            if use_keys:
+                subprocess.run(["xdotool", "key", "Down", "Down", "Return"],
+                               check=True, timeout=3)
+                settle()
+            else:
+                idx = view.model().index(2, 0)
+                pt = view.visualRect(idx).center()
+                assert view.viewport().rect().contains(pt)
+                pos = view.viewport().mapTo(view.window(), pt)
+                click(win(view.window()), pos.x(), pos.y())
+            selected = (not view.isVisible() and combo.currentIndex() == 2
+                        and combo.currentText() == "/boot/efi")
+        if view.isVisible():
+            combo.hidePopup()  # cleanup only; this trial already failed
+            settle()
+        press(button)
+        accepted = dialog.result() == QDialog.DialogCode.Accepted.value
+        dialog.destroy()
+        wait(lambda: active(main), "parent active after editor")
+        settle()
+        returned = focus()
+        first.clear()
+        second.clear()
+        press(first)
+        subprocess.run(["xdotool", "key", "m", "i", "n", "g", "Tab", "o", "s"],
+                       check=True, timeout=3)
+        settle()
+        typed = active(main) and first.text() == "ming" and second.text() == "os"
+        print(mode, "selected", selected, "accepted", accepted, "return-focus", returned,
+              "post-click", focus(), "text-and-tab", typed, flush=True)
+        return visible and selected and accepted and typed
+
     def orphan():
         # Deterministically recreate the measured None state with X11's own
         # reversion on destruction. Keep this distinct from the natural case.
@@ -84,6 +157,11 @@ def exercise(binary, baseline):
         take = atom("WM_TAKE_FOCUS") in prop(main, "WM_PROTOCOLS")
         print("Qt input flag/value and TAKE_FOCUS", hints[0] & 1, hints[1], take, flush=True)
         assert hints[0] & 1 and hints[1] == 1 and take
+        if mode.startswith("combo-"):
+            results = [combo_trial(use_keys) for use_keys in (False, True)]
+            if mode == "combo-patched":
+                assert all(results), results
+            return
         for fault in (False, True):
             dialog = QDialog(parent)
             dialog.setModal(True)
@@ -175,12 +253,13 @@ def exercise(binary, baseline):
 
 
 if __name__ == "__main__":
-    assert os.getuid() and len(sys.argv) == 3 and sys.argv[2] in {"baseline", "patched"}
+    assert os.getuid() and len(sys.argv) == 3 and sys.argv[2] in {
+        "baseline", "patched", "combo-baseline", "combo-early", "combo-patched"}
     with tempfile.TemporaryDirectory(prefix="ming-qt-focus-") as home:
         env = dict(PATH="/usr/bin:/bin", HOME=home, XDG_RUNTIME_DIR=home, XDG_CONFIG_HOME=home,
                    LANG="C.UTF-8", QT_QPA_PLATFORM="xcb")
         subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp",
                         sys.executable, "-IB", "-c",
-                        "import runpy,sys; runpy.run_path(sys.argv[1])['exercise'](sys.argv[2],sys.argv[3]=='baseline')",
+                        "import runpy,sys; runpy.run_path(sys.argv[1])['exercise'](sys.argv[2],sys.argv[3])",
                         __file__, str(Path(sys.argv[1]).resolve(strict=True)), sys.argv[2]],
                        timeout=30, env=env, check=True)
