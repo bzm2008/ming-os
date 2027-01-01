@@ -238,12 +238,16 @@ class Desktop:
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2).returncode:
             return False
         focus = self.display.get_input_focus().focus
-        if not hasattr(focus, 'get_geometry'):
+        # During the handoff, X may return PointerRoot or the root
+        # itself. Neither is the locker. Never dereference a null parent
+        # or start sending test events before the actual lock is visible.
+        if not hasattr(focus, 'get_geometry') or getattr(focus,'id',None) == self.root.id:
             return False
         try:
             geo = focus.get_geometry()
             attrs = focus.get_attributes()
-            return (focus.query_tree().parent.id == self.root.id and attrs.override_redirect
+            parent = focus.query_tree().parent
+            return (getattr(parent, 'id', None) == self.root.id and attrs.override_redirect
                     and attrs.map_state == self.X.IsViewable
                     and (geo.x, geo.y, geo.width, geo.height) == (0, 0, 1280, 800))
         except self.error.BadWindow:
