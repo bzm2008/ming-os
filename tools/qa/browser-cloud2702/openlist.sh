@@ -6,7 +6,8 @@ test -f /.dockerenv && test "$(id -u)" = 0 && test "$(dpkg --print-architecture)
 test -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}"
 test "$(find /sys/class/net -mindepth 1 -maxdepth 1 -printf '%f\n')" = lo
 test -w /proof && test ! -e /proof/openlist-result.json
-umask 077
+# The host owns the private proof directory. Only public QA facts are written.
+umask 022
 exec > >(tee /proof/lab.log) 2>&1
 pkg=/input/OpenList-Desktop_0.9.1_amd64.deb
 id=open-list-desktop
@@ -46,7 +47,9 @@ listeners="$(ss -H -ltunp | sort)"
 apt-get --simulate --no-download --no-install-recommends install "$pkg" > /proof/install-simulation.txt
 test "$(awk '/^Inst /{print $2}' /proof/install-simulation.txt)" = "$id"
 ! grep -Eq '^Remv |^Purg ' /proof/install-simulation.txt
-DEBIAN_FRONTEND=noninteractive apt-get -y --no-download --no-install-recommends install "$pkg"
+# apt --no-download suppresses even its local file acquire worker. The network
+# namespace has already been checked and only this exact local package is in the plan.
+DEBIAN_FRONTEND=noninteractive apt-get -y --no-install-recommends install "$pkg"
 test "$(dpkg-query -W -f='${Version}\t${Architecture}\t${db:Status-Abbrev}' "$id")" = $'0.9.1\tamd64\tii '
 test "$(dpkg-query -S "$desktop")" = "$id: $desktop"
 test "$(dpkg-query -S "$program")" = "$id: $program"

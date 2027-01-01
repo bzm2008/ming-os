@@ -21,7 +21,8 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          umask 077
+          # mktemp owns the private root; the package fixture below needs mode 0755.
+          umask 022
           export TMPDIR="$(mktemp -d "$HOME/.ming-cloud-tests.XXXXXX")"
           trap 'rmdir -- "$TMPDIR"' EXIT
           mkdir "$RUNNER_TEMP/cloud-market"
@@ -63,7 +64,7 @@ jobs:
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          mkdir "$RUNNER_TEMP/openlist-input" "$RUNNER_TEMP/openlist-proof"
+          install -d -m700 "$RUNNER_TEMP/openlist-input" "$RUNNER_TEMP/openlist-proof"
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/openlist-proof/source.txt"
           u='https://github.com/OpenListTeam/OpenList-Desktop/releases/download/v0.9.1/OpenList-Desktop_0.9.1_amd64.deb'
           p="$RUNNER_TEMP/openlist-input/OpenList-Desktop_0.9.1_amd64.deb"
