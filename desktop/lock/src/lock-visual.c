@@ -143,6 +143,13 @@ void ming_lock_paint_state(cairo_t *cr, cairo_surface_t *background, int width, 
                            const PangoFontDescription *font, const struct tm *local,
                            size_t masked_count, bool failed, bool shade)
 {
+    ming_lock_paint_method(cr, background, width, height, font, local, masked_count, failed, shade, NULL);
+}
+
+void ming_lock_paint_method(cairo_t *cr, cairo_surface_t *background, int width, int height,
+                            const PangoFontDescription *font, const struct tm *local,
+                            size_t masked_count, bool failed, bool shade, const char *hint)
+{
     static const char *const weekdays[] = {"日", "一", "二", "三", "四", "五", "六"};
     char date[96], clock[16];
     snprintf(date, sizeof(date), "%d 月 %d 日　星期%s", local->tm_mon + 1, local->tm_mday,
@@ -202,7 +209,7 @@ void ming_lock_paint_state(cairo_t *cr, cairo_surface_t *background, int width, 
             cairo_line_to(cr, cx+6*s, y+3*s);
             cairo_stroke(cr);
         }
-        draw_line(cr, layout, font, "输入密码，按回车键解锁", cx, hint_y,
+        draw_line(cr, layout, font, hint ? hint : "输入密码，按回车键解锁", cx, hint_y,
                   body, width*.90, PANGO_WEIGHT_MEDIUM, true);
     } else {
         const double w = MIN(336*s, width*.88);

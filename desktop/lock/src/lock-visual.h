@@ -18,4 +18,8 @@ void ming_lock_paint_state(cairo_t *cr, cairo_surface_t *background, int width, 
                            const PangoFontDescription *font, const struct tm *local,
                            size_t masked_count, bool failed, bool shade);
 
+void ming_lock_paint_method(cairo_t *cr, cairo_surface_t *background, int width, int height,
+                            const PangoFontDescription *font, const struct tm *local,
+                            size_t masked_count, bool failed, bool shade, const char *hint);
+
 #endif

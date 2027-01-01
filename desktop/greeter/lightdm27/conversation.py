@@ -1,11 +1,16 @@
 """UI state for a single LightDM conversation. Only LightDM evaluates credentials."""
 
+import time
+
 SESSION = "ming-session"
+METHOD = "MING-FPRINT-METHOD-v1"
 
 
 class Conversation:
     def __init__(self, greeter, view, secret_type, errors, schedule=None):
         self.schedule = schedule
+        self.method = None
+        self.scans = {}
         self.cancellation = None
         self.greeter = greeter
         self.view = view
@@ -22,6 +27,8 @@ class Conversation:
         greeter.connect("authentication-complete", self._complete)
 
     def _fail(self, message):
+        self.method = None
+        self.view.fingerprint(None)
         self.phase = "retry"
         self.view.clear()
         self.view.notify(message, True)
@@ -36,6 +43,8 @@ class Conversation:
             # challenge. Discard any input and return focus to the cleared field.
             self.view.back()
             return
+        self.method = None
+        self.view.fingerprint(None)
         self.queued = username
         if self.phase == "cancelling":
             return
@@ -64,6 +73,8 @@ class Conversation:
         return False
 
     def _begin(self):
+        self.method = None
+        self.view.fingerprint(None)
         self.cancellation = None
         self.user, self.queued = self.queued or self.user, None
         self.responded = False
@@ -77,18 +88,67 @@ class Conversation:
             self._fail("无法连接登录服务，请重试。")
 
     def _message(self, _greeter, message, _kind):
-        if self.phase in ("waiting", "prompt"):
+        if self.phase in ("waiting", "prompt") and self.method != "fingerprint":
             self.notice = message or ""
             self.view.notify(self.notice, False)
 
     def _prompt(self, _greeter, prompt, prompt_type):
         if self.phase not in ("waiting", "prompt"):
             return
+        prior, self.method = self.method, None
         self.phase = "prompt"
+        self.view.fingerprint(None)
+        if prompt_type != self.secret_type and prompt == METHOD:
+            self.view.clear()
+            self.method = "choose"
+            self.view.prompt("密码", True)
+            if self._can_scan():
+                self.view.fingerprint("指纹登录")
+            else:
+                self.view.notify("指纹尝试次数已达上限，请使用本机密码。", True)
+            return
+        # Keep an unsent password only in its original password widget.
+        # Never forward it to an unrelated PAM challenge.
+        if (prior == "password" and prompt_type == self.secret_type
+                and (prompt or "").casefold().strip(" :：") in ("password", "密码", "口令")):
+            self.submit()
+            return
+        if prior == "fingerprint":
+            self.notice = "未能验证指纹，请使用本机密码。"
         self.view.clear()
         self.view.prompt(prompt, prompt_type == self.secret_type)
         if self.notice:
             self.view.notify(self.notice, True)
+
+    def _can_scan(self):
+        now = time.monotonic()
+        self.scans[self.user] = [t for t in self.scans.get(self.user, ()) if now - t < 60]
+        return len(self.scans[self.user]) < 3
+
+    def use_fingerprint(self):
+        if self.method == "fingerprint":
+            self.cancel_scan()
+        elif self.phase == "prompt" and self.method == "choose" and self._can_scan():
+            self.scans[self.user].append(time.monotonic())
+            self.view.clear()
+            self._choose_method("fingerprint")
+
+    def cancel_scan(self):
+        if self.method == "fingerprint":
+            self.select(self.user)
+
+    def _choose_method(self, method):
+        self.method = method
+        self.phase = "waiting"
+        self.notice = ""
+        self.responded = method == "fingerprint"
+        self.view.fingerprint("取消指纹验证" if self.responded else None)
+        self.view.busy("请触碰指纹传感器…" if self.responded else "正在准备密码验证…")
+        try:
+            if not self.greeter.respond(method):
+                self._fail("无法选择登录方式，请重试。")
+        except self.errors:
+            self._fail("登录服务没有响应，请重试。")
 
     def submit(self):
         if self.phase == "retry":
@@ -96,6 +156,9 @@ class Conversation:
         elif self.phase == "ready":
             self._start()
         elif self.phase == "prompt":
+            if self.method == "choose":
+                self._choose_method("password")
+                return
             self.responded = True
             self.phase = "waiting"
             self.notice = ""
@@ -110,6 +173,8 @@ class Conversation:
 
     def _complete(self, _greeter):
         self.view.clear()
+        self.view.fingerprint(None)
+        self.method = None
         if self.phase == "cancelling":
             self._begin()
             return

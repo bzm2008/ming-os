@@ -182,6 +182,10 @@ class Login:
         self.submit.connect("clicked", lambda _: self.auth.submit())
         self.input_box.append(self.submit)
         box.append(self.input_box)
+        self.scan = action("指纹登录", self.auth.use_fingerprint)
+        self.scan.add_css_class("switch")
+        self.scan.set_visible(False)
+        box.append(self.scan)
         self.switch = action("切换用户", self.choose_user, "users-round")
         self.switch.add_css_class("switch")
         box.append(self.switch)
@@ -189,6 +193,16 @@ class Login:
         self.help_button.add_css_class("switch")
         self.help_button.set_visible(False)
         box.append(self.help_button)
+        self.recovery_box = Gtk.Box(halign=Gtk.Align.CENTER)
+        box.append(self.recovery_box)
+        if Path(__file__).with_name("recovery27.py").is_file():
+            from recovery27 import add_recovery
+            add_recovery(self)
+
+    def fingerprint(self, label):
+        self.scan.set_visible(bool(label))
+        if label:
+            self.scan.get_child().get_last_child().set_text(label)
 
     def login_help(self):
         if not self._page("登录帮助"):
@@ -229,6 +243,9 @@ class Login:
     def _key(self, _controller, key, _code, _mods):
         if self.auth.phase == "starting":
             return False
+        if key == Gdk.KEY_Escape and self.auth.method == "fingerprint":
+            self.auth.cancel_scan()
+            return True
         handlers = {Gdk.KEY_F2: self.choose_user, Gdk.KEY_F3: self.languages,
                     Gdk.KEY_F4: self.power, Gdk.KEY_F6: self.accessibility,
                     Gdk.KEY_Escape: self.back}
@@ -245,7 +262,8 @@ class Login:
         default = code or (current.get_code() if current else "")
         self.language_label.set_text(self.locales.get(self.auth.language,
                                      locale_title(default, "系统语言")))
-        self.stack.set_visible_child_name("login")
+        if self.stack.get_visible_child_name() != "chooser":
+            self.stack.set_visible_child_name("login")
 
     def take_response(self):
         answer = self.field.get_text()
@@ -292,6 +310,7 @@ class Login:
             self.field.grab_focus()
 
     def _page(self, title):
+        self.auth.cancel_scan()
         if self.auth.phase == "starting":
             return False
         self.clear()

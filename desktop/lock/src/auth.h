@@ -17,6 +17,9 @@ int password_ok(const char *user, const char *pw);
 /* A privacy shade is not a login credential. Use only after a trusted status
  * probe has separately established NP for the owner of the current session. */
 int lock_pam_allows_shade(const char *user);
+/* Only a separately proven, explicitly deferred local session may use this
+ * account-only check. It is never an authentication result. */
+int lock_deferred_account_valid(const char *user);
 
 /* 记一次失败，并返回本次应退避的秒数：0/0/0/2/4/8/…（封顶 30）。 */
 int lock_note_failure(void);

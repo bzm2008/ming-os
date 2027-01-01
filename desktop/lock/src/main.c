@@ -49,6 +49,7 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <signal.h>
 #include <unistd.h>
 
 #include "auth.h"
@@ -107,7 +108,13 @@ static bool privacy_shade_allowed(void)
     gboolean started = g_spawn_sync("/", argv, env, G_SPAWN_STDERR_TO_DEV_NULL,
                                     NULL, NULL, &out, NULL, &result, NULL);
     bool empty = started && result == 0 && out && strcmp(out, "empty\n") == 0;
+    bool deferred = started && result == 0 && out && strcmp(out, "deferred\n") == 0;
     g_free(out);
+    /* No login capability follows from an explicitly deferred session.
+     * The trusted state reader rechecks the marker and locked local account
+     * on entry and before dismissal. Only this existing shade may resume. */
+    if (deferred)
+        return lock_deferred_account_valid(current_username()) == 1;
     return empty && lock_pam_allows_shade(current_username()) == 1;
 }
 static size_t g_input_len;
@@ -312,6 +319,59 @@ static void ensure_font(void)
                 LOCK_FONT_FAMILY);
 }
 
+/* Run the root-owned, non-setuid PAM worker in a fresh process. Never
+ * block the X11 keyboard grab on a scan. Any key cancels a pending scan
+ * before its result is consumed. Probe results only affect the F8 hint. */
+static pid_t fp_child;
+static unsigned fp_attempts;
+static bool fp_ready, fp_scanning, fp_failed;
+
+static void fp_start(bool scan)
+{
+    if (fp_child > 0 || g_privacy_shade || fp_attempts >= 3)
+        return;
+    const char *path = "/usr/libexec/ming-fingerprint-auth";
+    struct stat st;
+    if (lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_uid ||
+        (st.st_mode & (S_ISUID | S_ISGID | S_IWGRP | S_IWOTH)))
+        return;
+    pid_t pid = fork();
+    if (pid == 0) {
+        char *const env[] = {"LC_ALL=C", "PATH=/usr/bin:/bin", NULL};
+        execle(path, path, scan ? "verify" : "probe", (char *)NULL, env);
+        _exit(1);
+    }
+    if (pid > 0) {
+        fp_child = pid;
+        fp_scanning = scan;
+        fp_failed = false;
+        if (scan)
+            ++fp_attempts;
+    }
+}
+
+static void fp_cancel(void)
+{
+    if (fp_child > 0) {
+        kill(fp_child, SIGKILL);
+        while (waitpid(fp_child, NULL, 0) < 0 && errno == EINTR) {}
+        fp_child = 0;
+    }
+    fp_scanning = false;
+    fp_failed = false;
+}
+
+static const char *fp_hint(void)
+{
+    if (fp_scanning)
+        return "请触碰传感器　·　Esc 取消";
+    if (fp_attempts >= 3)
+        return "请改用本机密码解锁";
+    if (fp_failed)
+        return "未能验证指纹　·　输入密码或按 F8 重试";
+    return fp_ready ? "输入密码解锁　·　F8 使用指纹" : NULL;
+}
+
 /* Only a count derived from the existing masked display string reaches
  * the renderer. The wallpaper is decoded once for this window. */
 static void redraw(Display *dpy, Window win, int w, int h, const char *status,
@@ -325,8 +385,8 @@ static void redraw(Display *dpy, Window win, int w, int h, const char *status,
     size_t count = 0;
     for (const char *p = status; (p = strstr(p, LOCK_MASK_CHAR)) != NULL; p += LOCK_MASK_CHAR_LEN)
         ++count;
-    ming_lock_paint_state(cr, g_background, w, h, g_font, &g_display_time, count,
-                          failed_shown, g_privacy_shade);
+    ming_lock_paint_method(cr, g_background, w, h, g_font, &g_display_time, count,
+                          failed_shown, g_privacy_shade, fp_hint());
     cairo_destroy(cr);
     cairo_surface_flush(surface);
     cairo_surface_destroy(surface);
@@ -389,6 +449,7 @@ int main(void)
     XSync(dpy, False);
     g_privacy_shade = privacy_shade_allowed();
 
+    fp_start(false);
     while (running) {
         while (XPending(dpy) > 0) {
             XNextEvent(dpy, &ev);
@@ -428,7 +489,15 @@ int main(void)
                 int n = xkb_keysym_to_utf8((xkb_keysym_t)ks, buf, sizeof(buf));
                 n = n > 1 ? n-1 : 0;
                 int backoff = 0;
-                if (ks == XK_Return || ks == XK_KP_Enter) {
+                if (fp_scanning)
+                    fp_cancel();
+                if (ks == XK_F8 && !g_input_len && !g_too_long) {
+                    failed_shown = false;
+                    if (fp_ready)
+                        fp_start(true);
+                    else
+                        fp_start(false);
+                } else if (ks == XK_Return || ks == XK_KP_Enter) {
                     g_input[g_input_len] = '\0';
                     /* 1=通过；0=认证失败；-1=PAM 不可用 —— 后两者一律拒绝
                      * （fail-closed，PAM 坏了绝不能变成"免密解锁"）。 */
@@ -486,6 +555,24 @@ int main(void)
                 }
             }
         }
+        if (running && fp_child > 0) {
+            int result = -1;
+            pid_t done = waitpid(fp_child, &result, WNOHANG);
+            if (done == fp_child || (done < 0 && errno == ECHILD)) {
+                bool ok = done == fp_child && WIFEXITED(result) && WEXITSTATUS(result) == 0;
+                fp_child = 0;
+                if (fp_scanning && ok) {
+                    running = false;
+                    break;
+                }
+                if (fp_scanning)
+                    fp_failed = true;
+                else
+                    fp_ready = ok;
+                fp_scanning = false;
+                last_clock = 0;
+            }
+        }
         /* 分钟变化时主动刷新，静止画面不依赖 Expose。 */
         time_t now = time(NULL);
         if (now / 60 != last_clock / 60) {
@@ -497,6 +584,7 @@ int main(void)
         usleep(50 * 1000);
     }
 
+    fp_cancel();
     XUngrabKeyboard(dpy, CurrentTime);
     XUngrabPointer(dpy, CurrentTime);
     XDestroyWindow(dpy, win);
