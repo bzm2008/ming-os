@@ -109,7 +109,7 @@ class Guards(unittest.TestCase):
 class FormChecks(unittest.TestCase):
     def test_focus_and_match_gates(self):
         vm = Mock(report={})
-        with patch.object(form, "move"), patch.object(form, "private_frame"), \
+        with patch.object(form, "move"), patch.object(form, "private_frame",return_value=Image.new("RGB",(1280,800),"white")), \
              patch.object(form, "page_state",return_value={"step":"user"}), \
              patch.object(form, "name_box",return_value=(327,100,527,124)), \
              patch.object(form, "confirmed_name",return_value=True), \
@@ -126,6 +126,55 @@ class FormChecks(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "unmatched fields"):
                 form.personal_fields(vm)
             vm.click.assert_not_called()
+
+    def test_shifted_validation_marks_must_match(self):
+        im = Image.new("RGB",(1280,800),"white")
+        draw = ImageDraw.Draw(im)
+        for x,y in [(533,100),(719,161),(668,222)]:
+            draw.ellipse((x,y,x+23,y+23),fill="#27ae60")
+            draw.line([(x+5,y+14),(x+9,y+18),(x+19,y+8)],fill="white",width=4)
+        def read():
+            with patch.object(form,"page_state",return_value={"step":"user"}), \
+                 patch.object(form,"name_box",return_value=(327,100,527,124)), \
+                 patch.object(form,"confirmed_name",return_value=False), \
+                 patch.object(form,"exact_name",return_value=True):
+                return form.read_identity(im,(327,100,527,124))
+        self.assertTrue(read()["verified"])
+        draw.rectangle((719,161,742,184),fill="#27ae60")
+        self.assertFalse(read()["verified"])
+        draw.rectangle((719,161,742,184),fill="white")
+        self.assertFalse(read()["verified"])
+
+    def test_synthetic_diagnostics_never_include_later_rows(self):
+        frame = Image.new("RGB",(1280,800),"white")
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((0,278,1279,799),fill="red")
+        draw.rectangle((327,157,527,250),fill="red")
+        vm=Mock(report={"form":{"observations":[dict(marks=[dict(valid=False,bounds=(0,0,0,0))]*3)]}})
+        vm.out = Path(".")
+        rect = (327,100,527,124)
+        with patch.object(form,"name_box",return_value=rect), \
+             patch.object(form,"page_state",return_value={"step":"user"}), \
+             patch.object(Image.Image,"save",autospec=True) as save:
+            form.synthetic_sample(vm,frame,rect,1)
+            self.assertEqual(save.call_args.args[0].getcolors(), [(246*94,(255,255,255))])
+            vm.report["form"]["name_and_generated_valid"]=True
+            with self.assertRaises(RuntimeError):
+                form.synthetic_sample(vm,frame,rect,2)
+            save.assert_called_once()
+
+    def test_slow_name_reentry_stops_before_credentials(self):
+        vm = Mock(report={"form":{}})
+        rect = (327,100,527,124)
+        with patch.object(form, "private_frame"), patch.object(form.time, "sleep"), \
+             patch.object(form,"name_box",return_value=rect), patch.object(form,"synthetic_sample") as samples, \
+             patch.object(form,"read_identity",return_value={"verified":False}):
+            with self.assertRaisesRegex(RuntimeError,"not confirmed"):
+                form.enter_identity(vm,rect)
+        self.assertEqual(len(vm.report["form"]["observations"]),10)
+        self.assertEqual(samples.call_count,2)
+        self.assertEqual(vm.key.call_count,22)
+        vm.click.assert_not_called()
 
     def test_no_wrong_or_disabled_action(self):
         state = dict(step="summary", action_green=True, action_disabled=False, caption=True, geometry=True)

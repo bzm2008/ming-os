@@ -77,6 +77,111 @@ def await_action(vm, step):
     raise RuntimeError(f"verified {step} action unavailable")
 
 
+# Calamares 3.3.14 UsersPage::labelStatus uses the same StatusOk pixmap
+# (state-ok.svg, #27ae60) for every valid nonempty field. Each lives in its
+# own horizontal layout. Only the 24 px indicator has a fixed width.
+def status_mark(frame, x, y):
+    bounds, count = color(frame, (x+187, y-11, 1139, y+37), (39,174,96), 8)
+    l,t,r,b = bounds
+    valid = (count > 160 and 18 <= r-l <= 25 and 18 <= b-t <= 25 and
+             x+193 <= l and abs((t+b)//2-(y+12)) <= 10)
+    if valid:
+        # The white tick crosses (3,6) and (6,3) of the upstream 8 x 8
+        # state-ok.svg. A flat square, warning or error is insufficient.
+        icon = frame.crop(bounds).resize((24,24))
+        valid = all(min(icon.getpixel(pt)) > 200 for pt in ((9,17),(17,9)))
+    return dict(bounds=bounds, pixels=count, valid=valid)
+
+
+def same_marks(frame, marks):
+    if not all(mark["valid"] for mark in marks):
+        return False
+    # Never recognize an arbitrary patch of green as a shifted validation
+    # icon: require the identical real symbol in all three independent rows.
+    return len({frame.crop(mark["bounds"]).tobytes() for mark in marks}) == 1
+
+
+def exact_name(frame, box):
+    x,y,r,b = box
+    # Test only the fixed synthetic identity. Ignore the blinking cursor by
+    # sampling more than once, never by folding different letters together.
+    for inset,scale in ((2,4),(3,5)):
+        area = (x+inset,y+inset,r-inset,b-inset)
+        if ocr(frame,area,"eng",7,scale) == "mingtester":
+            return True
+        crop = frame.crop(area).convert("L")
+        bounds = crop.point(lambda p: 255 if p < 135 else 0).getbbox()
+        if bounds:
+            glyph = crop.crop(bounds)
+            padded = Image.new("L",(glyph.width+18,glyph.height+14),255)
+            padded.paste(glyph,(9,7))
+            if ocr(padded,(0,0,padded.width,padded.height),"eng",7,scale) == "mingtester":
+                return True
+    return False
+
+
+def read_identity(frame, box):
+    require(page_state(frame)["step"] == "user" and name_box(frame) == box,
+            "name focus moved before verification")
+    x,y = box[:2]
+    marks = [status_mark(frame,x,y+d) for d in (0,61,122)]
+    shared = confirmed_name(frame,box)
+    # The shared verifier remains authoritative on the original geometry.
+    # For a shifted field use the same pixel minimum, identical 24px badges
+    # and exact full-name readback. A missing mark never passes.
+    identical = same_marks(frame, marks)
+    name_ok = shared or exact_name(frame, box)
+    return dict(shared=shared, marks=marks, identical_icons=identical, name_readback=name_ok,
+                verified=shared or (identical and name_ok))
+
+
+def synthetic_sample(vm, frame, box, attempt):
+    # Called only before generating a password, while the confirmed first
+    # field is focused. Export just this synthetic field and the three narrow
+    # validation bands. Never capture login/host values or any lower row.
+    x,y,r,b = box
+    state = vm.report["form"]
+    require(attempt in (1,2) and "name_and_generated_valid" not in state
+            and page_state(frame)["step"] == "user" and name_box(frame) == box
+            and 315 <= x <= 343 and 86 <= y <= 135 and b-y <= 32 and r-x <= 210,
+            "unreviewed pre-credential sample geometry")
+    sample = Image.new("RGB", (246, 94), "white")
+    sample.paste(frame.crop((x,y,r,b)), (0,0))
+    for index, mark in enumerate(state["observations"][-1]["marks"]):
+        l,t,right,bottom = mark["bounds"]
+        if not mark["valid"]:
+            # Narrow status slot only, with the same baseline as the original
+            # verifier; exclude adjacent labels, input text and lower rows.
+            l,t = x+206, y+61*index
+            right,bottom = l+24,t+24
+        sample.paste(frame.crop((l,t,right,bottom)), (215, 2+index*31))
+    sample.save(vm.out/f"synthetic-name-{attempt}.png")
+
+
+def enter_identity(vm, box):
+    state = vm.report["form"]
+    state["observations"] = []
+    state["field_box"] = box
+    for attempt in (1,2):
+        require(name_box(private_frame(vm)) == box, "name field lost focus")
+        vm.key("ctrl+a")
+        for c in "mingtester":
+            vm.key(c)
+            if attempt == 2:
+                time.sleep(.15)
+        # Like installer_view.field_origin, leave time for validation signals
+        # and the caret blink. The second attempt adds inter-key spacing.
+        for delay in (.45,.55,.65,.9,.9):
+            time.sleep(delay)
+            frame = private_frame(vm)
+            result = read_identity(frame,box)
+            state["observations"].append(dict(attempt=attempt, **result))
+            if result["verified"]:
+                return
+        synthetic_sample(vm, frame, box, attempt)
+    raise RuntimeError("synthetic name or generated fields not confirmed")
+
+
 def personal_fields(vm):
     state = vm.report["form"] = {}
     move(vm, 1211, 681)
@@ -91,19 +196,7 @@ def personal_fields(vm):
         vm.click(399, 114)
         box = name_box(private_frame(vm))
     state["name_focus"] = True
-    for attempt in range(2):
-        if attempt:
-            require(name_box(private_frame(vm)) == box, "name field lost focus")
-        vm.key("ctrl+a")
-        for c in "mingtester":
-            vm.key(c)
-        time.sleep(.85)
-        frame = private_frame(vm)
-        require(name_box(frame) == box, "name focus moved before verification")
-        if confirmed_name(frame, box):
-            break
-    else:
-        raise RuntimeError("synthetic name or generated fields not confirmed")
+    enter_identity(vm, box)
     state["name_and_generated_valid"] = True
     origin = box[0], box[1]+183
     # Same safe QMP alphabet as run.py, with guaranteed letters and digits.
@@ -114,7 +207,17 @@ def personal_fields(vm):
         state[f"field_{index}_focused"] = True
         for c in secret:
             vm.key(c)
-    confirm_entry(vm, origin, 2)
+    try:
+        confirm_entry(vm, origin, 2)
+    except RuntimeError as error:
+        if str(error) != "Calamares did not confirm the two entries":
+            raise
+        # Same status SVG on a resized password row. Never export this frame.
+        current = private_frame(vm)
+        marks = [status_mark(current,box[0],box[1]+d) for d in (0,61,122,183)]
+        require(page_state(current)["step"] == "user" and marks[-1]["bounds"][0] >= box[0]+398
+                and same_marks(current, marks), "no matching Calamares password validation marker")
+        state["shifted_match_marker"] = True
     state["matched_and_valid"] = True
     await_action(vm, "user")
     vm.click(1009,632)

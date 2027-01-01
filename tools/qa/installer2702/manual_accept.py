@@ -265,7 +265,7 @@ def main():
                          "manual-edit-1", "manual-edit-3", "existing-root-editor-1", "existing-root-editor-3",
                          "esp-keep", "target-format-warning", "root-format", "mount-options-1", "mount-options-3",
                          "selected-layout-1", "selected-layout-3",
-                         "manual-summary", "finished", "desktop"):
+                         "synthetic-name-1", "synthetic-name-2", "manual-summary", "finished", "desktop"):
                 image = private / (name + ".png")
                 if name == "manual-summary" and not vm.report.get("summary_screen_confirmed"):
                     continue
