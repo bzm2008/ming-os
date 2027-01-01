@@ -52,6 +52,13 @@ class Lab(run.VM):
                "-device", "virtio-blk-pci,drive=prepart,serial=MINGPREPART",
                *self.flags,
                "-serial", f"file:{self.work}/{name}.serial"]
+        if getattr(self,"input_probe",False):
+            require(name=="live" and iso is not None and self.report["source"]["input_probe_sha256"],
+                    "input diagnostics only on bound live remaster")
+            cmd[cmd.index("qemu-xhci")] = "qemu-xhci,id=qa-ctrl"
+            cmd.extend(["-smbios", "type=1,manufacturer=QEMU,product=MingQAForm",
+                        "-chardev", f"socket,id=qa-form,path={self.work}/focus.sock,server=on,wait=off",
+                        "-device", "isa-serial,index=1,chardev=qa-form"])
         if iso is not None:
             cmd.extend(["-drive", f"file={disks[1]},if=none,format=qcow2,id=secondary",
                         "-device", "virtio-blk-pci,drive=secondary,serial=MINGSECOND",

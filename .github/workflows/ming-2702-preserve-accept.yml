@@ -39,9 +39,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -c /dev/kvm
           [[ $(wc -l < tools/qa/installer2702/accept-request) == 1 && $(tail -c1 tools/qa/installer2702/accept-request | wc -l) == 1 ]]
-          grep -Exq '(preserve-all|manual-only|floor-only|retail-only|boundary-only)-[0-9]{2}' tools/qa/installer2702/accept-request
+          grep -Exq '(preserve-all|manual-only|manual-input|floor-only|retail-only|boundary-only)-[0-9]{2}' tools/qa/installer2702/accept-request
           sha256sum -c --strict tools/qa/installer2702/remaster.sha256
           /usr/bin/python3 -IB tools/qa/installer2702/test_chooser.py
+          /usr/bin/python3 -IB tools/qa/installer2702/test_input_probe.py
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ISO_RUN" |
             jq -e --arg src "$ISO_COMMIT" '.head_repository.full_name=="bzm2008/ming-os" and .event=="push"
                 and .head_sha==$src and .head_branch=="codex/ming-os-27-0-1" and .path==".github/workflows/ming-2701-iso.yml"'
@@ -71,6 +72,11 @@ jobs:
           failed=0
           # A manual OCR failure cannot hide the retail or exact-floor evidence.
           # The test optical image stays local to this job.
+          if [[ $target == manual-input-* ]]; then
+            # Dedicated diagnostic receipt. Never report this as an installation.
+            bash "$qa/check.sh" remaster input
+            exit 0
+          fi
           if [[ $target == preserve-all-* || $target == manual-only-* ]]; then
             bash "$qa/check.sh" remaster manual || failed=1
           fi
@@ -88,6 +94,7 @@ jobs:
         with:
           name: ming2702-installer-preservation-${{ github.sha }}
           path: |
+            ${{ runner.temp }}/manual-input/report.json
             ${{ runner.temp }}/manual-install/report.json
             ${{ runner.temp }}/manual-install/*.png
             ${{ runner.temp }}/floor-results/*/*/report.json

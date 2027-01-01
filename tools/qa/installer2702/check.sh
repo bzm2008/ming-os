@@ -9,7 +9,11 @@ scope=$1
 shift
 [[ $scope == exact || $scope == remaster ]]
 qa=tools/qa/installer2702
-if [[ $# == 1 && $1 == manual ]]; then
+if [[ $# == 1 && $1 == input && $scope == remaster ]]; then
+    driver=input_probe.py
+    result=$RUNNER_TEMP/manual-input/report.json
+    limit=600
+elif [[ $# == 1 && $1 == manual ]]; then
     driver=manual_accept.py
     result=$RUNNER_TEMP/manual-install/report.json
     limit=1250
@@ -30,6 +34,13 @@ sudo timeout --kill-after=10s "${limit}s" unshare --net -- env -i \
     GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
     GITHUB_SHA="$GITHUB_SHA" GITHUB_RUN_ID="$GITHUB_RUN_ID" LIBGUESTFS_BACKEND=direct \
     /usr/bin/python3 -IB "$qa/$driver" "${args[@]}" "$scope"
+if [[ $driver == input_probe.py ]]; then
+    jq -e --arg sha "$GITHUB_SHA" '.diagnostic_complete and .passed==false and .installation_confirmed==false
+        and .password_generated==false and .untouched==[true,true]
+        and .source.qa_source==$sha and .source.media_scope=="remaster" and .source.qa_only
+        and .source.release_authorized==false and (.source.input_probe_sha256|length==64)' "$result"
+    exit 0
+fi
 jq -e --arg scope "$scope" --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" '
     .passed and ((.source // .lab) |
         .media_scope==$scope and .qa_source==$commit and .qa_run==($run|tonumber)

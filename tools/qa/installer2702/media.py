@@ -36,10 +36,11 @@ def regular(path):
     return path
 
 
-def media(temp, mode):
+def media(temp, mode, *, diagnostic=False):
     host_boundary(temp)
     require(mode in ("remaster", "exact"), "unrecognized media scope")
     exact = mode == "exact"
+    require(not (diagnostic and exact), "input lab must not use candidate media")
     source = temp / "media"
     commit = os.environ["GITHUB_SHA"]
     run_id = int(os.environ["GITHUB_RUN_ID"])
@@ -71,6 +72,8 @@ def media(temp, mode):
         require(record["qa_only"] is True and record["release_authorized"] is False
                 and record["base_iso_sha256"] == PIN[2] and record["qa_source"] == commit
                 and record["original_efi_kernel_initrd_readback"] is True, "untethered test media")
+        expected_probe = hashlib.sha256(Path(__file__).with_name("probe_guest.py").read_bytes()).hexdigest() if diagnostic else ""
+        require(record.get("input_probe_sha256") == expected_probe, "wrong diagnostic media scope")
         iso = regular(folder / "ming-os-27.0.1-amd64.iso")
         with iso.open("rb") as fd:
             require(hashlib.file_digest(fd, "sha256").hexdigest() == record["remastered_sha256"], "wrong remix hash")
