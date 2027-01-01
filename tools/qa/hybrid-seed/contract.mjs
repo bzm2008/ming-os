@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
 import { constants } from 'node:fs'
 import { open, lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
@@ -161,26 +162,93 @@ export async function verifySeedFile(dir,meta,expected){
 const port=v=>Number.isInteger(v)&&v>=1024&&v<=65535
 const privateIP=s=>typeof s==='string'&&(/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(s))&&s.split('.').length===4&&s.split('.').every(o=>/^\d{1,3}$/.test(o)&&+o<=255)
 const abs=s=>typeof s==='string'&&isAbsolute(s)&&s!=='/'&&resolve(s)===s
+export const PRODUCTION_TRACKERS=Object.freeze({
+  nativeTracker:'https://ming.sca-hub.cn/ota/tracker/announce',
+  webTracker:'wss://ming.sca-hub.cn/ota/tracker/ws'
+})
+export const PRODUCTION_STUN='stun:stun.cloudflare.com:3478'
+const exactTrackerPaths=e=>e.nativeTracker===PRODUCTION_TRACKERS.nativeTracker&&e.webTracker===PRODUCTION_TRACKERS.webTracker
+const trackerOrigins=c=>{
+  must(Array.isArray(c.allowedOrigins)&&c.allowedOrigins.length>=1&&c.allowedOrigins.length<=4)
+  for(const origin of c.allowedOrigins)must(validURL(origin,'https:').origin===origin)
+  if(!c.fixture)must(c.allowedOrigins.length===1&&c.allowedOrigins[0]==='https://sca-hub.cn')
+}
+export function validateTrackerConfig(c){
+  must(c&&c.enabled===true&&c.role==='tracker','tracker disabled or wrong role')
+  must(typeof c.fixture==='boolean'&&privateIP(c.trackerBind)&&port(c.trackerPort))
+  must(Array.isArray(c.allowedInfohashes)&&c.allowedInfohashes.length===1&&HEX40.test(c.allowedInfohashes[0]))
+  must(typeof c.trustProxy==='boolean'&&(!c.trustProxy||privateIP(c.proxyAddress)))
+  // Tracker can never access data or operate as a media seeder.
+  must(!('dataDir' in c)&&!('torrents' in c)&&!('peerPort' in c)&&!('rtcIceServers' in c))
+  trackerOrigins(c)
+  if(!c.fixture){
+    must(c.trackerBind==='127.0.0.1'&&c.trackerPort===18081&&c.trustProxy===true&&c.proxyAddress==='127.0.0.1')
+    must(c.endpoints&&exactTrackerPaths(c.endpoints))
+    must(!('webseed' in c.endpoints))
+  }else{
+    must(c.trustProxy===false&&abs(c.testCertificate)&&abs(c.testKey))
+  }
+  return c
+}
 export function validateConfig(c){
   must(c&&c.enabled===true,'hybrid service disabled')
-  must(typeof c.fixture==='boolean'&&privateIP(c.trackerBind)&&privateIP(c.rtcBind))
-  must(port(c.trackerPort)&&port(c.peerPort)&&c.trackerPort!==c.peerPort&&port(c.rtcPortBegin)&&port(c.rtcPortEnd)&&
+  must(typeof c.fixture==='boolean'&&privateIP(c.rtcBind))
+  // In production only role=seed: tracker runs independently abroad.
+  const role=c.role||'combined'
+  must(role==='seed'||c.fixture&&role==='combined','tracker/seed roles must be separated in production')
+  must(port(c.peerPort)&&port(c.rtcPortBegin)&&port(c.rtcPortEnd)&&
     c.rtcPortEnd>=c.rtcPortBegin&&c.rtcPortEnd-c.rtcPortBegin<=127&&
-    ![c.trackerPort,c.peerPort].some(p=>p>=c.rtcPortBegin&&p<=c.rtcPortEnd))
+    !(c.peerPort>=c.rtcPortBegin&&c.peerPort<=c.rtcPortEnd))
+  if(role==='combined'){
+    must(privateIP(c.trackerBind)&&port(c.trackerPort)&&c.trackerPort!==c.peerPort)
+    trackerOrigins(c)
+    must(typeof c.trustProxy==='boolean'&&(!c.trustProxy||privateIP(c.proxyAddress)))
+  }else{
+    must(!('trackerBind' in c)&&!('trackerPort' in c)&&!('trustProxy' in c)&&!('proxyAddress' in c)&&!('allowedOrigins' in c))
+  }
   must(Number.isInteger(c.uploadLimit)&&c.uploadLimit>0&&c.uploadLimit<=SERVICE_UPLOAD_LIMIT)
   must(c.fixture||c.uploadLimit===SERVICE_UPLOAD_LIMIT)
-  must(Number.isInteger(c.maxConnections)&&c.maxConnections>=4&&c.maxConnections<=64)
-  must(abs(c.dataDir)&&Array.isArray(c.allowedOrigins)&&c.allowedOrigins.length>=1&&c.allowedOrigins.length<=4)
-  for(const origin of c.allowedOrigins)must(validURL(origin,'https:').origin===origin)
-  must(typeof c.trustProxy==='boolean'&&(!c.trustProxy||privateIP(c.proxyAddress)))
+  must(Number.isInteger(c.maxConnections)&&c.maxConnections>=4&&c.maxConnections<=(c.fixture?64:32))
+  must(abs(c.dataDir))
   const e=endpointsChecked(c.endpoints)
-  if(!c.fixture)must(e.nativeTracker==='https://downloads.sca-hub.cn/ota/tracker/announce'&&
-    e.webTracker==='wss://downloads.sca-hub.cn/ota/tracker/ws')
+  if(!c.fixture)must(exactTrackerPaths(e))
+  const ice=c.rtcIceServers||[]
+  must(Array.isArray(ice)&&((c.fixture&&ice.length===0)||(!c.fixture&&ice.length===1&&ice[0]===PRODUCTION_STUN)))
   must(Array.isArray(c.torrents)&&c.torrents.length===1,'exactly one approved release torrent')
   const t=c.torrents[0]
   must(abs(t.path)&&HEX64.test(t.sha256)&&HEX64.test(t.torrentSha256)&&HEX40.test(t.infohash)&&
     Number.isSafeInteger(t.size)&&t.size>0&&t.size<=SIZE_LIMIT&&FILENAME.test(t.filename))
+  // Production data URL remains the signed checksum-addressed R2 ISO.
+  if(!c.fixture)must(t.filename.endsWith('.iso')&&e.webseed==='https://downloads.sca-hub.cn/ota/'+t.sha256+'.iso')
   return c
+}
+
+export function trustedTrackerClient(req,c){
+  const raw=req?.socket?.remoteAddress
+  if(!c.trustProxy)return isIP(raw||'')?raw:null
+  if(raw!==c.proxyAddress&&raw!=='::ffff:'+c.proxyAddress)return null
+  const forwarded=req?.headers?.['x-forwarded-for']
+  if(typeof forwarded!=='string'||forwarded!==forwarded.trim()||!isIP(forwarded))return null
+  // Never derive identities from proxy chaining or private/metadata sources.
+  if(isIP(forwarded)===4){
+    const a=forwarded.split('.').map(Number),[x,y]=a
+    if(x===0||x===10||x===127||x>=224||x===169&&y===254||x===172&&y>=16&&y<=31||
+       x===192&&y===168||x===100&&y>=64&&y<=127||x===198&&[18,19].includes(y))return null
+  }else if(!/^[23][0-9a-f]{3}:/i.test(forwarded))return null
+  return forwarded
+}
+
+export function wsAnnounceShape(raw,allowed,fixedPeerId=null){
+  let p
+  try{p=JSON.parse(raw.toString())}catch{return false}
+  const bin=v=>typeof v==='string'&&v.length===20&&Array.from(v).every(x=>x.charCodeAt(0)<256)
+  if(!p||p.action!=='announce'||!bin(p.info_hash)||!bin(p.peer_id)||
+    !allowed.has(Buffer.from(p.info_hash,'latin1').toString('hex'))||fixedPeerId&&p.peer_id!==fixedPeerId)return false
+  const sdp=(v,type)=>v&&v.type===type&&typeof v.sdp==='string'&&v.sdp.length>0&&v.sdp.length<=16*1024
+  if(p.offers!==undefined&&(!Array.isArray(p.offers)||p.offers.length>30||
+      p.offers.some(x=>!x||!bin(x.offer_id)||!sdp(x.offer,'offer'))))return false
+  if(p.answer!==undefined&&(!bin(p.to_peer_id)||!bin(p.offer_id)||!sdp(p.answer,'answer')))return false
+  return true
 }
 
 // The pinned tracker parses HTTP numwant to min(raw||50,82) before the

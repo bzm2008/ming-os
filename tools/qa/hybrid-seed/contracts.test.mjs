@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, writeFile, symlink, rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bencode, inspectTorrent, replaceDiscovery, verifySeedFile, validateConfig } from './contract.mjs'
+import { bencode, inspectTorrent, replaceDiscovery, verifySeedFile, validateConfig, validateTrackerConfig, PRODUCTION_TRACKERS, PRODUCTION_STUN, trustedTrackerClient, wsAnnounceShape } from './contract.mjs'
 
 const sha = (v, alg='sha256') => createHash(alg).update(v).digest('hex')
 const payload = Buffer.alloc(65537, 17)
@@ -50,19 +50,45 @@ test('verify actual file checksum and every piece; refuse symlink or mismatched 
     await assert.rejects(verifySeedFile(dir,meta,sha(payload)))
   } finally {await rm(dir,{recursive:true,force:true})}
 })
-test('disabled by default and deployment limits are global/fail closed',()=>{
-  const cfg={enabled:true,fixture:false,trackerBind:'127.0.0.1',trackerPort:18081,peerPort:51440,
-    rtcBind:'10.0.0.2',rtcPortBegin:42000,rtcPortEnd:42127,uploadLimit:12582912,maxConnections:48,
-    dataDir:'/srv/ming-hybrid/data',torrents:[{path:'/srv/ming-hybrid/release.torrent',sha256:'a'.repeat(64),torrentSha256:'b'.repeat(64),infohash:'c'.repeat(40),size:payload.length,filename:'sample.bin'}],
-    endpoints,allowedOrigins:['https://sca-hub.cn'],trustProxy:false}
+test('production seed and overseas tracker roles are separate and fail closed',()=>{
+  const shaValue='a'.repeat(64)
+  const cfg={enabled:true,fixture:false,role:'seed',peerPort:51440,
+    rtcBind:'10.0.0.2',rtcPortBegin:42000,rtcPortEnd:42127,uploadLimit:12582912,maxConnections:16,
+    rtcIceServers:[PRODUCTION_STUN],dataDir:'/srv/ming-hybrid/data',
+    torrents:[{path:'/srv/ming-hybrid/release.torrent',sha256:shaValue,torrentSha256:'b'.repeat(64),infohash:'c'.repeat(40),size:payload.length,filename:'sample.iso'}],
+    endpoints:{...PRODUCTION_TRACKERS,webseed:'https://downloads.sca-hub.cn/ota/'+shaValue+'.iso'}}
   assert.throws(()=>validateConfig({...cfg,enabled:false}),/disabled/)
   assert.throws(()=>validateConfig({...cfg,uploadLimit:12582913}))
-  assert.throws(()=>validateConfig({...cfg,trustProxy:true}))
-  assert.throws(()=>validateConfig({...cfg,allowedOrigins:['*']}))
+  assert.throws(()=>validateConfig({...cfg,role:'combined'}))
+  assert.throws(()=>validateConfig({...cfg,trackerBind:'127.0.0.1'}))
+  assert.throws(()=>validateConfig({...cfg,maxConnections:64}))
+  assert.throws(()=>validateConfig({...cfg,rtcIceServers:['turn:unknown.example:3478']}))
+  assert.throws(()=>validateConfig({...cfg,endpoints}))
   assert.throws(()=>validateConfig({...cfg,torrents:[cfg.torrents[0],cfg.torrents[0]]}))
   assert.equal(validateConfig(cfg).uploadLimit,12582912)
+  const tr={enabled:true,fixture:false,role:'tracker',trackerBind:'127.0.0.1',trackerPort:18081,
+    allowedOrigins:['https://sca-hub.cn'],allowedInfohashes:['c'.repeat(40)],trustProxy:true,proxyAddress:'127.0.0.1',endpoints:PRODUCTION_TRACKERS}
+  assert.equal(validateTrackerConfig(tr).role,'tracker')
+  for(const bad of [{enabled:false},{trustProxy:false},{trackerBind:'0.0.0.0'},{dataDir:'/tmp'},
+    {allowedInfohashes:[]},{allowedInfohashes:['c'.repeat(40),'d'.repeat(40)]},{endpoints},
+    {allowedOrigins:['*']},{proxyAddress:'10.0.0.2'}])assert.throws(()=>validateTrackerConfig({...tr,...bad}))
+  const request=(socket,forwarded)=>({socket:{remoteAddress:socket},headers:{'x-forwarded-for':forwarded}})
+  assert.equal(trustedTrackerClient(request('127.0.0.1','8.8.8.8'),tr),'8.8.8.8')
+  for(const [ip,xff] of [['9.9.9.9','8.8.8.8'],['127.0.0.1','1.1.1.1,8.8.8.8'],['127.0.0.1','169.254.169.254'],['127.0.0.1','10.0.0.2'],['127.0.0.1',undefined]])assert.equal(trustedTrackerClient(request(ip,xff),tr),null)
 })
 
+test('WSS accepts one hash, announce only, no identity switching or malformed offer',()=>{
+  const allowed=new Set(['a'.repeat(40)]), binary=Buffer.from('a'.repeat(40),'hex').toString('latin1')
+  const valid={action:'announce',info_hash:binary,peer_id:'p'.repeat(20)}
+  const check=(p,f=null)=>wsAnnounceShape(Buffer.from(JSON.stringify(p)),allowed,f)
+  assert.equal(check(valid),true)
+  assert.equal(check({...valid,action:'scrape'}),false)
+  assert.equal(check({...valid,info_hash:'x'.repeat(20)}),false)
+  assert.equal(check(valid,'q'.repeat(20)),false)
+  assert.equal(check({...valid,offers:[{offer_id:'o'.repeat(20),offer:{type:'offer',sdp:'v=0'}}]}),true)
+  assert.equal(check({...valid,offers:Array(31).fill({})}),false)
+  assert.equal(check({...valid,answer:{type:'offer',sdp:'v=0'}}),false)
+})
 test('piece store reads only the verified file and refuses writes/deletion',async()=>{
   const {readOnlyStore}=await import('./readonly-store.mjs')
   const fs=await import('node:fs/promises')

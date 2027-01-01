@@ -28,7 +28,8 @@ h=s.add_torrent(p)
 for url in h.url_seeds():h.remove_url_seed(url)
 assert not h.url_seeds()
 # Standard HTTPS tracker only. No manual peer injection: native discovery must work.
-assert any(t.get("url")=="https://10.206.23.1:18081/announce" for t in h.trackers())
+tracker_host="10.206.23.3" if os.environ.get("MING_HYBRID_SPLIT")=="1" else "10.206.23.1"
+assert any(t.get("url")=="https://"+tracker_host+":18081/announce" for t in h.trackers())
 h.set_max_connections(4)
 h.resume()
 started=time.monotonic()

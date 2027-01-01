@@ -1,12 +1,10 @@
 // Deliberately independent of all existing system services. Start is opt-in.
-import { createServer as httpServer } from 'node:http'
-import { createServer as httpsServer } from 'node:https'
 import { readFile, lstat, realpath, readlink } from 'node:fs/promises'
 import { performance } from 'node:perf_hooks'
 import { readOnlyStore } from './readonly-store.mjs'
 import WebTorrent from 'webtorrent'
-import { Server as Tracker } from 'bittorrent-tracker'
-import { inspectTorrent, validateConfig, verifySeedFile, bencode, SERVICE_UPLOAD_LIMIT, capAnnounceParams, nativeQueryShape } from './contract.mjs'
+import { startTracker } from './tracker-core.mjs'
+import { inspectTorrent, validateConfig, verifySeedFile, bencode, SERVICE_UPLOAD_LIMIT } from './contract.mjs'
 
 const assert=(v,m)=>{if(!v)throw new Error(m)}
 const say=(event,body={})=>process.stdout.write(JSON.stringify({event,ms:Math.round(performance.now()),...body})+'\n')
@@ -34,58 +32,8 @@ async function start(){
     onlyOne(meta.webseeds,c.endpoints.webseed),'only the reviewed tracker paths and one exact HTTPS webseed are allowed')
   const verified=await verifySeedFile(c.dataDir,meta,spec.sha256)
   say('verified',{sha256:verified.sha256,infohash:meta.infoHash,size:meta.size,pieces:verified.pieces})
-  const permitted=new Set([meta.infoHash])
-  const counters={rejected:0,accepted:0,cappedNativeAnnounces:0}
-  // Per-source and global signalling request caps. Never log peer identifiers,
-  // IP addresses, query parameters, or SDP. Native peers use non-WS tracker.
-  const buckets=new Map()
-  let globalWindow=Date.now(), spent=0
-  function limit(ip){
-    const now=Date.now()
-    if(now-globalWindow>=10000){spent=0;globalWindow=now}
-    if(++spent>400)return false
-    const k=String(ip||'').slice(0,80)
-    let entry=buckets.get(k)
-    if(!entry||now-entry.time>=10000){
-      if(!entry&&buckets.size>=512)buckets.delete(buckets.keys().next().value)
-      entry={time:now,count:0}; buckets.set(k,entry)
-    }
-    return ++entry.count<=48
-  }
-  const tracker=new Tracker({http:false,udp:false,ws:{noServer:true,maxPayload:64*1024},stats:false,
-    trustProxy:c.trustProxy,peersCacheLength:128,peersCacheTtl:20*60*1000,interval:120000,
-    filter:(hash,params,cb)=>{
-      const requested=params.numwant
-      if(!capAnnounceParams(hash,params,permitted,limit)){
-        counters.rejected++; return cb(new Error('announce rejected'))
-      }
-      if(params.type==='http'&&requested!==params.numwant)counters.cappedNativeAnnounces++
-      counters.accepted++; cb(null)
-    }})
-  tracker.on('warning',()=>{})
-  tracker.on('error',()=>say('tracker-error'))
-  const proxyOK=req=>!c.trustProxy||req.socket.remoteAddress===c.proxyAddress||req.socket.remoteAddress===`::ffff:${c.proxyAddress}`
-  const request=(req,res)=>{
-    if(!proxyOK(req)||req.method!=='GET'||typeof req.url!=='string'||req.url.length>4096||
-      !nativeQueryShape(req.url)){res.writeHead(404);res.end();return}
-    tracker.onHttpRequest(req,res)
-  }
-  const server=c.fixture?httpsServer({
-    cert:await bounded(c.testCertificate,65536),key:await bounded(c.testKey,65536),
-    requestTimeout:10000,headersTimeout:8000,maxHeaderSize:8192
-  },request):httpServer({requestTimeout:10000,headersTimeout:8000,maxHeaderSize:8192},request)
-  server.maxConnections=128
-  const socketSet=new Set()
-  server.on('upgrade',(req,socket,head)=>{
-    const origin=req.headers.origin
-    if(!proxyOK(req)||req.url!=='/ws'||(origin&&!c.allowedOrigins.includes(origin))||
-      socketSet.size>=128||!limit(req.socket.remoteAddress)){counters.rejected++;socket.destroy();return}
-    tracker.ws.handleUpgrade(req,socket,head,ws=>{
-      socketSet.add(ws); ws.once('close',()=>socketSet.delete(ws))
-      tracker.ws.emit('connection',ws,req)
-    })
-  })
-  await new Promise((ok,fail)=>{server.once('error',fail);server.listen(c.trackerPort,c.trackerBind,ok)})
+  const localTracker=(c.role||'combined')==='combined'?await startTracker(c,[meta.infoHash],say):null
+  const counters=localTracker?.counters||{}
   // Seed from the already-verified local file. Suppress even a possible
   // automatic HTTPS webseed request by omitting url-list internally. Raw
   // info (and both trackers) is still byte-for-byte identical to the
@@ -98,7 +46,7 @@ async function start(){
   const client=new WebTorrent({dht:false,lsd:false,utPex:false,natUpnp:false,natPmp:false,
     utp:true,seedOutgoingConnections:true,maxConns:c.maxConnections,torrentPort:c.peerPort,
     uploadLimit:c.uploadLimit,downloadLimit:-1,
-    tracker:{rtcConfig:{iceServers:[],bindAddress:c.rtcBind,portRangeBegin:c.rtcPortBegin,
+    tracker:{rtcConfig:{iceServers:(c.rtcIceServers||[]).map(urls=>({urls})),bindAddress:c.rtcBind,portRangeBegin:c.rtcPortBegin,
       portRangeEnd:c.rtcPortEnd,enableIceTcp:false}}
   })
   assert(WebTorrent.WEBRTC_SUPPORT===true,'native WebRTC unavailable')
@@ -122,7 +70,7 @@ async function start(){
     assert(torrent.infoHash===meta.infoHash&&torrent.done,'file not completely verified')
     ready=true;say('ready',{seedPort:client.torrentPort,infohash:meta.infoHash,
       maxConnections:c.maxConnections,uploadLimit:c.uploadLimit,configuredCeiling:SERVICE_UPLOAD_LIMIT,
-      tcp:true,utp:client.utp,webrtc:true,networkNamespace:ns})
+      tcp:true,utp:client.utp,webrtc:true,trackerRole:localTracker?'combined-fixture':'external',networkNamespace:ns})
   }
   torrent.on('ready',()=>{say('store-verified',{downloaded:torrent.downloaded,length:torrent.length});if(torrent.downloaded!==torrent.length){process.exitCode=9;stop()}})
   torrent.on('done',announceReady)
@@ -132,8 +80,7 @@ async function start(){
   function stop(){
     if(stopping)return
     stopping=true;clearInterval(timer);metric()
-    for(const socket of socketSet)socket.terminate()
-    server.close()
+    localTracker?.close()
     client.destroy(()=>{say('stopped');process.exit(process.exitCode||0)})
     setTimeout(()=>process.exit(process.exitCode||8),8000).unref()
   }
