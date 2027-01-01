@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import socket
 import subprocess
+import traceback
+import shutil
 import sys
 import tempfile
 import time
@@ -286,6 +288,14 @@ def main():
             probe(vm, iso)
         except Exception as exc:
             vm.report["stopped"] = str(exc) if isinstance(exc, ObserverError) else type(exc).__name__
+            vm.report["trace"] = [[Path(x.filename).name,x.lineno] for x in traceback.extract_tb(exc.__traceback__)[-5:]]
+            if vm.report.get("phase") in ("esp","root"):
+                # These six frames only exist before opening the identity page.
+                for name in ("existing-root-editor-1","existing-root-editor-3","mount-options-1",
+                             "mount-options-3","esp-keep","root-format","target-format-warning"):
+                    source = private/(name+".png")
+                    if source.is_file() and not source.is_symlink():
+                        shutil.copyfile(source,out/source.name)
             raise RuntimeError("input diagnostic incomplete; inspect sanitized report") from None
         finally:
             vm.stop()

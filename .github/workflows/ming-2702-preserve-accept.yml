@@ -118,6 +118,7 @@ jobs:
           name: ming2702-installer-preservation-${{ github.sha }}
           path: |
             ${{ runner.temp }}/manual-input/report.json
+            ${{ runner.temp }}/manual-input/*.png
             ${{ runner.temp }}/manual-install/report.json
             ${{ runner.temp }}/manual-install/*.png
             ${{ runner.temp }}/floor-results/*/*/report.json

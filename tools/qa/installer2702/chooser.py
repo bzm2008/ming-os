@@ -113,11 +113,16 @@ def popup(frame):
 
 def assign_mount(vm, part, editor):
     from manual import image
+    from interaction_gui import move
     check(part in (1,3) and (part == 1 or vm.report.get("vda1_mount") == "/boot/efi"),
           "unexpected mount sequence")
     path = {1: "/boot/efi", 3: "/"}[part]
     editor(vm,part)
-    controls(image(vm,f"existing-root-editor-{part}"), part, False)
+    move(vm,824,179)
+    time.sleep(.35)
+    before = image(vm,f"existing-root-editor-{part}")
+    vm.report[f"vda{part}_anchors"] = [mask(before,rect)==value for rect,value in ANCHORS.items()]
+    controls(before, part, False)
     if part == 3:
         vm.click(456,152)
         time.sleep(.45)
