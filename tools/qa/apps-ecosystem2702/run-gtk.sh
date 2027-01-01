@@ -6,6 +6,11 @@ if [[ ! -f /.dockerenv || "$(id -u)" == 0 || "$(id -un)" != mingmarket || -n ${D
     exit 1
 fi
 cd /code
+pattern="${1:-test_ecosystem_market_gtk2702.py}"
+case "$pattern" in
+    test_ecosystem_market_gtk2702.py|test_ecosystem_holds_gtk2702.py) ;;
+    *) echo "Unrecognized bounded test selection" >&2; exit 1 ;;
+esac
 export MING_MARKET_GTK27=1 GSETTINGS_BACKEND=keyfile GTK_A11Y=none GDK_BACKEND=x11 GSK_RENDERER=cairo GDK_SCALE=1
 unset GDK_DPI_SCALE
 dpkg-query -W python3-gi libgtk-4-1 libadwaita-1-0 libpango-1.0-0 fonts-noto-cjk > /proof/packages.txt
@@ -23,7 +28,7 @@ for sample in 1366x768-100 1920x1080-200; do
     gsettings set org.gnome.desktop.interface text-scaling-factor "$scale"
     timeout --kill-after=5s 260s dbus-run-session -- xvfb-run -a \
         -s "-screen 0 ${MING_MARKET_SCREEN}x24 -dpi 96 -nolisten tcp" \
-        python3 -IB -m unittest discover -s tests -p test_ecosystem_market_gtk2702.py > "$MING_MARKET_OUTPUT/process.log" 2>&1 || failed=1
+        python3 -IB -m unittest discover -s tests -p "$pattern" > "$MING_MARKET_OUTPUT/process.log" 2>&1 || failed=1
     rm -rf -- "$home"
 done
 exit "$failed"

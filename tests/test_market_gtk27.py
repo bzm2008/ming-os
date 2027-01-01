@@ -759,7 +759,7 @@ class MarketGTK(unittest.TestCase):
             "detail_labels": detail_labels,
         }
         if key in {"uuyc", "workbuddy", "wps", "tencent-docs", "wechat", "feishu", "dingtalk",
-                   "quark", "quark-browser", "115life", "china-mobile-cloud", "123-cloud"}:
+                   "quark", "quark-browser", "115life", "china-mobile-cloud", "123-cloud", "deepseek-harness", "kimi-code"}:
             self.capture(f"detail-{index:02d}")
         for metrics in readings:
             self.check_detail(metrics)
