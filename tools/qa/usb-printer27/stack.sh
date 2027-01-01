@@ -30,6 +30,20 @@ install -Dm755 /src/assets/ming-printer-status.py /usr/local/bin/ming-printer-st
 # No host network or host USB mounts. A real local CUPS daemon and D-Bus.
 dbus-daemon --system --fork --nopidfile
 avahi-daemon --daemonize --no-chroot
+# Test the actual local DNS-SD API, not a LAN broadcast. If Debian cannot
+# register/resolve loopback services, continue explicit IPP checks but fail
+# the overall loopback-discovery gate honestly.
+avahi-publish-service 'Ming QA Loopback' _ipp._tcp 8631 'rp=ipp/print' >/tmp/qa-avahi-publish.log 2>&1 &
+AVAHI_PUB=$!
+DNS_SD=false
+for i in {1..8}; do
+    timeout 5 avahi-browse -rtp _ipp._tcp > /tmp/qa-avahi-browse.txt 2>/dev/null || true
+    if grep -Eq '^=;lo;.*Ming QA Loopback.*;8631;' /tmp/qa-avahi-browse.txt; then DNS_SD=true; break;fi
+    sleep .2
+done
+cp /tmp/qa-avahi-{publish.log,browse.txt} /proof/
+kill "$AVAHI_PUB" 2>/dev/null || true
+printf '%s\n' "$DNS_SD" > /proof/loopback-dnssd.txt
 /usr/sbin/cupsd -t
 /usr/sbin/cupsd -f >/tmp/cupsd.log 2>&1 &
 CUPSD=$!
@@ -86,4 +100,5 @@ cp /tmp/ming-printer-ui.png /proof/
 tesseract /proof/ming-printer-ui.png stdout -l chi_sim+eng --psm 11 2>/dev/null | tr -d '[:space:]' > /proof/ui-ocr.txt
 grep -E 'USB.{0,6}打印机|打印机.{0,6}USB' /proof/ui-ocr.txt
 grep -E '未发现|未找到' /proof/ui-ocr.txt
-printf '%s\n' '{"passed":true,"usb_real":false,"usb_fault_simulation":true,"real_cups_ipp_job":true,"ordinary_user_ui":true,"ordinary_admin_denied":true,"local_listener_only":true,"physical_model_tested":false}' > /proof/report.json
+printf '{"passed":%s,"loopback_dns_sd":%s,"usb_real":false,"usb_fault_simulation":true,"real_cups_ipp_job":true,"ordinary_user_ui":true,"ordinary_admin_denied":true,"local_listener_only":true,"physical_model_tested":false,"security_release_hold":true}\n' "$DNS_SD" "$DNS_SD" > /proof/report.json
+test "$DNS_SD" = true

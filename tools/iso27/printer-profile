@@ -5,14 +5,16 @@ import configparser
 from pathlib import Path
 import re
 import sys
+import subprocess
 
 PACKAGES=('ipp-usb','system-config-printer-udev','cups-pk-helper','avahi-daemon','avahi-utils',
-          'printer-driver-gutenprint','printer-driver-hpcups','printer-driver-brlaser','printer-driver-escpr')
+          'printer-driver-gutenprint','printer-driver-brlaser','printer-driver-escpr')
 INI={
   'etc/ipp-usb/ipp-usb.conf': {
     'network':{'interface':'loopback','dns-sd':'enable'},
     'logging':{'device-log':'error,info','main-log':'error,info','console-log':'error'}},
   'etc/avahi/avahi-daemon.conf': {
+    'server':{'allow-interfaces':'lo'},
     'wide-area':{'enable-wide-area':'no'}, 'reflector':{'enable-reflector':'no'},
     # Avahi's address resolution remains available for DNS-SD clients. No
     # workstation, host-info, DNS-server or domain advertisement/relay.
@@ -33,7 +35,7 @@ def set_ini(file, values, apply):
             if apply: parser.set(section,key,value)
             elif parser.get(section,key,fallback=None)!=value:raise ValueError('unsafe printing profile: '+key)
     if apply:
-        with file.open('w') as stream:parser.write(stream)
+        with file.open('w') as stream:parser.write(stream,space_around_delimiters=False)
 
 
 def cups(file, apply):
@@ -64,9 +66,21 @@ def run(root, apply):
         if re.search(r'^Status: install ok installed$',item,re.M):
             name=re.search(r'^Package: (\S+)$',item,re.M)
             if name:installed.add(name[1])
-    if not set(PACKAGES)<=installed or 'cups-browsed' in installed:raise ValueError('missing or extra printing packages')
+    if not set(PACKAGES)<=installed or {'cups-browsed','printer-driver-hpcups','hplip','libhpmud0'}&installed:raise ValueError('missing or extra printing packages')
     for path,values in INI.items():set_ini(root/path,values,apply)
     cups(root/'etc/cups/cupsd.conf',apply)
+    # Remote mDNS DoS remains unfixed in trixie; use a private loopback
+    # namespace for the optically/USB-triggered DNS-SD path, not LAN browsing.
+    # The normal CUPS client can still use explicit network IPP URIs.
+    dropin=root/'etc/systemd/system/avahi-daemon.service.d/40-ming-local-print.conf'
+    sandbox='[Service]\nPrivateNetwork=yes\n'
+    if apply:
+        dropin.parent.mkdir(parents=True,exist_ok=True); dropin.write_text(sandbox)
+        subprocess.run(['/usr/bin/systemctl','--root=/','disable','avahi-daemon.service','avahi-daemon.socket'],check=True)
+    elif dropin.read_text()!=sandbox:raise ValueError('missing private Avahi network sandbox')
+    for link in (root/'etc/systemd/system').glob('*.wants/*'):
+        if link.is_symlink() and link.name in ('avahi-daemon.service','avahi-daemon.socket','ipp-usb.service','cups-browsed.service'):
+            raise ValueError('unexpected boot-time printing discovery activation')
     rule=(root/'usr/lib/udev/rules.d/71-ipp-usb.rules').read_text()
     if '070104' not in rule or 'ipp-usb.service' not in rule:raise ValueError('unknown IPP USB event rule')
     # Upstream event service has no Install target; don't start it on every boot.

@@ -18,7 +18,7 @@ pipewire-audio pipewire-bin pulseaudio-utils alsa-utils wireplumber pavucontrol
 fcitx5 fcitx5-chinese-addons fcitx5-table fcitx5-module-chttrans fcitx5-frontend-qt5 python3-xlib fcitx5-frontend-gtk4 fcitx5-frontend-gtk3 fcitx5-frontend-qt6 im-config
 firefox-esr firefox-esr-l10n-zh-cn ffmpeg python3-mlt libmlt-data gir1.2-gstreamer-1.0
 gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav
-cups cups-client cups-filters printer-driver-gutenprint system-config-printer ipp-usb system-config-printer-udev avahi-daemon avahi-utils cups-pk-helper printer-driver-hpcups printer-driver-brlaser printer-driver-escpr
+cups cups-client cups-filters printer-driver-gutenprint system-config-printer ipp-usb system-config-printer-udev avahi-daemon avahi-utils cups-pk-helper printer-driver-brlaser printer-driver-escpr
 zram-tools earlyoom acl procps psmisc rsync wget curl jq minisign zenity yad nano zip unzip msitools
 gnome-text-editor eog mpv file bsdextrautils binutils file-roller xterm xdotool wmctrl scrot appstream
 firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics firmware-intel-graphics

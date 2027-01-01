@@ -69,9 +69,10 @@ class PrintStatusTests(unittest.TestCase):
     def test_frozen_default_is_unchanged_and_candidate_adds_small_official_routes(self):
         packages=(ROOT/'tools/iso27/packages').read_text().split()
         for package in ('ipp-usb','system-config-printer-udev','avahi-daemon','avahi-utils','cups-pk-helper',
-                        'printer-driver-gutenprint','printer-driver-hpcups','printer-driver-brlaser','printer-driver-escpr'):
+                        'printer-driver-gutenprint','printer-driver-brlaser','printer-driver-escpr'):
             self.assertIn(package,packages)
         self.assertNotIn('cups-browsed',packages)
+        self.assertNotIn('printer-driver-hpcups',packages)
         config=(ROOT/'tools/iso27/printer-profile').read_text()
         self.assertIn('loopback',config)
         self.assertNotIn('cups-browsed.service start',config)

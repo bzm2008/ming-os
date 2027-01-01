@@ -10,6 +10,6 @@ RUN apt-get -o Acquire::AllowInsecureRepositories=false -o Acquire::Retries=3 up
     mkdir /qa-inventory && dpkg-query -W -f='${binary:Package}\t${Version}\t${Installed-Size}\t${source:Package}\n' > /qa-inventory/before.tsv && \
     apt-get -o APT::Get::AllowUnauthenticated=false -yq --no-install-recommends install \
       ipp-usb system-config-printer-udev avahi-daemon avahi-utils cups-pk-helper \
-      printer-driver-hpcups printer-driver-brlaser printer-driver-escpr && \
+      printer-driver-brlaser printer-driver-escpr && \
     dpkg-query -W -f='${binary:Package}\t${Version}\t${Installed-Size}\t${source:Package}\n' > /qa-inventory/after.tsv && \
     python3 -B -c 'import pathlib,subprocess; lines=lambda path:{r.split("\t")[0]:r.split("\t")[1] for r in pathlib.Path(path).read_text().splitlines()}; a=lines("/qa-inventory/after.tsv"); b=lines("/qa-inventory/before.tsv"); print("\n\n".join(subprocess.check_output(["apt-cache","show",p+"="+a[p]],text=True).strip() for p in sorted(a.keys()-b.keys())))' > /qa-inventory/added-apt.txt

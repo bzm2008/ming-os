@@ -98,7 +98,7 @@ def describe(result):
     devices=result.get('usb',[])
     if not devices:
         lines += ['', '未发现 USB 打印类设备。' if result.get('usb_readable',True) else '暂时无法读取 USB 状态。',
-                  '请确认打印机已开机、数据线可传数据，换 USB 端口后刷新。无线网卡等非打印设备不显示在这里。']
+                  '请确认打印机已开机、数据线可传数据，换 USB 端口后刷新。非标准打印接口可能只出现在系统 USB 设备列表（lsusb），不能据此认定设备未连接。无线网卡等非打印设备不显示在这里。']
     for item in devices:
         maker=item['manufacturer'];product=item['product']
         name=(product if maker and product.casefold().startswith(maker.casefold()+' ') else ' '.join(filter(None,(maker,product)))) or '未知型号'
