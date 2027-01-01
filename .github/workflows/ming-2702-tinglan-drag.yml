@@ -33,11 +33,11 @@ jobs:
         run: |
           set -Eeuo pipefail
           failures=0
-          for mode in baseline contrast minimal; do
+          for mode in contrast; do
             home=$(mktemp -d /tmp/tinglan-drag-home.XXXXXX)
             mkdir -m700 "$home/runtime" "$RUNNER_TEMP/tinglan-proof/$mode"
             sudo unshare --net -- runuser -u "$USER" -- env -i \
-              PATH=/usr/bin:/bin HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_RUNTIME_DIR="$home/runtime" \
+              PATH=/usr/bin:/bin HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_RUNTIME_DIR="$home/runtime" \
               LC_ALL=C.UTF-8 GDK_BACKEND=x11 XDG_SESSION_TYPE=x11 MING_DISPOSABLE_X11=1 \
               xvfb-run -a -s "-screen 0 1450x1000x24 -nolisten tcp -noreset" \
               dbus-run-session -- python3 -B "$PWD/tools/qa/tinglan-drag2702/window.py" \

@@ -192,6 +192,10 @@ try:
     time.sleep(1)
     report["initial"]=snap(win)
     screen("initial")
+    if mode=="contrast":
+        # No false positive on scaling: the product reads
+        # $HOME/.config/ming-os/scale-preference.json at WM startup.
+        assert report["initial"]["frame_extents"][2]==54,report["initial"]
     b=report["initial"]["client"]
     # Existing customer-area top-row gesture (not an OS title strip).
     report["header_drag"]=drag(win,b["x"]+int(.77*b["w"]),b["y"]+28,-85,55)
