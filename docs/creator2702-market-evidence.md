@@ -6,12 +6,12 @@
 
 | 应用 | 类型 | 适合的使用场景 | 官方来源及边界 |
 |---|---|---|---|
-| Kdenlive | Debian main 签名 APT | 本地多轨视频剪辑，非线性项目 | [Debian trixie 软件包](https://packages.debian.org/trixie/kdenlive)，[组件版权](https://metadata.ftp-master.debian.org/changelogs/main/k/kdenlive/kdenlive_24.12.3-2+deb13u1_copyright)。不预装、不保证显卡或 2 GB 老机器能处理复杂项目。 |
+| Kdenlive | Debian main 官方来源，待验证 | 本地多轨视频剪辑，非线性项目 | [Debian trixie 软件包](https://packages.debian.org/trixie/kdenlive)，[组件版权](https://metadata.ftp-master.debian.org/changelogs/main/k/kdenlive/kdenlive_24.12.3-2+deb13u1_copyright)。不预装、不保证显卡或 2 GB 老机器能处理复杂项目。 |
 | LibreCAD | Debian main 签名 APT | 编辑二维工程图和 DXF | [Debian trixie 软件包](https://packages.debian.org/trixie/librecad)，[组件版权](https://metadata.ftp-master.debian.org/changelogs/main/libr/librecad/librecad_2.2.0.2-1_copyright)。不是中望 CAD，不承诺 DWG 兼容。 |
 | Thonny | Debian main 签名 APT | Python 入门、代码运行和步进调试 | [Debian trixie 软件包](https://packages.debian.org/trixie/thonny)是架构无关的 DEB，在本轮 amd64 范围使用。主程序 MIT/Expat，个别图像 EPL-1。 |
 | 嘉立创 EDA 专业版 | 官方下载页，原生安装等待安全审查 | PCB 与电路原理图 | [厂商专业版文档](https://prodocs.lceda.cn/cn/faq/client-version/)确有 Linux DEB。4.1.128 amd64 公开文件 HEAD 200，336,191,712 字节。仅检验 128 KiB 范围响应（206），控制区声明包名 `lceda-pro`、版本 `4.1.128`、架构 amd64。未核整包签名或哈希。 |
 
-三个 Debian 入口不依赖 AppStream 索引已存在，也不创建同包重复条目。当前设备必须由 APT 解析出来自 Debian main、具签名索引/SHA256 的候选；无索引或来源不匹配不可安装。该目录增补不等于开创新品牌：同包此前可能由 AppStream 动态发现。
+三个 Debian 入口不依赖 AppStream 已存在，也不创建同包重复条目。当前设备必须由 APT 解析出来自 Debian main、具签名索引/SHA256 的候选；无索引或来源不匹配不可安装。该目录增补不等于开创新品牌：同包此前可能由 AppStream 动态发现。Kdenlive 虽有官方包但保持待验证。
 
 嘉立创首段归档 `control.tar.gz` 的 SHA256 为 `d377dec4a17d87eb02ddbb93459f9aca13cf3858af19d6eab3f58a32e94e4059`。维护脚本会在未验证既有文件归属的情况下替换全局命令链接、删除全局旧桌面入口，且特定 debconf 选择会触发系统重启。未执行脚本、未下载完整包、未安装、未承诺权限或业务可用性，故只提供官方版本页，不提供安装或更新按钮。
 
@@ -27,3 +27,14 @@
 ## 实验范围
 
 测试环境仅为一次性 x86-64 Debian 13 容器，挂载源码只读。测试通过实际 StoreController 搜索、生成请求、实现的根 helper 消费请求与摘要批准、签名 APT 事务。批准由测试适配器模拟，不宣称实际部署的 Polkit 对话、Ming Shell 集成、实体 GPU、物理机或下一版完整 ISO 已验证。可视化测试只在断网、常规用户、Xvfb 和 Openbox 中启动实际 DEB 拥有的桌面文件。CI 只上传测试日志和摘要，不留下载安装包。
+
+[初次实际安装对照](https://github.com/bzm2008/ming-os/actions/runs/53096138890)的证据 ZIP 18383189530 SHA256 为 `a1fd16af4e1e1278b111bd7638c8b9132d8f7d0d0b3d05d33d78e2cbb0cc5ff4`。在这个环境中，Kdenlive 的事务要求更改受保护的 `libsystemd-shared`，商店拒绝且未安装；不外推到所有真实硬件。LibreCAD `2.2.0.2-1+b1` 与 Thonny `4.1.7-1` 均完成真实安装与正常桌面刷新，Thonny 取消对照无安装，Steam 缺少 32 位依赖而不变更架构。该轮 GUI 夹具因 GIO 子进程继承探测管道而超时，不能用作图形启动的成功或失败证据。
+
+[最终验收 53096605524](https://github.com/bzm2008/ming-os/actions/runs/53096605524) 通过。测试提交 `8b924f98d5dda2110b4e39d0275651a5306c1616`；证据 18384552428（19792 字节）ZIP SHA256 `af01145d7f4cd0d84ce49b23124904e50e09d1a63ab33eacb490dd86f61221ef`，读回 ZIP 摘要和 CRC 一致。
+
+| 应用 | 真实安装与依赖审核 | 断网普通用户运行 | 卸载 |
+|---|---|---|---|
+| LibreCAD `2.2.0.2-1+b1` | Debian trixie main，3 个额外依赖，下载 6,610,564 字节；dpkg/桌面 ID 核验通过 | 从包内 `librecad.desktop` 打开合成 `drawing.dxf`，主窗标题和进程吻合，正常关闭 | 商店 helper 正常卸载，桌面文件消失，DXF 摘要保持 |
+| Thonny `4.1.7-1` | Debian trixie main，44 个额外依赖，下载 21,402,128 字节；先真实取消依赖审核并核对未装，再确认安装 | 包内 `org.thonny.Thonny.desktop` 打开合成 Python 文件，F5 运行写出预期值 45，正常关闭 | 商店 helper 正常卸载，桌面文件消失，Python 文件摘要保持 |
+
+依赖数和字节数只属于此静态测试基线。两款图形启动沿用实验账户里已选好的基础语言/界面首选项，不把首次向导或升级记作验收。APT 源和信任文件逐字未变，最后 `dpkg --audit` 为空。Steam 保持缺 i386 的负向对照。Kdenlive 及嘉立创 EDA 的待验证不会打开商店安装权；没有商用软件、账号、媒体、真实硬件或者 27.0.2 完整发布镜像方面的额外声明。
