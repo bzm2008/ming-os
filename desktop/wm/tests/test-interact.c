@@ -409,7 +409,7 @@ static void test_focus_same_window_not_changed(void **state)
     assert_false(ft.changed);
 }
 
-/* D3 ICCCM 4.1.7：声明了 WM_TAKE_FOCUS → 发 ClientMessage 而不是强设 focus。
+/* D3 ICCCM 4.1.7：声明了 WM_TAKE_FOCUS → 发 ClientMessage；直接焦点另查 InputHint。
  * GTK/Qt 依赖这条把键盘焦点交给内部真正要收键盘的子控件。 */
 static void test_focus_take_focus_protocol(void **state)
 {
@@ -815,7 +815,7 @@ static void test_wiring_drag_pointer_grab(void **state)
 }
 
 /* F5 焦点：input focus + WM_TAKE_FOCUS 两条路径都在，且都在 focus_window 里
- * 按 ming_focus_transition 的结论二选一（不是两处各自乱设）。 */
+ * 按 ming_focus_transition 的结论分派协议，再按 InputHint 决定是否协助。 */
 static void test_wiring_focus_paths(void **state)
 {
     (void)state;
@@ -824,6 +824,10 @@ static void test_wiring_focus_paths(void **state)
                             "xcb_set_input_focus", 1500u);
     assert_source_has_after("wm.c", "ming_focus_transition(wm->active",
                             "MING_ATOM_WM_TAKE_FOCUS", 1500u);
+    assert_source_has_after("wm.c", "tf.data.data32[1] = wm->click_time;",
+                            "ming_click_focus_unowned(wm->c, wm->root)", 550u);
+    assert_source_has_after("wm.c", "ming_click_focus_unowned(wm->c, wm->root)",
+                            "client_accepts_direct_focus(wm, cl)", 100u);
 }
 
 /* F6 缺陷 2：**客户端窗口**订阅 PROPERTY_CHANGE（否则改标题永不刷新）。

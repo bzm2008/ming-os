@@ -121,8 +121,7 @@ typedef struct ming_client {
      * "从没吸附过"都要读 snap_saved_geom，但后者读到的是未初始化的 0 矩形。
      * 不清这一位的话，还原会把窗口塞到 (0,0) 1x1。 */
     bool snap_saved_valid;
-    /* ICCCM 4.1.7：WM_PROTOCOLS 声明了 WM_TAKE_FOCUS → 焦点走 ClientMessage
-     * 而不是强设 input focus。manage 时读一次（与 ping/delete 同样的模式）。 */
+    /* WM_TAKE_FOCUS is independent of the WM_HINTS input field. */
     bool take_focus_supported;
     /* _NET_SHOWING_DESKTOP 的**每客户端标记位**（契约 §2.9）。
      *
@@ -1059,10 +1058,7 @@ static bool client_declares_delete(ming_wm_t *wm, xcb_window_t win)
     return client_declares_protocol(wm, win, wm->atoms.v[MING_ATOM_WM_DELETE_WINDOW]);
 }
 
-/* ICCCM 4.1.7（DE-MING-2650 P0 焦点）：声明了 WM_TAKE_FOCUS 的客户端，WM
- * **不得**直接 xcb_set_input_focus —— 必须发 WM_TAKE_FOCUS ClientMessage，
- * 由客户端自己决定把键盘焦点交给哪个内部子控件（GTK/Qt 都依赖这一点）。
- * 强设 input focus 会让这类应用"看着有焦点但打不进字"。 */
+/* ICCCM 4.1.7: Locally Active and Globally Active both use this protocol. */
 static bool client_declares_take_focus(ming_wm_t *wm, xcb_window_t win)
 {
     return client_declares_protocol(wm, win, wm->atoms.v[MING_ATOM_WM_TAKE_FOCUS]);
@@ -1863,8 +1859,7 @@ static void manage_window(ming_wm_t *wm, xcb_window_t win, bool map_now, bool ic
     ewmh_set_cardinal(wm->c, win, wm->atoms.v[MING_ATOM_NET_WM_DESKTOP], cl->desktop);
 
     cl->ping_supported = client_declares_ping(wm, win);
-    /* ICCCM 4.1.7（P0 焦点）：声明了 WM_TAKE_FOCUS 的客户端不能强设 input focus。
-     * 与 ping/delete 一样在 manage 时读一次（客户端不会中途改 WM_PROTOCOLS）。 */
+    /* As for ping/delete, cache the protocol advertised on map. */
     cl->take_focus_supported = client_declares_take_focus(wm, win);
     /* 契约 §2.9：DOCK / DESKTOP 窗口**不受**显示桌面影响（"只留桌面与 dock"）。
      * 与 ping/take_focus 同样在 manage 时读一次并缓存。 */
@@ -2258,11 +2253,26 @@ static void raise_window(ming_wm_t *wm, ming_client_t *cl)
     publish_client_list(wm);
 }
 
-/* 设焦点窗口：更新 wm->active、_NET_ACTIVE_WINDOW、_NET_WM_STATE_FOCUSED，
- * 按 ICCCM 4.1.7 决定"强设 input focus"还是"发 WM_TAKE_FOCUS"，刷新新旧标题栏。
- *
- * 注意 CSD 窗口（frame == NONE）：它自己就是顶层，没有标题栏可重画，
- * 但**焦点语义完全一样**（点击它也要变成 active）。 */
+/* Read at handoff: dialogs/toolkits can change InputHint after mapping.
+ * An unspecified hint preserves the legacy behavior for each protocol. */
+static bool client_accepts_direct_focus(ming_wm_t *wm, const ming_client_t *cl)
+{
+    xcb_get_property_reply_t *rep = xcb_get_property_reply(wm->c,
+        xcb_get_property(wm->c, 0, cl->win, XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 0, 2), NULL);
+    bool accepts = false;
+    if (rep && rep->type == XCB_NONE) {
+        accepts = !cl->take_focus_supported;
+    } else if (rep && rep->type == XCB_ATOM_WM_HINTS && rep->format == 32 &&
+               xcb_get_property_value_length(rep) == 8) {
+        uint32_t fields[2];
+        memcpy(fields, xcb_get_property_value(rep), sizeof(fields));
+        accepts = (fields[0] & 1u) ? fields[1] == 1u : !cl->take_focus_supported;
+    }
+    free(rep);
+    return accepts;
+}
+
+/* EWMH attention and actual keyboard focus can diverge. */
 static void focus_window(ming_wm_t *wm, ming_client_t *cl)
 {
     ming_focus_transition_t ft;
@@ -2291,10 +2301,7 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
         xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT,
                             XCB_INPUT_FOCUS_POINTER_ROOT, XCB_CURRENT_TIME);
     } else if (ft.mode == MING_FOCUS_SEND_TAKE_FOCUS) {
-        /* ICCCM 4.1.7：客户端声明了 WM_TAKE_FOCUS → 由它自己决定焦点落点。
-         * Forward the actual server timestamp for click-to-focus. */
         xcb_client_message_event_t tf;
-
         memset(&tf, 0, sizeof(tf));
         tf.response_type = XCB_CLIENT_MESSAGE;
         tf.format = 32u;
@@ -2302,10 +2309,17 @@ static void focus_window(ming_wm_t *wm, ming_client_t *cl)
         tf.type = wm->atoms.v[MING_ATOM_WM_PROTOCOLS];
         tf.data.data32[0] = wm->atoms.v[MING_ATOM_WM_TAKE_FOCUS];
         tf.data.data32[1] = wm->click_time;
+        /* A Locally Active Qt client may only relay WM_TAKE_FOCUS to a
+         * modal. Once it closes with RevertToNone, assist on a real click
+         * before ReplayPointer, even if EWMH already names this window. */
+        if (wm->click_time && !wm->keyboard_interaction_active && !wm->showing_desktop &&
+            !cl->showing_desktop_exempt && !cl->dragging && client_visible_here(wm, cl) &&
+            ming_click_focus_unowned(wm->c, wm->root) && client_accepts_direct_focus(wm, cl)) {
+            xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win, wm->click_time);
+        }
         xcb_send_event(wm->c, 0, cl->win, 0u, (const char *)&tf);
-    } else {
-        xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win,
-                            XCB_CURRENT_TIME);
+    } else if (client_accepts_direct_focus(wm, cl)) {
+        xcb_set_input_focus(wm->c, XCB_INPUT_FOCUS_POINTER_ROOT, cl->win, wm->click_time);
     }
     if (ft.changed) {
         /* 先把焦点交给应用，随后只为新旧焦点查标题、重绘文字。 */
@@ -3776,8 +3790,7 @@ static void handle_client_message(ming_wm_t *wm, xcb_client_message_event_t *ev)
                 return;
             }
             /* P0：外部请求激活（面板点任务栏、wmctrl -a）走**同一条**焦点路径 ——
-             * 含 WM_TAKE_FOCUS 分派与 _NET_WM_STATE_FOCUSED 派生。以前这里
-             * 无条件强设 input focus，对声明 WM_TAKE_FOCUS 的客户端是错的。
+             * 含 WM_TAKE_FOCUS 分派与 _NET_WM_STATE_FOCUSED 派生。不将外部请求当作真实点击。
              * 按 EWMH 惯例同时 raise（用户点任务栏的语义就是"把它拿到前面"）。 */
             raise_window(wm, cl);
             focus_window(wm, cl);

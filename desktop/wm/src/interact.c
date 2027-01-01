@@ -197,9 +197,8 @@ ming_hit_t ming_hit_test_client_event(bool has_frame, const ming_rect_t *close_r
 
 /* --------------------------------------------------------------- 焦点转移 */
 
-/* ICCCM 4.1.7：客户端在 WM_PROTOCOLS 里声明了 WM_TAKE_FOCUS 时，WM **不得**
- * 直接 xcb_set_input_focus，而应发 WM_TAKE_FOCUS ClientMessage 让客户端自己决定
- * （GTK 用它把焦点交给真正要接收键盘的子控件）。未声明才强设 input focus。
+/* ICCCM 4.1.7：这里决定是否发送协议消息。直接焦点还须检查 InputHint。
+ * Locally Active 也声明 WM_TAKE_FOCUS，两种操作可以同时需要。
  *
  * changed 决定要不要重画所有标题栏：焦点/非焦点标题栏文字颜色不同，
  * 只重画新焦点窗口会留下旧窗口"看起来还是焦点"的假象。 */

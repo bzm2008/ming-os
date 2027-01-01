@@ -898,7 +898,7 @@ typedef struct {
 
 void ming_press_plan(ming_hit_t hit, bool can_drag, ming_press_plan_t *out);
 
-/* ICCCM 4.1.7：声明了 WM_TAKE_FOCUS 的客户端走 ClientMessage，否则强设 input focus。 */
+/* ICCCM 4.1.7：WM_TAKE_FOCUS 决定是否发送消息，InputHint 另行判定。 */
 typedef enum {
     MING_FOCUS_SET_INPUT = 0,   /* xcb_set_input_focus */
     MING_FOCUS_SEND_TAKE_FOCUS  /* 发 WM_TAKE_FOCUS ClientMessage */

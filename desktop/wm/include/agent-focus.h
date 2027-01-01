@@ -4,6 +4,9 @@
 #include "ming-wm.h"
 #include <sys/types.h>
 
+/* Real user clicks only. This is never authority for unattended activation. */
+bool ming_click_focus_unowned(xcb_connection_t *c, xcb_window_t root);
+
 /* These functions decide only initial foreground placement, never credentials
  * or authorization. Surface metadata is not a source of process identity. */
 bool ming_verified_agent_pid(pid_t pid);

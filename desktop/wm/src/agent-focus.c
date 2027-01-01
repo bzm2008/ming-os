@@ -105,6 +105,25 @@ static bool keyboard_available(xcb_connection_t *c, xcb_window_t root)
 }
 #endif
 
+/* A locally active client can need WM assistance after its last input
+ * window disappeared. Never redirect a live child, lock, menu or grab.
+ * The separate agent check below must continue rejecting None. */
+bool ming_click_focus_unowned(xcb_connection_t *c, xcb_window_t root)
+{
+#ifdef MING_HAVE_XCB_RES
+    xcb_get_input_focus_reply_t *reply = xcb_get_input_focus_reply(
+        c, xcb_get_input_focus(c), NULL);
+    bool vacant = reply && (reply->focus == XCB_NONE ||
+                            reply->focus == XCB_INPUT_FOCUS_POINTER_ROOT ||
+                            reply->focus == root);
+    free(reply);
+    return vacant && keyboard_available(c, root);
+#else
+    (void)c; (void)root;
+    return false;
+#endif
+}
+
 bool ming_agent_focus_safe(xcb_connection_t *c, xcb_window_t root,
                            xcb_window_t previous, xcb_window_t win)
 {
