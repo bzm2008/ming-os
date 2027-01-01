@@ -37,44 +37,60 @@ def controls(frame, part, formatting):
         check(count >= 20 if selected else count == 0, "unexpected keep or format state")
 
 
+# Reviewed original QMP mount-options-1.png, run 53131785257. These are
+# foreground-only masks, not OCR guesses. The first popup item has a pale
+# hover background, hence the two slash variants. The plain slash also
+# appears in the first column of the real unselected/selected table rows.
+ROOT_MASKS = {
+    ((4, 11), "3ddcb80b728a88cec4c7bab25f9f1180ab5ca344a990f8ac804e0e034a67472d"),
+    ((5, 12), "ea1a57be1c41601f717b1c588f7b6bf4dd9c6ba6040099c186be7573a30c310f"),
+}
+BOOT_MASK = ((31, 12), "58b3a3cf2691b99d75f395a2bc50850c76c3331182e863c4746380a563a393c5")
+ESP_MASK = ((48, 12), "f7477c57ff03c042b32d53b047079552d271ec38378b78560e14c7a258ade4c1")
+
+
 def ink(frame, box):
-    # Detect either dark-on-white or highlighted white-on-blue text. Use the
-    # empty right margin in the same row, not a hardcoded highlight colour.
-    crop = frame.crop(box).convert("L")
+    # Qt draws white on blue when selected and black on white otherwise.
+    # Use a row-local background sample. The red channel has high contrast
+    # in both states. Thresholds calibrated on the same /dev/vda1 row in
+    # manual-edit-1.png and manual-target-1.png produce identical masks.
+    crop = frame.crop(box).convert("RGB").getchannel("R")
     ref = crop.crop((crop.width - 1, 0, crop.width, crop.height)).resize(crop.size, Image.Resampling.NEAREST)
-    return ImageChops.difference(crop, ref).point(lambda x: 255 if x > 78 else 0)
+    dark = ImageChops.subtract(ref, crop).point(lambda v: 255 if v > 78 else 0)
+    light = ImageChops.subtract(crop, ref).point(lambda v: 255 if v > 106 else 0)
+    return ImageChops.lighter(dark, light)
 
 
-def slash(glyph):
-    if not glyph.getbbox():
-        return False
-    g = glyph.crop(glyph.getbbox())
-    top, bottom = g.crop((0, 0, g.width, 3)).getbbox(), g.crop((0, g.height-3, g.width, g.height)).getbbox()
-    return (3 <= g.width <= 8 and 8 <= g.height <= 16 and top is not None and bottom is not None
-            and top[0] > bottom[0] and top[2] > bottom[2])
-
-
-def path_label(glyph, path, read):
+def signature(glyph):
     box = glyph.getbbox()
-    if not box or (path == "/" and not slash(glyph)):
-        return False
-    if path == "/":
-        return True
-    if path != "/boot/efi" or not 40 <= box[2]-box[0] <= 68:
-        return False
-    # Do not normalize ambiguous paths or accept a substring. A single OCR
-    # error such as /bt/efi, or a clipped /boot/e..., must never pass.
-    patch = glyph.crop(box)
-    page = Image.new("L", (patch.width+16, patch.height+12), 255)
-    page.paste(ImageChops.invert(patch), (8, 6))
-    return any(read(page, (0, 0, page.width, page.height), "eng", psm, scale) == path
-               for psm, scale in ((7, 4), (8, 3), (7, 6), (13, 5)))
+    if not box:
+        return None
+    label = glyph.crop(box)
+    return label.size, hashlib.sha256(label.tobytes()).hexdigest()
 
 
-def popup(frame, read):
+def path_label(glyph, path):
+    observed = signature(glyph)
+    return ((path == "/" and observed in ROOT_MASKS)
+            or (path == "/boot/efi" and observed == ESP_MASK))
+
+
+def mount_cell(table, y):
+    # QHeaderView::ResizeToContents expands the mount column as soon as
+    # /boot/efi is assigned. Do not include the previous column's volume
+    # label (e.g. ROOTQA2702) when checking a narrow single slash.
+    borders = [x for x in range(980, 1100)
+               if all(190 < table.getpixel((x, line))[0] < 214 for line in range(196, 213))]
+    check(len(borders) == 2 and borders[1] == 1074 and 40 <= borders[1]-borders[0] <= 85,
+          "mount column boundaries not identified")
+    return ink(table, (borders[0]+1, y-8, borders[1], y+9))
+
+
+def popup(frame):
+    check(frame.size == (1280, 800), "unreviewed display geometry")
     # Debian Calamares 3.3.14 PartitionDialogHelpers.cpp sorts eight choices
     # under UEFI. Position alone is insufficient: validate both target labels.
-    glyphs = ink(frame, (451, 252, 581, 510))
+    glyphs = ink(frame, (451, 252, 890, 396))
     lines = []
     for y in range(glyphs.height):
         if glyphs.crop((0, y, glyphs.width, y+1)).getbbox():
@@ -83,20 +99,20 @@ def popup(frame, read):
             else:
                 lines[-1][1] = y
     rows = [(a,b) for a,b in lines if 8 <= b-a+1 <= 16]
-    check(len(rows) >= 8, "eight visible mount choices not observed")
-    rows = rows[:8]
+    check(len(rows) == 8, "eight visible mount choices not observed")
     centers = [(a+b)//2 for a,b in rows]
     step = (centers[-1] - centers[0]) / 7
     check(centers[0] <= 22 and 13 <= step <= 31 and
           all(abs(c - centers[0] - i*step) <= 2 for i,c in enumerate(centers)), "unstable popup geometry")
-    items = [glyphs.crop((0,a,130,b+1)) for a,b in rows]
-    check(path_label(items[0], "/", read) and path_label(items[2], "/boot/efi", read),
-          "popup root or ESP label unavailable")
+    items = [glyphs.crop((0,a,glyphs.width,b+1)) for a,b in rows]
+    check(path_label(items[0], "/"), "root choice did not match reviewed popup")
+    check(signature(items[1]) == BOOT_MASK, "expected /boot between root and ESP")
+    check(path_label(items[2], "/boot/efi"), "ESP choice did not match reviewed popup")
     return {3: (510, 252 + centers[0]), 1: (510, 252 + centers[2])}
 
 
 def assign_mount(vm, part, editor):
-    from manual import image, ocr
+    from manual import image
     check(part in (1,3) and (part == 1 or vm.report.get("vda1_mount") == "/boot/efi"),
           "unexpected mount sequence")
     path = {1: "/boot/efi", 3: "/"}[part]
@@ -108,23 +124,27 @@ def assign_mount(vm, part, editor):
         controls(image(vm,"target-format-warning"), part, True)
     vm.click(902,239)
     time.sleep(.45)
-    choices = popup(image(vm,f"mount-options-{part}"), ocr)
+    choices = popup(image(vm,f"mount-options-{part}"))
+    vm.report[f"vda{part}_popup"] = dict(review_run=53131785257, labels=["/", "/boot", "/boot/efi"],
+                                        selected_point=choices[part])
     vm.click(*choices[part])
     # Move focus off the editable combo so no caret obscures the readback.
     vm.click(508,90)
     selected = image(vm, "esp-keep" if part == 1 else "root-format")
     controls(selected, part, part == 3)
-    check(path_label(ink(selected,(451,229,560,249)),path,ocr), "unexpected selected mount")
+    # Check the full editable field. Extra text beyond the known path is unsafe.
+    check(path_label(ink(selected,(451,229,890,249)),path), "unexpected selected mount")
     vm.click(789,665)
     time.sleep(.6)
     table = image(vm, f"selected-layout-{part}")
-    # The name column stretches; the last column is right-anchored. Confirm
-    # the real mount cells again before moving away from partition editing.
-    for n in ((1,) if part == 1 else (1,3)):
-        y = 225 if n == 1 else 265
-        expected = "/boot/efi" if n == 1 else "/"
-        check(path_label(ink(table,(1011,y-8,1072,y+9)),expected,ocr),
-              f"pending mount is not visible for vda{n}")
+    # Require both untouched old volumes to remain unassigned as well.
+    expected = {1: "/boot/efi"}
+    if part == 3:
+        expected[3] = "/"
+    for n in (1, 2, 3, 4):
+        cell = mount_cell(table, 205 + n*20)
+        check(path_label(cell, expected[n]) if n in expected else not cell.getbbox(),
+              f"unexpected pending mount for vda{n}")
     vm.report[f"vda{part}_mount"] = path
     vm.report[f"vda{part}_format"] = part == 3
 
