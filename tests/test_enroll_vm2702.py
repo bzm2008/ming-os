@@ -17,7 +17,7 @@ def lab():
     with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules), patch.dict(os.environ):
         # Other VM and OSTree suites have modules with the same short names.
         for name in ("run", "initial_owner", "interaction_gui", "owner_probe", "update_fixture",
-                     "update_gui", "code_rows", "enroll_guest"):
+                     "update_gui", "code_rows", "enroll_guest", "settings_button", "lock_sample"):
             sys.modules.pop(name, None)
         spec.loader.exec_module(obj)
     return obj
@@ -258,7 +258,10 @@ def test_synthetic_state_machine_keeps_keyboard_data_out_of_report(lab, monkeypa
     with pytest.raises(lab.Completed):
         lab.lifecycle(vm, "a"*20, True)
     lab.verify_report(report)
-    assert buttons[:4] == ["以后再说", "继续进入桌面", "设置本机密码", "立即重启设置"]
+    assert buttons[:2] == ["以后再说", "继续进入桌面"]
+    assert lab.settings_button.BUTTONS == ("设置本机密码", "立即重启设置")
+    assert not any(label in buttons for label in lab.settings_button.BUTTONS)
+    assert stages.count("settings-actions") == 1
     assert buttons.count("忘记密码") == buttons.count("重启并恢复") == 4
     assert buttons.count("我已保存") == 1
     entries = "".join(keys).split("ret")
@@ -278,3 +281,83 @@ def test_primary_actions_need_both_the_full_row_and_the_label(lab, monkeypatch):
     draw.rectangle((435, 520, 844, 559), fill=(8, 115, 88))
     assert lab.owner_button(screen, "返回登录") is None
     assert lab.owner_button(screen, "我已保存") == (640, 540)
+
+
+def test_settings_click_requires_unique_visible_control_and_same_dialog_cancel(lab, monkeypatch):
+    driver = lab.settings_button
+    monkeypatch.setitem(sys.modules, "pyatspi", SimpleNamespace(STATE_SHOWING=25, STATE_VISIBLE=30))
+    monkeypatch.setattr(driver, "owner", lambda bus, peer: 310)
+    trees = {"root": ["app"], "app": ["dialog"], "dialog": ["confirm", "entry"]}
+    labels = {"confirm": "立即重启设置", "cancel": "取消", "second": "立即重启设置"}
+    visible = {name: True for name in labels}
+    def obj(peer, path, **kw):
+        key = path.split("/")[-1]
+        def children(**kw):
+            assert key != "entry"
+            return [("app", name) for name in trees.get(key, [])]
+        return SimpleNamespace(
+            GetRoleName=lambda **kw: "button" if key in labels else key,
+            Get=lambda *a, **kw: labels[key], GetChildren=children,
+            GetState=lambda **kw: [(1 << 25) | ((1 << 30) if visible[key] else 0)])
+    bus = SimpleNamespace(get_object=obj)
+    def find():
+        return driver.target(bus, 310, labels["confirm"])
+    assert find() is None
+    trees["dialog"].append("cancel")
+    assert find() == ("app", "confirm")
+    visible["confirm"] = False
+    assert find() is None
+    visible["confirm"] = True
+    trees["dialog"].append("second")
+    with pytest.raises(RuntimeError):
+        find()
+
+
+def test_atspi_confirmation_no_second_click_on_lost_response(lab, monkeypatch):
+    driver = lab.settings_button
+    calls = []
+    bus = SimpleNamespace(get_object=lambda *args, **kw: SimpleNamespace(GetAddress=lambda **kw: "synthetic"))
+    def send(index, **kwargs):
+        calls.append(index)
+        if len(calls) == 2:
+            raise TimeoutError()
+        return True
+    action = SimpleNamespace(GetActions=lambda **kw: ["other", "点击"],
+                             GetName=lambda i, **kw: ["other", "click"][i], DoAction=send)
+    monkeypatch.setitem(sys.modules, "dbus", SimpleNamespace(
+        SessionBus=lambda: bus, bus=SimpleNamespace(BusConnection=lambda _: bus), Interface=lambda *_: action))
+    monkeypatch.setattr(driver, "owner", lambda *_: 310)
+    monkeypatch.setattr(driver, "target", lambda spi, pid, name: ("app", name))
+    monkeypatch.setattr(driver.time, "sleep", lambda _: None)
+    stages = []
+    with pytest.raises(TimeoutError):
+        driver.drive(SimpleNamespace(pid=310, poll=lambda: None), stages.append)
+    assert stages == ["settings", "first-click", "dialog", "confirm-click"]
+    assert calls == [1, 1]
+    action.GetName = lambda *args, **kw: "click"
+    with pytest.raises(RuntimeError):
+        driver.button_index(action)
+
+
+def test_optional_lock_ignores_wrong_surface_and_only_accepts_one_mask(lab, monkeypatch):
+    from PIL import Image, ImageDraw
+    lock = lab.lock_sample
+    def image(dots):
+        im = Image.new("RGB", (1280, 800), "black")
+        draw = ImageDraw.Draw(im)
+        draw.rectangle((34, 32, 58, 56), fill=(130, 215, 212))
+        draw.rectangle((548, 673, 754, 704), fill=(237, 248, 244))
+        for x in dots:
+            draw.ellipse((x-2, 686, x+2, 691), fill=(15, 82, 72))
+        return im
+    assert lock.one_mask(image([647]))
+    assert not lock.one_mask(image([]))
+    assert not lock.one_mask(image([641, 653]))
+    monkeypatch.setattr(lock, "frame", lambda _: image([]))
+    monkeypatch.setattr(lock.time, "sleep", lambda _: None)
+    clock = iter([0, 1, 99])
+    monkeypatch.setattr(lock.time, "monotonic", lambda: next(clock))
+    sample = {}
+    with pytest.raises(TimeoutError):
+        lock.measure(SimpleNamespace(), sample)
+    assert sample["samples"] == 0 and sample["upper_ms"] is None

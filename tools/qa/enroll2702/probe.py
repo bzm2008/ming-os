@@ -23,6 +23,7 @@ import code_rows
 import enroll_guest as guest
 import initial_owner
 import lock_sample
+import settings_button
 import run
 from interaction_gui import move
 from owner_probe import frame, private_network
@@ -248,6 +249,7 @@ def install_observer(vm, g):
     # disposable domain, no write mount of /home, no PAM or greeter changes.
     for path, data in (
             (guest.PROGRAM, (HERE / "enroll_guest.py").read_bytes()),
+            (guest.BUTTON_SCRIPT, (HERE / "settings_button.py").read_bytes()),
             (guest.AUTOSTART, ("[Desktop Entry]\nType=Application\nName=Offline enrollment QA\n"
                                f"OnlyShowIn=Ming;\nExec=/usr/bin/python3 -IB {guest.PROGRAM} "
                                f"{vm.build['source_commit']}\n").encode())):
@@ -285,6 +287,8 @@ def disk_check(vm, phase):
         verify_identity(g, phase in ("protected", "recovered"))
         proofs(g, phase)
         request = str(guest.REQUEST)
+        if phase == "requested":
+            require(button_stage(vm, g) == "dispatched", "settings clicks incomplete")
         if phase != "skipped":
             require(read_owned(g, request) == b"enroll\n", "no private setup request")
         else:
@@ -383,14 +387,32 @@ def await_restart(vm):
     run.finish_power_monitor(vm, "reboot", events)
 
 
-def guest_diagnostic(vm):
+def button_stage(vm, g):
+    stage = read_owned(g, guest.OUTPUT / "stage", 32).decode("ascii")
+    require(stage in settings_button.STAGES, "unexpected settings observation")
+    vm.report["settings_stage"] = stage
+    return stage
+
+
+def guest_diagnostic(vm, pending=False):
     # This is called only before the first password and only on an idle,
     # already recognized deferred desktop. Never serialize exception strings.
     try:
-        desktop(vm, False)
-        run.normal_power(vm, "shutdown")
+        if pending:
+            # Only on a failed, pre-password guest. Never replay a click or
+            # mistake diagnostic shutdown for the required organic reset.
+            if vm.proc.poll() is None:
+                vm.call("system_powerdown")
+                vm.proc.wait(timeout=45)
+        else:
+            desktop(vm, False)
+            run.normal_power(vm, "shutdown")
         with appliance(vm, True) as (g, build):
             require(build == vm.build, "wrong guest")
+            if g.exists(str(guest.OUTPUT / "stage")):
+                button_stage(vm, g)
+            vm.report["private_request_present"] = (g.exists(str(guest.REQUEST))
+                and read_owned(g, guest.REQUEST) == b"enroll\n")
             lines = json.loads(read_owned(g, guest.OUTPUT / "error", 100))
             if isinstance(lines, list) and len(lines) <= 4 and all(type(n) is int and 0 < n < 300 for n in lines):
                 vm.report["guest_error_lines"] = lines
@@ -411,20 +433,13 @@ def request_enrollment(vm):
         raise
     if "lock_observations" in vm.report:
         lock_sample.exercise(vm, observe, wait_text, account_page)
-    for attempt in range(5):
-        try:
-            press(vm, "设置本机密码", rect=(300, 56, 1278, 740), timeout=6)
-            break
-        except TimeoutError:
-            if attempt == 4:
-                raise
-            move(vm, 775, 511)
-            for down in (True, False):
-                vm.call("input-send-event", events=[dict(type="btn", data=dict(button="wheel-down", down=down))])
-            time.sleep(.7)
-    press(vm, "立即重启设置", rect=(240, 110, 1060, 706))
-    vm.save("request-reboot")
-    await_restart(vm)
+    vm.save("settings-actions")
+    move(vm, *settings_button.GO)
+    try:
+        await_restart(vm)
+    except Exception:
+        guest_diagnostic(vm, pending=True)
+        raise
     disk_check(vm, "requested")
     vm.report.update(settings_request=True, sudo_noninteractive_denied=True, sudo_empty_denied=True,
                      polkit_noninteractive_exec_denied=True, polkit_pam_empty_denied=True,

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import runpy
 import subprocess
 import sys
 import time
@@ -17,6 +18,7 @@ CONTENTS = "可丢弃的本机资料 · 27.0.2\n".encode()
 REQUEST = HOME / ".config/ming-os/request-owner-setup"
 OUTPUT = HOME / ".cache/ming-qa-enroll"
 READY = (619, 647)
+BUTTON_SCRIPT = "/usr/local/lib/ming-qa-settings-button.py"
 ACTION = "org.freedesktop.policykit.exec"
 
 
@@ -63,6 +65,10 @@ def run_session():
     check(state["User"][0] == 1000 and state["Seat"][0] == "seat0" and state["Type"] == "x11"
           and state["Class"] == "user" and state["Active"] and not state["Remote"]
           and state["Service"] == "ming-deferred")
+    wait_pointer(READY)
+
+
+def wait_pointer(point):
     from Xlib.display import Display
     conn = Display()
     try:
@@ -72,7 +78,7 @@ def run_session():
             geometry = root.get_geometry()
             pointer = root.query_pointer()
             if ((geometry.width, geometry.height) == (1280, 800)
-                    and abs(pointer.root_x - READY[0]) <= 1 and abs(pointer.root_y - READY[1]) <= 1):
+                    and abs(pointer.root_x - point[0]) <= 1 and abs(pointer.root_y - point[1]) <= 1):
                 return
             time.sleep(.25)
         raise TimeoutError()
@@ -172,7 +178,22 @@ def main(sha):
             stream.write(b"checked\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.execl("/usr/local/bin/ming-settings", "ming-settings", "--page", "account")
+        controls = runpy.run_path(BUTTON_SCRIPT)
+        def note(stage):
+            check(stage in controls["STAGES"])
+            with (OUTPUT / "stage-tmp").open("x") as stream:
+                stream.write(stage)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(OUTPUT / "stage-tmp", OUTPUT / "stage")
+        note("launch")
+        proc = subprocess.Popen(["/usr/local/bin/ming-settings", "--page", "account"],
+                                env={**os.environ, "GTK_A11Y": "atspi"}, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        note("release")
+        wait_pointer(controls["GO"])
+        check(not os.path.lexists(REQUEST))
+        controls["drive"](proc, note)
     except Exception as error:
         lines = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == PROGRAM]
         with (OUTPUT / "error").open("x") as stream:
