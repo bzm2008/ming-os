@@ -1,4 +1,4 @@
-name: Ming hybrid repeated bounded single-peer performance candidates
+name: Ming hybrid bounded low-RTT adaptive request-window candidate
 on:
   push:
     branches: [dot/hybrid-performance-20270101]
@@ -15,6 +15,10 @@ jobs:
       matrix:
         rtt: [20, 50, 100]
         repeat: [1, 2, 3]
+        include:
+          - rtt: 20
+            repeat: 4
+            dynamic: true
     defaults:
       run:
         working-directory: tools/qa/hybrid-seed
@@ -31,20 +35,22 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq performance-lab-02 speed-fixture/request
+          grep -Fxq performance-lab-03 speed-fixture/request
           echo '83e64ec0d8428ec6e0d6429b8f685121c6a877d3c441a36d1ca30413583642c7  speed-fixture/vendor.js' | sha256sum -c -
           echo '4ca21830e08136ed142a46f78aa1131293fed5b86da10eaff7d13a1bd1f2e938  speed-fixture/transfer.js' | sha256sum -c -
           echo '62b84bedb543e862f4d2f70093da31ea0f77961c48882bf3389d055271cd263f  speed-fixture/contract.js' | sha256sum -c -
           npm ci --no-audit --no-fund --include=optional --registry=https://registry.npmjs.org/
           npm test
+          node --test speed-fixture/adaptive-window.test.mjs
           node --input-type=module -e 'import WT from "webtorrent"; if(!WT.WEBRTC_SUPPORT||!WT.UTP_SUPPORT)process.exit(1)'
           sudo apt-get -yqq install --no-install-recommends iproute2 iputils-ping openssl
           chrome=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)
           echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
-      - name: Paired by RTT and runner; rotate exact base and two scheduling alternatives
+      - name: Paired by RTT, rotate exact baseline and adaptive browser; one dynamic path witness
         env:
           RTT: ${{ matrix.rtt }}
           REPEAT: ${{ matrix.repeat }}
+          DYNAMIC: ${{ matrix.dynamic && '1' || '0' }}
         run: |
           set -Eeuo pipefail
           output="$RUNNER_TEMP/speed-results"
@@ -55,18 +61,19 @@ jobs:
           cp speed-fixture/vendor.js "$RUNNER_TEMP/vendor.original.js"
           trap 'cp "$RUNNER_TEMP/peer.original.js" "$peer"; cp "$RUNNER_TEMP/vendor.original.js" speed-fixture/vendor.js' EXIT
           case "$REPEAT" in
-            1) variants=(base tick window8);;
-            2) variants=(tick window8 base);;
-            3) variants=(window8 base tick);;
+            1|3) variants=(base adaptive);;
+            2) variants=(adaptive base);;
+            4) test "$DYNAMIC" = 1; variants=(adaptive);;
             *) exit 12;;
           esac
           failed=0
           for variant in "${variants[@]}"; do
             case "$variant" in
               base) block=128; kib=64;;
-              tick|window8) block=128; kib=64;;
+              adaptive) block=128; kib=64;;
             esac
             node speed-fixture/derive-candidate.mjs "$RUNNER_TEMP/vendor.original.js" speed-fixture/vendor.js "$variant" > "$output/$variant-vendor.json"
+            node --input-type=module --check <speed-fixture/vendor.js
             cp "$RUNNER_TEMP/peer.original.js" "$peer"
             python3 - "$peer" "$kib" <<'PY'
           import pathlib,sys
@@ -77,23 +84,23 @@ jobs:
             sha256sum "$peer" > "$output/$variant-dependency-patch.txt"
             work=$(mktemp -d /tmp/ming-hybrid-speed-XXXXXX)
             chmod 700 "$work"
-            node speed-fixture/make.mjs "$work"
+            MING_HYBRID_DYNAMIC="$DYNAMIC" node speed-fixture/make.mjs "$work"
             openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/fixture.key" -out "$work/fixture.crt" -days 1 -subj /CN=ming-speed-fixture -addext 'subjectAltName=IP:10.206.23.3' -addext 'basicConstraints=critical,CA:TRUE' >/dev/null 2>&1
             chmod 600 "$work/fixture.key"
             hostns=$(readlink /proc/self/ns/net)
             result=0
-            sudo timeout --kill-after=10s 180s unshare --net --mount --propagation private -- env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME="$HOME" LANG=C.UTF-8 GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" bash speed-fixture/run.sh "$work" "$(id -u)" "$(id -g)" "$(command -v node)" "$CHROME_BIN" "$hostns" "$((RTT/2))" || result=$?
-            for item in identity.json browser.log seed.log tracker.log web.log qdisc.json ping.log browser-rss.log; do
+            sudo timeout --kill-after=10s 205s unshare --net --mount --propagation private -- env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin HOME="$HOME" LANG=C.UTF-8 GITHUB_ACTIONS=true GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GITHUB_REF="$GITHUB_REF" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" bash speed-fixture/run.sh "$work" "$(id -u)" "$(id -g)" "$(command -v node)" "$CHROME_BIN" "$hostns" "$((RTT/2))" "$DYNAMIC" || result=$?
+            for item in identity.json browser.log seed.log tracker.log web.log qdisc.json ping.log browser-rss.log phase.log; do
               if [[ -f "$work/$item" ]]; then tail -c 150000 "$work/$item" > "$output/$variant-$item"; fi
             done
             if [[ $result != 0 ]]; then echo "case $RTT / $REPEAT / $variant exit $result"; failed=1; continue; fi
-            if ! python3 -B speed-fixture/evaluate.py "$work" "$RTT" "$kib" "$block" "$REPEAT" "$variant" | tee "$output/$variant-report.json"; then failed=1; fi
+            if ! python3 -B speed-fixture/evaluate.py "$work" "$RTT" "$kib" "$block" "$REPEAT" "$variant" "$DYNAMIC" | tee "$output/$variant-report.json"; then failed=1; fi
           done
           exit "$failed"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: schedule-rtt-${{ matrix.rtt }}-repeat-${{ matrix.repeat }}
+          name: adaptive-rtt-${{ matrix.rtt }}-repeat-${{ matrix.repeat }}
           path: ${{ runner.temp }}/speed-results
           if-no-files-found: warn
           retention-days: 5
