@@ -117,10 +117,12 @@ class Layout:
         self.history = []
         self.before_manual = None
         self.read_only = False
+        self._has_disk = False
         self.tiles = _checked([Tile(i, (app,)) for i, app in enumerate(defaults)])
         if path:
             try:
                 self.tiles = _load(path)
+                self._has_disk = True
             except FileNotFoundError:
                 pass
             except (OSError, ValueError, TypeError, KeyError, RecursionError):
@@ -139,10 +141,18 @@ class Layout:
             return False
         if self.read_only:
             raise OSError("layout unavailable")
+        if automatic and self.path:
+            try:
+                if _load(self.path) != self.tiles:
+                    raise OSError("layout changed outside current desktop")
+            except FileNotFoundError:
+                if self._has_disk:
+                    raise OSError("layout removed outside current desktop")
         if not automatic and self.before_manual:
             self.before_manual(self.tiles, updated)
         if self.path:
             _write(self.path, updated)
+            self._has_disk = True
         if automatic:
             self.history.clear()  # cannot undo a completed install/uninstall transaction
         elif undo:

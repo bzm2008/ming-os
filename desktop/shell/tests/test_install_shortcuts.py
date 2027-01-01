@@ -48,6 +48,24 @@ class ShortcutTests(unittest.TestCase):
         self.assertIsNone(self.layout.containing('app'))
         self.assertEqual(self.layout.containing('new').slot,slot)
         self.send('remove','');self.assertIsNone(self.layout.containing('new'))
+    def test_external_layout_edit_is_never_overwritten(self):
+        self.send()
+        path=self.layout.path
+        changed=grid.Layout(path=path)
+        changed.place("app",12)
+        original=path.read_bytes()
+        self.send("remove","")
+        self.assertEqual(path.read_bytes(),original)
+        self.layout=grid.Layout(path=path)
+        self.layout.before_manual=self.inbox.invalidate_manual
+        self.send("remove","")
+        self.assertEqual(self.layout.containing("app").slot,12)
+    def test_personal_event_cannot_choose_other_launcher(self):
+        with self.assertRaises(ValueError):
+            self.inbox.enqueue("install","wine:fixed","other.desktop")
+        with self.assertRaises(ValueError):
+            self.inbox.enqueue("install","flatpak:org.fixed.App","org.other.App.desktop")
+
     def test_missing_invalid_and_queue_symlink(self):
         self.send(desktop_id='missing.desktop')
         self.assertEqual(len(self.layout.tiles),1)

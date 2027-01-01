@@ -128,7 +128,7 @@ try:
     grid.install_shortcuts.set_enabled(True)
     # Existing manually pinned tile is not claimed and survives uninstall.
     grid.pin(key)
-    assert visible_icon(key)
+    wait(lambda:visible_icon(key),"manual grid tile not mapped")
     root_action("remove-manual")
     assert shortcuts.complete_deb(package,"remove",None,receipt("remove"))
     wait(lambda:key not in grid.catalog,"real removed catalog didn't rescan")

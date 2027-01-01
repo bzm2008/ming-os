@@ -65,10 +65,20 @@ def _owned_file(path, uid, maximum=MAX_FILE):
 
 
 def _valid_event(action, identity, desktop_id):
-    return (action in ("install", "update", "remove")
+    if not (action in ("install", "update", "remove")
             and isinstance(identity, str) and IDENTITY.fullmatch(identity)
-            and isinstance(desktop_id, str)
-            and (not desktop_id if action == "remove" else DESKTOP_ID.fullmatch(desktop_id)))
+            and isinstance(desktop_id, str)):
+        return False
+    if action == "remove":
+        return desktop_id == ""
+    if not DESKTOP_ID.fullmatch(desktop_id):
+        return False
+    kind, _, stable = identity.partition(":")
+    if kind in ("appimage","wine"):
+        return desktop_id=="ming-"+kind+"-"+stable+".desktop"
+    if kind=="flatpak":
+        return desktop_id==stable+".desktop"
+    return True
 
 
 def _safe_launcher(app, event):
@@ -207,8 +217,10 @@ class Inbox:
             return {}
         if (not isinstance(value, dict) or len(value)>4096
                 or any(not isinstance(k,str) or not IDENTITY.fullmatch(k)
-                       or not isinstance(v,str) or not v or "/" in v or len(v)>255
-                       for k,v in value.items()) or len(set(value.values()))!=len(value)):
+                       or not isinstance(v,dict) or set(v)!={"app","slot"}
+                       or not isinstance(v["app"],str) or not v["app"] or "/" in v["app"] or len(v["app"])>255
+                       or type(v["slot"]) is not int or not 0<=v["slot"]<4096
+                       for k,v in value.items()) or len({v["app"] for v in value.values()})!=len(value)):
             raise ValueError("invalid shortcut ownership")
         return value
 
@@ -221,7 +233,7 @@ class Inbox:
         def tiles(entries):
             return {key: tile for tile in entries for key in tile.apps}
         before, after = tiles(old), tiles(new)
-        remaining={k:v for k,v in owners.items() if before.get(v)==after.get(v)}
+        remaining={k:v for k,v in owners.items() if before.get(v["app"])==after.get(v["app"])}
         if remaining != owners:
             self._write(self.ownership,remaining)  # before touching the user's layout
 
@@ -245,8 +257,14 @@ class Inbox:
                 # Consume first: a crash cannot replay an installation after
                 # the user has deliberately removed its shortcut.
                 path.unlink()
-                old=owners.get(identity)
+                owned=owners.get(identity)
+                old=owned["app"] if owned else None
                 previous=layout.containing(old) if old else None
+                if owned and (not previous or previous.folder or previous.slot!=owned["slot"]):
+                    # A changed/restored/externally edited layout is no longer
+                    # evidence of untouched auto ownership.
+                    owners.pop(identity,None);self._write(self.ownership,owners)
+                    old,previous=None,None
                 if action=="remove":
                     if previous and not previous.folder:
                         owners.pop(identity,None);self._write(self.ownership,owners)
@@ -274,7 +292,7 @@ class Inbox:
                 else:
                     continue
                 if layout.containing(key):
-                    owners[identity]=key
+                    owners[identity]={"app":key,"slot":layout.containing(key).slot}
                     self._write(self.ownership,owners)
             except (OSError, ValueError, TypeError, KeyError):
                 continue
@@ -359,7 +377,8 @@ def complete_deb(package, action, before, result, preferred=(), *, local=False,
     if local:
         if (result.get("action")!="install" or result.get("package")!=package
                 or result.get("state") not in ("installed","installed_with_refresh_warning")
-                or result.get("installed") is not True or result.get("launch_ready") is not True):
+                or result.get("installed") is not True or result.get("launch_ready") is not True
+                or (result.get("state")=="installed" and result.get("ok") is not True)):
             return False
         expected=(True,result.get("version"),result.get("architecture"))
         action="install" if before and before[0] is False else "update"
