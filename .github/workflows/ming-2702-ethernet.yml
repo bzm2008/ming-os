@@ -20,7 +20,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           grep -Exq 'ethernet-real-[0-9]{2}' tools/qa/ethernet2702/request
           tar -cf - tools/qa/ethernet2702 assets/ming-settings.py assets/ming-device-control.py \
-            assets/ming-ui-tokens.py assets/ming_time27.py \
+            assets/ming-ui-tokens.py assets/ming_time27.py assets/ming_argparse.py \
             | docker build -t ming-ethernet2702 -f tools/qa/ethernet2702/Dockerfile -
       - name: Test real NetworkManager and GTK on private veth only
         run: |

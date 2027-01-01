@@ -9,7 +9,8 @@ RUN apt-get -o Acquire::Retries=3 update -qq && \
 WORKDIR /opt/ming-ethernet
 COPY assets/ming-settings.py assets/ming-device-control.py assets/ming-ui-tokens.py assets/ming_time27.py assets/
 COPY assets/ming-device-control.py /usr/local/bin/ming-device-control
-RUN chmod 755 /usr/local/bin/ming-device-control
+COPY assets/ming_argparse.py /usr/local/bin/ming_argparse.py
+RUN chmod 755 /usr/local/bin/ming-device-control && /usr/local/bin/ming-device-control ethernet-status --help > /dev/null
 COPY tools/qa/ethernet2702 tools/qa/ethernet2702
 ENV HOME=/run/ming-ethernet/home XDG_RUNTIME_DIR=/run/ming-ethernet/session \
     DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/ming-ethernet/bus \
