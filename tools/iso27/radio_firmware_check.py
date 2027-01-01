@@ -122,19 +122,25 @@ def audit(root):
             and root != Path("/"), "isolated extracted root required")
     packages = installed(root)
     # BCM203x notice conditions require the BlueZ tools to accompany firmware.
-    tool = file_at(root, "usr/bin/bluetoothctl")
-    tool_bytes = tool.read_bytes()
-    tool_hash = hashlib.md5(tool_bytes, usedforsecurity=False).hexdigest()
     bluez_info = "var/lib/dpkg/info/bluez.md5sums"
     if not (root / bluez_info).exists():
         bluez_info = f'var/lib/dpkg/info/bluez:{packages["bluez"]["Architecture"]}.md5sums'
     bluez_sums = file_at(root, bluez_info).read_text()
-    require(tool.stat().st_mode & 0o111 and any(
-        line.split() == [tool_hash, "usr/bin/bluetoothctl"]
-        for line in bluez_sums.splitlines()), "BlueZ companion tool missing or changed")
-    bluez_tool = {"size": len(tool_bytes),
-                  "sha256": hashlib.sha256(tool_bytes).hexdigest(),
-                  "version": packages["bluez"]["Version"]}
+    bluez_files = {}
+    required_tools = {"usr/bin/bluetoothctl", "usr/bin/btattach", "usr/bin/btmgmt",
+                      "usr/bin/hciattach", "usr/bin/hciconfig", "usr/bin/hcitool",
+                      "usr/libexec/bluetooth/bluetoothd", "usr/share/doc/bluez/copyright"}
+    for line in bluez_sums.splitlines():
+        digest, relative = line.split(None, 1)
+        if relative.startswith("usr/bin/") or relative in required_tools:
+            tool = file_at(root, relative)
+            data = tool.read_bytes()
+            require((relative.startswith("usr/share/doc/") or tool.stat().st_mode & 0o111)
+                    and hashlib.md5(data, usedforsecurity=False).hexdigest() == digest,
+                    f"BlueZ companion tool/notice changed: {relative}")
+            bluez_files[relative] = hashlib.sha256(data).hexdigest()
+    require(required_tools <= bluez_files.keys(), "BlueZ companion tools/notice missing")
+    bluez_tool = {"files_sha256": bluez_files, "version": packages["bluez"]["Version"]}
     # b43 firmware extraction remains an independent, informed on-device
     # option, never a build-time or image payload.
     for firmware_root in (root / "usr/lib/firmware", root / "lib/firmware"):

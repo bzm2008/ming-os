@@ -57,10 +57,17 @@ class RadioReadbackTests(unittest.TestCase):
             "Architecture: all\nInstalled-Size: 1"
             for package in sorted(REQUIRED | {"bluez"})) + "\n"
         self.write("var/lib/dpkg/status", self.status.encode())
-        tool = self.write("usr/bin/bluetoothctl", b"synthetic-bluez-tool")
-        tool.chmod(0o755)
+        bluez_files = ("usr/bin/bluetoothctl", "usr/bin/btattach", "usr/bin/btmgmt",
+                       "usr/bin/hciattach", "usr/bin/hciconfig", "usr/bin/hcitool",
+                       "usr/libexec/bluetooth/bluetoothd", "usr/share/doc/bluez/copyright")
+        bluez_sums = []
+        for item in bluez_files:
+            tool = self.write(item, ("synthetic-" + item).encode())
+            if not item.startswith("usr/share/doc/"):
+                tool.chmod(0o755)
+            bluez_sums.append(hashlib.md5(tool.read_bytes()).hexdigest() + "  " + item)
         self.write("var/lib/dpkg/info/bluez.md5sums",
-                   (hashlib.md5(tool.read_bytes()).hexdigest() + "  usr/bin/bluetoothctl\n").encode())
+                   ("\n".join(bluez_sums) + "\n").encode())
         for package, paths in SAMPLES.items():
             payload = list(paths) + [f"usr/share/doc/{package}/copyright"]
             if package == "bluez-firmware":
@@ -100,6 +107,11 @@ class RadioReadbackTests(unittest.TestCase):
         item = SAMPLES["firmware-mediatek"][0]
         self.write(item, b"wrong-firmware-bytes")
         with self.assertRaisesRegex(ValueError, "mt7601u.bin"):
+            self.gate.audit(self.root)
+
+    def test_bluez_tools_must_accompany_old_broadcom_firmware(self):
+        (self.root / "usr/bin/hciattach").unlink()
+        with self.assertRaisesRegex(ValueError, "hciattach"):
             self.gate.audit(self.root)
 
     def test_do_not_strip_vendor_redistribution_notice(self):

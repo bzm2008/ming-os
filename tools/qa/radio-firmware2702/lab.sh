@@ -25,7 +25,13 @@ stage() {
     local pkg info
     mkdir -p "$dest/usr/lib" "$dest/usr/share/doc" "$dest/var/lib/dpkg/info" "$dest/usr/bin"
     cp -a /usr/lib/firmware "$dest/usr/lib/"
-    cp -a /usr/bin/bluetoothctl "$dest/usr/bin/"
+    while IFS= read -r file; do
+        case "$file" in
+            /usr/bin/*|/usr/libexec/bluetooth/bluetoothd)
+                cp -a --parents "$file" "$dest/"
+                ;;
+        esac
+    done < <(dpkg-query -L bluez)
     cp -a /var/lib/dpkg/status "$dest/var/lib/dpkg/"
     for pkg in "$@"; do
         cp -a "/usr/share/doc/$pkg" "$dest/usr/share/doc/"

@@ -22,9 +22,11 @@ jobs:
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           mkdir "$RUNNER_TEMP/radio-proof"
-          docker run --rm --security-opt=no-new-privileges -w /src \
-            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/radio-proof:/out" \
-            debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb829b545126f6dc320b02f \
+          image=debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
+          docker pull --platform linux/amd64 "$image" || (sleep 3 && docker pull --platform linux/amd64 "$image")
+          docker image inspect "$image" --format '{{json .RepoDigests}}' > "$RUNNER_TEMP/radio-proof/container-digest.json"
+          docker run --rm --pull never --platform linux/amd64 --security-opt=no-new-privileges -w /src \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/radio-proof:/out" "$image" \
             bash tools/qa/radio-firmware2702/lab.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
