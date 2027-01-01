@@ -79,6 +79,24 @@ class MarketTests(unittest.TestCase):
         self.assertFalse({"motrix", "filezilla", "qbittorrent"} & ids)
         self.assertNotIn("dupeguru", {row["app_id"] for row in self.lookup("输入法")})
 
+    def test_joined_chinese_brand_names_find_the_exact_vendor_product(self):
+        cases = (
+            ("workbuddy", ("腾讯WorkBuddy", "腾讯ｗｏｒｋｂｕｄｄｙ", "tengxunworkbuddy")),
+            ("wps", ("金山WPS", "ＷＰＳ金山")),
+            ("feishu", ("飞书Lark",)),
+            ("dingtalk", ("钉钉ＤｉｎｇＴａｌｋ",)),
+            ("todesk", ("ToDesk远程",)),
+        )
+        for expected, queries in cases:
+            vendor_row = self.vendor.get(expected)
+            for query in queries:
+                with self.subTest(query=query):
+                    candidates = self.lookup(query, "vendor-official")
+                    self.assertEqual([expected], [item["app_id"] for item in candidates])
+                    for field in ("vendor_homepage", "installation_mode", "enabled", "identity"):
+                        self.assertEqual(vendor_row[field], candidates[0][field])
+        self.assertEqual(["codebuddy"], [row["app_id"] for row in self.lookup("WorkBuddy Code", "vendor-official")])
+
     def test_future_vendor_hints_need_real_catalog_rows_and_keep_review_state(self):
         # Simulate only in this process. These are not package, install or network tests.
         sample = self.vendor.get("wps")

@@ -32,7 +32,7 @@
       "vendor_channel": "official-deb", "availability": "local-deb", "link_role": "download",
       "version": null, "architectures": ["amd64"], "install_method": "vendor-deb", "dependencies": [],
       "license": "厂商许可协议", "categories": ["工具"], "vendor_homepage": "https://pan.baidu.com/download",
-      "installation_note": "可从百度官网下载 Linux DEB 后交给本地安装器检查。尚未核实当前分发路径和软件包摘要。",
+      "installation_note": "可从百度官网下载 Linux DEB 后交给本地安装器检查。官方源取包未通过复核，未验证运行能力，商店不代为下载。",
       "identity": {"type": "sha256", "sha256": null}, "enabled": true, "installation_mode": "user-provided", "protected": false
     },
     {
@@ -100,12 +100,164 @@
       "license": "使用范围以厂商条款为准", "disabled_reason": "可访问网页版。当前 Linux 桌面安装包尚未核实。"
     },
     {
+      "app_id": "dingtalk-docs", "name": "钉钉文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://docs.dingtalk.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "浏览器可打开钉钉文档。登录后可用的功能取决于账号与组织权限；与钉钉桌面客户端是不同入口。"
+    },
+    {
+      "app_id": "feishu-docs", "name": "飞书文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://docs.feishu.cn/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器打开飞书文档，云文档和协作权限以登录后的账号及组织设置为准。"
+    },
+    {
+      "app_id": "kingsoft-docs", "name": "金山文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://www.kdocs.cn/welcome", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "直接使用官方网页进行文档、表格协作。与 WPS Office Linux 客户端是不同入口，不会安装软件。"
+    },
+    {
+      "app_id": "shimo-docs", "name": "石墨文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://shimo.im/welcome", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "在浏览器访问石墨在线协作文档。不是单独安装的石墨 Office，编辑与共享功能需按厂商要求登录。"
+    },
+    {
+      "app_id": "shimo-office", "name": "石墨 Office", "categories": ["办公文档"],
+      "vendor_homepage": "https://shimooffice.com/download/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网有 Linux x64 1.0.0-844 DEB。运行兼容性未验证，商店不直装。个人基础版限非商业使用，单位使用前须有厂商书面授权。"
+    },
+    {
+      "app_id": "yuque", "name": "语雀", "categories": ["办公文档"],
+      "vendor_homepage": "https://www.yuque.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可访问官方网页的文档和知识库。个人或团队功能取决于登录账号与当前服务方案。"
+    },
+    {
       "app_id": "quark", "name": "夸克网盘", "categories": ["网盘与下载"],
       "vendor_homepage": "https://pan.quark.cn/", "link_role": "web",
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网盘网页版，未确认原生 Linux 发行包。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器中登录夸克网盘；官方桌面客户端页面未列出 Linux。"
+    },
+    {
+      "app_id": "quark-browser", "name": "夸克浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://www.quark.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网桌面版列出 Windows 和 macOS，未列出 Linux。"
+    },
+    {
+      "app_id": "qq-browser", "name": "QQ浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://browser.qq.com/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网桌面版列出 Windows 和 macOS，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "360-secure-browser", "name": "360安全浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://browser.360.cn/se/linux/", "link_role": "publisher",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官方公开页提供信创预览试用版，不等同于通用 Linux 版。铭 OS 兼容性及使用许可仍待核实。"
+    },
+    {
+      "app_id": "uc-browser", "name": "UC浏览器", "categories": ["浏览器"],
+      "vendor_homepage": "https://www.uc.cn/zh-cn/browser/pc.html", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供 UC 浏览器官网，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "uc-drive", "name": "UC网盘", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://drive.uc.cn/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器中登录 UC 网盘，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "weiyun", "name": "腾讯微云", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://www.weiyun.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器中登录腾讯微云，未确认原生 Linux 客户端。"
+    },
+    {
+      "app_id": "china-mobile-cloud",
+      "name": "中国移动云盘",
+      "categories": [
+        "网盘与下载"
+      ],
+      "vendor_homepage": "https://yun.139.com/w/",
+      "link_role": "web",
+      "vendor_channel": "website",
+      "availability": "website",
+      "install_method": "website",
+      "installation_mode": "website",
+      "enabled": false,
+      "protected": true,
+      "package_name": "",
+      "version": null,
+      "architectures": [],
+      "dependencies": [],
+      "identity": {
+        "type": "website"
+      },
+      "license": "使用范围以厂商条款为准",
+      "disabled_reason": "中国移动官方网页版，可在浏览器登录管理个人云盘。未确认铭 OS 原生安装包。"
+    },
+    {
+      "app_id": "123-cloud",
+      "name": "123云盘",
+      "categories": [
+        "网盘与下载"
+      ],
+      "vendor_homepage": "https://yun.123pan.cn/",
+      "link_role": "web",
+      "vendor_channel": "website",
+      "availability": "website",
+      "install_method": "website",
+      "installation_mode": "website",
+      "enabled": false,
+      "protected": true,
+      "package_name": "",
+      "version": null,
+      "architectures": [],
+      "dependencies": [],
+      "identity": {
+        "type": "website"
+      },
+      "license": "使用范围以厂商条款为准",
+      "disabled_reason": "123云盘官网链接的个人网页版。未确认铭 OS 原生安装包。"
+    },
+    {
+      "app_id": "115life", "name": "115生活", "categories": ["网盘与下载"],
+      "vendor_homepage": "https://115.com/115/T988755.html", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "厂商提供 amd64 DEB。隔离首启观察到应用入口及文件关联被改写，未通过完整验收，商店暂不提供安装。"
     },
     {
       "app_id": "alipan", "name": "阿里云盘", "categories": ["网盘与下载"],
@@ -117,11 +269,11 @@
     },
     {
       "app_id": "youdao-note", "name": "有道云笔记", "categories": ["办公文档"],
-      "vendor_homepage": "https://note.youdao.com/download.html", "link_role": "download",
-      "vendor_channel": "official-deb", "availability": "hold",
+      "vendor_homepage": "https://note.youdao.com/web/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "8.2.100 版启动入口关闭了渲染沙盒，已暂停接入。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可打开官方网页版。Linux 8.2.100 版启动入口关闭了渲染沙盒，商店不提供该桌面版本。"
     },
     {
       "app_id": "tianyi-cloud", "name": "天翼云盘", "categories": ["网盘与下载"],
@@ -149,7 +301,7 @@
     },
     {
       "app_id": "thunder", "name": "迅雷", "categories": ["网盘与下载"],
-      "vendor_homepage": "https://www.xunlei.com/download/linux.html", "link_role": "download",
+      "vendor_homepage": "https://www.xunlei.com/", "link_role": "publisher",
       "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
@@ -197,11 +349,11 @@
     },
     {
       "app_id": "crossdesk", "name": "CrossDesk", "categories": ["远程控制"],
-      "vendor_homepage": "https://www.crossdesk.cn/", "link_role": "publisher",
-      "vendor_channel": "website", "availability": "website",
+      "vendor_homepage": "https://www.crossdesk.cn/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供项目官网。Linux 客户端和远控授权尚未验证。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "项目提供标准 Linux DEB。后台服务及远控权限尚未通过铭 OS 验证，商店暂不提供安装。"
     },
     {
       "app_id": "kimi", "name": "Kimi", "categories": ["AI效率"],
@@ -226,6 +378,54 @@
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
       "license": "使用范围以厂商条款为准", "disabled_reason": "仅提供官方网页版，请自行核对上传资料和账号额度。"
+    },
+    {
+      "app_id": "deepseek-harness", "name": "DeepSeek Harness", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.deepseek.com/zh/download/", "link_role": "download",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "MIT 源码；发行包第三方组件及服务条款另审", "disabled_reason": "DeepSeek 官方提供 Linux x64 AppImage（不是 DEB），当前核验对象为 0.4.0-rc.2。可通过商店本地 AppImage 入口预览并核对文件；已验证个人目录导入和移除，未验证安全启动或自更新。程序可访问本地文件并驻留后台，商店不自动安装或启动。"
+    },
+    {
+      "app_id": "kimi-code", "name": "Kimi Code", "categories": ["AI效率"],
+      "vendor_homepage": "https://www.kimi.com/code/docs/kimi-code-desktop/getting-started.html", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商许可及服务条款", "disabled_reason": "月之暗面官方提供 Linux x86_64 DEB、RPM 和 AppImage，与 Kimi 对话、Kimi Work 不同。本次核验的 1.9.0 DEB 含普通用户可改写的系统安装文件（含主程序），且安装脚本可能设置沙盒特权并修改 AppArmor；暂不建议安装该版本。待厂商修正及安全验证，商店不直装、不登录或接入模型费用。"
+    },
+    {
+      "app_id": "eastmoney", "name": "东方财富", "categories": ["财经行情"],
+      "vendor_homepage": "https://quote.eastmoney.com/center/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商网站及行情信息条款", "disabled_reason": "官方公开行情中心，可浏览市场行情及财经资讯。无已核实 Ming/Linux 原生客户端；商店不提供账户、开户、交易或投资建议。"
+    },
+    {
+      "app_id": "tonghuashun", "name": "同花顺", "categories": ["财经行情"],
+      "vendor_homepage": "https://download.10jqka.com.cn/ths/linux/", "link_role": "download",
+      "vendor_channel": "official-other", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商软件及行情信息许可", "disabled_reason": "厂商确有 Linux 桌面客户端，面向统信 UOS、银河麒麟 V10（x86_64/ARM64）。Ming OS 上尚未确认包格式、版本、安装安全和兼容性；商店仅显示官方下载说明，不自动安装或进行账户、委托、交易。"
+    },
+    {
+      "app_id": "dazhihui", "name": "大智慧", "categories": ["财经行情"],
+      "vendor_homepage": "https://www.gw.com.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商网站、软件和信息服务条款", "disabled_reason": "官方软件与金融资讯介绍页；电脑版公开下载要求为 Windows，无已核实通用 Linux 客户端。商店只提供官网，不能代同意风险提示、开户、登录或交易。"
+    },
+    {
+      "app_id": "tongdaxin", "name": "通达信", "categories": ["财经行情"],
+      "vendor_homepage": "https://www.tdx.com.cn/", "link_role": "publisher",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "厂商网站、软件和信息服务条款", "disabled_reason": "官方行情软件与资料介绍页，无已核实面向 Ming OS 的普通 Linux 桌面客户端。商店不接入登录、交易客户端、账户密钥或投资建议。"
     },
     {
       "app_id": "qianwen", "name": "千问", "categories": ["AI效率"],
@@ -314,6 +514,15 @@
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
       "license": "使用范围以厂商条款为准", "disabled_reason": "厂商帮助中心支持 Linux 浏览器访问；官方下载页未列通用 Linux 桌面包。网页版协同设计，账号和团队权限以厂商说明为准。"
+    },
+    {
+      "app_id": "lceda-pro", "name": "嘉立创EDA 专业版", "categories": ["创作设计"],
+      "vendor_homepage": "https://prodocs.lceda.cn/cn/faq/client-version/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "package_name": "", "version": null, "architectures": [], "dependencies": [],
+      "install_method": "website", "installation_mode": "website", "identity": {"type": "website"},
+      "enabled": false, "protected": true, "license": "厂商许可协议",
+      "disabled_reason": "厂商提供 Linux amd64 DEB。其安装脚本可能替换全局应用入口或请求重启；Ming OS 尚未完成安全和运行验收，仅提供官方下载页。"
     },
     {
       "app_id": "zwcad", "name": "中望CAD", "categories": ["创作设计"],

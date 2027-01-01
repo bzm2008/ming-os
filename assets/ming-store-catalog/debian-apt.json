@@ -128,6 +128,14 @@
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     },
     {
+      "app_id": "thonny", "name": "Thonny", "package_name": "thonny",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "MIT；随附组件以 Debian 版权清单为准", "categories": ["开发"],
+      "desktop_ids": ["org.thonny.Thonny.desktop"], "origin": "debian-main", "source_package": "thonny", "catalog_round": "27-release",
+      "summary": "适合 Python 编程入门的编辑、运行和逐步调试环境。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
       "app_id": "mpv", "name": "MPV", "package_name": "mpv",
       "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
       "dependencies": [], "license": "GPL-2.0-or-later", "categories": ["影音"], "desktop_ids": ["mpv.desktop"],
@@ -156,6 +164,24 @@
       "catalog_round": "27-hardware-support",
       "summary": "为兼容的 Broadcom b43 无线网卡（含 BCM43228）在本机获取固件。",
       "installation_note": "Debian contrib 1:019-14。安装器在安装时另行联网下载并核对固定 SHA512 后提取 Broadcom 固件；需要有线连接或 USB 网络共享。软件包安装完成后需重启并在网络设置重新检测，实际无线可用性仍待确认。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
+    },
+    {
+      "app_id": "kdenlive", "name": "Kdenlive", "package_name": "kdenlive",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "GNU GPL；各组件以 Debian 版权清单为准", "categories": ["设计"],
+      "desktop_ids": ["org.kde.kdenlive.desktop"], "origin": "debian-main", "source_package": "kdenlive", "catalog_round": "27-release",
+      "summary": "多轨非线性剪辑，编辑本地视频、字幕和时间线项目。",
+      "installation_note": "Debian 提供签名软件包。实测依赖计划涉及受保护系统组件 libsystemd-shared，即使软件源通过校验也暂不提供安装；硬件编码和复杂项目的性能需另测。",
+      "disabled_reason": "当前验证环境的依赖计划涉及受保护的系统组件，本来源暂不提供安装。",
+      "identity": {"type": "apt-repository-signature", "required": true}, "enabled": false, "protected": false
+    },
+    {
+      "app_id": "librecad", "name": "LibreCAD", "package_name": "librecad",
+      "version": "candidate", "architectures": ["amd64"], "install_method": "apt",
+      "dependencies": [], "license": "GNU GPL；各组件以 Debian 版权清单为准", "categories": ["设计"],
+      "desktop_ids": ["librecad.desktop"], "origin": "debian-main", "source_package": "librecad", "catalog_round": "27-release",
+      "summary": "编辑二维工程图和 DXF 文件。不是中望 CAD，也不保证完整 DWG 兼容。",
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": true, "protected": false
     },
     {

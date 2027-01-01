@@ -18,8 +18,9 @@ LEARN = "学习教育"
 DESIGN = "创作设计"
 DEV = "开发编程"
 GAME = "游戏"
+FINANCE = "财经行情"
 OTHER = "其他"
-CATEGORIES = (OFFICE, CHAT, TEAM, AI, REMOTE, CLOUD, MEDIA, BROWSER, TOOLS, LEARN, DESIGN, DEV, GAME, OTHER)
+CATEGORIES = (OFFICE, CHAT, TEAM, AI, REMOTE, CLOUD, MEDIA, BROWSER, TOOLS, LEARN, DESIGN, DEV, GAME, FINANCE, OTHER)
 
 # Only editorial order. Never infer popularity, availability or trust from membership.
 DAILY = (
@@ -30,6 +31,8 @@ DAILY = (
     "qwenwork", "kimi", "doubao", "deepseek", "qianwen", "ima", "youku", "iqiyi",
     "tencent-video", "douyin", "steam-installer", "blender", "meitu", "pixso", "zwcad", "vscode",
     "seewo", "chaoxing", "zhihuishu", "jianying",
+    "quark-browser", "qq-browser", "360-secure-browser", "uc-browser", "uc-drive", "weiyun", "115life",
+    "china-mobile-cloud", "123-cloud",
 )
 _PRIORITY = {key: n for n, key in enumerate(DAILY)}
 
@@ -48,6 +51,7 @@ _GROUP_WORDS = {
     DESIGN: "设计 创作 图形 design sheji chuangzuo czsj",
     DEV: "开发 编程 coding development kaifa biancheng kfbc",
     GAME: "游戏 game youxi yx",
+    FINANCE: "财经 金融 股票 行情 资讯 finance caijing jinrong gupiao hangqing",
 }
 # Don't make every utility match 输入法 or every downloader match 网盘.
 _TOPIC_WORDS = {
@@ -69,9 +73,10 @@ def _add(groups, rows):
 
 _add((OFFICE,), (
     ("onlyoffice", "文档套件", "ONLY OFFICE ONLYOFFICE Desktop Editors 文档套件 办公套件 办公文档 表格 演示"),
+    ("shimo-office", "本地文档编辑", "石墨Office Shimo Office shimoffice 石墨办公 单机办公 Linux"),
     ("siyuan", "双链笔记与知识库", "思源笔记 思源 双链笔记 笔记管理 Markdown siyuan siyuanbiji sybj"),
     ("typora", "Markdown 编辑器", "Markdown 编辑器 文档编辑 文稿写作 Markdown 写作 typora"),
-    ("wps", "金山办公", "WPS Office 办公 wps办公 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
+    ("wps", "金山办公", "WPS Office 办公 wps办公 金山WPS WPS金山 金山软件 金山文档 表格 演示 文字 jinshan jinshanbangong jsbg kingsoft"),
     ("papyrus", "文档工作台", "文档 表格 PDF 演示 文稿"),
     ("libreoffice", "开源办公套件", "文字 文档 表格 幻灯片 演示 Writer Calc Impress"),
     ("foxit", "PDF 阅读与处理", "福昕 阅读器 fuxin fx"),
@@ -89,6 +94,11 @@ _add((OFFICE,), (
 ))
 _add((OFFICE, TEAM), (
     ("tencent-docs", "在线协作文档", "腾讯文档 腾讯表格 tencent docs tengxunwendang txwd"),
+    ("dingtalk-docs", "在线文档与团队知识库", "钉钉文档 钉钉表格 钉钉云文档 dingdingwendang ddwd"),
+    ("feishu-docs", "在线文档与协作表格", "飞书文档 飞书云文档 飞书表格 feishuwendang fswd"),
+    ("kingsoft-docs", "在线协作文档", "金山文档 WPS云文档 金山云文档 kdocs jinshanwendang jswd"),
+    ("shimo-docs", "在线协作文档", "石墨文档 石墨表格 Shimo shimowendang smwd"),
+    ("yuque", "文档与团队知识库", "语雀 蚂蚁知识库 Yuque yuque yq"),
     ("drawio-desktop", "流程图绘制", "流程图 思维导图 diagrams.net"),
 ))
 _add((CHAT,), (
@@ -98,15 +108,15 @@ _add((CHAT,), (
 ))
 _add((TEAM, CHAT), (
     ("wecom", "企业通讯与协作", "企业微信 企微 企业沟通 qiyeweixin qywx qiwei wxwork"),
-    ("feishu", "团队沟通与协作文档", "飞书 字节跳动 Lark feishu fs"),
-    ("dingtalk", "团队沟通与考勤", "钉钉 阿里 DingTalk dingding dd"),
+    ("feishu", "团队沟通与协作文档", "飞书 飞书Lark 字节跳动 Lark feishu fs"),
+    ("dingtalk", "团队沟通与考勤", "钉钉 钉钉DingTalk 阿里 DingTalk dingding dd"),
 ))
 _add((TEAM,), (
     ("tencent-meeting", "在线会议与屏幕共享", "腾讯会议 腾讯开会 VooV Meeting wemeet tengxunhuiyi txhy"),
     ("zoom", "视频会议", "在线会议 开会"),
 ))
 _add((AI, OFFICE), (
-    ("workbuddy", "腾讯 AI 办公助手", "腾讯 办公 智能助手 work buddy wb tengxun bangongzhushou"),
+    ("workbuddy", "腾讯 AI 办公助手", "腾讯 腾讯WorkBuddy tengxunworkbuddy 办公 智能助手 work buddy wb tengxun bangongzhushou"),
     ("qwenwork", "千问办公", "通义千问 阿里 qwen work qianwenbangong qwbg"),
     ("ima", "腾讯智能知识库", "腾讯 知识库 ima.copilot"),
 ))
@@ -116,11 +126,19 @@ _add((AI,), (
     ("kimi", "智能助手", "月之暗面 智能问答"),
     ("doubao", "智能助手", "豆包 字节跳动 doubao db"),
     ("deepseek", "智能问答", "深度求索 深度搜索 shenduqiusuo sdqs"),
+    ("deepseek-harness", "智能任务与本地工作区", "DeepSeek Harness DSH 深度求索 Harness 智能任务 deepseekharness"),
+    ("kimi-code", "智能编程", "Kimi Code Desktop 月之暗面 编程 AI 编程 kimicode"),
     ("qianwen", "智能问答", "千问 通义千问 qwen tongyiqianwen tyqw"),
+))
+_add((FINANCE,), (
+    ("eastmoney", "公开行情与财经资讯", "东方财富 东财 Eastmoney dongfangcaifu dfcf 行情中心"),
+    ("tonghuashun", "行情软件", "同花顺 10jqka tonghuashun ths"),
+    ("dazhihui", "金融信息软件", "大智慧 dazhihui DZH"),
+    ("tongdaxin", "行情软件", "通达信 tongdaxin TDX"),
 ))
 _add((REMOTE,), (
     ("uuyc", "网易远程控制", "网易UU远程 UU远控 网易远程 网易UU uuyuancheng wangyiuuyuancheng netease"),
-    ("todesk", "远程桌面", "远程控制 to desk td"),
+    ("todesk", "远程桌面", "远程控制 ToDesk远程 to desk td"),
     ("sunlogin", "远程控制", "贝锐 向日葵 贝锐向日葵 xiangrikui xrk oray"),
     ("remmina", "远程桌面", "RDP VNC SSH"),
     ("x2goclient", "远程桌面", "X2Go Linux 桌面"),
@@ -133,7 +151,12 @@ _add((CLOUD, CHAT), (
 _add((CLOUD,), (
     ("baidunetdisk", "网盘存储与分享", "百度网盘 百度云 百度云盘 baiduwangpan bdwp baiduyun baidu netdisk"),
     ("alipan", "网盘存储与分享", "阿里云盘 阿里网盘 aliyundrive aliyunpan alyp 阿里巴巴"),
-    ("quark", "网盘存储与分享", "夸克网盘 夸克云盘 kuake kuakewangpan kkwp kk"),
+    ("quark", "网盘存储与分享", "夸克网盘 夸克云盘 kuake kuakewangpan quark drive quarkdrive kkwp kk"),
+    ("uc-drive", "网盘存储与分享", "UC网盘 UC云盘 uc drive ucdrive ucwangpan ucwp"),
+    ("weiyun", "网盘存储与分享", "腾讯微云 微云 腾讯网盘 微云网盘 weiyun tengxunweiyun txwy"),
+    ("115life", "网盘存储与分享", "115生活 115网盘 115云盘 115life 115wangpan"),
+    ("china-mobile-cloud", "网盘存储与分享", "中国移动 云盘 移动云盘 移动彩云 和彩云 139云盘 zhongguoyidongyunpan yidongyunpan ydcaiyun hecaiyun"),
+    ("123-cloud", "网盘存储与分享", "123网盘 123云盘 一二三云盘 123pan 123wangpan 123yunpan yiersanyunpan"),
     ("nutstore", "网盘同步", "坚果云 坚果网盘 jianguoyun jgy"),
     ("tianyi-cloud", "网盘存储与分享", "中国电信 天翼云盘 tianyiyunpan tyyp cloud189"),
     ("thunder", "下载管理", "迅雷 xunlei xl"),
@@ -170,6 +193,10 @@ _add((BROWSER,), (
     ("microsoft-edge", "微软浏览器", "微软 Microsoft Edge weiruan"),
     ("firefox-esr", "火狐浏览器", "Firefox 火狐 huohu hh"),
     ("ming-browser", "网页浏览", "若蘅 若衡 若恒 ruoheng rh"),
+    ("quark-browser", "网页浏览", "夸克 夸克AI浏览器 kuake kuakeliulanqi quark quarkbrowser kuakebrowser"),
+    ("qq-browser", "网页浏览", "QQ浏览器 腾讯浏览器 qqbrowser qqliulanqi"),
+    ("360-secure-browser", "网页浏览", "360安全浏览器 360浏览器 360liulanqi 360anquanliulanqi"),
+    ("uc-browser", "网页浏览", "UC浏览器 uc browser ucbrowser ucliulanqi"),
 ))
 _add((TOOLS,), (
     ("sogou-pinyin", "拼音输入法", "搜狗输入法 搜狗拼音 sougou sougoushurufa sogoupinyin sogoushurufa sg sgsrf"),
@@ -202,12 +229,18 @@ _add((LEARN,), (
     ("zhihuishu", "在线课程", "智慧树 知到 zhs zhidao"),
     ("youdao-dict", "词典与翻译", "网易有道词典 有道翻译 youdaocidian ydcd fanyi"),
 ))
+_add((LEARN, DEV), (
+    ("thonny", "Python 编程入门", "Python 编程入门 Python 教学 入门编程 Python 编辑器"),
+))
 _add((DESIGN,), (
     ("meitu", "图片美化", "美图秀秀 美图 meituxiuxiu mtxx 修图"),
     ("blender", "三维建模与渲染", "Blender 三维建模 3D建模 三维动画 3D动画 渲染 sanweijianmo"),
     ("pixso", "协同设计", "Pixso 界面设计 UI设计 协同设计 原型设计"),
     ("zwcad", "工程制图", "中望CAD 中望 CAD 二维CAD 工程制图 图纸 DWG zhongwangcad zwcad"),
     ("jianying", "视频剪辑", "剪映 剪映专业版 jianying jy"),
+    ("kdenlive", "视频剪辑", "非线性剪辑 多轨剪辑 剪辑视频 视频编辑 kdenlive"),
+    ("librecad", "二维工程制图", "DXF 制图 二维CAD 工程制图 LibreCAD"),
+    ("lceda-pro", "电子原理图与 PCB 设计", "嘉立创EDA 嘉立创EDA专业版 立创EDA LCEDA 板级设计 PCB"),
     ("audacity", "音频编辑", "录音 音乐剪辑"),
     ("obs-studio", "录屏与直播", "录制视频 直播推流 luping"),
     ("inkscape", "矢量绘图", "插画 SVG"),
@@ -304,6 +337,7 @@ _CATEGORY_MAP = {
         (DESIGN, "图像 设计 图形 Graphics Image_Graphics Photography Art"),
         (DEV, "开发 编程 Development IDE"),
         (GAME, "Game Games"),
+        (FINANCE, "财经 金融 Finance"),
     ) for word in (group, *words.split())
 }
 
@@ -370,7 +404,7 @@ _GENERIC = {
     OFFICE: "办公与文档", CHAT: "聊天与社交", TEAM: "会议与协作", AI: "智能工具",
     REMOTE: "远程控制", CLOUD: "文件传输", MEDIA: "影音娱乐", BROWSER: "浏览器",
     TOOLS: "实用工具", LEARN: "学习教育", DESIGN: "创作设计", DEV: "开发工具",
-    GAME: "游戏", OTHER: "其他应用",
+    GAME: "游戏", FINANCE: "财经行情", OTHER: "其他应用",
 }
 
 
@@ -410,6 +444,13 @@ _DESCRIPTIONS = {
     "alipan": "管理、下载与分享云端文件",
     "nutstore": "在多台设备间同步文件夹",
     "quark": "存储、浏览与下载云端文件",
+    "uc-drive": "管理云端文件与分享链接",
+    "weiyun": "存储、预览和分享云端文件",
+    "115life": "管理网盘文件与下载任务",
+    "quark-browser": "浏览网页与搜索内容",
+    "qq-browser": "浏览网页与管理标签页",
+    "360-secure-browser": "面向办公和信创环境的浏览器",
+    "uc-browser": "搜索内容与阅读网页",
     "xmind": "绘制思维导图，整理思路",
     "youdao-dict": "查词、翻译与语言学习",
     "cocomusic": "管理和播放本地音乐",
