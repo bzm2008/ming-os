@@ -22,6 +22,32 @@ import threading
 import time
 import urllib.parse
 
+def _sound_feedback_module():
+    """Optional native session audio; predecessor/partial installs stay silent."""
+    try:
+        source = pathlib.Path(__file__).resolve()
+        local = source.parents[1] / "desktop/shell"
+        base = local if (local / "ming_shell/sound_events27.py").is_file() else pathlib.Path("/usr/lib/ming-os")
+        if not (base / "ming_shell/sound_events27.py").is_file():
+            return None
+        if str(base) not in sys.path:
+            sys.path.insert(0, str(base))
+        from ming_shell import sound_events27
+        return sound_events27
+    except (ImportError, OSError, RuntimeError, AttributeError):
+        return None
+
+
+def _optional_feedback(event):
+    try:
+        module = _sound_feedback_module()
+        if module is not None:
+            module.request(event)
+    except Exception:
+        # Feedback is deliberately not a prerequisite for the user's task.
+        pass
+
+
 def _unlink_if_exists(path):
     """Python 3.6 compatible _unlink_if_exists(Path).
 
@@ -2166,6 +2192,8 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
     phase = "loading"
     reviewed = None
     approval = None
+    reviewed_identity = None
+    started_at = None
 
     def can_submit():
         return (phase == "review" and not controller.live_mode()
@@ -2202,7 +2230,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         feedback.set_visible(bool(message))
 
     def inspected(detail, stamp, error, plan=None, issue=""):
-        nonlocal reviewed, phase, approval
+        nonlocal reviewed, phase, approval, reviewed_identity
         if phase != "loading":
             return False
         if error:
@@ -2215,6 +2243,7 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
             confirm.set_sensitive(True)
             return False
         reviewed = stamp
+        reviewed_identity = (detail.get("package"), detail.get("version"))
         source = pathlib.Path(detail["path"])
         name.set_text("安装 WPS Office（金山办公）" if wps_transfer else "安装 " + detail["package"])
         name.set_tooltip_text(detail["package"])
@@ -2288,9 +2317,10 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
         return False
 
     def inspect():
-        nonlocal phase, approval
+        nonlocal phase, approval, reviewed_identity
         phase = "loading"
         approval = None
+        reviewed_identity = None
         risk_ack.set_visible(False)
         risk_ack.set_active(False)
         office_warning.set_visible(False)
@@ -2356,16 +2386,19 @@ def _present_local_deb(window, controller, path, standalone=False, wps_transfer=
             set_status(message, "deb-accent" if outcome == "complete" else "deb-error")
             cancel.set_label("完成")
             confirm.set_visible(False)
+            if local_sound_completion(result, reviewed_identity, started_at):
+                _optional_feedback("task-complete")
         return False
 
     def submit(_button):
-        nonlocal phase
+        nonlocal phase, started_at
         if phase in ("inspection_failed", "dependency_failed"):
             inspect()
             return
         if not can_submit():
             return
         phase = "installing"
+        started_at = time.monotonic()
         risk_ack.set_sensitive(False)
         dialog.set_can_close(False)
         for button in (cancel, confirm, close):
@@ -3076,6 +3109,23 @@ def _low_memory():
         return False
 
 
+# No tone for immediate UI actions or for entering an authorization prompt.
+LONG_SOUND_SECONDS = 3.0
+
+
+def _long_enough(started_at):
+    return isinstance(started_at, (int, float)) and time.monotonic() - started_at >= LONG_SOUND_SECONDS
+
+
+def local_sound_completion(result, reviewed_identity, started_at):
+    return bool(isinstance(result, dict) and result.get("ok") is True
+                and result.get("action") == "install" and result.get("installed") is True
+                and result.get("state") == "installed"
+                and isinstance(reviewed_identity, tuple) and all(reviewed_identity)
+                and reviewed_identity == (result.get("package"), result.get("version"))
+                and _long_enough(started_at))
+
+
 def completed_installation(item, result):
     """Only update the visible product from its own confirmed dpkg state."""
     state = result.get("installed_state")
@@ -3093,8 +3143,9 @@ def completed_installation(item, result):
 
 class StoreJobs:
     """Serialize authorizations. A paused download relinquishes its place."""
-    def __init__(self, controller, dispatch, changed, schedule=None):
+    def __init__(self, controller, dispatch, changed, schedule=None, completed_sound=None):
         self.schedule = schedule
+        self.completed_sound = completed_sound
         self.controller = controller
         self.dispatch = dispatch
         self.changed = changed
@@ -3156,10 +3207,24 @@ class StoreJobs:
             self._publish(job)
             self._advance()
             return
+        # Bind feedback to a genuine successful install/update result for
+        # this active job. Do not sonify refresh-warning, unrelated/missing
+        # state, cancellation, download-only, duplicate, or a closed Store.
+        sound_ok = (not self.closed and self.active is job
+                    and job["action"] in ("install", "update")
+                    and result.get("action") == job["action"]
+                    and result.get("state") == "succeeded"
+                    and completed_installation(job["item"], result) is not None
+                    and _long_enough(job.get("sound_started_at")))
         job["result"] = dict(result, action=job["action"])
         job["state"] = result.get("state", "failed")
         job["label"] = operation_presentation(job["result"])["message"]
         self._publish(job)
+        if sound_ok and self.completed_sound is not None:
+            try:
+                self.completed_sound("task-complete")
+            except Exception:
+                pass
         job["notify"] = None
         if self.active is job:
             self.active = None
@@ -3219,6 +3284,7 @@ class StoreJobs:
         if not job:
             return
         self.active = job
+        job["sound_started_at"] = time.monotonic()
         job["pause_requested"] = threading.Event()
         item = job["item"]
         self._progress(job, {"state": "resolving"})
@@ -3668,7 +3734,8 @@ def _build_window(application, controller, initial_query="", local_deb=None):
     def deliver_job(callback, *args):
         return GLib.idle_add(callback, *args, priority=GLib.PRIORITY_DEFAULT)
 
-    jobs = StoreJobs(controller, deliver_job, job_changed, GLib.timeout_add_seconds)
+    jobs = StoreJobs(controller, deliver_job, job_changed, GLib.timeout_add_seconds,
+                     completed_sound=_optional_feedback)
 
     def dependency_dialog(packet, answer=None):
         policy = controller.core.install_review()

@@ -40,7 +40,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk   # noqa: E402
 from . import components_model as components_mod  # noqa: E402
 from . import crash as crash_mod
 from . import dock_settings27
-from . import sounds27
+from . import sounds27, sound_events27
 from .hotkeys27 import MediaKeys
 from .levels27 import AudioRoutes
 from . import shell_model as shell_model_mod   # noqa: E402
@@ -242,6 +242,9 @@ class ShellApplication(Gtk.Application):
         self._osd_monitor = None
         self._osd_request_path = None
         self._media_keys = MediaKeys(lambda *args: GLib.idle_add(*args), self._show_control)
+        self._storage_cues = sound_events27.StorageCueController(
+            lambda: sound_events27.ExternalStorageCues(
+                Gio.VolumeMonitor.get(), GLib.timeout_add, GLib.source_remove))
         self._routes = AudioRoutes(
             report=lambda state: GLib.idle_add(self._show_control, "volume", state),
             route_changed=lambda state: GLib.idle_add(self._refresh_control, "volume", state))
@@ -286,6 +289,9 @@ class ShellApplication(Gtk.Application):
         self.startup_done = True
         self._refresh_ready()
         sounds27.play_async("login")
+        # Existing session, single owner of storage feedback. Do not even
+        # instantiate a volume monitor if this account has not opted in.
+        self._storage_cues.configure(sounds27.read_preferences())
 
     def _restore_upgraded_wallpaper(self):
         # Never decode, wait on a detached disk, or import GTK/Pillow workers
@@ -379,6 +385,7 @@ class ShellApplication(Gtk.Application):
                 return
             # 缩略图读取由低优先级 idle 回调执行，不等 CSS 防抖结束再取消。
             self._apply_desktop_effects(oobe_launch_mod.read_settings())
+            self._storage_cues.configure(sounds27.read_preferences())
             now = int(time.monotonic() * 1000)
             if self._theme_gate.note_change(now):
                 GLib.timeout_add(tokens_mod.DEBOUNCE_MS, self._fire_theme_swap)
@@ -485,6 +492,7 @@ class ShellApplication(Gtk.Application):
     def do_shutdown(self):
         self._media_keys.stop()
         self._routes.stop()
+        self._storage_cues.stop()
         if self._osd_monitor is not None:
             self._osd_monitor.cancel()
         if self._osd is not None:

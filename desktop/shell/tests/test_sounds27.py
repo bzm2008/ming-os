@@ -69,6 +69,50 @@ class SystemSounds(unittest.TestCase):
         self.assertEqual('no-output', self.engine.play('test')['status'])
         self.player.assert_not_called()
 
+    def test_optional_events_are_independent_opt_in_and_rechecked(self):
+        expected = {
+            'screenshot': 'sound_screenshot',
+            'storage-ready': 'sound_storage_ready',
+            'storage-ejected': 'sound_storage_ejected',
+            'task-complete': 'sound_task_complete',
+        }
+        self.assertEqual(expected, sounds27.OPTIONAL_EVENTS)
+        for event, setting in expected.items():
+            self.settings = {}
+            self.assertEqual('event-disabled', self.engine.play(event)['status'])
+            self.settings = {'audio': {setting: 'true'}}
+            self.assertEqual('event-disabled', self.engine.play(event)['status'])
+            self.settings = {'audio': {setting: True}}
+            for other in expected:
+                result = self.engine.play(other)
+                self.assertEqual('played' if other == event else 'event-disabled', result['status'])
+            self.settings['audio']['system_sounds'] = False
+            self.assertEqual('disabled', self.engine.play(event)['status'])
+        self.settings = {'audio': {'sound_screenshot': True}, 'notifications': {'dnd': True}}
+        self.assertEqual('dnd', self.engine.play('screenshot')['status'])
+        self.settings['notifications']['dnd'] = False
+        self.state = pulse(muted=True)
+        self.assertEqual('muted', self.engine.play('screenshot')['status'])
+        self.state = pulse()
+        self.engine.preferences = Mock(side_effect=[
+            {'audio': {'sound_screenshot': True}}, {'audio': {'sound_screenshot': False}}])
+        self.assertEqual('event-disabled', self.engine.play('screenshot')['status'])
+
+    def test_long_login_holds_cross_process_lock_for_notifications_and_volume(self):
+        # The lock models actual running 1.93 second playback. It is shared by
+        # application processes; a final volume cue retries then yields.
+        self.settings = {'audio': {'sound_task_complete': True}}
+        fd = self.engine._locked(self.engine._directory())
+        try:
+            for event in ('notify', 'warning', 'task-complete', 'volume'):
+                self.assertEqual('busy', self.engine.play(event)['status'])
+            self.player.assert_not_called()
+            self.assertEqual(5, self.sleep.call_count)
+        finally:
+            os.close(fd)
+        self.assertEqual('played', self.engine.play('login')['status'])
+        self.assertEqual('already-played', self.engine.play('login')['status'])
+
     def test_login_claim_survives_new_engine_and_skipped_login(self):
         self.assertEqual('played', self.engine.play('login')['status'])
         other = sounds27.SoundEngine(preferences=lambda: {}, output=lambda: pulse(),
@@ -157,6 +201,32 @@ class CueDispatch(unittest.TestCase):
         dispatch.schedule('notify')
         self.assertTrue(done.wait(2))
         self.assertEqual(['volume', 'warning'], observed)
+
+    def test_delayed_optional_and_volume_feedback_is_not_replayed_after_long_login(self):
+        playing = threading.Event()
+        release = threading.Event()
+        observed = []
+        class Engine:
+            def runtime(self):
+                return object()
+            def play(self, event):
+                observed.append(event)
+                if event == 'login':
+                    playing.set()
+                    release.wait(3)
+        dispatch = sounds27.CueDispatcher(Engine())
+        self.assertTrue(dispatch.schedule('login'))
+        self.assertTrue(playing.wait(1))
+        dispatch.schedule('volume')
+        dispatch.schedule('screenshot')
+        # These are now stale after the login cue occupied the single worker.
+        time.sleep(sounds27.MAX_FEEDBACK_LATENCY + sounds27.VOLUME_DELAY + .1)
+        release.set()
+        deadline=time.monotonic()+2
+        while dispatch.worker is not None and time.monotonic()<deadline:
+            time.sleep(.01)
+        self.assertIsNone(dispatch.worker)
+        self.assertEqual(['login'], observed)
 
     def test_notification_policy_respects_dedup_suppression_and_critical(self):
         model = notify_model.NotificationModel()

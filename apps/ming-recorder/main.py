@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 from contextlib import ExitStack
 import logging
+import sys
 import threading
 import time
 from datetime import datetime
@@ -26,6 +27,32 @@ from lib.portal import CaptureCancelled, explicit_x11
 from lib.profiles import PROFILES
 from lib.screenshot import save_screenshot
 from lib.timeline import FPS, MAX_CLIPS, MltBackend, Timeline
+
+def _sound_feedback_module():
+    """Optional native session audio; predecessor/partial installs stay silent."""
+    try:
+        source = Path(__file__).resolve()
+        local = source.parents[2] / "desktop/shell"
+        base = local if (local / "ming_shell/sound_events27.py").is_file() else Path("/usr/lib/ming-os")
+        if not (base / "ming_shell/sound_events27.py").is_file():
+            return None
+        if str(base) not in sys.path:
+            sys.path.insert(0, str(base))
+        from ming_shell import sound_events27
+        return sound_events27
+    except (ImportError, OSError, RuntimeError, AttributeError):
+        return None
+
+
+def _optional_feedback(event):
+    try:
+        module = _sound_feedback_module()
+        if module is not None:
+            module.request(event)
+    except Exception:
+        # Feedback is deliberately not a prerequisite for the user's task.
+        pass
+
 
 APP_ID = 'org.mingos.Recorder'
 RECORD_DIR = Path(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_VIDEOS) or Path.home() / 'Videos') / 'Ming Recorder'
@@ -636,6 +663,9 @@ class Recorder(Gtk.Application):
         threading.Thread(target=work, daemon=True).start()
 
     def screenshot_finished(self, path, error=None):
+        # Only this user-initiated capture worker can provide a published path.
+        # A repeated callback, cancellation or error cannot announce success.
+        capture = self.screenshot_cancel
         self.screenshot_cancel = None
         if error:
             self.status.set_text('截图失败')
@@ -650,6 +680,12 @@ class Recorder(Gtk.Application):
             except GLib.Error as error:
                 self.status.set_text('已保存')
                 self.show_error(f'截图已保存，但无法显示预览：{path}', str(error))
+            if capture is not None and not capture.is_set():
+                try:
+                    if Path(path).is_file():
+                        _optional_feedback('screenshot')
+                except OSError:
+                    pass
         else:
             self.status.set_text('已取消')
             self.message.set_text('已取消，未保存截图。')
