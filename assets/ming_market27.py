@@ -219,12 +219,18 @@ _add((LEARN,), (
     ("zhihuishu", "在线课程", "智慧树 知到 zhs zhidao"),
     ("youdao-dict", "词典与翻译", "网易有道词典 有道翻译 youdaocidian ydcd fanyi"),
 ))
+_add((LEARN, DEV), (
+    ("thonny", "Python 编程入门", "Python 编程入门 Python 教学 入门编程 Python 编辑器"),
+))
 _add((DESIGN,), (
     ("meitu", "图片美化", "美图秀秀 美图 meituxiuxiu mtxx 修图"),
     ("blender", "三维建模与渲染", "Blender 三维建模 3D建模 三维动画 3D动画 渲染 sanweijianmo"),
     ("pixso", "协同设计", "Pixso 界面设计 UI设计 协同设计 原型设计"),
     ("zwcad", "工程制图", "中望CAD 中望 CAD 二维CAD 工程制图 图纸 DWG zhongwangcad zwcad"),
     ("jianying", "视频剪辑", "剪映 剪映专业版 jianying jy"),
+    ("kdenlive", "视频剪辑", "非线性剪辑 多轨剪辑 剪辑视频 视频编辑 kdenlive"),
+    ("librecad", "二维工程制图", "DXF 制图 二维CAD 工程制图 LibreCAD"),
+    ("lceda-pro", "电子原理图与 PCB 设计", "嘉立创EDA 嘉立创EDA专业版 立创EDA LCEDA 板级设计 PCB"),
     ("audacity", "音频编辑", "录音 音乐剪辑"),
     ("obs-studio", "录屏与直播", "录制视频 直播推流 luping"),
     ("inkscape", "矢量绘图", "插画 SVG"),
