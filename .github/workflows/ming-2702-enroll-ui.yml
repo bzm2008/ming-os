@@ -33,7 +33,9 @@ jobs:
             owner-ui bash -euc '
               ulimit -c 0
               mkdir -m700 "$HOME" "$XDG_RUNTIME_DIR"
-              # SHELL_SIGTERM_TEST
+              set -o pipefail
+              timeout -k 2s 40s python3 -B -m unittest discover -s desktop/shell/tests -p test_crash.py -v 2>&1 | tee /proof/termination.txt
+              grep -Eq "^test_real_glib_sigterm_clears_marker_but_sigkill_retains_it.*ok$" /proof/termination.txt
               GTK_A11Y=atspi LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh timeout -k 4s 100s \
                 xvfb-run -a -s "-screen 0 1280x800x24 -nolisten tcp" dbus-run-session -- \
                 /usr/bin/python3 -IB tools/qa/enroll2702/ui/check.py
@@ -43,6 +45,8 @@ jobs:
         if: always()
         with:
           name: ming2702-owner-ui
-          path: ${{ runner.temp }}/owner-ui/controls.json
+          path: |
+            ${{ runner.temp }}/owner-ui/controls.json
+            ${{ runner.temp }}/owner-ui/termination.txt
           retention-days: 7
           if-no-files-found: warn
