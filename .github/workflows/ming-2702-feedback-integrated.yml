@@ -44,6 +44,8 @@ jobs:
             tools/iso27
             tools/iso27-apps
             tools/qa/beta-audit27
+            tools/qa/brands27
+            tools/qa/desktop-pairs27
             modules
       - name: Parse exact changed Python and shell; verify old release gates and source contracts
         shell: bash
