@@ -126,7 +126,10 @@ class NotificationTickTest(unittest.TestCase):
             return SimpleNamespace(start=lambda: self.work.append(target))
 
         patches = [
-            patch.object(self.module.threading, "Thread", worker),
+            # Replace this module's reference only. Patching threading.Thread
+            # globally also intercepts the independent audio dispatcher.
+            patch.object(self.module, "threading", SimpleNamespace(Thread=worker)),
+            patch.object(self.module.sounds27, "play_async"),
             patch.object(self.module.GLib, "idle_add", create=True,
                          new=lambda *args: self.callbacks.append(args)),
             patch.object(session27, "_exchange", return_value={

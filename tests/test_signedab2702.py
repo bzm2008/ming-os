@@ -18,6 +18,9 @@ HERE = ROOT / "tools/qa/signedab2702"
 @pytest.fixture
 def qa(monkeypatch):
     monkeypatch.setattr(sys, "path", list(sys.path))
+    # A combined test session may already have imported ostree2701/run.py.
+    # The isolated VM entry point always resolves tools/vm27/run.py.
+    monkeypatch.delitem(sys.modules, "run", raising=False)
     spec = importlib.util.spec_from_file_location("signedab2702_probe", HERE / "probe.py")
     probe = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(probe)
