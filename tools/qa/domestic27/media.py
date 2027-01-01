@@ -16,6 +16,8 @@ HERE = Path(__file__).resolve().parent
 AUDIT = runpy.run_path(str(HERE / "audit.py"))
 require = AUDIT["require"]
 BRANCH = "refs/heads/codex/ming-os-27-release"
+EXACT_BRANCH = "refs/heads/dot/2702-app-exact-validation-20270101"
+EXACT_ISO = "52952548523 5669ed59e2f33d0004cc076e3dfb1892e824be9c 74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a 1860415488"
 # Only explicitly reviewed command lines and consecutive versions. No remote
 # control, license gates, shell wrappers or sandbox-disabling launchers.
 PILOT = {
@@ -246,10 +248,14 @@ def prepare(app_id, root, static=False):
             and os.environ.get("GITHUB_ACTIONS") == os.environ.get("CI") == "true"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
-            and os.environ.get("GITHUB_REF") == BRANCH and root.resolve() == root
+            and (os.environ.get("GITHUB_REF") == BRANCH or
+                 (os.environ.get("GITHUB_REF") == EXACT_BRANCH and app_id == "motrix" and not static))
+            and root.resolve() == root
             and root.is_dir() and root.stat().st_uid == os.getuid() and not list(root.iterdir()), "isolated runner")
     selection = request(HERE.parents[1] / "vm27/domestic-request")
     require((selection.get("mode") == "static") == static and app_id in selection["apps"], "scope")
+    if os.environ.get("GITHUB_REF") == EXACT_BRANCH:
+        require(selection.get("image") == EXACT_ISO and selection["static_run"] == 52522352495, "exact release scope")
     app, releases, data = plan(app_id)
     report = dict(plan=data, metadata_verified=False, publisher_signature_verified=False,
                   source_license_hashes_verified=False, host_executed_packages=False,

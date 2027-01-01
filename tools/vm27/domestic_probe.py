@@ -8,9 +8,10 @@ import shutil
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 import domestic_guest as guest
-from initial_owner import bind_fixture, username
+from initial_owner import bind_fixture, fixture_paths, username
 from update_fixture import appliance, identity, require
 
 
@@ -383,6 +384,12 @@ def complete(report):
 
 
 def exercise_domestic(vm, secret):
+    require(bool(vm.fresh_owner)==(vm.report["version"]=="27.0.1"),"installed account identity")
+    with fixture_paths(vm,(guest,("HOME","MARKER","JOURNAL"))):
+        exercise_bound(vm,secret)
+
+
+def exercise_bound(vm, secret):
     import owner_probe
     import run
     owner_probe.bound(vm, "installed")
@@ -422,10 +429,12 @@ def main(folder, app):
     import owner_probe
     import run
     from update_gui import ocr
-    from unittest.mock import patch
 
     require(owner_probe.ci_only() and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "CI only")
     selected = MEDIA["request"](HERE / "domestic-request")
+    if os.environ.get("GITHUB_REF") == MEDIA["EXACT_BRANCH"]:
+        require(app=="motrix" and selected.get("image")==MEDIA["EXACT_ISO"]
+                and selected.get("static_run")==52522352495,"exact release scope")
     require(selected.get("mode") != "static" and app in selected["apps"], "selection")
     _, _, plan = MEDIA["plan"](app)
     media = folder / "media"

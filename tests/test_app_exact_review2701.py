@@ -10,6 +10,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/'tools/vm27'), str(ROOT/'tools/qa/localbrands27'), str(ROOT/'tools/qa/office-guest27')]
 import candidate_identity as identity
+import domestic_probe
 import office_host
 import pair_host
 import pair_contract
@@ -21,7 +22,9 @@ class ExactReview(unittest.TestCase):
     def test_final_record_fixed(self):
         self.assertEqual(pair_contract.EXACT_RELEASE, identity.ECOLOGY_RELEASE_PIN)
         self.assertIn(f'refs/heads/{REF}', identity.ECOLOGY_QA_REFS)
-        self.assertEqual(office_host.case.request(office_host.HERE/'request.json')['image'], identity.ECOLOGY_RELEASE_PIN)
+        motrix=domestic_probe.MEDIA['request'](domestic_probe.HERE/'domestic-request')
+        self.assertEqual((motrix['image'],motrix['apps'],motrix['static_run']),
+                         (identity.ECOLOGY_RELEASE_PIN,['motrix'],52522352495))
         original = pair_contract.request(pair_host.HERE/'guest-request')
         self.assertEqual(original['apps'], ['115life'])
         self.assertEqual(original['image'], identity.ECOLOGY_RELEASE_PIN)
@@ -61,14 +64,17 @@ class ExactReview(unittest.TestCase):
         self.assertNotIn('/home/ming/.config',pair_host.MIME_ROOTS)
 
     def test_workflows_artifacts_are_only_bounded_evidence(self):
-        for brand in ('115life','siyuan'):
+        for brand in ('115life','motrix'):
             text=(ROOT/f'.github/workflows/ming-2701-{brand}-exact-qa.yml').read_text()
             self.assertIn(f'branches: [{REF}]',text)
             self.assertIn(identity.ECOLOGY_RELEASE_PIN,text)
             self.assertIn('sha256sum --check --strict',text)
             self.assertIn('unshare --net -- env -i',text)
             self.assertIn('persist-credentials: false',text)
-            self.assertIn('.release_hold and .release_approved==false',text)
+            if brand=='115life':
+                self.assertIn('.release_hold and .release_approved==false',text)
+            else:
+                self.assertIn('.online_store_tested==false',text)
             exported=text.split('uses: actions/upload-artifact@')[1]
             for forbidden in ('.deb','.iso','.qcow','.serial','.log','plan.json','/packets'):
                 self.assertNotIn(forbidden,exported)
