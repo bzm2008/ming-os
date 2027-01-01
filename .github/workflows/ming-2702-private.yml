@@ -59,7 +59,8 @@ jobs:
             -e MING_BUILD_REPOSITORY="$GITHUB_REPOSITORY" -e MING_BUILD_RUN="$GITHUB_RUN_ID" \
             -e MING_BUILD_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
             -v "$RUNNER_TEMP/media27:/src:ro" -v "$RUNNER_TEMP/base27:/cache:ro" \
-            -v "$RUNNER_TEMP/media:/out" "$MING_BUILD_BASE" bash tools/iso27/build
+            -v "$RUNNER_TEMP/media:/out" "$MING_BUILD_BASE" \
+            bash -ec 'bash tools/iso27/build && python3 -IB tools/qa/private2702/release-files.py'
           jq -e --arg sha "$GITHUB_SHA" --arg ref "$GITHUB_REF" --arg run "$GITHUB_RUN_ID" '
             .embedded.version == "27.0.2" and .embedded.source_commit == $sha and .source_ref == $ref and
             .run == ($run | tonumber) and .embedded.profile == "release-candidate" and
@@ -119,8 +120,13 @@ jobs:
             ${{ runner.temp }}/media/SHA256SUMS
             ${{ runner.temp }}/media/sealed.sha256
             ${{ runner.temp }}/media/*-readback.json
-            ${{ runner.temp }}/media/sources/manifest.json
-            ${{ runner.temp }}/media/sources/boot-payloads.json
+            ${{ runner.temp }}/media/sources/**
+            ${{ runner.temp }}/media/partition/**
+            ${{ runner.temp }}/media/build-tools.txt
+            ${{ runner.temp }}/media/boot.txt
+            ${{ runner.temp }}/media/package-check.json
+            ${{ runner.temp }}/media/mac-compat-proof.json
+            ${{ runner.temp }}/media/squash-profile.json
           if-no-files-found: warn
           retention-days: 21
       - name: Prepare disposable firmware and disk readers on this runner
