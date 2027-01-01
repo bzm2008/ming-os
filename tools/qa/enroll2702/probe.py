@@ -1,0 +1,591 @@
+"""Offline 27.0.2 first-owner flow. Only a fixed-vocabulary JSON report leaves /tmp."""
+import copy
+import csv
+import io
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "vm27"))
+sys.path.insert(0, str(HERE))
+import code_rows
+import enroll_guest as guest
+import initial_owner
+import run
+from interaction_gui import move
+from owner_probe import frame, private_network
+from update_fixture import appliance, identity, require
+from update_gui import ocr
+
+ROOT = Path("/home/runner/work/_temp")
+BRANCH = "refs/heads/codex/ming-os-27-0-2"
+SIZE = (1280, 800)
+CARD = (250, 54, 1030, 744)
+DMI = "type=1,manufacturer=QEMU,product=Ming2702QA,version=enroll"
+OOBE = r"欢迎使用MingOS|稍后设置|选择桌面外观"
+BOOTS = ("live", "installed", "deferred", "unbound", "unbound-recovery", "protected",
+         "first-recovery", "incorrect-code", "reset", "new-password", "spent-code", "reuse-denied")
+CHECKS = ("skipped", "requested", "protected", "recovered")
+DESKTOP = r"我的存储|应用商店|若蘅浏览器|铭荼"
+
+
+def require_runner():
+    require(__debug__ and sys.flags.isolated and sys.platform == "linux" and os.geteuid() == 0
+            and os.getenv("GITHUB_REF") == BRANCH and os.getenv("GITHUB_REPOSITORY") == "bzm2008/ming-os"
+            and os.getenv("CI") == os.getenv("GITHUB_ACTIONS") == "true"
+            and os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+            and os.getenv("TEST_BUILT_2702") == "1" and os.getenv("LIBGUESTFS_BACKEND") == "direct"
+            and private_network() and Path("/dev/kvm").is_char_device()
+            and ROOT.resolve(strict=True) == ROOT, "offline hosted job only")
+
+
+def bind(build, profile):
+    require(build["version"] == "27.0.2" and build["source_commit"] == os.environ["GITHUB_SHA"]
+            and str(profile["run"]) == os.environ["GITHUB_RUN_ID"] and profile["source_ref"] == BRANCH
+            and profile["production_signed"] is False and profile["ship_authorized"] is False,
+            "wrong test build or job")
+
+
+class Machine(run.VM):
+    def boot(self, name, iso=None):
+        require_runner()
+        require(self.report["boots"] == list(BOOTS[:len(self.report["boots"])])
+                and BOOTS[len(self.report["boots"])] == name
+                and (name == "live") == (iso is not None)
+                and (iso is None or iso == ROOT / "media/ming-os-27.0.2-amd64.iso")
+                and identity(self) == self.build and self.memory == 2048 and self.firmware == "bios"
+                and self.disk_gib == 48 and self.fresh_owner and not self.flags,
+                "unexpected VM")
+        popen = run.subprocess.Popen
+
+        def launch(cmd, *args, **kw):
+            expected = [
+                "qemu-system-x86_64", "-machine", "q35,accel=kvm", "-cpu", "host", "-m", "2048",
+                "-smp", "4", "-vga", "std", "-display", "none", "-nic", "none", "-no-reboot",
+                "-device", "qemu-xhci", "-device", "usb-tablet", "-qmp",
+                f"unix:{self.monitor},server=on,wait=off", "-drive", f"file={self.disk},if=virtio,format=qcow2",
+                "-serial", f"file:{self.work}/{name}.serial"]
+            tail = ["-cdrom", str(iso), "-boot", "order=d"] if iso else ["-boot", "order=c"]
+            require(cmd == expected + tail, "unexpected drives, network or arguments")
+            # No serial transcripts. The disposable VM ID is identical across all boots.
+            return popen(expected[:-1] + ["null", "-smbios", DMI] + tail, *args, **kw)
+
+        with patch.object(run.subprocess, "Popen", launch):
+            super().boot(name, iso)
+        media = json.loads((self.out / f"{name}-media.json").read_bytes())
+        require(self.call("query-kvm")["enabled"] and media["network"] == "none"
+                and (iso or media["drives"] == [dict(name="disposable.qcow2", type="qcow2", readonly=False)]),
+                "boot did not use the isolated disk")
+        self.report["boots"].append(name)
+
+    def save(self, stage):
+        self.report["stage"] = stage
+        temp = self.report_path.with_suffix(".tmp")
+        with temp.open("x") as output:
+            json.dump(self.report, output, indent=2)
+        temp.replace(self.report_path)
+        print("Enrollment stage", stage, flush=True)
+
+
+def control(tsv, rect, label, scale):
+    """Match an entire OCR line, never a caption embedded in a warning or another button."""
+    rows = {}
+    for row in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
+        if row["level"] == "5" and row["text"] and row["text"].strip():
+            key = tuple(row[field] for field in ("page_num", "block_num", "par_num", "line_num"))
+            rows.setdefault(key, []).append(row)
+    points = []
+    for group in rows.values():
+        text = re.sub(r"\s+", "", "".join(row["text"] for row in group))
+        if label == "创建离线恢复码":
+            text = text.lstrip("□口[]")
+        if text != label:
+            continue
+        left = min(int(r["left"]) for r in group)
+        top = min(int(r["top"]) for r in group)
+        right = max(int(r["left"]) + int(r["width"]) for r in group)
+        bottom = max(int(r["top"]) + int(r["height"]) for r in group)
+        if (0 <= left < right <= scale * (rect[2] - rect[0])
+                and 0 <= top < bottom <= scale * (rect[3] - rect[1])
+                and 8 * scale <= bottom - top <= 32 * scale
+                and 14 * scale <= right - left <= 280 * scale):
+            points.append((rect[0] + (left + right) // (2 * scale),
+                           rect[1] + (top + bottom) // (2 * scale)))
+    require(len(points) <= 1, "ambiguous button")
+    return points[0] if points else None
+
+
+def observe(vm, inspect, timeout):
+    until = time.monotonic() + timeout
+    previous = None
+    while time.monotonic() < until:
+        time.sleep(.6)
+        image = frame(vm)
+        if image.size != SIZE:
+            previous = None
+            continue
+        result = inspect(image)
+        if result and result == previous:
+            return result
+        previous = result
+    raise TimeoutError("no stable observation")
+
+
+def wait_text(vm, check, timeout=45, rect=CARD):
+    def inspect(image):
+        for lang, mode in (("chi_sim+eng", 11), ("chi_sim", 6)):
+            result = check(ocr(image, rect, lang, mode, 2))
+            if result:
+                return result
+    return observe(vm, inspect, timeout)
+
+
+def owner_button(image, label):
+    # White on jade actions sometimes disappear in a page-wide OCR pass.
+    # Read the interior of the matching full-width GTK row independently.
+    if label not in ("我已保存", "返回登录", "以后再说", "继续进入桌面"):
+        return None
+    from PIL import ImageOps
+    primary = label in ("我已保存", "返回登录")
+    tone = (8, 115, 88) if primary else (235, 246, 242)
+    bands = code_rows.runs([all(image.getpixel((x, y)) == tone for x in (515, 765))
+                            for y in range(745)])
+    found = []
+    for top, bottom in bands:
+        if not (280 <= top and 32 <= bottom - top <= 65):
+            continue
+        rect = (538, top + 3, 742, bottom - 3)
+        source = ImageOps.invert(image) if primary else image
+        if ocr(source, rect, "chi_sim", 7, 4) == label:
+            found.append((640, (top + bottom)//2))
+    require(len(found) <= 1, "ambiguous owner action")
+    return found[0] if found else None
+
+
+def press(vm, label, rect=CARD, timeout=25):
+    def locate(image):
+        for mode in (11, 6):
+            point = control(ocr(image, rect, "chi_sim", mode, 3, True), rect, label, 3)
+            if point:
+                return point
+        if rect == CARD:
+            return owner_button(image, label)
+    # TimeoutError is reserved for observation, never replay a click if
+    # QMP lost a reply after dispatching the event.
+    point = observe(vm, locate, timeout)
+    try:
+        vm.click(*point)
+    except TimeoutError:
+        raise RuntimeError("indeterminate click") from None
+
+
+def desktop(vm, first):
+    # No exporting the guest display or OCR text. A returning login must not
+    # dismiss repeated setup, even if a desktop icon is visible behind it.
+    if first:
+        wait_text(vm, lambda text: bool(re.search(OOBE, text, re.I)), 90, (0, 0, *SIZE))
+        vm.key("esc")
+
+    def check(text):
+        require(not initial_owner.valid_setup(text), "owner prompt repeated")
+        if not first:
+            require(not re.search(OOBE, text, re.I), "initial setup repeated")
+        return not re.search(OOBE, text, re.I) and bool(re.search(DESKTOP, text))
+    wait_text(vm, check, 75, (0, 0, *SIZE))
+    time.sleep(2)
+
+
+def read_owned(g, path, max_bytes=4096, mode=0o600):
+    p = str(path)
+    require(g.is_file(p) and g.realpath(p) == p and 0 < g.filesize(p) <= max_bytes, "unsafe file")
+    entry = g.lstatns(p)
+    require(entry["st_uid"] == 1000 and entry["st_nlink"] == 1 and entry["st_mode"] & 0o7777 == mode,
+            "unexpected owner or mode")
+    return g.read_file(p)
+
+
+def verify_identity(g, protected):
+    for name in ("/etc/passwd", "/etc/group", "/etc/shadow"):
+        require(g.realpath(name) == name and g.is_file(name) and g.filesize(name) < 1024**2, "bad user database")
+    owner, = [r for r in (line.split(":") for line in g.read_file("/etc/passwd").decode().splitlines())
+              if 1000 <= int(r[2]) < 60000]
+    require(owner[0] == "ming" and owner[2] == "1000" and owner[4:] == ["设备拥有者", "/home/ming", "/bin/bash"],
+            "not the installed test user")
+    groups = {r[0] for r in (line.split(b":") for line in g.read_file("/etc/group").splitlines())
+              if b"ming" in r[3].split(b",")}
+    require(b"sudo" in groups and not groups.intersection({b"autologin", b"nopasswdlogin"}),
+            "unexpected login group")
+    # No account rows, password fields, file digests or derived verifier
+    # material are ever passed to the caller or serialized.
+    def field(user):
+        value, = [line.split(b":")[1] for line in g.read_file("/etc/shadow").splitlines()
+                  if line.startswith(user + b":")]
+        return value
+    require(all(field(user).startswith((b"!", b"*")) for user in (b"root", b"ming-setup", b"ming-recover")),
+            "system login enabled")
+    value = field(b"ming")
+    require((value.startswith((b"$y$", b"$6$")) and len(value) > 40) if protected else value == b"!",
+            "unexpected synthetic login state")
+    require(json.loads(g.read_file("/home/ming/.config/ming/settings.json"))["oobe"]["completed"] is True
+            and re.fullmatch(rb"[DS] [a-f0-9]{32}\n", g.read_file("/home/.ming-first-run/answer")),
+            "missing OOBE completion")
+
+
+def install_observer(vm, g):
+    # After OOBE, never before eligibility checks. Exact bytes on a stopped
+    # disposable domain, no write mount of /home, no PAM or greeter changes.
+    for path, data in (
+            (guest.PROGRAM, (HERE / "enroll_guest.py").read_bytes()),
+            (guest.AUTOSTART, ("[Desktop Entry]\nType=Application\nName=Offline enrollment QA\n"
+                               f"OnlyShowIn=Ming;\nExec=/usr/bin/python3 -IB {guest.PROGRAM} "
+                               f"{vm.build['source_commit']}\n").encode())):
+        parent = str(Path(path).parent)
+        require(g.realpath(parent) == parent and not g.exists(path) and not g.is_symlink(path),
+                "unexpected fixture location")
+        g.write(path, data)
+        g.chmod(0o644, path)
+        require(g.read_file(path) == data, "fixture mismatch")
+
+
+def proofs(g, phase):
+    # Compare existence and ownership, never read recovery material. The
+    # request is deliberately kept and consumed by a root-owned marker.
+    for path, present in (
+            ("/etc/ming-update/owner-pending.json", False),
+            ("/etc/ming-update/owner-claimed.json", True),
+            ("/etc/ming-update/owner-deferred.json", phase in ("skipped", "requested")),
+            ("/etc/ming-update/seen-owner-request-1000", phase in ("protected", "recovered")),
+            ("/home/.ming-first-run/recovery-v1.json", phase == "protected")):
+        if not present:
+            require(not g.exists(path) and not g.is_symlink(path), "unexpected enrollment record")
+            continue
+        require(g.realpath(path) == path and g.is_file(path), "missing enrollment record")
+        stat = g.lstatns(path)
+        require(stat["st_uid"] == 0 and stat["st_mode"] & 0o7777 == 0o600 and stat["st_nlink"] == 1,
+                "insecure enrollment record")
+
+
+def disk_check(vm, phase):
+    require_runner()
+    require(phase in CHECKS, "unknown lifecycle step")
+    with appliance(vm, phase != "skipped") as (g, build):
+        require(build == vm.build, "installed identity mismatch")
+        verify_identity(g, phase in ("protected", "recovered"))
+        proofs(g, phase)
+        request = str(guest.REQUEST)
+        if phase != "skipped":
+            require(read_owned(g, request) == b"enroll\n", "no private setup request")
+        else:
+            require(not g.exists(request) and not g.is_symlink(request), "unexpected pending request")
+        if phase == "skipped":
+            install_observer(vm, g)
+        else:
+            require(read_owned(g, guest.OUTPUT / "deferred") == b"checked\n"
+                    and read_owned(g, guest.TEST_FILE) == guest.CONTENTS, "user session or data check failed")
+    vm.report["disk_checks"].append(phase)
+    vm.save(phase)
+
+
+def skip_first(vm, first):
+    require(first and vm.fresh_owner and vm.size == SIZE and not (vm.out / "account.png").exists()
+            and not (vm.out / "account-name.png").exists(), "guided installation required")
+    vm.save("waiting-for-owner")
+    initial_owner.inspect_screen(vm, True)
+    vm.save("skip")
+    press(vm, "以后再说")
+    wait_text(vm, lambda t: "暂不设置密码" in t)
+    vm.save("explicit-confirmation")
+    press(vm, "继续进入桌面")
+    vm.save("welcome")
+    desktop(vm, True)
+    vm.report["skip_confirmed"] = True
+    vm.save("first-desktop")
+    run.normal_power(vm, "reboot")
+    disk_check(vm, "skipped")
+    vm.boot("deferred")
+    desktop(vm, False)
+    vm.report["local_session_after_reboot"] = True
+    vm.save("deferred-desktop")
+    move(vm, *guest.READY)
+
+
+def twice(vm, first, second):
+    initial_owner.typed(vm, first)
+    time.sleep(.5)
+    initial_owner.typed(vm, second)
+
+
+def wrong_login(vm, wrong):
+    initial_owner.inspect_screen(vm, False)
+    initial_owner.typed(vm, wrong)
+    wait_text(vm, lambda text: initial_owner.valid_greeter(text) and "验证失败" in text)
+    initial_owner.inspect_screen(vm, False)
+
+
+def enroll(vm, secret):
+    initial_owner.inspect_screen(vm, True)
+    vm.save("enrollment-form")
+    other = ("c" if secret[0] != "c" else "d") + secret[1:]
+    twice(vm, secret, other)
+    wait_text(vm, lambda text: "密码不一致" in text)
+    vm.report["mismatch_denied"] = True
+    vm.save("password-retry")
+    initial_owner.inspect_screen(vm, True)
+    press(vm, "创建离线恢复码")
+    # Clicking a checkbox takes focus. Re-focus the labelled empty field.
+    press(vm, "输入本机密码")
+    twice(vm, secret, secret)
+    vm.save("one-time-code")
+    wait_text(vm, lambda text: "请保存离线恢复码" in text)
+    code = observe(vm, code_rows.read, 20)
+    press(vm, "我已保存")
+    time.sleep(3)
+    vm.save("pam-negative")
+    wrong_login(vm, other)
+    vm.report["incorrect_password_denied"] = True
+    vm.save("pam-positive")
+    initial_owner.typed(vm, secret)
+    desktop(vm, False)
+    vm.report["password_login"] = True
+    vm.save("password-desktop")
+    return code
+
+
+def await_restart(vm):
+    vm.proc.wait(timeout=150)
+    events = list(vm.terminal_events)
+    for line in vm.stream:
+        event = json.loads(line)
+        if event.get("event") in ("RESET", "SHUTDOWN"):
+            events.append(event)
+    run.finish_power_monitor(vm, "reboot", events)
+
+
+def guest_diagnostic(vm):
+    # This is called only before the first password and only on an idle,
+    # already recognized deferred desktop. Never serialize exception strings.
+    try:
+        desktop(vm, False)
+        run.normal_power(vm, "shutdown")
+        with appliance(vm, True) as (g, build):
+            require(build == vm.build, "wrong guest")
+            lines = json.loads(read_owned(g, guest.OUTPUT / "error", 100))
+            if isinstance(lines, list) and len(lines) <= 4 and all(type(n) is int and 0 < n < 300 for n in lines):
+                vm.report["guest_error_lines"] = lines
+    except Exception:
+        pass
+
+
+def request_enrollment(vm):
+    vm.save("settings")
+    try:
+        wait_text(vm, lambda text: "账户" in text and ("登录状态" in text or "Scallion" in text
+                  or "应用与云服务" in text), rect=(0, 0, *SIZE))
+    except TimeoutError:
+        guest_diagnostic(vm)
+        raise
+    for attempt in range(5):
+        try:
+            press(vm, "设置本机密码", rect=(300, 56, 1278, 740), timeout=6)
+            break
+        except TimeoutError:
+            if attempt == 4:
+                raise
+            move(vm, 775, 511)
+            for down in (True, False):
+                vm.call("input-send-event", events=[dict(type="btn", data=dict(button="wheel-down", down=down))])
+            time.sleep(.7)
+    press(vm, "立即重启设置", rect=(240, 110, 1060, 706))
+    vm.save("request-reboot")
+    await_restart(vm)
+    disk_check(vm, "requested")
+    vm.report.update(settings_request=True, sudo_noninteractive_denied=True, sudo_empty_denied=True,
+                     polkit_noninteractive_exec_denied=True, polkit_pam_empty_denied=True,
+                     local_seat_only_observed=True, sshd_xrdp_dropbear_absent=True)
+
+
+class Completed(Exception):
+    """Stop after the isolated owner run instead of running unrelated desktop benchmarks."""
+
+
+def open_recovery(vm, phase):
+    initial_owner.inspect_screen(vm, False)
+    vm.save("request-" + phase)
+    press(vm, "忘记密码")
+    press(vm, "重启并恢复")
+    await_restart(vm)
+    vm.boot(phase)
+    vm.save(phase)
+
+
+def unbound(vm, secret):
+    # Only a checked, stopped, standalone synthetic disk. A separate qcow2
+    # branch verifies that enrollment is optional without touching that disk.
+    require_runner()
+    require(vm.proc.poll() == 0 and identity(vm) == vm.build
+            and vm.report["disk_checks"] == ["skipped", "requested"]
+            and shutil.disk_usage(vm.work).free > 9*1024**3, "clone preconditions")
+    vm.save("unbound-clone")
+    with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as directory:
+        alt = copy.copy(vm)
+        alt.work = Path(directory)
+        alt.monitor = alt.work / "qmp"
+        alt.disk = alt.work / "disposable.qcow2"
+        alt.proc = None
+        subprocess.run(["qemu-img", "convert", "-f", "qcow2", "-O", "qcow2",
+                        vm.disk, alt.disk], timeout=120, check=True)
+        try:
+            alt.boot("unbound")
+            initial_owner.inspect_screen(alt, True)
+            twice(alt, secret, secret)
+            time.sleep(3)
+            open_recovery(alt, "unbound-recovery")
+            no_binding(alt, secret)
+            run.normal_power(alt, "shutdown")
+            vm.report["unbound_denied"] = True
+        finally:
+            alt.stop()
+
+
+def no_binding(vm, secret):
+    wait_text(vm, lambda t: "未启用离线恢复" in t, 120)
+    press(vm, "返回登录")
+    initial_owner.inspect_screen(vm, False)
+    initial_owner.typed(vm, secret)
+    desktop(vm, False)
+
+
+def reset(vm, code, replacement):
+    require(re.fullmatch("[0-9]{40}", code), "unrecognized recovery input")
+    wait_text(vm, lambda text: all(word in text for word in
+              ("重设本机密码", "离线恢复码", "新密码", "再次输入密码")), 120)
+    for digit in code:
+        vm.key(digit)
+    vm.key("ret")
+    time.sleep(.5)
+    twice(vm, replacement, replacement)
+
+
+def recover(vm, code, secret):
+    replacement = "".join(secrets.choice("abcdefghjkmnpqrstuvwx23456789") for _ in range(20))
+    require(replacement != secret, "different test credential required")
+    open_recovery(vm, "incorrect-code")
+    wrong = ("2" if code[0] != "2" else "3") + code[1:]
+    reset(vm, wrong, replacement)
+    wait_text(vm, lambda text: "恢复码无效或已使用" in text)
+    press(vm, "返回登录")
+    initial_owner.inspect_screen(vm, False)
+    initial_owner.typed(vm, secret)
+    desktop(vm, False)
+    vm.report["wrong_code_denied_original_login"] = True
+    run.normal_power(vm, "reboot")
+    vm.boot("reset")
+    open_recovery(vm, "new-password")
+    reset(vm, code, replacement)
+    del code, wrong
+    vm.save("post-recovery")
+    wrong_login(vm, secret)
+    vm.report["old_password_denied"] = True
+    initial_owner.typed(vm, replacement)
+    desktop(vm, False)
+    vm.report["new_password_login"] = True
+    run.normal_power(vm, "reboot")
+    # No second challenge is exposed after consumption. Verify that the same
+    # entry point now reports no enrolled code and requires normal PAM again.
+    vm.boot("spent-code")
+    return replacement
+
+
+def lifecycle(vm, secret, first):
+    skip_first(vm, first)
+    request_enrollment(vm)
+    unbound(vm, secret)
+    vm.boot("protected")
+    code = enroll(vm, secret)
+    run.normal_power(vm, "reboot")
+    disk_check(vm, "protected")
+    vm.boot("first-recovery")
+    replacement = recover(vm, code, secret)
+    del code
+    open_recovery(vm, "reuse-denied")
+    no_binding(vm, replacement)
+    vm.report.update(consumed_code_no_longer_enrolled=True, repeated_submission_offered=False,
+                     password_login_after_reboot=True, recovery_tested=True)
+    run.normal_power(vm, "shutdown")
+    disk_check(vm, "recovered")
+    raise Completed()
+
+
+def verify_report(report):
+    required = ("skip_confirmed", "local_session_after_reboot", "settings_request",
+                "sudo_noninteractive_denied", "sudo_empty_denied", "polkit_noninteractive_exec_denied",
+                "polkit_pam_empty_denied", "local_seat_only_observed",
+                  "sshd_xrdp_dropbear_absent", "unbound_denied", "mismatch_denied",
+                "incorrect_password_denied", "password_login", "wrong_code_denied_original_login",
+                "old_password_denied", "new_password_login", "consumed_code_no_longer_enrolled",
+                "password_login_after_reboot", "recovery_tested")
+    require(report["boots"] == list(BOOTS) and report["disk_checks"] == list(CHECKS)
+            and report.get("repeated_submission_offered") is False
+            and all(report.get(field) is True for field in required), "incomplete exercise")
+
+
+def main():
+    require_runner()
+    require(sys.argv[1:] == ["bios"], "only the synthetic BIOS guest")
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    media = ROOT / "media"
+    require(media.resolve(strict=True) == media, "unexpected media path")
+    build = json.loads((media / "build.json").read_bytes())
+    profile = json.loads((media / "profile.json").read_bytes())
+    bind(build, profile)
+    os.environ["CANDIDATE_SHA"] = build["source_commit"]
+    iso = run.verified_iso(media)
+    require(initial_owner.detect(iso), "expected initial owner setup")
+    out = ROOT / "enroll-bios"
+    out.mkdir()
+    with tempfile.TemporaryDirectory(prefix="ming27-", dir="/tmp") as directory:
+        work = Path(directory)
+        scratch = work / "private"
+        scratch.mkdir(mode=0o700)
+        (scratch / "build.json").write_text(json.dumps(build))
+        vm = Machine(work, scratch, "bios", 2048)
+        vm.build = build
+        vm.metrics = vm.extended = vm.interaction_check = vm.observe_display = False
+        vm.performance_check = None
+        vm.report_path = out / "enroll-report.json"
+        vm.report = dict(version=build["version"], source_commit=build["source_commit"], iso_sha256=build["iso_sha256"],
+                         iso_size=build["iso_size"], run=profile["run"], firmware="bios", memory_mib=2048,
+                         passed=False, boots=[], disk_checks=[], network=False, real_accounts=False,
+                         remote_connection_tested=False, recovery_tested=False)
+        vm.save("install")
+        try:
+            with patch.object(run, "signin", lifecycle):
+                run.exercise(vm, iso, 1)
+            raise RuntimeError("enrollment flow was not called")
+        except Completed:
+            verify_report(vm.report)
+            require(vm.proc.poll() == 0, "unclean final shutdown")
+            vm.report.update(passed=True, data_preserved=True, oobe_repeated=False)
+            vm.save("complete")
+        except Exception as error:
+            vm.report["error"] = dict(kind=type(error).__name__, lines=[
+                [Path(f.filename).name, f.lineno] for f in traceback.extract_tb(error.__traceback__)[-6:]])
+            vm.save(vm.report["stage"])
+            raise SystemExit(1) from None
+        finally:
+            vm.stop()
+
+
+if __name__ == "__main__":
+    main()

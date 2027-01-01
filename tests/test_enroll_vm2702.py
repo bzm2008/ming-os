@@ -1,0 +1,280 @@
+"""Only fabricated state and pixels. Does not launch a VM, authenticate or read a system account."""
+import importlib.util
+import os
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+
+@pytest.fixture(scope="module")
+def lab():
+    path = Path(__file__).resolve().parents[1] / "tools/qa/enroll2702/probe.py"
+    spec = importlib.util.spec_from_file_location("enroll_vm2702", path)
+    obj = importlib.util.module_from_spec(spec)
+    with patch.object(sys, "path", list(sys.path)), patch.dict(sys.modules), patch.dict(os.environ):
+        # Other VM and OSTree suites have modules with the same short names.
+        for name in ("run", "initial_owner", "interaction_gui", "owner_probe", "update_fixture",
+                     "update_gui", "code_rows", "enroll_guest"):
+            sys.modules.pop(name, None)
+        spec.loader.exec_module(obj)
+    return obj
+
+
+def test_private_only_source_binding(lab, monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", "d" * 40)
+    monkeypatch.setenv("GITHUB_RUN_ID", "10001")
+    monkeypatch.setenv("CI", "false")
+    with pytest.raises(RuntimeError):
+        lab.require_runner()
+    build = dict(source_commit="d" * 40, version="27.0.2")
+    profile = dict(run=10001, source_ref=lab.BRANCH, production_signed=False, ship_authorized=False)
+    lab.bind(build, profile)
+    for other in (dict(run=10002), dict(source_ref="main"), dict(production_signed=True),
+                  dict(ship_authorized=True)):
+        with pytest.raises(RuntimeError):
+            lab.bind(build, {**profile, **other})
+    for other in (dict(source_commit="c" * 40), dict(version="27.0.1")):
+        with pytest.raises(RuntimeError):
+            lab.bind({**build, **other}, profile)
+
+
+def test_buttons_must_be_unique_whole_labels_in_bounds(lab):
+    header = "level\tpage_num\tblock_num\tpar_num\tline_num\tleft\ttop\twidth\theight\ttext\n"
+    row = "5\t1\t1\t1\t1\t210\t240\t144\t42\t以后再说\n"
+    def find(lines):
+        return lab.control(header + lines, (250, 54, 1030, 744), "以后再说", 3)
+    assert find(row) == (344, 141)
+    assert find(row.replace("以后再说", "选择以后再说")) is None
+    assert find(row.replace("210", "-210")) is None
+    assert find(row.replace("240", "2540")) is None
+    with pytest.raises(RuntimeError):
+        find(row + row.replace("1\t210", "2\t210"))
+
+
+def test_no_click_replay_on_transport_failure(lab, monkeypatch):
+    monkeypatch.setattr(lab, "observe", lambda *args: (623, 501))
+    calls = []
+    def click(x, y):
+        calls.append((x, y))
+        raise TimeoutError()
+    with pytest.raises(RuntimeError):
+        lab.press(SimpleNamespace(click=click), "以后再说")
+    assert calls == [(623, 501)]
+
+
+def test_only_an_exact_synthetic_card_can_be_read(lab, monkeypatch):
+    from PIL import Image, ImageDraw
+    gray = Image.new("L", (434, 542), "white")
+    draw = ImageDraw.Draw(gray)
+    for row in (190, 221):
+        for col in range(20):
+            x = 55 + (col + col//4)*13
+            draw.rectangle((x, row, x+9, row+16), fill=48)
+    lines = lab.code_rows.boxes(gray)
+    assert len(lines) == 2
+    malformed = gray.copy()
+    ImageDraw.Draw(malformed).rectangle((55, 190, 65, 207), fill=255)
+    assert not lab.code_rows.boxes(malformed)
+    for result, ok in ((b"0123 4567 8901 2345 6789\n", True), (b"0"*19, False),
+                       (b"0"*21, False), (b"O" + b"0"*19, False)):
+        monkeypatch.setattr(lab.code_rows.subprocess, "check_output", lambda *a, **k: result)
+        assert bool(lab.code_rows.read_lines(gray, lines)) is ok
+
+
+def test_unrecognized_reset_screen_never_accepts_input(lab, monkeypatch):
+    called = []
+    vm = SimpleNamespace(key=called.append)
+    def reject(_vm, check, timeout):
+        assert timeout > 0
+        assert not check("设置本机密码 新密码 再次输入密码")
+        assert not check("离线恢复码 新密码")
+        assert check("重设本机密码 离线恢复码 新密码 再次输入密码")
+        raise TimeoutError()
+    monkeypatch.setattr(lab, "wait_text", reject)
+    with pytest.raises(TimeoutError):
+        lab.reset(vm, "0"*40, "a"*20)
+    with pytest.raises(RuntimeError):
+        lab.reset(vm, "0"*39, "a"*20)
+    assert not called
+
+
+class SyntheticAccount:
+    def __init__(self, configured=False):
+        self.db = {
+            "/etc/passwd": "ming:x:1000:1000:设备拥有者:/home/ming:/bin/bash\n".encode(),
+            "/etc/group": b"sudo:x:27:ming\n",
+            "/etc/shadow": b"root:!:\nming-setup:*:\nming-recover:!:\nming:" +
+                           (b"$y$" + b"x"*50 if configured else b"!") + b":\n",
+            "/home/ming/.config/ming/settings.json": b'{"oobe":{"completed":true}}',
+            "/home/.ming-first-run/answer": b"S " + b"f"*32 + b"\n",
+        }
+
+    def read_file(self, path):
+        return self.db[path]
+
+    def realpath(self, path):
+        return path
+
+    def is_file(self, path):
+        return path in self.db
+
+    def filesize(self, path):
+        return len(self.db[path])
+
+
+def test_skip_cannot_enable_empty_credentials_or_exempt_groups(lab):
+    for protected in (False, True):
+        fake = SyntheticAccount(protected)
+        assert lab.verify_identity(fake, protected) is None
+        with pytest.raises(RuntimeError):
+            lab.verify_identity(fake, not protected)
+    for key, value in (("/etc/group", b"sudo:x:27:ming\nautologin:x:98:ming\n"),
+                       ("/etc/group", b"sudo:x:27:ming\nnopasswdlogin:x:99:ming\n"),
+                       ("/etc/shadow", b"root:!:\nming-setup:!:\nming-recover:!:\nming::\n"),
+                       ("/home/.ming-first-run/answer", b"P " + b"f"*32 + b"\n")):
+        fake = SyntheticAccount()
+        fake.db[key] = value
+        with pytest.raises(RuntimeError):
+            lab.verify_identity(fake, False)
+
+
+def test_private_file_requires_owner_mode_and_single_link(lab):
+    info = dict(st_uid=1000, st_nlink=1, st_mode=0o100600)
+    fs = SimpleNamespace(is_file=lambda _: True, realpath=lambda p: p, filesize=lambda _: 7,
+                         lstatns=lambda _: info, read_file=lambda _: b"enroll\n")
+    assert lab.read_owned(fs, "/request") == b"enroll\n"
+    for bad in (dict(st_uid=0), dict(st_nlink=2), dict(st_mode=0o100644)):
+        with patch.dict(info, bad), pytest.raises(RuntimeError):
+            lab.read_owned(fs, "/request")
+
+
+def test_recovery_report_requires_both_password_results_and_no_repeated_challenge(lab):
+    data = dict(boots=list(lab.BOOTS), disk_checks=list(lab.CHECKS), repeated_submission_offered=False)
+    for field in ("skip_confirmed", "local_session_after_reboot", "settings_request",
+                  "sudo_noninteractive_denied", "sudo_empty_denied", "polkit_noninteractive_exec_denied",
+                  "polkit_pam_empty_denied", "local_seat_only_observed",
+                  "sshd_xrdp_dropbear_absent", "unbound_denied", "mismatch_denied",
+                  "incorrect_password_denied", "password_login", "wrong_code_denied_original_login",
+                  "old_password_denied", "new_password_login", "consumed_code_no_longer_enrolled",
+                  "password_login_after_reboot", "recovery_tested"):
+        data[field] = True
+    lab.verify_report(data)
+    for invalid in (dict(boots=data["boots"][:-1]), dict(unbound_denied=False), dict(old_password_denied=1),
+                    dict(wrong_code_denied_original_login=False), dict(new_password_login=False),
+                    dict(repeated_submission_offered=True), dict(disk_checks=["skipped"])):
+        with pytest.raises(RuntimeError):
+            lab.verify_report({**data, **invalid})
+
+
+def test_recovery_record_is_not_read_and_is_gone_after_use(lab):
+    markers = {"/etc/ming-update/owner-claimed.json", "/etc/ming-update/seen-owner-request-1000",
+               "/home/.ming-first-run/recovery-v1.json"}
+    info = dict(st_uid=0, st_mode=0o100600, st_nlink=1)
+    fs = SimpleNamespace(realpath=lambda p: p, exists=markers.__contains__, is_file=markers.__contains__,
+                         is_symlink=lambda p: False, lstatns=lambda p: info)
+    lab.proofs(fs, "protected")
+    with pytest.raises(RuntimeError):
+        lab.proofs(fs, "recovered")
+    with patch.dict(info, st_mode=0o100640), pytest.raises(RuntimeError):
+        lab.proofs(fs, "protected")
+    markers.remove("/home/.ming-first-run/recovery-v1.json")
+    lab.proofs(fs, "recovered")
+
+
+def test_negative_polkit_check_requires_a_real_challenge_and_explicit_denial(lab, monkeypatch):
+    # Exercise the ctypes dialog adapter without loading a PAM library. The
+    # fake allocator only owns empty in-process Python buffers.
+    import ctypes as c
+    keep = []
+    def alloc(length):
+        buf = c.create_string_buffer(length)
+        keep.append(buf)
+        return c.addressof(buf)
+
+    def calloc(count, length):
+        return alloc(count * length)
+
+    def strdup(value):
+        assert value == b""
+        return alloc(1)
+
+    def start(service, account, conv, _handle):
+        assert service == b"polkit-1" and account == b"ming"
+        callback = conv._obj.callback
+        count, questions, output, data = callback.argtypes
+        message = questions._type_._type_(style, None)
+        replies = output._type_()
+        assert callback(count(1), c.pointer(c.pointer(message)), c.byref(replies), None) == 0
+        assert bool(replies[0].reply) == (style == 1)
+        return 0
+
+    def authenticate(*args):
+        return decision
+
+    def end(*args):
+        return 0
+
+    fake = SimpleNamespace(calloc=calloc, strdup=strdup, pam_start=start,
+                           pam_authenticate=authenticate, pam_end=end)
+    monkeypatch.setattr(c, "CDLL", lambda *a: fake)
+    monkeypatch.setattr(lab.guest, "Path", lambda *a: SimpleNamespace(is_file=lambda: True))
+    style, decision = 1, 7
+    lab.guest.empty_polkit_pam_denied()
+    for style, decision in ((4, 7), (1, 0), (1, 4)):
+        with pytest.raises(RuntimeError):
+            lab.guest.empty_polkit_pam_denied()
+
+
+def test_synthetic_state_machine_keeps_keyboard_data_out_of_report(lab, monkeypatch, tmp_path):
+    # Stub each VM I/O boundary, never host subprocesses, login, groups or disks.
+    report = dict(boots=["live", "installed"], disk_checks=[])
+    stages = []
+    keys = []
+    buttons = []
+    vm = SimpleNamespace(fresh_owner=True, size=lab.SIZE, key=keys.append, report=report, out=tmp_path,
+                         save=stages.append, boot=report["boots"].append)
+    monkeypatch.setattr(lab.time, "sleep", lambda *_: None)
+    monkeypatch.setattr(lab, "move", lambda *_: None)
+    monkeypatch.setattr(lab, "press", lambda machine, label, **kw: buttons.append(label))
+    monkeypatch.setattr(lab, "desktop", lambda *_: None)
+    monkeypatch.setattr(lab, "wait_text", lambda *a, **kw: None)
+    monkeypatch.setattr(lab, "await_restart", lambda *_: None)
+    monkeypatch.setattr(lab, "disk_check", lambda machine, phase: report["disk_checks"].append(phase))
+    monkeypatch.setattr(lab.run, "normal_power", lambda *_: None)
+    monkeypatch.setattr(lab.initial_owner, "inspect_screen", lambda *_: None)
+
+    def alternate(machine, secret):
+        machine.boot("unbound")
+        lab.open_recovery(machine, "unbound-recovery")
+        lab.no_binding(machine, secret)
+        report["unbound_denied"] = True
+
+    monkeypatch.setattr(lab, "unbound", alternate)
+    monkeypatch.setattr(lab, "observe", lambda *_: "0" * 40)
+    monkeypatch.setattr(lab.secrets, "choice", lambda *_: "b")
+    with pytest.raises(lab.Completed):
+        lab.lifecycle(vm, "a"*20, True)
+    lab.verify_report(report)
+    assert buttons[:4] == ["以后再说", "继续进入桌面", "设置本机密码", "立即重启设置"]
+    assert buttons.count("忘记密码") == buttons.count("重启并恢复") == 4
+    assert buttons.count("我已保存") == 1
+    entries = "".join(keys).split("ret")
+    assert entries.count("0"*40) == 1 and entries.count("2" + "0"*39) == 1
+    assert entries[-4:] == ["a"*20, "b"*20, "b"*20, ""]
+    for value in entries:
+        if value:
+            assert value not in str((stages, report))
+
+
+def test_primary_actions_need_both_the_full_row_and_the_label(lab, monkeypatch):
+    from PIL import Image, ImageDraw
+    screen = Image.new("RGB", lab.SIZE, "white")
+    draw = ImageDraw.Draw(screen)
+    monkeypatch.setattr(lab, "ocr", lambda *args: "我已保存")
+    assert lab.owner_button(screen, "我已保存") is None
+    draw.rectangle((435, 520, 844, 559), fill=(8, 115, 88))
+    assert lab.owner_button(screen, "返回登录") is None
+    assert lab.owner_button(screen, "我已保存") == (640, 540)
