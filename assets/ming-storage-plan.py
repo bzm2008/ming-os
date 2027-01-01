@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Ming storage inventory / policy UI. Runs in the desktop user's session."""
+import importlib.util
 import argparse
 import json
 import os
@@ -50,6 +51,14 @@ def window(focus):
             super().__init__(application=app, title="磁盘与保存位置", default_width=680, default_height=580)
             layout = Adw.ToolbarView()
             bar = Adw.HeaderBar()
+            try:
+                spec = importlib.util.spec_from_file_location(
+                    "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+                csd = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(csd)
+                csd.attach(self, bar)
+            except (ImportError, OSError, AttributeError, TypeError):
+                pass
             self.refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="重新检测")
             self.refresh.connect("clicked", self.reload)
             bar.pack_end(self.refresh)

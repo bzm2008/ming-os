@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Manage application permissions as the signed-in desktop user."""
+import importlib.util
 from datetime import datetime
 import os
 from pathlib import Path
@@ -96,6 +97,14 @@ class Center(Adw.ApplicationWindow):
         self.set_content(self.toasts)
         frame = Adw.ToolbarView()
         header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header)
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
         self.refresh = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="重新检查应用权限")
         self.refresh.connect("clicked", lambda *_: self.reload())
         header.pack_end(self.refresh)

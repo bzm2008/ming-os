@@ -8,6 +8,7 @@ import threading
 import time
 import traceback
 
+import importlib.util
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -202,6 +203,14 @@ class Window(Adw.ApplicationWindow):
         self.light_button = self.nav_button("轻量模式", "preferences-desktop-display-symbolic", self.mode)
         self.update_mode_label()
         header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header, light_header=True)
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
         self.heading = label("", "title")
         header.set_title_widget(self.heading)
         self.reload = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="刷新")

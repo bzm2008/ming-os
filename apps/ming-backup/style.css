@@ -2,7 +2,7 @@ window.backup { background: @window_bg_color; color: @window_fg_color; font-fami
 .backup headerbar { border:none; box-shadow:none; background:transparent; padding:5px 11px; }
 .backup .brand { font-size:19px; font-weight:800; margin:0 5px; }
 .backup .nav { background:alpha(@window_fg_color,.06); padding:4px; border-radius:14px; }
-.backup button { border:none; box-shadow:none; padding:8px 17px; border-radius:10px; min-height:20px; }
+.backup button:not(.minimize):not(.maximize):not(.close) { border:none; box-shadow:none; padding:8px 17px; border-radius:10px; min-height:20px; }
 .backup .nav button { background:transparent; font-weight:500; padding:5px 20px; }
 .backup .nav button:hover { background:alpha(@window_fg_color,.05); }
 .backup .nav button:checked { box-shadow:0 1px 3px alpha(black,.09); background:@card_bg_color; color:#086850; font-weight:700; }
@@ -23,7 +23,7 @@ window.backup { background: @window_bg_color; color: @window_fg_color; font-fami
 .backup button.primary:hover { background:#065e4d; }
 .backup button.pick { background:#e3f5ee; color:#09684f; font-weight:600; }
 .backup button.pick:hover { background:#c9ebdf; }
-.backup button:disabled { opacity:.48; }
+.backup button:not(.minimize):not(.maximize):not(.close):disabled { opacity:.48; }
 .backup checkbutton:checked check, .backup progressbar progress { background:#09836b; color:white; }
 .backup progressbar trough, .backup progressbar progress { border-radius:4px; min-height:6px; }
 .backup.dark .nav button:checked, .backup.dark .info { color:#86e7ca; }

@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 
+import importlib.util
 import gi
 from gi.repository import GLib
 
@@ -45,6 +46,14 @@ class CalculatorWindow(Gtk.ApplicationWindow):
         brand.append(Gtk.Label(label=self.get_title()))
         header = Gtk.HeaderBar(title_widget=brand)
         self.set_titlebar(header)
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header, gtk_only=True)
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
         self.last_result = None
         self.history = []
         self.editing_internally = False

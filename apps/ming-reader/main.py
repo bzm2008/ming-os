@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """铭阅 · A single-page Poppler viewer, one GTK window per local file."""
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -129,7 +130,20 @@ class Window(Adw.ApplicationWindow):
         hero = box(icon, label("铭阅", "identity", halign=Gtk.Align.CENTER), self.hint, self.choose,
                    vertical=True, gap=16, valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER,
                    vexpand=True, css="welcome")
-        self.home = box(Adw.HeaderBar(), hero, vertical=True, css="home")
+        home_header = Adw.HeaderBar()
+        self.window_controls = None
+        self.detail_header = None
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, home_header)
+            # A standalone updated app may still have the 27.0.1 helper.
+            self.window_controls = csd if callable(getattr(csd, "detach", None)) else None
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
+        self.home = box(home_header, hero, vertical=True, css="home")
         self.stack.add_child(self.home)
         self.create_book()
 
@@ -151,6 +165,8 @@ class Window(Adw.ApplicationWindow):
 
     def create_book(self):
         header = Adw.HeaderBar()
+        if self.window_controls:
+            self.window_controls.attach(self, header)
         self.name = label("", "heading", ellipsize=Pango.EllipsizeMode.MIDDLE, max_width_chars=28)
         header.set_title_widget(self.name)
         header.pack_start(action("打开 PDF  (Ctrl+O)", self.open_files, "document-open-symbolic"))
@@ -558,6 +574,9 @@ class Window(Adw.ApplicationWindow):
         self.clear_panel()
         self.unsaved = lambda: False
         header = Adw.HeaderBar(title_widget=label(title, "heading"))
+        self.detail_header = header
+        if self.window_controls:
+            self.window_controls.attach(self, header)
         header.pack_start(action("返回阅读", self.leave, "go-previous-symbolic"))
         hint = label(hint, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR)
         footer = box(Gtk.Box(hexpand=True), *actions)
@@ -568,6 +587,9 @@ class Window(Adw.ApplicationWindow):
 
     def clear_panel(self):
         self.cancel_ai()
+        if self.detail_header is not None and self.window_controls:
+            self.window_controls.detach(self, self.detail_header)
+        self.detail_header = None
         if self.detail:
             self.stack.remove(self.detail)
             self.detail = None

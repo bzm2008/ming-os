@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Manual, opt-in Windows compatibility. Selecting a file never executes it."""
+import importlib.util
 import argparse
 import json
 import os
@@ -53,7 +54,16 @@ def launch(path=None, query='', selected=None):
         window=Adw.ApplicationWindow(application=app, title='Windows 应用兼容助手', icon_name="ming-compat", default_width=640,default_height=580)
         view=Adw.ToolbarView()
         window.set_content(view)
-        view.add_top_bar(Adw.HeaderBar())
+        header = Adw.HeaderBar()
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(window, header)
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
+        view.add_top_bar(header)
         scroll=Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER)
         view.set_content(scroll)
         box=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=16)

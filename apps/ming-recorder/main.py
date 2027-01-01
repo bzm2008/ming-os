@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+import importlib.util
 import gi
 from gi.repository import GLib
 
@@ -96,6 +97,14 @@ class Recorder(Gtk.Application):
         bar.append(Gtk.WindowControls(side=Gtk.PackType.END, valign=Gtk.Align.CENTER,
                                       decoration_layout=':minimize,maximize,close'))
         titlebar.append(Gtk.WindowHandle(child=bar, hexpand=True))
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self.window, titlebar, light_header=True, gtk_only=True)
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
 
         self.record_mode = self.nav(rail, '屏幕录制', 'media-record-symbolic')
         self.record_mode.set_active(True)

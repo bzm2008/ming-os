@@ -22,6 +22,7 @@
 """
 
 import os
+import importlib.util
 import sys
 import traceback
 
@@ -194,7 +195,16 @@ class TerminalWindow(Gtk.ApplicationWindow):
         self.set_icon_name("ming-terminal")
         self.set_default_size(COLS * CELL_W, ROWS * CELL_H)
 
-        self.set_titlebar(make_header_bar(self))
+        header = make_header_bar(self)
+        self.set_titlebar(header)
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "ming_window_controls", "/usr/local/lib/ming-os/ming-cursors27/window_controls.py")
+            csd = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(csd)
+            csd.attach(self, header, gtk_only=True)
+        except (ImportError, OSError, AttributeError, TypeError):
+            pass
 
         self.terminal = Vte.Terminal()
         self.terminal.set_font(Pango.FontDescription.from_string(DEFAULT_FONT))
