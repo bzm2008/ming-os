@@ -10,11 +10,11 @@ globalThis.runSpeedWitness=async()=>{
  const raw=await(await fetch('/probe.torrent')).arrayBuffer()
  if(await digest(raw)!==spec.torrentSha256)throw Error('metadata mismatch')
  const store=await openDiskPieceStore({size:spec.size},{pieceLength:spec.pieceLength},new AbortController().signal)
- const writes=[],rtt=[],times=[],wireCounters={}
+ const writes=[],rtt=[],times=[],requests=[],heartbeat=[],wireCounters={}
  const base=store.write.bind(store)
  store.write=async(...args)=>{const a=performance.now();const r=await base(...args);writes.push(performance.now()-a);return r}
  const client=new WT({dht:false,lsd:false,utPex:false,natUpnp:false,natPmp:false,maxConns:12,tracker:{rtcConfig:{iceServers:[]}},webSeeds:false,seedOutgoingConnections:false})
- let sampler,torrent
+ let sampler,torrent,uiTimer
  try {
   const answer=await new Promise((resolve,reject)=>{
    const timeout=setTimeout(()=>reject(Error('data timeout')),120000)
@@ -25,10 +25,15 @@ globalThis.runSpeedWitness=async()=>{
    })
    torrent.on('wire',wire=>{wireCounters[wire.type]??=0;wire.on('download',n=>{if(n>0){wireCounters[wire.type]+=n;times.push([performance.now(),n])}})})
    torrent.on('error',reject)
-   sampler=setInterval(async()=>{for(const pc of pcs)try{for(const x of (await pc.getStats()).values())if(x.type==='candidate-pair'&&x.state==='succeeded'&&x.nominated&&Number.isFinite(x.currentRoundTripTime))rtt.push(x.currentRoundTripTime*1000)}catch{}},200)
+   let lastUi=performance.now()
+   uiTimer=setInterval(()=>{const now=performance.now();if(times.length)heartbeat.push(Math.max(0,now-lastUi-100));lastUi=now},100)
+   sampler=setInterval(async()=>{
+     if(times.length){const num=(torrent.wires||[]).reduce((n,w)=>n+(w.requests?.length||0),0);requests.push(num)}
+     for(const pc of pcs)try{for(const x of (await pc.getStats()).values())if(x.type==='candidate-pair'&&x.state==='succeeded'&&x.nominated&&Number.isFinite(x.currentRoundTripTime))rtt.push(x.currentRoundTripTime*1000)}catch{}
+   },200)
    torrent.on('done',async()=>{
     try {
-     clearTimeout(timeout);clearInterval(sampler);await store.idle()
+     clearTimeout(timeout);clearInterval(sampler);clearInterval(uiTimer);await store.idle()
      const bytes=new Uint8Array(spec.size) // 16MiB synthetic test only, not production saving path.
      let pos=0;for(let i=0;i<Math.ceil(spec.size/spec.pieceLength);i++){const p=await store.read(i);bytes.set(p,pos);pos+=p.length}
      const fullSHA=await digest(bytes)
@@ -44,13 +49,13 @@ globalThis.runSpeedWitness=async()=>{
      let sum=0,tailIndex=times.findIndex(([,n])=>(sum+=n)>=4*1024**2)
      const tailElapsed=(times.at(-1)[0]-times[tailIndex][0])/1000
      const tailBytes=times.slice(tailIndex+1).reduce((a,v)=>a+v[1],0)
-     const sorted=rtt.slice().sort((a,b)=>a-b)
+     const sorted=rtt.slice().sort((a,b)=>a-b),h=heartbeat.slice().sort((a,b)=>a-b)
      resolve({event:'complete',sha256:fullSHA,infohash:spec.infohash,bytes:pos,pieceLength:spec.pieceLength,
        elapsed_seconds:elapsed,payload_Bps:Math.round(bytesSinceFirst/elapsed),tail12MiB_Bps:Math.round(tailBytes/tailElapsed),tail_seconds:tailElapsed,tailBytes,maxPayloadBlock:Math.max(...times.map(v=>v[1])),firstPayloadMs:times[0][0],rtcBytes,channels,udp,
-       messages:times.length,opfsWriteMs:writes,rttMsMedian:sorted[Math.floor(sorted.length/2)]??null,rttSamples:sorted.length})
+       messages:times.length,opfsWriteMs:writes,requestQueuePeak:Math.max(0,...requests),heartbeatP95Ms:h[Math.floor(h.length*.95)]??null,heartbeatMaxMs:h.at(-1)??null,rttMsMedian:sorted[Math.floor(sorted.length/2)]??null,rttSamples:sorted.length})
     }catch(e){reject(e)}
    })
   })
   return answer
- }finally{clearInterval(sampler);await new Promise(r=>client.destroy(r));await store.dispose()}
+ }finally{clearInterval(sampler);clearInterval(uiTimer);await new Promise(r=>client.destroy(r));await store.dispose()}
 }

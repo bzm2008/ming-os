@@ -31,7 +31,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          grep -Fxq performance-lab-01 speed-fixture/request
+          grep -Fxq performance-lab-02 speed-fixture/request
           echo '83e64ec0d8428ec6e0d6429b8f685121c6a877d3c441a36d1ca30413583642c7  speed-fixture/vendor.js' | sha256sum -c -
           echo '4ca21830e08136ed142a46f78aa1131293fed5b86da10eaff7d13a1bd1f2e938  speed-fixture/transfer.js' | sha256sum -c -
           echo '62b84bedb543e862f4d2f70093da31ea0f77961c48882bf3389d055271cd263f  speed-fixture/contract.js' | sha256sum -c -
@@ -41,7 +41,7 @@ jobs:
           sudo apt-get -yqq install --no-install-recommends iproute2 iputils-ping openssl
           chrome=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)
           echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
-      - name: Paired by RTT and runner; rotate exact base and two single-variable alternatives
+      - name: Paired by RTT and runner; rotate exact base and two scheduling alternatives
         env:
           RTT: ${{ matrix.rtt }}
           REPEAT: ${{ matrix.repeat }}
@@ -55,19 +55,18 @@ jobs:
           cp speed-fixture/vendor.js "$RUNNER_TEMP/vendor.original.js"
           trap 'cp "$RUNNER_TEMP/peer.original.js" "$peer"; cp "$RUNNER_TEMP/vendor.original.js" speed-fixture/vendor.js' EXIT
           case "$REPEAT" in
-            1) variants=(base block32 buffer128);;
-            2) variants=(block32 buffer128 base);;
-            3) variants=(buffer128 base block32);;
+            1) variants=(base tick window8);;
+            2) variants=(tick window8 base);;
+            3) variants=(window8 base tick);;
             *) exit 12;;
           esac
           failed=0
           for variant in "${variants[@]}"; do
             case "$variant" in
               base) block=128; kib=64;;
-              block32) block=32; kib=64;;
-              buffer128) block=128; kib=128;;
+              tick|window8) block=128; kib=64;;
             esac
-            node speed-fixture/derive-candidate.mjs "$RUNNER_TEMP/vendor.original.js" speed-fixture/vendor.js "$block" > "$output/$variant-vendor.json"
+            node speed-fixture/derive-candidate.mjs "$RUNNER_TEMP/vendor.original.js" speed-fixture/vendor.js "$variant" > "$output/$variant-vendor.json"
             cp "$RUNNER_TEMP/peer.original.js" "$peer"
             python3 - "$peer" "$kib" <<'PY'
           import pathlib,sys
@@ -94,7 +93,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: performance-rtt-${{ matrix.rtt }}-repeat-${{ matrix.repeat }}
+          name: schedule-rtt-${{ matrix.rtt }}-repeat-${{ matrix.repeat }}
           path: ${{ runner.temp }}/speed-results
           if-no-files-found: warn
           retention-days: 5
