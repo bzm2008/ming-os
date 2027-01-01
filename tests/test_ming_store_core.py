@@ -823,15 +823,16 @@ class MingStoreUiLogicTests(unittest.TestCase):
 
     def test_featured_list_filters_unique_apps_without_providers(self):
         controller = self.ui.StoreController(catalog=object())
-        # Website and held routes count only as discoverable rows, never as
-        # installations. Two previously name-only browsers now have an official link.
-        counts = {"社交":8, "办公":14, "浏览器":7, "开发":11, "影音":12, "工具":11,
+        # These are discoverable rows, not a count of installed apps.
+        # Browser and office publishers now have reviewed routes for four
+        # formerly name-only placeholders.
+        counts = {"社交":8, "办公":18, "浏览器":7, "开发":11, "影音":12, "工具":11,
                   "远程控制":4, "AI效率":10,
                   "网盘与下载":12, "输入法与系统工具":5, "学习教育":4, "游戏":2, "设计":7}
         entries = controller.featured_apps()
-        self.assertEqual(94, len(entries))
-        self.assertEqual(94, len({entry["name"] for entry in entries}))
-        self.assertEqual(84, sum(bool(entry["sources"]) for entry in entries))
+        self.assertEqual(98, len(entries))
+        self.assertEqual(98, len({entry["name"] for entry in entries}))
+        self.assertEqual(90, sum(bool(entry["sources"]) for entry in entries))
         self.assertEqual(["听岚音乐"], [entry["name"] for entry in controller.featured_apps("ming-music")])
         self.assertEqual(["CoCo Music"], [entry["name"] for entry in controller.featured_apps("cocomusic")])
         for category, count in counts.items():

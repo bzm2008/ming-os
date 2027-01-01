@@ -100,6 +100,54 @@
       "license": "使用范围以厂商条款为准", "disabled_reason": "可访问网页版。当前 Linux 桌面安装包尚未核实。"
     },
     {
+      "app_id": "dingtalk-docs", "name": "钉钉文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://docs.dingtalk.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "浏览器可打开钉钉文档。登录后可用的功能取决于账号与组织权限；与钉钉桌面客户端是不同入口。"
+    },
+    {
+      "app_id": "feishu-docs", "name": "飞书文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://docs.feishu.cn/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可在浏览器打开飞书文档，云文档和协作权限以登录后的账号及组织设置为准。"
+    },
+    {
+      "app_id": "kingsoft-docs", "name": "金山文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://www.kdocs.cn/welcome", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "直接使用官方网页进行文档、表格协作。与 WPS Office Linux 客户端是不同入口，不会安装软件。"
+    },
+    {
+      "app_id": "shimo-docs", "name": "石墨文档", "categories": ["办公文档"],
+      "vendor_homepage": "https://shimo.im/welcome", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "在浏览器访问石墨在线协作文档。不是单独安装的石墨 Office，编辑与共享功能需按厂商要求登录。"
+    },
+    {
+      "app_id": "shimo-office", "name": "石墨 Office", "categories": ["办公文档"],
+      "vendor_homepage": "https://shimooffice.com/download/", "link_role": "download",
+      "vendor_channel": "official-deb", "availability": "hold",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "官网有 Linux x64 1.0.0-844 DEB。运行兼容性未验证，商店不直装。个人基础版限非商业使用，单位使用前须有厂商书面授权。"
+    },
+    {
+      "app_id": "yuque", "name": "语雀", "categories": ["办公文档"],
+      "vendor_homepage": "https://www.yuque.com/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
+      "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
+      "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可访问官方网页的文档和知识库。个人或团队功能取决于登录账号与当前服务方案。"
+    },
+    {
       "app_id": "quark", "name": "夸克网盘", "categories": ["网盘与下载"],
       "vendor_homepage": "https://pan.quark.cn/", "link_role": "web",
       "vendor_channel": "website", "availability": "website",
@@ -221,11 +269,11 @@
     },
     {
       "app_id": "youdao-note", "name": "有道云笔记", "categories": ["办公文档"],
-      "vendor_homepage": "https://note.youdao.com/download.html", "link_role": "download",
-      "vendor_channel": "official-deb", "availability": "hold",
+      "vendor_homepage": "https://note.youdao.com/web/", "link_role": "web",
+      "vendor_channel": "website", "availability": "website",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "使用范围以厂商条款为准", "disabled_reason": "8.2.100 版启动入口关闭了渲染沙盒，已暂停接入。"
+      "license": "使用范围以厂商条款为准", "disabled_reason": "可打开官方网页版。Linux 8.2.100 版启动入口关闭了渲染沙盒，商店不提供该桌面版本。"
     },
     {
       "app_id": "tianyi-cloud", "name": "天翼云盘", "categories": ["网盘与下载"],
