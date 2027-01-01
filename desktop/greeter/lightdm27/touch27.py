@@ -40,12 +40,33 @@ def keyboard(field):
     menu.set_focus_on_click(False)
 
     def create(button, *_args):
-        popup = Gtk.Popover()
+        # First-boot Xorg has no compositor. Do not depend on transparent
+        # margins for a shadow or arrow. Scope compact sizing to this panel.
+        popup = Gtk.Popover(has_arrow=False)
+        popup.add_css_class("ming-keypad")
+        style = Gtk.CssProvider()
+        style.load_from_data(b"""
+            popover.ming-keypad > contents {
+                box-shadow: none; border-radius: 0;
+                border: 1px solid #77a59a; padding: 8px;
+            }
+            .ming-touch-keys button {
+                min-width: 28px; min-height: 38px; padding: 0 5px;
+            }
+            .ming-login .ming-touch-keys button {
+                background: #e6f2ed; color: #165c49; border-radius: 9px;
+            }
+            .ming-login .ming-touch-keys button:active { background: #c2e5d8; }
+        """)
+        popup.connect("show", lambda p: Gtk.StyleContext.add_provider_for_display(
+            p.get_display(), style, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 65))
+        popup.connect("hide", lambda p: Gtk.StyleContext.remove_provider_for_display(
+            p.get_display(), style))
         keys = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         keys.add_css_class("ming-touch-keys")
         # Keep compact layouts reachable even on a rotated or low-resolution display.
         scroll = Gtk.ScrolledWindow()
-        scroll.set_max_content_width(492)
+        scroll.set_max_content_width(560)
         scroll.set_max_content_height(262)
         scroll.set_propagate_natural_width(True)
         scroll.set_propagate_natural_height(True)

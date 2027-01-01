@@ -143,7 +143,13 @@ def keyboard(button, field, name):
     popup = button.get_popover()
     assert popup and popup.get_mapped()
     shot(name)
-    tap(key(popup, "a"))
+    scroll = popup.get_child()
+    for adjustment in (scroll.get_hadjustment(), scroll.get_vadjustment()):
+        assert adjustment.get_upper() <= adjustment.get_page_size() + 1
+    tap(key(popup, "0"))
+    tap(key(popup, "p"))
+    assert field.get_position() == 2
+    tap(key(popup, "⌫"))
     assert field.get_position() == 1
     tap(key(popup, "⌫"))
     assert field.get_position() == 0
