@@ -1,0 +1,55 @@
+name: Ming 27.0.2 actual Ethernet Settings
+on:
+  push:
+    branches: [codex/ming-os-27-0-2]
+    paths: ['tools/qa/ethernet2702/request']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/ming-os-27-0-2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build Debian 13 lab from the exact source revision
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Exq 'ethernet-real-[0-9]{2}' tools/qa/ethernet2702/request
+          tar -cf - tools/qa/ethernet2702 assets/ming-settings.py assets/ming-device-control.py \
+            assets/ming-ui-tokens.py assets/ming_time27.py \
+            | docker build -t ming-ethernet2702 -f tools/qa/ethernet2702/Dockerfile -
+      - name: Test real NetworkManager and GTK on private veth only
+        run: |
+          set -euo pipefail
+          evidence="$RUNNER_TEMP/ethernet2702"
+          mkdir -m 700 "$evidence"
+          printf '%s\n' "$GITHUB_SHA" > "$evidence/source-commit.txt"
+          docker image inspect --format '{{.Id}}' ming-ethernet2702 > "$evidence/image-id.txt"
+          instance=$(docker create --network none --cap-drop ALL --cap-add NET_ADMIN \
+            --security-opt=no-new-privileges --pids-limit 192 --memory 2048m --memory-swap 2048m \
+            --cpus 2 ming-ethernet2702)
+          trap 'docker rm -f "$instance" >/dev/null' EXIT
+          # No host volumes, inherited network namespace or privileged mode.
+          docker inspect "$instance" | jq -e '.[0] | .HostConfig.NetworkMode == "none" and
+            (.HostConfig.CapAdd | map(sub("^CAP_"; ""))) == ["NET_ADMIN"] and
+            (.HostConfig.CapDrop == ["ALL"] or .HostConfig.CapDrop == ["CAP_ALL"]) and
+            .HostConfig.Privileged == false and (.Mounts | length) == 0 and
+            (.HostConfig.PidMode != "host")' >/dev/null
+          docker start "$instance" >/dev/null
+          result=$(timeout 220 docker wait "$instance") || result=timeout
+          docker cp "$instance:/proof/." "$evidence/"
+          test "$result" = 0
+          jq -e '.verified and .guards.real_private_networkmanager and
+            ([.stages[].name] | .[0:4]) == ["01-initial", "02-disconnected", "03-ui-reconnected", "04-revealed"] and
+            ([.stages[].internet] | all(. != "online"))' "$evidence/ethernet.json" >/dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2702-ethernet
+          path: ${{ runner.temp }}/ethernet2702
+          retention-days: 14
+          if-no-files-found: warn
