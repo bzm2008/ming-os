@@ -61,7 +61,8 @@ def fingerprint(packages):
 
 def extract(folder):
     ref = os.environ.get("GITHUB_REF")
-    patch = ref in ("refs/heads/dot/2702-apps-20261231", "refs/heads/dot/2702-apps-accept-20270101")
+    patch = ref in ("refs/heads/dot/2702-apps-20261231", "refs/heads/dot/2702-apps-accept-20270101",
+                    "refs/heads/dot/2702-app-exact-validation-20270101")
     require(sys.platform == "linux" and os.geteuid() != 0 and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os"
             and (ref == "refs/heads/codex/ming-os-27-release" or patch), "not-ci")

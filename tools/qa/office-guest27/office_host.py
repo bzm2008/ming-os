@@ -22,6 +22,7 @@ import domestic_probe as lab
 import vm_run as common
 import vm_evidence as evidence
 from update_fixture import appliance,require
+from initial_owner import bind_fixture, fixture_paths, path_for
 
 save=lab.save
 HOME=str(base.HOME)
@@ -142,9 +143,10 @@ def prepare(vm):
         for script in scripts:
             path=str(base.ROOT/script.name)
             require(not exists(g,path),"fixture exists")
-            g.write(path,script.read_bytes())
+            body=bind_fixture(vm,script.read_bytes()) if script.suffix==".py" else script.read_bytes()
+            g.write(path,body)
             g.chmod(0o644,path)
-            require(g.read_file(path)==script.read_bytes() and g.statns(path)["st_uid"]==0,"fixture mismatch")
+            require(g.read_file(path)==body and g.statns(path)["st_uid"]==0,"fixture mismatch")
         vm.sensitive=common.sensitive_inventory(g)
         vm.protected=common.protected(vm,g)
         vm.baseline=lab.DEPS["inventory"](g.read_file(common.DPKG))
@@ -293,6 +295,14 @@ def inspect(vm,phase,done):
 
 
 def exercise(vm,secret):
+    require(bool(vm.fresh_owner)==(vm.report["version"]=="27.0.1"),"installed account identity")
+    with fixture_paths(vm,(base,("HOME","MARKER","JOURNAL")),(evidence,("QA_HOME",))):
+        with patch.dict(evidence.LOGS,journal=str(base.JOURNAL)), patch.multiple(
+                sys.modules[__name__],HOME=str(base.HOME),ABSENT=tuple(str(path_for(vm,p)) for p in ABSENT)):
+            exercise_bound(vm,secret)
+
+
+def exercise_bound(vm,secret):
     import run
     import owner_probe
     owner_probe.bound(vm,"installed")

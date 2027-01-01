@@ -10,7 +10,8 @@ PATCH = '27.0.1'
 PATCH_REF = 'refs/heads/codex/ming-os-27-0-1'
 # App QA on just the previously released media; not a release or build ref.
 ECOLOGY_QA_REF = 'refs/heads/dot/2702-apps-20261231'
-ECOLOGY_QA_REFS = frozenset((ECOLOGY_QA_REF, 'refs/heads/dot/2702-apps-accept-20270101'))
+ECOLOGY_QA_REFS = frozenset((ECOLOGY_QA_REF, 'refs/heads/dot/2702-apps-accept-20270101',
+                            'refs/heads/dot/2702-app-exact-validation-20270101'))
 ECOLOGY_RELEASE_PIN = '52952548523 5669ed59e2f33d0004cc076e3dfb1892e824be9c 74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a 1860415488'
 ECOLOGY_RELEASE_BUILD = '2701-release-5669ed59e2f3-20261231T110035Z'
 PROFILES = {BETA: 'beta-candidate', RELEASE: 'release-candidate', PATCH: 'release-candidate'}

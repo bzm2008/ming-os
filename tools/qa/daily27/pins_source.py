@@ -597,12 +597,13 @@ def download(row, target, github=False):
         raise
 
 
-def guarded_runner():
+def guarded_runner(brand=None):
     require(sys.platform.startswith("linux") and os.getuid() != 0
             and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
             and os.environ.get("GITHUB_REPOSITORY") == REPOSITORY
-            and os.environ.get("GITHUB_REF") == RELEASE_REF
+            and (os.environ.get("GITHUB_REF") == RELEASE_REF or
+                 (os.environ.get("GITHUB_REF") == "refs/heads/dot/2702-app-exact-validation-20270101" and brand in (None, "siyuan")))
             and re.fullmatch(r"[0-9a-f]{40}", os.environ.get("GITHUB_SHA", "")),
             "ci-only")
 
@@ -617,7 +618,7 @@ def failure_code(error):
 
 
 def retrieve(name, packets, report_path):
-    guarded_runner()
+    guarded_runner(name)
     policy = POLICY[name]
     require(packets.is_dir() and not packets.is_symlink()
             and report_path.parent.is_dir() and not report_path.exists(), "target-occupied")

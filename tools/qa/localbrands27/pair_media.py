@@ -19,7 +19,9 @@ def pack(app, folder):
     case.require(sys.platform=="linux" and sys.flags.isolated and os.geteuid()!=0 and
                  os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and
                  os.environ.get("GITHUB_REPOSITORY")=="bzm2008/ming-os" and
-                 os.environ.get("GITHUB_REF")=="refs/heads/codex/ming-os-27-release" and
+                 (os.environ.get("GITHUB_REF")=="refs/heads/codex/ming-os-27-release" or
+                  (os.environ.get("GITHUB_REF")=="refs/heads/dot/2702-app-exact-validation-20270101" and app=="115life"
+                   and case.request(HERE/"guest-request")["image"]==case.EXACT_RELEASE)) and
                  app in case.request(HERE/"guest-request")["apps"] and folder.is_dir()
                  and folder.resolve()==folder and folder.stat().st_uid==os.getuid()
                  and not any(os.environ.get(k) for k in ("GH_TOKEN","GITHUB_TOKEN")))
@@ -49,7 +51,8 @@ def alias_tree(stream,name):
     program=case.STATIC[name]["files"]["program"]
     parents={str(p) for path in (case.ALIAS,case.EXECUTABLE) for p in PurePosixPath(path).parents}
     forbidden={case.HELPER,"/usr/local/bin/115life","/usr/local/share/applications/"+case.DESKTOP,
-               "/home/mingtester/.local/share/applications/"+case.DESKTOP}
+               "/home/mingtester/.local/share/applications/"+case.DESKTOP,
+               "/home/ming/.local/share/applications/"+case.DESKTOP}
     seen=set()
     total=0
     shape=None

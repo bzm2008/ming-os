@@ -19,6 +19,7 @@ import pair_contract as case
 import office_host as template
 import pair_guest as guest
 from office_host import HOME, base, lab, common, evidence, exists, appliance, require
+from initial_owner import bind_fixture, path_for
 
 MIME_ROOTS=("/etc/xdg","/usr/share/applications","/usr/local/share/applications",
             "/root/.config","/root/.local/share/applications",HOME+"/.config",HOME+"/.local/share/applications")
@@ -149,9 +150,10 @@ def prepare(vm):
         for script in scripts:
             path=str(base.ROOT/script.name)
             require(not exists(g,path),"fixture exists")
-            g.write(path,script.read_bytes())
+            body=bind_fixture(vm,script.read_bytes()) if script.suffix==".py" else script.read_bytes()
+            g.write(path,body)
             g.chmod(0o644,path)
-            require(g.read_file(path)==script.read_bytes() and g.statns(path)["st_uid"]==0,"fixture readback")
+            require(g.read_file(path)==body and g.statns(path)["st_uid"]==0,"fixture readback")
         vm.baseline=lab.DEPS["inventory"](g.read_file(common.DPKG))
         vm.logs=evidence.snapshot(g)
         vm.documents=template.personal(g,vm.uid)
@@ -428,7 +430,9 @@ def inspect(vm,phase,done):
 def exercise(vm,secret):
     # Reuse the authenticated login, bounded phases, QMP, shutdown and
     # aggregate evidence gates. No changes to the installer or its policies.
-    with patch.object(template,"case",case), patch.object(template,"prepare",prepare), patch.object(template,"inspect",inspect):
+    with patch.multiple(sys.modules[__name__],HOME=str(path_for(vm,HOME)),
+                        MIME_ROOTS=tuple(str(path_for(vm,p)) for p in MIME_ROOTS)), patch.multiple(
+                        template,case=case,prepare=prepare,inspect=inspect):
         template.exercise(vm,secret)
         vm.report["passed"]=vm.report["isolated_cycle_verified"]
 

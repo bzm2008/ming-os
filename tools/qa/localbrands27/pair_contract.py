@@ -10,6 +10,7 @@ IMAGE = ("52569625288 092539f6a3904f67ba675ebd07f9fc729505e098 "
          "2249a3cb7b83e3553c7a62168330b3ee394f542722c0df8d0a7fcb85f747810b 1873037312")
 DIAGNOSTIC_IMAGE = ("52705658964 9ac702534789b43df026bdfd795d641937119ece "
                     "4a81707150bd1bf7bc34e5443f032d444dea5ca78ab7507d1c327abd212072b6 1882411008")
+EXACT_RELEASE = "52952548523 5669ed59e2f33d0004cc076e3dfb1892e824be9c 74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a 1860415488"
 RUN = 52579111441
 APPS = {"115life": ("life115.desktop", "/opt/115life/Life115", "115生活"),
         "wolai": ("wolai.desktop", "/opt/wolai/wolai", "我来")}
@@ -49,7 +50,7 @@ def request(path):
             and type(obj["attempt"]) is int and 1<=obj["attempt"]<=99 and type(obj["apps"]) is list
             and 1<=len(obj["apps"])<=2 and all(app in APPS for app in obj["apps"])
             and len(obj["apps"])==len(set(obj["apps"]))
-            and (obj["image"]==IMAGE or (obj["image"]==DIAGNOSTIC_IMAGE and obj["apps"]==["115life"])))
+            and (obj["image"]==IMAGE or (obj["image"] in (DIAGNOSTIC_IMAGE,EXACT_RELEASE) and obj["apps"]==["115life"])))
     return obj
 
 
@@ -109,7 +110,7 @@ def check_static(app, path):
 
 
 def plan(app, image=IMAGE):
-    require(image==IMAGE or (image==DIAGNOSTIC_IMAGE and app=="115life"), "image")
+    require(image==IMAGE or (image in (DIAGNOSTIC_IMAGE,EXACT_RELEASE) and app=="115life"), "image")
     bind(app)
     require(STATIC[app+"-previous"]["scripts"]==STATIC[app]["scripts"])
     data=dict(app=app, package=app, desktop=DESKTOP, executable=EXECUTABLE, legacy=False,
@@ -146,7 +147,8 @@ def life_aliases(records):
 
 
 def valid_plan(value):
-    image=DIAGNOSTIC_IMAGE if value.get("commit")==DIAGNOSTIC_IMAGE.split()[1] else IMAGE
+    image=next((pin for pin in (DIAGNOSTIC_IMAGE,EXACT_RELEASE)
+                if value.get("commit")==pin.split()[1]),IMAGE)
     expected=plan(APP, image)
     if APP=="115life":
         aliases=value.get("archive_aliases")

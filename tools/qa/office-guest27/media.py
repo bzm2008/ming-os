@@ -127,7 +127,7 @@ def inspect(commit):
 
 def pack(folder):
     source=HERE.parent/"daily27/pins_source.py"
-    runpy.run_path(str(source))["guarded_runner"]()
+    runpy.run_path(str(source))["guarded_runner"](case.APP)
     require(folder.resolve()==folder and folder.is_dir() and folder.stat().st_uid==os.getuid(),"runner")
     obj=case.request(HERE/"request.json")
     packets=folder/"packets"
