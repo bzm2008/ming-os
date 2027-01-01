@@ -46,6 +46,14 @@ class CreatorCatalogTests(unittest.TestCase):
         item = self.apt.get("kdenlive")
         self.assertFalse(item["enabled"])
         self.assertIn("受保护", item["disabled_reason"])
+        # A transient repository verdict can replace disabled_reason in the
+        # display inventory. The lasting editorial hold must still be shown.
+        row, = [r for r in store._store_inventory(self.controller, "非线性剪辑", "debian-apt")["items"]
+                if r["app_id"] == "kdenlive"]
+        self.assertFalse(row["enabled"])
+        self.assertIn("受保护", row["installation_note"])
+        self.assertIn("libsystemd-shared", row["installation_note"])
+        self.assertIn("即使", row["installation_note"])
         with self.assertRaises(self.controller.core.ProviderUnavailable):
             self.apt.resolve("kdenlive")
 

@@ -385,7 +385,7 @@
       "vendor_channel": "official-other", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "MIT 源码；发行包第三方组件及服务条款另审", "disabled_reason": "DeepSeek 官方提供 Linux x64 AppImage（不是 DEB），当前为候选版。程序可访问本地文件、执行工作任务并驻留后台；请先核对发行包与权限，商店暂不提供自动安装或启动。"
+      "license": "MIT 源码；发行包第三方组件及服务条款另审", "disabled_reason": "DeepSeek 官方提供 Linux x64 AppImage（不是 DEB），当前核验对象为 0.4.0-rc.2。可通过商店本地 AppImage 入口预览并核对文件；已验证个人目录导入和移除，未验证安全启动或自更新。程序可访问本地文件并驻留后台，商店不自动安装或启动。"
     },
     {
       "app_id": "kimi-code", "name": "Kimi Code", "categories": ["AI效率"],
@@ -393,7 +393,7 @@
       "vendor_channel": "official-deb", "availability": "hold",
       "install_method": "website", "installation_mode": "website", "enabled": false, "protected": true,
       "package_name": "", "version": null, "architectures": [], "dependencies": [], "identity": {"type": "website"},
-      "license": "厂商许可及服务条款", "disabled_reason": "月之暗面官方提供 Linux x86_64 DEB、RPM 和 AppImage；与 Kimi 对话、Kimi Work 不同。安装权限、渲染隔离、自更新和本地工作区访问仍待验证，请自行查看官方下载页。商店不直装、不登录或接入模型费用。"
+      "license": "厂商许可及服务条款", "disabled_reason": "月之暗面官方提供 Linux x86_64 DEB、RPM 和 AppImage，与 Kimi 对话、Kimi Work 不同。本次核验的 1.9.0 DEB 含普通用户可改写的系统安装文件（含主程序），且安装脚本可能设置沙盒特权并修改 AppArmor；暂不建议安装该版本。待厂商修正及安全验证，商店不直装、不登录或接入模型费用。"
     },
     {
       "app_id": "eastmoney", "name": "东方财富", "categories": ["财经行情"],

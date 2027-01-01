@@ -172,7 +172,7 @@
       "dependencies": [], "license": "GNU GPL；各组件以 Debian 版权清单为准", "categories": ["设计"],
       "desktop_ids": ["org.kde.kdenlive.desktop"], "origin": "debian-main", "source_package": "kdenlive", "catalog_round": "27-release",
       "summary": "多轨非线性剪辑，编辑本地视频、字幕和时间线项目。",
-      "installation_note": "Debian 提供签名软件包。Ming OS 安装依赖尚未验收，暂不提供安装；硬件编码和复杂项目的性能需另测。",
+      "installation_note": "Debian 提供签名软件包。实测依赖计划涉及受保护系统组件 libsystemd-shared，即使软件源通过校验也暂不提供安装；硬件编码和复杂项目的性能需另测。",
       "disabled_reason": "当前验证环境的依赖计划涉及受保护的系统组件，本来源暂不提供安装。",
       "identity": {"type": "apt-repository-signature", "required": true}, "enabled": false, "protected": false
     },
