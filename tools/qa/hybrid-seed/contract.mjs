@@ -167,11 +167,13 @@ export const PRODUCTION_TRACKERS=Object.freeze({
   webTracker:'wss://ming.sca-hub.cn/ota/tracker/ws'
 })
 export const PRODUCTION_STUN='stun:stun.cloudflare.com:3478'
+export const PRODUCTION_ORIGINS=Object.freeze(['https://sca-hub.cn','https://ming.sca-hub.cn'])
+export const trackerOriginAllowed=(c,origin)=>origin===undefined||(typeof origin==='string'&&c.allowedOrigins.includes(origin))
 const exactTrackerPaths=e=>e.nativeTracker===PRODUCTION_TRACKERS.nativeTracker&&e.webTracker===PRODUCTION_TRACKERS.webTracker
 const trackerOrigins=c=>{
   must(Array.isArray(c.allowedOrigins)&&c.allowedOrigins.length>=1&&c.allowedOrigins.length<=4)
   for(const origin of c.allowedOrigins)must(validURL(origin,'https:').origin===origin)
-  if(!c.fixture)must(c.allowedOrigins.length===1&&c.allowedOrigins[0]==='https://sca-hub.cn')
+  if(!c.fixture)must(c.allowedOrigins.length===PRODUCTION_ORIGINS.length&&PRODUCTION_ORIGINS.every(x=>c.allowedOrigins.includes(x)))
 }
 export function validateTrackerConfig(c){
   must(c&&c.enabled===true&&c.role==='tracker','tracker disabled or wrong role')

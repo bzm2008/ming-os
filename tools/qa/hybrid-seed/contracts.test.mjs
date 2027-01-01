@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, writeFile, symlink, rm, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { bencode, inspectTorrent, replaceDiscovery, verifySeedFile, validateConfig, validateTrackerConfig, PRODUCTION_TRACKERS, PRODUCTION_STUN, trustedTrackerClient, wsAnnounceShape } from './contract.mjs'
+import { bencode, inspectTorrent, replaceDiscovery, verifySeedFile, validateConfig, validateTrackerConfig, PRODUCTION_TRACKERS, PRODUCTION_STUN, PRODUCTION_ORIGINS, trackerOriginAllowed, trustedTrackerClient, wsAnnounceShape } from './contract.mjs'
 
 const sha = (v, alg='sha256') => createHash(alg).update(v).digest('hex')
 const payload = Buffer.alloc(65537, 17)
@@ -67,11 +67,15 @@ test('production seed and overseas tracker roles are separate and fail closed',(
   assert.throws(()=>validateConfig({...cfg,torrents:[cfg.torrents[0],cfg.torrents[0]]}))
   assert.equal(validateConfig(cfg).uploadLimit,12582912)
   const tr={enabled:true,fixture:false,role:'tracker',trackerBind:'127.0.0.1',trackerPort:18081,
-    allowedOrigins:['https://sca-hub.cn'],allowedInfohashes:['c'.repeat(40)],trustProxy:true,proxyAddress:'127.0.0.1',endpoints:PRODUCTION_TRACKERS}
+    allowedOrigins:[...PRODUCTION_ORIGINS],allowedInfohashes:['c'.repeat(40)],trustProxy:true,proxyAddress:'127.0.0.1',endpoints:PRODUCTION_TRACKERS}
   assert.equal(validateTrackerConfig(tr).role,'tracker')
+  assert.equal(trackerOriginAllowed(tr,'https://sca-hub.cn'),true)
+  assert.equal(trackerOriginAllowed(tr,'https://ming.sca-hub.cn'),true)
+  assert.equal(trackerOriginAllowed(tr,undefined),true) // native Node seed; never a fuzzy origin match
+  for(const origin of ['','null','http://sca-hub.cn','https://www.sca-hub.cn','https://downloads.sca-hub.cn','https://sca-hub.cn.evil.example','https://sca-hub.cn:443'])assert.equal(trackerOriginAllowed(tr,origin),false)
   for(const bad of [{enabled:false},{trustProxy:false},{trackerBind:'0.0.0.0'},{dataDir:'/tmp'},
     {allowedInfohashes:[]},{allowedInfohashes:['c'.repeat(40),'d'.repeat(40)]},{endpoints},
-    {allowedOrigins:['*']},{proxyAddress:'10.0.0.2'}])assert.throws(()=>validateTrackerConfig({...tr,...bad}))
+    {allowedOrigins:['*']},{allowedOrigins:['https://sca-hub.cn']},{allowedOrigins:[...PRODUCTION_ORIGINS,'https://other.example']},{proxyAddress:'10.0.0.2'}])assert.throws(()=>validateTrackerConfig({...tr,...bad}))
   const request=(socket,forwarded)=>({socket:{remoteAddress:socket},headers:{'x-forwarded-for':forwarded}})
   assert.equal(trustedTrackerClient(request('127.0.0.1','8.8.8.8'),tr),'8.8.8.8')
   for(const [ip,xff] of [['9.9.9.9','8.8.8.8'],['127.0.0.1','1.1.1.1,8.8.8.8'],['127.0.0.1','169.254.169.254'],['127.0.0.1','10.0.0.2'],['127.0.0.1',undefined]])assert.equal(trustedTrackerClient(request(ip,xff),tr),null)

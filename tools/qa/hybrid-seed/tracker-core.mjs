@@ -3,7 +3,7 @@ import { createServer as httpServer } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
 import { Server as Tracker } from 'bittorrent-tracker'
 import { readFile, lstat, realpath } from 'node:fs/promises'
-import { capAnnounceParams,nativeQueryShape,trustedTrackerClient,wsAnnounceShape } from './contract.mjs'
+import { capAnnounceParams,nativeQueryShape,trustedTrackerClient,wsAnnounceShape,trackerOriginAllowed } from './contract.mjs'
 const bounded=async(path,max)=>{
   if(typeof path!=='string'||await realpath(path)!==path)throw Error('unsafe local path')
   const st=await lstat(path)
@@ -56,7 +56,7 @@ export async function startTracker(c,hashes,say){
   const socketSet=new Set()
   server.on('upgrade',(req,socket,head)=>{
     const origin=req.headers.origin
-    if(!proxyOK(req)||req.url!=='/ws'||(origin&&!c.allowedOrigins.includes(origin))||
+    if(!proxyOK(req)||req.url!=='/ws'||!trackerOriginAllowed(c,origin)||
       socketSet.size>=128||!limit(trustedTrackerClient(req,c))){counters.rejected++;socket.destroy();return}
     tracker.ws.handleUpgrade(req,socket,head,ws=>{
       socketSet.add(ws); ws.once('close',()=>socketSet.delete(ws))
