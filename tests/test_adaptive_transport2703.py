@@ -450,3 +450,40 @@ def test_transfer_cancellation_keeps_cache_for_later_same_target_retry(tmp_path,
     assert [item[:2] for item in second.requests] == [
         (2 * STEP, 3 * STEP - 1), (3 * STEP, len(data) - 1)
     ]
+
+
+def test_ignore_nonzero_200_once_then_accept_only_matching_206(tmp_path):
+    data = image(8)
+    pieces = staging(tmp_path/"media", data, selected=(0, 2, 5))
+    pieces.scan()
+    service = R2(data)
+    pieces.fetch(service)
+    before = pieces.path.read_bytes()
+    credited = pieces.verified
+    calls = []
+
+    def ignore_first(url, headers):
+        calls.append(dict(headers))
+        assert pieces.path.read_bytes() == before and pieces.verified == credited
+        if len(calls) == 1:
+            return Response(data, url, {"ETag":service.tag}, 200,
+                            lambda size: pytest.fail("must not consume a 200 at an offset"))
+        return service(url, headers)
+    pieces.fetch(ignore_first)
+    assert calls == [{"Range": f"bytes={3*STEP}-{5*STEP-1}", "If-Range":service.tag}]*2
+    assert pieces.good == set(range(6))
+    pieces.fetch(service)
+    assert torrent.complete(pieces.path, pieces.release)
+    assert pieces.spent == len(data)-3*STEP
+
+
+def test_sustained_gain_does_not_pay_switch_overhead_at_finish():
+    def decision(left):
+        p = torrent.Choice()
+        p.sample("r2", 8*STEP, 0)
+        p.begin(1)
+        assert not p.sample("peer", 2*STEP, 3, remaining=left, setup=1.5)
+        return p.sample("peer", 2*STEP, 5, remaining=left, setup=1.5)
+    assert decision(100*STEP)
+    assert not decision(2*STEP)
+    assert not decision(4*STEP)

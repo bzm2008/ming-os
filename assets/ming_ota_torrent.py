@@ -126,6 +126,9 @@ def verify_json(raw, public_key, *, descriptor=False):
     require(type(signature) is str and 0 < len(signature) <= 4096
             and type(comment) is str and (comment == COMMENT if descriptor else
                 re.fullmatch(r"Ming OS OTA(?:[ :/_-].*)?",comment)), "wrong release signature namespace")
+    lines = signature.splitlines()
+    require(len(lines)==4 and lines[2]=="trusted comment: "+comment,
+            "trusted comment is not the signed document's namespace")
     require(public_key.is_file() and not public_key.is_symlink(), "missing release key")
     with tempfile.TemporaryDirectory(prefix="ming-ota-signed-") as temp:
         msg, sig = Path(temp)/"body", Path(temp)/"body.minisig"
@@ -428,6 +431,10 @@ class Paused(Refused):
     """Keep the sole verified sparse payload; never start a second whole ISO."""
 
 
+class IgnoredRange(Refused):
+    """An explicit range received a full representation. Do not read its body."""
+
+
 class Pieces:
     def __init__(self, path, release, metadata):
         self.path = path
@@ -439,6 +446,9 @@ class Pieces:
         self.good = set()
         self.etag = None
         self.spent = 0
+        self.startup = 0.0
+        self.scan_cost = 0.0
+        self.retry_ignored = True
         self.verified = 0
 
     def length(self, i):
@@ -456,6 +466,7 @@ class Pieces:
     def scan(self, *, reset=False):
         # Sparse files may already have their final length. Never count holes,
         # downloader counters, or persisted aria2 flags as downloaded bytes.
+        started = time.monotonic()
         if reset:
             self.good.clear()
             self.verified = 0
@@ -484,12 +495,25 @@ class Pieces:
                 i += 1
         finally:
             os.close(fd)
+            if reset:
+                self.scan_cost = time.monotonic()-started
 
     def space(self):
         free = shutil.disk_usage(self.path.parent).free
         allocated = self.path.stat().st_blocks * 512 if safe_file(self.path) else 0
         if free < RESERVE or free + min(allocated, self.verified) < self.size + RESERVE:
             raise Paused("insufficient space for remaining pieces")
+
+    def fetch(self, opener, *, sample=False):
+        try:
+            return self.https(opener, sample=sample)
+        except IgnoredRange:
+            # One retry across the entire operation. Keep both the original
+            # validator and the verified holes, never append a 200 response.
+            if not self.retry_ignored:
+                raise
+            self.retry_ignored = False
+            return self.https(opener, sample=sample)
 
     def https(self, opener, *, sample=False):
         start = next(i for i in range(self.count) if i not in self.good)
@@ -504,6 +528,9 @@ class Pieces:
         began = time.monotonic()
         url = self.release.url
         with opener(url, headers) as response:
+            if response.status == 200 and response.geturl() == url:
+                raise IgnoredRange("R2 ignored a range")
+            self.startup = time.monotonic()-began
             require(response.status == 206 and response.geturl() == url and
                     response.headers.get("Content-Range") == f"bytes {lo}-{hi}/{self.size}" and
                     response.headers.get("Content-Length") == str(hi-lo+1) and
@@ -532,6 +559,7 @@ class Choice:
     """Compare verified payload rates, with a dead band and bounded re-probes."""
     def __init__(self):
         self.rates = {}
+        self.peer_startup = 2.0
         self.slow = 0
         self.best = 0
         self.since = 0
@@ -540,13 +568,21 @@ class Choice:
         self.slow = self.best = 0
         self.since = now
 
-    def sample(self, route, speed, now):
+    def sample(self, route, speed, now, *, remaining=None, setup=0.0):
         old = self.rates.get(route, speed)
         self.rates[route] = current = .6*speed + .4*old
         self.best = max(self.best, current)
         other = self.rates.get("r2" if route == "peer" else "peer", 0)
         self.slow = self.slow+1 if (other > current*1.25 or self.best > current*2.2) else 0
-        return self.slow >= 2 and now-self.since >= 3
+        if self.slow < 2 or now-self.since < 3:
+            return False
+        # For a fast finish, do not pay another peer handshake and recheck
+        # merely to win a single rate sample. Failure/stall handling is separate.
+        if remaining is not None and current > 0:
+            other_eta = remaining/other if other else 0
+            if remaining/current <= setup + other_eta:
+                return False
+        return True
 
 
 def progress(route, pieces, speed):
@@ -595,7 +631,10 @@ def peer_window(pieces, metadata, exe, limit, opener, stop, stall, choice):
                     changed = now
                     speed = (pieces.verified-before)/(now-last)
                     progress("种子", pieces, speed)
-                    if choice.sample("peer", speed, now):
+                    if before == initial:
+                        choice.peer_startup = max(1.0, now-choice.since)
+                    if choice.sample("peer", speed, now, remaining=pieces.size-pieces.verified,
+                                     setup=pieces.scan_cost + pieces.startup + .5):
                         break
                 elif now-changed >= (first_wait if initial == before else min(stall, 10)):
                     break
@@ -620,11 +659,12 @@ def adaptive(pieces, metadata, exe, limit, opener, deadline, stall):
     pieces.space()
     if pieces.verified == pieces.size:
         return "cache"
-    if pieces.verified:
+    reused = pieces.verified
+    if reused:
         progress("继续", pieces, 0)
     http_ok = True
     try:
-        speed = pieces.https(opener, sample=True)
+        speed = pieces.fetch(opener, sample=True)
         progress("R2", pieces, speed)
         policy.sample("r2", speed, time.monotonic())
     except (OSError, Refused, http.client.HTTPException):
@@ -634,12 +674,16 @@ def adaptive(pieces, metadata, exe, limit, opener, deadline, stall):
     # The R2 measurement itself is useful data. Never run two writers, and
     # read back peer pieces after stopping the process before changing paths.
     attempts = 0
+    # Skip an unnecessary probe near completion but keep the fallback
+    # available if the fast path actually stalls or fails.
+    skip_probe = (reused and http_ok and
+                  (pieces.size-pieces.verified)/speed <= policy.peer_startup + pieces.scan_cost)
     while pieces.verified < pieces.size:
         pieces.space()
         if time.monotonic() >= end:
             raise Paused("deadline reached")
         before = pieces.verified
-        if attempts < 3:
+        if attempts < 3 and not skip_probe:
             attempts += 1
             try:
                 peer_window(pieces, metadata, exe, limit, opener, end, stall, policy)
@@ -656,20 +700,23 @@ def adaptive(pieces, metadata, exe, limit, opener, deadline, stall):
                 if pieces.verified:
                     raise Paused("neither route available")
                 raise Refused("neither route available")
+        probing_skipped, skip_probe = skip_probe, False
         policy.begin(time.monotonic())
         while pieces.verified < pieces.size:
             pieces.space()
             if time.monotonic() >= end:
                 raise Paused("deadline reached")
             try:
-                speed = pieces.https(opener)
+                speed = pieces.fetch(opener)
                 http_ok = True
                 progress("R2", pieces, speed)
-                if policy.sample("r2", speed, time.monotonic()) and attempts < 3:
+                if (attempts < 3 and policy.sample("r2", speed, time.monotonic(),
+                        remaining=pieces.size-pieces.verified,
+                        setup=policy.peer_startup + pieces.scan_cost)):
                     break
             except (Refused, OSError, http.client.HTTPException):
                 http_ok = False
-                if attempts >= 3 or pieces.verified == before:
+                if attempts >= 3 or (pieces.verified == before and not probing_skipped):
                     if pieces.verified:
                         raise Paused("preserve verified pieces for retry")
                     raise Refused("both paths unavailable")
