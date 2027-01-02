@@ -12,7 +12,7 @@ libxcb-randr0 libxcb-composite0 libxcb-damage0 libxcb-render0 libxcb1 libx11-6 l
 adwaita-icon-theme gsettings-desktop-schemas desktop-file-utils xdg-user-dirs xdg-utils
 xdg-desktop-portal xdg-desktop-portal-gtk gvfs gvfs-backends udisks2 shared-mime-info ntfs-3g fuse3 libfuse2t64
 lxpolkit pkexec polkitd libsecret-tools gnome-keyring libnotify-bin at-spi2-core
-network-manager wireless-regdb wpasupplicant iw rfkill iproute2 iputils-ping pciutils usbutils
+network-manager wireless-regdb wpasupplicant iw rfkill iproute2 iputils-ping pciutils usbutils usb-modeswitch usb-modeswitch-data
 bluez bluetooth upower power-profiles-daemon brightnessctl
 pipewire-audio pipewire-bin pulseaudio-utils alsa-utils wireplumber pavucontrol
 fcitx5 fcitx5-chinese-addons fcitx5-table fcitx5-module-chttrans fcitx5-frontend-qt5 python3-xlib fcitx5-frontend-gtk4 fcitx5-frontend-gtk3 fcitx5-frontend-qt6 im-config
@@ -21,5 +21,5 @@ gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstrea
 cups cups-client cups-filters printer-driver-gutenprint system-config-printer ipp-usb system-config-printer-udev avahi-daemon avahi-utils cups-pk-helper printer-driver-brlaser printer-driver-escpr
 zram-tools earlyoom acl procps psmisc rsync wget curl jq minisign aria2 zenity yad nano zip unzip msitools
 gnome-text-editor eog mpv file bsdextrautils binutils file-roller xterm xdotool wmctrl scrot appstream
-firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-amd-graphics firmware-intel-graphics
+firmware-iwlwifi firmware-realtek firmware-atheros firmware-ath9k-htc firmware-carl9170 firmware-brcm80211 firmware-amd-graphics firmware-intel-graphics
 firmware-misc-nonfree firmware-mediatek firmware-libertas bluez-firmware intel-microcode amd64-microcode

@@ -6,6 +6,30 @@ unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.sq
 root=/package-check
 # The real ISO27 base must retain signed Debian radio packages and their notices.
 python3 -IB tools/iso27/radio_firmware_check.py "$root" > /out/radio-firmware-readback.json
+# Offline signed mode-switch dependencies only. Keep upstream's broad automatic
+# rules disabled until exact Wi-Fi device mode-switch tests and storage checks.
+test -x "$root/usr/sbin/usb_modeswitch"
+test -s "$root/usr/share/usb_modeswitch/configPack.tar.gz"
+test -s "$root/usr/share/doc/usb-modeswitch/copyright"
+test -s "$root/usr/share/doc/usb-modeswitch-data/copyright"
+test "$(readlink "$root/etc/udev/rules.d/40-usb_modeswitch.rules")" = /dev/null
+# These free Debian packages supply exact kernel requests absent from
+# firmware-atheros alone; carry their accompanying notices and source receipts.
+for package in firmware-ath9k-htc firmware-carl9170; do
+    test -s "$root/usr/share/doc/$package/copyright"
+    chroot "$root" dpkg-query -W -f='${db:Status-Status}\n' "$package" | grep -Fxq installed
+done
+for firmware in ath9k_htc/htc_9271-1.4.0.fw ath9k_htc/htc_7010-1.4.0.fw carl9170-1.fw; do
+    test -s "$root/usr/lib/firmware/$firmware" || test -s "$root/usr/lib/firmware/$firmware.xz" || test -s "$root/usr/lib/firmware/$firmware.zst"
+done
+# Compile-only AIC evidence does not authorize distribution or auto-install.
+for package in aic8800-usb-dkms aic8800-firmware aic8800fdrvpackage; do
+    if chroot "$root" dpkg-query -W -f='${db:Status-Status}\n' "$package" 2>/dev/null | grep -Fxq installed; then
+        echo "Unqualified AIC driver/firmware package: $package" >&2
+        exit 1
+    fi
+done
+test -z "$(find "$root/usr/lib/modules" -type f \( -name '*aic8800*.ko*' -o -name 'aic_load_fw.ko*' -o -name 'aic_btusb.ko*' \) -print -quit)"
 if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
     python3 -IB tools/iso27/fingerprint-profile check "$root"
     cmp tools/iso27/owner/access.py "$root/usr/libexec/ming-owner-access"
@@ -37,6 +61,29 @@ for name in ('bcma','b43'):
         'pci_4359':[x for x in aliases if 'v000014E4d00004359' in x],
         'bcma_aliases':[x for x in aliases if x.startswith('bcma:')],
         'firmware_requests':field(name,'firmware')}
+# Broader USB-family inventory from the actual signed kernel image, not
+# a marketing list. Missing modules/firmware remain explicitly unverified.
+report['usb_family_modules']={}
+for name in ('rtl8xxxu','rtl8192cu','rtw88_8821cu','rtw88_8822bu','rtw88_8822cu',
+             'mt7601u','mt76x0u','mt76x2u','mt7921u','ath9k_htc','carl9170',
+             'brcmfmac','mwifiex_usb','usb8xxx','zd1211rw','rt2800usb'):
+    try:
+        aliases=field(name,'alias')
+        filename,=field(name,'filename')
+        path=Path(filename).resolve(strict=True)
+        assert path.is_file() and Path('/usr/lib/modules',kernel) in path.parents
+        requests=field(name,'firmware')
+        paths={request:any(Path('/usr/lib/firmware',request+suffix).is_file()
+                           for suffix in ('','.xz','.zst')) for request in requests}
+        report['usb_family_modules'][name]={
+            'module_present':True,'sha256':hashlib.sha256(path.read_bytes()).hexdigest(),
+            'usb_aliases':[alias for alias in aliases if alias.startswith('usb:')],
+            'firmware_exact_paths_present':paths,'physical_radio_tested':False}
+    except (subprocess.SubprocessError, FileNotFoundError):
+        report['usb_family_modules'][name]={'module_present':False,'physical_radio_tested':False}
+report['usb_mode_switch']={'signed_debian_packages_expected':True,
+                          'automatic_rule_masked':True,'physical_switch_tested':False,
+                          'aic_driver_included':False,'aic_firmware_included':False}
 report['b43_firmware_files']=len(list(Path('/usr/lib/firmware/b43').glob('*.fw')))
 assert not report['b43_firmware_files']
 catalog=json.loads(Path('/usr/share/ming-os/store/catalog/debian-apt.json').read_bytes())

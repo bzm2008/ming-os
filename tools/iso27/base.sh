@@ -19,6 +19,11 @@ mount -t sysfs -o ro sysfs /target/sys
 mount --bind /dev /target/dev
 cp /etc/resolv.conf /target/etc/resolv.conf
 chroot /target apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
+# Keep mode-switch utilities/data available offline, but never enable the
+# package's broad printer/modem/phone rules before the Wi-Fi target guard and
+# actual hardware acceptance are finished. No automatic eject of storage.
+mkdir -p /target/etc/udev/rules.d
+ln -s /dev/null /target/etc/udev/rules.d/40-usb_modeswitch.rules
 mapfile -t packages < <(tr ' ' '\n' < tools/iso27/packages | sed '/^$/d')
 chroot /target apt-get install -yqq --no-install-recommends "${packages[@]}"
 chroot /target apt-get clean

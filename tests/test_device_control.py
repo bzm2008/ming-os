@@ -262,6 +262,58 @@ class WifiClassificationTests(unittest.TestCase):
             (net / "wlx1" / "device").unlink()
             self.assertEqual("unknown", controller.wifi_status()["interfaces"][1]["bus"])
 
+    def test_aic_storage_mode_is_recognized_not_ready(self):
+        for vidpid in ("a69c:5721", "0bda:1a2b", "0cf3:20ff", "0e8d:2870"):
+            with self.subTest(vidpid=vidpid):
+                status = self.classify(usb_inventory_output=f"Bus 001 Device 006: ID {vidpid} Aic MSC",
+                    usb_tree_output="/:  Bus 001.Port 001: Dev 001, Class=root_hub, Driver=xhci_hcd/4p, 480M\n"
+                    "    |__ Port 004: Dev 006, If 0, Class=Mass Storage, Driver=usb-storage, 480M")
+                self.assertEqual("usb_storage_mode", status["state"])
+                self.assertTrue(status["hardware_detected"])
+                self.assertFalse(status["present"])
+                self.assertFalse(status["available"])
+                self.assertEqual("show_usb_wifi_help", status["action"])
+                self.assertTrue(status["usb_diagnostics"][0]["storage_mode"])
+                self.assertIn("安装介质模式", status["title"])
+                self.assertIn(vidpid, status["detail"])
+
+    def test_dual_mode_usb_does_not_hide_b43_or_break_working_wifi(self):
+        storage = "Bus 001 Device 006: ID a69c:5721 aicsemi Aic MSC"
+        status = self.classify(pci_output=self.DELL_BCM43228, usb_inventory_output=storage)
+        self.assertEqual("show_b43_help", status["action"])
+        self.assertIn("a69c:5721", status["detail"])
+        self.assertIn("安装介质模式", status["detail"])
+        status = self.classify(wifi_devices=[("wlan0", "connected")], usb_inventory_output=storage)
+        self.assertTrue(status["available"])
+        self.assertEqual("ready", status["state"])
+
+    def test_opaque_multibrand_usb_uses_exact_kernel_aliases_only(self):
+        aliases = self.device.wifi_usb_module_aliases(
+            "alias usb:v2357p011Ed*dc*dsc*dp*icFFiscFFipFFin* rtw88_8821cu\n"
+            "alias usb:v0E8Dp7612d*dc*dsc*dp*ic*isc*ip*in* mt76x2u\n"
+            "alias usb:v0A5CpBD29d*dc*dsc*dp*ic*isc*ip*in* brcmfmac\n"
+            "alias usb:v0BDAp8152d*dc*dsc*dp*ic*isc*ip*in* r8152\n"
+            "alias usb:v0BDAp8150d*dc*dsc*dp*ic*isc*ip*in* rtl8150\n"
+            "alias usb:v0A5Cp21E8d*dc*dsc*dp*ic*isc*ip*in* btusb\n"
+            "alias usb:v*p*d*dc*dsc*dp*ic08isc*ip*in* rtl8xxxu\n")
+        self.assertEqual({"2357:011e": ["rtw88_8821cu"], "0e8d:7612": ["mt76x2u"],
+                          "0a5c:bd29": ["brcmfmac"]}, aliases)
+        usb = "\n".join(f"Bus 001 Device {i+2:03d}: ID {vidpid} USB Device" for i, vidpid in enumerate(aliases))
+        status = self.classify(usb_inventory_output=usb, usb_module_aliases=aliases)
+        self.assertTrue(status["hardware_detected"])
+        self.assertFalse(status["available"])
+        self.assertEqual("driver_missing", status["state"])
+        self.assertIn("内核匹配候选", status["detail"])
+
+    def test_generic_storage_even_same_vendor_is_not_a_modeswitch_target(self):
+        status = self.classify(usb_inventory_output=
+            "Bus 001 Device 005: ID a69c:ffff USB Storage\n"
+            "Bus 002 Device 005: ID 1111:1111 USB Mass Storage\n"
+            "Bus 003 Device 008: ID 0781:5581 SanDisk Flash Drive")
+        self.assertEqual("no_hardware", status["state"])
+        self.assertFalse(status["hardware_detected"])
+        self.assertTrue(all(not item["storage_mode"] for item in status["usb_diagnostics"]))
+
     def test_no_wireless_hardware_is_not_reported_as_driver_failure(self):
         status = self.classify()
         self.assertEqual("no_hardware", status["state"])
