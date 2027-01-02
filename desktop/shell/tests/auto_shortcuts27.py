@@ -36,7 +36,9 @@ for stem,name in (("ming-files","我的存储"),("ming-browser","若蘅浏览器
                   ("ming-store","应用商店"),("ming-assistant","铭荼"),
                   ("papyrus-workbench","Papyrus 文档工作台"),("ming-care","铭卫 · 电脑管家"),
                   ("ming-music","听岚音乐"),("ming-recorder","铭录工作台"),
-                  ("ming-calculator","铭算计算器"),("papyrus-sca-account","内部账户")):
+                  ("ming-calculator","铭算计算器"),("papyrus-sca-account","内部账户"),
+                  ("ming-print","打印扫描 · 铭印"),("ming-migrate","Windows 迁移助手"),
+                  ("ming-monitor","铭察 · 任务管理器"),("ming-updates","更新中心")):
     (data/(stem+".desktop")).write_text(
         "[Desktop Entry]\nType=Application\nName="+name+"\nExec=/usr/bin/true\nIcon=application-x-executable\n")
 initial=launcher_model.installed_entries()
@@ -90,6 +92,18 @@ try:
     capture("01-new-default")
     baseline=grid.layout.tiles
     assert all(t.slot==i for i,t in enumerate(baseline))
+    groups={t.name:t for t in baseline if t.folder}
+    for name, expected in (
+            ("文件与设备", {"os.ming.app.print","os.ming.app.migrate"}),
+            ("系统工具", {"os.ming.app.monitor","os.ming.app.updates"})):
+        tile=groups[name]
+        assert expected <= set(tile.apps), tile
+        wait(lambda:visible_icon(tile.apps[0]), "default folder cover absent")
+        grid.open_folder(tile)
+        wait(lambda:all(k in grid.members and grid.members[k].get_mapped()
+                        for k in expected), "default folder member absent")
+        grid.close_folder()
+    assert grid.layout.tiles == baseline
     # Catalog path after actual new install, no app or .desktop copied.
     before=actual_install("install")
     assert shortcuts.complete_deb(package,"install",before,receipt("install"))

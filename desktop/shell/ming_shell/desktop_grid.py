@@ -116,7 +116,10 @@ class Layout:
         self.path = path
         self.history = []
         self.read_only = False
-        self.tiles = _checked([Tile(i, (app,)) for i, app in enumerate(defaults)])
+        # Defaults may be opaque application IDs or already grouped native tiles.
+        # Any saved v1 layout below always takes precedence over either form.
+        self.tiles = _checked([app if isinstance(app, Tile) else Tile(i, (app,))
+                               for i, app in enumerate(defaults)])
         if path:
             try:
                 self.tiles = _load(path)

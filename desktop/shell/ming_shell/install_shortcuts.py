@@ -13,6 +13,8 @@ import tempfile
 import time
 import uuid
 
+from .desktop_grid import Tile
+
 DESKTOP_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,239}\.desktop\Z")
 IDENTITY = re.compile(r"deb:[a-z0-9][a-z0-9+.-]{0,127}\Z")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]{0,127}\Z")
@@ -48,6 +50,33 @@ def default_ids(catalog):
                 result.append(key)
                 break
     return tuple(dict.fromkeys(result))
+
+
+# Default grouping only. The installed launcher registry and the existing
+# auto-install ownership sidecar remain independent of these categories.
+DEFAULT_FOLDERS = (
+    ("文件与设备", ("ming-archive", "ming-backup", "ming-migrate", "ming-share", "ming-print")),
+    ("系统工具", ("ming-monitor", "ming-checksum", "ming-updates", "ming-compat", "ming-terminal")),
+)
+
+
+def default_tiles(selected):
+    """Use the existing v1 native folder format; keep all visible IDs exactly once."""
+    selected = tuple(dict.fromkeys(selected))
+    visible = set(selected)
+    groups = []
+    grouped = set()
+    for name, stems in DEFAULT_FOLDERS:
+        members = tuple(key for stem in stems
+                        if (key := app_id(stem + ".desktop")) in visible)
+        # A folder with one app collapses to a normal icon by the native contract.
+        if len(members) > 1:
+            groups.append((name, members))
+            grouped.update(members)
+    singles = [Tile(i, (key,)) for i, key in enumerate(
+        key for key in selected if key not in grouped)]
+    return tuple(singles + [Tile(len(singles) + i, members, name)
+                            for i, (name, members) in enumerate(groups)])
 
 
 def _owned_file(path, uid, maximum=MAX_FILE):

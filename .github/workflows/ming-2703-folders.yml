@@ -1,0 +1,149 @@
+name: Ming 27.0.3 isolated desktop folder validation
+on:
+  push:
+    branches: [dot/2703-folders-20270102]
+    paths: ['.github/workflows/ming-2703-folders.yml', 'desktop/shell/tests/folders2703.py']
+permissions:
+  contents: read
+jobs:
+  shortcuts:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2703-folders-20270102'
+    runs-on: ubuntu-24.04
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    timeout-minutes: 12
+    steps:
+      - name: Install virtual display and system GTK only in disposable runner
+        run: |
+          set -eu
+          test -f /.dockerenv
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends ca-certificates git python3-pytest python3-pil python3-yaml jq python3 python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 xvfb xauth dbus-x11 x11-utils imagemagick fonts-noto-cjk adwaita-icon-theme procps librsvg2-common gir1.2-gtk-3.0 xdotool
+          useradd -m -s /bin/bash mingci
+          install -d -m700 -o mingci -g mingci /home/mingci/runtime /home/mingci/qa-shortcuts
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        id: checkout
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Unit contracts as ordinary user
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' "$GITHUB_SHA" > /home/mingci/qa-shortcuts/source.txt
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime PYTHONDONTWRITEBYTECODE=1 \
+            python3 -B -m pytest -q -rs --tb=short -p no:cacheprovider \
+              desktop/shell/tests/test_{install_shortcuts,desktop_grid}.py tests/test_ming_state_compat.py \
+            2>&1 | tee /home/mingci/qa-shortcuts/contracts.txt
+      - name: Actual dpkg lifecycle and native GTK grid as distinct user
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -f /.dockerenv
+          ipc=/tmp/ming-shortcuts-ci
+          case=/home/mingci/qa-shortcuts
+          install -d -m755 "$ipc"
+          ! dpkg-query -W ming-qa-shortcut >/dev/null 2>&1
+          for version in 1 2 3; do
+            root="$ipc/package-$version"
+            install -d -m755 "$root/DEBIAN" "$root/usr/share/applications" "$root/usr/bin"
+            printf 'Package: ming-qa-shortcut\nVersion: %s\nArchitecture: all\nMaintainer: Ming CI <qa@example.invalid>\nDescription: harmless isolated desktop fixture\n' "$version" > "$root/DEBIAN/control"
+            printf '#!/bin/sh\ntouch "$HOME/unexpected-execution"\nexit 0\n' > "$root/usr/bin/ming-shortcut-ci-app"
+            chmod 0755 "$root/usr/bin/ming-shortcut-ci-app"
+            stem=ming-qa-shortcut
+            if [[ $version != 1 ]];then stem=ming-qa-renamed;fi
+            printf '[Desktop Entry]\nType=Application\nName=CI Shortcut v%s\nExec=/usr/bin/ming-shortcut-ci-app\nIcon=application-x-executable\nTerminal=false\n' "$version" > "$root/usr/share/applications/$stem.desktop"
+            dpkg-deb --root-owner-group --build "$root" "$ipc/$version.deb"
+          done
+          runuser -u mingci -- env HOME=/home/mingci             XDG_CONFIG_HOME="$case/config" XDG_DATA_HOME="$case/data" XDG_RUNTIME_DIR=/home/mingci/runtime             MING_DISPOSABLE_X11=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8             PYTHONDONTWRITEBYTECODE=1 xvfb-run -a -s '-screen 0 1024x768x24' dbus-run-session --             python3 -B desktop/shell/tests/auto_shortcuts27.py >"$ipc/gui.log" 2>&1 & gui=$!
+          trap 'kill "$gui" 2>/dev/null || true; cat "$ipc/gui.log" || true' EXIT
+          for phase in install rename update remove local remove-local optout remove-manual; do
+            found=0
+            for n in $(seq 1 160);do
+              if [[ -f "$case/request-$phase" ]];then found=1;break;fi
+              kill -0 "$gui" 2>/dev/null || break
+              sleep .15
+            done
+            [[ "$found" == 1 ]] || { echo "missing phase $phase";exit 8; }
+            case "$phase" in
+              install|local|optout) dpkg -i "$ipc/1.deb";;
+              rename) dpkg -i "$ipc/2.deb";;
+              update) dpkg -i "$ipc/3.deb";;
+              remove|remove-local|remove-manual) dpkg --remove ming-qa-shortcut;;
+            esac
+            touch "$ipc/done-$phase"
+          done
+          wait "$gui"
+          grep -F '"passed": true' "$ipc/gui.log"
+          test ! -e /home/mingci/unexpected-execution
+          trap - EXIT
+      - name: Real full-default GTK group activation and saved layout
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -f /.dockerenv
+          # Stage exact real application entrypoints from this isolated candidate only.
+          test ! -e /usr/local/bin/ming-backup
+          test ! -e /usr/local/bin/ming-checksum
+          chmod +x apps/ming-backup/main.py apps/ming-checksum/app.py
+          ln -s "$PWD/apps/ming-backup/main.py" /usr/local/bin/ming-backup
+          ln -s "$PWD/apps/ming-checksum/app.py" /usr/local/bin/ming-checksum
+          install -m644 apps/ming-backup/ming-migrate.desktop apps/ming-checksum/ming-checksum.desktop /usr/share/applications/
+          mkdir -p /tmp/ming2702-folder-base
+          test "$(git -c safe.directory="$PWD" rev-parse HEAD^)" = 9bf7a20f919e00005965d8754c2124c396be555e
+          git -c safe.directory="$PWD" archive HEAD^ desktop/shell | tar -xf - -C /tmp/ming2702-folder-base
+          case=/home/mingci/qa-folders
+          install -d -m700 -o mingci -g mingci "$case"
+          cat >/tmp/ming-folders-run.sh <<'SH'
+          #!/bin/bash
+          set -Eeuo pipefail
+          base=/home/mingci/qa-folders
+          test "$HOME" = /home/mingci
+          export XDG_DATA_HOME="$base/data" XDG_RUNTIME_DIR="$HOME/runtime"
+          export MING_DISPOSABLE_X11=1 GDK_BACKEND=x11 GSK_RENDERER=cairo GTK_A11Y=none LANG=C.UTF-8
+          export PYTHONDONTWRITEBYTECODE=1 GSETTINGS_BACKEND=memory
+          export PYTHONPATH="$PWD/desktop/shell"
+          XDG_CONFIG_HOME="$base/fresh" python3 -B desktop/shell/tests/folders2703.py fresh "$base" | tee "$base/fresh.txt"
+          XDG_CONFIG_HOME="$base/old" python3 -B desktop/shell/tests/folders2703.py old "$base" | tee "$base/old.txt"
+          # Five alternating pairs on the same virtual display, no saved layout or install activity.
+          for n in 1 2 3 4 5; do
+            for variant in old new; do
+              path="$PWD/desktop/shell"
+              if test "$variant" = old; then path=/tmp/ming2702-folder-base/desktop/shell; fi
+              XDG_CONFIG_HOME="$base/timing-$variant-$n" PYTHONPATH="$path" python3 -B desktop/shell/tests/folders2703.py timing "$base" >> "$base/timing-$variant.jsonl"
+            done
+          done
+          python3 - "$base" <<'PY2'
+          import json,statistics,sys
+          from pathlib import Path
+          p=Path(sys.argv[1])
+          old=[json.loads(s) for s in (p/"timing-old.jsonl").read_text().splitlines()]
+          new=[json.loads(s) for s in (p/"timing-new.jsonl").read_text().splitlines()]
+          assert len(old)==len(new)==5
+          assert all(x["tiles"]==27 for x in old) and all(x["tiles"]==19 for x in new)
+          a=statistics.median(x["desktop_ready_ms"] for x in old);b=statistics.median(x["desktop_ready_ms"] for x in new)
+          result={"baseline_ms":a,"candidate_ms":b,"delta_ms":b-a,"old":old,"new":new,
+                  "within_noise_budget":b<=a+max(20,a*.15)}
+          (p/"timing-summary.json").write_text(json.dumps(result,indent=2))
+          print(json.dumps(result))
+          assert result["within_noise_budget"],result
+          PY2
+          SH
+          chmod 755 /tmp/ming-folders-run.sh
+          runuser -u mingci -- env HOME=/home/mingci xvfb-run -a -s "-screen 0 1024x768x24" dbus-run-session -- bash /tmp/ming-folders-run.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2703-folders-validation
+          path: |
+            /tmp/ming-shortcuts-ci/gui.log
+            /home/mingci/qa-shortcuts/*.txt
+            /home/mingci/qa-shortcuts/*.png
+            /home/mingci/qa-shortcuts/config/ming/desktop-grid.json
+            /home/mingci/qa-folders/*.txt
+            /home/mingci/qa-folders/*.json*
+            /home/mingci/qa-folders/*.png
+          if-no-files-found: warn
+          retention-days: 5

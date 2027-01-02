@@ -105,7 +105,8 @@ class DesktopGrid:
     def __init__(self, window, stage, shortcuts, art, settings):
         self.window, self.stage, self.art = window, stage, art
         self.defaults = {key: (name, run) for key, name, run in shortcuts}
-        self.layout = ManagedLayout(self.defaults, Path(tokens.settings_path()).with_name("desktop-grid.json"))
+        self.layout = ManagedLayout(install_shortcuts.default_tiles(self.defaults),
+                                    Path(tokens.settings_path()).with_name("desktop-grid.json"))
         self.install_shortcuts = install_shortcuts.Inbox()
         self.layout.before_manual = self.install_shortcuts.invalidate_manual
         self._auto_timer = None
