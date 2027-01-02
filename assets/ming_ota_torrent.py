@@ -641,7 +641,15 @@ def adaptive(pieces, metadata, exe, limit, opener, deadline, stall):
         before = pieces.verified
         if attempts < 3:
             attempts += 1
-            peer_window(pieces, metadata, exe, limit, opener, end, stall, policy)
+            try:
+                peer_window(pieces, metadata, exe, limit, opener, end, stall, policy)
+            except (Paused, Cancelled):
+                raise
+            except (Refused, OSError, subprocess.SubprocessError):
+                # Reconcile any completed pieces even if starting the peer
+                # client or its loopback gateway failed. Stay in one payload.
+                pieces.scan(reset=True)
+                attempts = 3
             if pieces.verified == pieces.size:
                 return "torrent"
             if pieces.verified == before and not http_ok:
@@ -708,7 +716,16 @@ def transfer(release, metadata, target, limit, *, exe="/usr/bin/aria2c", opener=
             os.fsync(out.fileno())
         target.unlink()
     state = Pieces(payload, release, metadata)
-    route = adaptive(state, metadata, exe, limit, opener, deadline, stall)
+    try:
+        route = adaptive(state, metadata, exe, limit, opener, deadline, stall)
+    except (Paused, Cancelled):
+        raise
+    except (OSError, Refused) as exc:
+        if state.verified:
+            raise Paused("retain the verified cache") from exc
+        if safe_file(payload):
+            payload.unlink()
+        raise
     if not complete(payload,release):
         # A signed piece set that contradicts the release SHA must not loop
         # indefinitely or occupy another full image during HTTPS recovery.
