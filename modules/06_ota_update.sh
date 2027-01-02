@@ -1719,7 +1719,8 @@ download_update() (
     fi
     log_info "SHA256 校验通过。"
 
-    mv -f -- "${tmp_file}" "${iso_file}"
+    chmod 0600 -- "${tmp_file}" || return 1
+    mv -f -- "${tmp_file}" "${iso_file}" || return 1
 
     local state_tmp
     state_tmp="$(mktemp "${sfile}.XXXXXX")" || {
@@ -2463,7 +2464,7 @@ prepare_authoritative_ab_iso() {
     local state_version state_build_id state_checksum state_iso state_name
     local authoritative_available authoritative_ready authoritative_type
     local authoritative_version authoritative_build_id authoritative_checksum authoritative_filename authoritative_size
-    local trusted_iso trusted_tmp actual_checksum
+    local trusted_iso trusted_tmp actual_checksum free copy_bytes
 
     [[ -f "${sfile}" && ! -L "${sfile}" ]] || {
         log_error "A/B 下载状态不受信任。"
@@ -2480,10 +2481,31 @@ prepare_authoritative_ab_iso() {
     state_name="$(basename -- "${state_iso}")"
 
     install -d -o root -g root -m 0700 "${AB_STAGING_DIR}"
-    trusted_tmp="$(mktemp "${AB_STAGING_DIR}/.iso.XXXXXX")"
-    if ! install -o root -g root -m 0600 "${state_iso}" "${trusted_tmp}"; then
-        rm -f "${trusted_tmp}"
-        return 1
+    trusted_tmp="$(mktemp "${AB_STAGING_DIR}/.iso.XXXXXX")" || return 1
+    # Only alias the root downloader's protected, closed file on the same
+    # filesystem. Never link a user-selected file, removable media or HOME.
+    # The second authority lookup and the stage writer rehash the bytes.
+    if [[ "$EUID" == 0 && "${sfile}" == "${STATE_FILE}" &&
+          "${state_iso}" == "${CACHE_DIR}/${state_name}" &&
+          "${state_name}" =~ ^ming-os-[a-zA-Z0-9._-]+\.iso$ &&
+          "$(stat -c '%u:%g:%a:%h' -- "$state_iso")" == 0:0:600:1 &&
+          "$(stat -c '%u:%g:%a' -- "$CACHE_DIR")" == 0:0:755 &&
+          "$(stat -c '%d' -- "$state_iso")" == "$(stat -c '%d' -- "$AB_STAGING_DIR")" ]] &&
+          ln -fT -- "$state_iso" "$trusted_tmp" 2>/dev/null; then
+        [[ "$state_iso" -ef "$trusted_tmp" ]] || return 1
+    else
+        free="$(df --output=avail -B1 "$AB_STAGING_DIR" | tail -1 | tr -d ' ')"
+        copy_bytes="$(stat -c '%s' -- "$state_iso")"
+        if [[ ! "$free" =~ ^[0-9]+$ || ! "$copy_bytes" =~ ^[0-9]+$ ]] ||
+           (( copy_bytes > 8589934592 || free < copy_bytes + 268435456 )); then
+            rm -f -- "$trusted_tmp"
+            log_error "备用系统的暂存分区空间不足，原下载已保留。"
+            return 1
+        fi
+        if ! install -o root -g root -m 0600 "${state_iso}" "${trusted_tmp}"; then
+            rm -f "${trusted_tmp}"
+            return 1
+        fi
     fi
     sync -f "${trusted_tmp}"
 
@@ -2541,7 +2563,12 @@ prepare_authoritative_ab_iso() {
 }
 
 major_install_to_inactive_slot() {
-    local sfile source_iso checksum version build_id status trusted
+    # Serialize prepare + stage against cache replacement by a second updater.
+    (
+    local sfile source_iso checksum version build_id status trusted cached_iso
+    [[ ! -L "$CACHE_DIR/.download.lock" ]] || return 1
+    exec 8>>"$CACHE_DIR/.download.lock" || return 1
+    flock -n 8 || { log_error "已有下载或安装正在进行。"; return 1; }
     major_ota_allowed || return 1
     sfile="$(find_download_state_file)" || {
         log_error "未找到已下载的 major 更新。"
@@ -2553,7 +2580,10 @@ major_install_to_inactive_slot() {
     }
     [[ "$(printf '%s' "${status}" | jq -r '.ready // false')" == "true" ]] || return 1
     trusted="$(prepare_authoritative_ab_iso "${sfile}")" || return 1
-    source_iso="$(jq -r '.iso_path' <<<"${trusted}")"
+    source_iso="$(jq -er '.iso_path' <<<"${trusted}")" || return 1
+    [[ "$source_iso" == "$AB_STAGING_DIR/"*.iso && -f "$source_iso" && ! -L "$source_iso" ]] || return 1
+    trap 'rm -f -- "$source_iso"' EXIT
+    trap 'exit 130' INT TERM HUP
     checksum="$(jq -r '.checksum' <<<"${trusted}")"
     version="$(jq -r '.version' <<<"${trusted}")"
     build_id="$(jq -r '.build_id' <<<"${trusted}")"
@@ -2563,7 +2593,14 @@ major_install_to_inactive_slot() {
     update_state_fields "${sfile}" \
         '. + {status: "staged", home_preservation: {strategy: "ab_slot", prepared: true},
               staged_time: $time}' --arg time "$(date -Iseconds)"
+    # GRUB uses the new slot's kernel, not the download. Release only the
+    # identical root cache inode, never a user's file or an unrelated retry.
+    cached_iso="$CACHE_DIR/${source_iso##*/}"
+    if [[ "$sfile" == "$STATE_FILE" && ! -L "$cached_iso" && "$cached_iso" -ef "$source_iso" ]]; then
+        rm -f -- "$cached_iso"
+    fi
     log_info "新系统已写入非活动槽；旧槽仍是失败回退目标。"
+    )
 }
 
 major_install_with_home_backup() {
