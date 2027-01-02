@@ -3605,7 +3605,10 @@ class MingSettings(Adw.ApplicationWindow):
                 self.firewall_switch.set_active(have_nft and bool(firewall.get("effective")))
                 self.firewall_switch.set_subtitle(
                     "未安装 nftables。" if not have_nft else
-                    "已核实 Ming 入站规则，默认拒绝未匹配的外部连接。" if firewall.get("effective") else
+                    ("已核实 Ming 入站规则，默认拒绝未匹配的外部连接。"
+                     if firewall.get("persistent") else
+                     "当前 Ming 入站规则已生效；开机恢复服务尚未确认。")
+                    if firewall.get("effective") else
                     "未能读取 Ming 入站策略，请稍后重新核实。" if unreadable and (verify or confirmed) else
                     "尚未确认防火墙规则，请先授权核实。" if unverified else
                     "已加载 Ming 规则，但未确认入站保护生效。" if firewall.get("rules_loaded") else

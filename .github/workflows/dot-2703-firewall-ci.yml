@@ -1,0 +1,96 @@
+name: Isolated 27.0.3 firewall real Debian smoke
+on:
+  push:
+    branches: [dot/2703-firewall-ci-20270102]
+permissions:
+  contents: read
+jobs:
+  firewall:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2703-firewall-ci-20270102'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            assets/ming-security-control.py
+            assets/ming_argparse.py
+            config/security/ming-owned-firewall.service
+            tools/qa/firewall2703/guest.py
+          sparse-checkout-cone-mode: false
+      - name: Build disposable Debian 13 KVM disk with no network access at runtime
+        run: |
+          set -euxo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -yqq install --no-install-recommends qemu-system-x86 e2fsprogs
+          test -e /dev/kvm
+          mkdir -m700 "$RUNNER_TEMP/firewall"
+          cd "$RUNNER_TEMP/firewall"
+          cp "$GITHUB_WORKSPACE/assets/ming-security-control.py" controller
+          cp "$GITHUB_WORKSPACE/assets/ming_argparse.py" "$GITHUB_WORKSPACE/config/security/ming-owned-firewall.service" "$GITHUB_WORKSPACE/tools/qa/firewall2703/guest.py" .
+          cat > Dockerfile <<'DOCKER'
+          FROM debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+          RUN apt-get -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq && DEBIAN_FRONTEND=noninteractive apt-get -yqq install --no-install-recommends systemd-sysv linux-image-amd64 nftables iproute2 python3
+          COPY controller /usr/local/sbin/ming-security-control
+          COPY ming_argparse.py /usr/local/sbin/ming_argparse.py
+          COPY ming-owned-firewall.service /etc/systemd/system/
+          COPY guest.py /usr/local/sbin/ming-firewall-ci
+          RUN chmod 755 /usr/local/sbin/ming-security-control /usr/local/sbin/ming-firewall-ci && touch /etc/ming-firewall-ci-guest && systemctl enable ming-owned-firewall.service && systemctl disable nftables.service
+          COPY foreign.service test.service /etc/systemd/system/
+          RUN systemctl enable foreign.service test.service
+          DOCKER
+          cat > foreign.service <<'UNIT'
+          [Unit]
+          Description=CI foreign table
+          DefaultDependencies=no
+          After=local-fs.target
+          Before=ming-owned-firewall.service
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/sbin/nft add table inet foreign_test
+          ExecStart=/usr/sbin/nft add chain inet foreign_test keep
+          ExecStart=/usr/sbin/nft add rule inet foreign_test keep tcp dport 42424 counter accept
+          RemainAfterExit=yes
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          cat > test.service <<'UNIT'
+          [Unit]
+          Description=CI Ming firewall real service test
+          After=ming-owned-firewall.service foreign.service
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/local/sbin/ming-firewall-ci
+          ExecStopPost=/usr/bin/systemctl --no-block poweroff
+          StandardOutput=journal+console
+          StandardError=journal+console
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          docker build -t ming-fw-ci .
+          c=$(docker create ming-fw-ci)
+          sudo mkdir root
+          docker export "$c" | sudo tar -x -C root
+          docker rm "$c"
+          sudo ls -l root/boot
+          sudo cp root/boot/vmlinuz-* kernel
+          sudo cp root/boot/initrd.img-* initrd
+          sudo truncate -s 2G disk.img
+          sudo mkfs.ext4 -q -F -d root disk.img
+          sudo chmod 0644 kernel initrd
+          sudo chown "$(id -u):$(id -g)" disk.img
+      - name: Verify actual kernel policy and independent service after two boots
+        run: |
+          set -euxo pipefail
+          cd "$RUNNER_TEMP/firewall"
+          for phase in FIRST_BOOT REBOOT; do
+            sudo timeout -k 10s 140s qemu-system-x86_64 -enable-kvm -m 1024 -smp 2 -nographic -no-reboot -nic none -kernel kernel -initrd initrd -append 'root=/dev/vda rw console=ttyS0 systemd.show_status=1' -drive file=disk.img,format=raw,if=virtio | tee "$phase.log"
+            grep -F "MING_FW_${phase}_PASS" "$phase.log"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming-firewall-ci
+          path: ${{ runner.temp }}/firewall/*.log
+          retention-days: 3

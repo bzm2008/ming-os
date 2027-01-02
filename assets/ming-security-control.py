@@ -13,7 +13,8 @@ import tempfile
 
 
 STATE_PATH = pathlib.Path("/etc/ming-security/control.json")
-RULES_PATH = pathlib.Path("/etc/nftables.conf")
+# Ming owns only its private rule copy; never overwrite another firewall's boot config.
+RULES_PATH = pathlib.Path("/etc/ming-security/firewall.nft")
 APT_AUTO_UPGRADES_PATH = pathlib.Path("/etc/apt/apt.conf.d/20auto-upgrades")
 DEFAULT_STATE = {
     "firewall": True,
@@ -167,6 +168,42 @@ def apply_firewall_atomic(candidate, runner=run_command):
     }
 
 
+def restore_firewall_snapshot(snapshot, runner=run_command):
+    """Restore the exact previously-read Ming table, or its known absence."""
+    if snapshot:
+        return apply_firewall_atomic(snapshot, runner=runner)
+    rc, _, error = runner(["nft", "list", "table", "inet", "ming_filter"])
+    if rc:
+        list_rc, tables, list_error = runner(["nft", "list", "tables"])
+        if list_rc or re.search(r"(?m)^\s*table\s+inet\s+ming_filter\s*$", tables):
+            return {"ok": False, "error": list_error or error or "unable to verify rollback"}
+        return {"ok": True}
+    delete = "delete table inet ming_filter\n"
+    for arguments in (["nft", "-c", "-f", "-"], ["nft", "-f", "-"]):
+        rc, _, error = runner(arguments, delete)
+        if rc:
+            return {"ok": False, "error": error or "unable to remove new Ming table"}
+    # Verify the table is gone; do not mistake an unreadable ruleset for absence.
+    rc, tables, error = runner(["nft", "list", "tables"])
+    if rc or re.search(r"(?m)^\s*table\s+inet\s+ming_filter\s*$", tables):
+        return {"ok": False, "error": error or "Ming table remained after rollback"}
+    return {"ok": True}
+
+
+def restore_firewall_at_boot(path=STATE_PATH, runner=run_command):
+    """One scoped boot restore from root-owned state. Never start/stop nftables."""
+    state = load_state(path)
+    result = apply_firewall_atomic(firewall_rules(state), runner=runner)
+    if not result["ok"]:
+        return result
+    # Kernel readback is authoritative. A failed probe must fail closed;
+    # retain the newly loaded restrictive rules rather than removing protection.
+    observed = build_status(state, runtime_probes(runner))
+    if not desired_matches("firewall", state["firewall"], observed):
+        return {"ok": False, "error": "Ming firewall boot readback mismatch"}
+    return observed
+
+
 def _probe(runner, command, expected=None):
     rc, output, _error = runner(command)
     return rc == 0 and (expected is None or output.strip() == expected)
@@ -246,6 +283,8 @@ def runtime_probes(runner=run_command, apt_path=APT_AUTO_UPGRADES_PATH):
         "ssh_enabled": _probe(runner, ["systemctl", "is-enabled", "ssh.service"], "enabled"),
         "ssh_active": _probe(runner, ["systemctl", "is-active", "ssh.service"], "active"),
         "ssh_firewall_allowed": nft_rc == 0 and "tcp dport 22 accept" in nft_output,
+        "ming_firewall_enabled": _probe(
+            runner, ["systemctl", "is-enabled", "ming-owned-firewall.service"], "enabled"),
         "nftables_enabled": _probe(
             runner, ["systemctl", "is-enabled", "nftables.service"], "enabled"),
         "nftables_active": _probe(
@@ -267,8 +306,8 @@ def build_status(state=None, probes=None):
     firewall_configured = bool(state["firewall"])
     nft_policy = probes.get("nft_policy", "unknown")
     firewall_effective = bool(
-        firewall_configured and probes.get("nftables_active")
-        and probes.get("nft_rules_loaded") and nft_policy == "drop")
+        firewall_configured and probes.get("nft_rules_loaded")
+        and nft_policy == "drop" and probes.get("input_probe") == "inspected")
     updates_configured = bool(
         probes.get("updates_configured", state["security_updates"]))
     updates_effective = bool(
@@ -279,6 +318,7 @@ def build_status(state=None, probes=None):
             "configured": firewall_configured,
             "service_enabled": bool(probes.get("nftables_enabled")),
             "service_active": bool(probes.get("nftables_active")),
+            "persistent": bool(probes.get("ming_firewall_enabled")),
             "rules_loaded": bool(probes.get("nft_rules_loaded")),
             "policy": nft_policy,
             "input_probe": probes.get("input_probe", "unavailable"),
@@ -433,7 +473,7 @@ def rollback_configuration(old, kind, rules_path, runner, persist_rules=False,
                 errors.append("APT configuration: %s" % exc)
     else:
         restore_rules = nft_snapshot if nft_snapshot is not None else firewall_rules(old)
-        firewall_result = apply_firewall_atomic(restore_rules, runner=runner)
+        firewall_result = restore_firewall_snapshot(restore_rules, runner=runner)
         if not firewall_result.get("ok"):
             errors.append("firewall: %s" % (
                 firewall_result.get("error") or "restore failed"))
@@ -459,8 +499,8 @@ def desired_matches(kind, desired, observed):
         if desired:
             return firewall["effective"]
         return bool(
-            firewall["service_active"] and firewall["rules_loaded"]
-            and firewall["policy"] == "accept")
+            firewall["rules_loaded"] and firewall["policy"] == "accept"
+            and firewall["input_probe"] == "inspected")
     if kind == "profile":
         profile = observed["profile"]
         firewall = observed["firewall"]
@@ -609,7 +649,7 @@ def quick_check(path=STATE_PATH, runner=run_command):
 def build_parser():
     parser = argparse.ArgumentParser(prog="ming-security-control")
     sub = add_required_subparsers(parser, "action")
-    for action in ("status", "quick-check"):
+    for action in ("status", "quick-check", "restore-firewall"):
         command = sub.add_parser(action)
         command.add_argument("--json", action="store_true")
     for action, choices in (
@@ -629,6 +669,8 @@ def main(argv=None, stdout=None):
         result = quick_check()
     elif os.geteuid() != 0:
         result = {"ok": False, "error": "authorization required"}
+    elif args.action == "restore-firewall":
+        result = restore_firewall_at_boot()
     else:
         result = mutate(args.action, args.value)
     print(json.dumps(result, ensure_ascii=False, sort_keys=True), file=stdout)
