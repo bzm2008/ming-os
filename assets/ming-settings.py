@@ -3098,6 +3098,15 @@ class MingSettings(Adw.ApplicationWindow):
         if self.native_shell:
             rescue = Adw.ExpanderRow(
                 title="登录与恢复", subtitle="离线使用、忘记密码和已有的其他账户")
+            if (Path("/etc/ming-update/scallion-recovery-pin.json").is_file()
+                    and Path("/usr/libexec/ming-scallion-recovery-settings").is_file()):
+                recovery_row = Adw.ActionRow(title="Scallion 账户恢复",
+                    subtitle="提前验证本机密码并绑定，忘记密码时在另一台设备确认。")
+                recovery_button = Gtk.Button(label="管理绑定", valign=Gtk.Align.CENTER)
+                recovery_button.connect("clicked", lambda *_: subprocess.Popen(
+                    ["/usr/libexec/ming-scallion-recovery-settings"]))
+                recovery_row.add_suffix(recovery_button)
+                rescue.add_row(recovery_row)
             rescue.add_row(Adw.ActionRow(
                 title="本地身份与云账户相互独立",
                 subtitle="没有网络时仍使用本机密码登录。在登录界面按 F2，可切换到其他已有的本地账户。"))

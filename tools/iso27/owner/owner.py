@@ -299,7 +299,18 @@ def local_state():
 def decode_request(data, mode):
     # Never interpret EOF, a crashed display, an invalid password or an
     # unknown UI version as consent to continue without protection.
-    require(mode in ("first", "enroll", "recover", "missing", "invalid"))
+    require(mode in ("first", "enroll", "recover", "missing", "invalid",
+                     "scallion-confirm", "scallion-password", "scallion-unavailable"))
+    if mode.startswith("scallion-"):
+        if data == b"CANCEL-2702\n":
+            return None
+        if mode == "scallion-confirm":
+            require(data == b"APPROVE-2703\n")
+            return True
+        require(mode == "scallion-password")
+        header, code, payload = data.split(b"\n", 2)
+        require(header == b"OWNER-2702" and not code)
+        return secret(payload), b""
     if mode in ("enroll", "recover", "missing", "invalid") and data == b"CANCEL-2702\n":
         return None
     if mode in ("first", "enroll") and data == b"DEFER-2702\n":
@@ -311,12 +322,21 @@ def decode_request(data, mode):
     return secret(payload), code
 
 
-def ui_reply(state, mode="first"):
+def ui_reply(state, mode="first", public_context=None):
     """One dedicated X display, private auth and a pipe. No root desktop."""
     uid, gid = int(state["setup"][2]), int(state["setup"][3])
     home = RUNTIME/"ui"
     home.mkdir(mode=0o700)
     os.chown(str(home), uid, gid)
+    if public_context is not None:
+        require(mode == "scallion-confirm" and set(public_context)=={"device","nonce","device_suffix","purpose"}
+                and re.fullmatch(r"[a-f0-9]{64}", public_context["device"])
+                and re.fullmatch(r"[a-f0-9]{64}", public_context["nonce"])
+                and public_context["device_suffix"]==public_context["device"][-8:]
+                and public_context["purpose"] in ("show","reset"))
+        p = home/".ming-scallion-link"
+        p.write_text(json.dumps(public_context),encoding="ascii")
+        p.chmod(0o444)
     auth = RUNTIME/"authority"
     require(not os.path.lexists(auth))
     command(["/usr/bin/xauth", "-q", "-f", str(auth), "source", "-"],

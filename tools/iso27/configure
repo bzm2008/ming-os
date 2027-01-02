@@ -160,6 +160,9 @@ bash iso27/upgrade-services
 if [[ $MING_OS_VERSION == 27.0.[23] && $MING_ISO_PROFILE == release-candidate ]]; then
     bash iso27/owner/profile
 fi
+if [[ $MING_OS_VERSION == 27.0.3 && $MING_ISO_PROFILE == release-candidate ]]; then
+    bash iso27/owner/scallion_profile
+fi
 # The maintenance service is D-Bus activated, never a permanent login grant.
 install -Dm755 assets/developer27/broker.py /usr/libexec/ming-developer-broker
 install -Dm644 assets/developer27/org.mingos.Developer1.conf /usr/share/dbus-1/system.d/org.mingos.Developer1.conf

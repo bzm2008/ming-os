@@ -283,7 +283,7 @@ def requested(path, uid, body):
         return False
 
 
-def console(module, mode):
+def console(module, mode, public_context=None):
     trusted_boot()
     require(not module["command"](["/usr/bin/loginctl","list-sessions","--no-legend","--no-pager"]).strip())
     viewer = pwd.getpwnam("ming-recover")
@@ -293,7 +293,9 @@ def console(module, mode):
         runtime = Path(path)
         runtime.chmod(0o711)
         module["ui_reply"].__globals__["RUNTIME"] = runtime
-        return module["ui_reply"](state, mode)
+        if public_context is None:
+            return module["ui_reply"](state, mode)
+        return module["ui_reply"](state, mode, public_context=public_context)
 
 
 def process():
@@ -308,7 +310,20 @@ def process():
     module = runpy.run_path(CREATOR)
     wait = deferred()
     greeter = pwd.getpwnam("lightdm")
-    recover = requested(Path(greeter.pw_dir)/".ming-recovery-request",greeter.pw_uid,b"recover\n")
+    request_file = Path(greeter.pw_dir)/".ming-recovery-request"
+    recover = requested(request_file,greeter.pw_uid,b"recover\n")
+    online = requested(request_file,greeter.pw_uid,b"recover-online\n")
+    # Optional capability is not shipped enabled. A failure here must not
+    # break the existing local recovery, deferred enrollment or login.
+    online_service = None
+    if Path("/etc/ming-update/scallion-recovery-pin.json").is_file():
+        try:
+            online_service = runpy.run_path("/usr/libexec/ming-scallion-recovery-root")
+            if protected(current()[1]) and not wait:
+                local, _ = online_service["client"](globals())
+                local.status()  # invalidate old credential context at boot
+        except Exception:
+            online_service = None
     if wait and requested(REQUEST, UID, b"enroll\n"):
         answer = console(module, "enroll")
         if answer is not None:
@@ -324,6 +339,14 @@ def process():
             if code:
                 bind(code)
             wait = False
+    elif online and not wait:
+        try:
+            require(online_service is not None)
+            online_service["recover_at_boot"](globals(),module)
+        except Exception:
+            # No implicit offline bypass and no automatic write on failure.
+            # The existing local-code entry remains available after login.
+            console(module, "scallion-unavailable")
     elif recover and not wait:
         identity, shadow = current()
         if not protected(shadow) or not os.path.lexists(RECOVERY):
@@ -335,6 +358,18 @@ def process():
                 trusted_boot()
                 if consume(code):
                     require(current() == (identity, shadow))
+                    # The offline path stays independently valid. Invalidate
+                    # any former online binding before the actual password write.
+                    online_state = FIRST/"scallion-recovery-v1.json"
+                    if os.path.lexists(online_state):
+                        try:
+                            locked_file(online_state)
+                            online_state.unlink()
+                            sync(FIRST)
+                        except (OSError, ValueError):
+                            # An unreadable/symlink binding cannot authorize
+                            # a recovery. Never withhold the valid offline code.
+                            pass
                     module["command"](["/usr/sbin/chpasswd"], b"ming:"+password+b"\n")
                     require(protected(current()[1]) and current()[1] != shadow)
                     sync(Path("/etc/shadow"))

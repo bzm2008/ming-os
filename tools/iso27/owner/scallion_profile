@@ -1,0 +1,14 @@
+#!/bin/bash
+# Called only by the qualified 27.0.3 image builder. Ships no trust pin,
+# signing key or enabled site endpoint. An absent pin leaves all UI hidden.
+set -Eeuo pipefail
+[[ $PWD == /tmp/ming-build && $EUID == 0 && -f iso27/.building && $(cat iso27/version) == 27.0.3 ]]
+test ! -e /etc/ming-update/scallion-recovery-pin.json
+install -Dm755 iso27/owner/scallion_root.py /usr/libexec/ming-scallion-recovery-root
+install -Dm644 iso27/owner/scallion_client.py /usr/libexec/ming-scallion-recovery-client
+install -Dm755 iso27/owner/scallion_transport.py /usr/libexec/ming-scallion-recovery-transport
+install -Dm755 iso27/owner/scallion_settings.py /usr/libexec/ming-scallion-recovery-settings
+install -Dm644 iso27/owner/ming-scallion-recovery.socket /usr/lib/systemd/system/ming-scallion-recovery.socket
+install -Dm644 iso27/owner/ming-scallion-recovery@.service /usr/lib/systemd/system/ming-scallion-recovery@.service
+# Socket unit remains condition-gated; it does not listen on the public network.
+systemctl enable ming-scallion-recovery.socket

@@ -354,6 +354,32 @@ def legacy_release(path="/etc/ming-release"):
     return len(versions) == 1 and bool(re.fullmatch(r"26(?:[.][0-9]+){1,2}(?:-[a-z0-9.]+)?", versions[0]))
 
 
+def revoke_recovery_binding(user):
+    """Invalidate root-only shared online grant before replacing credentials.
+
+    This is called only from the authenticated root entry point. No site or
+    network call; offline recovery-code storage remains independent.
+    """
+    if user != "ming":
+        return
+    path = pathlib.Path("/home/.ming-first-run/scallion-recovery-v1.json")
+    if not os.path.lexists(path):
+        return
+    parent = path.parent.lstat()
+    record = path.lstat()
+    if (path.parent.resolve(strict=True) != path.parent or not stat.S_ISDIR(parent.st_mode)
+            or parent.st_uid != 0 or parent.st_mode & 0o022
+            or not stat.S_ISREG(record.st_mode) or record.st_uid != 0
+            or record.st_nlink != 1 or stat.S_IMODE(record.st_mode) != 0o600):
+        raise ValueError("无法安全撤销旧的账户恢复绑定。")
+    path.unlink()
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def main(argv=None, stdin=None, stdout=None):
     args = build_parser().parse_args(argv)
     stdout = stdout or sys.stdout
@@ -380,7 +406,18 @@ def main(argv=None, stdin=None, stdout=None):
                                               or ":" in secret or not secret.isprintable()):
                     result = {"ok": False, "error": "不符合本机密码要求。"}
                 else:
-                    result = set_password(args.user, secret)
+                    # Serialize with the optional owner-recovery helper on
+                    # real installations. Legacy/no-binding paths are unchanged.
+                    optional_binding = pathlib.Path("/home/.ming-first-run/scallion-recovery-v1.json")
+                    optional_pin = pathlib.Path("/etc/ming-update/scallion-recovery-pin.json")
+                    if args.user == "ming" and (os.path.lexists(optional_binding) or optional_pin.is_file()):
+                        import fcntl
+                        with open("/run/ming-enroll-2702.lock", "ab") as lock:
+                            fcntl.flock(lock, fcntl.LOCK_EX)
+                            revoke_recovery_binding(args.user)
+                            result = set_password(args.user, secret)
+                    else:
+                        result = set_password(args.user, secret)
                 secret = ""
     except ValueError as exc:
         result = {"ok": False, "error": str(exc)}
