@@ -17,6 +17,7 @@ jobs:
           sparse-checkout: |
             assets/ming-device-control.py
             assets/ming-settings.py
+            assets/ming_argparse.py
             tools/qa/usb-wifi-settings2703
           sparse-checkout-cone-mode: false
       - name: Build Debian GTK lab and read firmware files

@@ -18,6 +18,7 @@ import tempfile
 import shutil
 import re
 import sys
+import stat
 import time
 from pathlib import Path
 
@@ -863,6 +864,72 @@ def bluetooth_hardware_fingerprint(usb_root=Path("/sys/bus/usb/devices"),
                                    hci_root=Path("/sys/class/bluetooth")):
     # The Bluetooth class directory may be absent before the first adapter.
     return wifi_hardware_fingerprint(usb_root, hci_root, allow_missing=True)
+
+
+# Pinned identification records from the official Mercury UX3 V1.0 download.
+# Identification is deliberately separate from firmware authorization,
+# kernel signing/loading and actual radio compatibility.
+UX3_OFFICIAL_LOCAL_FILES = {
+    (1848751, "d5f702762ed0b6156d63ff9642b45811064627208d829aef1bb563320fb2d050"): "UX3 V1.0 官方 ZIP（20250118）",
+    (599984, "07e5c1ee9279ed77c74dc8c68d6b53345ea646d6287193bb0b0b3bc4cf19bfaf"): "UX3 V1.0 官方 ZIP 内 DEB（1.1.0）",
+}
+
+def identify_local_ux3_driver(path):
+    """Bounded, read-only identification of an explicitly selected local file.
+
+    Never extract an archive, follow symlinks, run maintainer scripts, query
+    network, change firmware, write a module or assume installation permission.
+    """
+    if not path:
+        return {"identified": False, "reason": "请选择电脑或 U 盘上的本地文件。"}
+    maximum = 4 * 1024 * 1024
+    fd = None
+    path_fd = None
+    try:
+        # O_PATH pins the selected inode without opening device nodes/FIFOs.
+        # The Settings runtime is Linux; the fallback also checks the inode.
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
+        if hasattr(os, "O_PATH"):
+            path_fd = os.open(path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+            before = os.fstat(path_fd)
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= maximum:
+                return {"identified": False, "reason": "该文件不是普通文件，或大小不符合官方 UX3 驱动包。"}
+            fd = os.open("/proc/self/fd/%d" % path_fd, flags)
+        else:
+            before = os.lstat(path)
+            if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= maximum:
+                return {"identified": False, "reason": "该文件不是普通文件，或大小不符合官方 UX3 驱动包。"}
+            fd = os.open(path, flags | os.O_NOFOLLOW)
+        first = os.fstat(fd)
+        if ((first.st_dev, first.st_ino) != (before.st_dev, before.st_ino) or
+                not stat.S_ISREG(first.st_mode) or not 0 < first.st_size <= maximum):
+            return {"identified": False, "reason": "该文件不是普通文件，或大小不符合官方 UX3 驱动包。"}
+        digest = hashlib.sha256()
+        count = 0
+        while count <= maximum:
+            chunk = os.read(fd, min(65536, maximum + 1 - count))
+            if not chunk:
+                break
+            digest.update(chunk)
+            count += len(chunk)
+        last = os.fstat(fd)
+        if (count != first.st_size or count > maximum or
+                (first.st_size, first.st_mtime_ns, first.st_ctime_ns)
+                != (last.st_size, last.st_mtime_ns, last.st_ctime_ns)):
+            return {"identified": False, "reason": "文件在读取过程中发生变化，请重新选择。"}
+        known = UX3_OFFICIAL_LOCAL_FILES.get((count, digest.hexdigest()))
+        if not known:
+            return {"identified": False, "reason": "文件不匹配已审核的官方 UX3 V1.0 驱动包记录，可能是其他型号或版本。"}
+        return {"identified": True, "reason": known,
+                "installation_enabled": False,
+                "reason_installation_held": "厂商旧包尚未通过当前内核、模块签名及网卡实机验证。"}
+    except (OSError, TypeError, ValueError):
+        return {"identified": False, "reason": "无法安全读取所选本地文件。"}
+    finally:
+        if fd is not None:
+            os.close(fd)
+        if path_fd is not None:
+            os.close(path_fd)
 
 
 def wifi_diagnostic_snapshot():
@@ -3806,6 +3873,10 @@ class MingSettings(Adw.ApplicationWindow):
         self.wifi_repair_btn.set_margin_top(6)
         self.wifi_repair_btn.connect("clicked", self.on_wifi_repair)
         diagnostics.add(self.wifi_repair_btn)
+        self.wifi_usb_help_btn = Gtk.Button(label="USB 网卡兼容说明")
+        self.wifi_usb_help_btn.set_visible(False)
+        self.wifi_usb_help_btn.connect("clicked", lambda _button: self.show_usb_wifi_help())
+        diagnostics.add(self.wifi_usb_help_btn)
         wifi_box.append(diagnostics)
 
         # 蓝牙状态与修复：全部来自 DeviceController 的结构化状态。
@@ -4350,6 +4421,11 @@ class MingSettings(Adw.ApplicationWindow):
             self.wifi_repair_btn.set_visible(
                 self.wifi_diagnostic.get("firmware_policy") != "unredistributable_b43"
                 and self.wifi_diagnostic.get("action") != "show_usb_wifi_help")
+            # A second storage-mode USB adapter must have its own help even
+            # if a PCI b43 radio controls the summary or another radio works.
+            self.wifi_usb_help_btn.set_visible(
+                self.wifi_diagnostic.get("action") != "show_usb_wifi_help"
+                and any(item.get("storage_mode") for item in self.wifi_diagnostic.get("usb_diagnostics", [])))
             # Leave the static diagnostic readable. Only stale, interactive
             # rows are disabled. Cancel stays reachable during editing.
             self.wifi_rows.set_sensitive(available or self.wifi_editor is not None
@@ -4615,12 +4691,17 @@ class MingSettings(Adw.ApplicationWindow):
         dialog.add_response("copy", "复制诊断")
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
+        if "a69c:5721" in ids:
+            dialog.add_response("identify", "检查本地官方驱动包")
 
         def respond(_dialog, response):
+            if response == "identify" and "a69c:5721" in ids:
+                self.choose_local_ux3_driver(snapshot)
+                return
             if response != "copy":
                 return
             fields = ["USB 无线诊断", "USB ID: " + ", ".join(ids),
-                      "NetworkManager 无线接口: 未建立", "状态: 安装介质模式"]
+                      "该 USB 候选无线接口: 未建立", "状态: 安装介质模式"]
             kernel = snapshot.get("kernel_release", "")
             if re.fullmatch(r"[A-Za-z0-9.+_-]{1,100}", kernel):
                 fields.append("Kernel: " + kernel)
@@ -4631,6 +4712,45 @@ class MingSettings(Adw.ApplicationWindow):
 
         dialog.connect("response", respond)
         dialog.present()
+
+    def choose_local_ux3_driver(self, snapshot):
+        if (snapshot is not self.wifi_diagnostic or
+                not any(item.get("storage_mode") and item.get("id") == "a69c:5721"
+                        for item in snapshot.get("usb_diagnostics", []))):
+            return
+        chooser = Gtk.FileChooserNative.new("选择水星 UX3 V1.0 官方驱动包", self,
+                Gtk.FileChooserAction.OPEN, "检查文件", "取消")
+        filter_ = Gtk.FileFilter()
+        filter_.set_name("官方驱动包（ZIP/DEB）")
+        filter_.add_pattern("*.zip")
+        filter_.add_pattern("*.deb")
+        filter_.add_pattern("*.ZIP")
+        filter_.add_pattern("*.DEB")
+        chooser.add_filter(filter_)
+
+        def selected(_chooser, response):
+            if response != Gtk.ResponseType.ACCEPT or snapshot is not self.wifi_diagnostic:
+                chooser.destroy()
+                return
+            selected_file = chooser.get_file()
+            path = selected_file.get_path() if selected_file else None
+            chooser.destroy()
+
+            def done(result, error):
+                if snapshot is not self.wifi_diagnostic or not self.get_mapped():
+                    return False
+                if isinstance(result, dict) and result.get("identified"):
+                    self.toast("已识别：" + result["reason"] + "。目前仅确认文件身份，尚不能安装："
+                               + result["reason_installation_held"], "info")
+                else:
+                    self.toast((result.get("reason") if isinstance(result, dict) else
+                                "无法确认文件身份。") + " 未安装任何驱动，也未改动无线网卡。", "warning")
+                return False
+
+            run_task_async(lambda: identify_local_ux3_driver(path), done)
+
+        chooser.connect("response", selected)
+        chooser.show()
 
     def on_wifi_scan(self, _btn):
         if self.wifi_toggle_busy:

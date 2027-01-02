@@ -1,5 +1,8 @@
 import importlib.util
 import json
+import hashlib
+import os
+import tempfile
 import re
 import socket
 import sys
@@ -22,6 +25,7 @@ def load(name, path):
     spec.loader.exec_module(module)
     return module
 
+sys.path.insert(0, "/lab/assets")
 settings = load("ming_settings", "/lab/assets/ming-settings.py")
 device = load("ming_device", "/lab/assets/ming-device-control.py")
 Adw.init()
@@ -33,7 +37,7 @@ fixture = {"usb": "Bus 001 Device 006: ID a69c:5721 aicsemi Aic MSC\n"
 trace = []
 def runner(args, *a, **kw):
     args = list(args)
-    if args[:2] == ["env", "LC_ALL=C"]:
+    if len(args)>=2 and args[0]=="env" and args[1].startswith("LC_ALL="):
         args = args[2:]
     trace.append(args)
     cmd = args[0]
@@ -112,6 +116,7 @@ assert win.wifi_diagnostic["state"]=="usb_storage_mode", win.wifi_diagnostic
 assert win.wifi_scan_btn.get_label()=="查看兼容说明"
 assert win.wifi_scan_btn.get_sensitive()
 assert not win.wifi_repair_btn.get_visible()
+assert not win.wifi_usb_help_btn.get_visible()
 assert not win.wifi_switch.get_sensitive()
 win.wifi_scan_btn.emit("clicked")
 pump()
@@ -124,6 +129,50 @@ clip=clipboard()
 assert "a69c:5721" in clip and "未建立" in clip
 assert "1234:5678" not in clip and "SecretSerial" not in clip
 assert win.toasts[-1][0]=="已复制 USB 无线诊断"
+# Unknown files, FIFO, symlink, device file and directory are rejected by
+# actual Linux O_PATH logic. A synthetic hash record exercises success while
+# vendor files themselves are never uploaded.
+with tempfile.TemporaryDirectory() as temp:
+    path=Path(temp)/"sample.zip"
+    contents=b"synthetic fixture only"
+    path.write_bytes(contents)
+    original=settings.UX3_OFFICIAL_LOCAL_FILES.copy()
+    assert not settings.identify_local_ux3_driver(str(path))["identified"]
+    settings.UX3_OFFICIAL_LOCAL_FILES[(len(contents),hashlib.sha256(contents).hexdigest())]="fixture only"
+    assert settings.identify_local_ux3_driver(str(path))["identified"]
+    assert not settings.identify_local_ux3_driver(str(path))["installation_enabled"]
+    (Path(temp)/"link.zip").symlink_to(path)
+    os.mkfifo(Path(temp)/"fifo.zip")
+    for invalid in (Path(temp)/"link.zip", Path(temp)/"fifo.zip", Path(temp),Path("/dev/null")):
+        assert not settings.identify_local_ux3_driver(str(invalid))["identified"]
+    actual_factory=Gtk.FileChooserNative.new
+    captured=[]
+    def capture(*args):
+        obj=actual_factory(*args)
+        captured.append(obj)
+        return obj
+    Gtk.FileChooserNative.new=staticmethod(capture)
+    try:
+        win.wifi_scan_btn.emit("clicked")
+        pump()
+        d=dialog()
+        assert d.has_response("identify")
+        d.response("identify")
+        pump()
+        assert len(captured)==1
+        chooser=captured[0]
+        chooser.set_file(Gio.File.new_for_path(str(path)))
+        pump(500)
+        chooser.emit("response", Gtk.ResponseType.ACCEPT)
+        for _ in range(20):
+            pump(100)
+            if "已识别" in win.toasts[-1][0]:
+                break
+        assert "fixture only" in win.toasts[-1][0] and "尚不能安装" in win.toasts[-1][0], win.toasts
+    finally:
+        Gtk.FileChooserNative.new=actual_factory
+        settings.UX3_OFFICIAL_LOCAL_FILES=original
+
 assert all(not any(s in " ".join(call) for s in ("eject", "usb_modeswitch", "modprobe", "pkexec")) for call in trace)
 fixture["pci"] = "03:00.0 Network controller: Broadcom Inc. BCM43228 [14e4:4359]\n\tKernel driver in use: bcma-pci-bridge"
 win.on_wifi_status_refresh(None)
@@ -133,14 +182,21 @@ for _ in range(10):
         break
 assert win.wifi_diagnostic["action"]=="show_b43_help"
 assert "a69c:5721" in win.wifi_diagnostic_row.get_subtitle()
+assert win.wifi_usb_help_btn.get_visible()
 win.wifi_scan_btn.emit("clicked")
 pump()
 d=dialog()
 assert d.get_heading()=="Broadcom 无线兼容说明"
 d.response("cancel")
 pump()
+win.wifi_usb_help_btn.emit("clicked")
+pump()
+d=dialog()
+assert d.get_heading()=="USB 无线网卡兼容说明"
+d.response("cancel")
+pump()
 print(json.dumps({"settings_actual_gtk":True,"network_page":True,"compatibility_dialog":True,
-                  "clipboard_sanitized":True,"b43_independent":True,"no_privileged_commands":True,
+                  "clipboard_sanitized":True,"local_file_checked_without_install":True,"b43_independent":True,"no_privileged_commands":True,
                   "synthetic_device_inputs":True,"physical_radio_tested":False,
                   "source_kernel":win.wifi_diagnostic.get("kernel_release")},ensure_ascii=False))
 win.destroy()
