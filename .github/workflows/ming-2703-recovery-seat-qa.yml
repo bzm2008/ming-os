@@ -1,0 +1,55 @@
+name: Ming 27 recovery real KVM seat QA
+on:
+  push:
+    branches: [dot/scallion-recovery-2703-linux-qa]
+    paths:
+      - '.github/workflows/ming-2703-recovery-seat-qa.yml'
+      - 'tools/qa/recovery-contract2703/vm-seat*'
+permissions:
+  contents: read
+jobs:
+  real-seat:
+    if: github.repository == 'bzm2008/ming-os'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build a small disconnected Debian 13 KVM guest
+        run: |
+          set -Eeuo pipefail
+          test -c /dev/kvm
+          sudo apt-get -qq update
+          sudo apt-get -yqq --no-install-recommends install qemu-system-x86
+          docker build --tag recovery-seat-qa - <<'EOF'
+          FROM debian:13-slim
+          RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends linux-image-amd64 linux-base systemd systemd-sysv dbus dbus-user-session polkitd pkexec iproute2 util-linux passwd procps openssl ca-certificates python3 python3-cryptography python3-gi python3-qrcode python3-pil gir1.2-gtk-4.0 xserver-xorg-core xserver-xorg-video-vesa xserver-xorg-video-fbdev xserver-xorg-input-libinput xserver-xorg-legacy lightdm lightdm-gtk-greeter openbox mate-polkit xdotool xauth fonts-dejavu-core sudo && rm -rf /var/lib/apt/lists/*
+          RUN systemctl disable lightdm.service || true
+          EOF
+          mkdir "$RUNNER_TEMP/root"
+          c=$(docker create recovery-seat-qa)
+          docker export "$c" | sudo tar -xpf - -C "$RUNNER_TEMP/root"
+          docker rm "$c"
+          r="$RUNNER_TEMP/root"
+          sudo install -d "$r/src/tools/iso27" "$r/src/tools/qa" "$r/usr/share/xsessions" "$r/etc/lightdm/lightdm.conf.d"
+          sudo cp -r tools/iso27/owner "$r/src/tools/iso27/"
+          sudo cp -r tools/qa/recovery-contract2703 "$r/src/tools/qa/"
+          echo ming-recovery-seatvm | sudo tee "$r/etc/hostname"
+          printf '127.0.0.1 localhost\n127.0.1.1 ming-recovery-seatvm\n' | sudo tee "$r/etc/hosts"
+          printf '[Seat:*]\nautologin-user=ming\nautologin-user-timeout=0\nuser-session=ming-recovery-seat\n' | sudo tee "$r/etc/lightdm/lightdm.conf.d/90-recovery-seat.conf"
+          printf '[Desktop Entry]\nName=Recovery seat test\nExec=/src/tools/qa/recovery-contract2703/vm-seat-session\nType=Application\n' | sudo tee "$r/usr/share/xsessions/ming-recovery-seat.desktop"
+          printf '[Unit]\nAfter=systemd-logind.service dbus.service\nWants=systemd-logind.service\n[Service]\nType=oneshot\nExecStart=/usr/bin/python3 -IB /src/tools/qa/recovery-contract2703/vm-seat-root.py\nStandardOutput=journal+console\nStandardError=journal+console\nTimeoutStartSec=220\nExecStopPost=/usr/sbin/poweroff\n[Install]\nWantedBy=multi-user.target\n' | sudo tee "$r/etc/systemd/system/recovery-seat.service"
+          sudo mkdir -p "$r/etc/systemd/system/multi-user.target.wants"
+          sudo ln -sf ../recovery-seat.service "$r/etc/systemd/system/multi-user.target.wants/recovery-seat.service"
+          sudo ln -sf /usr/lib/systemd/system/multi-user.target "$r/etc/systemd/system/default.target"
+          sudo chmod 755 "$r/src/tools/qa/recovery-contract2703/vm-seat-session"
+          sudo truncate -s 6G "$RUNNER_TEMP/recovery-seat.img"
+          sudo mkfs.ext4 -F -d "$r" "$RUNNER_TEMP/recovery-seat.img"
+          sudo cp "$r"/boot/vmlinuz-* "$RUNNER_TEMP/kernel"
+          sudo cp "$r"/boot/initrd.img-* "$RUNNER_TEMP/initrd"
+      - name: Boot a real virtual VT, LightDM, X11, Polkit and PAM
+        run: |
+          set -Eeuo pipefail
+          timeout 260 sudo qemu-system-x86_64 -enable-kvm -cpu host -m 2048 -smp 2 -machine q35              -drive file="$RUNNER_TEMP/recovery-seat.img",format=raw,if=virtio              -kernel "$RUNNER_TEMP/kernel" -initrd "$RUNNER_TEMP/initrd"              -append 'root=/dev/vda rw console=ttyS0' -nic none -vga std -display none -serial stdio -no-reboot              | tee "$RUNNER_TEMP/recovery-seat.log"
+          grep -F REAL-KVM-SEAT-POLKIT-PAM-BIND-PASS "$RUNNER_TEMP/recovery-seat.log"
