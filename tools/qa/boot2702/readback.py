@@ -193,15 +193,16 @@ def hosted():
     import subprocess
     from pathlib import Path
     require(__debug__ and sys.flags.isolated and sys.platform == 'linux' and os.getuid() != 0
-            and os.getenv('GITHUB_REF') == 'refs/heads/codex/ming-os-27-0-2'
+            and os.getenv('GITHUB_REF') in ('refs/heads/codex/ming-os-27-0-2','refs/heads/codex/ming-os-27-0-3')
             and os.getenv('GITHUB_REPOSITORY') == 'bzm2008/ming-os'
             and os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted', 'hosted readback only')
     root=Path('/home/runner/work/_temp/media')
-    path=root/'ming-os-27.0.2-amd64.iso'
+    expected='27.0.3' if os.getenv('GITHUB_REF').endswith('27-0-3') else '27.0.2'
+    path=root/f'ming-os-{expected}-amd64.iso'
     require(path.is_file() and path.resolve(strict=True)==path,'invalid ISO input')
     build=json.loads((root/'build.json').read_bytes())
     with path.open('rb') as f:
-        require(build['source_commit']==os.environ['GITHUB_SHA'] and build['version']=='27.0.2' and
+        require(build['source_commit']==os.environ['GITHUB_SHA'] and build['version']==expected and
                 path.stat().st_size==build['iso_size'] and build['iso_sha256']==os.environ['SEALED_MEDIA_HASH']
                 ==hashlib.file_digest(f,'sha256').hexdigest(),'unbound ISO input')
     with tempfile.TemporaryDirectory() as raw:

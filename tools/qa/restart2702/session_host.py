@@ -67,7 +67,7 @@ def prepare(vm, summary):
     }
     with appliance(vm, False) as (g, build):
         summary["after_menu_poweroff"] = exit_evidence(g)
-        require(build == vm.report['build'] and build['version'] == '27.0.2'
+        require(build == vm.report['build'] and build['version'] in ('27.0.2','27.0.3')
                 and not g.exists(FIXTURE) and not g.is_symlink(FIXTURE)
                 and not g.exists(GUEST_OUTPUT) and not g.is_symlink(GUEST_OUTPUT),
                 'unexpected fixture or build')

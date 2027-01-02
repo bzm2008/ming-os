@@ -1,6 +1,6 @@
 # 27.0.3 私有离线更新验收
 
-每个参数组合单独使用一个 GitHub 托管 Linux 作业，仓库 bzm2008/ming-os，分支 codex/ming-os-27-0-3。使用本次 GITHUB_SHA、GITHUB_RUN_ID 构建的完整 $RUNNER_TEMP/media，和 signedab2702 相同的 KVM、OVMF、guestfs、Pillow、Tesseract 中英文工具链，另需 xorriso、squashfs-tools、minisign、jq、util-linux 及可用的 loop/iso9660/squashfs。建议脚本启动时 /tmp 空闲至少 24 GiB。每个作业 2 GiB 来宾内存、最长 3000 秒，独立挂载和无网命名空间，不传令牌。
+在同一个 GitHub 托管 Linux 作业中按顺序运行各组，每组使用独立的临时目录、虚拟机和报告，仓库 bzm2008/ming-os，分支 codex/ming-os-27-0-3。使用本次 GITHUB_SHA、GITHUB_RUN_ID 构建的完整 $RUNNER_TEMP/media，和 signedab2702 相同的 KVM、OVMF、guestfs、Pillow、Tesseract 中英文工具链，另需 xorriso、squashfs-tools、minisign、jq、util-linux 及可用的 loop/iso9660/squashfs。建议脚本启动时 /tmp 空闲至少 24 GiB。每组测试 2 GiB 来宾内存、最长 3000 秒，独立挂载和无网命名空间，不传令牌。
 
 | 命令 | 目标与范围 |
 | --- | --- |

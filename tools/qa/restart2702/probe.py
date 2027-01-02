@@ -23,7 +23,8 @@ from update_fixture import appliance, require
 
 BASE = ("52952548523", "5669ed59e2f33d0004cc076e3dfb1892e824be9c",
         "74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a", 1860415488)
-BRANCH = "refs/heads/codex/ming-os-27-0-2"
+NEW_PATCH = os.environ.get("TEST_BUILT_2703") == "1"
+BRANCH = "refs/heads/codex/ming-os-27-0-3" if NEW_PATCH else "refs/heads/codex/ming-os-27-0-2"
 EMPTY = "26cc429fa5bf6b75edc29fb751102225edc24e36088f6a9589abfb8fd0be71a9"
 CHECKBOX = (685,416,782,442)
 
@@ -193,7 +194,7 @@ def main():
     row=(str(profile["run"]),build["source_commit"],build["iso_sha256"],build["iso_size"])
     if os.environ.get("TEST_BUILT_2702")=="1":
         require(row[:2]==(os.environ["GITHUB_RUN_ID"],os.environ["GITHUB_SHA"])
-                and build["version"]=="27.0.2","unbound development build")
+                and build["version"]==("27.0.3" if NEW_PATCH else "27.0.2"),"unbound development build")
     else:
         require(row==BASE and build["version"]=="27.0.1","wrong stock image")
     os.environ["CANDIDATE_SHA"]=row[1]

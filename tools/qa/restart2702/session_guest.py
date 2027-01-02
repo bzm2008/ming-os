@@ -35,7 +35,7 @@ def guard(sha):
             and Path('/etc/ming-ota-slot').read_text().strip() == 'A', 'installed slot A only')
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
     require(re.fullmatch('[a-f0-9]{40}', sha) and build['source_commit'] == sha
-            and build['version'] == '27.0.2' and build['architecture'] == 'amd64', 'wrong build')
+            and build['version'] in ('27.0.2','27.0.3') and build['architecture'] == 'amd64', 'wrong build')
     require((Path.home() / '.config/ming-os/oobe-account-done').read_text().strip() == 'configured',
             'owner not configured')
     require(OUTPUT.parent.resolve(strict=True) == OUTPUT.parent, 'unsafe result directory')

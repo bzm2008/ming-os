@@ -1,4 +1,4 @@
-name: Ming later-version hybrid OTA isolated
+name: Ming 27.0.3 signed transport and local update UI
 on:
   push:
     branches: [codex/ming-os-27-0-3]
@@ -64,6 +64,20 @@ jobs:
           mkdir "$RUNNER_TEMP/hybrid-ui"
           MING_UI_EVIDENCE_DIR="$RUNNER_TEMP/hybrid-ui" GTK_A11Y=none xvfb-run -a /usr/bin/python3 -B -m unittest -v tests.test_update27_ui
           test -s "$RUNNER_TEMP/hybrid-ui/hybrid-opt-in.png"
+      - name: Real GTK shell, local offline chooser and rejection gates
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo unshare --net bash -s "$(id -u)" "$(id -g)" "$RUNNER_TEMP" <<'LOCAL'
+          set -euo pipefail
+          ip link set lo up
+          exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+            env -i PATH=/usr/bin:/bin HOME="$3" GTK_A11Y=none LC_ALL=C.UTF-8 \
+            xvfb-run -a /usr/bin/python3 -B -m pytest -q -p no:cacheprovider \
+                tests/test_adaptive_transport2703.py tests/test_offline_update2703.py \
+                tests/test_offline_update_contracts.py tests/test_ab_public_status27.py \
+                tests/test_security_control.py desktop/shell/tests/test_install_shortcuts.py
+          LOCAL
       - name: Real signed CLI, aria2 peer, TLS range, fallback and cancellation
         if: ${{ !cancelled() }}
         timeout-minutes: 10
