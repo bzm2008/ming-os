@@ -29,7 +29,7 @@ jobs:
           docker run -d --name ming-recovery-ci --hostname ming-recovery-ci --privileged --network none --cgroupns host             -v /sys/fs/cgroup:/sys/fs/cgroup:rw             --tmpfs /run --tmpfs /run/lock --tmpfs /tmp             --mount "type=bind,source=$GITHUB_WORKSPACE,target=/src,readonly"             -e MING_RECOVERY_CI=1 ming-recovery-ci
           trap 'docker logs ming-recovery-ci || true; docker exec ming-recovery-ci journalctl -u ming-local-enrollment.service -u "ming-scallion-recovery@*" -n 60 --no-pager || true; docker rm -f ming-recovery-ci >/dev/null 2>&1 || true' EXIT
           for i in $(seq 1 30); do docker exec ming-recovery-ci systemctl list-units --no-pager >/dev/null 2>&1 && break; sleep 1; done
-          docker exec ming-recovery-ci sh -c 'cd /src && python3 -B -m pytest -q tests/test_owner_access2702.py tests/test_scallion_recovery_client2703.py tests/test_recovery_contract2702.py tests/test_recovery_contract2703.py'
+          docker exec ming-recovery-ci sh -c 'cd /src && python3 -B -m pytest -q -p no:cacheprovider tests/test_owner_access2702.py tests/test_scallion_recovery_client2703.py tests/test_recovery_contract2702.py tests/test_recovery_contract2703.py'
           docker exec ming-recovery-ci /usr/bin/python3 -ISB /src/tools/qa/recovery-contract2703/linux_service_acceptance.py
           docker exec ming-recovery-ci runuser -u ming -- dbus-run-session -- xvfb-run -a /usr/bin/python3 -IB /src/tools/qa/recovery-contract2703/linux_gtk_acceptance.py
           docker exec ming-recovery-ci runuser -u ming -- /usr/bin/python3 -B /src/tests/test_scallion_recovery_linux2703.py -v

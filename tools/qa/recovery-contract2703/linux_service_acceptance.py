@@ -94,7 +94,10 @@ def setup():
     # Container network is only lo. Fixture hostname cannot reach the real
     # service. CA/key are generated only inside this disposable container.
     with open("/etc/hosts","a") as f:f.write("\n127.0.0.1 sca-hub.cn\n")
-    assert "127.0.0.1" in run("getent","ahostsv4","sca-hub.cn").stdout.decode()
+    # getent ahostsv4 uses AI_ADDRCONFIG and intentionally fails with only lo;
+    # Python HTTPS uses getaddrinfo without that flag. Check its exact path.
+    ips={x[4][0] for x in socket.getaddrinfo("sca-hub.cn",443,family=socket.AF_INET,type=socket.SOCK_STREAM)}
+    assert ips=={"127.0.0.1"}
     cert=ROOT/"fixture.crt";tlskey=ROOT/"fixture.key"
     run("openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1",
         "-subj","/CN=sca-hub.cn","-addext","subjectAltName=DNS:sca-hub.cn",
