@@ -91,8 +91,13 @@ jobs:
           store=()
           gtk3=()
           tests=()
+          # The two independent boot harnesses each contain a run.py.
+          # Keep their module search paths and OS session state disjoint.
+          boot=()
           for test_file in tests/test_*.py; do
             case "$test_file" in
+              tests/test_ostree*.py)
+                boot+=("$test_file") ;;
               tests/test_store27_gui.py|tests/test_store_home_scope27.py)
                 store+=("$test_file") ;;
               tests/test_taskbar_runtime.py|tests/test_wallpaper_rendering.py)
@@ -101,11 +106,14 @@ jobs:
             esac
           done
           test "${#store[@]}" = 2
+          test "${#boot[@]}" -gt 0
+          for suite in "${boot[@]}"; do run_tests "$suite"; done
           for suite in "${store[@]}"; do run_tests "$suite"; done
           # Repeat the cancellation and immediate double-click recovery in
           # a fresh DBus/GTK session without access to real package state.
           run_tests tests/test_store27_gui.py::Store27NativeGtkTests::test_discovery_search_and_queue
-          run_tests "${tests[@]}" tools/iso27-apps/test_image_apps.py desktop/greeter/lightdm27/tests/test_software_display.py \
+          run_tests "${tests[@]}" tools/iso27-apps/test_image_apps.py desktop/greeter/lightdm27/tests/test_software_display.py
+          run_tests \
             tools/qa/signedab2703/test_probe.py tools/qa/installer2702/test_floor.py tools/qa/usb_wifi2703/test_qualification.py
           if (( ${#gtk3[@]} )); then
             run_tests "${gtk3[@]}"
