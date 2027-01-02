@@ -15,6 +15,30 @@ STAGE = Path("/var/lib/ming-update/ab-staging")
 CACHE = Path("/var/lib/ming-update/offline")
 TX = Path("/home/.ming-ota/ab-transaction.json")
 MiB = 1024**2
+# Only fixed protocol identifiers cross the serial boundary. Never forward
+# stderr, an exception message, an arbitrary "reason", or the command line.
+REASONS = frozenset("""
+    build_version_mismatch bundle_changed incompatible_base_version insufficient_space
+    invalid_manifest media_removed missing_bundle missing_confirmation missing_manifest
+    missing_payload not_bundle payload_sha256_mismatch payload_size_mismatch scan_failed
+    signature_invalid signature_missing unsafe_archive unsafe_staging unsupported_update_type
+    version_not_forward unknown
+""".split())
+
+
+def command_event(operation, rc, raw):
+    assert operation in ("SCAN","STAGE","STATUS") and type(rc) is int and -127 <= rc <= 255
+    reason = "unknown"
+    if len(raw)<=16384:
+        try:
+            doc = json.loads(raw)
+            value = doc.get("reason") if isinstance(doc,dict) else None
+            if isinstance(value,str) and value in REASONS:
+                reason = value
+        except (ValueError,RecursionError):
+            pass
+    code = str(rc) if rc>=0 else "SIG"+str(-rc)
+    return "CLI_"+operation+"_RC_"+code+"_REASON_"+reason.upper()
 
 
 def read(path):
@@ -120,7 +144,12 @@ def main(bundle, attempt):
                             event("REMOVE_USB")
                     time.sleep(.04 if detach and not notified else .18)
                 if (child.returncode==0)!=success:
-                    text = Path("diag").read_text(errors="replace")[-4096:]
+                    operation = "STAGE" if args is stage else "SCAN" if args is scan else "STATUS"
+                    with open("output.json","rb") as reply:
+                        event(command_event(operation,child.returncode,reply.read(16385)))
+                    with open("diag","rb") as diagnostic:
+                        diagnostic.seek(max(0,os.fstat(diagnostic.fileno()).st_size-4096))
+                        text = diagnostic.read(4096).decode(errors="replace")
                     for token,key in (("空间不足","SPACE"),("账户","ACCOUNT"),("签名","SIGNATURE"),
                                       ("容量","CAPACITY"),("too small","TOO_SMALL"),("grub","GRUB")):
                         if token in text:

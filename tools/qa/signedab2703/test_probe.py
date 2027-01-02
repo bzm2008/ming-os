@@ -63,6 +63,18 @@ class ProbeTests(unittest.TestCase):
             bundle.write_bytes(body)
             self.assertEqual(scan(bundle,INFO["version"])["reason"],"payload_sha256_mismatch")
 
+    def test_redacted_failure_evidence(self):
+        reason = probe.meter.command_event("STAGE",1,b'{"reason":"insufficient_space","error":"/private/demo"}')
+        self.assertEqual(reason,"CLI_STAGE_RC_1_REASON_INSUFFICIENT_SPACE")
+        for raw in (b'{"reason":"bad/private/path"}', b'{"reason":[]}', b"not JSON", b"x"*16385):
+            self.assertEqual(probe.meter.command_event("SCAN",-2,raw),"CLI_SCAN_RC_SIG2_REASON_UNKNOWN")
+        known = [b"PREVIOUS_DESKTOP_B_accepted1",b"PREVIOUS_BOOT_B_accepted1",b"PRESERVE_ERROR_63",
+                 b"PRESERVE_METER_LINE_95",b"PRESERVE_"+reason.encode()]
+        unknown = [b"PREVIOUS_DESKTOP_B_accepted1/my/path", b"PREVIOUS_BOOT_B_accepted2",
+                   b"PRESERVE_CLI_SCAN_RC_1_REASON_PRIVATE_VALUE", b"PRESERVE_ERROR_63 /home",
+                   b"PRESERVE_CLI_SCAN_RC_999_REASON_UNKNOWN",b"PREVIOUS_DEMO_PASSWORD",b"\xff"]
+        self.assertEqual(probe.serial_events(b"\r\n".join(unknown+known)),[s.decode() for s in known])
+
     def test_services(self):
         for legacy,role,slot in [(True,"seed","A"),(True,"final","B"),(False,"seed","A"),
                                  (False,"intermediate","B"),(False,"final","A")]:

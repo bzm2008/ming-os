@@ -16,7 +16,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 VM27 = HERE.parents[1]/"vm27"
 sys.path[:0] = [str(HERE),str(VM27),str(HERE.parent)]
-from signedab2703 import fixtures
+from signedab2703 import fixtures, meter
 from signedab2702 import probe as previous
 import beta_stage_pin
 import candidate_identity
@@ -34,6 +34,32 @@ BRANCH = "refs/heads/codex/ming-os-27-0-3"
 GiB = fixtures.GIB
 CASES = {"26":26*GiB, "retail28":28_000_000_000, "legacy":48*GiB}
 LOCAL = "/ming/本地更新"
+
+
+def serial_events(raw):
+    # The guest also emits boot logs. Reject every unrecognised line or suffix,
+    # even when it starts with a recognised event prefix.
+    fixed = re.compile(
+        r"PREVIOUS_(?:(?:BOOT|DESKTOP)_[AB]_(?:seed|accepted1|upgraded|returned|persisted)"
+        r"|OOBE_OPEN|WATCH_READY|WATCH_END)"
+        r"|PRESERVE_(?:DISPLAY_MANAGER|GREETER_PROCESS|USER_SESSION|PROFILE_BEGIN|STAGE_FINISHED"
+        r"|WRONG_KEY_REJECTED|PRESSURE_REJECTED|VERIFIED|REMOVE_USB|(?:ERROR|METER_LINE)_[0-9]{1,4}"
+        r"|DIAG_(?:SPACE|ACCOUNT|SIGNATURE|CAPACITY|TOO_SMALL|GRUB))")
+    detail = re.compile(r"PRESERVE_CLI_(SCAN|STAGE|STATUS)_RC_(SIG[1-9][0-9]{0,2}|[0-9]{1,3})_REASON_([A-Z0-9_]+)")
+    safe = []
+    for line in raw.splitlines():
+        if len(line)>120 or not line.isascii():
+            continue
+        label = line.strip().decode("ascii")
+        if fixed.fullmatch(label):
+            safe.append(label)
+        elif match := detail.fullmatch(label):
+            op,code,reason = match.groups()
+            rc = -int(code[3:]) if code.startswith("SIG") else int(code)
+            if -127<=rc<=255 and reason.lower() in meter.REASONS:
+                canonical_code = str(rc) if rc>=0 else "SIG"+str(-rc)
+                safe.append(f"PRESERVE_CLI_{op}_RC_{canonical_code}_REASON_{reason}")
+    return safe[-32:]
 
 
 def candidate():
@@ -454,11 +480,11 @@ def main(firmware,case):
             vm.exercise()
         except Exception as exc:
             raw = vm.serial.read_bytes() if vm.serial.is_file() and vm.serial.stat().st_size<8*1024**2 else b""
-            events = re.findall(rb"\b(?:PREVIOUS|PRESERVE)_[A-Z0-9_]{1,60}(?:[a-z]+)?\b",raw)
+            events = serial_events(raw)
             frames = traceback.extract_tb(exc.__traceback__)
             vm.record("failure",dict(phase=vm.phase,error=type(exc).__name__,
                       frames=[f"{Path(f.filename).name}:{f.lineno}" for f in frames],
-                      events=[s.decode("ascii") for s in events[:32]]))
+                      events=events))
             raise SystemExit("Offline rehearsal failed; inspect the redacted report") from None
         finally:
             vm.stop()
