@@ -541,6 +541,19 @@ ota_ab_status_json() {
     /usr/local/sbin/ming-ota-ab status 2>/dev/null
 }
 
+ota_ab_layout_expected() {
+    [[ -e /etc/ming-update/slots.json || -L /etc/ming-update/slots.json ||
+       -e /etc/ming-update/ota-ready || -L /etc/ming-update/ota-ready ]]
+}
+
+ota_ab_presentation_status_json() {
+    if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+        ota_ab_status_json
+    else
+        /usr/local/sbin/ming-ota-ab public-status 2>/dev/null
+    fi
+}
+
 home_preservation_status_json() {
     # This is presentation-only. The privileged major OTA path revalidates
     # every filesystem, UUID, capacity and checksum before staging GRUB.
@@ -552,10 +565,16 @@ home_preservation_status_json() {
     fi
 
     local ab_status
-    ab_status="$(ota_ab_status_json 2>/dev/null || true)"
+    ab_status="$(ota_ab_presentation_status_json 2>/dev/null || true)"
     if [[ "$(printf '%s' "${ab_status}" | jq -r '.ready // false' 2>/dev/null)" == "true" ]]; then
         printf '%s' "${ab_status}" | jq \
             '. + {message: "此设备已使用 A/B 系统槽；更新会写入非活动槽，/home 保持不变，失败会回到旧槽。"}'
+        return 0
+    fi
+
+    if ota_ab_layout_expected || [[ -d /etc/ming-update && ! -x /etc/ming-update ]]; then
+        jq -n --arg message "检测到 A/B 安装，但暂时无法验证系统槽位。请重新检查或联系支持；不会因状态不可读而要求另一块备份盘。" \
+            '{ready: false, strategy: "ab_unverified", message: $message}'
         return 0
     fi
 
@@ -2547,6 +2566,10 @@ major_install_with_home_backup() {
         major_install_to_inactive_slot
         return $?
     fi
+    if ota_ab_layout_expected; then
+        log_error "A/B 槽位清单与当前挂载状态不一致或不可读，拒绝退回其他写入路径。"
+        return 1
+    fi
 
     local manifest sfile version
     if ! manifest=$(find_cached_manifest); then
@@ -3236,6 +3259,29 @@ TimeoutStartSec=120
 WantedBy=graphical.target
 ABHEALTHSERVICE
 
+    # A public, root-owned presentation witness for the ordinary Settings user.
+    # The private slots.json and privileged apply validation stay unchanged.
+    cat > /etc/systemd/system/ming-ota-ab-public-status.service << 'ABPUBLICSTATUS'
+[Unit]
+Description=Publish read-only Ming OS A/B status for Settings
+After=local-fs.target
+Before=display-manager.service lightdm.service
+RequiresMountsFor=/boot /home
+ConditionPathExists=/etc/ming-update/slots.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-ota-ab publish-status
+RuntimeDirectory=ming-ota-ab
+RuntimeDirectoryMode=0755
+RemainAfterExit=yes
+TimeoutStartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+ABPUBLICSTATUS
+
     # 自动检查通知脚本（用户级，有更新弹 zenity/notify-send）
     cat > /usr/local/bin/ming-boot-update-check << 'BOOTCHECKSCRIPT'
 #!/usr/bin/env bash
@@ -3290,6 +3336,7 @@ BOOTCHECKSCRIPT
     systemctl disable ming-update-boot-check.service 2>/dev/null || true
     systemctl enable ming-update-boot-check.timer 2>/dev/null || true
     systemctl enable ming-ota-ab-health.service 2>/dev/null || true
+    systemctl enable ming-ota-ab-public-status.service 2>/dev/null || true
     systemctl start ming-update-check.timer 2>/dev/null || true
 }
 

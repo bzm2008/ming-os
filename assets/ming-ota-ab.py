@@ -8,12 +8,14 @@ import json
 import os
 import pathlib
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 
 
 LAYOUT_PATH = pathlib.Path("/etc/ming-update/slots.json")
+PUBLIC_STATUS_PATH = pathlib.Path("/run/ming-ota-ab/status.json")
 TRANSACTION_PATH = pathlib.Path("/home/.ming-ota/ab-transaction.json")
 UUID_RE = re.compile(r"^[A-Fa-f0-9][A-Fa-f0-9-]{3,127}$")
 VERSION_RE = re.compile(r"^[0-9]+(?:\.[0-9]+){1,3}(?:[A-Za-z0-9._-]*)?$")
@@ -366,6 +368,101 @@ def current_boot_id():
     return value
 
 
+def _public_mounts():
+    # UUIDs of mounted filesystems are already visible through findmnt.
+    return {name: _mount_uuid(path).lower() for name, path in
+            (("root", "/"), ("home", "/home"), ("boot", "/boot"))}
+
+
+def _trusted_directory(path, owner_uid, owner_gid):
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != owner_uid
+            or info.st_gid != owner_gid or stat.S_IMODE(info.st_mode) & 0o022):
+        raise ContractError("A/B status directory is unsafe")
+
+
+def _trusted_file(path, mode, owner_uid, owner_gid):
+    path = pathlib.Path(path)
+    _trusted_directory(path.parent, owner_uid, owner_gid)
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != owner_uid
+            or info.st_gid != owner_gid or stat.S_IMODE(info.st_mode) != mode):
+        raise ContractError("A/B status file is unsafe")
+    return info
+
+
+def _layout_fingerprint(path, owner_uid, owner_gid):
+    # Normal users may stat, but cannot read, the root-only layout.
+    info = _trusted_file(path, 0o600, owner_uid, owner_gid)
+    return {key: getattr(info, "st_" + key) for key in
+            ("dev", "ino", "size", "mtime_ns", "ctime_ns")}
+
+
+def _publish_status(layout, summary, *, owner_uid=0, owner_gid=0):
+    """Root-only boot service; publish a bounded projection, never the layout."""
+    layout, summary = pathlib.Path(layout), pathlib.Path(summary)
+    _trusted_directory(summary.parent, owner_uid, owner_gid)
+    # A failed refresh must not leave an old positive witness behind.
+    summary.unlink(missing_ok=True)
+    fingerprint = _layout_fingerprint(layout, owner_uid, owner_gid)
+    mounts = _public_mounts()
+    checked = layout_status(_load_regular(layout), mounts["root"], mounts["home"], mounts["boot"])
+    if fingerprint != _layout_fingerprint(layout, owner_uid, owner_gid) or mounts != _public_mounts():
+        raise ContractError("A/B layout changed during verification")
+    payload = {"schema": 1, "boot_id": current_boot_id(), "layout_stat": fingerprint,
+               "mount_uuids": mounts, "active_slot": checked["active_slot"],
+               "inactive_slot": checked["inactive_slot"]}
+    _write_text_atomic(summary, json.dumps(payload, ensure_ascii=True) + "\n", 0o644)
+
+
+def _read_public_status(layout, summary, *, owner_uid=0, owner_gid=0):
+    """Unprivileged status only; never used by the privileged staging engine."""
+    layout, summary = pathlib.Path(layout), pathlib.Path(summary)
+    try:
+        fingerprint = _layout_fingerprint(layout, owner_uid, owner_gid)
+        file_info = _trusted_file(summary, 0o644, owner_uid, owner_gid)
+        descriptor = os.open(summary, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, encoding="utf-8") as stream:
+            opened = os.fstat(stream.fileno())
+            if (opened.st_dev, opened.st_ino, opened.st_mode, opened.st_uid, opened.st_gid) != (
+                    file_info.st_dev, file_info.st_ino, file_info.st_mode, file_info.st_uid, file_info.st_gid):
+                raise ContractError("A/B status changed while opening")
+            raw = stream.read(4097)
+        if len(raw) > 4096:
+            raise ContractError("A/B status is too large")
+        payload = json.loads(raw)
+    except (OSError, ValueError) as exc:
+        raise ContractError("A/B status unavailable or invalid") from exc
+    if (not isinstance(payload, dict)
+            or set(payload) != {"schema", "boot_id", "layout_stat", "mount_uuids", "active_slot", "inactive_slot"}
+            or type(payload["schema"]) is not int or payload["schema"] != 1
+            or payload["boot_id"] != current_boot_id()
+            or payload["layout_stat"] != fingerprint
+            or payload["layout_stat"] != _layout_fingerprint(layout, owner_uid, owner_gid)
+            or payload["mount_uuids"] != _public_mounts()
+            or not isinstance(payload["mount_uuids"], dict)
+            or set(payload["mount_uuids"]) != {"root", "home", "boot"}
+            or any(not isinstance(v, str) or not UUID_RE.fullmatch(v)
+                   for v in payload["mount_uuids"].values())
+            or len(set(payload["mount_uuids"].values())) != 3
+            or (payload["active_slot"], payload["inactive_slot"]) not in (("A", "B"), ("B", "A"))):
+        raise ContractError("A/B status is stale or invalid")
+    return {"ready": True, "strategy": "ab_slot", "active_slot": payload["active_slot"],
+            "inactive_slot": payload["inactive_slot"]}
+
+
+def command_publish_status(args):
+    if os.geteuid() != 0 or pathlib.Path(args.layout) != LAYOUT_PATH:
+        raise ContractError("fixed root A/B status publisher only")
+    _publish_status(LAYOUT_PATH, PUBLIC_STATUS_PATH)
+
+
+def command_public_status(args):
+    if pathlib.Path(args.layout) != LAYOUT_PATH:
+        raise ContractError("fixed A/B status reader only")
+    print(json.dumps(_read_public_status(LAYOUT_PATH, PUBLIC_STATUS_PATH), ensure_ascii=True))
+
+
 def command_begin(args):
     status = current_status(args.layout)
     if args.target != status["inactive_slot"]:
@@ -426,6 +523,10 @@ def build_parser():
     identity.set_defaults(handler=lambda args: validate_identity(args.version, args.build_id))
     status = commands.add_parser("status")
     status.set_defaults(handler=command_status)
+    public_status = commands.add_parser("public-status")
+    public_status.set_defaults(handler=command_public_status)
+    publish_status = commands.add_parser("publish-status")
+    publish_status.set_defaults(handler=command_publish_status)
     begin = commands.add_parser("begin")
     begin.add_argument("--target", required=True, choices=("A", "B"))
     begin.add_argument("--version", required=True)

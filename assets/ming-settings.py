@@ -6082,9 +6082,12 @@ class MingSettings(Adw.ApplicationWindow):
                     self.update_manifest_path = ""
                     self.update_manifest_sha256 = ""
                     self.update_action_state = "check"
-                    self.update_action_button.set_label("连接备份盘后重新检查")
-                    self.update_status.set_label(
-                        "发现新版本，但还不能安全开始 major OTA。" + source_label)
+                    if home_preservation.get("strategy") == "ab_unverified":
+                        self.update_action_button.set_label("重新检查")
+                        self.update_status.set_label("发现新版本，但暂时无法验证 A/B 槽位。" + source_label)
+                    else:
+                        self.update_action_button.set_label("连接备份盘后重新检查")
+                        self.update_status.set_label("发现新版本，但还不能安全开始 major OTA。" + source_label)
                     return
             self.update_action_state = "apply"
             self.update_pending_type = update_type
