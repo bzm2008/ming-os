@@ -244,7 +244,20 @@ def exercise(private, evidence, metrics):
         assert prompt.get_default_response() == "cancel" and prompt.get_close_response() == "cancel"
         assert original[good][:16] in prompt.get_body()
         capture("02-confirmation")
-        prompt.response("cancel")
+        # Emitting a response directly does not run the close path in
+        # AdwMessageDialog. Activate the actual visible cancel control.
+        def descendants(node):
+            yield node
+            child = node.get_first_child()
+            while child is not None:
+                yield from descendants(child)
+                child = child.get_next_sibling()
+        cancel, = [button for button in descendants(prompt)
+                   if isinstance(button, ui.Gtk.Button) and button.get_mapped()
+                   and any(isinstance(label, ui.Gtk.Label) and label.get_text() == "取消"
+                           for label in descendants(button))]
+        assert cancel.get_sensitive()
+        cancel.emit("clicked")
         pump_until(lambda: visible_dialog(ui.Adw.MessageDialog) is None, "cancelled confirmation closed")
         assert not unexpected and not window.offline_installing and window.offline_stage_button.get_sensitive()
         metrics["confirmation_cancel_no_privileged_request"] = True
