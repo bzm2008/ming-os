@@ -13,7 +13,9 @@ app=runpy.run_path("/usr/libexec/ming-scallion-recovery-settings",run_name="ming
 assert app.register(None)
 app.activate()
 for purpose,char in (("bind","b"),("revoke","revoke")):
-    app.show_qr({"url":"https://sca-hub.cn/ming-recovery#"+"a"*64+"."+((char*64) if purpose=="bind" else "revoke"),"device_suffix":"aaaaaaaa","purpose":purpose})
+    url="https://sca-hub.cn/ming-recovery#"+"a"*64+"."+((char*64) if purpose=="bind" else "revoke")
+    detail={"url":url,"device_suffix":"aaaaaaaa","purpose":"bind"} if purpose=="bind" else {"revocation_url":url}
+    app.show_qr(detail)
     context=GLib.MainContext.default()
     for _ in range(10):
         while context.pending():context.iteration(False)

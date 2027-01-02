@@ -1,5 +1,6 @@
 """Disposable Debian container acceptance. No real accounts or production network."""
 import ctypes
+import fcntl
 import http.server
 import json
 import os
@@ -58,6 +59,8 @@ def setup():
     }.items():
         run("install","-Dm755",str(OWNER/source),"/usr/libexec/"+target)
     run("install","-Dm644","/src/desktop/greeter/lightdm27/touch27.py","/usr/lib/ming-os/lightdm27/touch27.py")
+    run("install","-Dm755","/src/assets/ming-account-control.py","/usr/local/sbin/ming-account-control")
+    run("install","-Dm644","/src/assets/ming_argparse.py","/usr/local/sbin/ming_argparse.py")
     for unit in ("ming-scallion-recovery.socket","ming-scallion-recovery@.service"):
         run("install","-Dm644",str(OWNER/unit),"/usr/lib/systemd/system/"+unit)
     run("systemctl","daemon-reload")
@@ -192,7 +195,9 @@ def boot_service():
     a["console"]=console
     # a is the dictionary explicitly passed into the recovered module;
     # owner access globals for current/trusted_boot remain unmodified.
-    r["recover_at_boot"](a,module)
+    with open("/run/ming-enroll-2702.lock","ab") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        r["recover_at_boot"](a,module)
     (ROOT/"boot-ok").write_text("verified")
 
 
@@ -260,6 +265,26 @@ TimeoutStartSec=120
     assert Path("/home/ming/keep.txt").read_text()=="synthetic user file"
     print("real trusted boot/private network, socket-activated DynamicUser HTTPS, two stage confirmation, cancel, actual chpasswd and old recovery code verified",flush=True)
     print("synthetic fixture events:",",".join(site.events),flush=True)
+    # Real authenticated account-control implementation must serialize with
+    # the owner lock and retire online bindings before a local password change.
+    # PKEXEC_UID is set only by this trusted root fixture, not by production UI.
+    bind_fixture(site,AFTER)
+    rotated="Synthetic local rotated password"
+    with open("/run/ming-enroll-2702.lock","ab") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        env=dict(os.environ,PKEXEC_UID="1000")
+        process=subprocess.Popen(["/usr/local/sbin/ming-account-control","set-password","--user","ming"],
+             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
+        process.stdin.write((rotated+"\n").encode());process.stdin.close()
+        time.sleep(.4)
+        assert process.poll() is None
+        root()["verify_password"](access(),AFTER)
+        local,_=root()["client"](access());assert local.status()["state"]=="bound"
+    assert process.wait(timeout=20)==0
+    assert json.loads(process.stdout.read())["ok"] is True
+    root()["verify_password"](access(),rotated)
+    assert not Path("/home/.ming-first-run/scallion-recovery-v1.json").exists()
+    print("real account-control credential change waited on owner lock and retired shared binding",flush=True)
     site.server.shutdown()
     run("systemctl","stop","ming-scallion-recovery.socket")
 
