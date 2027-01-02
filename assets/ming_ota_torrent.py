@@ -247,7 +247,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def open_https(url, headers=None):
     role=https_role(url)
-    require((role=="iso" and set(headers or {}) in ({"Range"},{"Range","If-Range"})) or
+    require((role=="iso" and set(headers or {}) in (set(),{"Range"},{"Range","If-Range"})) or
             (role!="iso" and not headers), "HTTPS request outside its role")
     return urllib.request.build_opener(NoRedirect()).open(
         urllib.request.Request(url,headers={"Accept-Encoding":"identity","User-Agent":"Ming-OS-OTA",**(headers or {})}),
@@ -449,6 +449,7 @@ class Pieces:
         self.startup = 0.0
         self.scan_cost = 0.0
         self.retry_ignored = True
+        self.whole_only = False
         self.verified = 0
 
     def length(self, i):
@@ -515,6 +516,52 @@ class Pieces:
             self.retry_ignored = False
             return self.https(opener, sample=sample)
 
+    def sequential(self, opener, end, *, sample=False):
+        # Only a distinct byte-zero request may consume a 200. Never seek a
+        # full response to the requested range. Verified on-disk pieces stay
+        # in place even on a non-range server. No second full response.
+        if self.whole_only and not sample:
+            raise Paused("sequential fallback already attempted")
+        if not sample:
+            self.whole_only = True
+        url = self.release.url
+        began = time.monotonic()
+        with opener(url, {}) as response:
+            require(response.status == 200 and response.geturl() == url and
+                    response.headers.get("Content-Range") is None and
+                    response.headers.get("Content-Length") == str(self.size) and
+                    response.headers.get("Content-Encoding", "identity") == "identity",
+                    "untrusted complete response")
+            self.bind_tag(response)
+            with self.path.open("r+b", buffering=0) as f:
+                for i in range(self.count):
+                    if time.monotonic() >= end:
+                        raise Paused("download deadline reached")
+                    block = response.read(self.length(i))
+                    self.spent += len(block)
+                    require(self.matches(i, block), "invalid sequential piece")
+                    if i not in self.good:
+                        self.space()
+                        require(os.pwrite(f.fileno(), block, i*self.step) == len(block), "short write")
+                        self.credit(i)
+                    if sample or i%16 == 0:
+                        os.fsync(f.fileno())
+                        rate = (i*self.step+len(block))/max(.001, time.monotonic()-began)
+                        if sample:
+                            return rate
+                        progress("R2", self, rate)
+                require(not response.read(1), "trailing response bytes")
+                os.fsync(f.fileno())
+        return self.size/max(.001, time.monotonic()-began)
+
+    def bind_tag(self, response):
+        tag = response.headers.get("ETag")
+        if tag is not None:
+            require(re.fullmatch(r'"[!#-~]{1,192}"', tag), "weak or malformed entity tag")
+        if self.etag:
+            require(tag == self.etag, "entity changed")
+        self.etag = tag
+
     def https(self, opener, *, sample=False):
         start = next(i for i in range(self.count) if i not in self.good)
         last = start
@@ -536,12 +583,7 @@ class Pieces:
                     response.headers.get("Content-Length") == str(hi-lo+1) and
                     response.headers.get("Content-Encoding", "identity") == "identity",
                     "invalid partial response")
-            tag = response.headers.get("ETag")
-            if tag is not None:
-                require(re.fullmatch(r'"[!#-~]{1,192}"', tag), "weak or malformed entity tag")
-            if self.etag:
-                require(tag == self.etag, "entity changed")
-            self.etag = tag
+            self.bind_tag(response)
             with self.path.open("r+b", buffering=0) as f:
                 for i in range(start, last+1):
                     require(time.monotonic()-began < 75, "range deadline")
@@ -664,7 +706,10 @@ def adaptive(pieces, metadata, exe, limit, opener, deadline, stall):
         progress("继续", pieces, 0)
     http_ok = True
     try:
-        speed = pieces.fetch(opener, sample=True)
+        try:
+            speed = pieces.fetch(opener, sample=True)
+        except IgnoredRange:
+            speed = pieces.sequential(opener, end, sample=True)
         progress("R2", pieces, speed)
         policy.sample("r2", speed, time.monotonic())
     except (OSError, Refused, http.client.HTTPException):
@@ -707,7 +752,11 @@ def adaptive(pieces, metadata, exe, limit, opener, deadline, stall):
             if time.monotonic() >= end:
                 raise Paused("deadline reached")
             try:
-                speed = pieces.fetch(opener)
+                try:
+                    speed = pieces.fetch(opener)
+                except IgnoredRange:
+                    print("官网暂不支持分段，改从起点核对并只写入缺失分片。", file=sys.stderr)
+                    speed = pieces.sequential(opener, end)
                 http_ok = True
                 progress("R2", pieces, speed)
                 if (attempts < 3 and policy.sample("r2", speed, time.monotonic(),

@@ -73,6 +73,7 @@ class Fixture:
         self.validators=[]
         self.slow=False
         self.only_direct=False
+        self.ignore_ranges=False
         self.tracker_redirect=False
         self.bad_tracker_cert=False
         self.bad_download_cert=False
@@ -162,6 +163,8 @@ class Fixture:
                     return self.reply(200,ota.bencode({b"interval":1,b"peers":peers}))
                 if path!="/ota/"+DIGEST+".iso" or (not fixture.http and not (fixture.only_direct and range_header is None)):
                     return self.reply(503)
+                if fixture.ignore_ranges:
+                    return self.reply(200,fixture.data,{"ETag":'"fixture-v1"'})
                 if range_header:
                     match=re.fullmatch(r"bytes=(\d+)-(\d*)",range_header)
                     assert match
@@ -515,6 +518,17 @@ def main():
                       peer_cancel_r2_bytes=len(covered)*PIECE, corrupt_repaired=True)
         print("Verified cancellation, stopped child, clean resumed ISO",flush=True)
 
+        f.requests.clear()
+        f.ignore_ranges=True
+        case=f.fresh("no-ranges")
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stderr,r.stdout)
+        f.state(case,"r2")
+        spans=[span for p,span in f.requests if p.endswith(".iso")]
+        assert spans[0] and len([x for x in spans if x is None])==2
+        assert "官网暂不支持分段" in r.stderr
+        result["no_range_clean_restart"]=True
+        f.ignore_ranges=False
         expected={"downloads":"downloads.sca-hub.cn","tracker":"ming.sca-hub.cn"}
         assert {"downloads","tracker"}=={role for role,_,_ in f.origin_requests}
         assert all(host==expected[role] and

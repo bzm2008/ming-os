@@ -487,3 +487,26 @@ def test_sustained_gain_does_not_pay_switch_overhead_at_finish():
     assert decision(100*STEP)
     assert not decision(2*STEP)
     assert not decision(4*STEP)
+
+
+def test_full_server_never_writes_200_at_offset_or_allocates_second_file(tmp_path, monkeypatch):
+    data = image(9)
+    release, metadata = signed_fixture(data)
+    state = staging(tmp_path / "user", data, selected=(0, 2, 3, 8))
+    original = state.path.stat().st_ino
+    monkeypatch.setattr(torrent, "peer_window", lambda *args: None)
+    range_ignored, fresh = [], []
+
+    def opener(url, headers):
+        assert url == release.url
+        fields = {"ETag": '"real-v1"', "Content-Length": str(len(data))}
+        if "Range" in headers:
+            range_ignored.append(headers["Range"])
+            return Response(data, url, fields, 200,
+                            lambda size: pytest.fail("discard unsolicited full representation"))
+        fresh.append(headers)
+        return Response(data, url, fields, 200)
+    assert torrent.adaptive(state, metadata, "unused", 32, opener, 100, 10) == "r2"
+    assert len(range_ignored) == 3 and len(fresh) == 2
+    assert state.path.stat().st_ino == original and state.spent == len(data) + STEP
+    assert state.path.read_bytes() == data and torrent.complete(state.path, release)
