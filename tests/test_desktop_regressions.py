@@ -1862,13 +1862,17 @@ class HardwareAndWirelessContractTests(unittest.TestCase):
         for marker in [
             "wifi_diagnostic_snapshot",
             "未检测到无线网卡",
-            "硬件无线开关或 BIOS",
             "缺少固件",
             "rfkill",
         ]:
             self.assertIn(marker, self.settings)
         wifi_helper = self.settings[self.settings.index("def wifi_diagnostic_snapshot"):
                                     self.settings.index("class MingSettings")]
+        # The shared device controller supplies the localized rfkill detail.
+        controller = (ROOT / "assets/ming-device-control.py").read_text(encoding="utf-8")
+        self.assertIn("硬件无线开关或 BIOS", controller)
+        self.assertIn("module.DeviceController().wifi_status()", wifi_helper)
+        self.assertIn('self.wifi_diagnostic_row.set_subtitle(self.wifi_diagnostic["detail"])', self.settings)
         self.assertIn("lsusb", wifi_helper)
         self.assertIn("USB", wifi_helper)
 

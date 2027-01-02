@@ -100,6 +100,8 @@ class DesktopLightweightTests(unittest.TestCase):
         shell = object.__new__(self.app.ShellApplication)
         shell.lightweight = shell._motion_override = False
         shell._theme_gate = self.app.tokens_mod.DebounceGate()
+        shell._storage_cues = Mock()
+        shell._notifications = Mock()
         shell._dock = Mock(application=shell)
         overview = shell._dock.overview = object.__new__(tasks.Overview)
         overview.owner = shell._dock
@@ -140,6 +142,7 @@ class DesktopLightweightTests(unittest.TestCase):
         gtk.reset_property.assert_not_called()
         update("appearance.animations", True)
         gtk.reset_property.assert_called_once_with("gtk-enable-animations")
+        self.assertEqual(shell._storage_cues.configure.call_count, 4)
         self.glib.timeout_add.assert_called_once()
         with patch.object(self.app.time, "monotonic", return_value=0):
             self.assertTrue(shell._fire_theme_swap())

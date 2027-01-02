@@ -67,8 +67,10 @@ class DiscoveryFixture(unittest.TestCase):
         # remain valid in the QA-only recheck descendant, without claiming
         # current candidate network or installed runtime acceptance.
         self.assertEqual(record["current_product_source"],"e3501aef77d875a821be303857087dfcc8965f16")
-        code=(ROOT/"modules/06_ota_update.sh").read_bytes()
-        payload=code.split(b"<< 'OTACLI'\n",1)[1].split(b"\nOTACLI\n",1)[0]+b"\n"
+        # A shallow CI checkout no longer has candidate 22's release CLI.
+        # This inert archive is the exact OTACLI body from e3501aef.
+        import gzip
+        payload=gzip.decompress((fixture/"candidate22.payload.gz").read_bytes())
         pins={"client.payload":(payload,"17063a2a819af1716d37bf442107e64eefb8b7e9857be98df8bdda949a8d8a60"),
               "mirrors.payload":((ROOT/"assets/ming_ota_mirrors.py").read_bytes(),"caf86aa24d8630cfe9da671ad9a6a67079889fcf18a45d5a103b98b0f87b6890"),
               "release.pub":((ROOT/"assets/trusted-keys/ota-release.minisign.pub").read_bytes(),prep["PUBLIC"])}
