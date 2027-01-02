@@ -1,0 +1,248 @@
+[
+  {
+    "summary": "反馈系统使用问题",
+    "component": "系统",
+    "step": "未指定",
+    "error_code": null
+  },
+  {
+    "summary": "无法打开无线网络密码框",
+    "component": "设置中心 · 无线网络",
+    "step": "显示密码输入框",
+    "error_code": "E_WIFI_INLINE"
+  },
+  {
+    "summary": "无法选择扫描到的网络",
+    "component": "设置中心 · 无线网络",
+    "step": "读取扫描结果",
+    "error_code": "E_WIFI_SCAN_RECORD"
+  },
+  {
+    "summary": "无线网络认证未通过",
+    "component": "设置中心 · 无线网络",
+    "step": "身份验证",
+    "error_code": "E_WIFI_AUTH_REQUIRED"
+  },
+  {
+    "summary": "无线网络连接超时",
+    "component": "设置中心 · 无线网络",
+    "step": "建立连接",
+    "error_code": "E_WIFI_TIMEOUT"
+  },
+  {
+    "summary": "无法连接无线网络",
+    "component": "设置中心 · 无线网络",
+    "step": "建立连接",
+    "error_code": "E_WIFI_CONNECT_FAILED"
+  },
+  {
+    "summary": "软件安装器正忙",
+    "component": "软件安装",
+    "step": "申请安装锁",
+    "error_code": "E_PACKAGE_BUSY"
+  },
+  {
+    "summary": "无法满足软件包依赖",
+    "component": "软件安装",
+    "step": "解析安装依赖",
+    "error_code": "E_RESOLVER_FAILED"
+  },
+  {
+    "summary": "无法确认软件是否安装成功",
+    "component": "软件安装",
+    "step": "确认安装状态",
+    "error_code": "E_INSTALL_NOT_VERIFIED"
+  },
+  {
+    "summary": "软件安装后无法启动",
+    "component": "软件安装",
+    "step": "验证启动入口",
+    "error_code": "E_LAUNCH_NOT_READY"
+  },
+  {
+    "summary": "桌面未显示新安装的软件",
+    "component": "软件安装",
+    "step": "刷新桌面入口",
+    "error_code": "E_DESKTOP_REFRESH_FAILED"
+  },
+  {
+    "summary": "桌面或任务栏显示异常",
+    "component": "桌面",
+    "step": "使用桌面",
+    "error_code": null
+  },
+  {
+    "summary": "无法正常关机",
+    "component": "电源管理",
+    "step": "关闭系统",
+    "error_code": null
+  },
+  {
+    "summary": "确认后等待超过 30 秒",
+    "component": "电源管理",
+    "step": "等待重启或关机",
+    "error_code": "E_POWER_SLOW"
+  },
+  {
+    "summary": "无法开始录制",
+    "component": "录制工作台",
+    "step": "开始录制",
+    "error_code": "E_RECORDER_CAPTURE"
+  },
+  {
+    "summary": "无法保存本次录制",
+    "component": "录制工作台",
+    "step": "保存录制",
+    "error_code": "E_RECORDER_SAVE"
+  },
+  {
+    "summary": "无法导出文档",
+    "component": "文档工作台",
+    "step": "导出文档",
+    "error_code": "E_PAPYRUS_EXPORT"
+  },
+  {
+    "summary": "已加入的数据空间离线",
+    "component": "文件管理器",
+    "step": "跨盘复制",
+    "error_code": "E_STORAGE_OFFLINE"
+  },
+  {
+    "summary": "网页视频无法正常播放",
+    "component": "浏览器",
+    "step": "播放视频",
+    "error_code": null
+  },
+  {
+    "summary": "确认安装后没有进入进度页",
+    "component": "安装程序",
+    "step": "点击安装后仍停在摘要",
+    "error_code": "E_INSTALL_SUMMARY_STUCK"
+  },
+  {
+    "summary": "无法选用已有 Linux 分区",
+    "component": "安装程序 · 分区",
+    "step": "选择已有 Linux 分区",
+    "error_code": "E_INSTALL_EXISTING_PARTITION"
+  },
+  {
+    "summary": "点击完成重启后长期停留在关机界面",
+    "component": "安装程序",
+    "step": "安装完成后立即重启",
+    "error_code": "E_INSTALL_RESTART_STUCK"
+  },
+  {
+    "summary": "默认启动失败，手动选择 Ming OS 可启动",
+    "component": "系统引导",
+    "step": "正常启动已安装系统",
+    "error_code": "E_INSTALL_BOOT_MENU_REQUIRED"
+  },
+  {
+    "summary": "启动日志提示无法执行 /init",
+    "component": "系统引导",
+    "step": "启动镜像或系统时执行 init",
+    "error_code": "E_INSTALL_INIT_MISSING"
+  },
+  {
+    "summary": "已有 A/B 安装但页面无法验证槽位或误报需要备份盘",
+    "component": "设置中心 · 系统更新",
+    "step": "检查 A/B 槽位状态",
+    "error_code": "E_OTA_AB_STATUS_UNVERIFIED"
+  },
+  {
+    "summary": "无法完成更新包下载",
+    "component": "系统更新 · 下载",
+    "step": "下载更新包",
+    "error_code": "E_OTA_DOWNLOAD_FAILED"
+  },
+  {
+    "summary": "更新签名或完整性校验未通过",
+    "component": "系统更新 · 安全校验",
+    "step": "验证更新签名和文件完整性",
+    "error_code": "E_OTA_SIGNATURE_REJECTED"
+  },
+  {
+    "summary": "无法完成系统更新暂存",
+    "component": "系统更新 · 安装",
+    "step": "准备或安装已验证更新",
+    "error_code": "E_OTA_STAGE_FAILED"
+  },
+  {
+    "summary": "防火墙状态暂时无法核实",
+    "component": "设置中心 · 安全",
+    "step": "核实防火墙规则状态",
+    "error_code": "E_FIREWALL_STATUS_UNVERIFIED"
+  },
+  {
+    "summary": "防火墙设置未能应用",
+    "component": "设置中心 · 防火墙",
+    "step": "更改防火墙保护设置",
+    "error_code": "E_FIREWALL_SWITCH_FAILED"
+  },
+  {
+    "summary": "无法开启或确认 SSH 远程终端",
+    "component": "设置中心 · 远程终端",
+    "step": "开启远程终端服务",
+    "error_code": "E_SSH_ENABLE_FAILED"
+  },
+  {
+    "summary": "插上 USB 无线网卡后未出现可用无线接口",
+    "component": "USB 无线网卡",
+    "step": "插入 USB 无线网卡",
+    "error_code": "E_USB_WIFI_NOT_DETECTED"
+  },
+  {
+    "summary": "USB 打印机未被识别或未生成打印入口",
+    "component": "打印机",
+    "step": "连接 USB 打印机",
+    "error_code": "E_USB_PRINTER_NOT_DETECTED"
+  },
+  {
+    "summary": "插入其他 USB 设备后没有识别到设备",
+    "component": "USB 外部设备",
+    "step": "连接其他 USB 设备",
+    "error_code": "E_USB_DEVICE_NOT_DETECTED"
+  },
+  {
+    "summary": "实际可联网但页面显示 IP 或 DNS 未获取",
+    "component": "设置中心 · 有线网络",
+    "step": "读取已连接网卡的地址状态",
+    "error_code": "E_ETHERNET_STATUS_MISMATCH"
+  },
+  {
+    "summary": "Broadcom 无线桥已绑定但没有可用无线接口",
+    "component": "无线网络诊断",
+    "step": "读取 Broadcom 无线接口",
+    "error_code": "E_WIFI_BROADCOM_INTERFACE_MISSING"
+  },
+  {
+    "summary": "无线电被禁用，无法连接无线网络",
+    "component": "设置中心 · 无线网络",
+    "step": "检查无线电开关",
+    "error_code": "E_WIFI_RFKILL"
+  },
+  {
+    "summary": "无线热点在连接时消失",
+    "component": "设置中心 · 无线网络",
+    "step": "连接已选热点",
+    "error_code": "E_WIFI_NETWORK_GONE"
+  },
+  {
+    "summary": "NetworkManager 拒绝无线连接请求",
+    "component": "设置中心 · 无线网络",
+    "step": "申请无线连接权限",
+    "error_code": "E_WIFI_PERMISSION"
+  },
+  {
+    "summary": "尚不能确认无线连接结果",
+    "component": "设置中心 · 无线网络",
+    "step": "确认无线连接状态",
+    "error_code": "E_WIFI_READBACK_PENDING"
+  },
+  {
+    "summary": "软件包安装后仍等待配置",
+    "component": "软件安装",
+    "step": "等待软件包完成配置",
+    "error_code": "E_PACKAGE_PENDING"
+  }
+]
