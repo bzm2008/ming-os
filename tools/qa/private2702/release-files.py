@@ -12,7 +12,7 @@ src = out / 'sources'
 root = Path('/package-check')
 sha = lambda data: hashlib.sha256(data).hexdigest()
 profile = json.loads((out / 'profile.json').read_bytes())
-assert profile['embedded']['version'] == '27.0.2' and profile['compressed_readback']
+assert profile['embedded']['version'] in ('27.0.2','27.0.3') and profile['compressed_readback']
 assert not profile['ship_authorized'] and not profile['production_signed']
 assert sha((src / 'notices.tar.gz').read_bytes()) == profile['notice_archive_sha256']
 assert (out / 'build-tools.txt').stat().st_size and (out / 'partition/SHA256SUMS').is_file()

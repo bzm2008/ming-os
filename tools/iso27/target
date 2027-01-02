@@ -41,7 +41,7 @@ admin=${users[0]}
 [[ "$admin" =~ ^[a-z_][a-z0-9_-]*$ ]]
 chroot "$target" id -nG "$admin" | tr ' ' '\n' | grep -Fx sudo
 first_owner=false
-if [[ $install_mode != dual_boot_preserve && $(cat /etc/ming-version) == 27.0.2 ]]; then
+if [[ $install_mode != dual_boot_preserve && $(cat /etc/ming-version) == 27.0.[23] ]]; then
     [[ $admin == ming ]]
     chroot "$target" passwd -S ming | awk '$2=="L"{ok=1}END{exit !ok}'
     first_owner=true

@@ -56,7 +56,7 @@ if [[ $MING_ISO_PROFILE == release-candidate ]]; then
         shim-signed shim-helpers-amd64-signed grub-efi-amd64-signed
 fi
 chroot /target bash /tmp/ming-build/iso27/configure
-if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-2 && $MING_ISO_PROFILE == release-candidate ]]; then
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && $MING_ISO_PROFILE == release-candidate ]]; then
     python3 -IB tools/iso27/fingerprint-profile apply /target
 fi
 bash tools/iso27/stage-partition-module
@@ -86,7 +86,7 @@ ln -s /etc/machine-id /target/var/lib/dbus/machine-id
 : >/target/etc/resolv.conf
 version=$(cat tools/iso27/version)
 if [[ $MING_ISO_PROFILE == release-candidate ]]; then
-    [[ $version == 27.0.0 || $version == 27.0.1 || $version == 27.0.2 ]]
+    [[ $version == 27.0.0 || $version == 27.0.1 || $version == 27.0.2 || $version == 27.0.3 ]]
     title="Ming OS $version"
 else
     [[ $version =~ ^27[.]0[.]0-(alpha|beta|rc)[.]([0-9]{1,2})$ ]]

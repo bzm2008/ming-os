@@ -59,7 +59,7 @@ def main():
     if not __debug__ or not sys.flags.isolated:
         raise SystemExit("isolated compressed root evaluation only")
     identity = json.loads(Path("/etc/ming-os-build.json").read_bytes())
-    if identity["version"] != "27.0.2" or identity["profile"] != "release-candidate":
+    if identity["version"] not in ("27.0.2","27.0.3") or identity["profile"] != "release-candidate":
         raise SystemExit("unexpected candidate")
     kernel, = [p.name for p in Path("/usr/lib/modules").iterdir() if (p/"modules.dep").is_file()]
     mods = {name: module(kernel, name) for name in MODULES}

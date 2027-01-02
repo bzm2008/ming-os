@@ -8,7 +8,8 @@ BETA = '27.0.0-rc.3'
 RELEASE = '27.0.0'
 PATCH = '27.0.1'
 PATCH_REF = 'refs/heads/codex/ming-os-27-0-1'
-PATCH_REFS = {PATCH: PATCH_REF, '27.0.2': 'refs/heads/codex/ming-os-27-0-2'}
+PATCH_REFS = {PATCH: PATCH_REF, '27.0.2': 'refs/heads/codex/ming-os-27-0-2',
+              '27.0.3': 'refs/heads/codex/ming-os-27-0-3'}
 PROFILES = {BETA: 'beta-candidate', RELEASE: 'release-candidate',
             **{version:'release-candidate' for version in PATCH_REFS}}
 OLDER = ('27.0.0-beta.1', '27.0.0-beta.2', '27.0.0-beta.3', '27.0.0-rc.1', '27.0.0-rc.2')

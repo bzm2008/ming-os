@@ -6,7 +6,7 @@ unsquashfs -no-progress -processors 3 -d /package-check /disc/live/filesystem.sq
 root=/package-check
 # The real ISO27 base must retain signed Debian radio packages and their notices.
 python3 -IB tools/iso27/radio_firmware_check.py "$root" > /out/radio-firmware-readback.json
-if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-2 && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
     python3 -IB tools/iso27/fingerprint-profile check "$root"
     cmp tools/iso27/owner/access.py "$root/usr/libexec/ming-owner-access"
     cmp tools/iso27/owner/ming-local-enrollment.service "$root/usr/lib/systemd/system/ming-local-enrollment.service"
@@ -257,7 +257,7 @@ mount -t proc proc "$root/proc"
 mkdir -p "$root/run/user"
 mount -t tmpfs -o size=2M tmpfs "$root/run/user"
 trap 'umount /package-check/run/user /package-check/proc' EXIT
-if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-2 && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
+if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && ${MING_ISO_PROFILE:-} == release-candidate ]]; then
     # Check only the extracted copy. No installer, boot drive or real payload is involved.
     (
         set -e

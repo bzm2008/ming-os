@@ -1,7 +1,7 @@
 #!/bin/bash
 # Inside the unpublished image builder only. No permanent autologin target.
 set -Eeuo pipefail
-[[ $PWD == /tmp/ming-build && $EUID == 0 && -f iso27/.building && $(cat iso27/version) == 27.0.2 ]]
+[[ $PWD == /tmp/ming-build && $EUID == 0 && -f iso27/.building && $(cat iso27/version) == 27.0.[23] ]]
 getent passwd ming-recover >/dev/null && exit 1
 useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin ming-recover
 test "$(passwd -S ming-recover | awk '{print $2}')" = L

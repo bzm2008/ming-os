@@ -13,7 +13,7 @@ install -d -m755 /run/ming-installer
 exec 9>/run/ming-installer/lock
 flock -n 9
 recipe=manual
-if [[ $1 != dual_boot_preserve && $(cat /etc/ming-version) == 27.0.2 ]]; then
+if [[ $1 != dual_boot_preserve && $(cat /etc/ming-version) == 27.0.[23] ]]; then
     recipe=guided
 fi
 # Reset on every invocation, including a return from a cancelled run.

@@ -9,7 +9,7 @@ MING_OS_VERSION=$(cat iso27/version)
 case "$MING_ISO_PROFILE" in
     release-candidate)
         case "$MING_BUILD_REF:$MING_OS_VERSION" in
-            refs/heads/codex/ming-os-27-release:27.0.0|refs/heads/codex/ming-os-27-0-1:27.0.1|refs/heads/codex/ming-os-27-0-2:27.0.2) ;;
+            refs/heads/codex/ming-os-27-release:27.0.0|refs/heads/codex/ming-os-27-0-1:27.0.1|refs/heads/codex/ming-os-27-0-2:27.0.2|refs/heads/codex/ming-os-27-0-3:27.0.3) ;;
             *) exit 64 ;;
         esac ;;
     beta-candidate) [[ $MING_OS_VERSION == 27.0.0-rc.3 ]] ;;
@@ -154,7 +154,7 @@ chmod 644 /etc/ming-os/store/spark-archive-keyring.gpg
 ln -s /usr/local/bin/ming-settings /usr/local/bin/ming-control-center
 bash modules/06_ota_update.sh
 bash iso27/upgrade-services
-if [[ $MING_OS_VERSION == 27.0.2 && $MING_ISO_PROFILE == release-candidate ]]; then
+if [[ $MING_OS_VERSION == 27.0.[23] && $MING_ISO_PROFILE == release-candidate ]]; then
     bash iso27/owner/profile
 fi
 # The maintenance service is D-Bus activated, never a permanent login grant.

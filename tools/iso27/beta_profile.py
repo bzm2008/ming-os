@@ -19,6 +19,7 @@ CANDIDATES = {
     ('release-candidate', 'refs/heads/codex/ming-os-27-release'): ('27.0.0', '2700-release'),
     ('release-candidate', 'refs/heads/codex/ming-os-27-0-1'): ('27.0.1', '2701-release'),
     ('release-candidate', 'refs/heads/codex/ming-os-27-0-2'): ('27.0.2', '2702-release'),
+    ('release-candidate', 'refs/heads/codex/ming-os-27-0-3'): ('27.0.3', '2703-release'),
 }
 BASE = 'debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f'
 OTA = 'a6b66e6d1c7891479ac30e9ef79691a7b036f122421941b966c8295ddf91798a'

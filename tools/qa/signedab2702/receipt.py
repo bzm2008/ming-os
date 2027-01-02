@@ -27,7 +27,7 @@ def main():
                for v in Path('/proc/self/mountinfo').read_text().splitlines())
     assert not list(BASE.iterdir())
     build = json.loads(Path('/etc/ming-os-build.json').read_bytes())
-    assert build['version'] == '27.0.2' and CLI.is_file() and not CLI.is_symlink()
+    assert build['version'] in ('27.0.2','27.0.3') and CLI.is_file() and not CLI.is_symlink()
     # The signed stage and boot tests run separately with a complete old client.
     # Here only the exact writer fragment and the installed status command run.
     text = CLI.read_text()
