@@ -4423,9 +4423,14 @@ class MingSettings(Adw.ApplicationWindow):
                 and self.wifi_diagnostic.get("action") != "show_usb_wifi_help")
             # A second storage-mode USB adapter must have its own help even
             # if a PCI b43 radio controls the summary or another radio works.
-            self.wifi_usb_help_btn.set_visible(
-                self.wifi_diagnostic.get("action") != "show_usb_wifi_help"
-                and any(item.get("storage_mode") for item in self.wifi_diagnostic.get("usb_diagnostics", [])))
+            usb_help = getattr(self, "wifi_usb_help_btn", None)
+            if usb_help is not None:
+                records = self.wifi_diagnostic.get("usb_diagnostics")
+                usb_help.set_visible(
+                    self.wifi_diagnostic.get("action") != "show_usb_wifi_help"
+                    and isinstance(records, list)
+                    and any(isinstance(item, dict) and item.get("storage_mode") is True
+                            for item in records))
             # Leave the static diagnostic readable. Only stale, interactive
             # rows are disabled. Cancel stays reachable during editing.
             self.wifi_rows.set_sensitive(available or self.wifi_editor is not None
@@ -4674,9 +4679,11 @@ class MingSettings(Adw.ApplicationWindow):
     def show_usb_wifi_help(self):
         snapshot = self.wifi_diagnostic
         # Do not copy USB serials, MAC/SSID, user paths, or full kernel logs.
-        entries = [item for item in snapshot.get("usb_diagnostics", [])
-                   if item.get("storage_mode") and
-                   re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{4}", item.get("id", ""))]
+        records = snapshot.get("usb_diagnostics")
+        entries = [item for item in (records if isinstance(records, list) else [])
+                   if isinstance(item, dict) and item.get("storage_mode") is True
+                   and isinstance(item.get("id"), str)
+                   and re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{4}", item["id"])]
         ids = sorted({item["id"] for item in entries})
         body = ("检测到 USB 免驱网卡的安装介质模式：" + "、".join(ids)
                 + "。目前还没有可连接的无线接口。请核对网卡品牌、型号及硬件版本，"
@@ -4703,7 +4710,7 @@ class MingSettings(Adw.ApplicationWindow):
             fields = ["USB 无线诊断", "USB ID: " + ", ".join(ids),
                       "该 USB 候选无线接口: 未建立", "状态: 安装介质模式"]
             kernel = snapshot.get("kernel_release", "")
-            if re.fullmatch(r"[A-Za-z0-9.+_-]{1,100}", kernel):
+            if isinstance(kernel, str) and re.fullmatch(r"[A-Za-z0-9.+_-]{1,100}", kernel):
                 fields.append("Kernel: " + kernel)
             display = Gdk.Display.get_default()
             if display:
@@ -4714,9 +4721,10 @@ class MingSettings(Adw.ApplicationWindow):
         dialog.present()
 
     def choose_local_ux3_driver(self, snapshot):
-        if (snapshot is not self.wifi_diagnostic or
-                not any(item.get("storage_mode") and item.get("id") == "a69c:5721"
-                        for item in snapshot.get("usb_diagnostics", []))):
+        records = snapshot.get("usb_diagnostics")
+        if (snapshot is not self.wifi_diagnostic or not isinstance(records, list) or
+                not any(isinstance(item, dict) and item.get("storage_mode") is True
+                        and item.get("id") == "a69c:5721" for item in records)):
             return
         chooser = Gtk.FileChooserNative.new("选择水星 UX3 V1.0 官方驱动包", self,
                 Gtk.FileChooserAction.OPEN, "检查文件", "取消")

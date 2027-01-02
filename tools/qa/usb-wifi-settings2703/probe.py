@@ -176,6 +176,9 @@ with tempfile.TemporaryDirectory() as temp:
             if "已识别" in win.toasts[-1][0]:
                 break
         assert "fixture only" in win.toasts[-1][0] and "尚不能安装" in win.toasts[-1][0], win.toasts
+        if d.get_visible():
+            d.close()
+            pump()
     finally:
         Gtk.FileChooserNative.new=actual_factory
         settings.UX3_OFFICIAL_LOCAL_FILES=original
