@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 -IBu tools/qa/source2703/reuse.py build
-      - name: Upload only missing digest-pinned files to draft 507671357
+      - name: Upload only missing digest-pinned files to draft 507671357 and read all 54 receipts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

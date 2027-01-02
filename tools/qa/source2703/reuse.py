@@ -36,8 +36,11 @@ def fetch(url,dest,desc):
         '--retry','3','--max-time','330','--max-filesize',str(desc['size']),'-o',dest,'--url',url],check=True,
         env={'PATH':'/usr/bin:/bin','HOME':str(ROOT)},stderr=subprocess.DEVNULL,timeout=680)
     verify(dest,desc)
-def gh(endpoint,out=None):
-    assert re.fullmatch(r'(releases/(507671357|assets/\d+)|actions/artifacts/18464673777/zip)',endpoint)
+def gh(endpoint,out=None,array=False):
+    if array:
+        assert endpoint=='releases/507671357/assets?per_page=100' and out is None
+    else:
+        assert re.fullmatch(r'(releases/(507671357|assets/\d+)|actions/artifacts/18464673777/zip)',endpoint)
     args=['gh','api','repos/'+REPO+'/'+endpoint]
     if 'assets/' in endpoint:args+=['-H','Accept: application/octet-stream']
     for n in range(3):
@@ -57,7 +60,7 @@ def assets():
     assert doc['draft'] and not doc['published_at'] and doc['tag_name']==TAG and doc['target_commitish']==r.COMMIT
     assert doc['id']==DRAFT and not doc['prerelease']
     result={}
-    for a in doc['assets']:
+    for a in gh('releases/507671357/assets?per_page=100',array=True):
         name=a['name']
         assert a['state']=='uploaded' and name not in result and expected[name]==(a['size'],a['digest'])
         result[name]=a['id']
