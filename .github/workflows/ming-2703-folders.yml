@@ -24,7 +24,7 @@ jobs:
         id: checkout
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Unit contracts as ordinary user
         shell: bash
         run: |
@@ -92,8 +92,9 @@ jobs:
           ln -s "$PWD/apps/ming-checksum/app.py" /usr/local/bin/ming-checksum
           install -m644 apps/ming-backup/ming-migrate.desktop apps/ming-checksum/ming-checksum.desktop /usr/share/applications/
           mkdir -p /tmp/ming2702-folder-base
-          test "$(git -c safe.directory="$PWD" rev-parse HEAD^)" = 9bf7a20f919e00005965d8754c2124c396be555e
-          git -c safe.directory="$PWD" archive HEAD^ desktop/shell | tar -xf - -C /tmp/ming2702-folder-base
+          base=9bf7a20f919e00005965d8754c2124c396be555e
+          git -c safe.directory="$PWD" merge-base --is-ancestor "$base" HEAD
+          git -c safe.directory="$PWD" archive "$base" desktop/shell | tar -xf - -C /tmp/ming2702-folder-base
           case=/home/mingci/qa-folders
           install -d -m700 -o mingci -g mingci "$case"
           cat >/tmp/ming-folders-run.sh <<'SH'

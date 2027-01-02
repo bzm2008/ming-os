@@ -89,6 +89,15 @@ def shown(widget):
     return widget.get_mapped() and widget.get_width()>0 and widget.get_height()>0
 def capture(name):
     subprocess.run(["import","-window","root",str(case/(name+".png"))],check=True,timeout=10)
+def painted_window(wid,name):
+    # Window mapping can precede GTK's first composited frame. Keep evidence
+    # only after the actual client's pixels contain a nontrivial rendered UI.
+    file=case/(name+".png")
+    snap=subprocess.run(["import","-window",wid,str(file)],capture_output=True,timeout=10)
+    if snap.returncode:return False
+    count=subprocess.run(["identify","-format","%k",str(file)],capture_output=True,text=True,timeout=10)
+    return count.returncode==0 and int(count.stdout.strip())>30
+
 def real_window(title,cls):
     result=subprocess.run(["xdotool","search","--onlyvisible","--class",cls],capture_output=True,text=True)
     if result.returncode:return None
@@ -136,7 +145,8 @@ try:
                     title,cls=real[stem]
                     wait(lambda:real_window(title,cls),"real app did not open: "+stem)
                     wid=real_window(title,cls)
-                    capture("0%d-real-%s"%(4 if stem=="ming-migrate" else 5,stem))
+                    wait(lambda:painted_window(wid,"0%d-real-%s"%(4 if stem=="ming-migrate" else 5,stem)),
+                         "real app frame not yet painted: "+stem)
                     pid=int(subprocess.check_output(["xdotool","getwindowpid",wid],text=True).strip())
                     proc=Path("/proc")/str(pid)
                     command=(proc/"cmdline").read_bytes()
