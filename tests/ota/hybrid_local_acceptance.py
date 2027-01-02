@@ -445,12 +445,72 @@ def main():
             time.sleep(.1)
         else:
             raise AssertionError("cancel left an aria2 child running")
+        # Stop after a signed HTTPS sample. The next request gets no ISO
+        # body from HTTPS, and the real peer has to supply only the holes.
         f.slow=False
+        f.http=False
+        f.peer=True
+        def verified_indexes(paths):
+            payload, = paths[2].glob("*.bt/"+NAME)
+            partial = payload.read_bytes()
+            return {i for i in range(len(DATA)//PIECE)
+                    if partial[i*PIECE:(i+1)*PIECE] == DATA[i*PIECE:(i+1)*PIECE]}
+        saved=verified_indexes(case)
+        assert 0 in saved and 0<len(saved)*PIECE<len(DATA)
+        begin=f.handle.status().total_payload_upload
         r=f.invoke(case)
         assert r.returncode==0,(r.stdout,r.stderr)
-        f.state(case)
+        f.state(case,"torrent")
+        peer=f.handle.status().total_payload_upload-begin
+        assert 0<peer<len(DATA) and "智能下载 · 继续" in r.stderr, (peer, r.stderr)
+        result["https_cancel_reused_bytes"]=len(saved)*PIECE
+        result["https_cancel_peer_bytes"]=peer
         assert not list(case[2].glob("*.bt"))
         result["cancel_resume_no_background"]=True
+
+        # Now interrupt a real peer on a fresh cache. Deliberately damage
+        # one complete piece and require exact coverage of only the gaps.
+        case=f.fresh("peer-cancel")
+        direct[1]=str(case[0])
+        with (folder/"peer-cancel.log").open("wb") as out:
+            proc=subprocess.Popen(direct,stdout=out,stderr=out,start_new_session=True)
+            try:
+                deadline=time.monotonic()+25
+                while time.monotonic()<deadline:
+                    assert proc.poll() is None
+                    if list(case[2].glob("*.bt/"+NAME)) and len(verified_indexes(case))>=6:
+                        break
+                    time.sleep(.12)
+                else:
+                    raise AssertionError("no verified native peer data")
+                os.killpg(proc.pid,signal.SIGINT)
+                assert proc.wait(timeout=12) in (130,-signal.SIGINT)
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid,signal.SIGTERM)
+                    proc.wait(timeout=12)
+        assert not (case[1]/"state.json").exists() and not (case[2]/NAME).exists()
+        saved=verified_indexes(case)
+        assert 1<len(saved)<len(DATA)//PIECE
+        damaged=saved.pop()
+        cached,=case[2].glob("*.bt/"+NAME)
+        with cached.open("r+b") as fp:
+            fp.seek(damaged*PIECE)
+            fp.write(b"!"*PIECE)
+        f.peer=False; f.http=True; f.requests.clear()
+        r=f.invoke(case)
+        assert r.returncode==0,(r.stderr,r.stdout)
+        f.state(case,"r2")
+        covered=[]
+        for path,span in f.requests:
+            if path.endswith(".iso"):
+                first,last=map(int, re.fullmatch(r"bytes=(\d+)-(\d+)",span).groups())
+                assert first%PIECE==0 and (last+1)%PIECE==0
+                covered.extend(range(first//PIECE,(last+1)//PIECE))
+        assert sorted(covered)==sorted(set(range(len(DATA)//PIECE))-saved)
+        assert damaged in covered and not list(case[2].glob("*.bt"))
+        result.update(peer_cancel_reused_bytes=len(saved)*PIECE,
+                      peer_cancel_r2_bytes=len(covered)*PIECE, corrupt_repaired=True)
         print("Verified cancellation, stopped child, clean resumed ISO",flush=True)
 
         expected={"downloads":"downloads.sca-hub.cn","tracker":"ming.sca-hub.cn"}

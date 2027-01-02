@@ -102,7 +102,8 @@ jobs:
           mount --bind "$lab/trust.pem" /etc/ssl/certs/ca-certificates.crt
           exec setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs             env -i PATH=/usr/bin:/bin HOME="$lab" SSL_CERT_FILE="$lab/trust.pem" LC_ALL=C.UTF-8             /usr/bin/python3 -B "$root/tests/ota/hybrid_local_acceptance.py" "$lab" "$lab/tls.cert" "$lab/tls.key" "$lab/tracker.cert" "$lab/tracker.key"
           NAMESPACE
-          jq -e '.passed and .peer_then_r2 and .r2_then_peer and .strong_if_range and .native_peer_bytes>0 and .webseed_ranges>0 and .default_https_only and
+          jq -e '.passed and .corrupt_repaired and .https_cancel_reused_bytes>0 and
+                 .peer_cancel_reused_bytes>0 and (.peer_cancel_reused_bytes+.peer_cancel_r2_bytes)==.fixture_bytes and .peer_then_r2 and .r2_then_peer and .strong_if_range and .native_peer_bytes>0 and .webseed_ranges>0 and .default_https_only and
                  .combined_peer_bytes>0 and .combined_webseed_ranges>0 and .stall_to_https and .tracker_redirect_refused and
                  .separate_tls_origins and .tracker_wrong_certificate_refused and .payload_wrong_certificate_refused and
                  .bad_descriptor_fallback and .metadata_hash_fallback and .bad_release_no_transport and
