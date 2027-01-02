@@ -5,14 +5,14 @@ import pwd
 import tempfile
 
 
-def request():
+def request(online=False):
     user = pwd.getpwnam("lightdm")
     home = Path(user.pw_dir)
     if (os.getuid() != os.geteuid() or user.pw_uid != os.getuid()
             or home.resolve(strict=True) != home or home.stat().st_uid != user.pw_uid):
         raise ValueError()
     with tempfile.NamedTemporaryFile(dir=home, delete=False) as f:
-        f.write(b"recover\n")
+        f.write(b"recover-online\n" if online else b"recover\n")
         f.flush()
         os.fsync(f.fileno())
     os.replace(f.name, home/".ming-recovery-request")
@@ -41,10 +41,10 @@ def add_recovery(view):
     from gi.repository import Gtk, GLib
     if not Path("/usr/libexec/ming-owner-access").is_file() or Path("/run/live/medium").is_mount():
         return
-    def start(_):
+    def start(_button, online=False):
         try:
             if supported(view.auth.user) and view._can("restart"):
-                request()
+                request(online)
                 if view.backend.restart():
                     return
         except (OSError, ValueError, KeyError, GLib.Error):
@@ -61,6 +61,14 @@ def add_recovery(view):
         proceed.connect("clicked", start)
         proceed.set_sensitive(view._can("restart"))
         view.chooser.append(proceed)
+        # Public pin is only installed after the site and root path qualify.
+        if (Path("/etc/ming-update/scallion-recovery-pin.json").is_file()
+                and Path("/usr/libexec/ming-scallion-recovery-root").is_file()):
+            online = Gtk.Button(label="使用已绑定的 Scallion 账户")
+            online.connect("clicked", start, True)
+            online.set_sensitive(view._can("restart"))
+            view.chooser.append(online)
+            info.set_text("请先保存其他会话中的工作。使用本机离线恢复码，或先前绑定的 Scallion 账户在另一台设备进行密码找回。没有绑定仍只能使用离线恢复码。")
         back = Gtk.Button(label="返回登录")
         back.connect("clicked", lambda _b: view.back())
         view.chooser.append(back)

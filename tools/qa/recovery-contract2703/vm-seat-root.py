@@ -131,3 +131,5 @@ assert not (first/'scallion-recovery-v1.json').exists()
 assert run('pamtester','lightdm','ming','authenticate',input=(fixture['BEFORE']+'\n').encode(),check=False).returncode!=0
 assert run('pamtester','lightdm','ming','authenticate','acct_mgmt',input=(fixture['AFTER']+'\n').encode()).returncode==0
 print('REAL-KVM-PRIVATE-VT7-RECOVERY-OLD-PAM-REJECT-NEW-PAM-ACCEPT-DATA-PASS',flush=True)
+
+# The actual 27.0.3 greeter request implementation is part of this QA commit.
