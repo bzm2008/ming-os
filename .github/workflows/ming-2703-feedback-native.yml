@@ -1,0 +1,50 @@
+name: Ming 27.0.3 native feedback isolation
+on:
+  push:
+    branches: [dot/2703-feedback-native-20270102]
+    paths: ['.github/workflows/ming-2703-feedback-native.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2703-feedback-native-20270102'
+    runs-on: ubuntu-24.04
+    container: debian:13@sha256:44d3090379a2b9c3035efbb6c4176fcd8f10c4ee8cb929b545126f6dc320b02f
+    timeout-minutes: 8
+    steps:
+      - name: Prepare isolated Debian GTK 4 environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f /.dockerenv
+          apt-get -o Acquire::Retries=2 -o APT::Update::Error-Mode=any -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -yqq --no-install-recommends install \
+            ca-certificates git passwd python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
+            dbus-x11 xvfb xauth locales adwaita-icon-theme fonts-noto-cjk fonts-dejavu-core
+          localedef -i zh_CN -f UTF-8 zh_CN.UTF-8
+          useradd -m -s /bin/bash mingci
+          install -d -m700 -o mingci -g mingci /home/mingci/runtime /home/mingci/tmp
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /assets/ming-feedback27.py
+            /tests/test_feedback27.py
+            /tests/test_feedback_categories2703.py
+            /tests/fixtures/feedback27-original-fields.json
+            /tests/fixtures/feedback2703-expected-fields.json
+      - name: Verify exact source and run old and new real native GTK flows
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -c safe.directory="$PWD" rev-parse HEAD)" = "$GITHUB_SHA"
+          sha256sum assets/ming-feedback27.py tests/test_feedback_categories2703.py tests/fixtures/feedback27-original-fields.json tests/fixtures/feedback2703-expected-fields.json
+          dpkg-query -W python3-gi gir1.2-gtk-4.0 gir1.2-adw-1
+          runuser -u mingci -- env HOME=/home/mingci XDG_RUNTIME_DIR=/home/mingci/runtime TMPDIR=/home/mingci/tmp \
+            LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh LC_ALL=zh_CN.UTF-8 GSETTINGS_BACKEND=memory GDK_BACKEND=x11 GSK_RENDERER=cairo \
+            GTK_A11Y=none PYTHONDONTWRITEBYTECODE=1 \
+            timeout --kill-after=5s 120s dbus-run-session -- xvfb-run -a -s "-screen 0 1366x768x24 -dpi 96 -nolisten tcp" \
+            bash -c 'set -e; test -n "$DISPLAY"; test "$(id -u)" -ne 0;
+              python3 -IB -m unittest discover -v -s tests -p test_feedback27.py;
+              python3 -IB -m unittest discover -v -s tests -p test_feedback_categories2703.py'

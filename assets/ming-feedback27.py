@@ -55,6 +55,32 @@ ISSUES = {
     "E_PAPYRUS_EXPORT": Issue("Papyrus", "文档工作台", "导出文档", "无法导出文档"),
     "E_STORAGE_OFFLINE": Issue("我的存储", "文件管理器", "跨盘复制", "已加入的数据空间离线"),
     "video": Issue("浏览器与视频", "浏览器", "播放视频", "网页视频无法正常播放"),
+    # Keep the original nineteen entries byte-compatible with deployed
+    # clients. The following are symptom categories, not inferred root causes.
+    "E_INSTALL_SUMMARY_STUCK": Issue("系统安装", "安装程序", "点击安装后仍停在摘要", "确认安装后没有进入进度页"),
+    "E_INSTALL_EXISTING_PARTITION": Issue("系统安装", "安装程序 · 分区", "选择已有 Linux 分区", "无法选用已有 Linux 分区"),
+    "E_INSTALL_RESTART_STUCK": Issue("系统安装", "安装程序", "安装完成后立即重启", "点击完成重启后长期停留在关机界面"),
+    "E_INSTALL_BOOT_MENU_REQUIRED": Issue("系统安装", "系统引导", "正常启动已安装系统", "默认启动失败，手动选择 Ming OS 可启动"),
+    "E_INSTALL_INIT_MISSING": Issue("系统安装", "系统引导", "启动镜像或系统时执行 init", "启动日志提示无法执行 /init"),
+    "E_OTA_AB_STATUS_UNVERIFIED": Issue("系统更新", "设置中心 · 系统更新", "检查 A/B 槽位状态", "已有 A/B 安装但页面无法验证槽位或误报需要备份盘"),
+    "E_OTA_DOWNLOAD_FAILED": Issue("系统更新", "系统更新 · 下载", "下载更新包", "无法完成更新包下载"),
+    "E_OTA_SIGNATURE_REJECTED": Issue("系统更新", "系统更新 · 安全校验", "验证更新签名和文件完整性", "更新签名或完整性校验未通过"),
+    "E_OTA_STAGE_FAILED": Issue("系统更新", "系统更新 · 安装", "准备或安装已验证更新", "无法完成系统更新暂存"),
+    "E_FIREWALL_STATUS_UNVERIFIED": Issue("安全与远程连接", "设置中心 · 安全", "核实防火墙规则状态", "防火墙状态暂时无法核实"),
+    "E_FIREWALL_SWITCH_FAILED": Issue("安全与远程连接", "设置中心 · 防火墙", "更改防火墙保护设置", "防火墙设置未能应用"),
+    "E_SSH_ENABLE_FAILED": Issue("安全与远程连接", "设置中心 · 远程终端", "开启远程终端服务", "无法开启或确认 SSH 远程终端"),
+    "E_USB_WIFI_NOT_DETECTED": Issue("USB 与硬件", "USB 无线网卡", "插入 USB 无线网卡", "插上 USB 无线网卡后未出现可用无线接口"),
+    "E_USB_PRINTER_NOT_DETECTED": Issue("USB 与硬件", "打印机", "连接 USB 打印机", "USB 打印机未被识别或未生成打印入口"),
+    "E_USB_DEVICE_NOT_DETECTED": Issue("USB 与硬件", "USB 外部设备", "连接其他 USB 设备", "插入其他 USB 设备后没有识别到设备"),
+    "E_ETHERNET_STATUS_MISMATCH": Issue("网络与蓝牙", "设置中心 · 有线网络", "读取已连接网卡的地址状态", "实际可联网但页面显示 IP 或 DNS 未获取"),
+    "E_WIFI_BROADCOM_INTERFACE_MISSING": Issue("网络与蓝牙", "无线网络诊断", "读取 Broadcom 无线接口", "Broadcom 无线桥已绑定但没有可用无线接口"),
+    # These names are emitted by ming-device-control or the package installer;
+    # accepting them never includes the controller's raw reason or details.
+    "E_WIFI_RFKILL": Issue("网络与蓝牙", "设置中心 · 无线网络", "检查无线电开关", "无线电被禁用，无法连接无线网络"),
+    "E_WIFI_NETWORK_GONE": Issue("网络与蓝牙", "设置中心 · 无线网络", "连接已选热点", "无线热点在连接时消失"),
+    "E_WIFI_PERMISSION": Issue("网络与蓝牙", "设置中心 · 无线网络", "申请无线连接权限", "NetworkManager 拒绝无线连接请求"),
+    "E_WIFI_READBACK_PENDING": Issue("网络与蓝牙", "设置中心 · 无线网络", "确认无线连接状态", "尚不能确认无线连接结果"),
+    "E_PACKAGE_PENDING": Issue("应用商店", "软件安装", "等待软件包完成配置", "软件包安装后仍等待配置"),
 }
 CODES = tuple(ISSUES)
 
@@ -113,6 +139,36 @@ def payload(draft):
 
 def wire_bytes(draft):
     return json.dumps(payload(draft), ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def review_text(draft):
+    """Readable projection of precisely the closed fields that will be sent."""
+    data = payload(draft)
+    return "\n".join((
+        "问题现象：" + data["summary"],
+        "故障模块：" + data["component"],
+        "问题步骤：" + data["step"],
+        "错误码：" + (data["error_code"] or "未提供"),
+        "系统版本：Ming OS " + data["version"],
+        "记录时间（UTC）：" + data["recorded_at"],
+        "是否可以复现：" + ("已勾选可复现" if data["reproduced"] else "未勾选可复现"),
+        "报告格式：" + data["schema"],
+    ))
+
+
+def review_guidance(draft):
+    # A manual report is legitimate and remains sendable, but the user must
+    # understand that a private note cannot explain it on the server.
+    general = ("当前为“其他问题 · 未指定”：开发者只会收到通用问题。"
+               "如果下拉列表有符合的现象，请先选择具体类型。"
+               if draft.issue == "manual" else "请核对问题现象和错误码是否符合实际。")
+    return general + " 备注只保存在本机，不会发送；附件和日志也不会发送。"
+
+
+def choice_labels():
+    # Search by either common Chinese category or a fixed error code.
+    return [item.category + " · " + item.step + (" [" + code + "]" if code.startswith("E_") else "")
+            for code, item in ISSUES.items()]
 
 
 class Drafts:
@@ -346,10 +402,12 @@ def build_window(application, issue="manual", drafts=None, transport=None):
     body.append(columns)
     left = box(True, 10, hexpand=True)
     left.append(label("问题类型", "section-title"))
-    choices = Gtk.DropDown.new_from_strings(
-        [item.category + " · " + item.step for item in ISSUES.values()])
+    choices = Gtk.DropDown.new_from_strings(choice_labels())
+    choices.set_enable_search(True)
     choices.set_selected(CODES.index(issue))
     left.append(choices)
+    choice_help = label("", "soft", wrap=True)
+    left.append(choice_help)
     title = box()
     title.set_margin_top(5)
     title.append(label("当时发生了什么？", "section-title", hexpand=True))
@@ -421,6 +479,7 @@ def build_window(application, issue="manual", drafts=None, transport=None):
         selected = CODES[choices.get_selected()]
         item = ISSUES[selected]
         summary.set_text(item.summary)
+        choice_help.set_text(review_guidance(draft._replace(issue=selected)))
         code = selected if selected.startswith("E_") else ""
         copy.set_visible(bool(code))
         values = ("Ming OS " + draft.version if draft.version != "unknown" else "未读取到版本",
@@ -552,9 +611,15 @@ def build_window(application, issue="manual", drafts=None, transport=None):
         content.append(label(
             "将向 " + HOST + " 发送以下字段。备注、附件和日志不会发送。服务器保留报告 30 天。"
             if can_send else "下方是结构化内容，不含本机备注、附件或日志。", wrap=True))
+        details = box(True, 10)
+        details.append(label(review_guidance(record), "soft", wrap=True))
+        details.append(label(review_text(record), wrap=True, selectable=True, valign=Gtk.Align.START))
+        technical = Gtk.Expander(label="查看技术字段（与发送内容一致）")
         report = label(wire_bytes(record).decode("utf-8"), "monospace", wrap=True,
                        selectable=True, valign=Gtk.Align.START)
-        content.append(Gtk.ScrolledWindow(child=report, vexpand=True,
+        technical.set_child(report)
+        details.append(technical)
+        content.append(Gtk.ScrolledWindow(child=details, vexpand=True,
                                           hscrollbar_policy=Gtk.PolicyType.NEVER))
         actions = box(halign=Gtk.Align.END)
         cancel = button("取消" if can_send else "关闭", css="secondary")
