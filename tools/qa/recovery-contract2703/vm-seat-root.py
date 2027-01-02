@@ -1,5 +1,5 @@
 """Synthetic account and TLS fixture inside a disconnected, real KVM guest."""
-import os, sys, time, json, runpy, stat, socket, subprocess, secrets
+import os, sys, time, json, runpy, stat, socket, subprocess, secrets, pwd
 from pathlib import Path
 P=Path('/src/tools/qa/recovery-contract2703')
 fixture=runpy.run_path(str(P/'linux_service_acceptance.py'),run_name='seat_fixture')
@@ -68,8 +68,16 @@ else:raise TimeoutError('session did not finish')
 # writing a fake root credential or overriding the production trusted boot/Qr.
 # This is a real pre-login VT transition in the same disposable VM; a full boot
 # power cycle is separately qualified in the product's A/B ISO acceptance.
-run('runuser','-u','lightdm','--','/usr/bin/python3','-IB','-c',
-    "import runpy; m=runpy.run_path('/src/desktop/greeter/lightdm27/recovery27.py');assert m['supported']('ming');m['request'](True)")
+g=pwd.getpwnam('lightdm');gh=Path(g.pw_dir)
+print('synthetic greeter home metadata:',str(gh),gh.resolve(),gh.stat().st_uid,g.pw_uid,flush=True)
+# LightDM package's test image may not create the normal greeter home ownership
+# until a greeter is actually used; this fixture autologins first.
+assert gh.resolve(strict=True)==gh and str(gh).startswith('/var/lib/lightdm')
+if gh.stat().st_uid!=g.pw_uid:os.chown(gh,g.pw_uid,g.pw_gid)
+request_test=run('runuser','-u','lightdm','--','/usr/bin/python3','-IB','-c',
+    "import runpy; m=runpy.run_path('/src/desktop/greeter/lightdm27/recovery27.py');assert m['supported']('ming');m['request'](True)",check=False)
+if request_test.returncode:print('synthetic greeter request failure:',request_test.stderr.decode(),flush=True)
+assert request_test.returncode==0
 run('systemctl','stop','lightdm')
 run('loginctl','terminate-user','ming',check=False)
 end=time.monotonic()+20
