@@ -4314,6 +4314,8 @@ class MingSettings(Adw.ApplicationWindow):
                 if self.wifi_diagnostic.get("state") == "firmware_external_required":
                     self.wifi_diagnostic["action"] = "show_b43_help"
                 self.wifi_scan_btn.set_label("查看兼容说明")
+            elif self.wifi_diagnostic.get("action") == "show_usb_wifi_help":
+                self.wifi_scan_btn.set_label("查看兼容说明")
             radio = self.wifi_diagnostic.get("radio")
             if radio not in ("enabled", "disabled"):
                 radio = None
@@ -4346,14 +4348,15 @@ class MingSettings(Adw.ApplicationWindow):
                             "disabled": "已关闭"}.get(radio, "无法读取无线开关状态")
             self.wifi_switch.set_subtitle(subtitle)
             self.wifi_repair_btn.set_visible(
-                self.wifi_diagnostic.get("firmware_policy") != "unredistributable_b43")
+                self.wifi_diagnostic.get("firmware_policy") != "unredistributable_b43"
+                and self.wifi_diagnostic.get("action") != "show_usb_wifi_help")
             # Leave the static diagnostic readable. Only stale, interactive
             # rows are disabled. Cancel stays reachable during editing.
             self.wifi_rows.set_sensitive(available or self.wifi_editor is not None
                                          or not self.wifi_connect_busy)
             self.wifi_scan_btn.set_sensitive(
                 available or
-                self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help"})
+                self.wifi_diagnostic.get("action") in {"compatibility_help", "show_b43_help", "show_usb_wifi_help"})
             if available:
                 self.on_wifi_scan(None)
             elif not self.wifi_editor and not self.wifi_connect_busy:
@@ -4592,8 +4595,48 @@ class MingSettings(Adw.ApplicationWindow):
             dialog.connect("response", respond)
         dialog.present()
 
+    def show_usb_wifi_help(self):
+        snapshot = self.wifi_diagnostic
+        # Do not copy USB serials, MAC/SSID, user paths, or full kernel logs.
+        entries = [item for item in snapshot.get("usb_diagnostics", [])
+                   if item.get("storage_mode") and
+                   re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{4}", item.get("id", ""))]
+        ids = sorted({item["id"] for item in entries})
+        body = ("检测到 USB 免驱网卡的安装介质模式：" + "、".join(ids)
+                + "。目前还没有可连接的无线接口。请核对网卡品牌、型号及硬件版本，"
+                  "先使用有线连接或手机 USB 网络共享。暂勿自行弹出普通 U 盘、"
+                  "安装不明驱动或禁用 Secure Boot。")
+        if "a69c:5721" in ids:
+            body += ("\n\n如铭牌确认为水星 UX3 V1.0，可在另一台电脑查阅水星官网驱动及适用内核；"
+                     "该型号的旧版官方驱动不能直接视为当前内核可用。"
+                     "请通过支持渠道提交诊断及网卡铭牌型号。")
+        dialog = Adw.MessageDialog(transient_for=self, heading="USB 无线网卡兼容说明", body=body)
+        dialog.add_response("cancel", "关闭")
+        dialog.add_response("copy", "复制诊断")
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+
+        def respond(_dialog, response):
+            if response != "copy":
+                return
+            fields = ["USB 无线诊断", "USB ID: " + ", ".join(ids),
+                      "NetworkManager 无线接口: 未建立", "状态: 安装介质模式"]
+            kernel = snapshot.get("kernel_release", "")
+            if re.fullmatch(r"[A-Za-z0-9.+_-]{1,100}", kernel):
+                fields.append("Kernel: " + kernel)
+            display = Gdk.Display.get_default()
+            if display:
+                display.get_clipboard().set("\n".join(fields))
+                self.toast("已复制 USB 无线诊断", "info")
+
+        dialog.connect("response", respond)
+        dialog.present()
+
     def on_wifi_scan(self, _btn):
         if self.wifi_toggle_busy:
+            return False
+        if self.wifi_diagnostic.get("action") == "show_usb_wifi_help":
+            self.show_usb_wifi_help()
             return False
         if self.wifi_diagnostic.get("action") == "show_b43_help":
             self.show_b43_firmware_help()

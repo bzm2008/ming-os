@@ -5,6 +5,7 @@ import argparse
 from ming_argparse import add_required_subparsers
 import base64
 import hashlib
+from functools import lru_cache
 import json
 import os
 import re
@@ -176,7 +177,64 @@ def wifi_rfkill_state(output):
     return radio_rfkill_state(output, "Wireless LAN")
 
 
-def usb_diagnostic_evidence(wireless, suspicious, inventory, topology):
+# Narrow pre-switch IDs are evidence of a dual-mode network adapter, not
+# evidence of a bound driver or a working radio. The first is the observed
+# Mercury case; the others are listed by Debian usb-modeswitch-data 20191128.
+USB_WIFI_STORAGE_IDS = {
+    "a69c:5721": "AIC8800 系列（型号及固件版本待确认）",
+    "0bda:1a2b": "Realtek/D-Link 免驱网卡",
+    "0cf3:20ff": "Atheros/Netgear 免驱网卡",
+    "0e8d:2870": "MediaTek/COMFAST 免驱网卡",
+}
+USB_WIFI_MODULE = re.compile(
+    r"(?:rtw88_[a-z0-9_]+|rtw89_[a-z0-9_]+|rtl8xxxu|rtl8192cu|rtl8192du|r8188eu|r8192eu|r8712u|"
+    r"mt76[a-z0-9_]*|mt79[a-z0-9_]*|ath9k_htc|ar9170usb|carl9170|zd1211rw|"
+    r"brcmfmac|mwifiex_usb|libertas_usb|usb8xxx|rt2[0-9]+usb|rt73usb|p54usb|"
+    r"aic8800[a-z0-9_]*)\Z", re.I)
+EXACT_USB_ALIAS = re.compile(r"^usb:v([0-9A-F]{4})p([0-9A-F]{4})d", re.I)
+
+
+def wifi_usb_module_aliases(text):
+    """Only exact kernel USB vendor/product matches in radio driver aliases.
+
+    Generic class matches and Bluetooth/Ethernet modules are not WLAN proof.
+    This is an inventory hint only; never call modprobe or bind a device.
+    """
+    result = {}
+    for line in text.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or fields[0] != "alias" or not USB_WIFI_MODULE.fullmatch(fields[2]):
+            continue
+        match = EXACT_USB_ALIAS.match(fields[1])
+        if match:
+            vidpid = (match.group(1) + ":" + match.group(2)).lower()
+            result.setdefault(vidpid, set()).add(fields[2])
+    return {key: sorted(values) for key, values in result.items()}
+
+
+@lru_cache(maxsize=2)
+def _cached_wifi_usb_aliases(path, mtime_ns):
+    # Bounded text file, read once per kernel module index revision. No shell,
+    # no module injection, and no repeated per-adapter subprocess.
+    try:
+        with path.open(errors="replace") as stream:
+            data = stream.read(8 * 1024 * 1024 + 1)
+        if len(data) > 8 * 1024 * 1024:
+            return {}
+        return wifi_usb_module_aliases(data)
+    except OSError:
+        return {}
+
+
+def current_wifi_usb_aliases():
+    try:
+        path = Path("/lib/modules") / os.uname().release / "modules.alias"
+        return _cached_wifi_usb_aliases(path, path.stat().st_mtime_ns)
+    except OSError:
+        return {}
+
+
+def usb_diagnostic_evidence(wireless, suspicious, inventory, topology, module_aliases=None):
     """Join USB enumeration and interface drivers by Bus/Device, not brand.
 
     A USB product descriptor or a bound composite interface is not proof of
@@ -194,6 +252,7 @@ def usb_diagnostic_evidence(wireless, suspicious, inventory, topology):
             drivers.setdefault((bus, int(device.group(1))), set()).add(
                 driver if driver not in ("", "[none]", "(none)") else None)
 
+    module_aliases = module_aliases or {}
     records = {}
     for kind, output in (("wireless_hint", wireless),
                          ("suspected_network", suspicious),
@@ -207,12 +266,20 @@ def usb_diagnostic_evidence(wireless, suspicious, inventory, topology):
             if key in records:
                 continue
             bound = drivers.get(key, set())
+            vidpid = match.group(3).lower()
+            known_mode = vidpid in USB_WIFI_STORAGE_IDS
+            candidates = module_aliases.get(vidpid, [])
+            # Never mistake USB storage binding for an active WLAN driver.
+            record_kind = ("storage_mode" if known_mode else
+                           "wireless_hint" if candidates else kind)
             records[key] = {
                 "bus": key[0],
                 "device": key[1],
-                "id": match.group(3).lower(),
+                "id": vidpid,
                 "description": (match.group(4) or "")[:120],
-                "kind": kind,
+                "kind": record_kind,
+                "kernel_alias_candidates": candidates,
+                "storage_mode": known_mode,
                 "drivers": sorted(driver for driver in bound if driver),
                 "unbound_interface": None in bound,
                 "driver_probe_available": bool(bound),
@@ -223,13 +290,19 @@ def usb_diagnostic_evidence(wireless, suspicious, inventory, topology):
 def classify_wifi(
         wifi_devices, pci_output, usb_output, rfkill_output,
         firmware_output, network_error="", hardware_probes_ok=True,
-        suspicious_usb_output="", usb_inventory_output="", usb_tree_output=""):
-    hardware_found = bool(wifi_devices or pci_output.strip() or usb_output.strip())
+        suspicious_usb_output="", usb_inventory_output="", usb_tree_output="",
+        usb_module_aliases=None):
     blocked, partially_blocked = wifi_rfkill_state(rfkill_output)
     usb_evidence = usb_diagnostic_evidence(
-        usb_output, suspicious_usb_output, usb_inventory_output, usb_tree_output)
-    usb_bound = any(item["kind"] == "wireless_hint" and item["drivers"]
-                    for item in usb_evidence)
+        usb_output, suspicious_usb_output, usb_inventory_output, usb_tree_output,
+        usb_module_aliases)
+    storage_modes = [item for item in usb_evidence if item["storage_mode"]]
+    hardware_found = bool(wifi_devices or pci_output.strip() or usb_output.strip() or
+                          any(item["kind"] in {"wireless_hint", "storage_mode"} for item in usb_evidence))
+    usb_bound = any(item["kind"] == "wireless_hint" and
+                    any(driver not in {"usb-storage", "uas", "btusb", "usbhid",
+                                       "cdc_ether", "r8152", "rtl8150"}
+                        for driver in item["drivers"]) for item in usb_evidence)
     firmware_policy = "redistributable_or_unknown"
     action = "none"
     # lspci reports the BCMA PCI transport independently of the b43 radio
@@ -277,6 +350,11 @@ def classify_wifi(
         state = "ready"
         title = "无线网络可用"
         detail = "，".join("%s (%s)" % item for item in wifi_devices)
+    elif storage_modes and not pci_output.strip() and not usb_bound:
+        state = "usb_storage_mode"
+        action = "show_usb_wifi_help"
+        title = "USB 无线网卡仍处于安装介质模式"
+        detail = "已识别免驱网卡的 USB 枚举 ID，但没有无线接口。需要匹配的模式切换、无线驱动及合法固件。"
     elif firmware_output.strip():
         state = "firmware_missing"
         title = "无线固件加载失败记录"
@@ -329,7 +407,8 @@ def classify_wifi(
         # Never hide USB evidence merely because the PCI b43 branch won the
         # summary. More opaque USB IDs stay explicitly unclassified.
         for item in hints[:4]:
-            label = ("USB 无线设备线索" if item["kind"] == "wireless_hint"
+            label = ("USB 免驱网卡安装介质模式（无线接口尚未建立）" if item["storage_mode"] else
+                     "USB 无线设备线索" if item["kind"] == "wireless_hint"
                      else "USB 疑似网络设备（不能确认是无线网卡）")
             binding = "驱动信息未确认"
             if item["drivers"]:
@@ -340,6 +419,10 @@ def classify_wifi(
                 binding = "接口驱动未绑定"
             detail += "\n%s：%s %s（%s）" % (
                 label, item["id"], item["description"], binding)
+            if item["storage_mode"]:
+                detail += "\n" + USB_WIFI_STORAGE_IDS[item["id"]] + "，请勿对普通 U 盘执行弹出或模式切换。"
+            if item["kernel_alias_candidates"]:
+                detail += "\n内核匹配候选（未验证绑定）：" + "、".join(item["kernel_alias_candidates"][:6])
         other = [item["id"] for item in usb_evidence
                  if item["kind"] == "enumerated_only"]
         if other:
@@ -1458,7 +1541,9 @@ class DeviceController:
             suspicious_usb_output=self._suspicious_wireless_usb(usb_all),
             usb_inventory_output=usb_all if usb_rc == 0 else "",
             usb_tree_output=usb_tree if tree_rc == 0 else "",
+            usb_module_aliases=current_wifi_usb_aliases() if usb_rc == 0 else {},
         )
+        status["kernel_release"] = os.uname().release
         status["interfaces"] = []
         for name, state in devices:
             hardware = self._wifi_interface_hardware(name)
