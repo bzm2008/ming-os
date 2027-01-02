@@ -154,7 +154,7 @@ def collect(vm, summary):
         if build["version"] == "27.0.3":
             flags = guest.get("capabilities", {})
             require(type(flags) is dict and set(flags) == {"local_seat", "private_layout_unreadable",
-                    "public_ab", "status_service", "firewall", "no_site_pin", "no_recovery_listener"}
+                    "public_ab", "status_service", "firewall", "pinned_site", "private_relay"}
                     and all(type(v) is bool for v in flags.values()), "missing or unsafe capability record")
             summary["capabilities"] = flags
         summary['guest'] = guest

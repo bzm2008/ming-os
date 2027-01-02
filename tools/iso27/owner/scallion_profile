@@ -1,9 +1,11 @@
 #!/bin/bash
-# Called only by the qualified 27.0.3 image builder. Ships no trust pin,
-# signing key or enabled site endpoint. An absent pin leaves all UI hidden.
+# Only the site verification key is shipped. No network discovery, private key or binding.
 set -Eeuo pipefail
 [[ $PWD == /tmp/ming-build && $EUID == 0 && -f iso27/.building && $(cat iso27/version) == 27.0.3 ]]
-test ! -e /etc/ming-update/scallion-recovery-pin.json
+pin=/etc/ming-update/scallion-recovery-pin.json
+test ! -e "$pin" && test ! -L "$pin" || exit 69
+echo "2f005d2e94e277d7f4ccd3938534a8bb7a3b3f64add9555c115c122cb7f31683  iso27/owner/scallion-recovery-pin.json" | sha256sum -c -
+install -o root -g root -m 0644 iso27/owner/scallion-recovery-pin.json "$pin"
 install -Dm755 iso27/owner/scallion_root.py /usr/libexec/ming-scallion-recovery-root
 install -Dm644 iso27/owner/scallion_client.py /usr/libexec/ming-scallion-recovery-client
 install -Dm755 iso27/owner/scallion_transport.py /usr/libexec/ming-scallion-recovery-transport

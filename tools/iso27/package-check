@@ -40,10 +40,13 @@ if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && ${MING_ISO_PR
     grep -Fxq 'ExecStart=/usr/libexec/ming-owner-access launch' "$root/etc/systemd/system/lightdm.service.d/45-ming-console.conf"
     test ! -e "$root/run/ming-private-login/seat.conf"
     if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-3 ]]; then
-        # Client capability only. An ISO must not carry an active recovery
-        # binding, site trust override, or network-facing recovery listener.
+        # Trust the release-owned public verifier only. No device binding or network listener.
         pin="$root/etc/ming-update/scallion-recovery-pin.json"
-        test ! -e "$pin" && test ! -L "$pin" || exit 69
+        test -f "$pin" && test ! -L "$pin" || exit 69
+        test "$(stat -c '%u:%g:%a:%h' "$pin")" = 0:0:644:1
+        cmp tools/iso27/owner/scallion-recovery-pin.json "$pin"
+        echo "2f005d2e94e277d7f4ccd3938534a8bb7a3b3f64add9555c115c122cb7f31683  $pin" | sha256sum -c -
+        test -L "$root/etc/systemd/system/sockets.target.wants/ming-scallion-recovery.socket"
         test ! -e "$root/home/.ming-first-run/scallion-recovery-v1.json"
         test ! -e "$root/run/ming-scallion-recovery.sock"
         for piece in client root settings transport; do
@@ -54,7 +57,7 @@ if [[ ${MING_BUILD_REF:-} == refs/heads/codex/ming-os-27-0-[23] && ${MING_ISO_PR
         done
         grep -Fxq 'ConditionPathExists=/etc/ming-update/scallion-recovery-pin.json' "$root/usr/lib/systemd/system/ming-scallion-recovery.socket"
         chroot "$root" /usr/bin/python3 -IB -c 'import cryptography, qrcode'
-        printf '%s\n' '{"installed":true,"site_pin":false,"online_enabled":false,"physical":false}' > /out/recovery-readback.json
+        printf '%s\n' '{"installed":true,"site_pin":true,"pin_sha256":"2f005d2e94e277d7f4ccd3938534a8bb7a3b3f64add9555c115c122cb7f31683","mode":"0644","uid":0,"gid":0,"device_bound":false,"site_verified":false,"physical":false}' > /out/recovery-readback.json
     fi
     chroot "$root" /usr/bin/python3 -IB - < tools/iso27/x61_readback.py > /out/x61-readback.json
 fi

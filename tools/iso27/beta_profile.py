@@ -146,6 +146,7 @@ def validate(root, src, build, mapping):
             "usr/lib/ming-os/ming_shell/install_layout27.py": "desktop/shell/ming_shell/install_layout27.py",
             "usr/lib/ming-os/ming_shell/install_shortcuts.py": "desktop/shell/ming_shell/install_shortcuts.py",
             "usr/libexec/ming-scallion-recovery-root": "tools/iso27/owner/scallion_root.py",
+            "etc/ming-update/scallion-recovery-pin.json": "tools/iso27/owner/scallion-recovery-pin.json",
         })
         cli = (src/"modules/06_ota_update.sh").read_bytes().split(b"<< 'OTACLI'\n",1)[1].split(b"\nOTACLI\n",1)[0]+b"\n"
         require((root/"usr/local/bin/ming-update").read_bytes()==cli, "unmatched generated OTA client")

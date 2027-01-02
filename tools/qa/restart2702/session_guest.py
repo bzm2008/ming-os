@@ -1,5 +1,7 @@
 """One-time offline, unprivileged desktop session QA for a disposable guest."""
 import importlib.util
+import hashlib
+import stat
 import json
 import os
 from pathlib import Path
@@ -102,16 +104,20 @@ def session_checks():
         state = json.loads(public)
     except ValueError:
         state = None
+    pin = Path("/etc/ming-update/scallion-recovery-pin.json")
+    f = pin.lstat()
+    relay = Path("/run/ming-scallion-recovery.sock").lstat()
     return dict(local_seat=set(properties)=={"Active=yes","Remote=no","LockedHint=no",
                     "Seat=seat0","User=1000","Type=x11"},
                 private_layout_unreadable=not os.access("/etc/ming-update/slots.json",os.R_OK),
                 public_ab=state==dict(ready=True,strategy="ab_slot",active_slot="A",inactive_slot="B"),
                 status_service=active("ming-ota-ab-public-status.service")=="active",
                 firewall=active("ming-owned-firewall.service")=="active",
-                no_site_pin=not os.path.lexists("/etc/ming-update/scallion-recovery-pin.json"),
-                no_recovery_listener=not os.path.lexists("/run/ming-scallion-recovery.sock") and
-                    query("/usr/bin/systemctl","show","ming-scallion-recovery.socket",
-                          "-p","ActiveState","--value")=="inactive")
+                pinned_site=stat.S_ISREG(f.st_mode) and f.st_nlink==1 and f.st_uid==f.st_gid==0 and
+                    stat.S_IMODE(f.st_mode)==0o644 and not os.access(pin,os.W_OK) and
+                    hashlib.sha256(pin.read_bytes()).hexdigest()=="2f005d2e94e277d7f4ccd3938534a8bb7a3b3f64add9555c115c122cb7f31683",
+                private_relay=stat.S_ISSOCK(relay.st_mode) and relay.st_uid==relay.st_gid==0 and
+                    stat.S_IMODE(relay.st_mode)==0o600 and active("ming-scallion-recovery.socket")=="active")
 
 
 def main(sha):
