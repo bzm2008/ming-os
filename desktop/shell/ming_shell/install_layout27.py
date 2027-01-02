@@ -4,9 +4,15 @@ from .desktop_grid import Layout as SharedLayout, Tile, _checked, _load
 
 class Layout(SharedLayout):
     def __init__(self, defaults=(), path=None):
-        super().__init__(defaults, path)
+        # The A/B migration contract pins the shared v1 writer byte-for-byte.
+        # Only the unsaved initial view can use grouped tiles.
+        defaults = tuple(defaults)
+        grouped = bool(defaults and isinstance(defaults[0], Tile))
+        super().__init__(() if grouped else defaults, path)
         self.before_manual = None
         self._has_disk = not self.read_only and bool(path and path.exists())
+        if grouped and not self._has_disk:
+            self.tiles = _checked(defaults)
 
     def _commit(self, tiles, undo=False, automatic=False):
         updated = _checked(tiles)

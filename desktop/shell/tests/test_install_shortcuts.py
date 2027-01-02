@@ -102,4 +102,66 @@ class ShortcutTests(unittest.TestCase):
         self.assertNotIn('os.ming.app.appimage-installer',selected)
         self.assertNotIn('unrelated',selected)
 
+    def test_store_loads_event_module_standalone(self):
+        import runpy
+        helper = runpy.run_path(str(Path(shortcuts.__file__)))
+        self.assertTrue(callable(helper["complete_deb"]))
+
+    def test_existing_empty_layout_is_not_populated(self):
+        self.layout.unpin(("existing",))
+        defaults = shortcuts.default_tiles(("os.ming.app.backup", "os.ming.app.print"))
+        self.assertEqual(grid.Layout(defaults, self.layout.path).tiles, ())
+
+    def test_grouped_default_visible_apps_only(self):
+        ids = tuple(shortcuts.app_id(group[0] + ".desktop")
+                    for group in shortcuts.DEFAULT_GROUPS)
+        visible = {key: SimpleNamespace(app_id=key) for key in ids}
+        selected = shortcuts.default_ids(visible)
+        layout = grid.Layout(shortcuts.default_tiles(selected), self.home / "fresh.json")
+        self.assertEqual(tuple(t.apps[0] for t in layout.tiles[:6]), ids[:6])
+        self.assertCountEqual((app for t in layout.tiles for app in t.apps), selected)
+        self.assertEqual([t.slot for t in layout.tiles], list(range(len(layout.tiles))))
+        self.assertEqual(len(layout.tiles), len(ids) - 8)
+        expected = {
+            "文件与设备": {"archive", "backup", "migrate", "share", "print"},
+            "系统工具": {"monitor", "checksum", "updates", "compat", "terminal"},
+        }
+        self.assertEqual({t.name: set(t.apps) for t in layout.tiles if t.folder},
+            {name: {"os.ming.app." + key for key in keys}
+             for name, keys in expected.items()})
+        self.assertFalse(layout.path.exists())
+
+    def test_partial_catalog_never_creates_empty_or_single_member_folder(self):
+        keys = ("os.ming.app.files", "os.ming.app.print", "papyrus-workbench")
+        layout = grid.Layout(shortcuts.default_tiles(keys))
+        self.assertCountEqual((a for t in layout.tiles for a in t.apps), keys)
+        self.assertFalse(any(t.folder for t in layout.tiles))
+
+    def test_grouped_defaults_preserve_saved_customized_layout(self):
+        keys = ("os.ming.app.files", "os.ming.app.print", "os.ming.app.migrate")
+        self.layout = grid.Layout(keys, self.layout.path)
+        self.layout.place("custom", 12)
+        self.layout.group(("os.ming.app.print", "custom"))
+        self.layout.rename(self.layout.containing("custom"), "我的分组")
+        self.layout.unpin(("os.ming.app.migrate",))
+        old = self.layout.path.read_bytes()
+        loaded = grid.Layout(shortcuts.default_tiles(keys), self.layout.path)
+        self.assertEqual(loaded.tiles, self.layout.tiles)
+        self.assertEqual(loaded.path.read_bytes(), old)
+        self.assertIsNone(loaded.containing("os.ming.app.migrate"))
+        self.assertEqual(loaded.containing("custom").name, "我的分组")
+
+    def test_new_install_still_pins_separately_without_changing_folders(self):
+        keys = ("os.ming.app.files", "os.ming.app.print", "os.ming.app.migrate",
+                "os.ming.app.monitor", "os.ming.app.updates")
+        self.layout = grid.Layout(shortcuts.default_tiles(keys), self.layout.path)
+        self.layout.before_manual = self.inbox.invalidate_manual
+        previous = self.layout.tiles
+        self.send()
+        self.assertEqual(self.layout.tiles[:len(previous)], previous)
+        self.assertFalse(self.layout.containing("app").folder)
+        self.assertEqual(self.layout.containing("app").slot, len(previous))
+        self.send("remove", "")
+        self.assertEqual(self.layout.tiles, previous)
+
 if __name__=='__main__':unittest.main()
