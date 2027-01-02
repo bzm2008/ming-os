@@ -161,13 +161,14 @@ jobs:
         timeout-minutes: 14
         run: |
           set -euo pipefail
-          sha=b01f488a1715594e844f2b81432f4d99cfb5bc642831d9a7ed99faac67dd5ffc
-          mkdir -m 700 "$RUNNER_TEMP/old2702"
-          image="$RUNNER_TEMP/old2702/ming-os-27.0.2-amd64.iso"
-          curl -q --proto '=https' -fSs --retry 2 --connect-timeout 12 --max-time 520 \
-            --max-filesize 1898618880 "https://downloads.sca-hub.cn/ota/$sha.iso" -o "$image"
-          test "$(stat -c%s "$image")" = 1898618880
-          echo "$sha  $image" | sha256sum -c -
+          python3 -IBu tools/qa/signedab2703/baseline.py fetch
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && steps.old.outcome == 'success' }}
+        with:
+          name: ming2703-baseline-${{ github.sha }}
+          path: ${{ runner.temp }}/old2702-readback.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Signed offline upgrade - uefi 26
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         timeout-minutes: 55

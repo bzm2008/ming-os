@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "iso_sha256": "b01f488a1715594e844f2b81432f4d99cfb5bc642831d9a7ed99faac67dd5ffc",
+  "size": 1898618880,
+  "filename": "ming-os-27.0.2-amd64.iso",
+  "torrent_sha256": "b60526a24a966bc37a8c40ca056de1232a3357b879a066ce9b40d8091bc37812",
+  "infohash": "85a6a3e1dbd496724fbe1a9b795369a62cdc6d7b",
+  "torrent_url": "https://downloads.sca-hub.cn/ota/b01f488a1715594e844f2b81432f4d99cfb5bc642831d9a7ed99faac67dd5ffc.torrent",
+  "trusted_comment": "Ming OS OTA Torrent v1",
+  "signature": "untrusted comment: signature from minisign secret key\nRURzZYmZS9i0Bzq3YAyeFGs3Z5p6mrJR4ajNVeLyYcfXyEVx40R39ndI7fBbta2vism2neVKIMgBjjvrFM/eb2vKIZfmPc0wsA8=\ntrusted comment: Ming OS OTA Torrent v1\noNxIxz4JCpa5ilJCQ5z1yBhE0nHLMgJ+JZen2rmy/hIA7ySPXKyXJqFvS7yk5A8KcS+7gPRD1W6/w7HxA9OyBg==\n"
+}
