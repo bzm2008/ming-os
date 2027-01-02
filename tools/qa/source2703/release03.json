@@ -1,0 +1,322 @@
+{
+  "source_archive": {
+    "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar",
+    "size": 5854300160,
+    "checksum": "a712fc3a9d77ec184bca23a1734f78ee3ab1ade5828d063c59237f8b959c1956",
+    "download_url": "https://github.com/bzm2008/ming-os/releases/tag/ming-os-27.0.3-sources-add7674b002f",
+    "parts": [
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.001",
+        "size": 500000000,
+        "checksum": "99f8aa8019570cb6401ba8800625d3a130607fff5d5dd676434d3a307c43d9f5",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.001"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.002",
+        "size": 500000000,
+        "checksum": "1e76c64b3eeae9ff8281a251bdb82878fee7f84ace9b858127a7466cd55c5581",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.002"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.003",
+        "size": 100000000,
+        "checksum": "f5fd40a491592d8642fbdc7daa6dce4e2c872e049a5dde694dd236e0e4b8df23",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.003"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.004",
+        "size": 100000000,
+        "checksum": "27775f7ef075950599630a099ae5b2020300a8ac3235681a1d263c7141f05d90",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.004"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.005",
+        "size": 100000000,
+        "checksum": "eda81710cc17b8a0f593e01c1437ed618c21b058784cb63df3523aa5b31289bf",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.005"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.006",
+        "size": 100000000,
+        "checksum": "ff6336033384f13f79fde06d4a45ee5de2341619aba7db509b0d182f64ebad23",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.006"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.007",
+        "size": 100000000,
+        "checksum": "9c95cc2fdfd5200d9be6f7b49fc7850d86e1bd5e528d2383af60a32ca2b577a9",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.007"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.008",
+        "size": 100000000,
+        "checksum": "976cfef53c7fbedde3a174c5ab85e5f53a25ad6e6ffcd541c4a44d1de746128d",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.008"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.009",
+        "size": 100000000,
+        "checksum": "7a7981d7ce3dae96613cdd46e5c6955a88ad0249378cc4f74b069d763e01ac34",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.009"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.010",
+        "size": 100000000,
+        "checksum": "66443dc92186c707845dee60fe9a2c0f9f25a11857ba20fd23c55fd288d29a8c",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.010"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.011",
+        "size": 100000000,
+        "checksum": "896e3708b497484610e2660f1d7425ea38bca83b03f50c5cdbbbb149bdc4dea6",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.011"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.012",
+        "size": 100000000,
+        "checksum": "8a0d92750d10a5c096ee762824d2911b10c3ec574c0d0495107c6e5b3f35ad5a",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.012"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.013",
+        "size": 100000000,
+        "checksum": "15e1de399e11f8604d1b0b28f3717fb44e017d3187d3b21b1f32844b41a3b19f",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.013"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.014",
+        "size": 100000000,
+        "checksum": "0e4c9e6173f43eb290aa32f410812f4556e0efcba8366608366b82c85aa3376c",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.014"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.015",
+        "size": 100000000,
+        "checksum": "bc5f619b874e9b1490546f69d813d926d9cf1b45b3b188989721409484d5af7b",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.015"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.016",
+        "size": 100000000,
+        "checksum": "c9cf1d4ef5a7617f0f1a41065fa93d580df296ad00aa5d100af7b1576c5a2898",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.016"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.017",
+        "size": 100000000,
+        "checksum": "4a6673bf6af3008240e563e41d9e5ae98fda45789f76a62ca5ed9bd8eca48565",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.017"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.018",
+        "size": 100000000,
+        "checksum": "142ef175fe12cda4a08ffed87a9e9f6de4d86d1720ca1b380da6725c21d7af5a",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.018"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.019",
+        "size": 100000000,
+        "checksum": "8b62816c4aa7a94b7c35c1d9386a99253d467cec158e48c9f18e8f869d6b7520",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.019"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.020",
+        "size": 100000000,
+        "checksum": "aa64c978eb896dbbaf188e13e8f724aa24ded2908bd0b35221425ea5efbbbf9b",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.020"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.021",
+        "size": 100000000,
+        "checksum": "f075c0806289b0af482a12be894e92d2616c544dda43d4c0c7d8d5ce0a5318d8",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.021"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.022",
+        "size": 100000000,
+        "checksum": "f10286316843e143f5152a64e949d0e5aa63737aea27b18eb2c43f704b4346f9",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.022"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.023",
+        "size": 100000000,
+        "checksum": "d12952fa62ef4c057823be13c22944c4ba2843758433d63211d5805463c4054f",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.023"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.024",
+        "size": 100000000,
+        "checksum": "ca4dbb0fbe4584f25a9f5e83a3356436cd2919eed1a733b0f00d518ade5b9dc2",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.024"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.025",
+        "size": 100000000,
+        "checksum": "38d488cb65601932b6c0cfd26daf11303059c7af199d9fc7700187d84084c964",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.025"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.026",
+        "size": 100000000,
+        "checksum": "7f85472acb39d482e265613d3e28d47a2068f78447e3da58950f7b73032d7e27",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.026"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.027",
+        "size": 100000000,
+        "checksum": "d969849d5130801622b867c14b2ed9d13554b32967a9e14317bc1b3800645aa3",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.027"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.028",
+        "size": 100000000,
+        "checksum": "b713c6f99171a1b4b81f66844a03796e98caf196b526e94ae1a4a9ef4de65aff",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.028"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.029",
+        "size": 100000000,
+        "checksum": "7b97310f58a1a60e35c3b52eb07ec0b6d8f79c59e3da26eb43653bba6dbd1db5",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.029"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.030",
+        "size": 100000000,
+        "checksum": "eca10125b445b0b92cc02856067962ca56a20a742ff7f4988323997ef16145b0",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.030"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.031",
+        "size": 100000000,
+        "checksum": "2f5b8ffc6938b3b807679c98d0a15eb63cada1b716dd843d34b2746cdccc4ace",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.031"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.032",
+        "size": 100000000,
+        "checksum": "3b52b3a5ab34578baf4a84d0b0eb6579f8473cb3015565abf704a8c9fe906194",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.032"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.033",
+        "size": 100000000,
+        "checksum": "163c3196dab7c32978b0d0f183b11a8955fb994f49de32d6cdacc6519cb0ecc4",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.033"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.034",
+        "size": 100000000,
+        "checksum": "d295f6d3094bc64a3167f82839f501222f9f4332c48b7e5ada218ae9bff5bb73",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.034"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.035",
+        "size": 100000000,
+        "checksum": "52c20bf2ab0493916fc7ce254c9f9f49aa03f720b83a54f8c1a7b202cef60a4a",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.035"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.036",
+        "size": 100000000,
+        "checksum": "728689959dd3c434125c82d531050225b3c8555ce526f601015711117787bf2c",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.036"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.037",
+        "size": 100000000,
+        "checksum": "558665c14be00ae30a474cc3a14eaabe6883e6718da3fed3d89cb3660a8b2e58",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.037"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.038",
+        "size": 100000000,
+        "checksum": "1702b15f754c25728180ef9350740c66562b5407d0ef8ff75a22053d5dfd64eb",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.038"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.039",
+        "size": 100000000,
+        "checksum": "c85c6c52312806411eb70bf49769350f0eaa3e702b19d1115f490a61888dbd4c",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.039"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.040",
+        "size": 100000000,
+        "checksum": "5f7791e133d29d7f8ba03a2f61c198abca1298fefaf87ebb3ab5ac549c5825c0",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.040"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.041",
+        "size": 100000000,
+        "checksum": "0a3c55a0e49126141151b8c7e1af28233d5984ed4d0aacf1df637e1b4675719c",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.041"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.042",
+        "size": 100000000,
+        "checksum": "094da9b9a91fc14bcd7995380b5acaa68e1cbad845fc34fd6b5b42b2df24e5c5",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.042"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.043",
+        "size": 100000000,
+        "checksum": "cab1e83d646fcf1aa2d401bd910138737568ea039418f0667584f9546adc0952",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.043"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.044",
+        "size": 100000000,
+        "checksum": "00d477305da3020bb2245cca9e467d830f06486b4b7be4af7a32988519641621",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.044"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.045",
+        "size": 100000000,
+        "checksum": "02d8b14fdc6367dc5233905ca0a7309caca3542f5e3440967852ea08789bbc83",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.045"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.046",
+        "size": 100000000,
+        "checksum": "957b35a957dc6e70966ea056806c9b32784199062d0c1fe0d6da38d7d78fe608",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.046"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.047",
+        "size": 100000000,
+        "checksum": "16f2696b9f0ac9caacdf06f80dfb6e729ec8d0d464dd414b73db304ad00fd912",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.047"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.048",
+        "size": 100000000,
+        "checksum": "1d02d42c3d37e134bf5f4513337fa3425c278f335397ee0c99739724888481ce",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.048"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.049",
+        "size": 100000000,
+        "checksum": "172d1911246dc22e7ef46f3dcd2ba4dc4e27ef40de8972408e32ce1e26243f75",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.049"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.050",
+        "size": 100000000,
+        "checksum": "26dee34871265b2780fe347f55bedfabc4aa7d4fd50231db4857e0fbd375b0ba",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.050"
+      },
+      {
+        "filename": "Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.051",
+        "size": 54300160,
+        "checksum": "d3ee07f862d15e864911cff9c43f549a138ab815ba48df6c1f3993e02d90f816",
+        "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/Ming-OS-27.0.3-add7674b002f-source-and-notices.tar.051"
+      }
+    ]
+  },
+  "notices_archive": {
+    "filename": "ming-os-27.0.3-add7674b002f-notices.zip",
+    "size": 8674652,
+    "checksum": "017ed123cdf5770aa581a45673fe2e182786bce6a085d6792786c9a8bcd326a0",
+    "download_url": "https://github.com/bzm2008/ming-os/releases/download/ming-os-27.0.3-sources-add7674b002f/ming-os-27.0.3-add7674b002f-notices.zip"
+  }
+}

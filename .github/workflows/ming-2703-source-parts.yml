@@ -1,0 +1,33 @@
+name: Verify source reuse and resume the pinned Ming 27.0.3 draft only
+on:
+  push:
+    branches: [codex/qa-2703-source-parts]
+    paths: ['.github/workflows/ming-2703-source-parts.yml']
+permissions: {}
+jobs:
+  verified-source:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/codex/qa-2703-source-parts' && github.actor == 'bzm2008'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 72
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/qa/source2703
+      - name: Verify the two source sets and reproduce the approved NAS bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -IBu tools/qa/source2703/reuse.py build
+      - name: Upload only missing digest-pinned files to draft 507671357
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git diff --exit-code HEAD -- tools/qa/source2703
+          python3 -IBu tools/qa/source2703/reuse.py upload
