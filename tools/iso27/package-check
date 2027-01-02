@@ -243,6 +243,8 @@ for name in ming-search ming-reader; do
     [[ $(chroot "$root" dpkg-query -W -f='${Version}' "$name") == "$(cat "apps/$name/VERSION")" ]]
 done
 cmp assets/ming-ota-ab.py "$root/usr/local/sbin/ming-ota-ab"
+cmp config/security/ming-owned-firewall.service "$root/etc/systemd/system/ming-owned-firewall.service"
+test -L "$root/etc/systemd/system/multi-user.target.wants/ming-owned-firewall.service"
 test -L "$root/etc/systemd/system/multi-user.target.wants/ming-ota-ab-public-status.service"
 grep -Fxq 'ExecStart=/usr/local/sbin/ming-ota-ab publish-status' "$root/etc/systemd/system/ming-ota-ab-public-status.service"
 grep -Fxq 'RuntimeDirectoryMode=0755' "$root/etc/systemd/system/ming-ota-ab-public-status.service"

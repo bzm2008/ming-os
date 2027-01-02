@@ -128,6 +128,9 @@ done
 for name in ming-package-installer ming-store-control ming-installer-verify ming-install-mode ming-account-control ming-admin-bootstrap ming-security-control; do
     install -m755 "assets/$name.py" "/usr/local/sbin/$name"
 done
+# Restore only Ming's own table at boot without activating Debian's global nftables service.
+install -Dm644 config/security/ming-owned-firewall.service /etc/systemd/system/ming-owned-firewall.service
+systemctl enable ming-owned-firewall.service
 install -m755 assets/ming-detect-other-os /usr/local/sbin/
 for name in ming-storage-status ming-display-control ming-device-control ming-appearance-control ming-input-repair ming-hardware-status ming-toolbox ming-audio-session ming-performance-status ming-performance-policy; do
     install -m755 "assets/$name.py" "/usr/local/bin/$name"

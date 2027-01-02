@@ -42,6 +42,7 @@ stage=/target/tmp/ming-build
 mkdir -p "$stage/apps" "$stage/tools"
 cp -a tools/iso27-apps "$stage/tools/"
 cp -a LICENSE modules assets system tools/iso27 "$stage/"
+install -Dm644 config/security/ming-owned-firewall.service "$stage/config/security/ming-owned-firewall.service"
 touch "$stage/iso27/.building"
 cp -a apps/{ming-browser,ming-music,ming-recorder,ming-calculator,ming-checksum,ming-agent,papyrus,ming-updates,ming-search,ming-care,ming-backup,ming-mirrors,ming-compat,ming-reader,ming-share,ming-tools,ming-media-assist} "$stage/apps/"
 mount -t proc proc /target/proc

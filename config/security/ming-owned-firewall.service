@@ -1,0 +1,15 @@
+[Unit]
+Description=Restore Ming OS inbound firewall policy
+DefaultDependencies=no
+Wants=network-pre.target
+After=local-fs.target nftables.service
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ming-security-control restore-firewall
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
