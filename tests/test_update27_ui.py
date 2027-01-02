@@ -37,7 +37,8 @@ class UpdatePageContract(unittest.TestCase):
         def start(argv,on_line,on_done):
             calls.append((argv,on_line,on_done))
             return lambda: None
-        namespace={"run_hybrid_async":start}
+        import re
+        namespace={"run_hybrid_async":start, "re": re}
         exec(compile(ast.Module(body=[method],type_ignores=[]),str(SETTINGS),"exec"),namespace)
         view=Mock()
         view.update_manifest_sha256="a"*64
@@ -201,6 +202,13 @@ class NativeUpdatePage(unittest.TestCase):
         self.assertEqual(["ming-update","download","--p2p-upload-kib","128",
                           "--sha256",manifest["manifest_sha256"]],command)
         self.assertTrue(window.update_hybrid_cancel_button.get_visible())
+        progress("智能下载 · R2 · 已校验 25% · 7.50 MiB/s")
+        self.assertEqual(window.update_bar.get_fraction(), .25)
+        self.assertIn("官网下载", window.update_status.get_text())
+        progress("智能下载 · 种子 · 已校验 46% · 12.15 MiB/s")
+        self.assertEqual(window.update_bar.get_fraction(), .46)
+        self.assertIn("种子下载", window.update_status.get_text())
+        self.assertEqual([],requests)
         window.update_hybrid_cancel_button.emit("clicked")
         self.assertEqual([True],cancelled)
         done(130)

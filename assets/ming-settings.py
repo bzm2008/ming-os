@@ -6471,9 +6471,20 @@ class MingSettings(Adw.ApplicationWindow):
         self.update_status.set_label("正在比较下载线路，完成后由你确认安装。")
 
         def line(message):
-            if message:
+            if not message:
+                return
+            sample = re.fullmatch(
+                r"智能下载 · (R2|种子|继续) · 已校验 ([0-9]{1,3})% · ([0-9]+[.][0-9]{2}) MiB/s", message)
+            if sample and int(sample[2]) <= 100:
+                route = {"R2": "官网", "种子": "种子", "继续": "断点续传"}[sample[1]]
+                self.update_bar.set_fraction(int(sample[2]) / 100)
+                self.update_bar.set_text("已校验分片 %s%%" % sample[2])
+                self.update_status.set_label(
+                    "正在核对完整镜像…" if sample[2] == "100" else
+                    "正在复用上次已校验的分片。" if sample[1] == "继续" else
+                    "%s下载 · %s MiB/s" % (route, sample[3]))
+            else:
                 self.update_status.set_label(message)
-                self.update_bar.pulse()
 
         def done(rc):
             self.update_hybrid_cancel = None
@@ -6490,6 +6501,7 @@ class MingSettings(Adw.ApplicationWindow):
                 self.update_hybrid_prepared_sha = ""
                 self.update_bar.set_visible(False)
                 self.update_status.set_label("已取消下载，保留可续传进度。" if rc in (130, 143)
+                                             else "下载已暂停。请检查网络和可用空间，再继续下载。" if rc == 75
                                              else "下载未完成，请重试。不会开始安装。")
             self.on_hybrid_option()
 
