@@ -188,6 +188,9 @@ def exercise(private, evidence, metrics):
 
     def chooser():
         window.offline_choose_button.emit("clicked")
+        assert window.offline_chooser and window.offline_chooser.get_visible()
+        settle()
+        metrics["visible_dialog_types"] = [type(x).__name__ for x in ui.Gtk.Window.list_toplevels() if x.get_visible()]
         pump_until(lambda: visible_dialog(ui.Gtk.FileChooserDialog), "mapped Gtk.FileChooserNative fallback")
         return visible_dialog(ui.Gtk.FileChooserDialog)
 

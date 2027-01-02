@@ -2513,6 +2513,14 @@ class MingSettings(Adw.ApplicationWindow):
         hybrid_cancel = getattr(self, "update_hybrid_cancel", None)
         if hybrid_cancel is not None:
             hybrid_cancel()
+        if hasattr(self, "offline_generation"):
+            self.offline_generation += 1
+        if getattr(self, "offline_cancel", None) is not None:
+            self.offline_cancel()
+            self.offline_cancel = None
+        if getattr(self, "offline_chooser", None) is not None:
+            self.offline_chooser.destroy()
+            self.offline_chooser = None
         developer = getattr(self, "developer_panel", None)
         if developer is not None:
             developer.shutdown()
@@ -6042,6 +6050,7 @@ class MingSettings(Adw.ApplicationWindow):
         self.offline_bundle_path = ""
         self.offline_bundle_sha256 = ""
         self.offline_generation = 0
+        self.offline_chooser = None
         self.offline_cancel = None
         self.offline_installing = False
         self.offline_update_status = Adw.ActionRow(
@@ -6050,7 +6059,8 @@ class MingSettings(Adw.ApplicationWindow):
         offline.add(self.offline_update_status)
         offline_actions = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=8,
                                       min_children_per_line=1, max_children_per_line=3)
-        offline_actions.set_halign(Gtk.Align.END)
+        offline_actions.set_halign(Gtk.Align.FILL)
+        offline_actions.set_hexpand(True)
         self.offline_scan_button = Gtk.Button(label="扫描 U 盘")
         self.offline_scan_button.connect("clicked", self.on_offline_scan)
         self.offline_choose_button = Gtk.Button(label="选择更新包…")
@@ -6119,7 +6129,7 @@ class MingSettings(Adw.ApplicationWindow):
         run_capture_async(["pkexec", "systemctl", "reboot"], timeout=15, on_done=done)
 
     def on_offline_choose(self, _button):
-        if self.offline_installing:
+        if self.offline_installing or self.offline_chooser is not None:
             return
         dialog = Gtk.FileChooserNative.new(
             "选择离线更新包", self, Gtk.FileChooserAction.OPEN, "验证", "取消")
@@ -6127,7 +6137,13 @@ class MingSettings(Adw.ApplicationWindow):
         file_filter.set_name("Ming OS 离线更新包 (.ming-ota)")
         file_filter.add_pattern("*.ming-ota")
         dialog.add_filter(file_filter)
+        # GtkNativeDialog is not a toplevel window. Retain the controller
+        # until its asynchronous response, including with a portal backend.
+        self.offline_chooser = dialog
         def selected(chooser, response):
+            if self.offline_chooser is not chooser:
+                return
+            self.offline_chooser = None
             file = chooser.get_file() if response == Gtk.ResponseType.ACCEPT else None
             chooser.destroy()
             if file:

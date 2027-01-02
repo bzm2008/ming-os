@@ -120,7 +120,7 @@ def test_shared_writer_takes_lock_before_cleanup_or_mount():
 def ui_fixture():
     methods = {"on_offline_choose", "on_offline_scan", "on_offline_stage", "offline_update_error"}
     code = [n for n in ast.walk(ast.parse(SETTINGS.read_text())) if isinstance(n, ast.FunctionDef) and n.name in methods]
-    app = Mock(offline_generation=0, offline_cancel=None, offline_installing=False)
+    app = Mock(offline_generation=0, offline_cancel=None, offline_installing=False, offline_chooser=None)
     controls = dict(Gtk=Mock(), Adw=Mock(), run_hybrid_async=Mock(), run_capture_async=Mock(),
                     run_task_async=Mock(), offline_bundle_candidates=Mock(), json=json, re=re)
     exec(compile(ast.Module(body=code, type_ignores=[]), str(SETTINGS), "exec"), controls)
@@ -134,8 +134,12 @@ def test_settings_chooser_scan_cancel_reselect_and_explicit_confirmation(tmp_pat
     path = str(fixture(tmp_path))
     dialog = ui.Gtk.FileChooserNative.new.return_value
     view.on_offline_choose(None)
+    assert view.offline_chooser is dialog
+    view.on_offline_choose(None)
+    ui.Gtk.FileChooserNative.new.assert_called_once()
     choose = dialog.connect.call_args.args[1]
     choose(dialog, ui.Gtk.ResponseType.CANCEL)
+    assert view.offline_chooser is None
     ui.run_hybrid_async.assert_not_called()
     dialog.get_file.return_value.get_path.return_value = path
     view.on_offline_choose(None)
