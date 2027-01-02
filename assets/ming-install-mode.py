@@ -116,8 +116,8 @@ BLANK_AB_LAYOUT_TAIL = """
     filesystem: "ext4"
     mountPoint: "/home"
     size: 100%
-    minSize: 6G
-requiredStorage: 28
+    minSize: 4G
+requiredStorage: 26
 allowManualPartitioning: false
 """
 
@@ -172,8 +172,8 @@ partitionLayout:
     filesystem: "ext4"
     mountPoint: "/home"
     size: 100%
-    minSize: 6G
-requiredStorage: 28
+    minSize: 4G
+requiredStorage: 26
 allowManualPartitioning: false
 """
 

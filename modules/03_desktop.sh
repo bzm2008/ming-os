@@ -9072,8 +9072,8 @@ partitionLayout:
     filesystem: "ext4"
     mountPoint: "/home"
     size: 100%
-    minSize: 6G
-requiredStorage: 28
+    minSize: 4G
+requiredStorage: 26
 allowManualPartitioning: false
 STATICPARTCONF
 
@@ -9296,7 +9296,7 @@ class InstallModeChooser(Gtk.Dialog):
         self.blank_button = self.mode_button(
             'blank_ab',
             '使用整块磁盘（自动配置系统与恢复布局）',
-            '使用整块磁盘；需要至少 28 GiB。安装器会自动配置 MING-ESP、/boot、A/B root 和独立 /home，并支持自动回滚。'
+            '使用整块磁盘；需要至少 26 GiB。安装器会自动配置 MING-ESP、/boot、A/B root 和独立 /home，并支持自动回滚。'
         )
         self.dual_button = self.mode_button(
             'dual_boot_preserve',

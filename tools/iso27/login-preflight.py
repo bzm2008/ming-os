@@ -24,7 +24,7 @@ def run():
         try:
             policy["record"](libcalamares.globalstorage)
         except policy["InsufficientCapacity"]:
-            return ("目标磁盘太小", "整盘安装至少需要 28 GiB，才能容纳引导分区、两个系统槽和个人资料。"
+            return ("目标磁盘太小", "整盘安装至少需要 26 GiB，才能容纳引导分区、两个系统槽和个人资料。"
                     "请选择更大的磁盘。使用虚拟机时，请先关机并扩容虚拟硬盘。尚未更改磁盘。")
         except policy["InvalidManualTarget"]:
             return ("请检查手动分区", "将至少 16 GiB 的 ext4 分区挂载到 /；引导须使用同一块磁盘。"

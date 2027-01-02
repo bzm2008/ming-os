@@ -5328,8 +5328,8 @@ partitionLayout:
     filesystem: "ext4"
     mountPoint: "/home"
     size: 100%
-    minSize: 6G
-requiredStorage: 28
+    minSize: 4G
+requiredStorage: 26
 # 关闭手动分区入口——普通用户不需要也不会用，只显示"清空整个磁盘"
 allowManualPartitioning: false
 PARTITIONCONF

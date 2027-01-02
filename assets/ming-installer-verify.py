@@ -398,7 +398,6 @@ def verify_live(root: "Path | str" = "/", source: "Path | str | None" = None) ->
                     and partition.index('name: "MING-ESP"') > partition.index('name: "MING-BOOT"')
                 ):
                     errors.append("Calamares A/B MING-ESP must be before MING-BOOT")
-            required = _yaml_scalar(partition, "requiredStorage")
             expected_layout = {
                 "MING-BOOT": ({"ext4"}, "/boot"),
                 "MING-ROOT-A": ({"ext4"}, "/"),
@@ -419,8 +418,6 @@ def verify_live(root: "Path | str" = "/", source: "Path | str | None" = None) ->
                 if _yaml_scalar(block, "mountPoint") != mountpoint:
                     expected_mount = mountpoint if mountpoint is not None else "no mount point"
                     errors.append(f"Calamares A/B {label} must use {expected_mount}")
-            if required != "28":
-                errors.append("Calamares A/B install must require 28 GiB")
     elif install_mode == "dual_boot_preserve":
         if initial_choice != "none":
             errors.append("Calamares dual-boot mode must require manual partition selection")
@@ -455,10 +452,22 @@ def verify_live(root: "Path | str" = "/", source: "Path | str | None" = None) ->
                     f"Calamares legacy MBR {label} must use "
                     f"{mountpoint if mountpoint is not None else 'no mount point'}"
                 )
-        if _yaml_scalar(partition, "requiredStorage") != "28":
-            errors.append("Calamares legacy MBR install must require 28 GiB")
         if "MING-ESP" in partition or "MING-BIOSBOOT" in partition:
             errors.append("Calamares legacy MBR layout must not contain ESP or BIOS Boot partitions")
+    if explicit_mode and install_mode in ("blank_ab", "legacy_mbr"):
+        # The 26 GiB recipe gives the remaining space to /home. Neither
+        # system slot nor /boot may subsidize the lower whole-disk floor.
+        if _yaml_scalar(partition, "requiredStorage") != "26":
+            errors.append("Calamares A/B install must require 26 GiB")
+        for label, field, expected in (
+            ("MING-BOOT", "size", "1G"),
+            ("MING-ROOT-A", "minSize", "10G"),
+            ("MING-ROOT-B", "minSize", "10G"),
+            ("MING-HOME", "minSize", "4G"),
+            ("MING-HOME", "size", "100%"),
+        ):
+            if _yaml_scalar(_partition_layout_block(partition, label), field) != expected:
+                errors.append(f"Calamares {label} must use {field} {expected}")
     unpack_source = _yaml_scalar(unpackfs, "source")
     source_path = Path(source) if source is not None else Path(unpack_source or "")
     if not unpack_source:

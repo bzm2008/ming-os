@@ -64,9 +64,9 @@ def fingerprint(device):
 
 
 # sysfs block/size is always in units of 512 bytes, including 4Kn.
-# The guided installer declares requiredStorage: 28. The partition
+# The guided installer declares requiredStorage: 26. The partition
 # module alone can truncate the last volume when the device is too small.
-GUIDED_MIN_BYTES = 28 * 1024**3
+GUIDED_MIN_BYTES = 26 * 1024**3
 MANUAL_ROOT_MIN_BYTES = 16 * 1024**3
 
 
@@ -90,7 +90,7 @@ def planned(storage, policy, identify=fingerprint):
                and value("mingDiskSeq") == info["seq"])
         expect(type(info.get("sectors")) is int and info["sectors"] > 0)
         if info["sectors"] * 512 < GUIDED_MIN_BYTES:
-            raise InsufficientCapacity("guided A/B installation requires 28 GiB")
+            raise InsufficientCapacity("guided A/B installation requires 26 GiB")
         if policy == "legacy_mbr":
             expect(value("mingPlannedLoader") == device)
         else:
