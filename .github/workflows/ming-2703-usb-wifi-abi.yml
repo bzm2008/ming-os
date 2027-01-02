@@ -1,0 +1,54 @@
+name: Ming 27.0.3 isolated WLAN ABI and firmware inventory
+on:
+  push:
+    branches: [dot/2703-usb-abi-20270102]
+    paths: ['.github/workflows/ming-2703-usb-wifi-abi.yml', 'tools/qa/usb-wifi-abi2703/**']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'bzm2008/ming-os' && github.ref == 'refs/heads/dot/2703-usb-abi-20270102'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Stage signed Debian package metadata and pinned upstream source
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/proof"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/proof/source-commit.txt"
+          file="$RUNNER_TEMP/aic8800-usb-dkms.deb"
+          curl --fail --location --retry 2 --max-time 90 --proto '=https' --proto-redir '=https' \
+            'https://github.com/radxa-pkg/aic8800/releases/download/5.0%2Bgit20260123.5f7be68d-12/aic8800-usb-dkms_5.0%2Bgit20260123.5f7be68d-12_all.deb' -o "$file"
+          printf '%s  %s\n' '7c5aba2de97922719076e11e1ab63cb0125c2aa8c7e3297881237190830083a3' "$file" | sha256sum -c -
+          docker build -t ming2703-usb-abi --file tools/qa/usb-wifi-abi2703/Dockerfile tools/qa/usb-wifi-abi2703 2>&1 | tee "$RUNNER_TEMP/proof/debian-apt.log"
+          docker image inspect --format '{{.Id}}' ming2703-usb-abi > "$RUNNER_TEMP/proof/image-id.txt"
+      - name: Read official driver coverage and compile pinned AIC USB sources without loading
+        run: |
+          set -euo pipefail
+          instance=$(docker create --network none --cap-drop ALL --security-opt=no-new-privileges \
+            --pids-limit 256 --memory 3072m --memory-swap 3072m --cpus 2 ming2703-usb-abi)
+          trap 'docker rm -f "$instance" >/dev/null' EXIT
+          docker inspect "$instance" | jq -e '.[0] | .HostConfig.NetworkMode=="none" and
+            (.HostConfig.CapAdd // [] | length)==0 and
+            (.HostConfig.CapDrop==["ALL"] or .HostConfig.CapDrop==["CAP_ALL"]) and
+            .HostConfig.Privileged==false and (.Mounts | length)==0 and
+            (.HostConfig.Devices // [] | length)==0 and .HostConfig.PidMode!="host"' >/dev/null
+          docker cp "$RUNNER_TEMP/aic8800-usb-dkms.deb" "$instance:/work/vendor.deb"
+          docker start "$instance" >/dev/null
+          result=$(timeout 420 docker wait "$instance") || result=timeout
+          docker logs "$instance" 2>&1 | tee "$RUNNER_TEMP/proof/compile.log"
+          docker cp "$instance:/proof/." "$RUNNER_TEMP/proof/"
+          test "$result" = 0
+          jq -e '.compiled and .kernel=="6.12.124+deb13-amd64" and
+            .module_loaded==false and .rf_hardware_tested==false and
+            .vendor_firmware_included==false and .module_signed_for_release==false' "$RUNNER_TEMP/proof/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ming2703-usb-wifi-abi-proof
+          path: ${{ runner.temp }}/proof
+          retention-days: 7
+          if-no-files-found: warn
