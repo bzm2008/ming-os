@@ -50,13 +50,14 @@ def setup():
     assert not run("ip","route").stdout.strip()
     ROOT.mkdir(mode=0o700)
     for target,source in {
-        "ming-owner-access":"access.py","ming-owner-init":"owner.py",
+        "ming-owner-access":"access.py","ming-owner-init":"owner.py","ming-owner-view":"view.py",
         "ming-scallion-recovery-root":"scallion_root.py",
         "ming-scallion-recovery-client":"scallion_client.py",
         "ming-scallion-recovery-transport":"scallion_transport.py",
         "ming-scallion-recovery-settings":"scallion_settings.py",
     }.items():
         run("install","-Dm755",str(OWNER/source),"/usr/libexec/"+target)
+    run("install","-Dm644","/src/desktop/greeter/lightdm27/touch27.py","/usr/lib/ming-os/lightdm27/touch27.py")
     for unit in ("ming-scallion-recovery.socket","ming-scallion-recovery@.service"):
         run("install","-Dm644",str(OWNER/unit),"/usr/lib/systemd/system/"+unit)
     run("systemctl","daemon-reload")
