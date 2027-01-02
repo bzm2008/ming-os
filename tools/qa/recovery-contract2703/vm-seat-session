@@ -2,7 +2,9 @@
 set -e
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
 openbox >/tmp/seat-openbox.log 2>&1 &
-/usr/lib/mate-polkit/polkit-mate-authentication-agent-1 >/tmp/seat-polkit.log 2>&1 &
+agent=$(find /usr/lib /usr/libexec -type f -name polkit-mate-authentication-agent-1 -print -quit 2>/dev/null || true)
+test -n "$agent"
+"$agent" >/tmp/seat-polkit.log 2>&1 &
 sleep 2
 /usr/bin/python3 -IB /src/tools/qa/recovery-contract2703/vm-seat-session.py
 sleep 20

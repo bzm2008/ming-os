@@ -39,7 +39,7 @@ jobs:
           printf '127.0.0.1 localhost\n127.0.1.1 ming-recovery-seatvm\n' | sudo tee "$r/etc/hosts"
           printf '[Seat:*]\nautologin-user=ming\nautologin-user-timeout=0\nuser-session=ming-recovery-seat\n' | sudo tee "$r/etc/lightdm/lightdm.conf.d/90-recovery-seat.conf"
           printf '[Desktop Entry]\nName=Recovery seat test\nExec=/src/tools/qa/recovery-contract2703/vm-seat-session\nType=Application\n' | sudo tee "$r/usr/share/xsessions/ming-recovery-seat.desktop"
-          printf '[Unit]\nAfter=systemd-logind.service dbus.service\nWants=systemd-logind.service\n[Service]\nType=oneshot\nExecStart=/usr/bin/python3 -IB /src/tools/qa/recovery-contract2703/vm-seat-root.py\nStandardOutput=journal+console\nStandardError=journal+console\nTimeoutStartSec=220\nExecStopPost=/usr/sbin/poweroff\n[Install]\nWantedBy=multi-user.target\n' | sudo tee "$r/etc/systemd/system/recovery-seat.service"
+          printf '[Unit]\nAfter=systemd-logind.service dbus.service systemd-user-sessions.service\nWants=systemd-logind.service\n[Service]\nType=oneshot\nExecStart=/usr/bin/python3 -IB /src/tools/qa/recovery-contract2703/vm-seat-root.py\nStandardOutput=journal+console\nStandardError=journal+console\nTimeoutStartSec=220\nExecStopPost=/usr/sbin/poweroff\n[Install]\nWantedBy=multi-user.target\n' | sudo tee "$r/etc/systemd/system/recovery-seat.service"
           sudo mkdir -p "$r/etc/systemd/system/multi-user.target.wants"
           sudo ln -sf ../recovery-seat.service "$r/etc/systemd/system/multi-user.target.wants/recovery-seat.service"
           sudo ln -sf /usr/lib/systemd/system/multi-user.target "$r/etc/systemd/system/default.target"
