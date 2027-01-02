@@ -42,7 +42,7 @@ class RoundTrip(unittest.TestCase):
         self.state=self.dir/"scallion.json"
         self.offline=self.dir/"offline-code"
         self.offline.write_text("synthetic offline verifier")
-        self.server=subprocess.Popen(["node",SITE],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+        self.server=subprocess.Popen(["node",SITE],stdout=subprocess.PIPE,stderr=subprocess.PIPE,universal_newlines=True)
         self.addCleanup(self.stop)
         desc=json.loads(self.server.stdout.readline())
         self.url=f"http://127.0.0.1:{desc['port']}/api/ming-os/recovery/v1/"

@@ -35,6 +35,10 @@ def check():
     return release, meta
 
 
+class FullBody(Exception):
+    """Start a fresh, bounded sequential fetch instead of seeking a 200."""
+
+
 def read(release, meta, start, stop, prior):
     lo,hi = start*meta.piece_size, min(SIZE,stop*meta.piece_size)-1
     headers = {"Range":f"bytes={lo}-{hi}"}
@@ -42,7 +46,16 @@ def read(release, meta, start, stop, prior):
         headers["If-Range"] = prior
     with transport.open_https(release.url,headers) as response:
         tag = response.headers.get("ETag")
-        assert response.geturl()==release.url and response.status==206, "bounded range required"
+        assert response.geturl()==release.url
+        if response.status==200:
+            print("Requested range ignored",lo,hi,"response",response.status,
+                  response.headers.get("Content-Length"),response.headers.get("Content-Type"), flush=True)
+            assert response.headers.get("Content-Range") is None
+            assert response.headers.get("Content-Encoding","identity")=="identity"
+            if response.headers.get("Content-Length") is not None:
+                assert response.headers["Content-Length"]==str(SIZE)
+            raise FullBody()
+        assert response.status==206, "bounded range required"
         assert response.headers.get("Content-Length")==str(hi-lo+1)
         assert response.headers.get("Content-Range")==f"bytes {lo}-{hi}/{SIZE}"
         assert response.headers.get("Content-Encoding","identity")=="identity"
@@ -70,6 +83,30 @@ def get(release,meta,start,stop,tag):
         time.sleep(2**k)
 
 
+def sequential(release, meta, output):
+    # A distinct byte-zero GET, with the same strict TLS, no redirects,
+    # no credentials, and no reuse of a body from a failed range.
+    request=urllib.request.Request(release.url, headers={"Accept-Encoding":"identity","User-Agent":"Ming-OS-OTA"})
+    with urllib.request.build_opener(transport.NoRedirect()).open(request,timeout=50) as response:
+        assert response.status==200 and response.geturl()==release.url
+        assert response.headers.get("Content-Encoding","identity")=="identity"
+        assert not response.headers.get("Content-Range")
+        if response.headers.get("Content-Length") is not None:
+            assert response.headers["Content-Length"]==str(SIZE)
+        old=0 if output is None else output.tell()
+        assert old==0 or old%meta.piece_size==0
+        for i in range(len(meta.pieces)//20):
+            length=min(meta.piece_size,SIZE-i*meta.piece_size)
+            data=response.read(length)
+            assert len(data)==length and hashlib.sha1(data).digest()==meta.pieces[20*i:20*i+20]
+            if output is None:
+                print("verified signed initial piece on separate sequential GET",len(data))
+                return
+            if i*meta.piece_size>=old:
+                output.write(data)
+        assert not response.read(1) and output.tell()==SIZE
+
+
 def main(mode):
     release,meta=check()
     if mode=="check":
@@ -80,8 +117,11 @@ def main(mode):
             and os.environ.get("RUNNER_TEMP")==str(TEMP) and TEMP.resolve()==TEMP):
         raise SystemExit("isolated CI only")
     if mode=="sample":
-        tag,data=get(release,meta,4,5,None)
-        print("verified signed piece 4", len(data),flush=True)
+        try:
+            tag,data=get(release,meta,4,5,None)
+            print("verified signed piece 4", len(data),flush=True)
+        except FullBody:
+            sequential(release,meta,None)
         return
     assert mode=="fetch"
     folder=TEMP/"old2702"
@@ -90,20 +130,25 @@ def main(mode):
     digest=hashlib.sha256()
     tag=None
     count=len(meta.pieces)//20
+    ranges=True
     with target.open("xb") as output:
-        for i in range(0,count,4):
-            tag,data=get(release,meta,i,min(count,i+4),tag)
-            output.write(data)
-            digest.update(data)
-            if i%48==0:
-                print("verified",output.tell(),flush=True)
-        assert output.tell()==SIZE and digest.hexdigest()==SHA
+        try:
+            for i in range(0,count,4):
+                tag,data=get(release,meta,i,min(count,i+4),tag)
+                output.write(data)
+                digest.update(data)
+                if i%48==0:
+                    print("verified",output.tell(),flush=True)
+            assert output.tell()==SIZE and digest.hexdigest()==SHA
+        except FullBody:
+            ranges=False
+            sequential(release,meta,output)
         output.flush()
         os.fsync(output.fileno())
     assert transport.complete(target,release)
     with (TEMP/"old2702-readback.json").open("x") as f:
         json.dump(dict(sha256=SHA,size=SIZE,pieces=count,infohash=meta.infohash,
-                       if_range=True,verified=True),f)
+                       if_range=ranges,verified=True),f)
 
 
 if __name__=="__main__":
