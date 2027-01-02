@@ -1,3 +1,36 @@
+# 27.0.3 整盘安装容量验收
+
+仅在 `refs/heads/codex/ming-os-27-0-3` 的 GitHub 托管 KVM 作业内运行。
+沿用下文同作业候选镜像目录、工具和导出限制。必须显式指定
+`TEST_BUILT_2703=1`，只接受该次构建、对应提交与运行 ID 的 27.0.3 原始镜像。
+旧版重打包光盘、旧容量用例与历史结论不能用于本轮验收。
+
+```bash
+failed=0
+for firmware in bios uefi; do
+  for capacity in 25.99 26 retail28; do
+    TEST_BUILT_2703=1 bash tools/qa/installer2702/check.sh exact "$firmware" "$capacity" || failed=1
+  done
+done
+exit "$failed"
+```
+
+- `25.99` 为 27,906,549,760 字节，按 512 字节扇区向下取整。要求可见 26 GiB 下限、
+  隐藏抹盘入口、QMP 冻结后无写入和丢弃请求，停机后与同容量空盘逐逻辑块相同。
+- `26` 恰为 27,917,287,424 字节，`retail28` 恰为 28,000,000,000 字节。
+  从真实图形安装器完成安装、拔出光盘独立登录和正常关机，再以只读方式检查分区、
+  文件系统 UUID、实装构建标识、引导文件、个人分区和可用空间。
+  /boot 为 1 GiB，A/B 各至少 10 GiB。全新整盘安装的 /home 使用全部剩余空间，
+  下限 4 GiB。格式化后可用空间以读回值为准，不能把分区长度当作可用空间。
+- 如需单独验证手动保全，可执行
+  `TEST_BUILT_2703=1 bash tools/qa/installer2702/check.sh exact manual`。
+  手动根分区下限保持 16 GiB，不创建 A/B。已有安装无需调整分区。
+- 导出 `$RUNNER_TEMP/floor-results/<固件>/<容量>/{report.json,*.png}`。
+  这里的空间记录只反映新装后的状态。签名升级、断电恢复、近满盘及回滚另行实测。
+  实体磁盘、4Kn、Secure Boot 均不在这组六项范围内。
+
+---
+
 # 27.0.2 手动保全和容量复测
 
 继承 QA 源 `d2fe61c0009ce0a0d28b3dd2764f3035d8c0574d`。保留文末历史失败记录，

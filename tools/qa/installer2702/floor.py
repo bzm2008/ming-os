@@ -1,4 +1,4 @@
-"""Byte-exact offline fresh-install gates for a remaster or the same-run 27.0.2 ISO."""
+"""Byte-exact offline fresh-install gates for a pinned remaster or the exact same-run ISO."""
 import json
 from pathlib import Path
 import re
@@ -23,6 +23,8 @@ from update_gui import ocr
 
 GIB = 1024**3
 MIB = 1024**2
+CASES_2703 = {"25.99": (2599*GIB//(100*512)*512, "25"), "26": (26*GIB, "26"),
+              "retail28": (28_000_000_000, "26")}
 CASES = {"27.99": (2799*GIB//(100*512)*512, "27"), "28": (28*GIB, "28"),
          "retail32": (32_000_000_000, "29"), "32": (32*GIB, "32"), "48": (48*GIB, "48")}
 
@@ -45,15 +47,16 @@ class Lab(run.VM):
         want = [(str(self.disk), self.capacity, False)] + ([(str(iso), iso.stat().st_size, True)] if iso else [])
         require(sorted((r["file"], r["image"]["virtual-size"], r["ro"]) for r in items)==sorted(want)
                 and self.call("query-kvm")["enabled"], "incorrect virtual attachment")
+        self.report["exact_capacity_checked_by_qmp"] = True
         self.report[name+"-media"] = dict(disk_bytes=self.capacity, live_iso=bool(iso), kvm=True, nic="none")
 
     def wait(self, name, pattern, timeout=100, interval=3):
         if name == "partition":
             if self.refused:
-                super().wait(name, r"扩容虚拟硬盘|尚未更改磁盘|目标磁盘太小|至少需要28", 42, 1)
+                super().wait(name, rf"扩容虚拟硬盘|尚未更改磁盘|目标磁盘太小|至少需要{self.minimum_gib}", 42, 1)
                 with Image.open(self.capture("refused")) as frame:
                     text = "".join(ocr(frame, (284,48,1130,606), "chi_sim+eng", p, 3) for p in (6,11))
-                    require(re.search("28Gi[B8]", text, re.I), "wrong floor displayed")
+                    require(re.search(rf"(?<![0-9]){self.minimum_gib}Gi[B8]", text, re.I), "wrong floor displayed")
                     try:
                         disk_option(frame.convert("RGB"))
                     except RuntimeError:
@@ -70,13 +73,25 @@ class Lab(run.VM):
             require(self.report["live-media"]["disk_bytes"] == self.capacity, "capacity not bound")
             with Image.open(self.capture("size-selector")) as view:
                 disk_option(view.convert("RGB"))
-            self.report["exact_capacity_checked_by_qmp"] = True
             # The existing install helper still validates /dev/vda again
             # on the actual graphical erase summary before confirming.
             # Pass the verified QMP identity as supplementary input to the
             # shared whole-disk helper. This is never recorded as OCR proof.
             return baseline + " QMP:/dev/vda " + self.disk_gib + "GiB"
         return super().wait(name, pattern, timeout, interval)
+
+
+def check_no_writes(vm):
+    # Blank-to-blank comparison cannot reveal a write of zeros. Freeze the
+    # vCPUs first and check the attached guest disk's QMP counters as well.
+    vm.call("stop")
+    require(vm.call("query-status")["status"] == "paused", "could not freeze rejected VM")
+    disk, = [d for d in vm.call("query-block") if d.get("inserted", {}).get("file") == str(vm.disk)]
+    stats, = [row["stats"] for row in vm.call("query-blockstats") if row.get("device") == disk["device"]]
+    counters = {key: stats[key] for key in ("wr_bytes", "wr_operations", "unmap_operations",
+                                           "failed_wr_operations", "invalid_wr_operations")}
+    vm.report["write_counters"] = counters
+    require(all(type(n) is int and n == 0 for n in counters.values()), "unexpected writes to rejected disk")
 
 
 def image_size(path):
@@ -97,6 +112,7 @@ def read_layout(vm, receipt):
         g.add_drive_opts(str(vm.disk),readonly=1,format="qcow2")
         g.launch()
         disk, = g.list_devices()
+        require(g.blockdev_getsize64(disk) == vm.capacity, "guest disk size changed")
         table = g.part_get_parttype(disk)
         require(table == ("msdos" if vm.firmware=="bios" else "gpt"), "wrong partition table")
         raw = g.pread_device(disk, 512, 0)
@@ -131,14 +147,15 @@ def read_layout(vm, receipt):
                 systems.append((vol, json.loads(g.read_file("/etc/ming-update/slots.json"))))
                 expected = json.loads(g.read_file("/etc/ming-update/install-mode.json"))
                 require(expected["mode"]==("legacy_mbr" if table=="msdos" else "blank_ab"), "wrong mode")
-                require("28 GiB".encode() in g.read_file("/usr/local/lib/ming-os/ming_install27.py"),"lost patched source")
+                require(f"整盘安装至少需要 {vm.minimum_gib} GiB".encode() in
+                        g.read_file("/usr/local/lib/ming-os/ming_install27.py"), "wrong installed capacity label")
                 vm.report["installed_build_id"] = installed(g, receipt)
             g.umount_all()
         (running, slots), = systems
         boot, a, b, home = [inventory[item["uuid"]] for item in (slots["boot"], slots["slots"]["A"], slots["slots"]["B"], slots["home"])]
         require(a is running and len({v["device"] for v in (boot,a,b,home)})==4, "slot bound incorrectly")
         require(boot["part_size"]>=GIB and a["part_size"]>=10*GIB and b["part_size"]>=10*GIB
-                and home["part_size"]>=6*GIB, "partition floors")
+                and home["part_size"]>=vm.home_minimum, "partition floors")
         g.mount_ro(a["device"], "/")
         g.mount_ro(boot["device"], "/boot")
         g.mount_ro(home["device"], "/home")
@@ -174,9 +191,12 @@ def read_layout(vm, receipt):
 
 def main():
     temp, firmware, case = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
-    require(len(sys.argv)==5 and firmware in ("bios","uefi") and case in CASES, "unknown case")
+    require(len(sys.argv)==5 and firmware in ("bios","uefi"), "unknown firmware")
     scope = sys.argv[4]
     iso, receipt = media(temp, scope)
+    modern = receipt["version"] == "27.0.3"
+    cases = CASES_2703 if modern else CASES
+    require(case in cases, "unexpected capacity for verified media")
     proof = temp/"floor-results"/firmware/case
     proof.mkdir(parents=True,mode=0o755)
     with tempfile.TemporaryDirectory(dir="/tmp",prefix="ming27-floor-") as folder:
@@ -184,9 +204,12 @@ def main():
         private = work/"private"
         private.mkdir(mode=0o700)
         vm = Lab(work,private,firmware)
-        vm.capacity,vm.disk_gib = CASES[case]
-        vm.refused = case=="27.99"
+        vm.capacity,vm.disk_gib = cases[case]
+        vm.minimum_gib = 26 if modern else 28
+        vm.home_minimum = (4 if modern else 6) * GIB
+        vm.refused = vm.capacity < vm.minimum_gib * GIB
         vm.report = dict(passed=False, firmware=firmware, capacity_bytes=vm.capacity,
+                         guided_minimum_bytes=vm.minimum_gib*GIB, home_minimum_bytes=vm.home_minimum,
                          virtual_only=True, geometry_assumption="512-byte sector QEMU virtio", lab=receipt)
         try:
             require(work.parent == Path("/tmp") and work.resolve()==work and vm.disk.parent==work
@@ -215,6 +238,8 @@ def main():
                 require(vm.report["ota"]["passed"],"staging and recovery unavailable")
             vm.report["passed"] = True
         except Refused:
+            if modern:
+                check_no_writes(vm)
             vm.stop()
             blank = work/"blank.qcow2"
             subprocess.run(["qemu-img","create","-f","qcow2",str(blank),str(vm.capacity)],check=True,timeout=15)

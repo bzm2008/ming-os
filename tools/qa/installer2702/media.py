@@ -13,14 +13,15 @@ import run
 import initial_owner
 from update_fixture import require
 
-BRANCH = "refs/heads/codex/ming-os-27-0-2"
+BUILT_2703 = os.environ.get("TEST_BUILT_2703", "0")
+BRANCH = "refs/heads/codex/ming-os-27-0-3" if BUILT_2703 == "1" else "refs/heads/codex/ming-os-27-0-2"
 PIN = ("52952548523", "5669ed59e2f33d0004cc076e3dfb1892e824be9c",
        "74a9bfc511672c4a1f457c110466296eb2d8fb400d71764c163d816ff2652d0a", 1860415488)
 MODULE = "usr/local/lib/ming-os/calamares/partition/libcalamares_viewmodule_partition.so"
 
 
 def host_boundary(temp):
-    require(temp == Path("/home/runner/work/_temp") and temp.resolve(strict=True) == temp and __debug__
+    require(BUILT_2703 in ("0", "1") and temp == Path("/home/runner/work/_temp") and temp.resolve(strict=True) == temp and __debug__
             and sys.flags.isolated and sys.platform == "linux" and os.geteuid() == 0
             and os.environ.get("CI") == "true" and os.environ.get("GITHUB_ACTIONS") == "true"
             and os.environ.get("GITHUB_REPOSITORY") == "bzm2008/ming-os" and os.environ.get("GITHUB_REF") == BRANCH
@@ -40,6 +41,7 @@ def media(temp, mode, *, diagnostic=False):
     host_boundary(temp)
     require(mode in ("remaster", "exact"), "unrecognized media scope")
     exact = mode == "exact"
+    require(BUILT_2703 != "1" or exact, "27.0.3 requires the exact same-run ISO")
     require(not (diagnostic and exact), "input lab must not use candidate media")
     source = temp / "media"
     commit = os.environ["GITHUB_SHA"]
@@ -47,7 +49,7 @@ def media(temp, mode, *, diagnostic=False):
     os.environ["CANDIDATE_SHA"] = commit if exact else PIN[1]
     build = json.loads(regular(source / "build.json").read_bytes())
     profile = json.loads(regular(source / "profile.json").read_bytes())
-    version = "27.0.2" if exact else "27.0.1"
+    version = ("27.0.3" if BUILT_2703 == "1" else "27.0.2") if exact else "27.0.1"
     require(build["version"] == version and build["source_commit"] == os.environ["CANDIDATE_SHA"]
             and profile["run"] == (run_id if exact else int(PIN[0])), "media identity does not match this invocation")
     iso = regular(run.verified_iso(source))
