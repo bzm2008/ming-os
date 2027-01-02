@@ -5,7 +5,7 @@ import gi
 gi.require_version('Gtk','4.0')
 from gi.repository import Gtk, GLib
 result=Path('/run/ming-recovery-seat/result')
-app=None; count=0
+app=None; count=0; seat_ok=False; seen_titles=set()
 password='Synthetic local old password'
 def q(*args):
     return s.check_output(args,timeout=5).decode().strip()
@@ -27,9 +27,14 @@ def auth():
     global count
     # Use the genuine graphical authentication window; not pkexec environment
     # spoofing, not a permissive Polkit rule, nor a test PAM bypass.
-    ids=s.run(['xdotool','search','--onlyvisible','--name','Authentication'],capture_output=True,text=True).stdout.split()
-    if not ids:return
-    w=ids[-1]
+    ids=s.run(['xdotool','search','--onlyvisible','--name','.*'],capture_output=True,text=True).stdout.split()
+    matches=[]
+    for w in ids:
+        title=s.run(['xdotool','getwindowname',w],capture_output=True,text=True).stdout.strip()
+        if title:seen_titles.add(title)
+        if any(v in title.lower() for v in ('authenticat','policykit','policy kit','授权','验证')):matches.append(w)
+    if not matches:return
+    w=matches[-1]
     s.run(['xdotool','windowactivate','--sync',w],check=True,timeout=4)
     s.run(['xdotool','type','--clearmodifiers',password],check=True,timeout=4)
     s.run(['xdotool','key','Return'],check=True,timeout=4)
@@ -48,6 +53,7 @@ try:
     props=set(q('loginctl','show-session',seat,'-p','Active','-p','Remote','-p','LockedHint','-p','Seat','-p','User','-p','Type').splitlines())
     expected={'Active=yes','Remote=no','LockedHint=no','Seat=seat0','User=1000','Type=x11'}
     assert props==expected,props
+    seat_ok=True
     app=runpy.run_path('/usr/libexec/ming-scallion-recovery-settings',run_name='ming_recovery_settings_fixture')['RecoverySetup']()
     assert app.register(None);app.activate();spin()
     assert button('查看绑定状态')
@@ -63,4 +69,4 @@ try:
     assert count>=3
     result.write_text(json.dumps(dict(pass_=True,seat=True,polkit_prompts=count)).replace('"pass_"','"pass"'))
 except Exception as e:
-    result.write_text(json.dumps(dict(pass_=False,seat=False,polkit_prompts=count,error=type(e).__name__,trace=traceback.format_exc())).replace('"pass_"','"pass"'))
+    result.write_text(json.dumps(dict(pass_=False,seat=seat_ok,polkit_prompts=count,error=type(e).__name__,trace=traceback.format_exc(),titles=sorted(seen_titles),notes=[w.get_text() for w in widgets() if isinstance(w,Gtk.Label)] if app else [])).replace('"pass_"','"pass"'))

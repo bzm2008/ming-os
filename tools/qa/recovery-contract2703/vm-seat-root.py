@@ -47,6 +47,11 @@ while time.monotonic()<end:
     result=Path('/run/ming-recovery-seat/result')
     if result.exists():
         status=json.loads(result.read_text());print('SESSION:',json.dumps(status,ensure_ascii=False),flush=True)
+        if not status['pass']:
+            for name in ('/tmp/seat-polkit.log','/tmp/seat-openbox.log','/var/log/lightdm/lightdm.log'):
+                if Path(name).is_file():print(name,Path(name).read_text()[-6000:],flush=True)
+            print(run('journalctl','-u','polkit','-n','30','--no-pager',check=False).stdout.decode(),flush=True)
+            print(run('journalctl','_COMM=pkexec','-n','30','--no-pager',check=False).stdout.decode(),flush=True)
         assert status['pass'] and status['seat'] and status['polkit_prompts']>=3
         assert approved and 'consume:bind' in site.events
         assert root()['client'](access())[0].status()['state']=='bound'
